@@ -30,7 +30,9 @@ drag puts everything back and adds nothing.
   holds a starter set (Casino Gold, Chrome, Neon, Fire, Ice and more); Templates come with it.
 
 Below 960 px the side panels become tabs of one column and the Library folds to its header (the
-arrow opens it); below 480 px only the canvas shows, with a **Panels** button.
+arrow opens it); below 480 px only the canvas shows, with a **Panels** button. A small window puts
+the Preview, Quality, Background, Device, Guides, Snap and Stats controls in a **View** menu, and one
+only a few rows high keeps the Library, Animation and Translations panels there too.
 
 A title in Chinese, Japanese or Korean needs a CJK font on your system for the editor's fields
 (Text, layer names, search) to show it: without one the window says so once. Install one (for

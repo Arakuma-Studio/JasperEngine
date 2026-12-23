@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "TitleRows.h"
+#include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "profiler/Profile.h"
 #include "titleart/TitleArtIO.h"
@@ -663,9 +666,10 @@ bool jasperengine::editor::titledesigner::beginSection(RowContext& ctx, const st
         open = true;
         if (ctx.host) ctx.host->setSectionOpen(key, true);
     }
-    const std::string label = (open || summary.empty() ? title : title + "  \xC2\xB7  " + summary) + "###sec_" + id;
+    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing() - ImGui::GetStyle().FramePadding.x;
+    const std::string label = textfit::line(open || summary.empty() ? title : title + "  \xC2\xB7  " + summary, std::max(1.0f, room)) + "###sec_" + id;
     ImGui::SetNextItemOpen(open, ImGuiCond_Always);
-    const bool nowOpen = ImGui::CollapsingHeader(label.c_str());
+    const bool nowOpen = Theme::foldoutHeader(label.c_str());
     if (nowOpen != open && ctx.host) ctx.host->setSectionOpen(key, nowOpen);
     if (nowOpen) {
         ctx.sectionChain.push_back(title);
@@ -998,7 +1002,8 @@ void jasperengine::editor::titledesigner::fieldRow(RowContext& ctx, const std::v
                     ImGui::PushID(axis);
                     ui::DocRowOptions sub = options;
                     sub.label = axis ? "Y" : "X";
-                    sub.labelWidth = ImGui::CalcTextSize("X").x + ImGui::GetFontSize() * 1.6f;
+                    // (a narrow row gives the room to the number)
+                    sub.labelWidth = ImGui::CalcTextSize("X").x + ImGui::GetFontSize() * (half < ImGui::GetFontSize() * 7.0f ? 0.6f : 1.6f);
                     sub.slider = ui::SliderMap::None;
                     sub.canReset = false;
                     sub.source = ui::SourceDot::None;

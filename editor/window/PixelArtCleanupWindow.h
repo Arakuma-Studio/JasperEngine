@@ -233,6 +233,10 @@ namespace jasperengine::editor {
         bool focused = false;
         bool focusRequested = false;
         bool fitRequested = true;
+        float fittedZoom = -1.0f;              // the zoom and the canvas of the last fit
+        ImVec2 fittedArea = ImVec2(0, 0);
+        bool showImagePane = false;            // a spot to look at or a tool to use, when one pane shows at a time
+        float footerHeight = 0.0f;
         View view = View::Compare;
         Tab tab = Tab::Palette;
         bool tabRequested = false;
@@ -317,8 +321,9 @@ namespace jasperengine::editor {
         bool lintSpotRect(const pixelart::lint::LintSpot& spot, double& x0, double& y0, double& x1, double& y1) const;
 
         // ---- UI
-        void drawEmptyState(const ImVec2& area);
+        void drawEmptyState();
         void drawToolbar();
+        void drawViewBar();
         void drawFooter();
         void drawCanvas(const ImVec2& size);
         void drawCanvasGrid(ImDrawList* draw, const ImVec2& origin, const ImVec2& area);

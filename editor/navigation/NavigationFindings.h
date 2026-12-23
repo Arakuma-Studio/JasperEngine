@@ -42,6 +42,10 @@ namespace jasperengine::editor {
     std::vector<ProjectNavFinding> collectProjectFindings(Project* project, size_t* surfaces = nullptr,
                                                           const ProjectFindingOptions& options = {});
 
+    // The finding as the Navigation window says it: what is wrong and what to click, without the
+    // tool names the message has for agents
+    std::string navFindingText(const nav::NavFinding& finding);
+
     // the export preflight's lines: warnings and errors (never info), each naming its scene and
     // "Window > AI > Navigation"; it never blocks the export
     void logNavigationPreflight(Project* project);

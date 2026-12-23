@@ -394,6 +394,8 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Delete Assets | Delete / Backspace | Project |
 | Rename Asset | F2 | Project |
 | Search Assets | Ctrl+F | Project |
+| Previous Folder | Alt+Left / Ctrl+Shift+[ | Project |
+| Next Folder | Alt+Right / Ctrl+Shift+] | Project |
 | Resize Items | Ctrl+Mouse Wheel / Pinch | Project |
 
 ## Title Designer
@@ -492,6 +494,20 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Use Sound | Enter | Sound Browser |
 | Select All Sounds | Ctrl+A | Sound Browser |
 | Stop Sound or Clear Search | Escape | Sound Browser |
+
+## Inspector
+
+| Command | Shortcut | Context |
+|---|---|---|
+| Search Inspector | Ctrl+F | Inspector |
+
+## Profiler
+
+| Command | Shortcut | Context |
+|---|---|---|
+| Previous Frame | Left | Profiler |
+| Next Frame | Right | Profiler |
+| Fit Scope | F | Profiler |
 
 ## Console
 

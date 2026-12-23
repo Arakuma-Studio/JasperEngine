@@ -13,6 +13,8 @@
 // simulator's runtime stats.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "widget/ColorPickerWindow.h"
 
 #include "App.h"
@@ -30,6 +32,7 @@
 #include "fluid/FluidSimulator.h"
 #include "util/FluidEditorTools.h"
 #include "util/FluidTextureLink.h"
+#include "util/Responsive.h"
 #include "util/UIProbe.h"
 #include "util/UIUtils.h"
 
@@ -123,36 +126,24 @@ namespace {
 
 bool editor::InspectorWindow::fluidRowHeader(const std::string& property, const std::string& label, const std::string& help,
                                              bool defChanged, bool indent){
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
+    inspectorrow::beginRow(inspectorrow::need(inspectorrow::Field::Number), help.c_str(), defChanged);
     const float indentWidth = ImGui::GetFontSize() * LABEL_INDENT_EM;
     if (indent) ImGui::Indent(indentWidth);
 
     // the label, bold with the margin bar when a prefab instance overrides it (right click:
-    // apply or revert), and its help
+    // apply or revert), its help in its tooltip
     prefabRowProperty = property;
     drawPrefabPropertyLabel(label);
-    if (!help.empty() && ImGui::IsItemHovered())
-        wrappedTooltip(help);
 
     bool reset = false;
     if (defChanged) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
-        ImGui::SameLine();
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        reset = ImGui::Button((ICON_FA_ROTATE_LEFT "##reset_" + property).c_str());
+        reset = inspectorrow::resetArrow(("reset_" + property).c_str());
         UIProbe::item("fluid.default." + property);
         ImGui::SetItemTooltip("Reset to the default");
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar(3);
     }
     if (indent) ImGui::Unindent(indentWidth);
 
-    ImGui::TableSetColumnIndex(1);
-    ImGui::SetNextItemWidth(-1);
+    inspectorrow::beginValue();
     return reset;
 }
 
@@ -262,6 +253,8 @@ void editor::InspectorWindow::drawFluidPreviewBar(SceneProject* sceneProject, co
     };
 
     // Play / Pause, Stop: edit mode only (the game runs its own)
+    responsive::Flow bar;
+    bar.nextButton(ICON_FA_PAUSE);
     ImGui::BeginDisabled(!stopped);
     if (state == FluidPreviewState::PLAYING) {
         if (ImGui::Button(ICON_FA_PAUSE "##fluid_pause"))
@@ -275,7 +268,7 @@ void editor::InspectorWindow::drawFluidPreviewBar(SceneProject* sceneProject, co
         ImGui::SetItemTooltip(state == FluidPreviewState::PAUSED ? "Resume the preview"
                                                                  : "Preview the fluid in the Scene view without playing the game");
     }
-    ImGui::SameLine();
+    bar.nextButton(ICON_FA_STOP);
     ImGui::BeginDisabled(state == FluidPreviewState::STOPPED);
     if (ImGui::Button(ICON_FA_STOP "##fluid_stop"))
         each([&](Entity entity, FluidSimulationComponent&) { FluidEditorTools::stopPreview(project, sceneId, entity); });
@@ -287,7 +280,7 @@ void editor::InspectorWindow::drawFluidPreviewBar(SceneProject* sceneProject, co
         ImGui::SetTooltip("The game runs the fluid while it plays");
 
     // Random Splats and Reset: the preview and the running game
-    ImGui::SameLine();
+    bar.nextButton(ICON_FA_BURST " Random Splats");
     if (ImGui::Button(ICON_FA_BURST " Random Splats##fluid_burst")) {
         each([&](Entity entity, FluidSimulationComponent& fluid) {
             fluid.pendingBursts.push_back(fluid.randomSplatCount);
@@ -298,14 +291,14 @@ void editor::InspectorWindow::drawFluidPreviewBar(SceneProject* sceneProject, co
     UIProbe::item("fluid.burst");
     ImGui::SetItemTooltip("A burst of random splats (Random Splat Count; 0: Pavel's 5 to 24), as Pavel's space bar. "
                           "Starts the preview in edit mode.");
-    ImGui::SameLine();
+    bar.nextButton(ICON_FA_ROTATE_RIGHT);
     if (ImGui::Button(ICON_FA_ROTATE_RIGHT "##fluid_reset"))
         each([&](Entity, FluidSimulationComponent& fluid) { fluid.needReset = true; });
     UIProbe::item("fluid.restart");
     ImGui::SetItemTooltip("Restart the fluid: empty fields, the seed, the start burst");
 
     // Paint Dye: the Scene view's brush on the fluid's Sprite
-    ImGui::SameLine();
+    bar.nextButton(ICON_FA_DROPLET " Paint Dye");
     std::string reason;
     const bool canPaint = entities.size() == 1 && FluidEditorTools::canPaint(project, sceneId, first, &reason);
     const bool armed = FluidEditorTools::isArmed(sceneId, first);
@@ -326,15 +319,12 @@ void editor::InspectorWindow::drawFluidPreviewBar(SceneProject* sceneProject, co
                        (canPaint || armed ? std::string() : "\n\n" + reason));
     }
 
-    // what runs, when there is room for it on the bar
+    // what runs
     if (state != FluidPreviewState::STOPPED || armed) {
         const char* status = armed ? "Painting" : state == FluidPreviewState::PLAYING ? "Previewing" : "Paused";
-        if (ImGui::GetContentRegionAvail().x - ImGui::GetItemRectMax().x + ImGui::GetCursorScreenPos().x >
-            ImGui::CalcTextSize(status).x + ImGui::GetStyle().ItemSpacing.x * 2.0f) {
-            ImGui::SameLine();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(Theme::Colors::WarningText, "%s", status);
-        }
+        bar.nextText(status);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(Theme::Colors::WarningText, "%s", status);
     }
 }
 
@@ -451,7 +441,7 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
             if (choice.first == v.value) preview = choice.second;
         if (v.mixed) preview = "-";
         probeFrame(std::string("fluid.value.") + property);
-        if (ImGui::BeginCombo("##value", preview.c_str())) {
+        if (inspectorrow::beginCombo("##value", preview)) {
             for (const auto& choice : choices) {
                 if (ImGui::Selectable(choice.second, !v.mixed && choice.first == v.value) && (v.mixed || choice.first != v.value))
                     commitFluidProperty<unsigned int>(sceneProject, entities, property, choice.first, false);
@@ -518,19 +508,13 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
     {
         const std::string matched = matchedPreset(scene, entities);
         const FluidPreset* shownPreset = matched.empty() || matched == "-" ? nullptr : findFluidPreset(matched);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Preset");
-        if (ImGui::IsItemHovered())
-            wrappedTooltip("A named look: sets the solver and look values (one undo step). Output, Interactive, Aspect "
-                           "Ratio, Transparent, Back Color, the clock, the start burst and the seed stay. Custom: the "
-                           "values match no preset.");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
+        inspectorrow::row("Preset", inspectorrow::need(inspectorrow::Field::Text),
+                          "A named look: sets the solver and look values (one undo step). Output, Interactive, Aspect "
+                          "Ratio, Transparent, Back Color, the clock, the start burst and the seed stay. Custom: the "
+                          "values match no preset.");
         const char* preview = matched == "-" ? "-" : shownPreset ? shownPreset->name.c_str() : "Custom";
         probeFrame("fluid.preset");
-        if (ImGui::BeginCombo("##fluid_preset", preview)) {
+        if (inspectorrow::beginCombo("##fluid_preset", preview)) {
             for (const FluidPreset& preset : getFluidPresets()) {
                 const bool selected = shownPreset == &preset;
                 if (ImGui::Selectable(preset.name.c_str(), selected) && !selected)
@@ -562,7 +546,7 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
             for (const auto& output : outputs)
                 if (!v.mixed && (int)output.first == v.value) preview = output.second;
             probeFrame("fluid.value.output");
-            if (ImGui::BeginCombo("##value", preview)) {
+            if (inspectorrow::beginCombo("##value", preview)) {
                 for (const auto& output : outputs) {
                     const bool selected = !v.mixed && (int)output.first == v.value;
                     if (ImGui::Selectable(output.second, selected) && !selected)
@@ -636,7 +620,7 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
             unsigned int value = v.value;
             if (v.mixed) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
             if (ImGui::DragScalar("##value", ImGuiDataType_U32, &value, 1.0f, nullptr, nullptr,
-                                  value == 0 ? "0 (random each start)" : "%u"))
+                                  value == 0 ? "Random" : "%u"))
                 commitFluidProperty<unsigned int>(sceneProject, entities, "seed", value, true);
             UIProbe::item("fluid.value.seed");
             if (v.mixed) ImGui::PopStyleColor();

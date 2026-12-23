@@ -37,6 +37,9 @@ namespace jasperengine::editor {
     const char* searchKindTitle(SearchKind kind);                    // "Command", "Panel", ...
     std::optional<SearchKind> parseSearchKind(std::string_view name);
     int searchKindPriority(SearchKind kind);
+    // A menu command's name in the palette: one that says nothing out of its menu ("3D" of New Scene)
+    // carries the menu's ("New Scene: 3D")
+    std::string commandEntryLabel(const std::string& label, const std::string& menuPath);
 
     struct SearchEntry {
         SearchKind kind = SearchKind::Command;

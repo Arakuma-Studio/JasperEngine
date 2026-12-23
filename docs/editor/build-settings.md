@@ -30,6 +30,12 @@ default to them; any platform still builds. Agents read and change the set with
   picked while the project stays open; another project opens on its own default.
 - Selecting a platform that is not a target shows "*Linux is not a target platform of this game.*"
   with an **Add to Target Platforms** button above its settings.
+- The icon at a row's right end says whether the platform's player runtime is installed (a check) or
+  not yet (a download arrow).
+- While **Build** is greyed out, the line above it says why.
+- **Allow Missing Assets** builds although the scenes reference missing assets.
+- The window is resizable and keeps its size with the project's working layout. Where it is too short
+  or too narrow for its three areas, **Settings**, **Platform** and **Scenes In Build** are tabs.
 
 ## In project.yaml
 

@@ -4,6 +4,7 @@
 #include "GraphEditorWindow.h"
 #include "util/TextFit.h"
 
+#include "Backend.h"
 #include "Project.h"
 #include "Theme.h"
 #include "command/CommandHistory.h"
@@ -12,10 +13,12 @@
 #include "graph/GraphParamValues.h"
 #include "search/SearchScorer.h"
 #include "util/FileDialogs.h"
+#include "util/Responsive.h"
 #include "util/UIProbe.h"
 #include "widget/ColorField.h"
 #include "widget/CurveField.h"
 #include "widget/GradientField.h"
+#include "window/ProjectWindow.h"
 
 #include "imgui.h"
 
@@ -120,6 +123,7 @@ std::vector<GraphEditorWindow*>& GraphEditorWindow::instances(){
 GraphEditorWindow::GraphEditorWindow(Project* project, std::string windowName, std::string kindId)
     : project(project), name(std::move(windowName)), kindFilter(std::move(kindId)){
     instances().push_back(this);
+    canvas.zoomReadout = true;
     graphEditorHooks().drawSelection = [](){ return drawClaimedInspector(); };
     graphEditorHooks().openGraph = [](const std::string& path){
         if (auto kind = graph::GraphRegistry::get().kindForFile(path)){
@@ -877,59 +881,95 @@ void GraphEditorWindow::show(){
     if (document) frameStarted();
     drawToolbar();
     if (!document){
-        ImGui::Spacing();
-        textfit::wrappedDisabled("Open a graph file (double-click it in the Project window, or Open...).");
+        drawEmpty();
         ImGui::End();
         return;
     }
     drawProblems();
-    const float previewWidth = hasPreviewPane() ? Theme::dpi(280.0f) : 0.0f;
-    ImGui::BeginChild("##graph_canvas_area", ImVec2(previewWidth > 0.0f ? -previewWidth : 0.0f, 0), ImGuiChildFlags_None);
-    drawCanvas();
-    drawSearch();
-    ImGui::EndChild();
-    if (previewWidth > 0.0f){
-        ImGui::SameLine();
-        ImGui::BeginChild("##graph_preview", ImVec2(0, 0), ImGuiChildFlags_Borders);
-        drawPreviewPane();
+    if (!hasPreviewPane()){
+        ImGui::BeginChild("##graph_canvas_area", ImVec2(0, 0), ImGuiChildFlags_None);
+        drawCanvas();
+        drawSearch();
         ImGui::EndChild();
+        ImGui::End();
+        return;
     }
+    // what asks for the canvas (Frame, a problem's node) shows it, also where the panes take turns
+    if (frameRequest || searchOpen) narrowTab = 0;
+    responsive::Split panes("##graph_panes", &canvasShare, &narrowTab, "Graph", "Preview", ImVec2(responsive::em(18.0f), responsive::em(11.0f)),
+                            ImVec2(responsive::em(15.0f), responsive::em(10.0f)), 0.0f, ImGuiChildFlags_Borders, DEFAULT_CANVAS_SHARE);
+    // the canvas reaches its pane's border, and none of it is under the border
+    const float border = ImGui::GetStyle().ChildBorderSize;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(border, border));
+    const bool canvasShown = panes.beginFirst(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (canvasShown){
+        drawCanvas();
+        drawSearch();
+    }else{
+        canvasHovered = false;
+    }
+    panes.endFirst();
+    if (panes.beginSecond()) drawPreviewPane();
+    panes.endSecond();
     ImGui::End();
 }
 
+void GraphEditorWindow::openFromDialog(){
+    std::string extension;
+    if (auto kind = graph::GraphRegistry::get().kind(kindFilter)) extension = kind->fileExtension;
+    const std::string path = extension.empty() ? FileDialogs::openFileDialog(project->getAssetsPath().string())
+                                               : FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Graphs", extension.substr(1).c_str());
+    if (!path.empty()) openGraph(path);
+}
+
+void GraphEditorWindow::drawEmpty(){
+    const std::optional<AssetCreateKind> create = createKind();
+    const std::string title = "No " + (kindFilter.empty() ? std::string("graph") : name) + " open";
+    const std::string make = create ? ICON_FA_PLUS " New " + name : std::string();
+    const char* hint = "Double-click one in the Project window, or start here.";
+    const int action = create ? responsive::emptyState(ICON_FA_DIAGRAM_PROJECT, title.c_str(), hint, {"Open...", make.c_str()})
+                              : responsive::emptyState(ICON_FA_DIAGRAM_PROJECT, title.c_str(), hint, {"Open..."});
+    if (action == 0) openFromDialog();
+    if (action == 1){
+        if (ProjectWindow* projectWindow = Backend::getApp().getProjectWindow()) projectWindow->createAsset(*create, projectWindow->createTargetDirectory());
+    }
+}
+
 void GraphEditorWindow::drawToolbar(){
-    const std::string file = document ? fs::path(document->projectPath()).filename().string() : std::string("(no graph)");
-    ImGui::TextUnformatted(ICON_FA_DIAGRAM_PROJECT);
-    ImGui::SameLine();
-    ImGui::TextUnformatted(file.c_str());
+    // (without a graph, drawEmpty offers what there is to do)
+    if (!document){
+        if (!status.empty()){
+            textfit::wrappedColored(Theme::Colors::WarningText, status.c_str());
+            UIProbe::item("graph.status");
+        }
+        return;
+    }
+    responsive::Flow row;
+    const std::string file = ICON_FA_DIAGRAM_PROJECT " " + fs::path(document->projectPath()).filename().string();
+    const float fileWidth = row.fieldWidth(std::min(ImGui::CalcTextSize(file.c_str()).x + 1.0f, responsive::em(18.0f)));
+    row.next(fileWidth);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(textfit::line(file, fileWidth).c_str());
     UIProbe::item("graph.path");
-    if (document) ImGui::SetItemTooltip("%s", document->projectPath().c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Open...")){
-        std::string extension;
-        if (auto kind = graph::GraphRegistry::get().kind(kindFilter)) extension = kind->fileExtension;
-        const std::string path = extension.empty() ? FileDialogs::openFileDialog(project->getAssetsPath().string())
-                                                   : FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Graphs", extension.substr(1).c_str());
-        if (!path.empty()) openGraph(path);
-    }
+    ImGui::SetItemTooltip("%s", document->projectPath().c_str());
+    row.nextButton("Open...");
+    if (ImGui::Button("Open...")) openFromDialog();
     UIProbe::item("graph.open");
-    if (document){
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!document->editable() || document->graph().nodes.empty());
-        if (ImGui::Button(ICON_FA_TABLE_CELLS " Arrange")) arrange();
-        ImGui::EndDisabled();
-        UIProbe::item("graph.arrange");
-        ImGui::SetItemTooltip("%s", document->editable() ? "Lay every node out left to right, by what feeds what (one undo step)"
-                                                         : "The graph is read-only: its kind is not registered");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_EXPAND)) frameSelected();
-        ImGui::SetItemTooltip("Frame Selected (F); all nodes when none is selected");
-        UIProbe::item("graph.frame");
-        drawToolbarExtras();
-    }
+    row.nextButton(ICON_FA_TABLE_CELLS " Arrange");
+    ImGui::BeginDisabled(!document->editable() || document->graph().nodes.empty());
+    if (ImGui::Button(ICON_FA_TABLE_CELLS " Arrange") && arrange()) frameRequest = true;
+    ImGui::EndDisabled();
+    UIProbe::item("graph.arrange");
+    ImGui::SetItemTooltip("%s", document->editable() ? "Lay every node out left to right, by what feeds what (one undo step)"
+                                                     : "The graph is read-only: its kind is not registered");
+    row.nextButton(ICON_FA_EXPAND);
+    if (ImGui::Button(ICON_FA_EXPAND)) frameSelected();
+    ImGui::SetItemTooltip("Frame Selected (F); all nodes when none is selected");
+    UIProbe::item("graph.frame");
+    drawToolbarExtras(row);
     if (!status.empty()){
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.0f), "%s", status.c_str());
+        textfit::wrappedColored(ImVec4(0.95f, 0.75f, 0.3f, 1.0f), status.c_str());
         UIProbe::item("graph.status");
     }
     ImGui::Separator();
@@ -938,12 +978,14 @@ void GraphEditorWindow::drawToolbar(){
 void GraphEditorWindow::drawProblems(){
     const std::vector<Problem> rows = problems();
     if (rows.empty()) return;
-    const std::string header = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(rows.size()) + " problem(s)###graph_problems";
-    const bool open = ImGui::CollapsingHeader(header.c_str());
+    const std::string header = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(rows.size()) + (rows.size() == 1 ? " problem" : " problems") + "###graph_problems";
+    const bool open = Theme::foldoutHeader(header.c_str());
     // the header whether open or not: a UI test opens it
     UIProbe::item("graph.problems");
     if (open){
-        ImGui::BeginChild("##graph_problem_list", ImVec2(0, std::min(6.0f, (float)rows.size()) * ImGui::GetFrameHeightWithSpacing() + 4.0f));
+        // a few rows, and never most of a short window: the graph is what they are about
+        const float most = std::max(ImGui::GetFrameHeightWithSpacing(), ImGui::GetContentRegionAvail().y * 0.35f);
+        ImGui::BeginChild("##graph_problem_list", ImVec2(0, std::min(most, std::min(6.0f, (float)rows.size()) * ImGui::GetFrameHeightWithSpacing() + 4.0f)));
         for (size_t i = 0; i < rows.size(); i++){
             const Problem& problem = rows[i];
             ImGui::PushID((int)i);
@@ -955,7 +997,10 @@ void GraphEditorWindow::drawProblems(){
             }
             const char* icon = problem.severity == graph::Severity::Error ? ICON_FA_CIRCLE_XMARK : problem.severity == graph::Severity::Warning ? ICON_FA_TRIANGLE_EXCLAMATION : ICON_FA_CIRCLE_INFO;
             const std::string line = std::string(icon) + " " + (problem.nodeId.empty() ? std::string() : problem.nodeId + ": ") + problem.message;
-            if (ImGui::Selectable(line.c_str(), false)) inspectProblem(problem);
+            bool cut = false;
+            const std::string shown = textfit::line(line, ImGui::GetContentRegionAvail().x, &cut) + "###problem";
+            if (ImGui::Selectable(shown.c_str(), false)) inspectProblem(problem);
+            if (cut) ImGui::SetItemTooltip("%s", line.c_str());
             UIProbe::item("graph.problem." + std::to_string(i));
             ImGui::PopID();
         }
@@ -1091,8 +1136,12 @@ void GraphEditorWindow::drawCanvas(){
 void GraphEditorWindow::drawSearch(){
     if (!searchOpen) return;
     if (searchFocus) ImGui::OpenPopup("##graph_search");
-    ImGui::SetNextWindowPos(canvas.toScreen(searchAt), ImGuiCond_Appearing);
-    ImGui::SetNextWindowSize(ImVec2(Theme::dpi(300.0f), Theme::dpi(340.0f)), ImGuiCond_Appearing);
+    // at the pointer, and wholly on the screen: a position given to ImGui is not moved in by it
+    const ImGuiViewport* screen = ImGui::GetWindowViewport();
+    const ImVec2 screenMax(screen->WorkPos.x + screen->WorkSize.x, screen->WorkPos.y + screen->WorkSize.y);
+    const ImVec2 size = responsive::fitDialog(ImVec2(responsive::em(20.0f), responsive::em(22.0f)), screen->WorkSize, responsive::em(0.5f));
+    ImGui::SetNextWindowPos(responsive::keepInside(canvas.toScreen(searchAt), size, screen->WorkPos, screenMax), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(size, ImGuiCond_Appearing);
     if (!ImGui::BeginPopup("##graph_search")){
         // closed by a click outside it
         closeSearch();
@@ -1166,8 +1215,11 @@ bool GraphEditorWindow::drawSelectionInspector(){
 
 void GraphEditorWindow::drawNodeInspector(const graph::Node& node){
     const graph::NodeTypeDesc* type = document->nodeType(node.type);
-    ImGui::Text(ICON_FA_DIAGRAM_PROJECT " %s", typeLabel(type, node.type).c_str());
-    ImGui::SameLine();
+    responsive::Flow row;
+    const std::string title = ICON_FA_DIAGRAM_PROJECT " " + typeLabel(type, node.type);
+    row.nextText(title.c_str());
+    textfit::text(title.c_str());
+    row.nextText(node.id.c_str());
     ImGui::TextDisabled("%s", node.id.c_str());
     if (type && !type->category.empty()) ImGui::TextDisabled("%s", type->category.c_str());
     ImGui::Separator();
@@ -1179,7 +1231,7 @@ void GraphEditorWindow::drawNodeInspector(const graph::Node& node){
         if (!declared) params.push_back({it.key(), "any", GraphJson(), std::nullopt, std::nullopt, {}});
     }
     if (params.empty()){
-        ImGui::TextDisabled("This node has no parameters.");
+        textfit::wrappedDisabled("This node has no parameters.");
         return;
     }
     drawParamRows(node, params, "##graph_params", "graph.inspector");
@@ -1201,7 +1253,7 @@ void GraphEditorWindow::drawParamRows(const graph::Node& node, const std::vector
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label.c_str());
+        textfit::text(label.c_str());
         UIProbe::item(probe + "." + param.name + ".label");
         if (ImGui::BeginPopupContextItem("##value_menu")){
             if (ImGui::MenuItem("Copy Value")) ImGui::SetClipboardText(value.dump().c_str());

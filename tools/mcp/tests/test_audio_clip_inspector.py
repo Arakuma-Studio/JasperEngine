@@ -87,6 +87,31 @@ async def test_clip_view_drag_trim_and_apply(ed: Editor):
     await ed.call("undo", scope="project")
 
 
+async def test_settings_and_provenance_apply_as_one_step(ed: Editor):
+    ui = Ui(ed)
+    rel = "assets/sfx/credited.wav"
+    ar.write_wav(ed.project / rel, [ar.sine(330.0, 0.5, RATE, -12.0)], RATE, ar.PCM16)
+    await select_clip(ed, ui, rel)
+    meta = ed.project / (rel + ".meta")
+    before = meta.read_text()
+    handle = await ui.find("##audio.handle.trim_head", window="Inspector", frames=600)
+    ed.check(handle, "the trim handle is drawn")
+    start = ui.centre(handle["rect"])
+    await ui.drag(start, (start[0] + 60, start[1]))
+    if await ui.find("##Author", window="Inspector", frames=8) is None:
+        await ui.click_revealed("Provenance", "Inspector")
+    await ui.click_revealed("##Author", "Inspector")
+    await ui.type("Someone")
+    await ui.frames()
+    await ui.click_revealed("Apply", "Inspector")
+    await ui.frames()
+    root = yaml.safe_load(meta.read_text())
+    ed.check(root["import"]["audioImporter"]["trim_head_ms"] > 0, "the settings are written")
+    ed.check("Someone" in meta.read_text(), "and the provenance")
+    await ed.call("undo", scope="project")
+    ed.check_eq(meta.read_text(), before, "one undo takes both back")
+
+
 async def test_spectrogram_and_revert(ed: Editor):
     ui = Ui(ed)
     ar.write_wav(ed.project / CLIP, [ar.sine(440.0, 0.5, RATE, -12.0)], RATE, ar.PCM16)

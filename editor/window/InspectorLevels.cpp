@@ -7,6 +7,7 @@
 // click selecting one; and a Level World's Create Level, one undo step.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
 
 #include "component/LevelComponent.h"
 #include "component/LevelWorldComponent.h"
@@ -29,12 +30,12 @@ void editor::InspectorWindow::drawLevelComponent(ComponentType cpType, SceneProj
     const Entity level = entities[0];
     separatorText("Neighbours");
     if (levels::worldOf(scene, level) == NULL_ENTITY) {
-        ImGui::TextDisabled("None: this Level is not in a Level World.");
+        editor::inspectornotes::dim("None: this Level is not in a Level World.");
         return;
     }
     const std::vector<levels::LevelNeighbourOf> neighbours = levels::neighboursOf(scene, level);
     if (neighbours.empty()) {
-        ImGui::TextDisabled("None: no Level of its Level World touches it at its depth, or above or below it.");
+        editor::inspectornotes::dim("None: no Level of its Level World touches it at its depth, or above or below it.");
         return;
     }
     // computed from the rectangles, never saved (R57): a click selects the neighbour
@@ -56,7 +57,7 @@ void editor::InspectorWindow::drawLevelWorldComponent(ComponentType cpType, Scen
     if (entities.size() != 1) return;
     const Entity world = entities[0];
     const size_t count = levels::levelsOf(sceneProject->scene, world).size();
-    ImGui::TextDisabled("%zu Level%s", count, count == 1 ? "" : "s");
+    editor::inspectornotes::dim("%zu Level%s", count, count == 1 ? "" : "s");
     // R65: a Level of the last one's size beside it, by the layout's rule (the Scene view's "+" too)
     const bool playing = sceneProject->playState != ScenePlayState::STOPPED;
     if (playing) ImGui::BeginDisabled();

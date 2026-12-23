@@ -4,10 +4,12 @@
 #include "InspectorWindowHelpers.h"
 
 #include "Log.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "pixelart/PixelArtAssign.h"
 #include "component/CameraComponent.h"
 #include "EditorModal.h"
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 #include "widget/ColorPickerWindow.h"
 #include "widget/CurveField.h"
@@ -156,7 +158,7 @@ void editor::InspectorWindow::propertyRowVector2(ComponentType cpType, const std
     if (defArr){
         defChanged = compareVectorFloat((float*)&newValue, defArr, 2, compThreshold);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Vector2), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Vector2>(project, sceneProject->id, entity, cpType, id, static_cast<Vector2>(defArr), settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -165,25 +167,10 @@ void editor::InspectorWindow::propertyRowVector2(ComponentType cpType, const std
     }
 
     ImGui::BeginGroup();
-    ImGui::PushMultiItemsWidths(2, ImGui::CalcItemWidth());
+    inspectorrow::VectorFields fields(2, inspectorrow::valueWidth());
 
-    // Define axis colors
-    ImU32 axisColors[2] = {
-        IM_COL32(220, 60, 60, 255),   // Red for X
-        IM_COL32(60, 220, 60, 255)    // Green for Y
-    };
-
-    // Get draw list for drawing inside input fields
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    float colorBarWidth = 4.0f; // Width of the colored bar
-
-    if (difX)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosX = ImGui::GetCursorScreenPos();
-
-    const bool edited_x = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, 0.0f, 0.0f, settings.format); });
+    fields.next();
+    const bool edited_x = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_x_"+id).c_str(), newValue.x, settings.format, fields.fieldWidth(), difX)); });
     const std::vector<double> perObject_x = perObjectValues(edited_x, entities, [&](Entity e) { return eValue[e].x; }, settings.unit);
     if (edited_x){
         size_t objectIndex_x = 0;
@@ -199,31 +186,10 @@ void editor::InspectorWindow::propertyRowVector2(ComponentType cpType, const std
         }
     }
 
-    // Draw red bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosX.x + 2, inputPosX.y + 2);
-        float inputHeightX = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosX.x + 2 + colorBarWidth, inputPosX.y + inputHeightX - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[0]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("X");
-    }
+    if (settings.showColors) inspectorrow::axisBar(0);
 
-    if (difX)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difY)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosY = ImGui::GetCursorScreenPos();
-
-    const bool edited_y = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, 0.0f, 0.0f, settings.format); });
+    fields.next();
+    const bool edited_y = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_y_"+id).c_str(), newValue.y, settings.format, fields.fieldWidth(), difY)); });
     const std::vector<double> perObject_y = perObjectValues(edited_y, entities, [&](Entity e) { return eValue[e].y; }, settings.unit);
     if (edited_y){
         size_t objectIndex_y = 0;
@@ -239,22 +205,7 @@ void editor::InspectorWindow::propertyRowVector2(ComponentType cpType, const std
         }
     }
 
-    // Draw green bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosY.x + 2, inputPosY.y + 2);
-        float inputHeightY = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosY.x + 2 + colorBarWidth, inputPosY.y + inputHeightY - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[1]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Y");
-    }
-
-    if (difY)
-        ImGui::PopStyleColor();
+    if (settings.showColors) inspectorrow::axisBar(1);
 
     ImGui::EndGroup();
 }
@@ -287,7 +238,7 @@ void editor::InspectorWindow::propertyRowVector3(RowPropertyType type, Component
     if (defArr){
         defChanged = compareVectorFloat((float*)&newValue, defArr, 3, compThreshold);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Vector3), settings.help.c_str())){
         // Record keys a claimed Transform channel instead (animation clips 9.R5)
         if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ (void)entity; return vector3Value(static_cast<Vector3>(defArr)); })){
             for (Entity& entity : entities){
@@ -345,28 +296,10 @@ void editor::InspectorWindow::propertyRowVector3(RowPropertyType type, Component
         }
     }
 
-    ImGui::SetNextItemWidth(settings.secondColSize);
+    inspectorrow::VectorFields fields(3, inspectorrow::valueWidth());
 
-    ImGui::PushMultiItemsWidths(3, ImGui::CalcItemWidth());
-
-    // Define axis colors
-    ImU32 axisColors[3] = {
-        IM_COL32(220, 60, 60, 255),   // Red for X
-        IM_COL32(60, 220, 60, 255),   // Green for Y
-        IM_COL32(60, 60, 220, 255)    // Blue for Z
-    };
-
-    // Get draw list for drawing inside input fields
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    float colorBarWidth = 4.0f; // Width of the colored bar
-
-    if (difX)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosX = ImGui::GetCursorScreenPos();
-
-    const bool edited_x = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, min, max, settings.format); });
+    fields.next();
+    const bool edited_x = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, min, max, inspectorrow::displayFormat(("##input_x_"+id).c_str(), newValue.x, settings.format, fields.fieldWidth(), difX)); });
     const std::vector<double> perObject_x = perObjectValues(edited_x, entities, [&](Entity e) { return eValue[e].x; }, settings.unit);
     if (edited_x){
         // each object's value: the field's, or its own result of a per-object expression
@@ -385,31 +318,10 @@ void editor::InspectorWindow::propertyRowVector3(RowPropertyType type, Component
         }
     }
 
-    // Draw red bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosX.x + 2, inputPosX.y + 2);
-        float inputHeightX = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosX.x + 2 + colorBarWidth, inputPosX.y + inputHeightX - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[0]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("X");
-    }
+    if (settings.showColors) inspectorrow::axisBar(0);
 
-    if (difX)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difY)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosY = ImGui::GetCursorScreenPos();
-
-    const bool edited_y = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, min, max, settings.format); });
+    fields.next();
+    const bool edited_y = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, min, max, inspectorrow::displayFormat(("##input_y_"+id).c_str(), newValue.y, settings.format, fields.fieldWidth(), difY)); });
     const std::vector<double> perObject_y = perObjectValues(edited_y, entities, [&](Entity e) { return eValue[e].y; }, settings.unit);
     if (edited_y){
         // each object's value: the field's, or its own result of a per-object expression
@@ -428,31 +340,10 @@ void editor::InspectorWindow::propertyRowVector3(RowPropertyType type, Component
         }
     }
 
-    // Draw green bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosY.x + 2, inputPosY.y + 2);
-        float inputHeightY = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosY.x + 2 + colorBarWidth, inputPosY.y + inputHeightY - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[1]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Y");
-    }
+    if (settings.showColors) inspectorrow::axisBar(1);
 
-    if (difY)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difZ)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosZ = ImGui::GetCursorScreenPos();
-
-    const bool edited_z = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_z_"+id).c_str(), &(newValue.z), settings.stepSize, min, max, settings.format); });
+    fields.next();
+    const bool edited_z = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_z_"+id).c_str(), &(newValue.z), settings.stepSize, min, max, inspectorrow::displayFormat(("##input_z_"+id).c_str(), newValue.z, settings.format, fields.fieldWidth(), difZ)); });
     const std::vector<double> perObject_z = perObjectValues(edited_z, entities, [&](Entity e) { return eValue[e].z; }, settings.unit);
     if (edited_z){
         // each object's value: the field's, or its own result of a per-object expression
@@ -471,22 +362,7 @@ void editor::InspectorWindow::propertyRowVector3(RowPropertyType type, Component
         }
     }
 
-    // Draw blue bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosZ.x + 2, inputPosZ.y + 2);
-        float inputHeightZ = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosZ.x + 2 + colorBarWidth, inputPosZ.y + inputHeightZ - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[2]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Z");
-    }
-
-    if (difZ)
-        ImGui::PopStyleColor();
+    if (settings.showColors) inspectorrow::axisBar(2);
 
     ImGui::EndGroup();
 }
@@ -522,7 +398,7 @@ void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std
     if (defArr){
         defChanged = compareVectorFloat((float*)&newValue, defArr, 4, compThreshold);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Vector4), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Vector4>(project, sceneProject->id, entity, cpType, id, static_cast<Vector4>(defArr), settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -531,27 +407,10 @@ void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std
     }
 
     ImGui::BeginGroup();
-    ImGui::PushMultiItemsWidths(4, ImGui::CalcItemWidth());
+    inspectorrow::VectorFields fields(4, inspectorrow::valueWidth());
 
-    // Define axis colors
-    ImU32 axisColors[4] = {
-        IM_COL32(220, 60, 60, 255),   // Red for X
-        IM_COL32(60, 220, 60, 255),   // Green for Y
-        IM_COL32(60, 60, 220, 255),   // Blue for Z
-        IM_COL32(220, 220, 220, 255)  // White/Grey for W
-    };
-
-    // Get draw list for drawing inside input fields
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    float colorBarWidth = 4.0f; // Width of the colored bar
-
-    if (difX)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosX = ImGui::GetCursorScreenPos();
-
-    const bool edited_x = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, 0.0f, 0.0f, settings.format); });
+    fields.next();
+    const bool edited_x = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_x_"+id).c_str(), newValue.x, settings.format, fields.fieldWidth(), difX)); });
     const std::vector<double> perObject_x = perObjectValues(edited_x, entities, [&](Entity e) { return eValue[e].x; }, settings.unit);
     if (edited_x){
         size_t objectIndex_x = 0;
@@ -562,31 +421,10 @@ void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std
         }
     }
 
-    // Draw red bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosX.x + 2, inputPosX.y + 2);
-        float inputHeightX = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosX.x + 2 + colorBarWidth, inputPosX.y + inputHeightX - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[0]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("X");
-    }
+    if (settings.showColors) inspectorrow::axisBar(0);
 
-    if (difX)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difY)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosY = ImGui::GetCursorScreenPos();
-
-    const bool edited_y = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, 0.0f, 0.0f, settings.format); });
+    fields.next();
+    const bool edited_y = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_y_"+id).c_str(), newValue.y, settings.format, fields.fieldWidth(), difY)); });
     const std::vector<double> perObject_y = perObjectValues(edited_y, entities, [&](Entity e) { return eValue[e].y; }, settings.unit);
     if (edited_y){
         size_t objectIndex_y = 0;
@@ -597,31 +435,10 @@ void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std
         }
     }
 
-    // Draw green bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosY.x + 2, inputPosY.y + 2);
-        float inputHeightY = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosY.x + 2 + colorBarWidth, inputPosY.y + inputHeightY - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[1]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Y");
-    }
+    if (settings.showColors) inspectorrow::axisBar(1);
 
-    if (difY)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difZ)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosZ = ImGui::GetCursorScreenPos();
-
-    const bool edited_z = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_z_"+id).c_str(), &(newValue.z), settings.stepSize, 0.0f, 0.0f, settings.format); });
+    fields.next();
+    const bool edited_z = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_z_"+id).c_str(), &(newValue.z), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_z_"+id).c_str(), newValue.z, settings.format, fields.fieldWidth(), difZ)); });
     const std::vector<double> perObject_z = perObjectValues(edited_z, entities, [&](Entity e) { return eValue[e].z; }, settings.unit);
     if (edited_z){
         size_t objectIndex_z = 0;
@@ -632,31 +449,10 @@ void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std
         }
     }
 
-    // Draw blue bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosZ.x + 2, inputPosZ.y + 2);
-        float inputHeightZ = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosZ.x + 2 + colorBarWidth, inputPosZ.y + inputHeightZ - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[2]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Z");
-    }
+    if (settings.showColors) inspectorrow::axisBar(2);
 
-    if (difZ)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difW)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosW = ImGui::GetCursorScreenPos();
-
-    const bool edited_w = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_w_"+id).c_str(), &(newValue.w), settings.stepSize, 0.0f, 0.0f, settings.format); });
+    fields.next();
+    const bool edited_w = numericField(settings.unit, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_w_"+id).c_str(), &(newValue.w), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_w_"+id).c_str(), newValue.w, settings.format, fields.fieldWidth(), difW)); });
     const std::vector<double> perObject_w = perObjectValues(edited_w, entities, [&](Entity e) { return eValue[e].w; }, settings.unit);
     if (edited_w){
         size_t objectIndex_w = 0;
@@ -667,22 +463,7 @@ void editor::InspectorWindow::propertyRowVector4(ComponentType cpType, const std
         }
     }
 
-    // Draw white/grey bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosW.x + 2, inputPosW.y + 2);
-        float inputHeightW = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosW.x + 2 + colorBarWidth, inputPosW.y + inputHeightW - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[3]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("W");
-    }
-
-    if (difW)
-        ImGui::PopStyleColor();
+    if (settings.showColors) inspectorrow::axisBar(3);
 
     ImGui::EndGroup();
 }
@@ -730,7 +511,7 @@ void editor::InspectorWindow::propertyRowQuat(ComponentType cpType, const std::s
     if (defArr){
         defChanged = compareVectorFloat((float*)&qValue, defArr, 4, compThreshold);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Vector3), settings.help.c_str())){
         // Record keys a claimed Transform channel instead (animation clips 9.R5)
         if (!recordRowEdit(sceneProject, cpType, id, entities, [&](Entity entity){ (void)entity; return rotationValue(static_cast<Quaternion>(defArr)); })){
             for (Entity& entity : entities){
@@ -743,26 +524,11 @@ void editor::InspectorWindow::propertyRowQuat(ComponentType cpType, const std::s
     }
 
     ImGui::BeginGroup();
-    ImGui::PushMultiItemsWidths(3, ImGui::CalcItemWidth());
+    const std::string degrees = std::string(settings.format) + "°";
+    inspectorrow::VectorFields fields(3, inspectorrow::valueWidth());
 
-    // Define axis colors
-    ImU32 axisColors[3] = {
-        IM_COL32(220, 60, 60, 255),   // Red for X
-        IM_COL32(60, 220, 60, 255),   // Green for Y
-        IM_COL32(60, 60, 220, 255)    // Blue for Z
-    };
-
-    // Get draw list for drawing inside input fields
-    ImDrawList* drawList = ImGui::GetWindowDrawList();
-    float colorBarWidth = 4.0f; // Width of the colored bar
-
-    if (difX)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosX = ImGui::GetCursorScreenPos();
-
-    const bool edited_x = numericField(NumericUnit::Degrees, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, 0.0f, 0.0f, (std::string(settings.format) + "°").c_str()); });
+    fields.next();
+    const bool edited_x = numericField(NumericUnit::Degrees, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_x_"+id).c_str(), &(newValue.x), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_x_"+id).c_str(), newValue.x, degrees.c_str(), fields.fieldWidth(), difX)); });
     const std::vector<double> perObject_x = perObjectValues(edited_x, entities, [&](Entity e) { return eValue[e].x; }, NumericUnit::Degrees);
     if (edited_x){
         // each object's value: the field's, or its own result of a per-object expression
@@ -779,31 +545,10 @@ void editor::InspectorWindow::propertyRowQuat(ComponentType cpType, const std::s
         }
     }
 
-    // Draw red bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosX.x + 2, inputPosX.y + 2);
-        float inputHeightX = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosX.x + 2 + colorBarWidth, inputPosX.y + inputHeightX - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[0]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("X");
-    }
+    if (settings.showColors) inspectorrow::axisBar(0);
 
-    if (difX)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difY)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosY = ImGui::GetCursorScreenPos();
-
-    const bool edited_y = numericField(NumericUnit::Degrees, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, 0.0f, 0.0f, "%.2f°"); });
+    fields.next();
+    const bool edited_y = numericField(NumericUnit::Degrees, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_y_"+id).c_str(), &(newValue.y), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_y_"+id).c_str(), newValue.y, degrees.c_str(), fields.fieldWidth(), difY)); });
     const std::vector<double> perObject_y = perObjectValues(edited_y, entities, [&](Entity e) { return eValue[e].y; }, NumericUnit::Degrees);
     if (edited_y){
         // each object's value: the field's, or its own result of a per-object expression
@@ -820,31 +565,10 @@ void editor::InspectorWindow::propertyRowQuat(ComponentType cpType, const std::s
         }
     }
 
-    // Draw green bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosY.x + 2, inputPosY.y + 2);
-        float inputHeightY = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosY.x + 2 + colorBarWidth, inputPosY.y + inputHeightY - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[1]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Y");
-    }
+    if (settings.showColors) inspectorrow::axisBar(1);
 
-    if (difY)
-        ImGui::PopStyleColor();
-
-    ImGui::SameLine();
-    if (difZ)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-
-    // Store cursor position before drawing the input
-    ImVec2 inputPosZ = ImGui::GetCursorScreenPos();
-
-    const bool edited_z = numericField(NumericUnit::Degrees, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_z_"+id).c_str(), &(newValue.z), settings.stepSize, 0.0f, 0.0f, "%.2f°"); });
+    fields.next();
+    const bool edited_z = numericField(NumericUnit::Degrees, entities.size(), false, [&]() { return ImGui::DragFloat(("##input_z_"+id).c_str(), &(newValue.z), settings.stepSize, 0.0f, 0.0f, inspectorrow::displayFormat(("##input_z_"+id).c_str(), newValue.z, degrees.c_str(), fields.fieldWidth(), difZ)); });
     const std::vector<double> perObject_z = perObjectValues(edited_z, entities, [&](Entity e) { return eValue[e].z; }, NumericUnit::Degrees);
     if (edited_z){
         // each object's value: the field's, or its own result of a per-object expression
@@ -861,22 +585,7 @@ void editor::InspectorWindow::propertyRowQuat(ComponentType cpType, const std::s
         }
     }
 
-    // Draw blue bar inside the input field
-    if (settings.showColors) {
-        ImVec2 barMin(inputPosZ.x + 2, inputPosZ.y + 2);
-        float inputHeightZ = ImGui::GetItemRectSize().y;
-        ImVec2 barMax(inputPosZ.x + 2 + colorBarWidth, inputPosZ.y + inputHeightZ - 2);
-        drawList->AddRectFilled(
-            barMin,
-            barMax,
-            axisColors[2]
-        );
-        if (ImGui::IsMouseHoveringRect(barMin, barMax))
-            ImGui::SetTooltip("Z");
-    }
-
-    if (difZ)
-        ImGui::PopStyleColor();
+    if (settings.showColors) inspectorrow::axisBar(2);
 
     ImGui::EndGroup();
 }
@@ -899,7 +608,7 @@ void editor::InspectorWindow::propertyRowAsset(ComponentType cpType, const std::
     }
     if (value){
         const AssetRef current = *value;
-        if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defArr && current != *defArr, settings.child)){
+        if (propertyHeader(label, settings.secondColSize, defArr && current != *defArr, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str())){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<AssetRef>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -1007,12 +716,14 @@ void editor::InspectorWindow::propertyRowString(RowPropertyType type, ComponentT
     std::vector<char> buffer(newValue.begin(), newValue.end());
     buffer.resize(std::max((size_t)1024, newValue.size() + 256));
     buffer[newValue.size()] = '\0';
+    // values that differ: a dash, and typing starts an empty text for all of them
+    if (dif) buffer[0] = '\0';
 
     bool defChanged = false;
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1020,22 +731,25 @@ void editor::InspectorWindow::propertyRowString(RowPropertyType type, ComponentT
         }
     }
 
+    // the field and its suggestions are one item: when the typing ends is asked of the row's last item
+    ImGui::SetNextItemWidth(inspectorrow::valueWidth());
+    ImGui::BeginGroup();
     if (dif)
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
 
     bool inputChanged = false;
     const bool suggestions = settings.stringSuggestions && type == RowPropertyType::String;
     if (type == RowPropertyType::MultilineString){
-        inputChanged = ImGui::InputTextMultiline(("##input_string_"+id).c_str(), buffer.data(), buffer.size(), ImVec2(0, ImGui::GetTextLineHeight() * 6));
+        inputChanged = ImGui::InputTextMultiline(("##input_string_"+id).c_str(), buffer.data(), buffer.size(), ImVec2(inspectorrow::valueWidth(), ImGui::GetTextLineHeight() * 6));
     }else{
         if (suggestions)
             ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x));
         if (settings.stringChoices){
             // a fixed set of values: the row's value is one of them (another shows as it is)
-            std::string shown = dif ? std::string("-") : newValue;
+            std::string shown = dif ? std::string("\xE2\x80\x94") : newValue;
             for (const auto& [choice, name] : *settings.stringChoices)
                 if (!dif && choice == newValue) shown = name;
-            if (ImGui::BeginCombo(("##input_string_"+id).c_str(), shown.c_str())){
+            if (inspectorrow::beginCombo(("##input_string_"+id).c_str(), shown)){
                 for (const auto& [choice, name] : *settings.stringChoices){
                     if (ImGui::Selectable(name.c_str(), !dif && choice == newValue) && (dif || choice != newValue)){
                         for (Entity& entity : entities){
@@ -1048,7 +762,7 @@ void editor::InspectorWindow::propertyRowString(RowPropertyType type, ComponentT
                 ImGui::EndCombo();
             }
         }else{
-            inputChanged = ImGui::InputText(("##input_string_"+id).c_str(), buffer.data(), buffer.size());
+            inputChanged = ImGui::InputTextWithHint(("##input_string_"+id).c_str(), dif ? "\xE2\x80\x94" : "", buffer.data(), buffer.size());
         }
     }
 
@@ -1081,6 +795,7 @@ void editor::InspectorWindow::propertyRowString(RowPropertyType type, ComponentT
             ImGui::EndPopup();
         }
     }
+    ImGui::EndGroup();
 }
 
 void editor::InspectorWindow::propertyRowStringSet(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1096,7 +811,7 @@ void editor::InspectorWindow::propertyRowStringSet(ComponentType cpType, const s
         any = true;
     }
     const bool defChanged = defaults && first != *defaults;
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<std::vector<std::string>>(project, sceneProject->id, entity, cpType, id, *defaults, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1105,9 +820,9 @@ void editor::InspectorWindow::propertyRowStringSet(ComponentType cpType, const s
     }
     std::string shown;
     for (const std::string& value : first) shown += (shown.empty() ? "" : ", ") + value;
-    if (dif) shown = "-";
+    if (dif) shown = "\xE2\x80\x94";
     else if (shown.empty()) shown = "None";
-    if (ImGui::BeginCombo(("##input_set_"+id).c_str(), shown.c_str())){
+    if (inspectorrow::beginCombo(("##input_set_"+id).c_str(), shown)){
         for (const auto& [choice, name] : *settings.stringChoices){
             bool on = std::find(first.begin(), first.end(), choice) != first.end();
             if (ImGui::Selectable(name.c_str(), on, ImGuiSelectableFlags_DontClosePopups)){
@@ -1147,7 +862,7 @@ void editor::InspectorWindow::propertyRowBool(ComponentType cpType, const std::s
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Toggle), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<bool>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1155,20 +870,15 @@ void editor::InspectorWindow::propertyRowBool(ComponentType cpType, const std::s
         }
     }
 
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+    if (dif) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     if (ImGui::Checkbox(("##checkbox_"+id).c_str(), &newValue)){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<bool>(project, sceneProject->id, entity, cpType, id, newValue, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    if (dif)
-        ImGui::PopStyleColor();
+    if (dif) ImGui::PopItemFlag();
 
-    if (!settings.help.empty()){
-        ImGui::SameLine(); helpMarker(settings.help);
-    }
 }
 
 void editor::InspectorWindow::propertyRowFloat(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1201,7 +911,7 @@ void editor::InspectorWindow::propertyRowFloat(RowPropertyType type, ComponentTy
             defChanged = (newValue != *defArr);
         }
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(settings.floatMin < settings.floatMax ? inspectorrow::Field::Slider : inspectorrow::Field::Number), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1224,17 +934,18 @@ void editor::InspectorWindow::propertyRowFloat(RowPropertyType type, ComponentTy
         newFormat = std::string(settings.format) + "°";
     }
 
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
     const NumericUnit floatUnit = type == RowPropertyType::HalfCone ? NumericUnit::Degrees : settings.unit;
     // a property with a range is a slider (logarithmic when it says so)
     const bool slider = type != RowPropertyType::HalfCone && settings.floatMin < settings.floatMax;
+    const std::string fieldId = "##input_float_" + id;
+    const char* shownFormat = inspectorrow::displayFormat(fieldId.c_str(), newValue, newFormat.c_str(), inspectorrow::valueWidth(), dif);
+    if (!slider) inspectorrow::labelDrags(fieldId.c_str());
     const bool editedFloat = numericField(floatUnit, entities.size(), false, [&]() {
         if (slider){
             ImGuiSliderFlags flags = ImGuiSliderFlags_AlwaysClamp | (settings.logarithmic ? ImGuiSliderFlags_Logarithmic : 0);
-            return ImGui::SliderFloat(("##input_float_"+id).c_str(), &newValue, settings.floatMin, settings.floatMax, newFormat.c_str(), flags);
+            return ImGui::SliderFloat(fieldId.c_str(), &newValue, settings.floatMin, settings.floatMax, shownFormat, flags);
         }
-        return ImGui::DragFloat(("##input_float_"+id).c_str(), &newValue, settings.stepSize, v_min, v_max, newFormat.c_str());
+        return ImGui::DragFloat(fieldId.c_str(), &newValue, settings.stepSize, v_min, v_max, shownFormat);
     });
     const std::vector<double> perObjectFloat = perObjectValues(editedFloat, entities, [&](Entity e) { return eValue[e]; }, floatUnit);
     if (editedFloat){
@@ -1249,12 +960,7 @@ void editor::InspectorWindow::propertyRowFloat(RowPropertyType type, ComponentTy
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    if (dif)
-        ImGui::PopStyleColor();
 
-    if (!settings.help.empty()){
-        ImGui::SameLine(); helpMarker(settings.help);
-    }
 }
 
 void editor::InspectorWindow::propertyRowDouble(RowPropertyType type, ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1279,7 +985,7 @@ void editor::InspectorWindow::propertyRowDouble(RowPropertyType type, ComponentT
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Number), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<double>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1296,20 +1002,16 @@ void editor::InspectorWindow::propertyRowDouble(RowPropertyType type, ComponentT
         maxPtr = &v_max;
     }
 
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    if (ImGui::DragScalar(("##input_double_"+id).c_str(), ImGuiDataType_Double, &newValue, settings.stepSize, minPtr, maxPtr, settings.format)){
+    const std::string fieldId = "##input_double_" + id;
+    inspectorrow::labelDrags(fieldId.c_str());
+    if (ImGui::DragScalar(fieldId.c_str(), ImGuiDataType_Double, &newValue, settings.stepSize, minPtr, maxPtr,
+                          inspectorrow::displayFormat(fieldId.c_str(), newValue, settings.format, inspectorrow::valueWidth(), dif))){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<double>(project, sceneProject->id, entity, cpType, id, newValue, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    if (dif)
-        ImGui::PopStyleColor();
 
-    if (!settings.help.empty()){
-        ImGui::SameLine(); helpMarker(settings.help);
-    }
 }
 
 void editor::InspectorWindow::propertyRowLayerMask(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1326,7 +1028,7 @@ void editor::InspectorWindow::propertyRowLayerMask(ComponentType cpType, const s
     const unsigned int value = eValue[entities[0]];
 
     bool defChanged = defArr && (dif || value != *defArr);
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1348,11 +1050,7 @@ void editor::InspectorWindow::propertyRowLayerMask(ComponentType cpType, const s
         finishProperty = true;
     };
 
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    const bool comboOpen = ImGui::BeginCombo(("##layermask_" + id).c_str(), dif ? "-" : layerMaskLabel(value).c_str());
-    if (dif)
-        ImGui::PopStyleColor();
+    const bool comboOpen = inspectorrow::beginCombo(("##layermask_" + id).c_str(), dif ? "\xE2\x80\x94" : layerMaskLabel(value));
     if (comboOpen){
         // Unity's mask field: toggles keep the list open, Nothing and Everything set every bit
         ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
@@ -1386,9 +1084,6 @@ void editor::InspectorWindow::propertyRowLayerMask(ComponentType cpType, const s
         ImGui::EndCombo();
     }
 
-    if (!settings.help.empty()){
-        ImGui::SameLine(); helpMarker(settings.help);
-    }
 }
 
 void editor::InspectorWindow::propertyRowUInt(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1413,7 +1108,7 @@ void editor::InspectorWindow::propertyRowUInt(ComponentType cpType, const std::s
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Number), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1421,16 +1116,15 @@ void editor::InspectorWindow::propertyRowUInt(ComponentType cpType, const std::s
         }
     }
 
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    if (ImGui::DragInt(("##input_uint_"+id).c_str(), (int*)&newValue, static_cast<int>(ceil(settings.stepSize)), 0.0f, INT_MAX)){
+    const std::string fieldId = "##input_uint_" + id;
+    inspectorrow::labelDrags(fieldId.c_str());
+    if (ImGui::DragInt(fieldId.c_str(), (int*)&newValue, static_cast<int>(ceil(settings.stepSize)), 0, INT_MAX,
+                       inspectorrow::displayFormat(fieldId.c_str(), newValue, "%d", inspectorrow::valueWidth(), dif))){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, newValue, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    if (dif)
-        ImGui::PopStyleColor();
 }
 
 void editor::InspectorWindow::propertyRowInt(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1455,7 +1149,7 @@ void editor::InspectorWindow::propertyRowInt(ComponentType cpType, const std::st
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Number), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1463,14 +1157,15 @@ void editor::InspectorWindow::propertyRowInt(ComponentType cpType, const std::st
         }
     }
 
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
     // Clamp (drag and typed) only when a real range is configured; otherwise stay
     // unbounded as before (ImGui treats min == max as "no limit").
     const bool clampInt = settings.intMax > settings.intMin;
+    const std::string fieldId = "##input_int_" + id;
+    inspectorrow::labelDrags(fieldId.c_str());
     const bool editedInt = numericField(settings.unit, entities.size(), true, [&]() {
-        return ImGui::DragInt(("##input_int_"+id).c_str(), &newValue, static_cast<int>(ceil(settings.stepSize)),
-                              clampInt ? settings.intMin : 0, clampInt ? settings.intMax : 0, "%d",
+        return ImGui::DragInt(fieldId.c_str(), &newValue, static_cast<int>(ceil(settings.stepSize)),
+                              clampInt ? settings.intMin : 0, clampInt ? settings.intMax : 0,
+                              inspectorrow::displayFormat(fieldId.c_str(), newValue, "%d", inspectorrow::valueWidth(), dif),
                               clampInt ? ImGuiSliderFlags_AlwaysClamp : 0);
     });
     const std::vector<double> perObjectInt = perObjectValues(editedInt, entities, [&](Entity e) { return eValue[e]; }, settings.unit, true);
@@ -1485,8 +1180,6 @@ void editor::InspectorWindow::propertyRowInt(ComponentType cpType, const std::st
             submitRowCommand(sceneProject, cpType, id);
         }
     }
-    if (dif)
-        ImGui::PopStyleColor();
 }
 
 void editor::InspectorWindow::propertyRowColor3L(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold){
@@ -1511,7 +1204,7 @@ void editor::InspectorWindow::propertyRowColor3L(ComponentType cpType, const std
     if (defArr){
         defChanged = compareVectorFloat((float*)value, defArr, 3, compThreshold);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Color), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Vector3>(project, sceneProject->id, entity, cpType, id, static_cast<Vector3>(defArr), settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1552,7 +1245,7 @@ void editor::InspectorWindow::propertyRowCurve(ComponentType cpType, const std::
         value = &eValue[entity];
     }
     const bool defChanged = defValue && value && *value != *defValue;
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent) && defValue){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str()) && defValue){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Curve>(project, sceneProject->id, entity, cpType, id, *defValue, settings.onValueChanged);
             CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -1599,7 +1292,7 @@ void editor::InspectorWindow::propertyRowColor4L(ComponentType cpType, const std
     if (defArr){
         defChanged = compareVectorFloat((float*)value, defArr, 4, compThreshold);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Color), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Vector4>(project, sceneProject->id, entity, cpType, id, static_cast<Vector4>(defArr), settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1657,7 +1350,7 @@ void editor::InspectorWindow::propertyRowIntSlider(RowPropertyType type, Compone
             defChanged = (newValue != *static_cast<unsigned int*>(defArr));
         }
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Slider), settings.help.c_str())){
         for (Entity& entity : entities){
             if (type == RowPropertyType::IntSlider) {
                 cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, *static_cast<int*>(defArr), settings.onValueChanged);
@@ -1683,7 +1376,8 @@ void editor::InspectorWindow::propertyRowIntSlider(RowPropertyType type, Compone
 
     // Create format string with current value
     char formatStr[32];
-    snprintf(formatStr, sizeof(formatStr), "%d", (*sliderValues)[currentIndex]);
+    if (dif) snprintf(formatStr, sizeof(formatStr), "\xE2\x80\x94");
+    else snprintf(formatStr, sizeof(formatStr), "%d", (*sliderValues)[currentIndex]);
 
     if (ImGui::SliderInt(("##intslider_"+id).c_str(), &currentIndex, 0, static_cast<int>(sliderValues->size() - 1), formatStr)) {
         int newSliderValue = (*sliderValues)[currentIndex];
@@ -1744,7 +1438,12 @@ void editor::InspectorWindow::propertyRowEnum(ComponentType cpType, const std::s
         }
         defChanged = (item_current != item_default);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    std::vector<const char*> names;
+    for (const auto& entry : *enumEntries) {
+        names.push_back(entry.name);
+    }
+    const float rowNeed = inspectorrow::needCombo(names);
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, rowNeed, settings.help.c_str())){
         for (Entity& entity : entities){
             int defValue = (*enumEntries)[item_default].value;
             cmd = new PropertyCmd<int>(project, sceneProject->id, entity, cpType, id, defValue, settings.onValueChanged);
@@ -1753,21 +1452,12 @@ void editor::InspectorWindow::propertyRowEnum(ComponentType cpType, const std::s
         }
     }
 
-    // Build names array
-    std::vector<const char*> names;
-    for (const auto& entry : *enumEntries) {
-        names.push_back(entry.name);
-    }
-
-    if (dif)
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
     bool chosen = false;
-    if (settings.enumExtraLabel) {
+    if (settings.enumExtraLabel || dif) {
         // a value not among the entries (a removed Sorting Layer) shows as its number
-        const bool known = !enumEntries->empty() && (*enumEntries)[(size_t)item_current].value == *value;
-        const std::string preview = known ? std::string(names[(size_t)item_current]) : std::to_string(*value);
-        ImGui::SetNextItemWidth(-1.0f);
-        if (ImGui::BeginCombo(("##combo_" + id).c_str(), preview.c_str())) {
+        const bool known = !dif && !enumEntries->empty() && (*enumEntries)[(size_t)item_current].value == *value;
+        const std::string preview = dif ? std::string("\xE2\x80\x94") : known ? std::string(names[(size_t)item_current]) : std::to_string(*value);
+        if (inspectorrow::beginCombo(("##combo_" + id).c_str(), preview)) {
             for (size_t i = 0; i < names.size(); i++) {
                 const bool selected = known && (int)i == item_current;
                 if (ImGui::Selectable(names[i], selected) && !selected) {
@@ -1775,9 +1465,11 @@ void editor::InspectorWindow::propertyRowEnum(ComponentType cpType, const std::s
                     chosen = true;
                 }
             }
-            ImGui::Separator();
-            if (ImGui::Selectable(settings.enumExtraLabel) && settings.enumExtraAction)
-                settings.enumExtraAction();
+            if (settings.enumExtraLabel) {
+                ImGui::Separator();
+                if (ImGui::Selectable(settings.enumExtraLabel) && settings.enumExtraAction)
+                    settings.enumExtraAction();
+            }
             ImGui::EndCombo();
         }
     } else {
@@ -1792,8 +1484,6 @@ void editor::InspectorWindow::propertyRowEnum(ComponentType cpType, const std::s
         }
         finishProperty = true;
     }
-    if (dif)
-        ImGui::PopStyleColor();
 }
 
 void editor::InspectorWindow::propertyRowEase(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings){
@@ -1835,18 +1525,18 @@ void editor::InspectorWindow::propertyRowEase(ComponentType cpType, const std::s
         defChanged = (currentType != defaultType);
     }
 
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    std::vector<const char*> names;
+    for (const auto& entry : *enumEntries) {
+        names.push_back(entry.name);
+    }
+    const float rowNeed = inspectorrow::needCombo(names);
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, rowNeed, settings.help.c_str())){
         for (Entity& entity : entities){
             Ease defaultEase(static_cast<EaseType>((*enumEntries)[item_default].value));
             cmd = new PropertyCmd<Ease>(project, sceneProject->id, entity, cpType, id, defaultEase, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
             finishProperty = true;
         }
-    }
-
-    std::vector<const char*> names;
-    for (const auto& entry : *enumEntries) {
-        names.push_back(entry.name);
     }
 
     if (dif)
@@ -1880,7 +1570,7 @@ void editor::InspectorWindow::propertyRowGradient(ComponentType cpType, const st
         value = &eValue[entity];
     }
     const bool defChanged = defValue && value && *value != *defValue;
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent) && defValue){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str()) && defValue){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Gradient>(project, sceneProject->id, entity, cpType, id, *defValue, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1900,10 +1590,6 @@ void editor::InspectorWindow::propertyRowGradient(ComponentType cpType, const st
             submitRowCommand(sceneProject, cpType, id);
         }
         if (gradientPhase == ui::EditPhase::Applied) finishProperty = true;
-    }
-    if (!settings.help.empty()){
-        ImGui::SameLine();
-        helpMarker(settings.help);
     }
 }
 
@@ -1929,7 +1615,7 @@ void editor::InspectorWindow::propertyRowFont(ComponentType cpType, const std::s
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Object), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<FontArray>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -1990,7 +1676,10 @@ void editor::InspectorWindow::propertyRowTexture(ComponentType cpType, const std
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    // room for the start of the name beside its buttons
+    const int shownButtons = (settings.allowCameraTexture ? 3 : 1) + (settings.extraButton ? 1 : 0) + (newValue.empty() || !settings.allowTextureSettings ? 0 : 1);
+    const float textureNeed = responsive::em(shownButtons > 3 ? 3.0f : 5.0f) + shownButtons * (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, textureNeed, settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -2066,15 +1755,15 @@ void editor::InspectorWindow::propertyRowTexture(ComponentType cpType, const std
         }
     }
 
-    float textWidth = ImGui::CalcTextSize(texName.c_str()).x;
     float availWidth = ImGui::GetContentRegionAvail().x;
-    ImGui::SetCursorPosX(availWidth - textWidth - 2);
+    const std::string shownName = responsive::middle(texName, availWidth - 4.0f);
+    ImGui::SetCursorPosX(std::max(2.0f, availWidth - ImGui::CalcTextSize(shownName.c_str()).x - 2.0f));
     ImGui::SetCursorPosY(ImGui::GetStyle().FramePadding.y);
     if (!missingTooltip.empty())
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
     else if (dif)
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    ImGui::Text("%s", texName.c_str());
+    ImGui::TextUnformatted(shownName.c_str());
     if (!missingTooltip.empty() || dif)
         ImGui::PopStyleColor();
 
@@ -2229,10 +1918,10 @@ void editor::InspectorWindow::propertyRowTexture(ComponentType cpType, const std
         EditorModal::message("Selected file must be within the assets directory.");
         ImGui::Separator();
 
-        float buttonWidth = 120;
+        const float buttonWidth = Theme::dpi(120.0f);
         float windowWidth = ImGui::GetWindowSize().x;
         ImGui::SetCursorPosX((windowWidth - buttonWidth) * 0.5f);
-        if (EditorModal::button("OK", "ok", ImVec2(120, 0))) {
+        if (EditorModal::button("OK", "ok", ImVec2(buttonWidth, 0))) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndPopup();
@@ -2266,7 +1955,7 @@ void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const
     if (defArr){
         defChanged = (newValue != *defArr);
     }
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Object), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<Texture>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -2291,14 +1980,18 @@ void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const
 
     bool& singleMode = textureCubeSingleMode[id];
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Mode");
-    ImGui::SameLine();
+    // "Mode" beside its dropdown where both are whole
+    const float modeWidth = ImGui::CalcTextSize("Mode").x + ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::GetContentRegionAvail().x - modeWidth >= textfit::buttonWidth("Separate files") + ImGui::GetFrameHeight()) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Mode");
+        ImGui::SameLine();
+    }
     {
         static const char* modeItems[] = {"Cubemap file", "Separate files"};
         int modeIndex = singleMode ? 0 : 1;
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##cube_mode", &modeIndex, modeItems, IM_ARRAYSIZE(modeItems))){
+        if (textfit::combo("##cube_mode", &modeIndex, modeItems, IM_ARRAYSIZE(modeItems))){
             singleMode = (modeIndex == 0);
 
             for (Entity& entity : entities){
@@ -2351,13 +2044,13 @@ void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const
         ImGui::BeginChild("textureframe", ImVec2(- iconButtonWidth - ImGui::GetStyle().ItemSpacing.x, rowHeight),
             false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-        float textWidth = ImGui::CalcTextSize(cubeName.c_str()).x;
         float availWidth = ImGui::GetContentRegionAvail().x;
-        ImGui::SetCursorPosX(availWidth - textWidth - 2);
+        const std::string shownName = responsive::middle(cubeName, availWidth - 4.0f);
+        ImGui::SetCursorPosX(std::max(2.0f, availWidth - ImGui::CalcTextSize(shownName.c_str()).x - 2.0f));
         ImGui::SetCursorPosY(ImGui::GetStyle().FramePadding.y);
         if (dif)
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        ImGui::Text("%s", cubeName.c_str());
+        ImGui::TextUnformatted(shownName.c_str());
         if (dif)
             ImGui::PopStyleColor();
 
@@ -2405,10 +2098,10 @@ void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const
             EditorModal::message("Selected file must be within the assets directory.");
             ImGui::Separator();
 
-            float buttonWidth = 120;
+            const float buttonWidth = Theme::dpi(120.0f);
             float windowWidth = ImGui::GetWindowSize().x;
             ImGui::SetCursorPosX((windowWidth - buttonWidth) * 0.5f);
-            if (EditorModal::button("OK", "ok", ImVec2(120, 0))) {
+            if (EditorModal::button("OK", "ok", ImVec2(buttonWidth, 0))) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -2466,13 +2159,13 @@ void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const
             ImGui::BeginChild("textureframe", ImVec2(- iconButtonWidth - ImGui::GetStyle().ItemSpacing.x, rowHeight),
                 false, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-            float textWidth = ImGui::CalcTextSize(faceName.c_str()).x;
             float availWidth = ImGui::GetContentRegionAvail().x;
-            ImGui::SetCursorPosX(availWidth - textWidth - 2);
+            const std::string shownName = responsive::middle(faceName, availWidth - 4.0f);
+            ImGui::SetCursorPosX(std::max(2.0f, availWidth - ImGui::CalcTextSize(shownName.c_str()).x - 2.0f));
             ImGui::SetCursorPosY(ImGui::GetStyle().FramePadding.y);
             if (dif)
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-            ImGui::Text("%s", faceName.c_str());
+            ImGui::TextUnformatted(shownName.c_str());
             if (dif)
                 ImGui::PopStyleColor();
 
@@ -2522,10 +2215,10 @@ void editor::InspectorWindow::propertyRowTextureCube(ComponentType cpType, const
                 EditorModal::message("Selected file must be within the assets directory.");
                 ImGui::Separator();
 
-                float buttonWidth = 120;
+                const float buttonWidth = Theme::dpi(120.0f);
                 float windowWidth = ImGui::GetWindowSize().x;
                 ImGui::SetCursorPosX((windowWidth - buttonWidth) * 0.5f);
-                if (EditorModal::button("OK", "ok", ImVec2(120, 0))) {
+                if (EditorModal::button("OK", "ok", ImVec2(buttonWidth, 0))) {
                     ImGui::CloseCurrentPopup();
                 }
                 ImGui::EndPopup();
@@ -2558,7 +2251,7 @@ void editor::InspectorWindow::propertyRowLocalEntity(ComponentType cpType, const
     Entity newValue = value ? *value : NULL_ENTITY;
     bool defChanged = (defVal && newValue != *defVal);
 
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Object), settings.help.c_str())){
         for (Entity& entity : entities){
             cmd = new PropertyCmd<unsigned int>(project, sceneProject->id, entity, cpType, id, *defVal, settings.onValueChanged);
             submitRowCommand(sceneProject, cpType, id);
@@ -2581,19 +2274,19 @@ void editor::InspectorWindow::propertyRowLocalEntity(ComponentType cpType, const
     if (different || invalidSelection) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
         if (different) {
-            entityName = "---";
+            entityName = "\xE2\x80\x94";
         }
     }
 
     std::string buttonLabel = ICON_FA_CIRCLE_DOT " " + entityName + "##local_entity_" + id;
     float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
     float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_XMARK).x;
-    float availableWidth = settings.secondColSize > 0 ? settings.secondColSize : ImGui::GetContentRegionAvail().x;
+    const float availableWidth = inspectorrow::valueWidth();
     ImVec2 inputSize = ImVec2(std::max(0.0f, availableWidth - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2), 0);
 
     std::string pickerPopupId = "##ep_" + id;
 
-    if (ImGui::Button(buttonLabel.c_str(), inputSize)) {
+    if (textfit::button(buttonLabel.c_str(), inputSize)) {
         if (newValue != NULL_ENTITY && sceneProject->scene->isEntityCreated(newValue)) {
             project->clearSelectedEntities(sceneProject->id);
             project->addSelectedEntity(sceneProject->id, newValue);
@@ -2734,7 +2427,7 @@ void editor::InspectorWindow::propertyRowExternalEntity(ComponentType cpType, co
     uint32_t currentSceneId = !entities.empty() ? eSceneId[entities[0]] : 0;
     bool defChanged = (defVal && newValue != *defVal);
 
-    if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+    if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Object), settings.help.c_str())){
         for (Entity& entity : entities){
             // Write entity and sceneId as one command so prefab propagation sees the
             // complete reference (a split write would propagate a stale sceneId).
@@ -2776,7 +2469,7 @@ void editor::InspectorWindow::propertyRowExternalEntity(ComponentType cpType, co
     if (different || invalidSelection) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
         if (different) {
-            entityName = "---";
+            entityName = "\xE2\x80\x94";
             sceneSuffix = "";
         } else if (invalidSelection) {
             entityName = "GameObject " + std::to_string(newValue);
@@ -2789,7 +2482,7 @@ void editor::InspectorWindow::propertyRowExternalEntity(ComponentType cpType, co
     std::string buttonLabel = ICON_FA_CIRCLE_DOT " " + displayLabel + "##ext_entity_" + id;
     float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
     float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_XMARK).x;
-    ImVec2 inputSize = ImVec2(ImGui::GetContentRegionAvail().x - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
+    ImVec2 inputSize = ImVec2(inspectorrow::valueWidth() - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
     // S106 R114: room for Pick in Scene
     inputSize.x -= ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
 
@@ -2800,7 +2493,7 @@ void editor::InspectorWindow::propertyRowExternalEntity(ComponentType cpType, co
 
     std::string extPickerPopupId = "##ep_ext_" + id;
 
-    if (ImGui::Button(buttonLabel.c_str(), inputSize)) {
+    if (textfit::button(buttonLabel.c_str(), inputSize)) {
         if (resolvedScene && newValue != NULL_ENTITY) {
             uint32_t selectSceneId = (currentSceneId != 0) ? currentSceneId : sceneProject->id;
             project->clearSelectedEntities(selectSceneId);

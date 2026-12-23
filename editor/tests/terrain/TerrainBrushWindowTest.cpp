@@ -7,8 +7,12 @@
 
 #include "command/CommandHistory.h"
 #include "terrain/TerrainOverlay.h"
+#include "util/Util.h"
 #include "window/HeightImportFields.h"
 #include "window/TerrainEditWindow.h"
+#include "window/TerrainFoliagePanel.h"
+
+#include "imgui.h"
 
 namespace TerrainBrushWindowTest_cpp {
 
@@ -114,6 +118,18 @@ TEST_F(TerrainBrushWindowTest, PaintByRulesPreviewLeavesTheMaps) {
     EXPECT_TRUE(terrain().blendMaps.empty() || terrain().blendMaps[0].empty()) << "the terrain got no blend map";
     TerrainOverlay::clearPreview(scene->scene, terrainEntity);
     EXPECT_EQ(bake(), before) << "cleared, the overlay shows the terrain again";
+}
+
+// Paint Trees takes every model of a drop, and nothing else of it
+TEST(TerrainBrushWindow, ADropGivesItsModelsAsTrees) {
+    const std::string files("assets/pine.glb\0assets/bark.png\0assets/BIRCH.FBX\0", 49);
+    ImGuiPayload payload;
+    payload.Data = const_cast<char*>(files.data());
+    payload.DataSize = static_cast<int>(files.size());
+    const std::vector<std::string> dropped = Util::getStringsFromPayload(&payload);
+    ASSERT_EQ(dropped.size(), 3u);
+    EXPECT_EQ(TerrainFoliagePanel::modelsOf(dropped), (std::vector<std::string>{"assets/pine.glb", "assets/BIRCH.FBX"}));
+    EXPECT_TRUE(TerrainFoliagePanel::modelsOf({"assets/bark.png"}).empty());
 }
 
 }  // namespace TerrainBrushWindowTest_cpp

@@ -47,7 +47,8 @@ namespace jasperengine::editor {
         void drawToolbar(uint32_t sceneId);
         void drawRows(uint32_t sceneId);
         void drawOtherScenes(uint32_t sceneId);
-        void drawFooter(uint32_t sceneId);
+        void drawFooter(uint32_t sceneId, bool wraps);
+        static std::string memoryText();
         void jump(uint32_t sceneId, uint64_t entryId);
         std::string refusalOf(const UndoTimeline::EntryView& view) const;
         void drawTooltip(const UndoTimeline::EntryView& view) const;

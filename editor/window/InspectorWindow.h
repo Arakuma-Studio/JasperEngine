@@ -39,6 +39,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <memory>
 #include <set>
 #include "render/preview/MaterialRender.h"
@@ -260,6 +261,75 @@ namespace jasperengine::editor{
         // holds no reference into the scene
         std::vector<std::function<void()>> deferredCommands;
         void runDeferredCommands();
+
+        // ---- how it shows them: InspectorWindowView.cpp ----
+        // what it keeps showing while the selection changes (none: the scene's settings)
+        struct ViewLock{
+            bool on = false;
+            uint32_t sceneId = 0;
+            std::vector<Entity> entities;
+        };
+        ViewLock viewLock;
+        // the locked scene while there is something of the lock left, else null (and it unlocks)
+        SceneProject* lockedScene();
+        void drawLockBanner(SceneProject* sceneProject);
+        void drawViewButtons();
+        float viewButtonsWidth() const;
+
+        char rowSearch[96] = "";
+        bool rowSearchOpen = false;
+        bool rowSearchFocus = false;
+        bool rowSearchFound = false;
+        // the component being drawn shows only its rows the search finds
+        bool rowSearchFilters = false;
+        float rowSearchScroll = -1.0f;      // the scroll to come back to (-1: none)
+        bool rowSearchRestoring = false;
+        // the labels each component and scene section drew: what the search finds them by
+        std::map<std::string, std::set<std::string>> drawnRowLabels;
+        bool searching() const;
+        void closeSearch();
+        void drawSearchField();
+        void drawSearchResult();
+        bool componentTitleFound(ComponentType cpType) const;
+        bool componentRowFound(SceneProject* sceneProject, const std::vector<Entity>& entities, ComponentType cpType) const;
+        bool searchHidesRow(const std::string& label) const;
+        // The heading of a section of the scene's settings; false when the search finds neither it
+        // nor a row of it: the section is left out
+        bool sceneSection(const char* heading);
+
+        struct FoldRequest{
+            int frame = -1;
+            bool open = true;
+            std::optional<ComponentType> except;
+        };
+        FoldRequest foldRequest;
+        std::optional<std::pair<ComponentType, Entity>> presetsRequested;      // the component menu's Presets..., opened by its header
+        void applyFoldRequest(ComponentType cpType) const;
+        // the last height of each component shown, its header included
+        std::map<std::string, float> componentBodyHeights;
+        bool beginStickyHeader(const std::string& key, float headerTop, float headerHeight) const;
+        void endStickyHeader(bool shown, const std::string& key, ComponentType cpType, float headerTop, float headerHeight);
+        // Copy, Paste and Copy Property Path of the row's property (prefabRow's component)
+        void drawRowValueItems(const std::string& property);
+        // The row being drawn as its Paste needs it (none: a row that takes no pasted value). A
+        // pasted value goes the way of a typed one: the row's range, choices and refusals, Record,
+        // what else the edit changes, one undo step
+        struct RowPaste{
+            RowPropertyType type = RowPropertyType::Custom;
+            const RowSettings* settings = nullptr;
+            const std::vector<Entity>* entities = nullptr;
+        };
+        RowPaste rowPaste;
+        struct RowPasteScope{
+            InspectorWindow& window;
+            RowPaste outer;
+            RowPasteScope(InspectorWindow& window, RowPropertyType type, const RowSettings& settings, const std::vector<Entity>& entities)
+                : window(window), outer(window.rowPaste) { window.rowPaste = {type, &settings, &entities}; }
+            ~RowPasteScope(){ window.rowPaste = outer; }
+            RowPasteScope(const RowPasteScope&) = delete;
+            RowPasteScope& operator=(const RowPasteScope&) = delete;
+        };
+        bool pasteRowValue(const std::string& property, const std::string& text, std::string& error);
 
         bool windowOpen;
         bool focusRequested;
@@ -556,12 +626,14 @@ namespace jasperengine::editor{
         void flushDirtyMaterials(float deltaTime);
         void writeDirtyMaterial(const DirtyMaterialEntry& entry);
         template<typename T>
+        static float scenePropertyNeed(ScenePropertyInputType type);
+        template<typename T>
         void drawScenePropertyRow(SceneProject* sceneProject, const std::string& propertyName, const char* label, ScenePropertyInputType inputType, float inputWidth = -1.0f, float minValue = 0.0f, float maxValue = 1.0f, const std::string& help = "");
         // the Planar Reflections section of the scene settings (water-reflections)
-        void drawScenePlanarReflections(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawScenePlanarReflections(SceneProject* sceneProject);
         // the scene's Water Wakes map: resolution, area, fade
-        void drawSceneWaterWakes(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
-        void drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneWaterWakes(SceneProject* sceneProject);
+        void drawSceneSSAO(SceneProject* sceneProject);
         void drawSceneSSAOPreview(SceneProject& host, const SceneProject& rendered);
         void stopSSAOCompare();
         bool ssaoSecondary = false;
@@ -574,7 +646,7 @@ namespace jasperengine::editor{
             int frame = -1;
         } ssaoCompare;
         // S92: Render Mode and Anti-aliasing (MSAA) of the scene's screen HTML UI documents
-        void drawSceneHtmlUi(SceneProject* sceneProject, ImGuiTableFlags tableFlags);
+        void drawSceneHtmlUi(SceneProject* sceneProject);
     public:
         // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
         static std::string sceneLayerMaskLabel(uint32_t mask);
@@ -773,7 +845,9 @@ namespace jasperengine::editor{
         // the rows it was made for (a hash of a uniform table's member names; 0 for none)
         void beginTable(ComponentType cpType, float firstColSize, std::string nameAddon = "", uint64_t widthKey = 0);
         void endTable();
-        bool propertyHeader(std::string label, float secondColSize = -1, bool defChanged = false, bool child = false, bool indent = false);
+        // need: the width its value cannot do without (InspectorRows.h); a narrower column stacks the row
+        bool propertyHeader(std::string label, float secondColSize = -1, bool defChanged = false, bool child = false, bool indent = false,
+                            float need = 0.0f, const char* help = nullptr);
         bool propertyRow(RowPropertyType type, ComponentType cpType, std::string id, std::string label, SceneProject* sceneProject, std::vector<Entity> entities, RowSettings settings = RowSettings());
         // propertyRow keeps the edit and undo scope around the fields drawn in InspectorWindowPropertyRow.cpp.
         void propertyRowVector2(ComponentType cpType, const std::string& id, const std::string& label, SceneProject* sceneProject, std::vector<Entity>& entities, RowSettings& settings, float compThreshold);
@@ -1378,6 +1452,13 @@ namespace jasperengine::editor{
         void resetMaterialAsset();
         // Component > Add... (main menu): opens the Add Component dialog for the selection
         void requestAddComponent();
+        // Keeps showing what it shows now while the selection changes
+        void setLocked(bool locked);
+        bool isLocked() const;
+        // Opens the search over components and rows and puts the caret in it
+        void focusSearch();
+        // Folds or unfolds every component shown (except: that one the other way)
+        void foldComponents(bool open, std::optional<ComponentType> except = std::nullopt);
         // Add Component's own path (the Search palette's components): one undo step per
         // GameObject of the selection; false with *why when it cannot be added to all of them
         bool canAddComponentToSelection(ComponentType type);
@@ -1408,6 +1489,8 @@ namespace jasperengine::editor{
         // and previewed, no scene step) when Record claims it for some entities, which deletes it
         // (cmd is cleared); else added to the scene's history
         void submitRowCommand(SceneProject* sceneProject, ComponentType cpType, const std::string& id);
+        // `cmd`, with what an edit of this property changes besides it, as one command
+        Command* withRowConsequences(SceneProject* sceneProject, ComponentType cpType, const std::string& id, Command* cmd) const;
         bool recordPropertyCommand(SceneProject* sceneProject, ComponentType cpType, const std::string& id, Command* command);
         // a checkbox of a property (GameObject active, a component's enabled) set to `value`:
         // recorded for the claimed entities when Record claims it, false when it does not
@@ -1427,6 +1510,8 @@ namespace jasperengine::editor{
         static bool propertyValuesDiffer(SceneProject* sceneProject, ComponentType cpType, const std::string& id, const std::vector<Entity>& entities);
     private:
         bool addComponentRequested = false;
+        int addComponentWait = 0;     // frames it has waited for the window to be in front
+        int addComponentInFront = 0;  // and those it has been there, in a row
     };
 
 }

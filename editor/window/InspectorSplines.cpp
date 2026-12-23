@@ -7,6 +7,8 @@
 // generators' warnings naming the knot they concern.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "component/MeshComponent.h"
 #include "object/spline/Spline.h"
 #include "component/Transform.h"
@@ -24,6 +26,7 @@
 #include "spline/SplineEditor.h"
 #include "spline/SplineEvaluator.h"
 #include "subsystem/SplineSystem.h"
+#include "util/Responsive.h"
 #include "util/SplineBakeObjects.h"
 #include "util/TerrainSplineBake.h"
 #include "window/TerrainEditWindow.h"
@@ -35,27 +38,21 @@ using namespace jasperengine;
 
 namespace {
 
-    void warningText(const std::string& text){
-        ImGui::TextColored(editor::Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", text.c_str());
-    }
-
     void drawSplineWarnings(const std::vector<SplineWarning>& warnings){
         for (const SplineWarning& warning : warnings){
-            warningText(warning.message);
+            editor::inspectornotes::warning(warning.message);
         }
     }
 
     void statsLine(const SplineBuildStats& stats, bool instances){
         if (stats.pending){
-            ImGui::TextDisabled(ICON_FA_SPINNER " Building...");
+            editor::inspectornotes::dim(ICON_FA_SPINNER " Building...");
             return;
         }
         if (instances){
-            ImGui::TextDisabled("%u pieces in %u chunks, %.2f ms", stats.instances, stats.chunks, stats.buildMs);
+            editor::inspectornotes::dim("%u pieces in %u chunks, %.2f ms", stats.instances, stats.chunks, stats.buildMs);
         }else{
-            ImGui::TextDisabled("%u vertices, %u triangles in %u chunks, %.2f ms", stats.vertices, stats.triangles, stats.chunks, stats.buildMs);
+            editor::inspectornotes::dim("%u vertices, %u triangles in %u chunks, %.2f ms", stats.vertices, stats.triangles, stats.chunks, stats.buildMs);
         }
     }
 
@@ -69,7 +66,6 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
     const bool single = entities.size() == 1;
 
     RowSettings settings;
-    settings.secondColSize = 7 * ImGui::GetFontSize();
     RowSettings settingsType;
     settingsType.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineType);
     settingsType.help = "Linear: straight segments; Catmull-Rom: smooth through every knot; Bezier: shaped by each knot's handles";
@@ -79,17 +75,19 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
     beginTable(cpType, getLabelSize("Up Axis"));
     propertyRow(RowPropertyType::Enum, cpType, "type", "Type", sceneProject, entities, settingsType);
     propertyRow(RowPropertyType::Bool, cpType, "closed", "Closed", sceneProject, entities, settingsClosed);
-    if (propertyHeader("Up Axis")){
-        const bool is3D = spline.spline.upAxis().z == 0.0f;
+    {
         const char* labels[] = {"Y (3D)", "Z (2D, the XY plane)"};
-        int current = is3D ? 0 : 1;
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##upaxis", &current, labels, 2) && single){
+        propertyHeader("Up Axis", -1, false, false, false, inspectorrow::needCombo(labels, 2), "Y for 3D splines, Z for 2D splines drawn in the XY plane");
+        int current = spline.spline.upAxis().z == 0.0f ? 0 : 1;
+        // the knots are one spline's: a selection of several shows the first one's axis
+        ImGui::BeginDisabled(!single);
+        if (textfit::combo("##upaxis", &current, labels, 2)){
             SplineEditState state = SplineEditCmd::capture(spline);
             state.upAxis = current == 0 ? Vector3(0.0f, 1.0f, 0.0f) : Vector3(0.0f, 0.0f, 1.0f);
             SplineEditor::setState(project, sceneProject->id, entity, std::move(state), SplineEditKind::Edit);
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("+Y for 3D splines; +Z for 2D splines drawn in the XY plane");
+        ImGui::EndDisabled();
+        inspectorrow::help();
     }
     endTable();
 
@@ -99,6 +97,8 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
 
     // the tools
     const bool editing = editor.isEditing(sceneProject->id, entity);
+    responsive::Flow tools;
+    tools.nextButton(ICON_FA_BEZIER_CURVE " Edit Spline");
     if (editing) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
     if (ImGui::Button(ICON_FA_BEZIER_CURVE " Edit Spline")){
         if (editing){
@@ -108,9 +108,9 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
         }
     }
     if (editing) ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select and move knots in the Scene view (Esc leaves)");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Select and move knots in the Scene view (Esc leaves)");
     const bool drawing = editor.isDrawing() && editor.getDrawEntity() == entity;
+    tools.nextButton(ICON_FA_PEN " Draw");
     if (drawing) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
     if (ImGui::Button(ICON_FA_PEN " Draw")){
         if (drawing){
@@ -120,45 +120,115 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
         }
     }
     if (drawing) ImGui::PopStyleColor();
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Draw the spline in the Scene view (a stroke, or a knot per click); Enter finishes, Esc cancels");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Draw the spline in the Scene view (a stroke, or a knot per click); Enter finishes, Esc cancels");
+    beginTable(cpType, getLabelSize("Draw Mode"), "draw");
     {
         SplineEditor::DrawSettings& draw = editor.getDrawSettings();
-        int mode = draw.mode == SplineDrawMode::Freehand ? 0 : 1;
         const char* modes[] = {"Freehand", "Click"};
-        ImGui::SetNextItemWidth(6 * ImGui::GetFontSize());
-        if (ImGui::Combo("##drawmode", &mode, modes, 2)){
+        inspectorrow::row("Draw Mode", inspectorrow::needCombo(modes, 2), "Freehand: a stroke becomes the spline. Click: a knot per click");
+        int mode = draw.mode == SplineDrawMode::Freehand ? 0 : 1;
+        if (textfit::combo("##drawmode", &mode, modes, 2)){
             draw.mode = mode == 0 ? SplineDrawMode::Freehand : SplineDrawMode::Click;
         }
-        ImGui::SameLine();
-        int snap = static_cast<int>(draw.snap);
+        inspectorrow::help();
         const char* snaps[] = {"No Snap", "Snap to Terrain", "Snap to Surface"};
-        ImGui::SetNextItemWidth(8 * ImGui::GetFontSize());
-        if (ImGui::Combo("##drawsnap", &snap, snaps, 3)){
+        inspectorrow::row("Draw Snap", inspectorrow::needCombo(snaps, 3), "Where a drawn knot lands");
+        int snap = static_cast<int>(draw.snap);
+        if (textfit::combo("##drawsnap", &snap, snaps, 3)){
             draw.snap = static_cast<SplineSnap>(snap);
         }
+        inspectorrow::help();
     }
+    endTable();
 
     std::shared_ptr<SplineSystem> system = scene->findSystem<SplineSystem>();
     const Spline handle(scene, entity);
     ImGui::Text("Length: %.2f", handle.getLength());
     if (!editor.getStatus().empty() && editing){
-        warningText(editor.getStatus());
+        editor::inspectornotes::warning(editor.getStatus());
     }
 
     // the knot table: rows select (Shift/Ctrl add or toggle), values edit in local space
     const std::vector<spline::SplineKnot>& knots = spline.spline.knots();
     const bool bezier = spline.spline.type() == spline::SplineType::CubicBezier;
-    if (ImGui::CollapsingHeader("Knots", ImGuiTreeNodeFlags_DefaultOpen)){
-        const int columns = bezier ? 6 : 4;
-        if (ImGui::BeginTable("##splineknots", columns, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp |
+    if (Theme::foldoutHeader("Knots", ImGuiTreeNodeFlags_DefaultOpen)){
+        // one edit of a knot: merged while the field is held, one step after
+        spline::SplineKnot knot;
+        bool changed = false;
+        bool done = false;
+        auto beginKnot = [&](size_t i){
+            knot = knots[i];
+            changed = done = false;
+        };
+        auto positionField = [&](){
+            changed |= inspectorrow::dragVector("##p", &knot.position.x, 3, 0.05f);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        };
+        auto radiusField = [&](){
+            changed |= ImGui::DragFloat("##r", &knot.radius, 0.02f, 0.0f, 1.0e6f);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        };
+        auto rollField = [&](){
+            changed |= ImGui::DragFloat("##roll", &knot.rollDeg, 0.5f);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        };
+        auto tangentField = [&](){
+            if (inspectorrow::dragVector("##out", &knot.tangentOut.x, 3, 0.02f)){
+                changed = true;
+                spline::applyTangentMode(knot, spline::SplineHandle::Out);
+            }
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+        };
+        const char* modes[] = {"Mirrored", "Aligned", "Broken"};
+        auto modeField = [&](){
+            int mode = static_cast<int>(knot.mode);
+            if (textfit::combo("##mode", &mode, modes, 3)){
+                knot.mode = static_cast<spline::TangentMode>(mode);
+                spline::applyTangentMode(knot, spline::SplineHandle::Out);
+                changed = true;
+                done = true;
+            }
+        };
+        auto endKnot = [&](size_t i){
+            if (changed){
+                knot.radius = std::max(0.0f, knot.radius);
+                SplineEditState state = SplineEditCmd::capture(spline);
+                state.knots[i] = knot;
+                SplineEditor::setState(project, sceneProject->id, entity, std::move(state), SplineEditKind::Edit, true,
+                                       {static_cast<uint32_t>(i)});
+            }
+            if (done){
+                SplineEditor::endContinuousEdit(sceneProject->id);
+            }
+        };
+        auto clickKnot = [&](uint32_t i){
+            if (!editing){
+                editor.beginEdit(project, sceneProject->id, entity);
+            }
+            const ImGuiIO& io = ImGui::GetIO();
+            if (io.KeyCtrl || io.KeyShift){
+                editor.toggleSelected(i);
+            }else{
+                editor.setSelection({i});
+            }
+        };
+
+        // every field in the row while each keeps its digits; narrower, the rows show where the knots
+        // are and the selected one's fields are rows of their own under the list
+        const bool wide = ImGui::GetContentRegionAvail().x >= responsive::em(bezier ? 42.0f : 24.0f);
+        const int columns = !wide ? 2 : bezier ? 6 : 4;
+        if (knots.empty()){
+            textfit::wrappedDisabled("No knots yet: draw the spline in the Scene view, or add a knot here.");
+        }else if (ImGui::BeginTable(wide ? "##splineknots" : "##splineknotlist", columns, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp |
                               ImGuiTableFlags_ScrollY, ImVec2(0.0f, std::min(12.0f, 1.5f + static_cast<float>(knots.size())) * ImGui::GetFrameHeightWithSpacing()))){
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 2.0f * ImGui::GetFontSize());
             ImGui::TableSetupColumn("Position", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-            ImGui::TableSetupColumn("Radius", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            ImGui::TableSetupColumn("Roll", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            if (bezier){
+            if (wide){
+                ImGui::TableSetupColumn("Radius", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+                ImGui::TableSetupColumn("Roll", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            }
+            if (wide && bezier){
                 ImGui::TableSetupColumn("Tangent Out", ImGuiTableColumnFlags_WidthStretch, 3.0f);
                 ImGui::TableSetupColumn("Mode", ImGuiTableColumnFlags_WidthStretch, 1.5f);
             }
@@ -169,65 +239,65 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
                 ImGui::TableNextColumn();
                 const bool selected = editing && editor.isSelected(static_cast<uint32_t>(i));
                 if (ImGui::Selectable(std::to_string(i).c_str(), selected, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)){
-                    if (!editing){
-                        editor.beginEdit(project, sceneProject->id, entity);
-                    }
-                    const ImGuiIO& io = ImGui::GetIO();
-                    if (io.KeyCtrl || io.KeyShift){
-                        editor.toggleSelected(static_cast<uint32_t>(i));
-                    }else{
-                        editor.setSelection({static_cast<uint32_t>(i)});
-                    }
+                    clickKnot(static_cast<uint32_t>(i));
                 }
-                // one edit of the knot: merged while the field is held, one step after
-                spline::SplineKnot knot = knots[i];
-                bool changed = false;
-                bool done = false;
                 ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1);
-                changed |= ImGui::DragFloat3("##p", &knot.position.x, 0.05f);
-                done |= ImGui::IsItemDeactivatedAfterEdit();
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1);
-                changed |= ImGui::DragFloat("##r", &knot.radius, 0.02f, 0.0f, 1.0e6f);
-                done |= ImGui::IsItemDeactivatedAfterEdit();
-                ImGui::TableNextColumn();
-                ImGui::SetNextItemWidth(-1);
-                changed |= ImGui::DragFloat("##roll", &knot.rollDeg, 0.5f);
-                done |= ImGui::IsItemDeactivatedAfterEdit();
-                if (bezier){
+                if (wide){
+                    beginKnot(i);
+                    ImGui::SetNextItemWidth(-1);
+                    positionField();
                     ImGui::TableNextColumn();
                     ImGui::SetNextItemWidth(-1);
-                    if (ImGui::DragFloat3("##out", &knot.tangentOut.x, 0.02f)){
-                        changed = true;
-                        spline::applyTangentMode(knot, spline::SplineHandle::Out);
-                    }
-                    done |= ImGui::IsItemDeactivatedAfterEdit();
+                    radiusField();
                     ImGui::TableNextColumn();
-                    int mode = static_cast<int>(knot.mode);
-                    const char* modes[] = {"Mirrored", "Aligned", "Broken"};
                     ImGui::SetNextItemWidth(-1);
-                    if (ImGui::Combo("##mode", &mode, modes, 3)){
-                        knot.mode = static_cast<spline::TangentMode>(mode);
-                        spline::applyTangentMode(knot, spline::SplineHandle::Out);
-                        changed = true;
-                        done = true;
+                    rollField();
+                    if (bezier){
+                        ImGui::TableNextColumn();
+                        ImGui::SetNextItemWidth(-1);
+                        tangentField();
+                        ImGui::TableNextColumn();
+                        ImGui::SetNextItemWidth(-1);
+                        modeField();
                     }
-                }
-                if (changed){
-                    knot.radius = std::max(0.0f, knot.radius);
-                    SplineEditState state = SplineEditCmd::capture(spline);
-                    state.knots[i] = knot;
-                    SplineEditor::setState(project, sceneProject->id, entity, std::move(state), SplineEditKind::Edit, true,
-                                           {static_cast<uint32_t>(i)});
-                }
-                if (done){
-                    SplineEditor::endContinuousEdit(sceneProject->id);
+                    endKnot(i);
+                }else{
+                    char where[96];
+                    std::snprintf(where, sizeof(where), "%.2f, %.2f, %.2f", knots[i].position.x, knots[i].position.y, knots[i].position.z);
+                    textfit::text(where);
                 }
                 ImGui::PopID();
             }
             ImGui::EndTable();
         }
+        if (!wide && !knots.empty()){
+            const std::vector<uint32_t>& selection = editor.getSelection();
+            if (editing && selection.size() == 1 && selection[0] < knots.size()){
+                const size_t i = selection[0];
+                ImGui::PushID(static_cast<int>(i));
+                beginKnot(i);
+                beginTable(cpType, getLabelSize("Tangent Out"), "knot");
+                propertyHeader("Position", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Vector3));
+                positionField();
+                propertyHeader("Radius", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Number));
+                radiusField();
+                propertyHeader("Roll", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Number));
+                rollField();
+                if (bezier){
+                    propertyHeader("Tangent Out", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Vector3));
+                    tangentField();
+                    propertyHeader("Mode", -1, false, false, false, inspectorrow::needCombo(modes, 3));
+                    modeField();
+                }
+                endTable();
+                endKnot(i);
+                ImGui::PopID();
+            }else{
+                textfit::wrappedDisabled(editing && !selection.empty() ? "Select one knot to edit its values." : "Click a knot to edit its values.");
+            }
+        }
+        responsive::Flow knotTools;
+        knotTools.nextButton(ICON_FA_PLUS " Add Knot");
         if (ImGui::Button(ICON_FA_PLUS " Add Knot")){
             SplineEditState state = SplineEditCmd::capture(spline);
             spline::SplineKnot knot = state.knots.empty() ? spline::SplineKnot() : state.knots.back();
@@ -239,16 +309,17 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
             state.knots.push_back(knot);
             SplineEditor::setState(project, sceneProject->id, entity, std::move(state), SplineEditKind::InsertKnot);
         }
-        ImGui::SameLine();
+        knotTools.nextButton(ICON_FA_TRASH " Delete Selected");
         ImGui::BeginDisabled(!editing || editor.getSelection().empty());
         if (ImGui::Button(ICON_FA_TRASH " Delete Selected")){
             editor.deleteSelected(project);
         }
         ImGui::EndDisabled();
+        if (!editing) ImGui::SetItemTooltip("Click a knot to select it");
     }
 
     // Terrain: the destructive bake (S18 R11, R12)
-    if (ImGui::CollapsingHeader("Terrain")){
+    if (Theme::foldoutHeader("Terrain")){
         RowSettings settingsRegion;
         settingsRegion.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineTerrainRegion);
         settingsRegion.help = "Path: a band along the curve; Area: the inside of a closed spline";
@@ -278,6 +349,8 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
         endTable();
 
         const Entity terrain = TerrainSplineBake::findTerrain(scene, entity);
+        responsive::Flow terrainTools;
+        terrainTools.nextButton(ICON_FA_MOUNTAIN " Apply to Terrain");
         ImGui::BeginDisabled(terrain == NULL_ENTITY);
         if (ImGui::Button(ICON_FA_MOUNTAIN " Apply to Terrain")){
             TerrainBakeChanges changes;
@@ -296,7 +369,7 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
             ImGui::SetTooltip(terrain == NULL_ENTITY ? "No terrain under the spline" : "Flattens, paints and clears the terrain along the spline (one undo step)");
         }
-        ImGui::SameLine();
+        terrainTools.nextCheckbox("Live Terrain");
         bool live = editor.isLiveTerrain();
         if (ImGui::Checkbox("Live Terrain", &live)){
             editor.setLiveTerrain(project, live);
@@ -306,7 +379,7 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
                               "found it; leaving Edit Spline commits one undo step. Later bakes start from the terrain as it then is.");
         }
         if (terrain != NULL_ENTITY && TerrainSplineBake::isHeightMap8Bit(scene, terrain)){
-            warningText("The heightmap is 8-bit: a flattened bed steps visibly.");
+            editor::inspectornotes::warning("The heightmap is 8-bit: a flattened bed steps visibly.");
             if (ImGui::Button("Convert heightmap to 16-bit")){
                 std::string error;
                 if (TerrainEditWindow* window = Backend::getApp().getTerrainEditWindow()){
@@ -317,7 +390,7 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
             }
         }
         if (!splineBakeMessage.empty()){
-            warningText(splineBakeMessage);
+            editor::inspectornotes::warning(splineBakeMessage);
         }
     }
 
@@ -326,7 +399,7 @@ void editor::InspectorWindow::drawSplineComponent(ComponentType cpType, ScenePro
         const Vector3& s = transform->worldScale;
         const float m = std::max(std::fabs(s.x), std::max(std::fabs(s.y), std::fabs(s.z)));
         if (std::fabs(std::fabs(s.x) - m) > m * 1.0e-4f || std::fabs(std::fabs(s.y) - m) > m * 1.0e-4f || std::fabs(std::fabs(s.z) - m) > m * 1.0e-4f){
-            warningText("The GameObject's scale is not uniform: the radius uses its largest axis.");
+            editor::inspectornotes::warning("The GameObject's scale is not uniform: the radius uses its largest axis.");
         }
     }
     (void)system;
@@ -338,7 +411,6 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
     const SplineExtrudeComponent& extrude = scene->getComponent<SplineExtrudeComponent>(entity);
 
     RowSettings settings;
-    settings.secondColSize = 7 * ImGui::GetFontSize();
     RowSettings settingsShape;
     settingsShape.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineExtrudeShape);
     settingsShape.help = "Flat: a ribbon (2D: an edge); Bevel: a path; Crown: a road; Rectangle: a wall; Tube: a pipe; Custom: your profile; "
@@ -446,35 +518,53 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
         for (size_t i = 0; i < points.size(); i++){
             ImGui::PushID(static_cast<int>(i));
             SplineProfilePoint point = points[i];
-            ImGui::SetNextItemWidth(-10.0f * ImGui::GetFontSize());
-            bool changed = ImGui::DragFloat2("##p", &point.position.x, 0.01f);
-            const bool done = ImGui::IsItemDeactivatedAfterEdit();
+            bool changed = false;
+            bool done = false;
+            const float removeWidth = textfit::buttonWidth(ICON_FA_XMARK) + ImGui::GetStyle().ItemSpacing.x;
+            ImGui::SetNextItemWidth(-removeWidth);
+            changed |= inspectorrow::dragVector("##p", &point.position.x, 2, 0.01f);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SetItemTooltip("Across (in half-widths) and up");
             ImGui::SameLine();
+            const bool remove = ImGui::Button(ICON_FA_XMARK);
+            ImGui::SetItemTooltip("Remove this point");
+            responsive::Flow fields;
+            fields.nextCheckbox("Hard");
             changed |= ImGui::Checkbox("Hard", &point.hard);
-            ImGui::SameLine();
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            ImGui::SetItemTooltip("A sharp edge at this point");
+            fields.nextCheckbox("Grounded");
             changed |= ImGui::Checkbox("Grounded", &point.grounded);
+            done |= ImGui::IsItemDeactivatedAfterEdit();
             // its own V (an atlas column; below 0: from the perimeter) and its face's material slot
-            ImGui::SetNextItemWidth(4.0f * ImGui::GetFontSize());
+            const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+            fields.next(responsive::em(4.0f) + gap + ImGui::CalcTextSize("V").x);
+            ImGui::SetNextItemWidth(responsive::em(4.0f));
             changed |= ImGui::DragFloat("V##v", &point.v, 0.005f, -1.0f, 64.0f, point.v < 0.0f ? "auto" : "%.3f");
-            const bool vDone = ImGui::IsItemDeactivatedAfterEdit();
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(3.0f * ImGui::GetFontSize());
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            fields.next(responsive::em(3.0f) + gap + ImGui::CalcTextSize("Material").x);
+            ImGui::SetNextItemWidth(responsive::em(3.0f));
             int material = point.materialIndex;
             if (ImGui::DragInt("Material##m", &material, 0.1f, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1)){
                 point.materialIndex = std::clamp(material, 0, static_cast<int>(SPLINE_MAX_MATERIALS) - 1);
                 changed = true;
             }
-            const bool materialDone = ImGui::IsItemDeactivatedAfterEdit();
-            points[i] = point;
-            if ((changed && !ImGui::IsItemActive()) || done || vDone || materialDone){
-                setPoints(points);
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(ICON_FA_XMARK)){
+            done |= ImGui::IsItemDeactivatedAfterEdit();
+            if (remove){
                 points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
                 setPoints(points);
                 ImGui::PopID();
                 break;
+            }
+            points[i] = point;
+            // a drag is one undo step: its commands merge until the field is let go
+            if (changed){
+                cmd = new editor::PropertyCmd<std::vector<SplineProfilePoint>>(project, sceneProject->id, entity, cpType, "customProfile", points);
+                CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
+            }
+            if (done && cmd){
+                cmd->setNoMerge();
+                cmd = nullptr;
             }
             ImGui::PopID();
         }
@@ -487,10 +577,10 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
     }
 
     if (!scene->findComponent<MeshComponent>(entity)){
-        warningText("Spline Extrude draws with this GameObject's Mesh (material, shadows): add a Mesh.");
+        editor::inspectornotes::warning("Spline Extrude draws with this GameObject's Mesh (material, shadows): add a Mesh.");
     }
     if (!scene->findComponent<SplineComponent>(entity)){
-        warningText("Spline Extrude sweeps the Spline of its GameObject: add a Spline.");
+        editor::inspectornotes::warning("Spline Extrude sweeps the Spline of its GameObject: add a Spline.");
     }
     if (std::shared_ptr<SplineSystem> system = scene->findSystem<SplineSystem>()){
         statsLine(system->getExtrudeStats(entity), false);
@@ -504,7 +594,6 @@ void editor::InspectorWindow::drawSplineInstantiateComponent(ComponentType cpTyp
     const SplineInstantiateComponent& instantiate = scene->getComponent<SplineInstantiateComponent>(entity);
 
     RowSettings settings;
-    settings.secondColSize = 7 * ImGui::GetFontSize();
     RowSettings settingsMode;
     settingsMode.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineInstantiateMode);
     settingsMode.help = "Spacing: a piece every Spacing; Tile: pieces end to end by their bounds; Fence: posts and spans";
@@ -574,6 +663,8 @@ void editor::InspectorWindow::drawSplineInstantiateComponent(ComponentType cpTyp
         }
         endTable();
         ImGui::PushID(name);
+        responsive::Flow poolTools;
+        poolTools.nextButton(ICON_FA_PLUS " Add");
         ImGui::BeginDisabled(pool->size() >= SplineInstantiateComponent::MAX_POOL_ENTRIES);
         if (ImGui::Button(ICON_FA_PLUS " Add")){
             std::vector<SplinePoolEntry> value = *pool;
@@ -583,7 +674,7 @@ void editor::InspectorWindow::drawSplineInstantiateComponent(ComponentType cpTyp
             CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        poolTools.nextButton(ICON_FA_MINUS " Remove Last");
         ImGui::BeginDisabled(pool->empty());
         if (ImGui::Button(ICON_FA_MINUS " Remove Last")){
             std::vector<SplinePoolEntry> value = *pool;
@@ -615,6 +706,8 @@ void editor::InspectorWindow::drawSplineInstantiateComponent(ComponentType cpTyp
             propertyRow(RowPropertyType::UInt, cpType, prefix + ".piece", "Piece", sceneProject, entities);
         }
         endTable();
+        responsive::Flow overrideTools;
+        overrideTools.nextButton(ICON_FA_PLUS " Add Override");
         ImGui::BeginDisabled(instantiate.spanOverrides.size() >= SplineInstantiateComponent::MAX_SPAN_OVERRIDES);
         if (ImGui::Button(ICON_FA_PLUS " Add Override")){
             std::vector<SplineSpanOverride> value = instantiate.spanOverrides;
@@ -624,7 +717,7 @@ void editor::InspectorWindow::drawSplineInstantiateComponent(ComponentType cpTyp
             CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        overrideTools.nextButton(ICON_FA_MINUS " Remove Last");
         ImGui::BeginDisabled(instantiate.spanOverrides.empty());
         if (ImGui::Button(ICON_FA_MINUS " Remove Last##override")){
             std::vector<SplineSpanOverride> value = instantiate.spanOverrides;
@@ -639,7 +732,7 @@ void editor::InspectorWindow::drawSplineInstantiateComponent(ComponentType cpTyp
     }
 
     if (!scene->findComponent<SplineComponent>(entity)){
-        warningText("Spline Instantiate places along the Spline of its GameObject: add a Spline.");
+        editor::inspectornotes::warning("Spline Instantiate places along the Spline of its GameObject: add a Spline.");
     }
     if (std::shared_ptr<SplineSystem> system = scene->findSystem<SplineSystem>()){
         statsLine(system->getInstantiateStats(entity), true);
@@ -661,7 +754,6 @@ void editor::InspectorWindow::drawSplineAnimateComponent(ComponentType cpType, S
     const SplineAnimateComponent& animate = scene->getComponent<SplineAnimateComponent>(entities[0]);
 
     RowSettings settings;
-    settings.secondColSize = 7 * ImGui::GetFontSize();
     RowSettings settingsMethod;
     settingsMethod.enumEntries = InspectorWindow::enumEntries(reflect::enums::kSplineAnimateMethod);
     settingsMethod.help = "Duration: the whole spline in Duration seconds; Speed: Speed world units per second";
@@ -699,10 +791,10 @@ void editor::InspectorWindow::drawSplineAnimateComponent(ComponentType cpType, S
 
     if (entities.size() == 1){
         if (animate.spline == NULL_ENTITY || !scene->findComponent<SplineComponent>(animate.spline)){
-            warningText("Pick the GameObject with the Spline to follow.");
+            editor::inspectornotes::warning("Pick the GameObject with the Spline to follow.");
         }else{
             const Spline spline(scene, animate.spline);
-            ImGui::TextDisabled("Spline length %.2f: %.2f s at this setting", spline.getLength(),
+            editor::inspectornotes::dim("Spline length %.2f: %.2f s at this setting", spline.getLength(),
                                 animate.method == SplineAnimateMethod::Duration ? animate.duration
                                 : spline.getLength() / std::max(animate.speed, 1.0e-4f));
         }

@@ -22,6 +22,7 @@
 #include "render/preview/MaterialRender.h"
 #include "texture/Material.h"
 #include "util/QaChecks.h"
+#include "util/Responsive.h"
 #include "util/UIProbe.h"
 #include "window/Widgets.h"
 
@@ -991,32 +992,37 @@ void ProceduralMaterialWindow::frameStarted(){
     if (waiting && frameRequester()) frameRequester()();
 }
 
-void ProceduralMaterialWindow::drawToolbarExtras(){
+void ProceduralMaterialWindow::drawToolbarExtras(responsive::Flow& row){
     const bool locked = seedLocked();
-    ImGui::SameLine();
+    const float seedWidth = responsive::em(7.0f);
+    row.next(ImGui::CalcTextSize("Seed").x + ImGui::GetStyle().ItemSpacing.x + seedWidth);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Seed");
     ImGui::SameLine();
     int value = seed();
-    ImGui::SetNextItemWidth(Theme::dpi(96.0f));
+    ImGui::SetNextItemWidth(seedWidth);
     ImGui::BeginDisabled(locked);
     if (ImGui::InputInt("##procmat_seed", &value, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue)) setSeed(value);
     ImGui::EndDisabled();
     UIProbe::item("procmat.seed");
     ImGui::SetItemTooltip("The graph's seed: every node's random values derive from it (with each node's own seed)");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_LOCK_OPEN);
     if (ImGui::Button(locked ? ICON_FA_LOCK "##procmat_lock" : ICON_FA_LOCK_OPEN "##procmat_lock")) setSeedLocked(!locked);
     UIProbe::item("procmat.seed.lock");
     ImGui::SetItemTooltip("%s", locked ? "Unlock the seed" : "Lock the seed: Reroll and Variations leave it alone");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_DICE " Reroll");
     ImGui::BeginDisabled(locked);
     if (ImGui::Button(ICON_FA_DICE " Reroll")) rerollSeed();
     UIProbe::item("procmat.seed.reroll");
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("A new seed (one undo step)");
-    ImGui::SameLine();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", locked ? "The seed is locked" : "A new seed (one undo step)");
+    row.nextButton(ICON_FA_TABLE_CELLS_LARGE " Variations");
     const bool open = variationsOpen;
     if (open) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-    if (ImGui::Button(ICON_FA_TABLE_CELLS_LARGE " Variations")) variationsOpen = !variationsOpen;
+    if (ImGui::Button(ICON_FA_TABLE_CELLS_LARGE " Variations")){
+        variationsOpen = !variationsOpen;
+        if (variationsOpen) showPreviewPane();
+    }
     if (open) ImGui::PopStyleColor();
     UIProbe::item("procmat.variations");
     ImGui::SetItemTooltip("The material at 9 other seeds: click one to use its seed");
@@ -1119,7 +1125,7 @@ void ProceduralMaterialWindow::drawExposed(){
                 if (p.name == e.param) params.push_back(p);
             }
         }
-        ImGui::TextDisabled("%s (%s)", typeLabelOf(*getDocument(), *node).c_str(), id.c_str());
+        textfit::wrappedDisabled((typeLabelOf(*getDocument(), *node) + " (" + id + ")").c_str());
         ImGui::PushID(id.c_str());
         drawParamRows(*node, params, "##procmat_exposed", "procmat.exposed." + id);
         ImGui::PopID();
@@ -1141,7 +1147,7 @@ void ProceduralMaterialWindow::drawPresets(){
     }
     static char name[64] = "";
     ImGui::BeginDisabled(exposedProperties().empty());
-    ImGui::SetNextItemWidth(-Theme::dpi(64.0f));
+    ImGui::SetNextItemWidth(std::max(responsive::em(4.0f), ImGui::GetContentRegionAvail().x - textfit::buttonWidth("Save") - ImGui::GetStyle().ItemSpacing.x));
     ImGui::InputTextWithHint("##procmat_preset_name", "Preset name", name, sizeof(name));
     UIProbe::item("procmat.preset.name");
     ImGui::SameLine();
@@ -1150,13 +1156,17 @@ void ProceduralMaterialWindow::drawPresets(){
     }
     UIProbe::item("procmat.preset.save");
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Keep the exposed properties' values under this name");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", exposedProperties().empty() ? "A preset keeps the exposed properties' values: expose one first" : "Keep the exposed properties' values under this name");
 }
 
 void ProceduralMaterialWindow::drawBake(){
     // the bake: its size, and the estimate on the slower tiers (the device line above says why)
     static const int SIZES[] = {64, 128, 256, 512, 1024, 2048, 4096, 8192};
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    responsive::Flow row;
+    const float sizeWidth = responsive::em(6.0f);
+    row.next(sizeWidth);
+    ImGui::SetNextItemWidth(sizeWidth);
     if (ImGui::BeginCombo("##procmat_bake_size", (std::to_string(bakeSizeValue) + "\xC2\xB2").c_str())){
         for (int size : SIZES){
             if (ImGui::Selectable(std::to_string(size).c_str(), size == bakeSizeValue)) bakeSizeValue = size;
@@ -1164,7 +1174,6 @@ void ProceduralMaterialWindow::drawBake(){
         ImGui::EndCombo();
     }
     UIProbe::item("procmat.bake.size");
-    ImGui::SameLine();
     std::string label = ICON_FA_FILE_EXPORT " Bake";
     bool estimated = false;
     const double estimate = bakeEstimateSeconds(bakeSizeValue);
@@ -1177,17 +1186,18 @@ void ProceduralMaterialWindow::drawBake(){
     }
     std::string why;
     const bool ready = canBake(&why);
+    row.nextButton(label.c_str());
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button((label + "##procmat_bake").c_str())) bake();
     ImGui::EndDisabled();
     UIProbe::item("procmat.bake");
     if (estimated) UIProbe::item("procmat.bake.estimate");
-    ImGui::SetItemTooltip("%s", ready ? "Write the outputs as PNGs and a .material beside the graph (one undo step)" : why.c_str());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", ready ? "Write the outputs as PNGs and a .material beside the graph (one undo step)" : why.c_str());
     if (services.bakeState){
         const BakeState state = services.bakeState();
         if (state.running){
             // a run tells its stage, not a fraction: an indeterminate bar
-            ImGui::ProgressBar(state.progress >= 0.0f ? state.progress : -1.0f * (float)ImGui::GetTime(), ImVec2(-Theme::dpi(64.0f), 0.0f),
+            ImGui::ProgressBar(state.progress >= 0.0f ? state.progress : -1.0f * (float)ImGui::GetTime(), ImVec2(std::max(16.0f, ImGui::GetContentRegionAvail().x - textfit::buttonWidth("Cancel") - ImGui::GetStyle().ItemSpacing.x), 0.0f),
                                state.message.c_str());
             UIProbe::item("procmat.bake.running");
             ImGui::SameLine();
@@ -1216,10 +1226,12 @@ void ProceduralMaterialWindow::drawPreviewPane(){
     if (!target.node.empty()){
         if (const graph::Node* node = getDocument()->graph().findNode(target.node)) title = typeLabelOf(*getDocument(), *node) + " (" + target.node + ")";
     }
-    ImGui::TextUnformatted(title.c_str());
+    responsive::Flow row;
+    row.nextText(title.c_str());
+    textfit::text(title.c_str());
     UIProbe::item("procmat.preview.title");
     for (int slot = 0; slot < PIN_SLOTS; slot++){
-        ImGui::SameLine();
+        row.nextSmallButton(ICON_FA_THUMBTACK " B");
         ImGui::PushID(slot);
         const bool filled = !pins[(size_t)slot].node.empty();
         const bool shown = activePin == slot;
@@ -1275,15 +1287,21 @@ void ProceduralMaterialWindow::drawPreviewPane(){
     // one image per output of the material
     if (material && material->hasImage()){
         const auto& outputs = material->latest().outputs;
-        const float cell = std::floor((width - 4.0f * ImGui::GetStyle().ItemSpacing.x) / 5.0f);
+        // as many across as their names fit under them, up to five
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float least = responsive::em(4.5f);
+        const int across = std::clamp((int)((width + gap) / (least + gap)), 1, 5);
+        const float cell = std::floor((width - gap * (float)(across - 1)) / (float)across);
         for (size_t i = 0; i < outputs.size(); i++){
-            if (i > 0) ImGui::SameLine();
+            if (i % (size_t)across != 0) ImGui::SameLine();
             ImGui::BeginGroup();
             auto it = outputUploads.find(outputs[i].name);
             const ImTextureID texture = it != outputUploads.end() && it->second.valid() ? Backend::getImGuiTexture(it->second.texture.getRender()) : ImTextureID{};
             drawImage(texture, ImVec2(cell, cell), material->isStale(), 1, nullptr);
             UIProbe::item("procmat.preview.output." + outputs[i].name);
-            ImGui::TextDisabled("%s", outputLabel(outputs[i].name));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            textfit::text(outputLabel(outputs[i].name), cell);
+            ImGui::PopStyleColor();
             ImGui::EndGroup();
         }
     }else if (material && !material->error().empty()){

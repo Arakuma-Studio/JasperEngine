@@ -12,6 +12,7 @@
 #include "PlatformMenu.h"
 #include "Project.h"
 #include "command/UndoTimeline.h"
+#include "layout/DockArrangement.h"
 #include "layout/LayoutManager.h"
 #include "shortcuts/CommandCatalog.h"
 #include "shortcuts/ShortcutDispatcher.h"
@@ -391,11 +392,18 @@ namespace jasperengine::editor{
         bool layoutScaleApplied = false;
 
         // Sizes scaleDockChildren() capped, so scaling back down restores them.
-        struct CappedDockSize {
-            float capped;
-            float uncapped;
-        };
-        std::map<ImGuiID, CappedDockSize> cappedDockSizes;
+        dockarrange::CappedSizes cappedDockSizes;
+        // The work area the docked panels' sizes belong to (saved with the layout), the one they were
+        // last fitted to, and the sizes that gave
+        ImVec2 layoutWork = ImVec2(0.0f, 0.0f);
+        ImVec2 fittedWork = ImVec2(0.0f, 0.0f);
+        dockarrange::SideSizes fittedSides;
+        std::vector<ImGuiID> fittedVisible;     // the panels that were open then
+        // Dock nodes when homeNewWindows() last looked (-1: look now)
+        int homedNodes = -1;
+        int cascadedWindows = 0;
+        // The built-in layout buildDefaultLayout() makes ("Default", "Tall"...)
+        std::string builtinLayout = LayoutPresets::DEFAULT_NAME;
 
         AlertData alert;
         // Bumped by every registered alert, so MCP can tell a tool raised one
@@ -522,8 +530,9 @@ namespace jasperengine::editor{
         LayoutManager layouts;
         std::vector<PlatformMenuItem> layoutMenuItems();
         void setupLayouts();
-        // Default: Unity's layout, its panels open (what Reset Layout always did)
-        void applyDefaultLayout();
+        // Default (Unity's layout, or the one a portrait, small or ultrawide window gets) or another
+        // built-in layout, its panels open (what Reset Layout always did)
+        void applyBuiltinLayout(const std::string& name);
         std::map<std::string, bool> panelStates() const;
         void applyPanelStates(const std::map<std::string, bool>& panels);
 
@@ -547,7 +556,9 @@ namespace jasperengine::editor{
         void showImGuiMenu(const PlatformMenuModel& menu);
         void showMenu();
         void showAlert();
-        float showFooter();
+        // "Unsaved Changes": Save / Don't Save / Cancel, naming the changed scenes. `when`: "before exiting"
+        void askToSave(const std::string& when, std::function<void()> onSave, std::function<void()> onDontSave);
+        void showFooter();
         // "JasperEngine closed unexpectedly last time" under the menu bar, after the S03
         // recovery modal (Preferences > Diagnostics > Show Crash Notice On Startup)
         void showCrashNotice();
@@ -560,6 +571,11 @@ namespace jasperengine::editor{
         // Matches a layout restored from the ini to the current UI scale.
         void rescaleRestoredLayout();
         void scaleDockChildren(ImGuiDockNode* node, float ratio);
+        void fitLayoutToWindow();
+        ImVec2 sizedWork() const;
+        void rescaleFittedWork(const ImVec2& work, float ratio);
+        void homeNewWindows();
+        void cascadeNewWindows();
         // The layout scale and capped panel sizes, in their own section of the layout ini
         void registerLayoutSettings();
         // Follows Editor Settings > UI Scale, resizing the docked panels with it
@@ -613,6 +629,8 @@ namespace jasperengine::editor{
         // The catalog's menu items of Window > Layouts, in an open ImGui menu (MainToolbar)
         void drawLayoutsMenu();
         LayoutManager& getLayouts() { return layouts; }
+        // Edit > Search All... (the toolbar's search button)
+        void openSearch();
         ShortcutDispatcher& getShortcutDispatcher() { return shortcutDispatcher; }
         SearchPalette* getSearchPalette() const { return searchPalette; }
         ShortcutsWindow* getShortcutsWindow() const { return shortcutsWindow; }

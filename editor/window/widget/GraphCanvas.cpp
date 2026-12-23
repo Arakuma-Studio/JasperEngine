@@ -3,6 +3,8 @@
 
 #include "GraphCanvas.h"
 
+#include "Theme.h"
+#include "util/TextFit.h"
 #include "widget/CanvasNavigation.h"
 
 #include <algorithm>
@@ -99,14 +101,20 @@ namespace{
         list->AddTriangleFilled(tip, add(sub(tip, mul(d, size)), mul(n, size * 0.55f)), sub(sub(tip, mul(d, size)), mul(n, size * 0.55f)), color);
     }
 
+    // `text` ending with an ellipsis where it is wider than `width` at `size` pixels
+    std::string fitNodeLabel(const std::string& text, float width, float size, bool* cut){
+        if (ImGui::GetFont()->CalcTextSizeA(size, 1e9f, 0.0f, text.c_str()).x <= width) return text;
+        return textfit::line(text, width * ImGui::GetFontSize() / size, cut);
+    }
+
 }
 
 ImVec2 GraphCanvas::toCanvas(const ImVec2& screen) const{
-    return add(mul(sub(screen, origin), 1.0f / zoom), pan);
+    return add(mul(sub(screen, origin), 1.0f / (zoom * uiScale)), pan);
 }
 
 ImVec2 GraphCanvas::toScreen(const ImVec2& canvas) const{
-    return add(mul(sub(canvas, pan), zoom), origin);
+    return add(mul(sub(canvas, pan), zoom * uiScale), origin);
 }
 
 void GraphCanvas::beginLink(uint64_t from){
@@ -126,19 +134,63 @@ void GraphCanvas::frame(const std::vector<Node>& nodes){
         max.x = std::max(max.x, node.position.x + size.x);
         max.y = std::max(max.y, node.position.y + size.y);
     }
+    fit(min, max);
+    framedAll = true;
+}
+
+void GraphCanvas::fit(const ImVec2& min, const ImVec2& max){
+    framedMin = min;
+    framedMax = max;
     const float margin = 40.0f;
-    const float zx = regionSize.x / std::max(1.0f, max.x - min.x + 2 * margin);
-    const float zy = regionSize.y / std::max(1.0f, max.y - min.y + 2 * margin);
-    zoom = std::min(1.0f, std::max(0.2f, std::min(zx, zy)));
+    const ImVec2 room = mul(regionSize, 1.0f / uiScale);
+    const float height = room.y - readoutRoom;
+    // (past the wheel's own limit when the graph is that large: a fit shows all of it. The least
+    // zooms are of pixels: a large graph fits at any UI scale as it does at 1)
+    const float zx = room.x / std::max(1.0f, max.x - min.x + 2 * margin);
+    const float zy = height / std::max(1.0f, max.y - min.y + 2 * margin);
+    zoom = std::min(1.0f, std::max(FIT_MIN_ZOOM / uiScale, std::min(zx, zy)));
     const ImVec2 centre = mul(add(min, max), 0.5f);
-    pan = sub(centre, mul(regionSize, 0.5f / zoom));
+    pan = sub(centre, mul(ImVec2(room.x, height), 0.5f / zoom));
+    viewRoom = room;
     framed = true;
+    viewMoved = false;
+}
+
+void GraphCanvas::followRoom(const std::vector<Node>& nodes){
+    const ImVec2 room = mul(regionSize, 1.0f / uiScale);
+    if (room.x == viewRoom.x && room.y == viewRoom.y) return;
+    const bool busy = draggingNodes || boxSelecting || wiring;
+    if (!viewMoved && !busy){
+        // nobody moved the view since it was fitted: it stays fitted
+        if (framedAll) frame(nodes);
+        else fit(framedMin, framedMax);
+        return;
+    }
+    // a view the user chose keeps its zoom and what is in its middle
+    pan = add(pan, mul(sub(viewRoom, room), 0.5f / zoom));
+    viewRoom = room;
 }
 
 void GraphCanvas::frameSelected(const std::vector<Node>& nodes){
     std::vector<Node> selected;
     for (const Node& node : nodes) if (node.selected) selected.push_back(node);
     frame(selected.empty() ? nodes : selected);
+    if (!selected.empty()) framedAll = false;
+}
+
+std::string GraphCanvas::zoomText() const{
+    return std::to_string((int)std::lround(zoom * 100.0f)) + "%";
+}
+
+bool GraphCanvas::readoutRect(ImVec2& min, ImVec2& max) const{
+    // (the width of the longest zoom: the box holds still while the wheel turns)
+    const ImVec2 pad = ImGui::GetStyle().FramePadding;
+    const ImVec2 size(ImGui::CalcTextSize("250%").x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("Fit").x + 2.0f * pad.x, ImGui::GetFrameHeight());
+    if (regionSize.x < size.x * 3.0f || regionSize.y < size.y * 6.0f) return false;
+    const float margin = 6.0f * uiScale;
+    max = ImVec2(origin.x + regionSize.x - margin, origin.y + regionSize.y - margin);
+    min = sub(max, size);
+    return true;
 }
 
 float GraphCanvas::controlsAlpha(float zoom){
@@ -187,12 +239,14 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
 
 GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, std::vector<Link>& links, const std::vector<Group>& groups){
     Result result;
+    const float scaleNow = Theme::dpiScale();
+    uiScale = scaleNow > 0.0f ? scaleNow : 1.0f;
     for (Node& node : nodes){
         if (!isDataflow(node)) continue;
         node.size = nodeSize(node);
         if (!node.errorText.empty()){
             // its lines at zoom 1, and one more: a smaller zoom's glyph sizes round differently (T2 R58)
-            const float textSize = ImGui::GetFontSize() * 0.85f;
+            const float textSize = ImGui::GetFontSize() * 0.85f / uiScale;
             const float wrapped = ImGui::GetFont()->CalcTextSizeA(textSize, 1e9f, node.size.x - 2 * PADDING, node.errorText.c_str()).y;
             node.size.y += wrapped + textSize + PADDING;
         }
@@ -201,7 +255,25 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     regionSize = ImGui::GetContentRegionAvail();
     regionSize.x = std::max(regionSize.x, 50.0f);
     regionSize.y = std::max(regionSize.y, 50.0f);
+    ImVec2 readoutMin, readoutMax;
+    const bool readout = zoomReadout && readoutRect(readoutMin, readoutMax);
+    // a fit ends above the readout: no node is under it
+    readoutRoom = readout ? (origin.y + regionSize.y - readoutMin.y) / uiScale : 0.0f;
     if (!framed) frame(nodes);
+    else followRoom(nodes);
+
+    // the zoom and Fit in the corner, where they leave the graph its room. Submitted before the canvas,
+    // so a press on them is theirs, and drawn after the nodes; the canvas stays the last item
+    bool readoutHovered = false;
+    if (readout){
+        ImGui::SetCursorScreenPos(readoutMin);
+        ImGui::PushID(id);
+        if (ImGui::InvisibleButton("Fit", sub(readoutMax, readoutMin))) frame(nodes);
+        ImGui::PopID();
+        readoutHovered = ImGui::IsItemHovered();
+        ImGui::SetItemTooltip("Fit the whole graph in view");
+        ImGui::SetCursorScreenPos(origin);
+    }
 
     ImGui::InvisibleButton(id, regionSize, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     const bool hovered = ImGui::IsItemHovered();
@@ -220,22 +292,32 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     const CanvasNav nav = canvasNavigation(ImGui::GetItemID(), hovered);
     if (nav.zoomNotches() != 0.0f){
         const ImVec2 before = toCanvas(mouse);
-        zoom = std::min(2.5f, std::max(0.2f, zoom * std::pow(1.15f, nav.zoomNotches())));
+        // a view fitted below the wheel's limit goes on from where it is: in, and no further out
+        const float least = std::min(WHEEL_MIN_ZOOM / uiScale, zoom);
+        zoom = std::min(2.5f, std::max(least, zoom * std::pow(1.15f, nav.zoomNotches())));
         const ImVec2 after = toCanvas(mouse);
         pan = add(pan, sub(before, after));
+        viewMoved = true;
     }
     const bool panning = (ImGui::IsMouseDragging(ImGuiMouseButton_Middle) && (hovered || active)) ||
                          (io.KeyAlt && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && active);
     if (panning){
-        pan = sub(pan, mul(io.MouseDelta, 1.0f / zoom));
+        pan = sub(pan, mul(io.MouseDelta, 1.0f / (zoom * uiScale)));
+        viewMoved = viewMoved || io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
     }
-    pan = sub(pan, mul(ImVec2(nav.panX, nav.panY), 1.0f / zoom));
+    if (nav.panX != 0.0f || nav.panY != 0.0f){
+        pan = sub(pan, mul(ImVec2(nav.panX, nav.panY), 1.0f / (zoom * uiScale)));
+        viewMoved = true;
+    }
     // a two-finger double tap frames the selection (everything without one)
     if (nav.frame) frameSelected(nodes);
 
+    // canvas units to pixels: the zoom, on top of the UI scale the text already has
+    const float k = zoom * uiScale;
+
     // grid
-    const float step = gridSize * zoom;
-    if (step > 6.0f){
+    const float step = gridSize * k;
+    if (step > 6.0f * uiScale){
         const ImVec2 first = toScreen(ImVec2(std::floor(pan.x / gridSize) * gridSize, std::floor(pan.y / gridSize) * gridSize));
         for (float x = first.x; x < regionMax.x; x += step) list->AddLine(ImVec2(x, origin.y), ImVec2(x, regionMax.y), IM_COL32(50, 50, 55, 255));
         for (float y = first.y; y < regionMax.y; y += step) list->AddLine(ImVec2(origin.x, y), ImVec2(regionMax.x, y), IM_COL32(50, 50, 55, 255));
@@ -258,8 +340,8 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     // hides its ports, and rows closer than the reach go to the nearer one
     auto portAt = [&](ImVec2 screen, PortRef& out) -> bool {
         if (alpha <= 0.0f) return false;
-        const float reachX = std::max(8.0f, 10.0f * zoom);
-        const float reachY = std::max(7.0f, PORT_ROW * 0.5f * zoom);
+        const float reachX = std::max(8.0f * uiScale, 10.0f * k);
+        const float reachY = std::max(7.0f * uiScale, PORT_ROW * 0.5f * k);
         for (auto it = nodes.rbegin(); it != nodes.rend(); ++it){
             const ImVec2 a = toScreen(it->position);
             const ImVec2 b = toScreen(add(it->position, it->size));
@@ -298,7 +380,7 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
             b = any ? ImVec2(std::max(b.x, hi.x), std::max(b.y, hi.y)) : hi;
             any = true;
         }
-        groupBoxes.push_back({toScreen(a), toScreen(b), HEADER_HEIGHT * zoom, &group});
+        groupBoxes.push_back({toScreen(a), toScreen(b), HEADER_HEIGHT * k, &group});
     }
 
     // link geometry: paired directions offset to the side; wires as curves; what lies outside the
@@ -321,7 +403,7 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
             Segment segment{};
             segment.link = i;
             segment.wire = true;
-            wireCurve(toScreen(portPosition(*from->second, link.fromPort, true)), toScreen(portPosition(*to->second, link.toPort, false)), zoom,
+            wireCurve(toScreen(portPosition(*from->second, link.fromPort, true)), toScreen(portPosition(*to->second, link.toPort, false)), k,
                       segment.curve);
             if (outside(segment.curve, 4, origin, regionMax)) continue;
             segment.a = segment.curve[0];
@@ -335,8 +417,8 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
             // a loop over the top edge
             const ImVec2 top((fa.x + fb.x) * 0.5f, fa.y);
             Segment segment{};
-            segment.a = add(top, ImVec2(-12 * zoom, 0));
-            segment.b = add(top, ImVec2(12 * zoom, 0));
+            segment.a = add(top, ImVec2(-12 * k, 0));
+            segment.b = add(top, ImVec2(12 * k, 0));
             segment.link = i;
             segments.push_back(segment);
             continue;
@@ -346,7 +428,7 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
         const float len = std::max(1e-3f, length(dir));
         dir = mul(dir, 1.0f / len);
         const bool paired = directions.count({link.to, link.from}) > 0;
-        const ImVec2 side = paired ? mul(ImVec2(-dir.y, dir.x), 6.0f * zoom) : ImVec2(0, 0);
+        const ImVec2 side = paired ? mul(ImVec2(-dir.y, dir.x), 6.0f * k) : ImVec2(0, 0);
         Segment segment{};
         segment.a = add(boxEdge(fa, fb, tc), side);
         segment.b = add(boxEdge(ta, tb, fc), side);
@@ -358,7 +440,7 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     auto linkAt = [&](ImVec2 screen) -> Link* {
         for (const Segment& s : segments){
             const float distance = s.wire ? distanceToWire(screen, s.curve) : distanceToSegment(screen, s.a, s.b);
-            if (distance < 5.0f) return &links[s.link];
+            if (distance < 5.0f * uiScale) return &links[s.link];
         }
         return nullptr;
     };
@@ -481,7 +563,7 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
 
     if (draggingNodes){
         dragMoved = dragMoved || length(sub(mouse, dragStartMouse)) >= io.MouseDragThreshold;
-        const ImVec2 delta = mul(sub(mouse, dragStartMouse), 1.0f / zoom);
+        const ImVec2 delta = mul(sub(mouse, dragStartMouse), 1.0f / k);
         // (a snap would move an off-grid node on the press itself)
         if (dragMoved) for (const auto& start : dragStart){
             for (Node& n : nodes){
@@ -551,10 +633,10 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     ImFont* font = ImGui::GetFont();
     const float fontSize = ImGui::GetFontSize() * zoom;
     for (const GroupBox& box : groupBoxes){
-        list->AddRectFilled(box.a, box.b, box.group->color, 6.0f * zoom);
-        list->AddRectFilled(box.a, ImVec2(box.b.x, box.a.y + box.title), withAlpha(box.group->color, 2.5f), 6.0f * zoom, ImDrawFlags_RoundCornersTop);
+        list->AddRectFilled(box.a, box.b, box.group->color, 6.0f * k);
+        list->AddRectFilled(box.a, ImVec2(box.b.x, box.a.y + box.title), withAlpha(box.group->color, 2.5f), 6.0f * k, ImDrawFlags_RoundCornersTop);
         if (fontSize >= 5.0f){
-            list->AddText(font, fontSize, ImVec2(box.a.x + 8.0f * zoom, box.a.y + (box.title - fontSize) * 0.5f), IM_COL32(220, 220, 220, 255),
+            list->AddText(font, fontSize, ImVec2(box.a.x + 8.0f * k, box.a.y + (box.title - fontSize) * 0.5f), IM_COL32(220, 220, 220, 255),
                           box.group->title.c_str());
         }
     }
@@ -563,26 +645,26 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
     for (const Segment& s : segments){
         const Link& link = links[s.link];
         const ImU32 color = link.selected ? IM_COL32(110, 170, 255, 255) : link.color;
-        const float thickness = (link.selected ? 3.0f : 2.0f) * std::max(0.6f, zoom);
+        const float thickness = (link.selected ? 3.0f : 2.0f) * std::max(0.6f * uiScale, k);
         if (s.wire){
             list->AddBezierCubic(s.curve[0], s.curve[1], s.curve[2], s.curve[3], color, thickness);
             continue;
         }
         if (link.from == link.to){
-            list->AddBezierCubic(s.a, add(s.a, ImVec2(-10 * zoom, -28 * zoom)), add(s.b, ImVec2(10 * zoom, -28 * zoom)), s.b, color, thickness);
-            arrowHead(list, s.b, ImVec2(0, 1), 9.0f * zoom, color);
+            list->AddBezierCubic(s.a, add(s.a, ImVec2(-10 * k, -28 * k)), add(s.b, ImVec2(10 * k, -28 * k)), s.b, color, thickness);
+            arrowHead(list, s.b, ImVec2(0, 1), 9.0f * k, color);
             continue;
         }
         list->AddLine(s.a, s.b, color, thickness);
         const ImVec2 mid = mul(add(s.a, s.b), 0.5f);
-        arrowHead(list, add(mid, mul(sub(s.b, s.a), 0.06f)), sub(s.b, s.a), 10.0f * zoom, color);
+        arrowHead(list, add(mid, mul(sub(s.b, s.a), 0.06f)), sub(s.b, s.a), 10.0f * k, color);
         if (link.count > 1){
             const ImVec2 dir = mul(sub(s.b, s.a), 1.0f / std::max(1e-3f, length(sub(s.b, s.a))));
-            arrowHead(list, sub(mid, mul(dir, 10.0f * zoom)), sub(s.b, s.a), 10.0f * zoom, color);
+            arrowHead(list, sub(mid, mul(dir, 10.0f * k)), sub(s.b, s.a), 10.0f * k, color);
         }
         if (link.progress >= 0.0f){
             const ImVec2 p = add(s.a, mul(sub(s.b, s.a), std::min(1.0f, link.progress)));
-            list->AddLine(s.a, p, IM_COL32(90, 200, 255, 255), thickness + 1.5f);
+            list->AddLine(s.a, p, IM_COL32(90, 200, 255, 255), thickness + 1.5f * uiScale);
         }
     }
     // a link being made
@@ -591,8 +673,8 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
         if (from != byId.end()){
             const ImVec2 fa = toScreen(from->second->position), fb = toScreen(add(from->second->position, from->second->size));
             const ImVec2 a = boxEdge(fa, fb, mouse);
-            list->AddLine(a, mouse, IM_COL32(255, 255, 255, 200), 2.0f);
-            arrowHead(list, mouse, sub(mouse, a), 10.0f, IM_COL32(255, 255, 255, 200));
+            list->AddLine(a, mouse, IM_COL32(255, 255, 255, 200), 2.0f * uiScale);
+            arrowHead(list, mouse, sub(mouse, a), 10.0f * uiScale, IM_COL32(255, 255, 255, 200));
         }
     }
 
@@ -611,37 +693,45 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
                 if (target != byId.end()) end = toScreen(portPosition(*target->second, wireTarget.port, wireTarget.output));
             }
             ImVec2 curve[4];
-            if (wireStart.output) wireCurve(start, end, zoom, curve);
-            else wireCurve(end, start, zoom, curve);
-            list->AddBezierCubic(curve[0], curve[1], curve[2], curve[3], wireColor, 2.5f * std::max(0.6f, zoom));
+            if (wireStart.output) wireCurve(start, end, k, curve);
+            else wireCurve(end, start, k, curve);
+            list->AddBezierCubic(curve[0], curve[1], curve[2], curve[3], wireColor, 2.5f * std::max(0.6f * uiScale, k));
         }
     }
 
     // nodes (text scaled with the zoom)
+    const Node* cutLabel = nullptr;     // the one under the mouse, when its name does not fit or read
+    const bool unreadable = fontSize < ImGui::GetFontSize() * 0.6f;
+    bool anyVisible = false;
     for (const Node& node : nodes){
         const ImVec2 a = toScreen(node.position);
         const ImVec2 b = toScreen(add(node.position, node.size));
         if (b.x < origin.x || a.x > regionMax.x || b.y < origin.y || a.y > regionMax.y) continue;
+        anyVisible = true;
         if (isDataflow(node)){
-            const float rounding = 6.0f * zoom;
-            const float header = HEADER_HEIGHT * zoom;
+            if (unreadable && nodeAt(mouse) == &node) cutLabel = &node;
+            const float rounding = 6.0f * k;
+            const float header = HEADER_HEIGHT * k;
             list->AddRectFilled(a, b, node.fill, rounding);
             list->AddRectFilled(a, ImVec2(b.x, a.y + header), node.header ? node.header : lighter(node.fill, 0.15f), rounding, ImDrawFlags_RoundCornersTop);
-            if (node.error) list->AddRect(a, b, IM_COL32(230, 70, 60, 255), rounding, 0, 2.0f);
-            if (node.highlighted) list->AddRect(a, b, IM_COL32(90, 200, 255, 255), rounding, 0, 2.5f);
-            if (node.selected) list->AddRect(add(a, ImVec2(-2, -2)), add(b, ImVec2(2, 2)), IM_COL32(110, 170, 255, 255), rounding, 0, 2.0f);
+            if (node.error) list->AddRect(a, b, IM_COL32(230, 70, 60, 255), rounding, 0, 2.0f * uiScale);
+            if (node.highlighted) list->AddRect(a, b, IM_COL32(90, 200, 255, 255), rounding, 0, 2.5f * uiScale);
+            if (node.selected) list->AddRect(add(a, ImVec2(-2 * uiScale, -2 * uiScale)), add(b, ImVec2(2 * uiScale, 2 * uiScale)), IM_COL32(110, 170, 255, 255), rounding, 0, 2.0f * uiScale);
             if (fontSize >= 5.0f){
-                const ImVec2 at(a.x + PADDING * zoom, a.y + (header - fontSize) * 0.5f);
-                float labelRight = b.x - PADDING * zoom;
+                const ImVec2 at(a.x + PADDING * k, a.y + (header - fontSize) * 0.5f);
+                float labelRight = b.x - PADDING * k;
                 if (!node.cost.empty() && alpha > 0.0f){
                     const float costSize = fontSize * 0.85f;
                     const ImVec2 costText = font->CalcTextSizeA(costSize, 1e9f, 0.0f, node.cost.c_str());
-                    labelRight -= costText.x + PADDING * zoom;
-                    list->AddText(font, costSize, ImVec2(b.x - PADDING * zoom - costText.x, a.y + (header - costSize) * 0.5f),
+                    labelRight -= costText.x + PADDING * k;
+                    list->AddText(font, costSize, ImVec2(b.x - PADDING * k - costText.x, a.y + (header - costSize) * 0.5f),
                                   withAlpha(IM_COL32(190, 190, 160, 255), alpha), node.cost.c_str());
                 }
+                bool cut = false;
+                const std::string label = fitNodeLabel(node.label, labelRight - at.x, fontSize, &cut);
+                if (cut && nodeAt(mouse) == &node) cutLabel = &node;
                 list->PushClipRect(a, ImVec2(std::max(a.x, labelRight), a.y + header), true);
-                list->AddText(font, fontSize, at, node.text, node.label.c_str());
+                list->AddText(font, fontSize, at, node.text, label.c_str());
                 list->PopClipRect();
             }
             // the ports: circles on the edges, their names inside
@@ -652,14 +742,14 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
                         bool dim = false;
                         if (wiring) dim = !(wireStart.node == node.id && wireStart.port == port.id) && !accepts(wireStart, {node.id, port.id, side == 1});
                         const float portAlpha = alpha * (dim ? 0.3f : 1.0f);
-                        const float radius = 5.0f * std::max(0.7f, zoom);
+                        const float radius = 5.0f * std::max(0.7f * uiScale, k);
                         if (port.connected) list->AddCircleFilled(p, radius, withAlpha(port.color, portAlpha));
-                        else list->AddCircle(p, radius, withAlpha(port.color, portAlpha), 0, 2.0f);
-                        if (port.error) list->AddCircle(p, radius + 2.5f * zoom, withAlpha(IM_COL32(235, 70, 70, 255), alpha), 0, 2.0f);
+                        else list->AddCircle(p, radius, withAlpha(port.color, portAlpha), 0, 2.0f * uiScale);
+                        if (port.error) list->AddCircle(p, radius + 2.5f * k, withAlpha(IM_COL32(235, 70, 70, 255), alpha), 0, 2.0f * uiScale);
                         if (fontSize >= 5.0f && !port.label.empty()){
                             const float labelSize = fontSize * 0.9f;
                             const ImVec2 text = font->CalcTextSizeA(labelSize, 1e9f, 0.0f, port.label.c_str());
-                            const float x = side ? p.x - radius - 4.0f * zoom - text.x : p.x + radius + 4.0f * zoom;
+                            const float x = side ? p.x - radius - 4.0f * k - text.x : p.x + radius + 4.0f * k;
                             const ImU32 labelColor = port.error ? IM_COL32(255, 120, 120, 255) : IM_COL32(200, 200, 200, 255);
                             list->AddText(font, labelSize, ImVec2(x, p.y - text.y * 0.5f), withAlpha(labelColor, portAlpha), port.label.c_str());
                         }
@@ -683,32 +773,63 @@ GraphCanvas::Result GraphCanvas::draw(const char* id, std::vector<Node>& nodes, 
                 }
                 if (!node.errorText.empty()){
                     list->AddText(font, smallSize, toScreen(ImVec2(node.position.x + PADDING, y)), IM_COL32(255, 120, 120, 255), node.errorText.c_str(),
-                                  nullptr, (node.size.x - 2 * PADDING) * zoom);
+                                  nullptr, (node.size.x - 2 * PADDING) * k);
                 }
             }
             continue;
         }
-        const float rounding = node.rounded ? 6.0f * zoom : 0.0f;
+        const float rounding = node.rounded ? 6.0f * k : 0.0f;
         list->AddRectFilled(a, b, node.fill, rounding);
-        if (node.highlighted) list->AddRect(a, b, IM_COL32(90, 200, 255, 255), rounding, 0, 2.5f);
-        if (node.selected) list->AddRect(add(a, ImVec2(-2, -2)), add(b, ImVec2(2, 2)), IM_COL32(110, 170, 255, 255), rounding, 0, 2.0f);
+        if (node.highlighted) list->AddRect(a, b, IM_COL32(90, 200, 255, 255), rounding, 0, 2.5f * uiScale);
+        if (node.selected) list->AddRect(add(a, ImVec2(-2 * uiScale, -2 * uiScale)), add(b, ImVec2(2 * uiScale, 2 * uiScale)), IM_COL32(110, 170, 255, 255), rounding, 0, 2.0f * uiScale);
         if (node.progress >= 0.0f){
-            const float h = 4.0f * zoom;
+            const float h = 4.0f * k;
             list->AddRectFilled(ImVec2(a.x, b.y - h), ImVec2(a.x + (b.x - a.x) * std::min(1.0f, node.progress), b.y), IM_COL32(90, 200, 255, 255));
         }
-        if (fontSize >= 5.0f){
-            const ImVec2 labelSize = font->CalcTextSizeA(fontSize, 1e9f, 0.0f, node.label.c_str());
-            const float lines = node.subtitle.empty() ? 1.0f : 2.0f;
+        // zoomed far out the name keeps a size that reads (cut to the box, whole in the tooltip), the
+        // second line goes
+        const float labelSizePx = std::max(fontSize, std::min(ImGui::GetFontSize() * 0.6f, (b.y - a.y) * 0.75f));
+        const bool nameOnly = labelSizePx > fontSize;
+        if ((labelSizePx < 5.0f || (unreadable && !node.errorText.empty())) && nodeAt(mouse) == &node) cutLabel = &node;
+        if (labelSizePx >= 5.0f){
+            // a long state name stays in its box (whole in a tooltip)
+            const float room = b.x - a.x - 2.0f * PADDING * k;
+            bool cut = false, subtitleCut = false;
+            const std::string label = fitNodeLabel(node.label, room, labelSizePx, &cut);
+            const std::string subtitle = nameOnly ? std::string() : fitNodeLabel(node.subtitle, room, fontSize * 0.85f, &subtitleCut);
+            if ((cut || subtitleCut) && nodeAt(mouse) == &node) cutLabel = &node;
+            const ImVec2 labelSize = font->CalcTextSizeA(labelSizePx, 1e9f, 0.0f, label.c_str());
+            const float lines = subtitle.empty() ? 1.0f : 2.0f;
             ImVec2 p((a.x + b.x - labelSize.x) * 0.5f, (a.y + b.y - labelSize.y * lines) * 0.5f);
-            list->AddText(font, fontSize, p, node.text, node.label.c_str());
-            if (!node.subtitle.empty()){
+            list->AddText(font, labelSizePx, p, node.text, label.c_str());
+            if (!subtitle.empty()){
                 const float subSize = fontSize * 0.85f;
-                const ImVec2 subtitleSize = font->CalcTextSizeA(subSize, 1e9f, 0.0f, node.subtitle.c_str());
+                const ImVec2 subtitleSize = font->CalcTextSizeA(subSize, 1e9f, 0.0f, subtitle.c_str());
                 list->AddText(font, subSize, ImVec2((a.x + b.x - subtitleSize.x) * 0.5f, p.y + labelSize.y), IM_COL32(170, 170, 170, 255),
-                              node.subtitle.c_str());
+                              subtitle.c_str());
             }
         }
     }
+    if (!nodes.empty() && !anyVisible){
+        const char* lost = "The nodes are out of view";
+        const ImVec2 size = ImGui::CalcTextSize(lost);
+        list->AddText(ImVec2(origin.x + std::max(0.0f, (regionSize.x - size.x) * 0.5f), origin.y + (regionSize.y - size.y) * 0.5f),
+                      ImGui::GetColorU32(ImGuiCol_TextDisabled), lost);
+    }
+    if (readout){
+        const std::string text = zoomText();
+        const ImVec2 pad = ImGui::GetStyle().FramePadding;
+        list->AddRectFilled(readoutMin, readoutMax, ImGui::GetColorU32(readoutHovered ? ImGuiCol_ButtonHovered : ImGuiCol_Button, 0.85f), ImGui::GetStyle().FrameRounding);
+        list->AddText(add(readoutMin, pad), ImGui::GetColorU32(ImGuiCol_TextDisabled), text.c_str());
+        const float fitWidth = ImGui::CalcTextSize("Fit").x;
+        list->AddText(ImVec2(readoutMax.x - pad.x - fitWidth, readoutMin.y + pad.y), ImGui::GetColorU32(ImGuiCol_Text), "Fit");
+    }
     list->PopClipRect();
+    if (cutLabel && hovered && !active && !wiring && ImGui::BeginItemTooltip()){
+        ImGui::TextUnformatted(cutLabel->label.c_str());
+        if (!cutLabel->subtitle.empty()) ImGui::TextUnformatted(cutLabel->subtitle.c_str());
+        if (!cutLabel->errorText.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, cutLabel->errorText.c_str());
+        ImGui::EndTooltip();
+    }
     return result;
 }

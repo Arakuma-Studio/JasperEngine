@@ -317,7 +317,7 @@ TEST_F(VertexColorOutput, ExportShipsNoSnapshotAndRefusesStaleTargets) {
     ASSERT_EQ(problems.size(), 1u);
     EXPECT_NE(problems[0].find("'Box'"), std::string::npos) << problems[0];
     EXPECT_NE(problems[0].find("save it"), std::string::npos) << problems[0];
-    // and Export Anyway still stops at a stale target (R92): only an unreadable file is a missing asset
+    // and Allow Missing Assets still stops at a stale target (R92): only an unreadable file is a missing asset
     std::vector<std::string> unreadable;
     EXPECT_EQ(vertexColorExportProblems(*project, &unreadable).size(), 1u);
     EXPECT_TRUE(unreadable.empty());
@@ -332,7 +332,7 @@ TEST_F(VertexColorOutput, ExportAnywayListsAnUnreadableFileAsMissing) {
     const fs::path file = project->getAssetsPath() / colorsOf(box)->data.path;
     std::error_code ec;
     ASSERT_TRUE(fs::remove(file, ec)) << file;
-    // without Export Anyway the export stops, naming the GameObject and the fix
+    // without Allow Missing Assets the export stops, naming the GameObject and the fix
     const std::vector<std::string> problems = vertexColorExportProblems(*project);
     ASSERT_EQ(problems.size(), 1u);
     EXPECT_NE(problems[0].find("'Box'"), std::string::npos) << problems[0];

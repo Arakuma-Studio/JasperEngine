@@ -14,6 +14,8 @@
 
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vfx/VfxOps.h"
 #include "vfx/VfxPreviewStage.h"
@@ -27,6 +29,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -324,11 +327,12 @@ bool VfxViewportTools::cancel(){
 
 // ---------------------------------------------------------------- toolbar
 
-void VfxViewportTools::drawToolbar(const VfxDesignerContext& context){
+void VfxViewportTools::drawToolbar(const VfxDesignerContext& context, responsive::Flow& row){
     Impl& m = *impl;
     ImGui::PushID("vfx_viewport_tools");
     auto toolButton = [&](const char* label, Tool which, const char* probe, const char* tip){
         const bool on = m.tool == which;
+        row.nextButton(label);
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         if (ImGui::Button(label)) setTool(which);
         if (on) ImGui::PopStyleColor();
@@ -336,12 +340,12 @@ void VfxViewportTools::drawToolbar(const VfxDesignerContext& context){
         UIProbe::item(probe);
     };
     toolButton(ICON_FA_ROTATE " Orbit", Tool::Orbit, "vfx.tool.orbit", "Orbit, pan and zoom the view; drag knots and the gizmo");
-    ImGui::SameLine();
     toolButton(ICON_FA_PEN " Draw Path", Tool::DrawPath, "vfx.tool.draw_path", "Drag in the view to draw a path");
 
+    std::string hint;
     if (m.tool == Tool::DrawPath){
         auto planeButton = [&](const char* label, Plane which, const char* probe, const char* tip){
-            ImGui::SameLine();
+            row.nextCheckbox(label);
             if (ImGui::RadioButton(label, m.plane == which)) setPlane(which);
             ImGui::SetItemTooltip("%s", tip);
             UIProbe::item(probe);
@@ -355,46 +359,72 @@ void VfxViewportTools::drawToolbar(const VfxDesignerContext& context){
             if (layer && vfxLayerTakesDrawnPath(*layer))
                 where = "It becomes the path of \"" + layer->name + "\".";
         }
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Drag in the view to draw a stroke. %s", where.c_str());
-        UIProbe::item("vfx.tool.hint");
+        hint = "Drag in the view to draw a stroke. " + where;
     }
 
-    // the path templates: one click adds one (R73)
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled(ICON_FA_ROUTE);
-    for (const vfx::PathTemplateDesc& desc : vfx::pathTemplates()){
-        ImGui::SameLine();
-        if (!ImGui::SmallButton(desc.label))
-            continue;
-        if (!context.document)
-            break;
-        vfx::VfxDocument next = context.document->doc();
-        vfx::Json op = vfx::Json::object();
-        op["op"] = "add_path";
-        op["template"] = desc.key;
-        VfxOpContext opContext;
-        opContext.activePath = context.activePath;
-        opContext.playhead = (float)context.playhead;
-        opContext.effectPath = context.document->projectPath();
-        opContext.effectAssetPath = context.document->assetPath();
-        VfxOpResult result;
-        if (!applyOps(next, vfx::Json::array({op}), opContext, result) || result.addedPaths.empty()){
-            m.say(vfxOpErrorText(result.error) + " " + VFX_NOTHING_APPLIED);
-            break;
+    // the path templates: one click adds one (R73); without the room for them all, a menu's click
+    float chips = 0.0f;
+    for (const vfx::PathTemplateDesc& desc : vfx::pathTemplates()) chips += textfit::buttonWidth(desc.label) + ImGui::GetStyle().ItemSpacing.x;
+    const char* menu = ICON_FA_ROUTE " Add Path " ICON_FA_CARET_DOWN "###vfx_add_path";
+    const bool folded = chips > row.fieldWidth(FLT_MAX) * 0.6f;
+    const vfx::PathTemplateDesc* picked = nullptr;
+    if (folded){
+        row.nextButton(menu);
+        if (ImGui::Button(menu)) ImGui::OpenPopup("##vfx_path_templates");
+        ImGui::SetItemTooltip("Add a path from a template");
+        if (ImGui::BeginPopup("##vfx_path_templates")){
+            for (const vfx::PathTemplateDesc& desc : vfx::pathTemplates()){
+                if (ImGui::MenuItem(desc.label)) picked = &desc;
+            }
+            ImGui::EndPopup();
         }
-        const VfxCommitResult r = context.document->commit(next, std::string("Add Path (") + desc.label + ")");
-        if (!r.ok){
-            m.say(r.message);
-            break;
+    }else{
+        row.next(ImGui::CalcTextSize(ICON_FA_ROUTE).x + chips);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled(ICON_FA_ROUTE);
+        for (const vfx::PathTemplateDesc& desc : vfx::pathTemplates()){
+            ImGui::SameLine();
+            if (ImGui::SmallButton(desc.label)) picked = &desc;
+            ImGui::SetItemTooltip("Add a path of this shape");
         }
-        if (context.selection)
-            context.selection->selectPath(result.addedPaths.front());
-        m.say("Added the path " + result.addedPaths.front());
     }
+    if (!hint.empty()){
+        row.breakRow();
+        row.next(0.0f);
+        textfit::wrappedDisabled(hint.c_str());
+        UIProbe::item("vfx.tool.hint");
+        row.breakRow();
+    }
+    if (picked) addTemplate(context, *picked);
     ImGui::PopID();
+}
+
+void VfxViewportTools::addTemplate(const VfxDesignerContext& context, const vfx::PathTemplateDesc& desc){
+    Impl& m = *impl;
+    if (!context.document)
+        return;
+    vfx::VfxDocument next = context.document->doc();
+    vfx::Json op = vfx::Json::object();
+    op["op"] = "add_path";
+    op["template"] = desc.key;
+    VfxOpContext opContext;
+    opContext.activePath = context.activePath;
+    opContext.playhead = (float)context.playhead;
+    opContext.effectPath = context.document->projectPath();
+    opContext.effectAssetPath = context.document->assetPath();
+    VfxOpResult result;
+    if (!applyOps(next, vfx::Json::array({op}), opContext, result) || result.addedPaths.empty()){
+        m.say(vfxOpErrorText(result.error) + " " + VFX_NOTHING_APPLIED);
+        return;
+    }
+    const VfxCommitResult r = context.document->commit(next, std::string("Add Path (") + desc.label + ")");
+    if (!r.ok){
+        m.say(r.message);
+        return;
+    }
+    if (context.selection)
+        context.selection->selectPath(result.addedPaths.front());
+    m.say("Added the path " + result.addedPaths.front());
 }
 
 // ---------------------------------------------------------------- commands

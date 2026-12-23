@@ -12,6 +12,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
+#include "SettingsCategoryList.h"
 #include "external/IconsFontAwesome6.h"
 #include "mcp/tools/BuildDevices.h"
 #include "platform/DeviceRecords.h"
@@ -156,9 +157,9 @@ void ExportWindow::drawRunDeviceRow() {
     const ShipPlatform platform = runPlatform();
     ImGui::TableNextRow(ImGuiTableRowFlags_None, ImGui::GetFrameHeight());
     ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
+    if (!settingsui::rowsStacked()) ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Run Device");
-    ImGui::TableNextColumn();
+    settingsui::valueColumn();
     if (!runsOnDevices(platform)) {
         ImGui::AlignTextToFramePadding();
         if (platform == hostBuildPlatform()) ImGui::TextDisabled("This computer");

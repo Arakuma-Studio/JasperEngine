@@ -7,6 +7,7 @@
 // scene plays. Every edit is one PropertyCmd (undo).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
 #include "util/TextFit.h"
 
 #include "Theme.h"
@@ -68,7 +69,6 @@ void editor::InspectorWindow::drawWheelColliderComponent(ComponentType cpType, S
     const WheelColliderComponent& wheel = scene->getComponent<WheelColliderComponent>(entities[0]);
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsMass = settings;
     settingsMass.help = "The wheel's own mass (kg): its spin inertia is 0.5 mass radius^2";
     RowSettings settingsDamping = settings;
@@ -159,21 +159,19 @@ void editor::InspectorWindow::drawWheelColliderComponent(ComponentType cpType, S
             problem = "A Wheel Collider needs a dynamic Rigidbody on a GameObject above it (the vehicle's body).";
         }
         if (problem){
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-            ImGui::SameLine();
-            ImGui::TextWrapped("%s", problem);
+            editor::inspectornotes::warning(problem);
             break;
         }
     }
 
     if (sceneProject->playState != ScenePlayState::STOPPED && entities.size() == 1){
         ImGui::SeparatorText("Runtime");
-        ImGui::TextDisabled("Grounded: %s   RPM: %.0f   Sprung Mass: %.1f kg", wheel.isGrounded ? "yes" : "no", wheel.rpm, wheel.sprungMass);
-        ImGui::TextDisabled("Motor: %.0f N m   Brake: %.0f N m   Steer: %.1f", wheel.motorTorque, wheel.brakeTorque, wheel.steerAngle);
-        ImGui::TextDisabled("Compression: %.0f%%", wheel.suspensionCompression * 100.0f);
+        editor::inspectornotes::dim("Grounded: %s   RPM: %.0f   Sprung Mass: %.1f kg", wheel.isGrounded ? "yes" : "no", wheel.rpm, wheel.sprungMass);
+        editor::inspectornotes::dim("Motor: %.0f N m   Brake: %.0f N m   Steer: %.1f", wheel.motorTorque, wheel.brakeTorque, wheel.steerAngle);
+        editor::inspectornotes::dim("Compression: %.0f%%", wheel.suspensionCompression * 100.0f);
         if (wheel.isGrounded){
-            ImGui::TextDisabled("Forward Slip: %.3f   Sideways Slip: %.3f   Force: %.0f N", wheel.hit.forwardSlip, wheel.hit.sidewaysSlip, wheel.hit.force);
-            ImGui::TextDisabled("Ground: %s", wheel.hit.colliderEntity != NULL_ENTITY && scene->isEntityCreated(wheel.hit.colliderEntity)
+            editor::inspectornotes::dim("Forward Slip: %.3f   Sideways Slip: %.3f   Force: %.0f N", wheel.hit.forwardSlip, wheel.hit.sidewaysSlip, wheel.hit.force);
+            editor::inspectornotes::dim("Ground: %s", wheel.hit.colliderEntity != NULL_ENTITY && scene->isEntityCreated(wheel.hit.colliderEntity)
                                 ? scene->getEntityName(wheel.hit.colliderEntity).c_str() : "(none)");
         }
     }
@@ -184,11 +182,9 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
     const VehicleDrivetrainComponent& drivetrain = scene->getComponent<VehicleDrivetrainComponent>(entities[0]);
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     settings.stepSize = 10.0f;
     settings.format = "%.0f";
     RowSettings settingsSmall;
-    settingsSmall.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsCurve;
     settingsCurve.help = "The share of Max Torque (value) at a share of Max RPM (time 0..1)";
     RowSettings settingsTransmission;
@@ -228,7 +224,7 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
         const ImGuiStyle& style = ImGui::GetStyle();
         const float iconWidth = ImGui::GetFrameHeight();
         auto removeButton = [&](const char* id, const char* tooltip) -> bool {
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - iconWidth));
+            ImGui::SameLine();
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
             const bool pressed = ImGui::Button(id, ImVec2(iconWidth, 0));
@@ -240,15 +236,19 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
         // the gear ratios: forward then reverse
         auto ratioList = [&](const char* key, const char* title, const std::vector<float>& ratios, float added){
             separatorText(title);
+            beginTable(cpType, getLabelSize("Gear 10"), key);
             for (size_t i = 0; i < ratios.size(); i++){
                 ImGui::PushID(key);
                 ImGui::PushID((int)i);
-                beginTable(cpType, getLabelSize("Gear 10"), std::string(key) + std::to_string(i));
+                // the room of the remove button after the field
                 RowSettings settingsRatio = settingsSmall;
+                settingsRatio.secondColSize = -(iconWidth + style.ItemSpacing.x);
                 propertyRow(RowPropertyType::Float, cpType, std::string(key) + "[" + std::to_string(i) + "]", "Gear " + std::to_string(i + 1),
                             sceneProject, entities, settingsRatio);
-                endTable();
-                if (removeButton(ICON_FA_TRASH_CAN "##remove", "Remove gear") && ratios.size() > 1){
+                ImGui::BeginDisabled(ratios.size() <= 1);
+                const bool removed = removeButton(ICON_FA_TRASH_CAN "##remove", ratios.size() > 1 ? "Remove gear" : "A gearbox keeps one gear");
+                ImGui::EndDisabled();
+                if (removed){
                     std::vector<float> next = ratios;
                     next.erase(next.begin() + (std::ptrdiff_t)i);
                     addCommand(new PropertyCmd<std::vector<float>>(project, sceneProject->id, entity, cpType, key, next));
@@ -256,6 +256,7 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
                 ImGui::PopID();
                 ImGui::PopID();
             }
+            endTable();
             if (ImGui::Button((std::string(ICON_FA_PLUS " Add Gear##") + key).c_str())){
                 std::vector<float> next = ratios;
                 next.push_back(next.empty() ? added : next.back() * (added > 0.0f ? 0.8f : 1.0f));
@@ -280,8 +281,9 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
             ImGui::PushID("differential");
             ImGui::PushID((int)i);
             const std::string prefix = "differentials[" + std::to_string(i) + "].";
-            ImGui::TextDisabled("Differential %zu", i + 1);
-            if (removeButton(ICON_FA_TRASH_CAN "##remove", "Remove differential")){
+            bool remove = false;
+            const bool shown = inspectornotes::itemHeader(("Differential " + std::to_string(i + 1)).c_str(), "Remove differential", remove);
+            if (remove){
                 std::vector<VehicleDifferential> next = drivetrain.differentials;
                 next.erase(next.begin() + (std::ptrdiff_t)i);
                 addCommand(new PropertyCmd<std::vector<VehicleDifferential>>(project, sceneProject->id, entity, cpType, "differentials", next));
@@ -289,14 +291,16 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
                 ImGui::PopID();
                 break;
             }
-            beginTable(cpType, getLabelSize("Engine Torque Ratio"), "differential" + std::to_string(i));
-            propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "leftWheel", "Left Wheel", sceneProject, entities, settingsWheel);
-            propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "rightWheel", "Right Wheel", sceneProject, entities, settingsWheel);
-            propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "ratio", "Ratio", sceneProject, entities, settingsSmall);
-            propertyRow(RowPropertyType::Float_0_1, cpType, prefix + "leftRightSplit", "Left Right Split", sceneProject, entities, settingsSplit);
-            propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "limitedSlipRatio", "Limited Slip Ratio", sceneProject, entities, settingsSmall);
-            propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "engineTorqueRatio", "Engine Torque Ratio", sceneProject, entities, settingsSmall);
-            endTable();
+            if (shown){
+                beginTable(cpType, getLabelSize("Engine Torque Ratio"), "differential" + std::to_string(i));
+                propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "leftWheel", "Left Wheel", sceneProject, entities, settingsWheel);
+                propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "rightWheel", "Right Wheel", sceneProject, entities, settingsWheel);
+                propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "ratio", "Ratio", sceneProject, entities, settingsSmall);
+                propertyRow(RowPropertyType::Float_0_1, cpType, prefix + "leftRightSplit", "Left Right Split", sceneProject, entities, settingsSplit);
+                propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "limitedSlipRatio", "Limited Slip Ratio", sceneProject, entities, settingsSmall);
+                propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "engineTorqueRatio", "Engine Torque Ratio", sceneProject, entities, settingsSmall);
+                endTable();
+            }
             ImGui::PopID();
             ImGui::PopID();
         }
@@ -314,8 +318,9 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
             ImGui::PushID("antiRollBar");
             ImGui::PushID((int)i);
             const std::string prefix = "antiRollBars[" + std::to_string(i) + "].";
-            ImGui::TextDisabled("Anti-Roll Bar %zu", i + 1);
-            if (removeButton(ICON_FA_TRASH_CAN "##remove", "Remove anti-roll bar")){
+            bool remove = false;
+            const bool shown = inspectornotes::itemHeader(("Anti-Roll Bar " + std::to_string(i + 1)).c_str(), "Remove anti-roll bar", remove);
+            if (remove){
                 std::vector<VehicleAntiRollBar> next = drivetrain.antiRollBars;
                 next.erase(next.begin() + (std::ptrdiff_t)i);
                 addCommand(new PropertyCmd<std::vector<VehicleAntiRollBar>>(project, sceneProject->id, entity, cpType, "antiRollBars", next));
@@ -323,11 +328,13 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
                 ImGui::PopID();
                 break;
             }
-            beginTable(cpType, getLabelSize("Right Wheel"), "antiRollBar" + std::to_string(i));
-            propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "leftWheel", "Left Wheel", sceneProject, entities, settingsWheel);
-            propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "rightWheel", "Right Wheel", sceneProject, entities, settingsWheel);
-            propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "stiffness", "Stiffness", sceneProject, entities, settings);
-            endTable();
+            if (shown){
+                beginTable(cpType, getLabelSize("Right Wheel"), "antiRollBar" + std::to_string(i));
+                propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "leftWheel", "Left Wheel", sceneProject, entities, settingsWheel);
+                propertyRow(RowPropertyType::LocalEntity, cpType, prefix + "rightWheel", "Right Wheel", sceneProject, entities, settingsWheel);
+                propertyRow(RowPropertyType::FloatPositive, cpType, prefix + "stiffness", "Stiffness", sceneProject, entities, settings);
+                endTable();
+            }
             ImGui::PopID();
             ImGui::PopID();
         }
@@ -339,15 +346,13 @@ void editor::InspectorWindow::drawVehicleDrivetrainComponent(ComponentType cpTyp
     }
 
     if (!scene->findComponent<RigidbodyComponent>(entities[0])){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("A Vehicle Drivetrain goes on the vehicle's body: the GameObject with the dynamic Rigidbody its Wheel Colliders are under.");
+        editor::inspectornotes::warning("A Vehicle Drivetrain goes on the vehicle's body: the GameObject with the dynamic Rigidbody its Wheel Colliders are under.");
     }
 
     if (sceneProject->playState != ScenePlayState::STOPPED && entities.size() == 1){
         ImGui::SeparatorText("Runtime");
-        ImGui::TextDisabled("Gear: %d   RPM: %.0f   Speed: %.1f m/s", drivetrain.gear, drivetrain.rpm, drivetrain.speed);
-        ImGui::TextDisabled("Throttle: %.2f   Steer: %.2f   Brake: %.2f   Hand Brake: %.2f", drivetrain.throttle, drivetrain.steer,
+        editor::inspectornotes::dim("Gear: %d   RPM: %.0f   Speed: %.1f m/s", drivetrain.gear, drivetrain.rpm, drivetrain.speed);
+        editor::inspectornotes::dim("Throttle: %.2f   Steer: %.2f   Brake: %.2f   Hand Brake: %.2f", drivetrain.throttle, drivetrain.steer,
                             drivetrain.brake, drivetrain.handBrake);
     }
 }

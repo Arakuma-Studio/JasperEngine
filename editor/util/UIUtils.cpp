@@ -87,6 +87,10 @@ bool UIUtils::searchInput(const char* id, std::string hint, char* buffer, size_t
     float totalWidth = (fixedWidth > 0.0f) ? fixedWidth : ImGui::GetContentRegionAvail().x;
     float inputWidth = totalWidth - buttonWidth;
     if (inputWidth < 50.0f) inputWidth = 50.0f; // Minimum width
+    // a clear button at the end of the field while it holds text
+    const float clearWidth = ImGui::CalcTextSize(ICON_FA_XMARK).x + style.FramePadding.x * 2.0f;
+    const bool showClear = buffer[0] != '\0' && inputWidth - clearWidth >= ImGui::GetFontSize() * 3.0f;
+    if (showClear) inputWidth -= clearWidth;
 
     ImGui::PushStyleColor(ImGuiCol_NavHighlight, ImVec4(0, 0, 0, 0));
     ImGui::PushItemWidth(inputWidth);
@@ -126,6 +130,18 @@ bool UIUtils::searchInput(const char* id, std::string hint, char* buffer, size_t
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, bgHoveredColor);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, bgActiveColor);
     ImGui::PushStyleColor(ImGuiCol_Text, iconTextColor);
+
+    if (showClear) {
+        ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+        if (ImGui::Button((std::string(ICON_FA_XMARK) + "##ClearSearch" + id).c_str(), ImVec2(clearWidth, 0.0f))) {
+            buffer[0] = '\0';
+            changed = true;
+        }
+        ImGui::PopStyleColor();
+        inputRect.Add(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()));
+        ImGui::SetItemTooltip("Clear the search");
+        ImGui::SameLine(0.0f, 0.0f);
+    }
 
     // Create unique popup ID based on the input ID
     std::string popupId = std::string("SearchOptions") + id;

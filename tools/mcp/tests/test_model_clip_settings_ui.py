@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
+
+import yaml
 
 from harness import Editor, REPO, skip
 import ui_input
@@ -81,6 +84,12 @@ async def item(ed: Editor, label: str, *, read_only: bool = False) -> dict:
         anchor = await ui.find("Apply##model_clip_settings", "Inspector", frames=4)
         if anchor is not None:
             await ui.wheel(ui.centre(anchor["window_rect"]), -40)
+        # and a row below its bottom is not drawn either: down until it is
+        first = await ui.find("##model_clip.0", "Inspector", frames=4)
+        for _ in range(20):
+            if first is None or await ui.find(label, "Inspector", frames=2) is not None:
+                break
+            await ui.wheel(ui.centre(first["window_rect"]), 1)
     return await ui.reveal(label, "Inspector", frames=480)
 
 
@@ -103,6 +112,22 @@ async def expect_text(ed: Editor, label: str, expected: str, what: str) -> None:
 async def shot(ed: Editor, name: str) -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     await ed.screenshot("editor", SHOTS / f"{name}.png", focus=False, max_width=0)
+
+
+async def wide_inspector(ed: Editor) -> None:
+    """The Inspector floating and wide enough for every column (a narrow one drops the measures)"""
+    layout = ed.scratch.root / "wide-inspector.yaml"
+    await ed.call("edit_layout_presets", action="save", name="Before")
+    await ed.call("edit_layout_presets", action="export", name="Before", path=str(layout))
+    preset = yaml.safe_load(layout.read_text())
+    sections = [s for s in re.split(r"(?m)^(?=\[)", preset["ini"]) if not s.startswith("[Window][Inspector]")]
+    preset["ini"] = "[Window][Inspector]\nPos=700,54\nSize=880,540\nCollapsed=0\n\n" + "".join(sections)
+    preset["name"] = "Wide Inspector"
+    layout.write_text(yaml.safe_dump(preset, sort_keys=False))
+    await ed.call("edit_layout_presets", action="import", path=str(layout))
+    await ed.call("edit_layout_presets", action="apply", name="Wide Inspector")
+    await ui_input.frames(ed, 4)
+    await ed.call("focus_window", window="inspector")
 
 
 def thousands(value: int) -> str:
@@ -154,6 +179,13 @@ async def test_model_clip_settings_ui(ed: Editor):
     await click(ed, entry(state, "hero_animated.gltf"))
     await click(ed, (await item(ed, "Animation"))["rect"])
     await item(ed, "##model_clip.0")
+
+    # at the default width: the clip and its Wrap Mode whole, the measures left to the row's tooltip
+    await item(ed, "##model_clip.wrap.0")
+    ed.check(await ui_input.for_editor(ed).find("##model_clip.keys.0", "Inspector", frames=4) is None,
+             "a narrow Inspector leaves the Keys column out")
+    await shot(ed, "0-narrow")
+    await wide_inspector(ed)
 
     # the rows print get_asset_info's numbers (and the measuring has reached every row)
     await rows_equal_the_tool(ed)

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "NativePluginDialog.h"
+#include "DialogFrame.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -100,7 +101,7 @@ void NativePluginDialog::show() {
         ImGui::OpenPopup(title);
         m_popupOpened = true;
     }
-    ImGui::SetNextWindowSize(ImVec2(Theme::dpi(560.0f), 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     bool open = true;
     if (!EditorModal::begin(title, &open, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize)) {
         if (!open) m_isOpen = false;
@@ -115,47 +116,41 @@ void NativePluginDialog::show() {
 
     EditorModal::message("Writes the plugin's file for each platform into plugins/native and a Lua mock into the Lua folder (native_mocks), "
                          "which answers Native.call in editor Play and desktop builds. methods: names, comma-separated (async ones: name:async).");
+    dialogui::beginBody(37.0f);
     ImGui::TextWrapped("Writes the plugin's file for each platform into plugins/native and a Lua mock into the Lua folder "
                        "(native_mocks), which answers Native.call in editor Play and desktop builds.");
     ImGui::Separator();
 
-    const float labelWidth = Theme::dpi(150.0f);
-    auto label = [labelWidth](const char* text) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(text);
-        ImGui::SameLine(labelWidth);
-    };
+    responsive::Form form(10.0f, 14.0f);
+    auto label = [&form](const char* text) { form.row(text); };
     label("Name");
-    ImGui::SetNextItemWidth(-1.0f);
     EditorModal::inputText("##NativePluginName", "name", m_name, sizeof(m_name), ImGuiInputTextFlags_CallbackCharFilter, identifierFilter);
 
     label("Platforms");
-    EditorModal::checkbox("Android", "android", &m_android);
-    ImGui::SameLine();
-    EditorModal::checkbox("iOS", "ios", &m_ios);
-    ImGui::SameLine();
-    EditorModal::checkbox("macOS", "macos", &m_macos);
-    ImGui::SameLine();
-    EditorModal::checkbox("Web", "web", &m_web);
-    ImGui::SameLine();
-    EditorModal::checkbox("C++", "cpp", &m_cpp);
+    responsive::Flow platforms;
+    auto platform = [&platforms](const char* name, const char* field, bool* value) {
+        platforms.nextCheckbox(name);
+        EditorModal::checkbox(name, field, value);
+    };
+    platform("Android", "android", &m_android);
+    platform("iOS", "ios", &m_ios);
+    platform("macOS", "macos", &m_macos);
+    platform("Web", "web", &m_web);
+    platform("C++", "cpp", &m_cpp);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("A C++ plugin answers everywhere first: it is compiled only where no platform plugin of the name is chosen here.");
     }
 
     ImGui::BeginDisabled(!m_android);
     label("Android language");
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
     EditorModal::enumField("android_language", m_androidLanguage, {androidLanguages[0], androidLanguages[1]});
     ImGui::Combo("##NativePluginAndroidLanguage", &m_androidLanguage, androidLanguages, 2);
     label("Java package");
-    ImGui::SetNextItemWidth(-1.0f);
     EditorModal::inputText("##NativePluginPackage", "java_package", m_package, sizeof(m_package), ImGuiInputTextFlags_CallbackCharFilter, packageFilter);
     ImGui::EndDisabled();
 
     ImGui::BeginDisabled(!m_ios && !m_macos);
     label("Apple language");
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
     EditorModal::enumField("apple_language", m_appleLanguage, {appleLanguages[0], appleLanguages[1]});
     ImGui::Combo("##NativePluginAppleLanguage", &m_appleLanguage, appleLanguages, 2);
     ImGui::EndDisabled();
@@ -180,7 +175,9 @@ void NativePluginDialog::show() {
     int remove = -1;
     for (size_t i = 0; i < m_methods.size(); i++) {
         ImGui::PushID(static_cast<int>(i));
-        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+        const float rest = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Async").x + textfit::buttonWidth(ICON_FA_MINUS) +
+                           ImGui::GetStyle().ItemSpacing.x * 2.0f;
+        ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 4.0f, std::min(Theme::dpi(260.0f), ImGui::GetContentRegionAvail().x - rest)));
         ImGui::InputText("##MethodName", m_methods[i].name, sizeof(m_methods[i].name), ImGuiInputTextFlags_CallbackCharFilter, identifierFilter);
         ImGui::SameLine();
         ImGui::Checkbox("Async", &m_methods[i].async);
@@ -199,7 +196,10 @@ void NativePluginDialog::show() {
     if (invalid.empty() && m_project) planned = NativePlugins::plannedFiles(m_project->getProjectPath(), m_project->getLuaPath(), o);
     if (!planned.empty()) {
         ImGui::TextDisabled("Files:");
-        for (const std::string& path : planned) ImGui::BulletText("%s", path.c_str());
+        for (const std::string& path : planned) {
+            ImGui::Bullet();
+            responsive::pathText(path.c_str());
+        }
     }
     EditorModal::checkbox("Replace existing files", "replace_existing", &m_overwrite);
     if (!invalid.empty()) ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.3f, 1.0f), "%s", invalid.c_str());
@@ -213,15 +213,13 @@ void NativePluginDialog::show() {
     const bool playing = m_project && m_project->isAnyScenePlaying();
     if (playing) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Stop Play mode to create a native plugin.");
     EditorModal::error(!invalid.empty() ? invalid : !m_error.empty() ? m_error : playing ? std::string("Stop Play mode to create a native plugin.") : std::string());
-    const float buttonWidth = Theme::dpi(120.0f);
-    ImGui::BeginDisabled(!invalid.empty() || playing);
-    if (EditorModal::button("Create", "ok", ImVec2(buttonWidth, 0.0f))) {
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Create", "ok"}, {"Cancel", "cancel"}}, !invalid.empty() ? invalid : playing ? std::string("Stop Play mode to create a native plugin.") : std::string());
+    if (pressed == 0) {
         create();
         if (!m_isOpen) ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(buttonWidth, 0.0f)) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+    if (pressed == 1) {
         m_isOpen = false;
         ImGui::CloseCurrentPopup();
     }

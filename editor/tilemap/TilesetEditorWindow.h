@@ -48,6 +48,8 @@ namespace jasperengine::editor::tilemap {
     private:
         Project* project;
         bool windowOpen = false;
+        int tileZoom = 2;                 // of the sheet, times the UI scale
+        bool showTilePane = false;        // a tile was double-clicked, when one pane shows at a time
         bool focusRequested = false;
 
         // ---- the document

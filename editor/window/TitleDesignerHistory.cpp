@@ -9,6 +9,8 @@
 
 #include "TitleDesignerWindow.h"
 #include "util/TextFit.h"
+#include "Theme.h"
+#include "util/Responsive.h"
 
 #include "Project.h"
 #include "command/CommandHistory.h"
@@ -93,9 +95,12 @@ void TitleDesignerWindow::drawHistory() {
         std::string label = std::string(icon) + " " + row.entry->name();
         if (origin.kind == UndoOriginKind::Agent && !origin.client.empty()) label += "  (" + origin.client + ")";
         if (!row.applied) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        const bool clicked = ImGui::Selectable((label + "##h").c_str(), false);
+        // the name gives way to the time at the row's end
+        const float timeWidth = ImGui::CalcTextSize(time).x;
+        const float rowStart = ImGui::GetCursorPosX(), rowWidth = ImGui::GetContentRegionAvail().x;
+        const bool clicked = ImGui::Selectable((textfit::line(label, std::max(1.0f, rowWidth - timeWidth - ImGui::GetStyle().ItemSpacing.x)) + "###h").c_str(), false);
         if (!row.applied) ImGui::PopStyleColor();
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60.0f);
+        ImGui::SameLine(rowStart + std::max(0.0f, rowWidth - timeWidth));
         ImGui::TextDisabled("%s", time);
         if (ImGui::IsItemHovered() || ImGui::IsItemHovered(ImGuiHoveredFlags_RectOnly)) hoveredNow = row.entry->info.id;
         if (clicked) {

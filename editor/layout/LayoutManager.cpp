@@ -4,9 +4,11 @@
 #include "LayoutManager.h"
 
 #include "AppSettings.h"
+#include "DockArrangement.h"
 #include "Out.h"
 #include "Workspace.h"
 #include "util/FileDialogs.h"
+#include "util/TextFit.h"
 #include "util/UserFiles.h"
 
 #include "imgui.h"
@@ -125,8 +127,17 @@ const std::vector<LayoutManager::CachedPreset>& LayoutManager::cachedPresets() c
 std::vector<LayoutPresetInfo> LayoutManager::presets() const {
     std::vector<LayoutPresetInfo> out;
     out.push_back({LayoutPresets::DEFAULT_NAME, true, isDefault(active)});
+    for (const std::string& name : dockarrange::builtinNames()) {
+        if (isBuiltin(name)) out.push_back({name, true, sameName(name, active)});
+    }
     for (const CachedPreset& preset : cachedPresets()) out.push_back({preset.name, false, sameName(preset.name, active)});
     return out;
+}
+
+bool LayoutManager::isBuiltin(const std::string& name) const {
+    if (isDefault(name)) return true;
+    const std::vector<std::string>& names = dockarrange::builtinNames();
+    return std::any_of(names.begin(), names.end(), [&name](const std::string& other) { return sameName(name, other); }) && presetFile(name).empty();
 }
 
 fs::path LayoutManager::presetFile(const std::string& name) const {
@@ -167,23 +178,31 @@ std::vector<LayoutPreset> LayoutManager::userPresets() const {
 
 bool LayoutManager::isDirty() const {
     if (active.empty() || snapshotFrames >= 0 || pending || postApply) return false;
-    return currentIni() != snapshot;
+    // a dialog keeps its size in the ini too, but opening Preferences does not change the layout
+    auto isDialog = [](const std::string& name) {
+        const ImGuiWindow* window = ImGui::FindWindowByName(name.c_str());
+        return window && (window->Flags & ImGuiWindowFlags_Modal) != 0;
+    };
+    return LayoutPresets::filterWindows(currentIni(), isDialog) != LayoutPresets::filterWindows(snapshot, isDialog);
 }
 
 void LayoutManager::schedule(const LayoutPreset& preset, const std::string& name) {
     pending = true;
     pendingSeed = false;
-    pendingDefault = false;
+    pendingBuiltin = false;
     pendingPreset = preset;
     pendingName = name;
 }
 
-void LayoutManager::scheduleDefault() {
+void LayoutManager::scheduleBuiltin(const std::string& name) {
     pending = true;
     pendingSeed = false;
-    pendingDefault = true;
+    pendingBuiltin = true;
     pendingPreset = {};
     pendingName = LayoutPresets::DEFAULT_NAME;
+    for (const std::string& builtin : dockarrange::builtinNames()) {
+        if (sameName(builtin, name)) pendingName = builtin;
+    }
 }
 
 void LayoutManager::beforeFrame() {
@@ -203,7 +222,7 @@ void LayoutManager::beforeFrame() {
                     schedule(working, working.activePreset);
                 } else {
                     Out::warning("Layout: %s could not be read (%s); the Default layout is used.", file.generic_string().c_str(), why.c_str());
-                    scheduleDefault();
+                    scheduleBuiltin(LayoutPresets::DEFAULT_NAME);
                 }
             } else {
                 // the first time: the global layout (Default without one), written for the
@@ -215,7 +234,7 @@ void LayoutManager::beforeFrame() {
                     schedule(seeded, active);
                     pendingSeed = true;
                 } else {
-                    scheduleDefault();
+                    scheduleBuiltin(LayoutPresets::DEFAULT_NAME);
                 }
                 writeWorkingAfterSnapshot = true;
             }
@@ -226,16 +245,16 @@ void LayoutManager::beforeFrame() {
     pending = false;
     ImGuiContext* context = ImGui::GetCurrentContext();
     if (!context) return;
-    if (pendingDefault) {
+    if (pendingBuiltin) {
         postApply = true;
-        postApplyDefault = true;
+        postBuiltin = pendingName;
         active = pendingName;
         return;
     }
     ImGui::ClearIniSettings();
     ImGui::LoadIniSettingsFromMemory(pendingPreset.ini.data(), pendingPreset.ini.size());
     postApply = true;
-    postApplyDefault = false;
+    postBuiltin.clear();
     postSeed = pendingSeed;
     pendingSeed = false;
     postPreset = pendingPreset;
@@ -245,8 +264,8 @@ void LayoutManager::beforeFrame() {
 void LayoutManager::inFrame() {
     if (!postApply) return;
     postApply = false;
-    if (postApplyDefault) {
-        if (host.applyDefault) host.applyDefault();
+    if (!postBuiltin.empty()) {
+        if (host.applyBuiltin) host.applyBuiltin(postBuiltin);
     } else {
         if (host.applyPanels && !postPreset.panels.empty()) host.applyPanels(postPreset.panels);
         if (host.afterIniLoaded && !host.afterIniLoaded(postPreset.uiScale)) {
@@ -254,7 +273,7 @@ void LayoutManager::inFrame() {
             if (!postSeed) Out::warning("Layout '%s' has no dock layout for this editor window; the Default layout is used.",
                          (postPreset.name.empty() ? std::string("working layout") : postPreset.name).c_str());
             active = LayoutPresets::DEFAULT_NAME;
-            if (host.applyDefault) host.applyDefault();
+            if (host.applyBuiltin) host.applyBuiltin(active);
         }
     }
     // one frame later the windows sit where the layout put them
@@ -319,10 +338,10 @@ void LayoutManager::requestSwitch(const std::string& name) {
         if (!apply(name, &error) && host.alert) host.alert("Layout", error);
     };
     host.promptUnsaved("Layout '" + current + "' has unsaved changes",
-        isDefault(current) ? "Default cannot be overwritten: Save keeps the changes as a new layout."
+        isBuiltin(current) ? "'" + current + "' is built in: Save keeps your changes as a new layout."
                            : "Save the window layout as '" + current + "' before switching?",
         [this, current, switchTo]() {
-            if (isDefault(current)) {
+            if (isBuiltin(current)) {
                 // Save As...: the name dialog, then the switch is up to the user
                 openSaveDialog();
                 return;
@@ -338,8 +357,8 @@ void LayoutManager::requestSwitch(const std::string& name) {
 }
 
 bool LayoutManager::apply(const std::string& name, std::string* error) {
-    if (isDefault(name)) {
-        scheduleDefault();
+    if (isBuiltin(name)) {
+        scheduleBuiltin(name);
         return true;
     }
     LayoutPreset preset;
@@ -351,7 +370,7 @@ bool LayoutManager::apply(const std::string& name, std::string* error) {
         }
         // listed but unreadable: Default, with the reason (R17)
         Out::warning("Layout '%s': %s The Default layout is used.", name.c_str(), why.c_str());
-        scheduleDefault();
+        scheduleBuiltin(LayoutPresets::DEFAULT_NAME);
         return true;
     }
     schedule(preset, preset.name);
@@ -397,8 +416,8 @@ bool LayoutManager::save(const std::string& rawName, std::string* error, std::ve
 
 bool LayoutManager::rename(const std::string& name, const std::string& rawNewName, std::string* error, std::vector<fs::path>* written) {
     const std::string newName = trimmedName(rawNewName);
-    if (isDefault(name)) {
-        if (error) *error = "Default is the built-in layout: it cannot be renamed.";
+    if (isBuiltin(name)) {
+        if (error) *error = name + " is a built-in layout: it cannot be renamed.";
         return false;
     }
     std::string why;
@@ -430,8 +449,8 @@ bool LayoutManager::rename(const std::string& name, const std::string& rawNewNam
 }
 
 bool LayoutManager::remove(const std::string& name, std::string* error) {
-    if (isDefault(name)) {
-        if (error) *error = "Default is the built-in layout: it cannot be deleted.";
+    if (isBuiltin(name)) {
+        if (error) *error = name + " is a built-in layout: it cannot be deleted.";
         return false;
     }
     const fs::path file = presetFile(name);
@@ -459,8 +478,12 @@ bool LayoutManager::exportTo(const fs::path& file, const std::string& name, std:
             return false;
         }
         text = LayoutPresets::serializeBundle(all);
-    } else if (isDefault(name)) {
-        text = LayoutPresets::serialize(currentLayout(LayoutPresets::DEFAULT_NAME), false);
+    } else if (isDefault(name) || (isBuiltin(name) && sameName(name, active))) {
+        // built in: the windows as they are now
+        text = LayoutPresets::serialize(currentLayout(name), false);
+    } else if (isBuiltin(name)) {
+        if (error) *error = "Switch to '" + name + "' first: a built-in layout is saved as this window shows it.";
+        return false;
     } else {
         LayoutPreset preset;
         if (!loadPreset(name, preset, error)) return false;
@@ -510,7 +533,7 @@ bool LayoutManager::importFrom(const fs::path& file, std::vector<std::string>* n
 
 void LayoutManager::openSaveDialog() {
     saveDialogRequested = true;
-    const std::string suggestion = active.empty() || isDefault(active) ? std::string("New Layout") : active;
+    const std::string suggestion = active.empty() || isBuiltin(active) ? std::string("New Layout") : active;
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", suggestion.c_str());
 }
 
@@ -604,17 +627,29 @@ void LayoutManager::drawDialogs() {
 
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if (EditorModal::begin(exportPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
-        const std::vector<LayoutPresetInfo> list = presets();
+        // a built-in layout other than the current one has no file to write
+        std::vector<LayoutPresetInfo> list = presets();
+        std::erase_if(list, [](const LayoutPresetInfo& info) { return info.builtin && !info.active && !isDefault(info.name); });
         ImGui::TextUnformatted("Layout to save:");
         EditorModal::message("Layout to save; ok asks where (a file picker).");
         std::vector<std::string> exportOptions;
         for (const LayoutPresetInfo& info : list) exportOptions.push_back(info.name);
-        if (list.size() > 1) exportOptions.push_back("Every saved layout");
+        const bool anyUser = std::any_of(list.begin(), list.end(), [](const LayoutPresetInfo& info) { return !info.builtin; });
+        if (anyUser) exportOptions.push_back("Every saved layout");
         EditorModal::enumField("layout", exportChoice, exportOptions);
-        for (int i = 0; i < static_cast<int>(list.size()); i++) {
-            ImGui::RadioButton(list[i].name.c_str(), &exportChoice, i);
+        // many saved layouts scroll: the buttons stay in view
+        const float rows = std::min(static_cast<float>(list.size()), 12.0f);
+        if (ImGui::BeginChild("##LayoutList", ImVec2(ImGui::GetFontSize() * 20.0f, rows * ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_NavFlattened)) {
+            for (int i = 0; i < static_cast<int>(list.size()); i++) {
+                ImGui::PushID(i);
+                bool cut = false;
+                const std::string shown = textfit::line(list[i].name, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() * 1.5f, &cut);
+                ImGui::RadioButton(shown.c_str(), &exportChoice, i);
+                if (cut) ImGui::SetItemTooltip("%s", list[i].name.c_str());
+                ImGui::PopID();
+            }
         }
-        const bool anyUser = list.size() > 1;
+        ImGui::EndChild();
         ImGui::BeginDisabled(!anyUser);
         ImGui::RadioButton("Every saved layout (one bundle file)", &exportChoice, static_cast<int>(list.size()));
         ImGui::EndDisabled();

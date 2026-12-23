@@ -33,6 +33,8 @@ namespace jasperengine::editor::vcs {
 
     private:
         void load(bool more);
+        // the file as it was in that revision with the working copy
+        void compare(const VcsLogEntry& entry);
 
         VcsUi* ui;
         bool windowOpen = false;
@@ -44,6 +46,7 @@ namespace jasperengine::editor::vcs {
         std::string error;
         uint64_t generation = 0;             // a new file drops the answers for the old one
         int selected = -1;
+        char search[96] = {};
     };
 
 }

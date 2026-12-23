@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "NoiseGraphWindow.h"
+#include "util/FileDialogs.h"
+#include "util/FileUtils.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Backend.h"
@@ -16,6 +19,9 @@
 #include "util/ProjectChecks.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
+#include "widget/CurveField.h"
+#include "window/GraphEditorWindow.h"
+#include "window/ProjectWindow.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -25,6 +31,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <random>
 #include <set>
 
@@ -41,10 +48,37 @@ namespace {
     const ImU32 kNodeText = IM_COL32(230, 230, 230, 255);
     const ImU32 kDeadText = IM_COL32(140, 140, 140, 255);
     const int kPreviewSizes[] = {64, 128, 256, 512};
-    const float kThumbnailMinZoom = 0.5f;
 
     ImU32 colorOf(uint32_t rgba) {
         return IM_COL32((rgba >> 24) & 0xFF, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF, rgba & 0xFF);
+    }
+
+    // the Curve node's keys: [t, v, in, out] each, the slopes optional; a null slope is a step (an
+    // infinite one in a Curve)
+    bool curveFromKeys(const graph::Json& keys, Curve& out) {
+        if (!keys.is_array() || keys.empty()) return false;
+        for (const graph::Json& key : keys) {
+            if (!key.is_array() || key.size() < 2) return false;
+            if (!key[0].is_number() || !key[1].is_number()) return false;
+            const auto slope = [&key](size_t i) {
+                return i >= key.size() ? 0.0f : key[i].is_number() ? key[i].get<float>() : std::numeric_limits<float>::infinity();
+            };
+            CurveKey k;
+            k.time = key[0].get<float>();
+            k.value = key[1].get<float>();
+            k.inTangent = slope(2);
+            k.outTangent = slope(3);
+            out.keys.push_back(k);
+        }
+        return true;
+    }
+
+    graph::Json keysFromCurve(const Curve& curve) {
+        const auto rounded = [](float v) { return std::isfinite(v) ? graph::Json(std::round(static_cast<double>(v) * 1e6) / 1e6) : graph::Json(); };
+        graph::Json keys = graph::Json::array();
+        for (const CurveKey& key : curve.keys)
+            keys.push_back(graph::Json::array({rounded(key.time), rounded(key.value), rounded(key.inTangent), rounded(key.outTangent)}));
+        return keys;
     }
 
     uint32_t diceSeed() {
@@ -55,12 +89,12 @@ namespace {
 }
 
 NoiseGraphWindow::NoiseGraphWindow(Project* project) : project(project), document(project) {
+    canvas.zoomReadout = true;
     canvas.canConnect = [this](const GraphCanvas::PortRef& output, const GraphCanvas::PortRef& input) {
         return document.canConnectPins(pinOf(output), pinOf(input));
     };
-    // R56: a node's image, at zoom 0.5 or above
+    // R56: a node's image, at every zoom (a node outside the view draws nothing)
     canvas.drawThumbnail = [this](ImDrawList* list, uint64_t id, ImVec2 min, ImVec2 max) {
-        if (canvas.getZoom() < kThumbnailMinZoom) return;
         auto thumbnail = thumbnails.find(document.nodeOfId(id));
         if (thumbnail == thumbnails.end() || thumbnail->second.empty()) return;
         TextureRender* render = thumbnail->second.getRender();
@@ -238,35 +272,59 @@ void NoiseGraphWindow::show() {
 
     drawToolbar();
     if (!document.isOpen()) {
-        ImGui::Spacing();
-        textfit::wrappedDisabled("Pick a Noise Graph above, double-click a .noisegraph in the Project window, or use Create > Noise Graph.");
+        const int action = responsive::emptyState(ICON_FA_MOUNTAIN, "No Noise Graph open", "Pick one above, double-click a .noisegraph in the Project window, or start here.",
+                                                  {ICON_FA_PLUS " New Noise Graph", "Open..."});
+        if (action == 0) {
+            if (ProjectWindow* projectWindow = Backend::getApp().getProjectWindow())
+                projectWindow->createAsset(AssetCreateKind::NoiseGraph, projectWindow->createTargetDirectory());
+        } else if (action == 1) {
+            const std::string file = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Noise Graphs", "noisegraph");
+            if (!file.empty()) openGraph(FileUtils::pathFromUtf8(file));
+        }
         ImGui::End();
         return;
     }
     drawIssueBar();
-    const float rightWidth = ImGui::GetFontSize() * 20.0f;
-    ImGui::BeginChild("##noisegraph_canvas", ImVec2(std::max(100.0f, ImGui::GetContentRegionAvail().x - rightWidth), 0.0f));
-    drawCanvas();
-    drawSearchPopup();
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##noisegraph_panel", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-    drawRightPanel();
-    ImGui::EndChild();
+    if (frameRequest) narrowTab = 0;
+    responsive::Split panes("##noisegraph_panes", &canvasShare, &narrowTab, "Graph", document.selectedNodes().size() == 1 ? "Node" : "Preview",
+                            ImVec2(responsive::em(18.0f), responsive::em(11.0f)), ImVec2(responsive::em(14.0f), responsive::em(9.0f)), 0.0f,
+                            ImGuiChildFlags_Borders, DEFAULT_CANVAS_SHARE);
+    // the canvas reaches its pane's border, and none of it is under the border
+    const float border = ImGui::GetStyle().ChildBorderSize;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(border, border));
+    const bool canvasShown = panes.beginFirst(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    if (canvasShown) {
+        drawCanvas();
+        drawSearchPopup();
+    }
+    panes.endFirst();
+    if (panes.beginSecond()) drawRightPanel();
+    panes.endSecond();
     ImGui::End();
 }
 
 void NoiseGraphWindow::drawToolbar() {
     // Graph: the project's .noisegraph files
     const std::string current = document.isOpen() ? document.path().filename().string() : std::string("(none)");
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
-    if (ImGui::BeginCombo("Graph", current.c_str())) {
+    responsive::Flow row;
+    // a field and its label move to the next row together
+    auto field = [&row](float ems, const char* label) {
+        const float tail = ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+        const float width = std::max(responsive::em(3.0f), row.fieldWidth(responsive::em(ems) + tail) - tail);
+        row.next(width + tail);
+        ImGui::SetNextItemWidth(width);
+        return width;
+    };
+    const float graphWidth = field(14.0f, "Graph");
+    const float graphRoom = graphWidth - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (ImGui::BeginCombo("Graph", textfit::line(current, graphRoom).c_str())) {
         if (ImGui::IsWindowAppearing()) refreshGraphList();
         for (const fs::path& file : graphFiles) {
             const bool selected = document.isOpen() && document.path() == file;
             if (ImGui::Selectable(file.filename().string().c_str(), selected)) openGraph(file);
         }
-        if (graphFiles.empty()) ImGui::TextDisabled("No .noisegraph in the project");
+        if (graphFiles.empty()) textfit::wrappedDisabled("No .noisegraph in the project");
         ImGui::EndCombo();
     }
     UIProbe::item("noisegraph.graph");
@@ -277,16 +335,14 @@ void NoiseGraphWindow::drawToolbar() {
         }
         ImGui::EndDragDropTarget();
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+    field(6.0f, "Seed");
     uint32_t seed = settings.seed;
     if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed)) settings.seed = seed;
     UIProbe::item("noisegraph.seed");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_DICE);
     if (ImGui::Button(ICON_FA_DICE "##noisegraph_dice")) settings.seed = diceSeed();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A new random seed; the graph's result depends only on it");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+    field(5.0f, "Preview Size");
     char sizeLabel[16];
     std::snprintf(sizeLabel, sizeof(sizeLabel), "%d", settings.imageSize);
     if (ImGui::BeginCombo("Preview Size", sizeLabel)) {
@@ -296,9 +352,8 @@ void NoiseGraphWindow::drawToolbar() {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    field(7.5f, "Space");
     ImGui::BeginDisabled(!document.canEdit());
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
     const bool world = document.isWorldSpace();
     if (ImGui::BeginCombo("Space", world ? "World Units" : "Terrain Size")) {
         if (ImGui::Selectable("Terrain Size", !world) && world) document.setSpace(false);
@@ -306,14 +361,19 @@ void NoiseGraphWindow::drawToolbar() {
         ImGui::EndCombo();
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    row.nextButton("Frame");
     if (ImGui::Button("Frame")) frameRequest = true;
     UIProbe::item("noisegraph.frame");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("The whole graph in view");
+    row.nextButton("Preview");
     // Previews run by themselves; this shows the graph's own in the panel, whatever was selected
-    if (ImGui::Button("Preview")) document.setSelection({}, {});
+    if (ImGui::Button("Preview")) {
+        document.setSelection({}, {});
+        narrowTab = 1;
+    }
     UIProbe::item("noisegraph.preview");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("The graph's own output in the panel, instead of the selected node");
+    row.nextButton("Apply");
     const bool hasTerrain = [this]() {
         const uint32_t sceneId = project->getSelectedSceneId();
         const SceneProject* scene = project->getScene(sceneId);
@@ -333,14 +393,14 @@ void NoiseGraphWindow::drawToolbar() {
         else if (!hasTerrain) ImGui::SetTooltip("Select a Terrain in the Hierarchy to apply this graph to it");
     }
     if (applyRun) {
-        ImGui::SameLine();
-        ImGui::ProgressBar(applyRun->progress(), ImVec2(ImGui::GetFontSize() * 6.0f, 0.0f));
-        ImGui::SameLine();
+        row.next(responsive::em(6.0f));
+        ImGui::ProgressBar(applyRun->progress(), ImVec2(responsive::em(6.0f), 0.0f));
+        row.nextButton("Cancel");
         if (ImGui::Button("Cancel##noisegraph_apply")) applyRun->cancel();
     }
     if (!applyStatus.empty()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", applyStatus.c_str());
+        row.nextText(applyStatus.c_str());
+        textfit::wrappedDisabled(applyStatus.c_str());
     }
 }
 
@@ -384,7 +444,7 @@ void NoiseGraphWindow::drawIssueBar() {
         UIProbe::item("noisegraph.issue: " + issue.message);
     }
     if (!document.status().empty()) {
-        ImGui::TextDisabled("%s", document.status().c_str());
+        textfit::wrappedDisabled(document.status().c_str());
     }
 }
 
@@ -497,9 +557,11 @@ void NoiseGraphWindow::drawSearchPopup() {
         searchCursor = 0;
         ImGui::OpenPopup("##noisegraph_search");
     }
+    // a fixed size, so ImGui places it by the pointer where it fits whole: upward near the bottom
+    ImGui::SetNextWindowSize(responsive::fitDialog(ImVec2(responsive::em(17.0f), responsive::em(21.0f)), ImGui::GetWindowViewport()->WorkSize, responsive::em(0.5f)));
     if (!ImGui::BeginPopup("##noisegraph_search")) return;
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+    ImGui::SetNextItemWidth(-FLT_MIN);
     const bool edited = ImGui::InputTextWithHint("##noisegraph_search_text", "Search nodes", searchText, sizeof(searchText));
     UIProbe::item("noisegraph.search");
     if (edited) searchCursor = 0;
@@ -509,12 +571,7 @@ void NoiseGraphWindow::drawSearchPopup() {
     bool add = !entries.empty() && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
     int chosen = searchCursor;
     std::string category;
-    // The popup opens at the mouse, which may be near the screen's bottom: the list takes what fits there, so no
-    // row is drawn off-screen (it scrolls instead)
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float roomBelow = viewport->WorkPos.y + viewport->WorkSize.y - ImGui::GetCursorScreenPos().y - ImGui::GetStyle().WindowPadding.y * 2.0f;
-    const float listHeight = std::max(ImGui::GetFontSize() * 4.0f, std::min(ImGui::GetFontSize() * 18.0f, roomBelow));
-    ImGui::BeginChild("##noisegraph_search_list", ImVec2(ImGui::GetFontSize() * 16.0f, listHeight));
+    ImGui::BeginChild("##noisegraph_search_list", ImVec2(0.0f, 0.0f));
     for (int i = 0; i < static_cast<int>(entries.size()); i++) {
         if (entries[i].category != category) {
             category = entries[i].category;
@@ -555,6 +612,7 @@ void NoiseGraphWindow::drawNodeParams(const std::string& nodeId) {
     }
     ImGui::Separator();
     ImGui::BeginDisabled(!document.canEdit());
+    responsive::Form form(8.0f, 7.0f);
     for (const graph::ParamDesc& param : type->params) {
         // an edit below replaces the document's graph: never keep a node across a row
         node = document.graph().findNode(nodeId);
@@ -562,7 +620,9 @@ void NoiseGraphWindow::drawNodeParams(const std::string& nodeId) {
         ImGui::PushID(param.name.c_str());
         auto stored = node->params.find(param.name);
         const graph::Json value = stored != node->params.end() ? *stored : param.defaultValue;
-        const std::string label = param.name;
+        // the file and edit_graph keep the stored name
+        const std::string label = "##" + param.name;
+        form.row(GraphEditorWindow::paramLabel(param.name).c_str());
         // A drag: the working value while it lasts, one undo step on release (R57)
         const auto dragState = [&](bool changed, const graph::Json& next) {
             if (ImGui::IsItemActivated()) document.beginParamDrag(nodeId, param.name);
@@ -587,11 +647,42 @@ void NoiseGraphWindow::drawNodeParams(const std::string& nodeId) {
             if (ImGui::Checkbox(label.c_str(), &flag)) document.setParam(nodeId, param.name, flag);
         } else if (param.kind == "enum" && value.is_string()) {
             const std::string current = value.get<std::string>();
-            if (ImGui::BeginCombo(label.c_str(), current.c_str())) {
+            if (ImGui::BeginCombo(label.c_str(), GraphEditorWindow::paramLabel(current).c_str())) {
                 for (const std::string& option : param.enumValues) {
-                    if (ImGui::Selectable(option.c_str(), option == current) && option != current) document.setParam(nodeId, param.name, option);
+                    if (ImGui::Selectable(GraphEditorWindow::paramLabel(option).c_str(), option == current) && option != current) document.setParam(nodeId, param.name, option);
                 }
                 ImGui::EndCombo();
+            }
+        } else if (param.kind == "vector3" && value.is_array() && value.size() == 3 && value[0].is_number() && value[1].is_number() && value[2].is_number()) {
+            float v[3] = {value[0].get<float>(), value[1].get<float>(), value[2].get<float>()};
+            const bool changed = ImGui::DragFloat3(label.c_str(), v, 0.01f, 0.0f, 0.0f, "%.3g");
+            dragState(changed, graph::Json::array({v[0], v[1], v[2]}));
+        } else if (Curve curve; param.name == "keys" && curveFromKeys(value, curve)) {
+            ui::CurveFieldOptions options;
+            options.label = "Keys";
+            for (const CurveKey& key : curve.keys) {
+                options.range.t0 = std::min(options.range.t0, key.time);
+                options.range.t1 = std::max(options.range.t1, key.time);
+                options.range.v0 = std::min(options.range.v0, key.value);
+                options.range.v1 = std::max(options.range.v1, key.value);
+            }
+            const ui::EditPhase phase = ui::curveField(label.c_str(), curve, options);
+            switch (phase) {
+                case ui::EditPhase::None: break;
+                case ui::EditPhase::Begin:
+                    // the Curve window's gestures are steps of this document: no scene session
+                    ui::beginFieldEdit(nullptr, options.label);
+                    document.beginParamDrag(nodeId, param.name);
+                    break;
+                case ui::EditPhase::Changing:
+                    document.updateParamDrag(keysFromCurve(curve));
+                    break;
+                case ui::EditPhase::Committed:
+                    document.updateParamDrag(keysFromCurve(curve));
+                    document.commitParamDrag();
+                    break;
+                case ui::EditPhase::Cancelled: document.cancelParamDrag(); break;
+                case ui::EditPhase::Applied: document.setParam(nodeId, param.name, keysFromCurve(curve)); break;
             }
         } else if (param.kind == "string" && (value.is_string() || value.is_null())) {
             char buffer[128];
@@ -599,11 +690,8 @@ void NoiseGraphWindow::drawNodeParams(const std::string& nodeId) {
             ImGui::InputText(label.c_str(), buffer, sizeof(buffer));
             if (ImGui::IsItemDeactivatedAfterEdit()) document.setParam(nodeId, param.name, std::string(buffer));
         } else {
-            // curves and the like: shown; edit_graph and the file edit them
-            const std::string dump = value.dump();
-            ImGui::TextDisabled("%s", label.c_str());
-            ImGui::SameLine();
-            ImGui::TextWrapped("%s", dump.c_str());
+            // what no field edits: shown; edit_graph and the file edit it
+            textfit::wrappedDisabled(value.dump().c_str());
         }
         ImGui::PopID();
     }
@@ -616,16 +704,18 @@ void NoiseGraphWindow::drawNodeParams(const std::string& nodeId) {
 
 void NoiseGraphWindow::drawVariablesAndPreview() {
     bool anyVariable = false;
+    responsive::Form form(8.0f, 7.0f);
     for (const graph::Variable& variable : document.graph().variables) {
         if (!variable.exposed) continue;
         if (!anyVariable) {
             ImGui::TextUnformatted("Variables");
             anyVariable = true;
         }
+        form.row(variable.name.c_str());
         auto found = std::find_if(settings.variables.begin(), settings.variables.end(), [&](const auto& entry) { return entry.first == variable.name; });
         float value = found != settings.variables.end() ? found->second
                     : variable.defaultValue.is_number() ? variable.defaultValue.get<float>() : 0.0f;
-        if (ImGui::DragFloat(variable.name.c_str(), &value, 0.01f)) {
+        if (ImGui::DragFloat(("##" + variable.name).c_str(), &value, 0.01f)) {
             if (found != settings.variables.end()) found->second = value;
             else settings.variables.push_back({variable.name, value});
         }
@@ -640,7 +730,7 @@ void NoiseGraphWindow::drawVariablesAndPreview() {
             UIProbe::item("noisegraph.preview_image");
         }
         ImGui::Text("%s  %d x %d", image.outputName.c_str(), image.size, image.size);
-        ImGui::Text("Min %.3f   Max %.3f   Mean %.3f", static_cast<double>(image.min), static_cast<double>(image.max), static_cast<double>(image.mean));
+        ImGui::TextWrapped("Min %.3f   Max %.3f   Mean %.3f", static_cast<double>(image.min), static_cast<double>(image.max), static_cast<double>(image.mean));
     } else {
         ImGui::TextDisabled(document.hasErrors() ? "Fix the errors to preview." : "Working...");
     }

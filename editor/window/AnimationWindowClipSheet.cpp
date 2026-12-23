@@ -552,6 +552,7 @@ std::vector<AnimationWindowClip::Row> AnimationWindowClip::buildRows() const{
             row.label = clipui::humanoidTrackLabel(track.channel, track.humanBone);
             row.leaf = row.label;
         }
+        if (!rowFilter.empty() && clipui::lower(row.label).find(rowFilter) == std::string::npos) continue;
         if (const TrackReport* entry = reports[t]){
             const bool bad = entry->status == TrackBindingStatus::MissingPath ||
                              entry->status == TrackBindingStatus::MissingComponent ||

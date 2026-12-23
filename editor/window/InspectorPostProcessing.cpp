@@ -9,6 +9,9 @@
 // SceneSettings.cpp shows up here without code.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "PaletteAssetField.h"
 #include "widget/ColorPickerWindow.h"
@@ -345,11 +348,7 @@ namespace {
     void drawGlitchBurstRow(editor::SceneProject* sceneProject) {
         if (!sceneProject || sceneProject->playState == editor::ScenePlayState::STOPPED)
             return;
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Test");
-        ImGui::TableSetColumnIndex(1);
+        editor::inspectorrow::row("Test", editor::textfit::buttonWidth(ICON_FA_BOLT " Burst now"));
         if (ImGui::Button(ICON_FA_BOLT " Burst now"))
             jasperengine::pixelart::Glitch::burst(0.3f, 1.0f);
         ImGui::SetItemTooltip("A 0.3 s burst at full intensity on the running game, as PixelFX.glitch(0.3, 1) (not saved)");
@@ -429,35 +428,29 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
         return;
 
     ImGui::PushID(f.snakeName);
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
+    using inspectorrow::Field;
+    const std::string snakeName = f.snakeName;
+    const bool colourField = f.type == FT::Vector3 && (snakeName.find("color") != std::string::npos || snakeName.find("tint") != std::string::npos);
+    const Field kind = f.type == FT::Bool ? Field::Toggle : f.type == FT::Vector3 ? (colourField ? Field::Color : Field::Vector3)
+                     : f.type == FT::Float ? Field::Slider : f.type == FT::Int ? Field::Number : f.type == FT::Enum ? Field::Text : Field::Object;
+    const std::string rowHelp = std::string(f.help) + (help.empty() ? std::string() : "\n\n" + help) +
+                                (state.inactiveReason.empty() ? std::string() : "\n\n" + state.inactiveReason);
+    const bool changedFromDefault = !fieldIsDefault(settings, f);
+    inspectorrow::beginRow(inspectorrow::need(kind), rowHelp.c_str(), changedFromDefault);
     if (indent) ImGui::Indent(ImGui::GetFontSize() * LABEL_INDENT_EM);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    if (ImGui::IsItemHovered())
-        postProcessingWrappedTooltip(std::string(f.help) + (help.empty() ? std::string() : "\n\n" + help) +
-                                     (state.inactiveReason.empty() ? std::string() : "\n\n" + state.inactiveReason));
-    if (!fieldIsDefault(settings, f)) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
-        ImGui::SameLine();
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        if (ImGui::Button(ICON_FA_ROTATE_LEFT "##reset")) {
+    inspectorrow::label(label);
+    if (changedFromDefault) {
+        if (inspectorrow::resetArrow("reset")) {
             PostProcessingSettings reset = settings;
             resetField(reset, f);
             CommandHandle::get(sceneId)->addCommandNoMerge(
                 new ScenePropertyCmd<PostProcessingSettings>(project, sceneId, "post_processing", reset));
         }
         ImGui::SetItemTooltip("Reset to the default");
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar(3);
     }
     if (indent) ImGui::Unindent(ImGui::GetFontSize() * LABEL_INDENT_EM);
 
-    ImGui::TableSetColumnIndex(1);
-    ImGui::SetNextItemWidth(-1);
+    inspectorrow::beginValue();
     // still editable (the value is kept), greyed with the reason
     if (!state.inactiveReason.empty())
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * ImGui::GetStyle().DisabledAlpha);
@@ -490,7 +483,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
             if (!choices.empty()) {
                 std::string previewText = std::to_string(value);
                 for (const auto& choice : choices) if (choice.first == value) previewText = choice.second;
-                if (ImGui::BeginCombo(id.c_str(), previewText.c_str())) {
+                if (inspectorrow::beginCombo(id.c_str(), previewText)) {
                     for (const auto& choice : choices) {
                         if (ImGui::Selectable(choice.second, choice.first == value) && choice.first != value)
                             commit(new ScenePropertyCmd<int>(project, sceneId, property, choice.first), false);
@@ -512,10 +505,8 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
         }
         case FT::Vector3: {
             Vector3 value = fieldValue<Vector3>(settings, f);
-            const std::string snake = f.snakeName;
-            const bool colour = snake.find("color") != std::string::npos || snake.find("tint") != std::string::npos;
             bool changed;
-            if (colour) {
+            if (colourField) {
                 ui::ColorFieldOptions colorOptions;
                 colorOptions.alpha = false;
                 colorOptions.linearStorage = false;
@@ -524,7 +515,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
                 if (phase == ui::EditPhase::Begin) ui::ColorPickerWindow::beginEdit(CommandHandle::get(sceneId), label);
                 changed = phase == ui::EditPhase::Changing;
             } else {
-                changed = ImGui::DragFloat3(id.c_str(), (float*)&value.x, 0.005f, f.minValue, f.maxValue, "%.3f");
+                changed = inspectorrow::dragVector(id.c_str(), &value.x, 3, 0.005f);
             }
             if (changed) {
                 value = Vector3(std::clamp(value.x, f.minValue, f.maxValue), std::clamp(value.y, f.minValue, f.maxValue),
@@ -535,7 +526,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
         }
         case FT::Enum: {
             const int value = fieldValue<int>(settings, f);
-            if (ImGui::BeginCombo(id.c_str(), enumLabel(f, value).c_str())) {
+            if (inspectorrow::beginCombo(id.c_str(), enumLabel(f, value))) {
                 for (int i = 0; f.enumNames[i]; i++) {
                     if (ImGui::Selectable(enumLabel(f, i).c_str(), i == value) && i != value)
                         commit(new ScenePropertyCmd<int>(project, sceneId, property, i), false);
@@ -577,7 +568,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
             ImGui::PushStyleColor(ImGuiCol_Text, current.empty() ? ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]
                                                                  : ImGui::GetStyle().Colors[ImGuiCol_Text]);
             const std::string shown = current.empty() ? std::string("None") : std::filesystem::path(current).filename().string();
-            ImGui::Button((shown + "##slot").c_str(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons), 0));
+            textfit::button((shown + "##slot").c_str(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons), 0));
             ImGui::PopStyleColor();
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s%sDrop an image strip or a .cube file here", current.c_str(), current.empty() ? "" : "\n");
@@ -678,7 +669,7 @@ void editor::InspectorWindow::drawPostProcessingCost(SceneProject* sceneProject,
         return;
 
     if (ImGui::BeginTable("pp_cost_table", 3, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchSame)) {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Full resolution", false));
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, std::min(getLabelSize("Full resolution", false), ImGui::GetContentRegionAvail().x * 0.42f));
         ImGui::TableSetupColumn("This engine", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Unity URP", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableHeadersRow();
@@ -690,7 +681,7 @@ void editor::InspectorWindow::drawPostProcessingCost(SceneProject* sceneProject,
         auto row = [&](const char* label, const std::string& engineText, const std::string& urpText) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(label);
+            textfit::text(label);
             ImGui::TableSetColumnIndex(1);
             ImGui::TextUnformatted(engineText.c_str());
             sideTooltip("This engine (estimate)", cost.engine);
@@ -763,11 +754,9 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
     {
         const std::vector<PostProcessPass>& scenePasses = sceneProject->scene->getPostProcessPasses();
         const PostProcessingPreset* matched = matchPostProcessingPreset(settings, project, &scenePasses);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Preset");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##pp_preset", matched ? matched->name.c_str() : "Custom")) {
+        const bool presetTable = inspectorrow::beginTable("pp_preset_table", getLabelSize("Preset"));
+        if (presetTable) inspectorrow::row("Preset", inspectorrow::need(inspectorrow::Field::Text));
+        if (inspectorrow::beginCombo("##pp_preset", matched ? matched->name : std::string("Custom"))) {
             for (const PostProcessingPreset& preset : getPostProcessingPresets()) {
                 if (ImGui::Selectable(preset.name.c_str(), matched == &preset) && matched != &preset)
                     applyPostProcessingPreset(sceneProject, preset);
@@ -781,9 +770,9 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
             ImGui::EndCombo();
         }
         ImGui::SetItemTooltip("Replace every post-processing value with a preset (one undo step)");
+        if (presetTable) inspectorrow::endTable();
     }
 
-    ImGuiTableFlags tableFlags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchSame;
     const float labelWidth = getLabelSize("Chromatic Aberration") + ImGui::GetFontSize() * LABEL_INDENT_EM;
     std::set<std::string> drawn;
 
@@ -830,9 +819,7 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
             ImGui::SeparatorText(group.name);
         }
 
-        if (ImGui::BeginTable("pp_group", 2, tableFlags)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        if (inspectorrow::beginTable("pp_group", labelWidth)) {
 
             for (const EffectDef& effect : group.effects) {
                 ImGui::PushID(effect.name);
@@ -851,27 +838,30 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
                     const Field& enable = field(effect.enable);
                     drawn.insert(effect.enable);
                     // the effect's header row: its checkbox and name, its cost tier on the right
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
+                    inspectorrow::beginRow(0.0f, nullptr);
                     bool value = isOn;
-                    if (ImGui::Checkbox(effect.name, &value)) {
+                    const std::string shownName = textfit::line(effect.name, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() -
+                                                                                 ImGui::GetStyle().ItemInnerSpacing.x) + "###" + effect.name;
+                    const bool clicked = ImGui::Checkbox(shownName.c_str(), &value);
+                    inspectornotes::answersTo(effect.name);
+                    if (clicked) {
                         CommandHandle::get(sceneId)->addCommandNoMerge(new ScenePropertyCmd<bool>(
                             project, sceneId, std::string("post_processing.") + enable.snakeName, value));
                     }
                     if (ImGui::IsItemHovered())
                         postProcessingWrappedTooltip(help);
-                    ImGui::TableSetColumnIndex(1);
+                    inspectorrow::beginValue();
                     ImGui::AlignTextToFramePadding();
                     // an effect another one turns off (FXAA and Sharpen with VHS, Dynamic Resolution
                     // with Fixed Resolution) says so instead of its tier
                     const PostProcessingRowState state = getPostProcessingRowState(
                         settings, enable.snakeName, Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled"));
                     if (state.inactiveReason.empty()) {
-                        ImGui::TextDisabled("%s", tierTag(effect));
+                        inspectornotes::dim("%s", tierTag(effect));
                         if (ImGui::IsItemHovered())
                             postProcessingWrappedTooltip(help);
                     } else {
-                        ImGui::TextColored(Theme::Colors::WarningText, "%s", state.inactiveTag.c_str());
+                        inspectornotes::colored(Theme::Colors::WarningText, "%s", state.inactiveTag.c_str());
                         if (ImGui::IsItemHovered())
                             postProcessingWrappedTooltip(state.inactiveReason);
                     }
@@ -894,7 +884,7 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
                 }
                 ImGui::PopID();
             }
-            ImGui::EndTable();
+            inspectorrow::endTable();
         }
         ImGui::PopID();
     }
@@ -907,14 +897,12 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
         if (!otherOpen) {
             ImGui::Spacing();
             ImGui::SeparatorText("Other");
-            otherOpen = ImGui::BeginTable("pp_other", 2, tableFlags);
+            otherOpen = inspectorrow::beginTable("pp_other", labelWidth);
             if (!otherOpen) break;
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
         }
         drawPostProcessingFieldRow(sceneProject, settings, f, f.name, std::string(), false);
     }
-    if (otherOpen) ImGui::EndTable();
+    if (otherOpen) inspectorrow::endTable();
 
     ImGui::Spacing();
     drawPostProcessingCost(sceneProject, settings);
@@ -958,14 +946,8 @@ void editor::InspectorWindow::drawPostProcessPassFields(SceneProject* sceneProje
         bool edited = false;
         bool merge = false;
 
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(def.label);
-        if (ImGui::IsItemHovered())
-            postProcessingWrappedTooltip(def.help);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
+        inspectorrow::row(def.label, inspectorrow::need(def.kind == PassFieldDef::Kind::Bool ? inspectorrow::Field::Toggle
+                                                        : def.kind == PassFieldDef::Kind::Float ? inspectorrow::Field::Slider : inspectorrow::Field::Object), def.help);
         switch (def.kind) {
             case PassFieldDef::Kind::Bool:
                 edited = ImGui::Checkbox("##value", (bool*)ref);
@@ -978,7 +960,7 @@ void editor::InspectorWindow::drawPostProcessPassFields(SceneProject* sceneProje
             case PassFieldDef::Kind::Texture: {
                 std::string& path = *(std::string*)ref;
                 const std::string shown = path.empty() ? std::string("None") : std::filesystem::path(path).filename().string();
-                ImGui::Button((shown + "##slot").c_str(), ImVec2(-1, 0));
+                textfit::button((shown + "##slot").c_str(), ImVec2(-1, 0));
                 if (ImGui::BeginDragDropTarget()) {
                     if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")) {
                         std::vector<std::string> received = editor::Util::getStringsFromPayload(payload);
@@ -1022,16 +1004,11 @@ void editor::InspectorWindow::drawPostProcessPassFields(SceneProject* sceneProje
     }
     for (const auto& slot : slots) {
         ImGui::PushID(slot.first.c_str());
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(slot.second.c_str());
-        if (ImGui::IsItemHovered())
-            postProcessingWrappedTooltip("Texture " + slot.first + " of the pass's shader (unset: its default)");
-        ImGui::TableSetColumnIndex(1);
+        inspectorrow::row(slot.second.c_str(), inspectorrow::need(inspectorrow::Field::Object),
+                          ("Texture " + slot.first + " of the pass's shader (unset: its default). Right-click clears it").c_str());
         const std::string path = pass.getTexture(slot.first);
         const std::string shown = path.empty() ? std::string("None") : std::filesystem::path(path).filename().string();
-        ImGui::Button((shown + "##slot").c_str(), ImVec2(-1, 0));
+        textfit::button((shown + "##slot").c_str(), ImVec2(-1, 0));
         std::string newPath;
         bool edited = false;
         if (ImGui::BeginDragDropTarget()) {

@@ -5,6 +5,7 @@
 #include "audio/SourceEffectEdit.h"
 #include "component/ScriptComponent.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/TextFit.h"
 #include "util/UIUtils.h"
 #include "Theme.h"
 #include "search/SearchScorer.h"
@@ -23,7 +24,8 @@ namespace {
     }
 
     // One list row: icon, label, optional right arrow; returns true when clicked
-    bool listRow(const char* id, const char* icon, const std::string& label, bool enabled, bool highlighted, bool arrow) {
+    // note: a dimmed word at the right end, while the label leaves it room
+    bool listRow(const char* id, const char* icon, const std::string& label, bool enabled, bool highlighted, bool arrow, const char* note = nullptr) {
         ImGuiStyle& style = ImGui::GetStyle();
         ImVec2 pos = ImGui::GetCursorScreenPos();
         float width = ImGui::GetContentRegionAvail().x;
@@ -42,7 +44,14 @@ namespace {
             ImVec2 iconSize = ImGui::CalcTextSize(icon);
             drawList->AddText(ImVec2(pos.x + style.FramePadding.x + (iconWidth - iconSize.x) * 0.5f, textY), textColor, icon);
         }
-        drawList->AddText(ImVec2(pos.x + style.FramePadding.x + iconWidth + style.ItemInnerSpacing.x, textY), textColor, label.c_str());
+        const float labelX = pos.x + style.FramePadding.x + iconWidth + style.ItemInnerSpacing.x;
+        const float right = pos.x + width - style.FramePadding.x - (arrow ? ImGui::CalcTextSize(ICON_FA_CHEVRON_RIGHT).x + style.ItemInnerSpacing.x : 0.0f);
+        drawList->AddText(ImVec2(labelX, textY), textColor, textfit::line(label, right - labelX).c_str());
+        if (note) {
+            const float noteX = right - ImGui::CalcTextSize(note).x;
+            if (noteX > labelX + ImGui::CalcTextSize(label.c_str()).x + style.ItemSpacing.x * 2.0f)
+                drawList->AddText(ImVec2(noteX, textY), ImGui::GetColorU32(ImGuiCol_TextDisabled), note);
+        }
         if (arrow) {
             ImVec2 arrowSize = ImGui::CalcTextSize(ICON_FA_CHEVRON_RIGHT);
             drawList->AddText(ImVec2(pos.x + width - arrowSize.x - style.FramePadding.x, textY), ImGui::GetColorU32(ImGuiCol_TextDisabled), ICON_FA_CHEVRON_RIGHT);
@@ -313,17 +322,27 @@ void ComponentAddDialog::show() {
     }
 
     ImGuiStyle& style = ImGui::GetStyle();
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float width = std::max(Theme::dpi(260.0f), std::min(m_anchorMax.x - m_anchorMin.x, Theme::dpi(320.0f)));
-    const float height = Theme::dpi(340.0f);
+    // the screen (or detached window) of the panel it opens from, never more than it has
+    const ImGuiViewport* viewport = ImGui::GetWindowViewport();
+    const float margin = style.ItemSpacing.y;
+    const float width = std::min(std::max(Theme::dpi(260.0f), std::min(m_anchorMax.x - m_anchorMin.x, Theme::dpi(320.0f))), viewport->WorkSize.x);
+    const bool anchored = m_anchorMax.x > m_anchorMin.x;
+    const float below = viewport->WorkPos.y + viewport->WorkSize.y - m_anchorMax.y - margin;
+    const float above = m_anchorMin.y - viewport->WorkPos.y - margin;
+    const float roomiest = anchored ? std::max(below, above) : viewport->WorkSize.y;
+    const float wanted = Theme::dpi(340.0f);
+    // over its button only where neither side has room for a usable list
+    const float height = roomiest >= Theme::dpi(180.0f) ? std::min(wanted, roomiest) : std::min(wanted, viewport->WorkSize.y);
 
     // below the button like Unity, above it when the screen ends first
     ImVec2 pos(0.5f * (m_anchorMin.x + m_anchorMax.x) - width * 0.5f, m_anchorMax.y + style.ItemSpacing.y);
-    if (m_anchorMax.x <= m_anchorMin.x) {
+    if (!anchored) {
         pos = ImVec2(viewport->GetCenter().x - width * 0.5f, viewport->GetCenter().y - height * 0.5f);
-    } else if (pos.y + height > viewport->WorkPos.y + viewport->WorkSize.y) {
-        pos.y = std::max(viewport->WorkPos.y, m_anchorMin.y - height - style.ItemSpacing.y);
+    } else if (height > below) {
+        pos.y = height <= above ? m_anchorMin.y - height - margin : viewport->WorkPos.y + viewport->WorkSize.y - height;
     }
+    // the button may be scrolled out of its panel (the shortcut opens this too): the list still shows
+    pos.y = std::clamp(pos.y, viewport->WorkPos.y, viewport->WorkPos.y + std::max(0.0f, viewport->WorkSize.y - height));
     pos.x = std::clamp(pos.x, viewport->WorkPos.x, viewport->WorkPos.x + std::max(0.0f, viewport->WorkSize.x - width));
     ImGui::SetNextWindowPos(pos, ImGuiCond_Appearing);
     ImGui::SetNextWindowSize(ImVec2(width, height));
@@ -349,6 +368,7 @@ void ComponentAddDialog::show() {
     UIUtils::searchInput("##component_search", "Search", m_searchBuffer, sizeof(m_searchBuffer), focusSearch);
     if (strcmp(previousSearch, m_searchBuffer) != 0) {
         m_highlighted = 0;
+        m_scrollToHighlighted = true;
     }
     const std::string search = componentAddToLower(m_searchBuffer);
     const bool searching = !search.empty();
@@ -370,13 +390,14 @@ void ComponentAddDialog::show() {
     if (searching) {
         // one flat list, ranked by the editor's scorer (typos forgiven: "rigdbody")
         for (const Ranked& match : rank(m_searchBuffer)) {
-            if (!canAdd(match.type)) continue;
             const char* description = nullptr;
             for (const ComponentEntry& entry : m_categories[match.category].entries) {
                 if (entry.type == match.type) description = entry.description;
             }
-            rows.push_back({Row::Component, match.category, match.type, description, true});
+            rows.push_back({Row::Component, match.category, match.type, description, canAdd(match.type)});
         }
+        // what cannot be added stays listed, last, and says why
+        std::stable_partition(rows.begin(), rows.end(), [](const Row& row) { return row.enabled; });
         if (m_onAudioFilter) {
             const std::string query = search::normalize(m_searchBuffer);
             const auto& filters = SourceEffectEdit::filterAliases();
@@ -512,7 +533,8 @@ void ComponentAddDialog::show() {
             arrow = true;
         }
 
-        if (listRow("##row", icon, label, row.enabled, i == m_highlighted, arrow)) {
+        const char* note = searching && row.kind == Row::Component ? m_categories[row.index].name : nullptr;
+        if (listRow("##row", icon, label, row.enabled, i == m_highlighted, arrow, note)) {
             picked = i;
         }
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -535,8 +557,7 @@ void ComponentAddDialog::show() {
     if (rows.empty()) {
         ImGui::Dummy(ImVec2(0, style.ItemSpacing.y * 4));
         const char* message = "No components match the search";
-        ImGui::SetCursorPosX((ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(message).x) * 0.5f);
-        ImGui::TextDisabled("%s", message);
+        textfit::wrappedDisabled(message);
     }
     ImGui::EndChild();
 

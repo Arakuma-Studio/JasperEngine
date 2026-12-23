@@ -133,6 +133,8 @@ namespace jasperengine::editor{
         void rebind();
         void restoreTransforms();
         std::shared_ptr<const AnimationClip> previewClip();
+        void drawEmptyState();
+        std::string emptyError;     // why the selected model could not be opened
         void drawHeader();
         void drawMapping();
         void drawPose();

@@ -212,6 +212,16 @@ class Ui:
         await self.click(self.centre(item.get("rect", item)))
         return item
 
+    async def toolbar_item(self, label: str, window: str, menu_label: str | None = None) -> dict:
+        """A tool of a one-row toolbar (responsive::OverflowBar): on the row, else in the "\u00bb" menu that
+        holds what has no room, which this opens; there its entry is `menu_label` (default `label`)."""
+        item = await self.find(label, window, frames=8)
+        if item is None:
+            await self.click_item("\u00bb", window)
+            item = await self.find(menu_label or label)
+        self.ed.check(item is not None, f"{window}'s toolbar or its menu has {label}")
+        return item
+
     async def reveal(self, label: str, window: str | None = None, *, index: int = 0, frames: int = 60,
                      notches: int = 200, room: int = 0) -> dict:
         """The index-th find_ui_item match from the top (then the left), scrolled into view, whole:

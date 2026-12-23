@@ -11,6 +11,7 @@
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "reload/HotReloadService.h"
+#include "util/TextFit.h"
 
 using namespace jasperengine;
 
@@ -23,19 +24,31 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     }
 
     ImGui::PushID("ExternalChangeBar");
+    const std::string name = sceneChanged ? sceneProject.name : std::string("project.yaml");
+    const std::string message = std::string(ICON_FA_TRIANGLE_EXCLAMATION "  ") + name + " changed on disk.";
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float inset = Theme::dpi(6.0f);
+    const float room = ImGui::GetContentRegionAvail().x - inset * 2.0f;
+    const float buttons = textfit::buttonWidth("Reload") + style.ItemSpacing.x + textfit::buttonWidth("Keep Mine");
+    // on one row, else the buttons on their own under the message: neither is ever out of the view
+    const bool oneRow = ImGui::CalcTextSize(message.c_str()).x + style.ItemSpacing.x + buttons <= room;
+    const float messageHeight = ImGui::CalcTextSize(message.c_str(), nullptr, false, room).y;
     const ImVec2 barMin = ImGui::GetCursorScreenPos();
-    const float barHeight = ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.y;
+    const float barHeight = ImGui::GetFrameHeight() + style.FramePadding.y + (oneRow ? 0.0f : messageHeight + style.ItemSpacing.y);
     ImGui::GetWindowDrawList()->AddRectFilled(barMin, ImVec2(barMin.x + ImGui::GetContentRegionAvail().x, barMin.y + barHeight),
                                               ImGui::GetColorU32(ImVec4(0.45f, 0.33f, 0.08f, 0.85f)));
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(6.0f));
-    ImGui::AlignTextToFramePadding();
-    const std::string name = sceneChanged ? sceneProject.name : std::string("project.yaml");
-    ImGui::Text(ICON_FA_TRIANGLE_EXCLAMATION "  %s changed on disk.", name.c_str());
+    const float left = ImGui::GetCursorPosX() + inset;
+    ImGui::SetCursorPosX(left);
+    if (oneRow) ImGui::AlignTextToFramePadding();
+    ImGui::PushTextWrapPos(left + room);
+    ImGui::TextUnformatted(message.c_str());
+    ImGui::PopTextWrapPos();
     ImGui::SetItemTooltip(sceneChanged ? "Another program wrote the file. Reload reads it (your unsaved changes and the scene's undo history go);\n"
                                          "Keep Mine keeps the editor's copy, written over the file on the next save."
                                        : "Another program wrote the project settings. Reload opens the project again;\n"
                                          "Keep Mine keeps the editor's settings, written over the file on the next save.");
-    ImGui::SameLine();
+    if (oneRow) ImGui::SameLine();
+    else ImGui::SetCursorPosX(left);
     if (ImGui::Button("Reload")) {
         if (sceneChanged) reloads.reloadFromDisk(sceneProject.id);
         else reloads.reloadProjectFile();

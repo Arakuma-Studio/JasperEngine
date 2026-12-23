@@ -7,6 +7,8 @@
 #include "Platform.h"
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "io/AtomicFile.h"
 #include "vcs/VcsEditorOps.h"
@@ -15,6 +17,7 @@
 #include "window/vcs/VcsUi.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 
@@ -49,8 +52,8 @@ void VcsConflictsWindow::startSmartMerge(const RepoPath& key) {
     resolutions.clear();
     conflicts.clear();
     smartMerge(service, key, {}, [this, key](const SmartMergeOutcome& outcome) {
+        merging = false;   // also when another file was selected meanwhile: one merge runs at a time
         if (selected != key) return;
-        merging = false;
         if (!outcome.ok) {
             error = outcome.error;
             return;
@@ -104,7 +107,8 @@ void VcsConflictsWindow::show() {
     Project* project = ui->getProject();
     VcsService& service = project->getVcs();
     if (!service.active() || !service.snapshot()) {
-        ImGui::TextWrapped("%s", service.stateMessage().empty() ? "Version control: not available" : service.stateMessage().c_str());
+        if (service.active()) textfit::wrappedDisabled("Reading the status...");
+        else ui->drawUnavailable();
         ImGui::End();
         return;
     }
@@ -113,80 +117,69 @@ void VcsConflictsWindow::show() {
         if (change.conflict) conflicted.push_back(change.path);
     }
     if (conflicted.empty()) {
-        ImGui::TextDisabled("No conflicts.");
-        if (!status.empty()) ImGui::TextUnformatted(status.c_str());
+        responsive::emptyState(ICON_FA_CIRCLE_CHECK, "No conflicts", status.empty() ? "A merge that changes the same lines or properties on both sides lists its files here." : status.c_str());
         ImGui::End();
         return;
     }
-    ImGui::BeginChild("##conflicted", ImVec2(Theme::dpi(240.0f), 0), true);
-    for (const RepoPath& key : conflicted) {
-        if (ImGui::Selectable((ICON_FA_TRIANGLE_EXCLAMATION "  " + key).c_str(), key == selected)) {
-            selected = key;
-            merged = false;
-            error.clear();
+    // the only one needs no choosing
+    if (conflicted.size() == 1 && selected != conflicted[0]) {
+        selected = conflicted[0];
+        merged = false;
+        error.clear();
+    }
+    // the files beside the merge, over it, or one at a time in a small window
+    responsive::Split split("##conflict_panes", &filesShare, &shownPane, "Files", "Merge", ImVec2(responsive::em(11.0f), responsive::em(4.5f)),
+                            ImVec2(responsive::em(22.0f), responsive::em(12.0f)), 0.0f, ImGuiChildFlags_None, 0.3f);
+    if (split.beginFirst()) {
+        for (const RepoPath& key : conflicted) {
+            const std::string icon = ICON_FA_TRIANGLE_EXCLAMATION "  ";
+            bool cut = false;
+            const std::string label = icon + responsive::middle(key, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(icon.c_str()).x, &cut) + "##" + key;
+            if (ImGui::Selectable(label.c_str(), key == selected, static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_NoPadWithHalfSpacing))) {
+                if (key != selected) {
+                    selected = key;
+                    merged = false;
+                    error.clear();
+                }
+                shownPane = 1;
+            }
+            if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", key.c_str());
         }
     }
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##conflict_detail");
+    split.endFirst();
+    if (split.beginSecond()) drawDetail(conflicted);
+    split.endSecond();
+    ImGui::End();
+}
+
+void VcsConflictsWindow::drawDetail(const std::vector<RepoPath>& conflicted) {
+    VcsService& service = ui->getProject()->getVcs();
     if (selected.empty() || std::find(conflicted.begin(), conflicted.end(), selected) == conflicted.end()) {
-        ImGui::TextDisabled("Choose a file");
+        textfit::wrappedDisabled("Choose a file to resolve it.");
     } else if (isDocument(selected)) {
-        ImGui::TextUnformatted(selected.c_str());
+        responsive::pathText(selected.c_str());
         ImGui::BeginDisabled(merging || service.busy());
         if (ImGui::Button(ICON_FA_CODE_MERGE "  Smart Merge")) startSmartMerge(selected);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Merge the two versions GameObject by GameObject, property by property; what both changed is left for you");
         if (merging) ImGui::TextDisabled("Merging...");
+        else if (!merged && error.empty())
+            textfit::wrappedDisabled("Smart Merge joins the two versions GameObject by GameObject, and leaves you only what both changed.");
         if (merged) {
-            ImGui::Text("%zu conflict(s) in the merge; %zu GameObject(s) of theirs renumbered", conflicts.size(), result.renumbered.size());
-            if (ImGui::BeginTable("##merge_conflicts", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY,
-                                  ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 2.0f))) {
-                ImGui::TableSetupColumn("GameObject");
-                ImGui::TableSetupColumn("Property");
-                ImGui::TableSetupColumn("Ours");
-                ImGui::TableSetupColumn("Theirs");
-                ImGui::TableSetupColumn("Use", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(130.0f));
-                ImGui::TableHeadersRow();
-                bool changed = false;
-                for (const scene::MergeConflict& conflict : conflicts) {
-                    ImGui::PushID(conflict.key().c_str());
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(conflict.name.c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(conflict.path.empty() ? "(the GameObject)" : conflict.path.c_str());
-                    ImGui::SetItemTooltip("%s\nBase: %s", conflict.reason.c_str(), conflict.base.c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(conflict.ours.c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(conflict.theirs.c_str());
-                    ImGui::TableNextColumn();
-                    auto it = resolutions.find(conflict.key());
-                    int side = it != resolutions.end() && it->second == scene::MergeSide::Theirs ? 1 : 0;
-                    bool picked = ImGui::RadioButton("Ours", &side, 0);
-                    ImGui::SameLine();
-                    picked = ImGui::RadioButton("Theirs", &side, 1) || picked;
-                    if (picked) {
-                        resolutions[conflict.key()] = side == 1 ? scene::MergeSide::Theirs : scene::MergeSide::Ours;
-                        changed = true;
-                    }
-                    ImGui::PopID();
-                }
-                ImGui::EndTable();
-                if (changed) remerge();
-            }
+            ImGui::TextWrapped("%zu conflict(s) in the merge; %zu GameObject(s) of theirs renumbered", conflicts.size(), result.renumbered.size());
+            drawMergeConflicts();
             ImGui::BeginDisabled(!result.ok || service.busy());
             if (ImGui::Button(ICON_FA_CHECK "  Mark Resolved")) markResolved();
             ImGui::EndDisabled();
             ImGui::SetItemTooltip("Write the merged file (Ours where nothing was chosen) and mark it resolved");
         }
     } else {
-        ImGui::TextUnformatted(selected.c_str());
+        responsive::pathText(selected.c_str());
         const RepoPath key = selected;
+        responsive::Flow row;
         ImGui::BeginDisabled(service.busy());
         for (const bool ours : {true, false}) {
-            if (!ours) ImGui::SameLine();
+            row.nextButton(ours ? "Use Ours" : "Use Theirs");
             if (ImGui::Button(ours ? "Use Ours" : "Use Theirs")) {
                 service.run(ours ? "Using ours..." : "Using theirs...", [key, ours](IVcsProvider& provider, const jobs::CancelToken&) {
                     return provider.resolveWith(key, ours);
@@ -196,15 +189,64 @@ void VcsConflictsWindow::show() {
             }
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        row.nextButton("Open in External Tool");
         if (ImGui::Button("Open in External Tool")) {
             std::string why;
             if (!Platform::openWithSystemDefault(service.toAbsolute(key).string(), &why)) error = why;
         }
     }
-    if (!error.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), "%s", error.c_str());
+    if (!error.empty()) textfit::wrappedColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), error.c_str());
+}
+
+// A block per conflict: the property, then each side with its value, whole width each. The values
+// (a transform, a material) are what one decides on, and columns had no room for them
+void VcsConflictsWindow::drawMergeConflicts() {
+    const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + (error.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing() * 2.0f);
+    bool changed = false;
+    if (conflicts.size() > 1) {
+        responsive::Flow row;
+        for (const scene::MergeSide side : {scene::MergeSide::Ours, scene::MergeSide::Theirs}) {
+            const char* label = side == scene::MergeSide::Ours ? "All Ours" : "All Theirs";
+            row.nextSmallButton(label);
+            const bool pressed = ImGui::SmallButton(label);
+            ImGui::SetItemTooltip("Every conflict below takes this side, also the ones already chosen. Nothing is written before Mark Resolved");
+            if (!pressed) continue;
+            for (const scene::MergeConflict& conflict : conflicts) resolutions[conflict.key()] = side;
+            changed = true;
+        }
+    }
+    ImGui::BeginChild("##merge_conflicts", ImVec2(0.0f, std::max(ImGui::GetContentRegionAvail().y - footer, responsive::em(5.0f))));
+    for (const scene::MergeConflict& conflict : conflicts) {
+        ImGui::PushID(conflict.key().c_str());
+        ImGui::Separator();
+        const std::string title = conflict.name + "  " ICON_FA_ANGLE_RIGHT "  " + (conflict.path.empty() ? std::string("(the GameObject)") : conflict.path);
+        bool cut = false;
+        ImGui::TextUnformatted(responsive::middle(title, ImGui::GetContentRegionAvail().x, &cut).c_str());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::SetTooltip("%s%s%s\nBase: %s", cut ? title.c_str() : "", cut ? "\n" : "", conflict.reason.c_str(),
+                              textfit::wrapped(conflict.base, responsive::em(33.0f), 8).c_str());
+        }
+        auto it = resolutions.find(conflict.key());
+        int side = it != resolutions.end() && it->second == scene::MergeSide::Theirs ? 1 : 0;
+        bool picked = false;
+        for (int i = 0; i < 2; i++) {
+            const char* name = i == 0 ? "Ours" : "Theirs";
+            const std::string& value = i == 0 ? conflict.ours : conflict.theirs;
+            picked = ImGui::RadioButton(name, &side, i) || picked;
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(side == i ? ImGuiCol_Text : ImGuiCol_TextDisabled));
+            ImGui::TextUnformatted(textfit::line(value, ImGui::GetContentRegionAvail().x, &cut).c_str());
+            ImGui::PopStyleColor();
+            if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", textfit::wrapped(value, responsive::em(33.0f), 16).c_str());
+        }
+        if (picked) {
+            resolutions[conflict.key()] = side == 1 ? scene::MergeSide::Theirs : scene::MergeSide::Ours;
+            changed = true;
+        }
+        ImGui::PopID();
+    }
     ImGui::EndChild();
-    ImGui::End();
+    if (changed) remerge();
 }
 
 }

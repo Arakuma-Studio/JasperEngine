@@ -14,6 +14,7 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "external/IconsFontAwesome6.h"
 #include "pixelart/PaletteAssets.h"
+#include "pixelart/PixelArtText.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
 #include "pixelart/cleanup/CleanupImportCook.h"
 #include "pixelart/cleanup/CleanupRecipe.h"
@@ -23,9 +24,12 @@
 #include "texture/TextureData.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
 #include "window/PaletteAssetField.h"
+#include "window/PaneLayout.h"
 
 #include "imgui_internal.h"
 #include "yaml-cpp/yaml.h"
@@ -1065,6 +1069,7 @@ void PixelArtCleanupWindow::focusOn(double x0, double y0, double x1, double y1, 
     pan.x = (size.x * 0.5f - static_cast<float>(x)) * zoom;
     pan.y = (size.y * 0.5f - static_cast<float>(y)) * zoom;
     fitRequested = false;
+    showImagePane = true;
     if (flash) {
         flashSourceX = x;
         flashSourceY = y;
@@ -1194,44 +1199,39 @@ void PixelArtCleanupWindow::acceptDrop() {
     ImGui::EndDragDropTarget();
 }
 
-void PixelArtCleanupWindow::drawEmptyState(const ImVec2& area) {
-    const char* title = "Clean up AI or loose pixel art";
-    const char* hint = "Drop an image here from the Project window, or:";
-    const float buttonWidth = Theme::dpi(150.0f);
-    const float totalHeight = ImGui::GetTextLineHeightWithSpacing() * 2.0f + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 2.0f;
-    const ImVec2 start = ImGui::GetCursorPos();
-    ImGui::SetCursorPos(ImVec2(start.x + (area.x - ImGui::CalcTextSize(title).x) * 0.5f, start.y + (area.y - totalHeight) * 0.45f));
-    ImGui::TextUnformatted(title);
-    ImGui::SetCursorPosX(start.x + (area.x - ImGui::CalcTextSize(hint).x) * 0.5f);
-    ImGui::TextColored(Theme::Colors::SubtleText, "%s", hint);
-    ImGui::SetCursorPosX(start.x + (area.x - buttonWidth * 2.0f - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
-    if (ImGui::Button("Open Image...", ImVec2(buttonWidth, 0))) {
+void PixelArtCleanupWindow::drawEmptyState() {
+    const int pressed = responsive::emptyState(ICON_FA_WAND_MAGIC_SPARKLES, "Clean up AI or loose pixel art", "Drop an image here from the Project window, or:",
+                                               {"Open Image...", "Try a Demo"});
+    if (pressed == 0) {
         const std::string chosen = FileDialogs::openFileDialogFiltered(project ? FileUtils::pathToUtf8(project->getAssetsPath()) : std::string(), "Images and Aseprite",
                                                                        "png,jpg,jpeg,bmp,tga,psd,gif,aseprite,ase");
         if (!chosen.empty()) {
             std::string error;
             if (!open(jasperengine::editor::FileUtils::pathFromUtf8(chosen), error)) setStatus(error, true);
         }
+    } else if (pressed == 1) {
+        openDemo();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Try a Demo", ImVec2(buttonWidth, 0))) openDemo();
-    ImGui::SetItemTooltip("A fake AI sprite (CleanupSynthetic): see what the cleanup does in one click");
-    if (!statusMessage.empty()) ImGui::TextColored(statusError ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, "%s", statusMessage.c_str());
+    if (!statusMessage.empty()) textfit::wrappedColored(statusError ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, statusMessage.c_str());
 }
 
 void PixelArtCleanupWindow::drawToolbar() {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(sourceName.c_str());
-    ImGui::SetItemTooltip("The source image. Drop another one on the window to replace it.");
-    ImGui::SameLine();
-    const float comboWidth = Theme::dpi(80.0f);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float comboWidth = Theme::dpi(80.0f), numberWidth = Theme::dpi(56.0f);
+
+    // the verdict badge keeps its place at the right end whatever the width
+    const cu::Report* report = shown ? &shown->result.report : nullptr;
+    char badge[64];
+    if (report) std::snprintf(badge, sizeof(badge), "%s %d%%###cleanup_verdict", verdictLabel(report->verdict), static_cast<int>(std::round(report->confidence * 100.0)));
+    else std::snprintf(badge, sizeof(badge), "...###cleanup_verdict");
+    const float badgeWidth = textfit::buttonWidth(badge);
+
+    // the settings of the grid: drawn on the row, or as a menu's entries when it has no room
     static const char* gridNames[] = {"Auto", "Cells", "Size"};
-    int gridKind = static_cast<int>(recipe.grid.kind);
-    ImGui::TextUnformatted("Grid");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(comboWidth);
-    if (ImGui::Combo("##cleanup_grid", &gridKind, gridNames, 3)) {
-        const cu::GridKind next = static_cast<cu::GridKind>(gridKind);
+    static const char* followNames[] = {"Off", "Straight", "Bend"};
+    static const char* outlineNames[] = {"Auto", "On", "Off"};
+    auto pickGrid = [this](int kind) {
+        const cu::GridKind next = static_cast<cu::GridKind>(kind);
         applyEdit([&](cu::Recipe& r) {
             r.grid.kind = next;
             if (next == cu::GridKind::Cells && r.grid.spec.cellWidth <= 0.0 && shown && shown->result.report.grid) {
@@ -1240,10 +1240,18 @@ void PixelArtCleanupWindow::drawToolbar() {
             }
             if (next == cu::GridKind::Size && r.grid.width <= 0.0) r.grid.width = shown ? std::max(1, shown->result.report.outputWidth) : 32;
         }, true);
-    }
-    auto numberField = [this](const char* id, double& field, double lo, double hi, const char* tip) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(56.0f));
+    };
+    auto pickFollow = [this](int value) { applyEdit([&](cu::Recipe& r) { r.follow = static_cast<cu::Follow>(value); }, true); };
+    auto pickOutlines = [this](int value) { applyEdit([&](cu::Recipe& r) { r.outlines = static_cast<cu::Outlines>(value); }, true); };
+    auto detectAgain = [this]() {
+        applyEdit([](cu::Recipe& r) {
+            r.grid = cu::GridChoice();
+            r.moved.clear();
+        }, true);
+    };
+    auto numberField = [this, numberWidth](const char* id, const char* label, double& field, double lo, double hi, const char* tip) {
+        if (!label) ImGui::SameLine();
+        ImGui::SetNextItemWidth(numberWidth);
         double value = field;
         if (ImGui::DragScalar(id, ImGuiDataType_Double, &value, 0.05f, &lo, &hi, "%.2f")) {
             beginEdit();
@@ -1252,49 +1260,62 @@ void PixelArtCleanupWindow::drawToolbar() {
         }
         if (ImGui::IsItemDeactivated()) commitEdit();
         ImGui::SetItemTooltip("%s", tip);
+        if (label) {
+            ImGui::SameLine();
+            ImGui::TextUnformatted(label);
+        }
     };
-    if (recipe.grid.kind == cu::GridKind::Cells) {
-        numberField("##cleanup_cell_w", recipe.grid.spec.cellWidth, 1.0, 128.0, "Cell Width, source pixels");
-        numberField("##cleanup_cell_h", recipe.grid.spec.cellHeight, 1.0, 128.0, "Cell Height, source pixels");
-        numberField("##cleanup_offset_x", recipe.grid.spec.offsetX, -128.0, 128.0, "Offset X, source pixels");
-        numberField("##cleanup_offset_y", recipe.grid.spec.offsetY, -128.0, 128.0, "Offset Y, source pixels");
-    } else if (recipe.grid.kind == cu::GridKind::Size) {
-        numberField("##cleanup_size_w", recipe.grid.width, 1.0, 4096.0, "Width of the result in pixels");
-    }
-    static const char* followNames[] = {"Off", "Straight", "Bend"};
-    int follow = static_cast<int>(recipe.follow);
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Follow");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(comboWidth);
-    if (ImGui::Combo("##cleanup_follow", &follow, followNames, 3)) {
-        applyEdit([&](cu::Recipe& r) { r.follow = static_cast<cu::Follow>(follow); }, true);
-    }
-    static const char* outlineNames[] = {"Auto", "On", "Off"};
-    int outlines = static_cast<int>(recipe.outlines);
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Outlines");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(comboWidth);
-    if (ImGui::Combo("##cleanup_outlines", &outlines, outlineNames, 3)) {
-        applyEdit([&](cu::Recipe& r) { r.outlines = static_cast<cu::Outlines>(outlines); }, true);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Detect Again")) {
-        applyEdit([](cu::Recipe& r) {
-            r.grid = cu::GridChoice();
-            r.moved.clear();
-        }, true);
-    }
-    ImGui::SetItemTooltip("Find the grid again and forget the lines dragged by hand");
+    auto gridNumbers = [this, &numberField](bool labelled) {
+        if (recipe.grid.kind == cu::GridKind::Cells) {
+            numberField("##cleanup_cell_w", labelled ? "Cell Width" : nullptr, recipe.grid.spec.cellWidth, 1.0, 128.0, "Cell Width, source pixels");
+            numberField("##cleanup_cell_h", labelled ? "Cell Height" : nullptr, recipe.grid.spec.cellHeight, 1.0, 128.0, "Cell Height, source pixels");
+            numberField("##cleanup_offset_x", labelled ? "Offset X" : nullptr, recipe.grid.spec.offsetX, -128.0, 128.0, "Offset X, source pixels");
+            numberField("##cleanup_offset_y", labelled ? "Offset Y" : nullptr, recipe.grid.spec.offsetY, -128.0, 128.0, "Offset Y, source pixels");
+        } else if (recipe.grid.kind == cu::GridKind::Size) {
+            numberField("##cleanup_size_w", labelled ? "Width" : nullptr, recipe.grid.width, 1.0, 4096.0, "Width of the result in pixels");
+        }
+    };
+    auto choice = [&style, comboWidth](responsive::OverflowBar& bar, const char* label, const char* id, int current, const char* const* names, int priority, float extra,
+                                       std::function<void(int)> pick, std::function<void(bool)> more) {
+        bar.add(ImGui::CalcTextSize(label).x + style.ItemSpacing.x + comboWidth + extra, priority, [=]() {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(label);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(comboWidth);
+            int value = current;
+            if (ImGui::Combo(id, &value, names, 3)) pick(value);
+            if (more) more(false);
+        }, [=]() {
+            if (!ImGui::BeginMenu(label)) return;
+            for (int i = 0; i < 3; i++) {
+                if (ImGui::MenuItem(names[i], nullptr, i == current)) pick(i);
+            }
+            if (more) more(true);
+            ImGui::EndMenu();
+        });
+    };
+    responsive::OverflowBar bar("##cleanup_toolbar");
+    // the name gives way first: half the row at most
+    const float nameWidth = std::min(ImGui::CalcTextSize(sourceName.c_str()).x, std::max(Theme::dpi(60.0f), ImGui::GetContentRegionAvail().x * 0.35f));
+    bar.add(nameWidth, 10, [this, nameWidth]() {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(responsive::middle(sourceName, nameWidth).c_str());
+        ImGui::SetItemTooltip("%s\nThe source image. Drop another one on the window to replace it.", sourceName.c_str());
+    }, {});
+    const int numbers = recipe.grid.kind == cu::GridKind::Cells ? 4 : recipe.grid.kind == cu::GridKind::Size ? 1 : 0;
+    choice(bar, "Grid", "##cleanup_grid", static_cast<int>(recipe.grid.kind), gridNames, 5, static_cast<float>(numbers) * (numberWidth + style.ItemSpacing.x), pickGrid, gridNumbers);
+    choice(bar, "Follow", "##cleanup_follow", static_cast<int>(recipe.follow), followNames, 3, 0.0f, pickFollow, {});
+    choice(bar, "Outlines", "##cleanup_outlines", static_cast<int>(recipe.outlines), outlineNames, 2, 0.0f, pickOutlines, {});
+    const char* detectTip = "Find the grid again and forget the lines dragged by hand";
+    bar.add(textfit::buttonWidth("Detect Again"), 4, [=]() {
+        if (ImGui::Button("Detect Again")) detectAgain();
+        ImGui::SetItemTooltip("%s", detectTip);
+    }, [=]() {
+        if (ImGui::MenuItem("Detect Again")) detectAgain();
+        ImGui::SetItemTooltip("%s", detectTip);
+    });
+    bar.draw(badgeWidth + style.ItemSpacing.x);
 
-    // the verdict badge, right-aligned
-    const cu::Report* report = shown ? &shown->result.report : nullptr;
-    char badge[64];
-    if (report) std::snprintf(badge, sizeof(badge), "%s %d%%###cleanup_verdict", verdictLabel(report->verdict), static_cast<int>(std::round(report->confidence * 100.0)));
-    else std::snprintf(badge, sizeof(badge), "...###cleanup_verdict");
-    const ImVec2 badgeSize = ImGui::CalcTextSize(badge, nullptr, true);
-    const float badgeWidth = badgeSize.x + ImGui::GetStyle().FramePadding.x * 2.0f;
     ImGui::SameLine();
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - badgeWidth));
     const ImVec4 color = report ? verdictColor(report->verdict) : ImVec4(0.4f, 0.4f, 0.4f, 1.0f);
@@ -1314,62 +1335,122 @@ void PixelArtCleanupWindow::drawToolbar() {
     }
 }
 
+// over the canvas: which picture it shows and what is drawn on it
+void PixelArtCleanupWindow::drawViewBar() {
+    responsive::OverflowBar bar("##cleanup_views");
+    auto viewButton = [&](const char* label, View which) {
+        bar.add(textfit::buttonWidth(label), 10, [=, this]() {
+            const bool on = view == which;
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
+            if (ImGui::Button(label)) setView(which);
+            if (on) ImGui::PopStyleColor();
+        }, [=, this]() {
+            if (ImGui::MenuItem(label, nullptr, view == which)) setView(which);
+        });
+    };
+    auto check = [&](const char* label, bool& value, int priority, const char* tip) {
+        bar.add(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x, priority, [=, &value]() {
+            ImGui::Checkbox(label, &value);
+            if (tip) ImGui::SetItemTooltip("%s", tip);
+        }, [=, &value]() {
+            ImGui::MenuItem(label, nullptr, &value);
+            if (tip) ImGui::SetItemTooltip("%s", tip);
+        });
+    };
+    viewButton("Source", View::Source);
+    viewButton("Result", View::Result);
+    viewButton("Compare", View::Compare);
+    check("Grid", showGrid, 3, nullptr);
+    check("Lines", showLines, 2, "Drag a grid line to move it. A bent line moves as a whole.");
+    bar.add(textfit::buttonWidth("Fit"), 5, [this]() {
+        if (ImGui::Button("Fit")) fitRequested = true;
+    }, [this]() {
+        if (ImGui::MenuItem("Fit")) fitRequested = true;
+    });
+    bar.draw();
+}
+
 void PixelArtCleanupWindow::drawFooter() {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const bool canWrite = shown && !isDemo;
+    const bool canStep = canWrite && !(prepared && isCleanupAsepritePath(prepared->sourceAbsolute));
+    const std::string noWrite = isDemo ? "This is the demo: open an image of the project first" : "Wait for the result";
+
+    responsive::OverflowBar bar("##cleanup_footer");
+    static const char* formatNames[] = {"PNG", "Aseprite"};
+    const int formatIndex = outputFormat == cu::OutputFormat::Aseprite ? 1 : 0;
+    auto pickFormat = [this](int index) {
+        outputFormat = index == 1 ? cu::OutputFormat::Aseprite : cu::OutputFormat::Png;
+        outputFormatPicked = true;
+        // the default output name follows the format
+        outputPath.clear();
+        dirty = true;
+    };
+    const float formatWidth = Theme::dpi(90.0f);
+    bar.add(ImGui::CalcTextSize("Format").x + style.ItemSpacing.x + formatWidth, 4, [=, this]() {
+        ImGui::BeginDisabled(isDemo);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Format");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(formatWidth);
+        int index = formatIndex;
+        if (ImGui::Combo("##cleanup_format", &index, formatNames, 2)) pickFormat(index);
+        ImGui::EndDisabled();
+    }, [=, this]() {
+        if (!ImGui::BeginMenu("Format", !isDemo)) return;
+        for (int i = 0; i < 2; i++) {
+            if (ImGui::MenuItem(formatNames[i], nullptr, i == formatIndex)) pickFormat(i);
+        }
+        ImGui::EndMenu();
+    });
+    // a button of the row, a menu's entry without room; why it is greyed out is in its tooltip
+    auto action = [&](const char* label, int priority, bool enabled, const std::string& tip, const std::string& reason, bool accent, std::function<void()> run) {
+        bar.add(textfit::buttonWidth(label), priority, [=]() {
+            const bool lit = accent && enabled;
+            if (lit) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
+            ImGui::BeginDisabled(!enabled);
+            if (ImGui::Button(label)) run();
+            ImGui::EndDisabled();
+            if (lit) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", enabled ? tip.c_str() : reason.c_str());
+        }, [=]() {
+            if (ImGui::MenuItem(label, nullptr, false, enabled)) run();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", enabled ? tip.c_str() : reason.c_str());
+        });
+    };
+    action("Write", 10, canWrite, "Write the result (" + CommandCatalog::editor().menuShortcutText("pixelArtCleanup.write") + "). One undo step in the Project window.", noWrite, true,
+           [this]() {
+               std::string error;
+               if (!write(error)) setStatus(error, true);
+           });
+    action("Save as Import Step", 5, canStep, "Cook this cleanup instead of the source when the texture is imported. The source stays as it is.",
+           canWrite ? "An Aseprite file has no texture import: Write the result instead" : noWrite, false, [this]() {
+               std::string error;
+               if (!saveAsImportStep(error)) setStatus(error, true);
+           });
+    action("Copy Recipe", 3, true, "The recipe as JSON, for fix_pixel_art or fix-pixel-art", "", false, [this]() {
+        copiedRecipe = recipeJson();
+        ImGui::SetClipboardText(copiedRecipe.c_str());
+        setStatus("The recipe is on the clipboard.", false);
+    });
+    action("Open in Aseprite", 2, !written.empty(), "Open the file written last", "Write the result first", false,
+           [this]() { pixelart::aseprite::openInAsepriteOrFallback(project, {written.front()}, false); });
+
+    // the path takes the start of the row, or a row of its own in a narrow window
+    const bool oneRow = ImGui::GetContentRegionAvail().x > responsive::em(48.0f);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Output");
     ImGui::SameLine();
     char buffer[512];
     std::snprintf(buffer, sizeof(buffer), "%s", outputPath.c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    ImGui::SetNextItemWidth(oneRow ? ImGui::GetContentRegionAvail().x * 0.3f : std::max(1.0f, ImGui::GetContentRegionAvail().x));
     ImGui::BeginDisabled(isDemo);
     if (ImGui::InputText("##cleanup_output", buffer, sizeof(buffer))) outputPath = buffer;
-    ImGui::SameLine();
-    ImGui::TextUnformatted("Format");
-    ImGui::SameLine();
-    static const char* formatNames[] = {"PNG", "Aseprite"};
-    int formatIndex = outputFormat == cu::OutputFormat::Aseprite ? 1 : 0;
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
-    if (ImGui::Combo("##cleanup_format", &formatIndex, formatNames, 2)) {
-        outputFormat = formatIndex == 1 ? cu::OutputFormat::Aseprite : cu::OutputFormat::Png;
-        outputFormatPicked = true;
-        // the default output name follows the format
-        outputPath.clear();
-        dirty = true;
-    }
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!shown || isDemo);
-    if (ImGui::Button("Write")) {
-        std::string error;
-        if (!write(error)) setStatus(error, true);
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Write the result (%s). One undo step in the Project window.", CommandCatalog::editor().menuShortcutText("pixelArtCleanup.write").c_str());
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!shown || isDemo || (prepared && isCleanupAsepritePath(prepared->sourceAbsolute)));
-    if (ImGui::Button("Save as Import Step")) {
-        std::string error;
-        if (!saveAsImportStep(error)) setStatus(error, true);
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Cook this cleanup instead of the source when the texture is imported. The source stays as it is.");
-    ImGui::SameLine();
-    if (ImGui::Button("Copy Recipe")) {
-        copiedRecipe = recipeJson();
-        ImGui::SetClipboardText(copiedRecipe.c_str());
-        setStatus("The recipe is on the clipboard.", false);
-    }
-    ImGui::SetItemTooltip("The recipe as JSON, for fix_pixel_art or fix-pixel-art");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(written.empty());
-    if (ImGui::Button("Open in Aseprite")) {
-        pixelart::aseprite::openInAsepriteOrFallback(project, {written.front()}, false);
-    }
-    ImGui::EndDisabled();
-    if (!statusMessage.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(statusError ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, "%s", statusMessage.c_str());
-    }
+    ImGui::SetItemTooltip("Where the result is written: %s", outputPath.empty() ? "beside the source" : outputPath.c_str());
+    if (oneRow) ImGui::SameLine();
+    bar.draw();
+    if (!statusMessage.empty()) textfit::wrappedColored(statusError ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, statusMessage.c_str());
 }
 
 void PixelArtCleanupWindow::outlineHighlight(ImDrawList* draw, double x0, double y0, double x1, double y1, ImU32 color) {
@@ -1751,12 +1832,16 @@ void PixelArtCleanupWindow::drawCanvas(const ImVec2& size) {
     draw->PushClipRect(origin, end, true);
 
     const ImVec2 imageSize = viewImageSize();
+    // a fitted view stays fitted when the pane changes size, until a zoom or a pan
+    if (zoom == fittedZoom && pan.x == 0.0f && pan.y == 0.0f && (area.x != fittedArea.x || area.y != fittedArea.y)) fitRequested = true;
     if (fitRequested || zoom <= 0.0f) {
         const float margin = Theme::dpi(24.0f);
         const float fit = std::min((area.x - margin) / imageSize.x, (area.y - margin) / imageSize.y);
         zoom = fit >= 1.0f ? std::floor(fit) : std::max(0.05f, fit);
         pan = ImVec2(0, 0);
         fitRequested = false;
+        fittedZoom = zoom;
+        fittedArea = area;
     }
     imageMin = ImVec2(std::floor(origin.x + (area.x - imageSize.x * zoom) * 0.5f + pan.x), std::floor(origin.y + (area.y - imageSize.y * zoom) * 0.5f + pan.y));
     const ImVec2 imageMax(imageMin.x + imageSize.x * zoom, imageMin.y + imageSize.y * zoom);
@@ -1794,11 +1879,12 @@ void PixelArtCleanupWindow::drawCanvas(const ImVec2& size) {
 
     char info[64];
     std::snprintf(info, sizeof(info), "%s  %d%%", viewLabel.c_str(), static_cast<int>(zoom * 100.0f));
-    draw->AddText(ImVec2(origin.x + Theme::dpi(6.0f), origin.y + Theme::dpi(6.0f)), IM_COL32(220, 220, 220, 220), info);
+    // at the bottom: the top is the divider's label's and the progress
+    draw->AddText(ImVec2(origin.x + Theme::dpi(6.0f), end.y - ImGui::GetTextLineHeight() - Theme::dpi(6.0f)), IM_COL32(220, 220, 220, 220), info);
     if (isRunning() || dirty) {
         const char* text = "Updating...";
         const ImVec2 size2 = ImGui::CalcTextSize(text);
-        draw->AddText(ImVec2(end.x - size2.x - Theme::dpi(6.0f), origin.y + Theme::dpi(6.0f)), IM_COL32(255, 210, 90, 230), text);
+        draw->AddText(ImVec2(end.x - size2.x - Theme::dpi(6.0f), end.y - size2.y - Theme::dpi(6.0f)), IM_COL32(255, 210, 90, 230), text);
     }
     draw->PopClipRect();
     handleCanvasInput(hovered, active, origin, area);
@@ -1807,7 +1893,7 @@ void PixelArtCleanupWindow::drawCanvas(const ImVec2& size) {
 void PixelArtCleanupWindow::drawRightPanel() {
     hoverLost = -1;
     hoverLint = -1;
-    if (ImGui::BeginTabBar("##cleanup_tabs")) {
+    if (ImGui::BeginTabBar("##cleanup_tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
         const ImGuiTabItemFlags want = ImGuiTabItemFlags_SetSelected;
         const auto tabFlags = [&](Tab which) { return tabRequested && tab == which ? want : ImGuiTabItemFlags_None; };
         const bool framesVisible = (shown && shown->result.animation) || (prepared && prepared->frames.size() > 1);
@@ -1985,15 +2071,18 @@ void PixelArtCleanupWindow::drawLostColorsTab() {
         ImGui::PushID(i);
         char label[96];
         std::snprintf(label, sizeof(label), "%d px###cleanup_lost_%d", entry.pixels, i);
+        // the swatches and the button after the count: on a row of their own when it leaves them no room
+        const float swatches = size * 2.0f + ImGui::CalcTextSize(ICON_FA_ARROW_RIGHT).x + textfit::buttonWidth("Add to Palette") + ImGui::GetStyle().ItemSpacing.x * 4.0f;
         const float avail = ImGui::GetContentRegionAvail().x;
-        if (ImGui::Selectable(label, false, ImGuiSelectableFlags_AllowOverlap, ImVec2(avail - Theme::dpi(160.0f), size)) && !entry.at.empty()) {
+        const bool oneRow = avail - swatches > ImGui::CalcTextSize("00000 px").x;
+        if (ImGui::Selectable(label, false, ImGuiSelectableFlags_AllowOverlap, ImVec2(oneRow ? avail - swatches : avail, size)) && !entry.at.empty()) {
             double x0, y0, x1, y1;
             if (cellRectInView(entry.frame < 0 ? -1 : entry.frame - 1, entry.at[0][0], entry.at[0][1], x0, y0, x1, y1)) {
                 focusOn(x0, y0, x1, y1, true);
             }
         }
         if (ImGui::IsItemHovered()) hoverLost = i;
-        ImGui::SameLine();
+        if (oneRow) ImGui::SameLine();
         ImGui::ColorButton("##color", ImVec4(entry.color.r / 255.0f, entry.color.g / 255.0f, entry.color.b / 255.0f, 1.0f), ImGuiColorEditFlags_NoTooltip, ImVec2(size, size));
         ImGui::SameLine();
         ImGui::TextDisabled(ICON_FA_ARROW_RIGHT);
@@ -2085,20 +2174,26 @@ void PixelArtCleanupWindow::drawCleanupTab() {
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
         if (ImGui::Button(label)) {
             tool = on ? HandTool::None : which;
-            if (tool != HandTool::None) setView(View::Result);
+            if (tool != HandTool::None) {
+                setView(View::Result);
+                showImagePane = true;
+            }
         }
         if (on) ImGui::PopStyleColor();
-        ImGui::SameLine();
     };
-    toolButton(ICON_FA_ERASER " Erase", HandTool::Erase);
-    toolButton("Restore", HandTool::Restore);
-    toolButton(ICON_FA_PAINTBRUSH " Paint", HandTool::Paint);
-    toolButton(ICON_FA_EYE_DROPPER " Pick", HandTool::Pick);
-    ImGui::NewLine();
+    responsive::Flow tools;
+    auto nextTool = [&](const char* label, HandTool which) {
+        tools.nextButton(label);
+        toolButton(label, which);
+    };
+    nextTool(ICON_FA_ERASER " Erase", HandTool::Erase);
+    nextTool("Restore", HandTool::Restore);
+    nextTool(ICON_FA_PAINTBRUSH " Paint", HandTool::Paint);
+    nextTool(ICON_FA_EYE_DROPPER " Pick", HandTool::Pick);
     ImGui::EndDisabled();
     ImGui::ColorButton("##cleanup_paint_color", ImVec4(paintColor.r / 255.0f, paintColor.g / 255.0f, paintColor.b / 255.0f, 1.0f), ImGuiColorEditFlags_NoTooltip);
     ImGui::SameLine();
-    ImGui::TextColored(Theme::Colors::SubtleText, "Shift: the whole area. Paint snaps to the palette.");
+    textfit::wrappedColored(Theme::Colors::SubtleText, "Shift: the whole area. Paint snaps to the palette.");
 }
 
 void PixelArtCleanupWindow::drawLintsTab() {
@@ -2119,9 +2214,16 @@ void PixelArtCleanupWindow::drawLintsTab() {
         ImGui::PopStyleColor();
         ImGui::SameLine();
         char label[256];
-        std::snprintf(label, sizeof(label), "%s  %.3g / %.3g###cleanup_lint_%d", lint.id.c_str(), lint.measured, lint.threshold, i);
+        // whole counts as they are ("31800", not "3.18e+04")
+        const auto figure = [](double value) {
+            char text[32];
+            std::snprintf(text, sizeof(text), std::fabs(value) >= 1000.0 ? "%.0f" : "%.3g", value);
+            return std::string(text);
+        };
+        std::snprintf(label, sizeof(label), "%s  %s / %s###cleanup_lint_%d", pixelart::ruleTitle(lint.id).c_str(), figure(lint.measured).c_str(), figure(lint.threshold).c_str(), i);
         const bool selected = lintSelected == i;
-        if (ImGui::Selectable(label, selected)) {
+        // (a row reaches half a gap past its text: kept inside the pane)
+        if (ImGui::Selectable(label, selected, 0, ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x), 0.0f))) {
             if (lint.at.empty()) {
                 lintSelected = i;
                 spotSelected = -1;
@@ -2213,12 +2315,14 @@ void PixelArtCleanupWindow::drawPlayer() {
     }
     ImGui::SameLine();
     int shownFrame = frame + 1;
-    ImGui::SetNextItemWidth(-Theme::dpi(100.0f));
+    const float onionWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Onion Skin").x + ImGui::GetStyle().ItemSpacing.x;
+    const bool onionBeside = ImGui::GetContentRegionAvail().x - onionWidth > ImGui::CalcTextSize("Frame 000").x;
+    ImGui::SetNextItemWidth(onionBeside ? -onionWidth : -FLT_MIN);
     if (ImGui::SliderInt("##cleanup_frame", &shownFrame, 1, count, "Frame %d")) {
         frame = shownFrame - 1;
         playing = false;
     }
-    ImGui::SameLine();
+    if (onionBeside) ImGui::SameLine();
     ImGui::Checkbox("Onion Skin", &onionSkin);
     ImGui::SetItemTooltip("The previous and next frame at 30 %%. Alt+Arrows nudges the frame.");
 }
@@ -2230,7 +2334,7 @@ void PixelArtCleanupWindow::drawFramesTab() {
         return;
     }
     const cu::Result* currentResult = result();
-    ImGui::TextColored(Theme::Colors::SubtleText, "%d frames. Double-click a box to exclude it; drag on empty space to add one.", static_cast<int>(sheet->frames.size()));
+    textfit::wrappedColored(Theme::Colors::SubtleText, (std::to_string(sheet->frames.size()) + " frames. Double-click a box to exclude it; drag on empty space to add one.").c_str());
 
     ImGui::SeparatorText("Animations");
     for (int i = 0; i < static_cast<int>(sheet->animations.size()); i++) {
@@ -2243,15 +2347,19 @@ void PixelArtCleanupWindow::drawFramesTab() {
         ImGui::SameLine();
         char name[128];
         std::snprintf(name, sizeof(name), "%s", animation.name.c_str());
-        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        // the name takes what the speed and the loop leave
+        const float speedWidth = Theme::dpi(60.0f), loopWidth = Theme::dpi(90.0f), gap = ImGui::GetStyle().ItemSpacing.x;
+        const bool oneRow = ImGui::GetContentRegionAvail().x - speedWidth - loopWidth - gap * 2.0f > responsive::em(6.0f);
+        ImGui::SetNextItemWidth(oneRow ? ImGui::GetContentRegionAvail().x - speedWidth - loopWidth - gap * 2.0f : -FLT_MIN);
         if (ImGui::InputText("##name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CharsNoBlank)) {
             const std::string value = name;
             applyEdit([&](cu::Recipe& r) { givenSheet(r, currentResult).animations[static_cast<size_t>(i)].name = value; });
         }
-        ImGui::SameLine();
+        if (oneRow) ImGui::SameLine();
+        else ImGui::Indent(ImGui::GetFrameHeightWithSpacing());
         double fps = animation.fps;
         double lo = 0.1, hi = 60.0;
-        ImGui::SetNextItemWidth(Theme::dpi(56.0f));
+        ImGui::SetNextItemWidth(speedWidth);
         if (ImGui::DragScalar("##fps", ImGuiDataType_Double, &fps, 0.1f, &lo, &hi, "%.1f fps")) {
             beginEdit();
             givenSheet(recipe, currentResult).animations[static_cast<size_t>(i)].fps = fps;
@@ -2261,16 +2369,18 @@ void PixelArtCleanupWindow::drawFramesTab() {
         ImGui::SameLine();
         static const char* loops[] = {"Forward", "Ping-Pong"};
         int loop = static_cast<int>(animation.loop);
-        ImGui::SetNextItemWidth(Theme::dpi(78.0f));
+        ImGui::SetNextItemWidth(oneRow ? loopWidth : -FLT_MIN);
         if (ImGui::Combo("##loop", &loop, loops, 2)) {
             applyEdit([&](cu::Recipe& r) { givenSheet(r, currentResult).animations[static_cast<size_t>(i)].loop = static_cast<cu::Loop>(loop); });
         }
-        ImGui::Indent(ImGui::GetFrameHeightWithSpacing());
+        if (oneRow) ImGui::Indent(ImGui::GetFrameHeightWithSpacing());
+        responsive::Flow actions;
+        actions.nextCheckbox("Include");
         bool include = animation.include;
         if (ImGui::Checkbox("Include", &include)) {
             applyEdit([&](cu::Recipe& r) { givenSheet(r, currentResult).animations[static_cast<size_t>(i)].include = include; });
         }
-        ImGui::SameLine();
+        actions.nextSmallButton("Split Here");
         // the player's frame is in the selected animation: only its row can split there
         ImGui::BeginDisabled(i != animationSelected);
         const bool splitClicked = ImGui::SmallButton("Split Here");
@@ -2299,7 +2409,7 @@ void PixelArtCleanupWindow::drawFramesTab() {
                 edit.animations.insert(edit.animations.begin() + i + 1, std::move(tail));
             });
         }
-        ImGui::SameLine();
+        actions.nextSmallButton("Join With Next");
         ImGui::BeginDisabled(i + 1 >= static_cast<int>(sheet->animations.size()));
         if (ImGui::SmallButton("Join With Next")) {
             applyEdit([&](cu::Recipe& r) {
@@ -2319,13 +2429,14 @@ void PixelArtCleanupWindow::drawFramesTab() {
     ImGui::SeparatorText("Layout");
     static const char* anchors[] = {"Ground", "Feet", "Center", "Box"};
     int anchor = static_cast<int>(sheet->anchor);
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-    if (ImGui::Combo("Anchor", &anchor, anchors, 4)) {
+    responsive::Form form(6.0f);
+    form.row("Anchor");
+    if (ImGui::Combo("##Anchor", &anchor, anchors, 4)) {
         applyEdit([&](cu::Recipe& r) { givenSheet(r, currentResult).anchor = static_cast<cu::Anchor>(anchor); });
     }
     int padding = sheet->padding;
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-    if (ImGui::DragInt("Padding", &padding, 0.2f, 0, 64)) {
+    form.row("Padding");
+    if (ImGui::DragInt("##Padding", &padding, 0.2f, 0, 64)) {
         beginEdit();
         givenSheet(recipe, currentResult).padding = std::max(0, padding);
         edited();
@@ -2356,43 +2467,29 @@ void PixelArtCleanupWindow::show() {
     uploadImages();
 
     if (!prepared) {
-        drawEmptyState(ImGui::GetContentRegionAvail());
+        drawEmptyState();
     } else {
         drawToolbar();
-        // the view buttons and grid toggles
-        auto viewButton = [this](const char* label, View which) {
-            const bool on = view == which;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
-            if (ImGui::Button(label)) setView(which);
-            if (on) ImGui::PopStyleColor();
-            ImGui::SameLine();
-        };
-        viewButton("Source", View::Source);
-        viewButton("Result", View::Result);
-        viewButton("Compare", View::Compare);
-        ImGui::Checkbox("Grid", &showGrid);
-        ImGui::SameLine();
-        ImGui::Checkbox("Lines", &showLines);
-        ImGui::SetItemTooltip("Drag a grid line to move it. A bent line moves as a whole.");
-        ImGui::SameLine();
-        if (ImGui::Button("Fit")) fitRequested = true;
-
-        const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-        ImGui::BeginChild("##cleanup_body", ImVec2(0, -footerHeight), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        if (ImGui::BeginTable("##cleanup_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("canvas", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("panel", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 21.0f);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
+        const ImVec2 leastImage(responsive::em(14.0f), responsive::em(12.0f)), leastPanel(responsive::em(17.0f), responsive::em(9.0f));
+        // the footer grows with its status line: as high as it was last frame
+        const float reserve = std::max(footerHeight, ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y);
+        const bool room = panelayout::beginRoom(leastImage, leastPanel, reserve);
+        panelayout::Panes& panes = panelayout::of(project, "pixel_art_cleanup", {0.67f, 0});
+        if (showImagePane) panes.tab = 0;
+        showImagePane = false;
+        responsive::Split split("##cleanup_layout", &panes.share, &panes.tab, "Image", "Settings", leastImage, leastPanel, reserve, ImGuiChildFlags_None, 0.67f);
+        if (split.beginFirst(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            drawViewBar();
             drawCanvas(ImGui::GetContentRegionAvail());
-            ImGui::TableSetColumnIndex(1);
-            ImGui::BeginChild("##cleanup_panel", ImVec2(0, 0));
-            drawRightPanel();
-            ImGui::EndChild();
-            ImGui::EndTable();
         }
-        ImGui::EndChild();
+        split.endFirst();
+        if (split.beginSecond()) drawRightPanel();
+        split.endSecond();
+        panelayout::store();
+        const float footerTop = ImGui::GetCursorPosY();
         drawFooter();
+        footerHeight = ImGui::GetCursorPosY() - footerTop;
+        panelayout::endRoom(room);
     }
     ImGui::End();
     if (!windowOpen) setOpen(false);

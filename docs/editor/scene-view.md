@@ -34,10 +34,12 @@ Unity. A perspective camera always renders with 0 < Near < Far: a Near of 0 or l
 
 ## Toolbar
 
-After the scene kind and Parent: the camera bookmarks (Home, the stored slots 1-9, `+`), Layout,
-Persp/Iso, Layers, Measure, Rulers, Exact Pick, Align to Surface, the Scene Camera, post FX and
-Gizmos. A narrow view gathers the middle items in a `...` menu. The shortcuts below are the
-defaults: every one is a Scene View command of **Edit > Shortcuts...** (see
+After the scene kind, the Draw Mode, Stats and Parent: the camera bookmarks (Home, the stored slots
+1-9, `+`), Layout, Persp/Iso, Layers, Measure, Rulers, Exact Pick, Align to Surface, the Scene Camera,
+post FX and Gizmos. In a narrow view the tools needed least go into a `»` menu at the end of the row,
+one after the other, with their state; Gizmos and what is in use (an active tool, Measure, a draw mode)
+stay. **Gizmos** has a search and a section per kind of option, the grid and snapping first. The
+shortcuts below are the defaults: every one is a Scene View command of **Edit > Shortcuts...** (see
 [keyboard shortcuts](keyboard-shortcuts.md)), and works while the view has focus or the pointer.
 
 | Item | Does | Shortcut |
@@ -54,8 +56,8 @@ defaults: every one is a Scene View command of **Edit > Shortcuts...** (see
 
 ## Camera
 
-- Right mouse + WASD/QE flies at Camera Speed (the wheel changes it while flying); Shift
-  multiplies it; Camera Acceleration ramps it from 25 % to full over 0.6 s.
+- Right mouse + WASD/QE flies at Camera Speed (the wheel changes it while flying, and the gauge at
+  the view's left shows it); Shift multiplies it; Camera Acceleration ramps it from 25 % to full over 0.6 s.
 - Middle mouse orbits (Shift pans, Ctrl zooms), Alt+left orbits, the wheel zooms (in Iso it
   scales the view).
 - On a trackpad (a Mac's, a Magic Mouse, a Windows precision touchpad, a Linux touchpad under
@@ -107,7 +109,13 @@ drop onto a mesh still preparing its picking data is refused ("Preparing surface
 ## While the game plays
 
 The Scene view keeps drawing from the editor camera, with its tools and picking, while the Game
-view shows the game.
+view shows the game. Both have a blue frame while the game plays, yellow while it is paused, and the
+Scene view's toolbar says **Playing**: a click there lists the changes, which Stop throws away unless
+you keep them. Screenshots and recordings of the game have none of this.
+
+The Game view's **Scale** zooms into the image. Over it the wheel zooms at the pointer and a middle or
+Alt+left drag moves the image while the game is stopped or paused; while it plays those are the game's,
+and Ctrl+wheel zooms.
 
 - When the game loads another scene (`SceneManager.loadScene`), the Scene view shows that scene
   from the editor camera; clicks select its GameObjects. The played scene's Hierarchy row says

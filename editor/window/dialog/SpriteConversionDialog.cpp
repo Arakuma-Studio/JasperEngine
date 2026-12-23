@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SpriteConversionDialog.h"
+#include "DialogFrame.h"
 
 #include "sprite/SpriteMigration.h"
 
@@ -42,9 +43,9 @@ void SpriteConversionDialog::show() {
         visible = true;
     }
     if (!visible) return;
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 40.0f, 0), ImGuiCond_Appearing);
+    responsive::dialogSize(ImVec2(40.0f, 30.0f), ImVec2(20.0f, 12.0f));
     bool keep = true;
-    if (!EditorModal::begin(title, &keep, ImGuiWindowFlags_NoSavedSettings)) {
+    if (!EditorModal::begin(title, &keep, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
         visible = false;
         return;
     }
@@ -58,7 +59,8 @@ void SpriteConversionDialog::show() {
                        "Animations keep working. Nothing changes until you convert (one undo step per texture).",
                        total, byTexture.size());
     ImGui::Separator();
-    ImGui::BeginChild("legacy_list", ImVec2(0, ImGui::GetFontSize() * 18.0f), true);
+    ImGui::BeginChild("legacy_list", ImVec2(0, -responsive::dialogFooterHeight()), true);
+    if (byTexture.empty()) responsive::emptyState(nullptr, "Nothing to convert", "Every sprite of this project takes its frames from its texture's Sprite Mode.");
     std::string convertTexture;
     for (const auto& [texture, sprites] : byTexture) {
         ImGui::PushID(texture.c_str());
@@ -79,11 +81,9 @@ void SpriteConversionDialog::show() {
         ImGui::PopID();
     }
     ImGui::EndChild();
-    bool convertAll = EditorModal::button("Convert All", "convert_all");
-    ImGui::SameLine();
-    if (EditorModal::button("Close", "cancel")) {
-        keep = false;
-    }
+    const int pressed = dialogui::footer({{"Convert All", "convert_all"}, {"Close", "cancel"}}, total == 0 ? "No sprite carries its own frames." : "", false, 1);
+    const bool convertAll = pressed == 0;
+    if (pressed == 1) keep = false;
     auto convert = [&](const std::string& texture) {
         auto it = byTexture.find(texture);
         if (it == byTexture.end() || it->second.empty() || results.count(texture)) return;

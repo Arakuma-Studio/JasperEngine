@@ -10,6 +10,7 @@
 // 2026 Gamecrafters Guild Limited and contributors (NOTICE.md).
 
 #include "ProjectWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "AppSettings.h"
@@ -55,6 +56,12 @@ namespace {
         {"Texture2D", "Texture2D"}, {"Title Art", "title_art"},
     };
 
+    // a row of the folder pane, its name cut to the pane
+    void treeRowLabel(const char* id, ImGuiTreeNodeFlags flags, const std::string& label) {
+        const float room = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing();
+        ImGui::TreeNodeEx(id, flags, "%s", textfit::line(label, std::max(room, responsive::em(2.0f))).c_str());
+    }
+
     std::string lower(std::string text) {
         std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return text;
@@ -98,26 +105,68 @@ void editor::ProjectWindow::toggleToken(const std::string& key, const std::strin
     setSearch(text);
 }
 
+std::vector<fs::path> editor::ProjectWindow::selectedPathsNow() const {
+    std::vector<fs::path> paths;
+    for (const std::string& name : selectedFiles) paths.push_back(currentPath / name);
+    return paths;
+}
+
+void editor::ProjectWindow::restoreSelection(const std::vector<fs::path>& paths, const fs::path& last) {
+    selectedFiles.clear();
+    lastSelectedFile.clear();
+    for (const fs::path& path : paths) {
+        const auto it = fileIndex.find(path);
+        if (it == fileIndex.end()) continue;
+        const std::string& name = files[it->second].name;
+        selectedFiles.insert(name);
+        if (path == last || lastSelectedFile.empty()) lastSelectedFile = name;
+    }
+    if (!lastSelectedFile.empty()) scrollToFile = lastSelectedFile;
+}
+
+void editor::ProjectWindow::clearSearchState() {
+    searchText.clear();
+    searchBuffer[0] = '\0';
+    searchReturnPath.clear();
+    searchSelection.clear();
+    searchSelectionLast.clear();
+}
+
 void editor::ProjectWindow::setSearch(const std::string& text) {
     std::snprintf(searchBuffer, sizeof(searchBuffer), "%s", text.c_str());
     std::string trimmed = searchBuffer;
     trimmed.erase(0, trimmed.find_first_not_of(" \t"));
     trimmed.erase(trimmed.find_last_not_of(" \t") + 1);
+    const bool searched = !searchText.empty();
     searchText = trimmed;
-    selectedFiles.clear();
-    if (searchText.empty() && !searchReturnPath.empty()) {
-        // leaving an All search: back to the folder it started in
-        const fs::path back = searchReturnPath;
+    // what is selected stays selected while it is listed
+    if (!searched || !selectedFiles.empty()) {
+        searchSelection = selectedPathsNow();
+        searchSelectionLast = selectedFiles.count(lastSelectedFile) ? currentPath / lastSelectedFile
+                              : searchSelection.empty()             ? fs::path()
+                                                                    : searchSelection.back();
+    }
+    const std::vector<fs::path> selected = searchSelection;
+    const fs::path last = searchSelectionLast;
+    if (searchText.empty() && searched) {
+        // leaving a search: to the folder of the file found (Unity), else (an All search) back to
+        // the one it started in
+        std::error_code ec;
+        fs::path back = searchReturnPath.empty() ? currentPath : searchReturnPath;
+        if (!last.empty() && fs::exists(last, ec)) back = last.parent_path();
         searchReturnPath.clear();
         scanDirectory(back);
-        return;
+    } else {
+        scanDirectory(currentPath);
     }
-    scanDirectory(currentPath);
+    restoreSelection(selected, last);
 }
 
 void editor::ProjectWindow::setSearchScope(bool all) {
     if (all == searchAll) return;
     searchAll = all;
+    const std::vector<fs::path> selected = selectedPathsNow();
+    const fs::path last = currentPath / lastSelectedFile;
     if (all) {
         searchReturnPath = currentPath;
         scanDirectory(project->getProjectPath());
@@ -128,6 +177,7 @@ void editor::ProjectWindow::setSearchScope(bool all) {
     } else {
         scanDirectory(currentPath);
     }
+    restoreSelection(selected, last);
 }
 
 void editor::ProjectWindow::collectSearchResults() {
@@ -211,17 +261,23 @@ void editor::ProjectWindow::renderSearchScopeBar() {
     const std::string folderName = (searchAll ? searchReturnPath : currentPath).filename().string();
     const std::string inFolder = "In '" + (folderName.empty() ? std::string("Project") : folderName) + "'";
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Theme::dpi(6.0f), Theme::dpi(1.0f)));
-    ImGui::TextDisabled("Search:");
-    ImGui::SameLine();
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Theme::dpi(8.0f), 0.0f));
+    ImGui::Indent(Theme::dpi(6.0f));
+    responsive::Flow row(Theme::dpi(6.0f));
+    row.nextCheckbox("All");
     if (ImGui::RadioButton("All", searchAll)) setSearchScope(true);
     ImGui::SetItemTooltip("Search the whole project");
-    ImGui::SameLine();
-    if (ImGui::RadioButton(inFolder.c_str(), !searchAll)) setSearchScope(false);
-    ImGui::SetItemTooltip("Search this folder and its subfolders");
+    const float radio = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+    const float labelRoom = std::max(responsive::em(4.0f), row.fieldWidth(FLT_MAX) - radio - Theme::dpi(6.0f));
+    const std::string shownFolder = textfit::line(inFolder, labelRoom);
+    row.next(radio + ImGui::CalcTextSize(shownFolder.c_str()).x);
+    if (ImGui::RadioButton((shownFolder + "###InFolder").c_str(), !searchAll)) setSearchScope(false);
+    ImGui::SetItemTooltip("Search %s and its subfolders", folderName.empty() ? "the project" : folderName.c_str());
     if (!searchError.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", searchError.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, (std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + searchError).c_str());
     }
+    ImGui::Unindent(Theme::dpi(6.0f));
+    ImGui::PopStyleVar();
     ImGui::PopStyleVar();
 }
 
@@ -425,9 +481,9 @@ void editor::ProjectWindow::renderFavorites() {
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanFullWidth;
         if (active) flags |= ImGuiTreeNodeFlags_Selected;
         const char* icon = search.project ? ICON_FA_USERS : ICON_FA_MAGNIFYING_GLASS;
-        ImGui::TreeNodeEx("##search", flags, "%s  %s", icon, search.name.c_str());
+        treeRowLabel("##search", flags, std::string(icon) + "  " + search.name);
         if (ImGui::IsItemClicked()) runSavedSearch(search);
-        ImGui::SetItemTooltip("%s%s%s", search.query.c_str(), search.project ? "\nShared with the project (project.yaml)" : "",
+        ImGui::SetItemTooltip("%s\n%s%s%s", search.name.c_str(), search.query.c_str(), search.project ? "\nShared with the project (project.yaml)" : "",
                               search.builtin ? "\nBuilt in" : "");
         if (!search.builtin && ImGui::BeginPopupContextItem("##SavedSearchMenu")) {
             if (ImGui::MenuItem("Rename")) {
@@ -472,19 +528,16 @@ void editor::ProjectWindow::renderFavorites() {
         ImGui::PushID(index++);
         ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanFullWidth;
         if (!target.found) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TreeNodeEx("##bookmark", flags, "%s  %s%s", bookmark.kind == Bookmark::Kind::Folder ? ICON_FA_FOLDER : ICON_FA_BOOKMARK,
-                          bookmark.name.c_str(), target.found ? "" : " (Missing)");
+        treeRowLabel("##bookmark", flags, std::string(bookmark.kind == Bookmark::Kind::Folder ? ICON_FA_FOLDER : ICON_FA_BOOKMARK) + "  " +
+                                          bookmark.name + (target.found ? "" : " (Missing)"));
         if (!target.found) ImGui::PopStyleColor();
         ImGui::SetItemTooltip("%s", (target.path.empty() ? bookmark.path : target.path).c_str());
         if (ImGui::IsItemClicked() && target.found) {
             const fs::path absolute = project->getProjectPath() / target.path;
             if (bookmark.kind == Bookmark::Kind::Folder) {
-                searchText.clear();
-                searchBuffer[0] = '\0';
+                clearSearchState();
                 scanDirectory(absolute);
             } else {
-                searchText.clear();
-                searchBuffer[0] = '\0';
                 revealAsset(absolute);
                 pingAsset(target.path);
             }

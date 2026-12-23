@@ -3,6 +3,8 @@
 
 #include "util/CppIdentifier.h"
 #include "util/TextFit.h"
+#include "util/Responsive.h"
+#include "DialogFrame.h"
 #include "ExportWindow.h"
 #include "cook/BuildReportHistory.h"
 #include "command/type/ShaderOverridesCmd.h"
@@ -57,9 +59,9 @@ namespace {
     void exportBeginSettingsRow(const char* label) {
         ImGui::TableNextRow(ImGuiTableRowFlags_None, ImGui::GetFrameHeight());
         ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableNextColumn();
+        if (!settingsui::rowsStacked()) ImGui::AlignTextToFramePadding();
+        textfit::text(label, ImGui::GetContentRegionAvail().x);
+        settingsui::valueColumn();
     }
 
     bool isHostBackend(ShaderBackend backend) {
@@ -104,6 +106,9 @@ void ExportWindow::open(Project* project) {
     m_selectedDevicesLoaded = false;
     m_patchStateDirty = true;
     m_playerSettingsRequested = false;
+    m_platformRuntimesRead = false;
+    m_showSettingsPane = false;
+    m_buildProblem.clear();
     m_publishingLoaded = false;
     m_profiles.reset();
     m_bundles.reset();
@@ -391,28 +396,25 @@ void ExportWindow::show() {
     if (!m_isOpen) return;
     if (m_project) syncShaderOverrides(false);
 
-    ImGui::OpenPopup("Build Settings##ExportModal");
+    // the build's progress sizes itself: a window of its own under the same title, so the size the
+    // user gave Build Settings (kept with the project's working layout) stays
+    const bool progress = m_step == Step::Progress;
+    const char* popup = progress ? "Build Settings##ExportProgress" : "Build Settings##ExportModal";
+    ImGui::OpenPopup(popup);
 
-    ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    if (m_step == Step::Progress) {
+    ImGuiWindowFlags flags = ImGuiWindowFlags_Modal;
+    if (progress) {
+        ImGuiViewport* viewport = ImGui::GetMainViewport();
         const float width = std::min(Theme::dpi(560.0f), viewport->WorkSize.x * 0.9f);
+        ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, viewport->WorkSize.y * 0.9f));
+        flags |= ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
     } else {
-        ImGui::SetNextWindowSize(ImVec2(
-            std::min(Theme::dpi(920.0f), viewport->WorkSize.x * 0.94f),
-            std::min(Theme::dpi(660.0f), viewport->WorkSize.y * 0.94f)), ImGuiCond_Appearing);
-        ImGui::SetNextWindowSizeConstraints(Theme::dpi(ImVec2(640.0f, 460.0f)), viewport->WorkSize);
-    }
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_Modal;
-    if (m_step == Step::Progress) {
-        flags |= ImGuiWindowFlags_AlwaysAutoResize;
-    } else {
+        responsive::dialogSize(ImVec2(62.0f, 46.0f), ImVec2(26.0f, 16.0f));
         flags |= ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     }
 
-    bool popupOpen = EditorModal::begin("Build Settings##ExportModal", &m_isOpen, flags);
+    bool popupOpen = EditorModal::begin(popup, &m_isOpen, flags);
 
     if (popupOpen) {
         if (!m_isOpen) {
@@ -425,7 +427,7 @@ void ExportWindow::show() {
             drawProgress();
         } else {
             drawSettings();
-            if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            if (!ImGui::GetIO().WantTextInput && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
                 m_isOpen = false;
                 ImGui::CloseCurrentPopup();
             }
@@ -584,7 +586,8 @@ void ExportWindow::drawScenesInBuild(float height) {
         }
     }
 
-    const float buttonsHeight = ImGui::GetFrameHeightWithSpacing();
+    // (a second line of buttons in a narrow window)
+    const float buttonsHeight = ImGui::GetFrameHeightWithSpacing() * (ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 33.0f ? 2.0f : 1.0f);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
     if (ImGui::BeginChild("##ScenesInBuild", ImVec2(0, std::max(1.0f, height - buttonsHeight)), ImGuiChildFlags_Borders)) {
         if (scenes.empty() && openNotInBuild.empty()) {
@@ -617,10 +620,13 @@ void ExportWindow::drawScenesInBuild(float height) {
                 fs::path relative = fs::relative(scene->filepath, m_project->getProjectPath(), ec);
                 const std::string path = (ec || relative.empty()) ? scene->filepath.filename().generic_string()
                                                                   : relative.generic_string();
-                if (ImGui::Selectable(path.c_str(), m_selectedSceneId == scene->id,
+                bool pathCut = false;
+                const std::string shownPath = responsive::middle(path, ImGui::GetContentRegionAvail().x, &pathCut) + "###scene";
+                if (ImGui::Selectable(shownPath.c_str(), m_selectedSceneId == scene->id,
                                       ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap)) {
                     m_selectedSceneId = scene->id;
                 }
+                if (pathCut) ImGui::SetItemTooltip("%s", path.c_str());
                 if (ImGui::BeginPopupContextItem("##scene_context")) {
                     m_selectedSceneId = scene->id;
                     ImGui::BeginDisabled(i == 0);
@@ -676,18 +682,18 @@ void ExportWindow::drawScenesInBuild(float height) {
     const char* addOpenLabel = "Add Open Scenes";
     const char* startLabel = "Set As Start Scene";
     const char* editLabel = "Edit Scenes In Build...";
-    const float addOpenWidth = textButtonWidth(addOpenLabel);
-    const float startWidth = textButtonWidth(startLabel);
-    const float editWidth = textButtonWidth(editLabel);
-    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - addOpenWidth - startWidth - editWidth -
-                                                                      style.ItemSpacing.x * 2.0f));
+    // at the right end, as in Unity; on lines of their own where they do not fit
+    const float allButtons = textButtonWidth(addOpenLabel) + textButtonWidth(startLabel) + textButtonWidth(editLabel) + style.ItemSpacing.x * 2.0f;
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - allButtons));
+    responsive::Flow buttons;
+    buttons.nextButton(addOpenLabel);
     ImGui::BeginDisabled(openNotInBuild.empty() || m_project->isAnyScenePlaying());
     if (ImGui::Button(addOpenLabel)) {
         for (uint32_t id : openNotInBuild) m_project->addSceneToBuild(id);
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Adds the scenes open in tabs that are not in the build.");
-    ImGui::SameLine();
+    buttons.nextButton(startLabel);
     const SceneProject* selectedScene = m_project->getScene(m_selectedSceneId);
     const bool canSetStart = m_selectedSceneId != NULL_PROJECT_SCENE && m_selectedSceneId != m_startSceneId &&
                              selectedScene != nullptr && selectedScene->inBuild;
@@ -695,25 +701,31 @@ void ExportWindow::drawScenesInBuild(float height) {
     if (ImGui::Button(startLabel)) setStartScene(m_selectedSceneId);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("The start scene (index 0) is the first scene the player loads.");
-    ImGui::SameLine();
+    buttons.nextButton(editLabel);
     ImGui::BeginDisabled(m_project->isAnyScenePlaying());
     if (ImGui::Button(editLabel)) m_scenesWindow.open(m_project);
     ImGui::EndDisabled();
 }
 
-void ExportWindow::drawPlatformList() {
-    const float rowHeight = Theme::dpi(34.0f);
-    const float baseSize = ImGui::GetStyle().FontSizeBase;
-    {
-        std::vector<std::string> names;
-        for (int i = 0; i < static_cast<int>(BuildPlatform::Count); i++) names.push_back(platformName(static_cast<BuildPlatform>(i)));
-        int chosen = static_cast<int>(m_platform);
-        if (EditorModal::enumField("platform", chosen, names) && chosen != static_cast<int>(m_platform)) {
-            selectPlatform(static_cast<BuildPlatform>(chosen), platformCanBuildPlayer(static_cast<BuildPlatform>(chosen)));
-            m_profiles.clearSelection();
-            m_bundles.clearSelection();
-        }
+// The agents' way in to the list
+void ExportWindow::platformField() {
+    std::vector<std::string> names;
+    for (int i = 0; i < static_cast<int>(BuildPlatform::Count); i++) names.push_back(platformName(static_cast<BuildPlatform>(i)));
+    int chosen = static_cast<int>(m_platform);
+    if (EditorModal::enumField("platform", chosen, names) && chosen != static_cast<int>(m_platform)) {
+        selectPlatform(static_cast<BuildPlatform>(chosen), platformCanBuildPlayer(static_cast<BuildPlatform>(chosen)));
+        m_profiles.clearSelection();
+        m_bundles.clearSelection();
     }
+}
+
+void ExportWindow::drawPlatformList() {
+    const float rowHeight = platformRowHeight();
+    const float baseSize = ImGui::GetStyle().FontSizeBase;
+    // the selection chosen elsewhere (the last build's, an agent's) scrolls into view
+    const bool reveal = ImGui::IsWindowAppearing() || m_shownPlatform != m_platform;
+    m_shownPlatform = m_platform;
+    platformField();
     for (int i = 0; i < static_cast<int>(BuildPlatform::Count); i++) {
         const BuildPlatform platform = static_cast<BuildPlatform>(i);
         if (platform == BuildPlatform::Custom) {
@@ -729,6 +741,7 @@ void ExportWindow::drawPlatformList() {
             m_profiles.clearSelection();
             m_bundles.clearSelection();
         }
+        if (reveal && platform == m_platform) ImGui::SetScrollHereY(0.5f);
         if (platform == hostPlatform()) {
             ImGui::SetItemTooltip("This computer: builds a ready-to-run game.");
         } else if (platform == BuildPlatform::IOS) {
@@ -774,9 +787,41 @@ void ExportWindow::drawPlatformList() {
                           textColor, icon);
         const float textHeight = ImGui::GetFontSize();
         drawList->AddText(ImVec2(rowPos.x + checkSlot + Theme::dpi(8.0f) + iconSlot, rowPos.y + (rowHeight - textHeight) * 0.5f),
-                          textColor, platformName(platform));
+                          textColor, textfit::line(platformName(platform), std::max(1.0f, ImGui::GetContentRegionAvail().x - checkSlot - iconSlot - Theme::dpi(30.0f))).c_str());
+        if (isPlatform) drawPlatformStatus(platform, rowPos, rowHeight);
         ImGui::PopID();
     }
+}
+
+float ExportWindow::platformRowHeight() {
+    return ImGui::GetFrameHeight() + Theme::dpi(6.0f);
+}
+
+// What a ready-made build of the platform lacks, at the right end of its row: its player runtime, looked
+// up when the window opens and after a download (a few small files)
+void ExportWindow::drawPlatformStatus(BuildPlatform platform, const ImVec2& rowPos, float rowHeight) {
+    if (!m_platformRuntimesRead) {
+        m_platformRuntimesRead = true;
+        m_platformRuntimes.clear();
+        for (const BuildPlatform each : {BuildPlatform::Windows, BuildPlatform::MacOS, BuildPlatform::Linux, BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Web}) {
+            ExportConfig config;
+            config.mode = ExportMode::Player;
+            config.platform = shipPlatformOf(each);
+            config.graphicBackend = jasperengine::editor::platformBackends(config.platform).front();
+            std::string ignored;
+            m_platformRuntimes[each] = PlayerRuntimes::find(Exporter::playerIdFor(config, m_project->isDevelopmentBuild()), {}, false, ignored).has_value();
+        }
+    }
+    const auto found = m_platformRuntimes.find(platform);
+    // a build from source needs no player
+    if (found == m_platformRuntimes.end() || m_project->getBuildMethod() == "compile") return;
+    const char* icon = found->second ? ICON_FA_CIRCLE_CHECK : ICON_FA_DOWNLOAD;
+    const ImVec2 size = ImGui::CalcTextSize(icon);
+    const ImVec2 at(rowPos.x + ImGui::GetContentRegionAvail().x - size.x - Theme::dpi(6.0f), rowPos.y + (rowHeight - size.y) * 0.5f);
+    ImGui::GetWindowDrawList()->AddText(at, ImGui::GetColorU32(ImGuiCol_TextDisabled), icon);
+    if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + size.x, at.y + size.y)))
+        ImGui::SetTooltip("%s", found->second ? "Player runtime installed: builds without a compiler."
+                                              : "No player runtime yet: its settings offer the download, or say how to get it.");
 }
 
 void ExportWindow::drawBuildTypeRow() {
@@ -952,13 +997,13 @@ void ExportWindow::drawDesktopKitRows() {
 void ExportWindow::drawShaderSection() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Shader variants compiled into the build");
-    ImGui::SameLine();
 
     const char* addLabel = ICON_FA_PLUS " Add";
     const bool hasSelection = m_selectedShaderIndex >= 0 && m_selectedShaderIndex < (int)m_shaderEntries.size();
     const bool selectionExcluded = hasSelection && m_shaderExclusions.count(m_shaderEntries[m_selectedShaderIndex].key) > 0;
     const char* deleteLabel = selectionExcluded ? ICON_FA_ROTATE_LEFT " Restore" : ICON_FA_TRASH " Delete";
     float buttonsGroupWidth = textButtonWidth(addLabel) + textButtonWidth(deleteLabel) + ImGui::GetStyle().ItemSpacing.x;
+    if (ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x + buttonsGroupWidth <= ImGui::GetContentRegionAvail().x) ImGui::SameLine();
     ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - buttonsGroupWidth);
 
     if (ImGui::Button(addLabel)) {
@@ -1058,7 +1103,7 @@ void ExportWindow::drawBackendSection() {
         const bool selectCustom = m_selectSourceBackendTab && m_sourceBackendsConfigured;
         m_selectSourceBackendTab = false;
         if (ImGui::BeginTabItem("Platform Presets", nullptr, selectPresets ? ImGuiTabItemFlags_SetSelected : 0)) {
-            if (ImGui::BeginTable("source_platforms_table", 3, ImGuiTableFlags_SizingStretchSame)) {
+            if (ImGui::BeginTable("source_platforms_table", ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 21.0f ? 2 : 3, ImGuiTableFlags_SizingStretchSame)) {
                 auto platformCheck = [&](const char* label, bool& value) {
                     ImGui::TableNextColumn();
                     if (ImGui::Checkbox(label, &value)) {
@@ -1077,10 +1122,7 @@ void ExportWindow::drawBackendSection() {
             ImGui::EndTabItem();
         }
         if (ImGui::BeginTabItem("By Graphics API", nullptr, selectCustom ? ImGuiTabItemFlags_SetSelected : 0)) {
-            if (ImGui::BeginTable("backends_table", 3, ImGuiTableFlags_SizingStretchSame)) {
-                ImGui::TableSetupColumn("BackendCol1", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("BackendCol2", ImGuiTableColumnFlags_WidthStretch);
-                ImGui::TableSetupColumn("BackendCol3", ImGuiTableColumnFlags_WidthStretch);
+            if (ImGui::BeginTable("backends_table", ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 21.0f ? 2 : 3, ImGuiTableFlags_SizingStretchSame)) {
                 for (auto& entry : m_backendEntries) {
                     ImGui::TableNextColumn();
                     std::string checkboxId = "##backend_" + entry.name;
@@ -1117,7 +1159,7 @@ void ExportWindow::drawTargetPlatformNotice() {
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::Text("%s %s is not a target platform of this game.", ICON_FA_CIRCLE_INFO, platformName(m_platform));
     ImGui::PopStyleColor();
-    ImGui::SameLine();
+    settingsui::sameLineForButton("Add to Target Platforms");
     if (ImGui::Button("Add to Target Platforms")) {
         setTargetPlatformsUndoable(m_project, (uint8_t)(m_project->getTargetPlatforms() | Project::targetPlatformBit(shipPlatform())));
     }
@@ -1128,6 +1170,8 @@ void ExportWindow::drawTargetPlatformNotice() {
 
 bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
     const bool isCustom = m_platform == BuildPlatform::Custom;
+    // long names, reasons and paths wrap in their column
+    ImGui::PushTextWrapPos(0.0f);
     drawTargetPlatformNotice();
 
     ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 1.3f);
@@ -1158,10 +1202,7 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
     ImGui::Spacing();
 
     ImGui::PushItemWidth(-1);
-    if (ImGui::BeginTable("export_settings", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(140.0f));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+    if (settingsui::beginRowTable("export_settings")) {
         if (!isCustom) drawBuildTypeRow();
         drawDevelopmentBuildRow();
         drawOutputDirRow("Output Directory");
@@ -1312,6 +1353,9 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
         }
     }
     ImGui::PopTextWrapPos();
+    ImGui::PopTextWrapPos();
+    if (problem.empty() && !canExport) problem = m_outputRefusal;
+    m_buildProblem = problem;
     EditorModal::error(problem);
 
     return canExport;
@@ -1398,74 +1442,172 @@ void ExportWindow::drawSettings() {
     }
 }
 
-void ExportWindow::drawBuildTab() {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float footerHeight = ImGui::GetFrameHeight() + style.ItemSpacing.y;
-
-    settingsui::boldText("Scenes In Build");
-    const float scenesHeight = std::clamp(ImGui::GetContentRegionAvail().y * 0.3f, Theme::dpi(110.0f), Theme::dpi(200.0f));
-    drawScenesInBuild(scenesHeight);
-    ImGui::Spacing();
-
-    const float bottomHeight = std::max(1.0f, ImGui::GetContentRegionAvail().y - footerHeight - style.ItemSpacing.y);
-    const float listWidth = std::min(Theme::dpi(230.0f), ImGui::GetContentRegionAvail().x * 0.35f);
-
-    ImGui::BeginGroup();
-    settingsui::boldText("Platform");
+// The platforms, and under them the lists that build something else: Build Profiles and Bundles, a
+// selection in one clearing the other's (the settings pane shows one thing)
+void ExportWindow::drawPlatformPane(float height) {
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const float em = ImGui::GetFontSize();
+    // every platform when the rest keeps room for a few rows; it scrolls otherwise
+    const float wanted = (platformRowHeight() + ImGui::GetStyle().ItemSpacing.y) * static_cast<float>(BuildPlatform::Count) +
+                         ImGui::GetStyle().WindowPadding.y * 2.0f + ImGui::GetStyle().ItemSpacing.y;
+    const float platformsHeight = std::max(em * 4.0f, std::min(wanted, std::max(height * 0.42f, height - em * 13.0f)));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
-    // the platforms scroll; the lists under them (Build Profiles, Bundles) need room for a few rows
-    const float platformsHeight = std::max(1.0f, (bottomHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f) * 0.42f);
-    if (ImGui::BeginChild("##PlatformList", ImVec2(listWidth, platformsHeight), ImGuiChildFlags_Borders)) {
-        drawPlatformList();
-    }
+    if (ImGui::BeginChild("##PlatformList", ImVec2(0.0f, platformsHeight), ImGuiChildFlags_Borders)) drawPlatformList();
     ImGui::EndChild();
     ImGui::PopStyleColor();
-    // Build Profiles and Bundles share the space under the platforms; a selection in one clears the
-    // other's (the pane on the right shows one thing)
+
     const bool hadProfile = m_profiles.hasSelection();
     const bool hadBundle = m_bundles.hasSelection();
     const bool agentPickedBundle = m_bundles.agentSelect(m_project);
-    if (ImGui::BeginChild("##BuildProfiles", ImVec2(listWidth, std::max(1.0f, bottomHeight - platformsHeight - ImGui::GetTextLineHeightWithSpacing() * 2.0f)))) {
+    if (ImGui::BeginChild("##BuildProfiles", ImVec2(0.0f, std::max(line * 4.0f, height - platformsHeight - ImGui::GetStyle().ItemSpacing.y)))) {
         if (ImGui::BeginTabBar("##BuildListTabs")) {
             if (ImGui::BeginTabItem("Build Profiles")) {
-                m_profiles.drawList(m_project, std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.0f));
+                m_profiles.drawList(m_project, std::max(em * 2.5f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 3.0f));
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("Bundles", nullptr, agentPickedBundle ? ImGuiTabItemFlags_SetSelected : 0)) {
-                m_bundles.drawList(m_project, shipPlatform(), std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.0f));
+                m_bundles.drawList(m_project, shipPlatform(), std::max(em * 2.5f, ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.0f));
                 ImGui::EndTabItem();
             }
             ImGui::EndTabBar();
         }
     }
     ImGui::EndChild();
-    ImGui::EndGroup();
     if (!hadProfile && m_profiles.hasSelection()) m_bundles.clearSelection();
     if (!hadBundle && m_bundles.hasSelection()) m_profiles.clearSelection();
+}
 
-    ImGui::SameLine();
+// What the selection (a platform, a Build Profile or a bundle) builds; whether it can now
+bool ExportWindow::drawSettingsPane(bool& targetNotEmpty) {
+    m_buildProblem.clear();
+    if (m_bundles.hasSelection()) {
+        // R38: Build exports the selected bundle for the selected platform (a player's: not a source export)
+        const bool can = m_bundles.drawPane(m_project, shipPlatform(), m_mode == ExportMode::Player ? platformName(m_platform) : "", m_bundleWhy);
+        if (!can) m_buildProblem = m_bundleWhy;
+        return can;
+    }
+    if (m_profiles.hasSelection()) {
+        const bool can = m_profiles.drawPane(m_project);
+        if (!can) m_buildProblem = "The Build Profile has problems: they are listed at the end of its settings.";
+        std::error_code ec;
+        const fs::path out = m_profiles.outputDir(m_project);
+        targetNotEmpty = !out.empty() && fs::is_directory(out, ec) && !fs::is_empty(out, ec);
+        return can;
+    }
+    return drawPlatformSettings(targetNotEmpty);
+}
+
+void ExportWindow::drawBuildTab() {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float em = ImGui::GetFontSize();
+    // the footer never scrolls: its left items above its buttons where one line cannot hold both, and
+    // the reason Build is greyed out over them
+    const float footerWidth = textButtonWidth("Player Settings...") + ImGui::GetFrameHeight() + ImGui::CalcTextSize("Allow Missing Assets").x +
+                              // (a Development Build may offer Patch And Run too)
+                              Theme::dpi(120.0f) * (m_project->isDevelopmentBuild() || m_profiles.hasSelection() ? 3.0f : 2.0f) + style.ItemSpacing.x * 6.0f;
+    const bool oneFooterLine = ImGui::GetContentRegionAvail().x >= footerWidth;
+    const float footerHeight = responsive::dialogFooterHeight(oneFooterLine ? 1 : 2) + ImGui::GetTextLineHeightWithSpacing();
+    const ImVec2 room(ImGui::GetContentRegionAvail().x, std::max(1.0f, ImGui::GetContentRegionAvail().y - footerHeight));
 
     bool targetNotEmpty = false;
     bool canExport = false;
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Theme::dpi(ImVec2(12.0f, 8.0f)));
-    if (ImGui::BeginChild("##PlatformSettings", ImVec2(0, bottomHeight), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {
-        if (m_bundles.hasSelection()) {
-            // R38: Build exports the selected bundle for the selected platform (a player's: not a source export)
-            canExport = m_bundles.drawPane(m_project, shipPlatform(), m_mode == ExportMode::Player ? platformName(m_platform) : "", m_bundleWhy);
-        } else if (m_profiles.hasSelection()) {
-            canExport = m_profiles.drawPane(m_project);
-            std::error_code ec;
-            const fs::path out = m_profiles.outputDir(m_project);
-            targetNotEmpty = !out.empty() && fs::is_directory(out, ec) && !fs::is_empty(out, ec);
-        } else {
-            canExport = drawPlatformSettings(targetNotEmpty);
+    auto settingsPane = [&](const ImVec2& size) {
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Theme::dpi(ImVec2(12.0f, 8.0f)));
+        if (ImGui::BeginChild("##PlatformSettings", size, ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding)) {}
+        // long names, reasons and paths wrap in their column
+        ImGui::PushTextWrapPos(0.0f);
+        canExport = drawSettingsPane(targetNotEmpty);
+        ImGui::PopTextWrapPos();
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+    };
+
+    if (room.x >= em * 34.0f && room.y >= em * 28.0f) {
+        settingsui::boldText("Scenes In Build");
+        // as tall as its scenes, up to a third of the window
+        size_t scenes = m_project->getOpenScenesNotInBuild().size();
+        for (const auto& scene : m_project->getScenes()) scenes += !scene.filepath.empty() && scene.inBuild ? 1 : 0;
+        const float lines = static_cast<float>(std::max<size_t>(scenes, 2));
+        const float wanted = lines * (ImGui::GetTextLineHeight() + style.CellPadding.y * 2.0f) + style.WindowPadding.y * 2.0f + ImGui::GetFrameHeightWithSpacing() + em;
+        const float top = ImGui::GetCursorPosY();
+        drawScenesInBuild(std::min(wanted, room.y * 0.33f));
+        ImGui::Spacing();
+
+        const float used = ImGui::GetCursorPosY() - top + ImGui::GetTextLineHeightWithSpacing();
+        const float bottomHeight = std::max(1.0f, room.y - used - style.ItemSpacing.y);
+        const float listWidth = std::max(em * 12.0f, std::min(em * 16.0f, room.x * 0.35f));
+        ImGui::BeginGroup();
+        settingsui::boldText("Platform");
+        const float listHeight = bottomHeight - ImGui::GetTextLineHeightWithSpacing();
+        if (ImGui::BeginChild("##PlatformPane", ImVec2(listWidth, listHeight))) drawPlatformPane(listHeight);
+        ImGui::EndChild();
+        ImGui::EndGroup();
+        ImGui::SameLine();
+        settingsPane(ImVec2(0.0f, bottomHeight));
+    } else {
+        // a short or narrow window: one of the three at a time, each with all the room. Choosing a
+        // platform, a profile or a bundle goes on to its settings
+        const BuildPlatform platformBefore = m_platform;
+        const std::string pickedBefore = m_profiles.selectedName() + "|" + m_bundles.selectedName();
+        const bool toSettings = m_showSettingsPane;
+        m_showSettingsPane = false;
+        bool settingsShown = false, platformShown = false;
+        if (ImGui::BeginTabBar("##BuildPanes")) {
+            const ImVec2 pane(0.0f, std::max(1.0f, room.y - ImGui::GetFrameHeightWithSpacing()));
+            const std::string settingsTab = std::string("Settings: ") + (m_bundles.hasSelection()    ? m_bundles.selectedName()
+                                                                         : m_profiles.hasSelection() ? m_profiles.selectedName()
+                                                                                                     : std::string(platformName(m_platform)));
+            if (ImGui::BeginTabItem((textfit::line(settingsTab, em * 13.0f) + "###SettingsPane").c_str(), nullptr, toSettings ? ImGuiTabItemFlags_SetSelected : 0)) {
+                settingsShown = true;
+                settingsPane(pane);
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Platform")) {
+                platformShown = true;
+                if (ImGui::BeginChild("##PlatformPane", pane)) drawPlatformPane(std::max(pane.y, em * 14.0f));
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Scenes In Build")) {
+                drawScenesInBuild(pane.y);
+                ImGui::EndTabItem();
+            }
+            ImGui::EndTabBar();
         }
+        m_showSettingsPane = m_platform != platformBefore || pickedBefore != m_profiles.selectedName() + "|" + m_bundles.selectedName();
+        // the panes behind the tabs still run, in an invisible strip: what they decide (whether Build can
+        // go) and the fields an agent answers do not depend on the tab a person looks at
+        const ImVec2 strip(std::min(room.x, em * 30.0f), std::max(4.0f, em * 0.25f));
+        const float at = style.WindowPadding.y + ImGui::GetFrameHeight() * 3.0f;
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, 0.001f);
+        for (const bool settings : {true, false}) {
+            if (settings ? settingsShown : platformShown) continue;
+            ImGui::SetCursorPos(ImVec2(style.WindowPadding.x, at));
+            if (ImGui::BeginChild(settings ? "##HiddenSettings" : "##HiddenPlatform", strip, ImGuiChildFlags_None,
+                                  ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings)) {
+                if (settings) canExport = drawSettingsPane(targetNotEmpty);
+                else {
+                    platformField();
+                    m_profiles.drawList(m_project, em * 2.0f);
+                    if (m_bundles.agentSelect(m_project)) m_profiles.clearSelection();
+                }
+            }
+            ImGui::EndChild();
+        }
+        ImGui::PopStyleVar();
     }
-    ImGui::EndChild();
-    ImGui::PopStyleVar();
 
     // --- Footer: Player Settings... on the left, Build / Build And Run on the right ---
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - style.WindowPadding.y - ImGui::GetFrameHeight());
+    const std::string cannot = canExport ? std::string() : m_buildProblem.substr(0, m_buildProblem.find('\n'));
+    ImGui::SetCursorPos(ImVec2(style.WindowPadding.x, ImGui::GetWindowHeight() - style.WindowPadding.y - footerHeight + style.ItemSpacing.y));
+    if (!cannot.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+        textfit::text((std::string(ICON_FA_TRIANGLE_EXCLAMATION " Cannot build yet: ") + cannot).c_str());
+        ImGui::PopStyleColor();
+    } else {
+        ImGui::NewLine();
+    }
+    ImGui::Separator();
     if (ImGui::Button("Player Settings...")) {
         m_playerSettingsRequested = true;
         m_isOpen = false;
@@ -1474,7 +1616,7 @@ void ExportWindow::drawBuildTab() {
     ImGui::SetItemTooltip("Open Project Settings > Player");
     // S04: a build referencing missing assets fails unless exported anyway
     ImGui::SameLine();
-    EditorModal::checkbox("Export Anyway", "export_anyway", &m_allowMissingAssets);
+    EditorModal::checkbox("Allow Missing Assets", "export_anyway", &m_allowMissingAssets);
     ImGui::SetItemTooltip("Build even when the build's scenes reference missing assets (Window > Assets > Missing Assets lists them)");
 
     // Build And Run reaches this computer, an Android device, an iOS Simulator or the browser (R18)
@@ -1500,9 +1642,11 @@ void ExportWindow::drawBuildTab() {
                             (m_mode == ExportMode::Player || m_profiles.hasSelection());
     if (offerPatch && m_patchStateDirty) refreshPatchState();
 
-    const float actionWidth = Theme::dpi(120.0f);
-    const float buttonsWidth = actionWidth * (offerPatch ? 3.0f : 2.0f) + style.ItemSpacing.x * (offerPatch ? 2.0f : 1.0f);
-    ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - buttonsWidth);
+    const float actions = offerPatch ? 3.0f : 2.0f;
+    const float actionWidth = std::min(Theme::dpi(120.0f), (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x * (actions - 1.0f)) / actions);
+    const float buttonsWidth = actionWidth * actions + style.ItemSpacing.x * (actions - 1.0f);
+    if (oneFooterLine) ImGui::SameLine();
+    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - buttonsWidth);
 
     auto startBuild = [&](bool run, bool patch) {
         m_runAfterBuild = run;
@@ -1529,7 +1673,7 @@ void ExportWindow::drawBuildTab() {
                              (m_profiles.hasSelection() && !m_profiles.agentNotice().empty() ? " " + m_profiles.agentNotice() : std::string()));
     }
     if (EditorModal::button(bundleSelected ? "Build Bundle" : "Build", "ok", ImVec2(actionWidth, 0))) startBuild(false, false);
-    if (bundleSelected && !canExport && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", m_bundleWhy.c_str());
+    if (!canExport && !m_buildProblem.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", m_buildProblem.c_str());
     if (offerPatch) {
         ImGui::SameLine();
         ImGui::BeginDisabled(!m_patchAvailable || !runnable);
@@ -1545,8 +1689,8 @@ void ExportWindow::drawBuildTab() {
     if (EditorModal::button("Build And Run", "build_and_run", ImVec2(actionWidth, 0))) startBuild(true, false);
     ImGui::EndDisabled();
     ImGui::EndDisabled();
-    if (!runnable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("%s", runWhy.c_str());
+    if ((!runnable || (!canExport && !m_buildProblem.empty())) && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", (runnable ? m_buildProblem : runWhy).c_str());
     }
 
     drawOverwriteConfirmDialog();
@@ -1558,7 +1702,8 @@ void ExportWindow::drawBuildTab() {
 void ExportWindow::drawOverwriteConfirmDialog() {
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(Theme::dpi(ImVec2(440.0f, 0.0f)), ImVec2(Theme::dpi(440.0f), FLT_MAX));
+    const float confirmWidth = std::min(Theme::dpi(440.0f), ImGui::GetMainViewport()->WorkSize.x - ImGui::GetFontSize());
+    ImGui::SetNextWindowSizeConstraints(ImVec2(confirmWidth, 0.0f), ImVec2(confirmWidth, FLT_MAX));
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoSavedSettings |
@@ -1586,23 +1731,14 @@ void ExportWindow::drawOverwriteConfirmDialog() {
     ImGui::PopTextWrapPos();
 
     ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    const float actionWidth = Theme::dpi(120.0f);
-    float buttonsWidth = actionWidth * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - buttonsWidth);
-
-    if (EditorModal::button("Overwrite", "yes", ImVec2(actionWidth, 0))) {
-        ImGui::CloseCurrentPopup();
-        startConfiguredExport(true);
+    switch (dialogui::footer({{"Overwrite", "yes"}, {"Cancel", "cancel"}}, {}, false, 1)) {
+        case 0:
+            ImGui::CloseCurrentPopup();
+            startConfiguredExport(true);
+            break;
+        case 1: ImGui::CloseCurrentPopup(); break;
+        default: break;
     }
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(actionWidth, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
-        ImGui::CloseCurrentPopup();
-    }
-
     ImGui::EndPopup();
 }
 
@@ -1797,6 +1933,7 @@ void ExportWindow::drawAddShaderDialog() {
                              ImGuiWindowFlags_Modal;
 
     if (EditorModal::begin("Add Shader##AddShaderModal", &m_addShaderOpen, flags)) {
+        dialogui::beginBody(44.0f);
         // Shader type combo. Keep in sync with the ShaderType enum
         // (engine/core/render/Render.h); names come from ShaderPool so the
         // labels never drift.
@@ -1870,6 +2007,7 @@ void ExportWindow::drawAddShaderDialog() {
             int columns = 1;
             if (propCount >= 6) columns = 2;
             if (propCount >= 12) columns = 3;
+            columns = std::min(columns, std::max(1, (int)(ImGui::GetContentRegionAvail().x / (ImGui::GetFontSize() * 14.0f))));
 
             if (ImGui::BeginTable("shader_props_table", columns, ImGuiTableFlags_NoBordersInBody)) {
                 for (int i = 0; i < propCount; i++) {
@@ -1910,22 +2048,15 @@ void ExportWindow::drawAddShaderDialog() {
             ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "This shader already exists in the list");
         }
 
-        // Buttons
-        const float actionWidth = Theme::dpi(120.0f);
-        float buttonsWidth = actionWidth * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - buttonsWidth);
-
-        ImGui::BeginDisabled(isDuplicate || (selectedType == ShaderType::UI_EFFECT && !effect));
-        if (EditorModal::button("Add", "yes", ImVec2(actionWidth, 0))) {
+        dialogui::endBody();
+        const std::string refused = isDuplicate ? "This shader is in the list already." : selectedType == ShaderType::UI_EFFECT && !effect ? "The project has no UI effect." : "";
+        const int pressed = dialogui::footer({{"Add", "yes"}, {"Cancel", "cancel"}}, refused);
+        if (pressed == 0) {
             includeShader(newKey);
             m_addShaderOpen = false;
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-
-        if (EditorModal::button("Cancel", "cancel", ImVec2(actionWidth, 0)) ||
-            (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        if (pressed == 1) {
             m_addShaderOpen = false;
             ImGui::CloseCurrentPopup();
         }
@@ -1984,6 +2115,7 @@ void ExportWindow::drawProgress() {
         Backend::getApp().requestRedraw();
     }
 
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::Dummy(ImVec2(0.0f, Theme::dpi(6.0f)));
     const bool bundleExport = !m_lastExportConfig.bundle.empty();
     ImGui::TextUnformatted(bundleExport ? "Exporting the bundle..." : m_mode == ExportMode::SourceCode ? "Exporting project..." : m_mode == ExportMode::Player ? "Building the game..." : "Building player...");
@@ -1999,7 +2131,9 @@ void ExportWindow::drawProgress() {
     // Last build-output line, clipped to a single line so the modal keeps its size.
     ImGui::BeginChild("##BuildDetail", ImVec2(0, ImGui::GetTextLineHeight() + Theme::dpi(2.0f)), false, ImGuiWindowFlags_NoScrollbar);
     if (!progress.detailLine.empty()) {
-        ImGui::TextDisabled("%s", progress.detailLine.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        textfit::text(progress.detailLine.c_str());
+        ImGui::PopStyleColor();
     }
     ImGui::EndChild();
     ImGui::Dummy(ImVec2(0.0f, Theme::dpi(6.0f)));
@@ -2129,6 +2263,7 @@ void ExportWindow::drawProgress() {
             m_exporter.cancelExport();
         }
     }
+    ImGui::PopTextWrapPos();
 }
 
 } // namespace jasperengine::editor

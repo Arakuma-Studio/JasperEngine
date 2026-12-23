@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ContactSheetWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Out.h"
@@ -21,6 +22,7 @@
 #include "asset/ExcludedFolders.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -48,9 +50,18 @@ namespace {
     constexpr const char* kShapeLabels[3] = {"Circle", "Diamond", "Square"};
     constexpr const char* kEaseLabels[4] = {"Linear", "In", "Out", "In Out"};
 
+    // a field with its label on the right, in the row's flow: up to `wanted` wide, less where the
+    // window is narrower than it
+    void nextField(responsive::Flow& row, float wanted, const char* label) {
+        const float text = ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+        const float field = std::max(row.fieldWidth(wanted + text) - text, Theme::dpi(40.0f));
+        row.next(field + text);
+        ImGui::SetNextItemWidth(field);
+    }
+
     // a combo over labels; the picked index in `index`
-    void labelCombo(const char* label, int& index, const char* const* labels, int count) {
-        ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    void labelCombo(responsive::Flow& row, const char* label, int& index, const char* const* labels, int count) {
+        nextField(row, Theme::dpi(130.0f), label);
         if (ImGui::BeginCombo(label, labels[index])) {
             for (int i = 0; i < count; i++) {
                 const bool selected = i == index;
@@ -62,11 +73,11 @@ namespace {
     }
 
     // a combo over project files, shown by file name; the picked path in `path`
-    void fileCombo(const char* label, std::string& path, const std::vector<std::string>& files, const char* empty) {
+    void fileCombo(responsive::Flow& row, const char* label, std::string& path, const std::vector<std::string>& files, const char* empty) {
         namespace fs = std::filesystem;
         const std::string shown = path.empty() ? std::string(files.empty() ? empty : "(pick one)") : FileUtils::pathToUtf8(fs::path(path).filename());
-        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
-        if (ImGui::BeginCombo(label, shown.c_str())) {
+        nextField(row, Theme::dpi(220.0f), label);
+        if (ImGui::BeginCombo(label, textfit::line(shown, ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
             for (const std::string& file : files) {
                 const bool selected = file == path;
                 if (ImGui::Selectable(FileUtils::pathToUtf8(fs::path(file).filename()).c_str(), selected)) path = file;
@@ -230,7 +241,8 @@ void ContactSheetWindow::drawTargetRow(bool& canCapture) {
     SceneProject* scene = project->getScene(sceneId);
     const bool gameObject = scene && scene->scene && scene->scene->isEntityCreated(entity);
     const char* preview = kTargetLabels[(int)targetKind];
-    ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+    responsive::Flow row;
+    nextField(row, Theme::dpi(150.0f), "Target");
     if (ImGui::BeginCombo("Target##cs_target", preview)) {
         for (int i = 0; i < 4; i++) {
             if (ImGui::Selectable(kTargetLabels[i], i == (int)targetKind)) {
@@ -240,24 +252,31 @@ void ContactSheetWindow::drawTargetRow(bool& canCapture) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    const std::string owner = gameObject ? scene->scene->getEntityName(entity) : std::string();
+    const auto note = [&row](const std::string& text) {
+        row.nextText(text.c_str());
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        textfit::text(text.c_str());
+        ImGui::PopStyleColor();
+    };
     switch (targetKind) {
         case TargetKind::GameObject:
-            ImGui::TextDisabled("GameObject: %s", gameObject ? scene->scene->getEntityName(entity).c_str() : "(none)");
+            note("GameObject: " + (gameObject ? owner : std::string("(none)")));
             canCapture = gameObject;
             break;
         case TargetKind::Clip:
-            ImGui::TextDisabled("On %s", gameObject ? scene->scene->getEntityName(entity).c_str() : "(no GameObject)");
-            ImGui::SameLine();
-            fileCombo("Clip##cs_clip", clipPath, clipFiles, "(no .anim in the project)");
+            note("On " + (gameObject ? owner : std::string("(no GameObject)")));
+            fileCombo(row, "Clip##cs_clip", clipPath, clipFiles, "(no .anim in the project)");
             canCapture = gameObject && !clipPath.empty();
             break;
         case TargetKind::Particles:
-            fileCombo("Effect##cs_particles", particlesPath, particleFiles, "(no .particles in the project)");
+            fileCombo(row, "Effect##cs_particles", particlesPath, particleFiles, "(no .particles in the project)");
             canCapture = !particlesPath.empty();
             break;
         case TargetKind::Transition:
-            textfit::wrappedDisabled("the Project Settings' transition defaults, drawn over transparent black");
+            // a line of its own: beside the list it wrapped in what was left of the row
+            textfit::wrappedDisabled("The Project Settings' transition defaults, drawn over transparent black.");
             canCapture = true;
             drawTransitionOptions();
             break;
@@ -266,16 +285,18 @@ void ContactSheetWindow::drawTargetRow(bool& canCapture) {
 
 void ContactSheetWindow::drawTransitionOptions() {
     using namespace jasperengine::pixelart;
+    responsive::Flow row;
+    const float brief = Theme::dpi(90.0f);
     int kind = (int)(std::find(kTransitionKinds, kTransitionKinds + kTransitionKindCount, transitionKind) - kTransitionKinds);
-    labelCombo("Kind##cs_transition_kind", kind, kTransitionLabels, kTransitionKindCount);
+    labelCombo(row, "Kind##cs_transition_kind", kind, kTransitionLabels, kTransitionKindCount);
     transitionKind = kTransitionKinds[kind];
-    ImGui::SameLine();
-    labelCombo("Phase##cs_transition_phase", transitionPhase, kPhaseLabels, 3);
-    ImGui::SameLine();
+    labelCombo(row, "Phase##cs_transition_phase", transitionPhase, kPhaseLabels, 3);
     int ease = (int)transition.ease;
-    labelCombo("Ease##cs_transition_ease", ease, kEaseLabels, 4);
+    labelCombo(row, "Ease##cs_transition_ease", ease, kEaseLabels, 4);
     transition.ease = (TransitionEase)ease;
 
+    row.next(ImGui::CalcTextSize("Colour").x + ImGui::GetStyle().ItemSpacing.x + Theme::dpi(60.0f));
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Colour");
     ImGui::SameLine();
     Vector4 ink = transition.ink;
@@ -285,58 +306,52 @@ void ContactSheetWindow::drawTransitionOptions() {
     colourOptions.label = "Transition Colour";
     colourOptions.width = Theme::dpi(60.0f);
     if (ui::colorField("##cs_transition_colour", ink, colourOptions) != ui::EditPhase::None) transition.ink = Vector4(ink.x, ink.y, ink.z, 1.0f);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+    nextField(row, Theme::dpi(120.0f), "Ramp##cs_transition_ramp");
     char ramp[256];
     std::snprintf(ramp, sizeof(ramp), "%s", transition.ramp.c_str());
     if (ImGui::InputText("Ramp##cs_transition_ramp", ramp, sizeof(ramp))) transition.ramp = ramp;
     ImGui::SetItemTooltip("A ramp name or a <palette>.palette#ramp:<name> path; empty: the built-in ember ramp");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    nextField(row, brief, "Rim##cs_transition_rim");
     ImGui::SliderInt("Rim##cs_transition_rim", &transition.rim, 0, kTransitionMaxRim);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    nextField(row, brief, "Glow##cs_transition_glow");
     ImGui::SliderFloat("Glow##cs_transition_glow", &transition.glow, 0.0f, 1.0f, "%.2f");
 
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    nextField(row, brief, "Pixel Size##cs_transition_pixel_size");
     ImGui::SliderInt("Pixel Size##cs_transition_pixel_size", &transition.pixelSize, 0, 16, transition.pixelSize == 0 ? "Auto" : "%d");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    nextField(row, brief, "Art Width##cs_transition_width");
     ImGui::InputInt("Art Width##cs_transition_width", &artWidth, 0, 0);
     artWidth = std::clamp(artWidth, 8, 1024);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    nextField(row, brief, "Art Height##cs_transition_height");
     ImGui::InputInt("Art Height##cs_transition_height", &artHeight, 0, 0);
     artHeight = std::clamp(artHeight, 8, 1024);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    nextField(row, brief, "Seed##cs_transition_seed");
     int seed = (int)transition.seed;
     if (ImGui::InputInt("Seed##cs_transition_seed", &seed, 0, 0)) transition.seed = (uint32_t)std::max(seed, 0);
 
     if (transitionKind == TransitionKind::IRIS) {
         int shape = (int)transition.shape;
-        labelCombo("Shape##cs_transition_shape", shape, kShapeLabels, 3);
+        labelCombo(row, "Shape##cs_transition_shape", shape, kShapeLabels, 3);
         transition.shape = (IrisShape)shape;
-        ImGui::SameLine();
         float center[2] = {transition.center.x, transition.center.y};
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+        nextField(row, Theme::dpi(160.0f), "Centre##cs_transition_center");
         if (ImGui::DragFloat2("Centre##cs_transition_center", center, 0.01f, 0.0f, 1.0f, "%.2f")) transition.center = Vector2(center[0], center[1]);
     } else if (transitionKind == TransitionKind::BLINDS) {
-        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+        nextField(row, brief, "Count##cs_transition_count");
         ImGui::SliderInt("Count##cs_transition_count", &transition.count, 1, 64);
-        ImGui::SameLine();
+        row.nextCheckbox("Vertical");
         ImGui::Checkbox("Vertical##cs_transition_vertical", &transition.vertical);
     } else if (transitionKind == TransitionKind::SLASH) {
-        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+        nextField(row, brief, "Angle##cs_transition_angle");
         ImGui::DragFloat("Angle##cs_transition_angle", &transition.angle, 1.0f, -360.0f, 360.0f, "%.0f°");
     } else if (transitionKind == TransitionKind::PIXEL_DISSOLVE) {
-        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+        nextField(row, brief, "Cell##cs_transition_cell");
         ImGui::SliderInt("Cell##cs_transition_cell", &transition.cell, 1, 256);
     } else if (transitionKind == TransitionKind::FADE) {
+        row.nextCheckbox("Through Ramp");
         ImGui::Checkbox("Through Ramp##cs_transition_through_ramp", &transition.throughRamp);
     }
     if (transitionPhase == 0) {
-        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+        nextField(row, brief, "Hold##cs_transition_hold");
         // below 0: 10 % of the duration (TransitionOptions::hold)
         ImGui::DragFloat("Hold##cs_transition_hold", &transition.hold, 0.01f, -1.0f, 60.0f, transition.hold < 0.0f ? "Auto" : "%.2f s");
     }
@@ -351,73 +366,114 @@ void ContactSheetWindow::show() {
     bool keepOpen = true;
     if (ImGui::Begin("Contact Sheet###ContactSheetWindow", &keepOpen, ImGuiWindowFlags_NoCollapse)) {
         bool valid = false;
+        // the target and its options over the buttons and the sheet, all three always in view: a long form (a
+        // transition's) scrolls by itself instead of pushing the captured sheet under the window's edge
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, std::max(responsive::em(8.0f), std::floor(ImGui::GetContentRegionAvail().y * 0.45f))));
+        ImGui::BeginChild("##cs_form", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AutoResizeY);
         drawTargetRow(valid);
-        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        responsive::Flow timing;
+        nextField(timing, Theme::dpi(120.0f), "Frames");
         ImGui::SliderInt("Frames##cs_frames", &frames, 1, 64);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        nextField(timing, Theme::dpi(120.0f), "Duration");
         ImGui::DragFloat("Duration##cs_duration", &duration, 0.01f, 1.0f / 60.0f, 60.0f, "%.2f s");
-        ImGui::SameLine();
+        timing.nextCheckbox("Loop");
         ImGui::Checkbox("Loop##cs_loop", &loop);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        nextField(timing, Theme::dpi(110.0f), "Scale");
         ImGui::SliderInt("Scale##cs_scale", &scale, 0, 16, scale == 0 ? "Auto" : "x%d");
+        responsive::Flow behind;
+        behind.nextText("Backdrops");
+        ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Backdrops");
         for (int i = 0; i < 7; i++) {
-            ImGui::SameLine();
+            behind.nextCheckbox(kBackdropLabels[i]);
             ImGui::Checkbox((std::string(kBackdropLabels[i]) + "##cs_backdrop" + std::to_string(i)).c_str(), &backdrops[i]);
         }
+        ImGui::EndChild();
+        responsive::Flow actions;
+        actions.nextCheckbox("Scene Mode");
         // a .particles asset or a transition has no scene of its own to show
         ImGui::BeginDisabled(targetKind == TargetKind::Particles || targetKind == TargetKind::Transition);
         ImGui::Checkbox("Scene Mode##cs_scene", &sceneMode);
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Through the scene's camera, the whole scene; off: the target alone on the backdrops");
-        ImGui::SameLine();
+        actions.nextCheckbox("Lints");
         ImGui::Checkbox("Lints##cs_lints", &lints);
         ImGui::SetItemTooltip("Spill, one-shot end, loop seam, determinism, flicker, palette, partial alpha and frame cost checks");
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!valid || running != nullptr);
-        if (ImGui::Button("Capture##cs_capture")) capture();
+        actions.nextButton("Capture");
+        const bool canCapture = valid && running == nullptr;
+        ImGui::BeginDisabled(!canCapture);
+        if (canCapture) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
+        const bool pressed = ImGui::Button("Capture##cs_capture");
+        if (canCapture) ImGui::PopStyleColor();
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        if (!canCapture && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(running ? "Capturing..." : targetKind == TargetKind::Particles ? "Pick an effect first"
+                              : targetKind == TargetKind::Clip ? "Select a GameObject and pick a clip first" : "Select a GameObject first");
+        }
+        if (pressed) capture();
+        actions.nextButton("Save As...");
         ImGui::BeginDisabled(sheet.empty());
         if (ImGui::Button("Save As...##cs_save")) saveAs();
         ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Write the sheet as a PNG (one undo step)");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip(sheet.empty() ? "Capture a sheet first" : "Write the sheet as a PNG (one undo step)");
+        }
         if (!notice.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, noticeIsError ? Theme::Colors::ErrorText : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
             ImGui::TextWrapped("%s", notice.c_str());
             ImGui::PopStyleColor();
         }
-        if (!report.results.empty()) {
-            ImGui::Text("Verdict: %s", verdict.c_str());
-            if (ImGui::BeginTable("##cs_checks", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
-                ImGui::TableSetupColumn("Check");
-                ImGui::TableSetupColumn("Status");
-                ImGui::TableSetupColumn("Measured");
-                ImGui::TableSetupColumn("Threshold");
-                ImGui::TableSetupColumn("Message");
-                ImGui::TableHeadersRow();
-                for (const pixelart::lint::LintResult& r : report.results) {
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(r.id.c_str());
-                    ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(pixelart::lint::lintStatusName(r.status));
-                    ImGui::TableNextColumn();
-                    if (r.status != pixelart::lint::LintStatus::Skip) ImGui::Text("%g", r.measured);
-                    ImGui::TableNextColumn();
-                    if (r.status != pixelart::lint::LintStatus::Skip) ImGui::Text("%g", r.threshold);
-                    ImGui::TableNextColumn();
-                    ImGui::TextWrapped("%s%s%s", r.message.c_str(), r.fix.empty() ? "" : " Fix: ", r.fix.c_str());
-                }
-                ImGui::EndTable();
+        if (image.valid()) {
+            // the sheet first; its checks take what is left under it
+            const float room = ImGui::GetContentRegionAvail().y;
+            const float whole = (float)image.height + ImGui::GetStyle().ScrollbarSize;
+            const float height = report.results.empty() ? std::max(room, std::min(whole, responsive::em(8.0f)))
+                                                        : std::min(whole, std::max(std::floor(room * 0.6f), responsive::em(8.0f)));
+            if (ImGui::BeginChild("##cs_image", ImVec2(0.0f, height), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
+                ImGui::Image(image.imguiId(), ImVec2((float)image.width, (float)image.height));
             }
-        }
-        if (image.valid() && ImGui::BeginChild("##cs_image", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar)) {
-            ImGui::Image(image.imguiId(), ImVec2((float)image.width, (float)image.height));
             ImGui::EndChild();
-        } else if (image.valid()) {
+        }
+        if (!report.results.empty()) {
+            ImGui::BeginChild("##cs_report", ImVec2(0.0f, std::max(ImGui::GetContentRegionAvail().y, responsive::em(5.0f))));
+            ImGui::Text("Verdict: %s", verdict.c_str());
+            // under this width the messages had a letter per line: each check reads as a line and its message
+            if (ImGui::GetContentRegionAvail().x > responsive::em(38.0f)) {
+                if (ImGui::BeginTable("##cs_checks", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit)) {
+                    ImGui::TableSetupColumn("Check");
+                    ImGui::TableSetupColumn("Status");
+                    ImGui::TableSetupColumn("Measured");
+                    ImGui::TableSetupColumn("Threshold");
+                    ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
+                    ImGui::TableHeadersRow();
+                    for (const pixelart::lint::LintResult& r : report.results) {
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(r.id.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(pixelart::lint::lintStatusName(r.status));
+                        ImGui::TableNextColumn();
+                        if (r.status != pixelart::lint::LintStatus::Skip) ImGui::Text("%g", r.measured);
+                        ImGui::TableNextColumn();
+                        if (r.status != pixelart::lint::LintStatus::Skip) ImGui::Text("%g", r.threshold);
+                        ImGui::TableNextColumn();
+                        ImGui::TextWrapped("%s%s%s", r.message.c_str(), r.fix.empty() ? "" : " Fix: ", r.fix.c_str());
+                    }
+                    ImGui::EndTable();
+                }
+            } else {
+                for (const pixelart::lint::LintResult& r : report.results) {
+                    const bool skipped = r.status == pixelart::lint::LintStatus::Skip;
+                    char line[160];
+                    if (skipped) std::snprintf(line, sizeof(line), "%s  %s", pixelart::lint::lintStatusName(r.status), r.id.c_str());
+                    else std::snprintf(line, sizeof(line), "%s  %s  %g / %g", pixelart::lint::lintStatusName(r.status), r.id.c_str(), r.measured, r.threshold);
+                    textfit::text(line);
+                    if (r.message.empty() && r.fix.empty()) continue;
+                    ImGui::Indent(ImGui::GetFontSize());
+                    textfit::wrappedColored(Theme::Colors::SubtleText, (r.message + (r.fix.empty() ? "" : " Fix: " + r.fix)).c_str());
+                    ImGui::Unindent(ImGui::GetFontSize());
+                }
+            }
             ImGui::EndChild();
         }
     }

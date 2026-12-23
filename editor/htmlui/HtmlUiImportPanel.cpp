@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "HtmlUiImportPanel.h"
+#include "window/dialog/DialogFrame.h"
 
 #include "HtmlUiAutoImport.h"
 #include "HtmlUiImportMaintenance.h"
@@ -110,19 +111,22 @@ void HtmlUiImportPanel::draw(Project* project, SceneProject* sceneProject, Entit
             summary += ", " + std::to_string(active) + " importing";
         ImGui::TextUnformatted(summary.c_str());
 
+        responsive::Flow actions;
+        actions.nextButton(ICON_FA_DOWNLOAD " Import");
         ImGui::BeginDisabled(missing + failed == 0);
         if (ImGui::Button(ICON_FA_DOWNLOAD " Import##htmlui_import")){
             imports.importDocument(project, documentPath, false);
         }
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Download the remote resources this document references that are not imported yet into assets/htmlui-imports");
-        ImGui::SameLine();
+        actions.nextButton(ICON_FA_ROTATE " Re-import all");
         if (ImGui::Button(ICON_FA_ROTATE " Re-import all##htmlui_reimport")){
             imports.importDocument(project, documentPath, true);
         }
         ImGui::SetItemTooltip("Download every remote resource of this document again");
     }
-    if (!states.empty())
+    if (!states.empty() && ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(ICON_FA_TRASH " Remove unused") <=
+                               ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
         ImGui::SameLine();
     if (ImGui::Button(ICON_FA_TRASH " Remove unused##htmlui_remove_unused")){
         ImGui::OpenPopup("Remove unused imports##htmlui");
@@ -131,9 +135,11 @@ void HtmlUiImportPanel::draw(Project* project, SceneProject* sceneProject, Entit
 
     if (EditorModal::begin("Remove unused imports##htmlui", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
         EditorModal::message("Remove every imported resource no .html/.css file of the project references, and delete its files from assets?");
-        ImGui::TextUnformatted("Remove every imported resource no .html/.css file of the project references,\nand delete its files from assets?");
-        ImGui::Separator();
-        if (EditorModal::button("Remove", "yes", ImVec2(120, 0))){
+        dialogui::beginBody(28.0f);
+        ImGui::TextUnformatted("Remove every imported resource no .html/.css file of the project references, and delete its files from assets?");
+        dialogui::endBody();
+        const int pressed = dialogui::footer({{"Remove", "yes"}, {"Cancel", "cancel"}});
+        if (pressed == 0){
             const RemoveUnusedResult result = removeUnusedImports(target);
             if (!result.error.empty()){
                 Out::error("[HTML UI] Remove unused imports failed: %s", result.error.c_str());
@@ -149,8 +155,7 @@ void HtmlUiImportPanel::draw(Project* project, SceneProject* sceneProject, Entit
             cache().clear();
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(120, 0)))
+        if (pressed == 1)
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -194,9 +199,10 @@ void HtmlUiImportPanel::draw(Project* project, SceneProject* sceneProject, Entit
             ImGui::TextUnformatted(icon);
             ImGui::PopStyleColor();
             ImGui::SameLine();
-            ImGui::TextUnformatted(state.reference.url.c_str());
+            // its middle left out where it is longer: the host and the file name say which it is
+            ImGui::TextUnformatted(responsive::middle(state.reference.url, ImGui::GetContentRegionAvail().x).c_str());
             if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", tooltip.c_str());
+                ImGui::SetTooltip("%s\n%s", state.reference.url.c_str(), tooltip.c_str());
         }
         ImGui::EndChild();
     }
@@ -221,7 +227,9 @@ void HtmlUiImportPanel::draw(Project* project, SceneProject* sceneProject, Entit
             ImGui::TextColored(Theme::Colors::WarningText, "%s", text.c_str());
         else
             ImGui::TextUnformatted(text.c_str());
-        ImGui::SameLine();
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(ICON_FA_TERMINAL " Show in Console") <=
+            ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+            ImGui::SameLine();
         ImGui::BeginDisabled(diagnostics->empty());
         if (ImGui::Button(ICON_FA_TERMINAL " Show in Console##htmlui_diagnostics")){
             compat::logDiagnostics(documentPath, *diagnostics, true);

@@ -29,6 +29,8 @@
 
 namespace jasperengine::editor {
 
+    class FitTable;
+
     class Project;
 
     class AsepriteImporterView {
@@ -88,7 +90,7 @@ namespace jasperengine::editor {
 
         void drawGeneral();
         void drawLayers();
-        void drawLayerRows(const pixelart::aseprite::Document& document, int group, const std::set<int>& imported);
+        void drawLayerRows(FitTable& table, const pixelart::aseprite::Document& document, int group, const std::set<int>& imported);
         void toggleLayer(const pixelart::aseprite::Document& document, int layer, bool on);
         void drawAnimation();
         void drawSlices();

@@ -110,6 +110,7 @@ namespace {
 // ItemInfo adds the label of the item ItemAdd registered last, for a match on its visible text.
 
 void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context, ImGuiID id, const ImRect& bb, const ImGuiLastItemData* itemData) {
+    if (UiLayoutAudit::recording()) UiLayoutAudit::itemAdded(*context, id, itemData ? itemData->Rect : bb);
     LocatorState& locator = state();
     ImGuiWindow* window = context->CurrentWindow;
     if (!locator.recording || !window || id == 0 || !windowMatches(locator.window, window)) return;
@@ -127,6 +128,11 @@ void ImGuiTestEngineHook_ItemInfo(ImGuiContext* context, ImGuiID id, const char*
     if (!locator.recording || !label || !window || context->LastItemData.ID != id) return;
     if (!labelMatches(locator.label, label) || !windowMatches(locator.window, window)) return;
     record(window, id, label, context->LastItemData.Rect, context->LastItemData.ItemFlags);
+}
+
+// imgui.cpp's RenderTextClippedEx ([JasperEngine patch], libs/imgui/JASPER_PATCHES.md)
+void ImGuiTestEngineHook_TextCut(ImGuiContext* context, const char* text, const char* textEnd, const ImRect& box) {
+    if (UiLayoutAudit::recording()) UiLayoutAudit::textCut(*context, text, textEnd, box);
 }
 
 void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...) {}

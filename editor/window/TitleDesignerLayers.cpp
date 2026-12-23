@@ -116,7 +116,7 @@ void TitleDesignerWindow::drawLayerHeader() {
         for (const std::string& id : layers) out.push_back({id, "opacity"});
         return out;
     }(), {.label = "Opacity"});
-    if (layers.size() > 1) ImGui::TextDisabled("%zu layers selected", layers.size());
+    if (layers.size() > 1) textfit::wrappedDisabled((std::to_string(layers.size()) + " layers selected").c_str());
 }
 
 void TitleDesignerWindow::drawLayerFooter() {
@@ -411,7 +411,8 @@ void TitleDesignerWindow::drawLayers() {
     const float footer = ImGui::GetFrameHeightWithSpacing() + 4.0f;
     ImGui::BeginChild("##layertree", ImVec2(0, -footer), false);
     const float rowHeight = std::max(ImGui::GetFrameHeight(), 26.0f * ImGui::GetFontSize() / 16.0f);
-    const float gutter = ImGui::GetFontSize() * 2.6f;
+    // the eye and the lock whole: the twirl was drawn over the lock
+    const float gutter = textfit::buttonWidth(ICON_FA_EYE_SLASH) + textfit::buttonWidth(ICON_FA_LOCK_OPEN) + 3.0f;
     const float indent = ImGui::GetFontSize() * 1.0f;
     const bool editable = doc.editable();
     const bool treeFocused = ImGui::IsWindowFocused();
@@ -437,7 +438,8 @@ void TitleDesignerWindow::drawLayers() {
                 // eye and lock gutter (left of the indent, HierarchyVisibilityGutter's place)
                 bool visible = layer.value("visible", true);
                 bool locked = layer.value("locked", false);
-                ImGui::SetCursorScreenPos(start);
+                const float middle = std::floor((rowHeight - ImGui::GetTextLineHeight()) * 0.5f);
+                ImGui::SetCursorScreenPos(ImVec2(start.x, start.y + middle));
                 if (!editable) ImGui::BeginDisabled();
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
                 if (ImGui::SmallButton(visible ? ICON_FA_EYE "##eye" : ICON_FA_EYE_SLASH "##eye")) {
@@ -510,7 +512,7 @@ void TitleDesignerWindow::drawLayers() {
                 } else {
                     ImGui::SetCursorScreenPos(ImVec2(start.x + gutter, start.y));
                     const bool clicked = ImGui::Selectable(("##row" + row.layerId).c_str(), selected, ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick,
-                                                           ImVec2(width - gutter, rowHeight));
+                                                           ImVec2(std::max(1.0f, width - gutter - ImGui::GetStyle().ItemSpacing.x * 0.5f), rowHeight));
                     const bool hovered = ImGui::IsItemHovered();
                     if (clicked) {
                         ImGuiIO& io = ImGui::GetIO();
@@ -610,7 +612,6 @@ void TitleDesignerWindow::drawLayers() {
                     float x = nameX;
                     dl->AddText(ImVec2(x, y), ImGui::GetColorU32(textColor), typeIcon(type));
                     x += ImGui::GetFontSize() * 1.4f;
-                    dl->AddText(ImVec2(x, y), ImGui::GetColorU32(textColor), name.c_str());
                     std::string badges;
                     if (layer.value("dimension", std::string("2d")) == "3d") badges += " 3D";
                     if (!layer.value("effects", ta::Json::array()).empty() || !layer.value("part_effects", ta::Json::object()).empty()) badges += " fx";
@@ -625,6 +626,7 @@ void TitleDesignerWindow::drawLayers() {
                     dl->AddText(ImVec2(start.x + width - badgeSize.x - 6.0f, y), ImGui::GetColorU32(ImGuiCol_TextDisabled), badges.c_str());
                     // the generator's or the stack's cost class (S83 R41), left of the badges
                     float warnX = start.x + width - badgeSize.x - 24.0f;
+                    float nameEnd = start.x + width - badgeSize.x - 10.0f;
                     titledesigner::CostBadge cost;
                     const bool hasEffects = !layer.value("effects", ta::Json::array()).empty();
                     if ((type == ta::LayerType::Generator || hasEffects) && effectCost(row.layerId, std::string(), -1, cost)) {
@@ -634,7 +636,14 @@ void TitleDesignerWindow::drawLayers() {
                         dl->AddText(ImVec2(cx, y), ImGui::ColorConvertFloat4ToU32(titledesigner::costBadgeColor(cost)), text.c_str());
                         if (ImGui::IsMouseHoveringRect(ImVec2(cx, start.y), ImVec2(cx + cw, start.y + rowHeight))) ImGui::SetTooltip("%s", cost.tooltip.c_str());
                         warnX = cx - 18.0f;
+                        nameEnd = cx - 4.0f;
                     }
+                    const bool warned = type == ta::LayerType::Unknown || (type == ta::LayerType::Generator && followMissing.count(row.layerId));
+                    if (warned) nameEnd = warnX - 4.0f;
+                    // the name ends where the badges start
+                    bool cut = false;
+                    dl->AddText(ImVec2(x, y), ImGui::GetColorU32(textColor), textfit::line(name, std::max(1.0f, nameEnd - x), &cut).c_str());
+                    if (cut && hovered && !warned) ImGui::SetTooltip("%s", name.c_str());
                     if (type == ta::LayerType::Unknown) {
                         dl->AddText(ImVec2(warnX, y), IM_COL32(240, 170, 50, 255), ICON_FA_TRIANGLE_EXCLAMATION);
                         if (hovered) ImGui::SetTooltip("Unknown layer type '%s': kept as it is, not drawn", str(layer, "type").c_str());

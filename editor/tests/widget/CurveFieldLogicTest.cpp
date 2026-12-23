@@ -15,6 +15,7 @@
 
 #include "util/Color.h"
 #include "widget/CurveEditorOps.h"
+#include "widget/CurveField.h"
 #include "widget/CurvePresets.h"
 #include "widget/GradientEditorOps.h"
 #include "widget/GradientField.h"
@@ -631,6 +632,42 @@ TEST(GradientFieldLogicTest, APresetOverTheFieldsKeyLimitIsRefused){
     window.close();
     window.consume(graphId, value);
 
+    ImGui::DestroyContext(context);
+    ImGui::SetCurrentContext(previous);
+}
+
+// The mode button after a Min Max curve or gradient ends where the field's room does. Red control: at
+// its own width it passes the panel's edge by about 6 px.
+TEST(CurveFieldLogicTest, TheModeButtonStaysInsideThePanel) {
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGuiContext* context = ImGui::CreateContext();
+    ImGui::SetCurrentContext(context);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(800, 600);
+    ImGui::GetStyle().FramePadding = ImVec2(8, 3);   // the editor's, wider than the arrow's room
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    for (const float panel : {140.0f, 260.0f, 520.0f}) {
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize(ImVec2(panel, 300));
+        ImGui::Begin("Fields", nullptr, ImGuiWindowFlags_NoSavedSettings);
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        for (const particles::CurveMode mode : {particles::CurveMode::Constant, particles::CurveMode::TwoConstants, particles::CurveMode::Ease}) {
+            particles::MinMaxCurve curve;
+            curve.mode = mode;
+            ImGui::PushID((int)mode);
+            ui::minMaxCurveField("##curve", curve, ui::CurveFieldOptions());
+            ImGui::PopID();
+            EXPECT_LE(ImGui::GetItemRectMax().x, right + 0.5f) << panel << " px, curve mode " << (int)mode;
+        }
+        particles::MinMaxGradient gradient;
+        ui::minMaxGradientField("##gradient", gradient, ui::GradientFieldOptions());
+        EXPECT_LE(ImGui::GetItemRectMax().x, right + 0.5f) << panel << " px, gradient";
+        ImGui::End();
+        ImGui::EndFrame();
+    }
     ImGui::DestroyContext(context);
     ImGui::SetCurrentContext(previous);
 }

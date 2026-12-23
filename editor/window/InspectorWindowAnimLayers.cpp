@@ -9,6 +9,7 @@
 // InspectorAnimator.cpp). The pure parts (figure, builds, coverage, preview hierarchy) are
 // InspectorAnimLayers.{h,cpp}.
 
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 #include "util/TextFit.h"
 #include "InspectorAnimLayers.h"
@@ -308,7 +309,7 @@ void editor::InspectorWindow::drawAnimationPlayerController(ComponentType cpType
     const bool stopped = sceneProject->playState == ScenePlayState::STOPPED;
     const uint32_t sceneId = sceneProject->id;
     beginTable(cpType, getLabelSize("Play Automatically"), "player_controller");
-    propertyHeader("Controller", -1, false, false);
+    propertyHeader("Controller", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     UIProbe::item("player.controller");
     if (animator && !player->enabled){
         // upstream's Animation Player with a Controller (the scene migration's): the Animator
@@ -378,7 +379,7 @@ void editor::InspectorWindow::drawAnimationPlayerLayers(ComponentType cpType, Sc
 
         // the row: drag handle + name (right-click for the menu); a rename edits it in place
         prefabRowProperty = snapshot.layers.empty() ? std::string("layers") : prefix;
-        propertyHeader(base ? layer.name + " (Base)" : layer.name, -1, false, false);
+        propertyHeader(base ? layer.name + " (Base)" : layer.name, -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         const bool renaming = state.renameScene == sceneId && state.renameEntity == entity && state.renameLayer == index;
         if (!base){
             ImGui::BeginDisabled(!stopped);
@@ -470,7 +471,7 @@ void editor::InspectorWindow::drawAnimationPlayerLayers(ComponentType cpType, Sc
 
         // Weight
         prefabRowProperty = snapshot.layers.empty() ? std::string("layers") : prefix + ".weight";
-        propertyHeader("Weight", -1, !base && layer.weight != 1.0f, false, true);
+        propertyHeader("Weight", -1, !base && layer.weight != 1.0f, false, true, inspectorrow::need(inspectorrow::Field::Slider));
         if (base){
             ImGui::BeginDisabled();
             float one = 1.0f;
@@ -495,7 +496,7 @@ void editor::InspectorWindow::drawAnimationPlayerLayers(ComponentType cpType, Sc
 
         // Blending
         prefabRowProperty = snapshot.layers.empty() ? std::string("layers") : prefix + ".blend";
-        propertyHeader("Blending", -1, false, false, true);
+        propertyHeader("Blending", -1, false, false, true, inspectorrow::need(inspectorrow::Field::Object));
         ImGui::BeginDisabled(base || !stopped);
         const char* blendNames[] = {"Override", "Additive"};
         int blend = base ? 0 : (int)layer.blend;
@@ -510,7 +511,7 @@ void editor::InspectorWindow::drawAnimationPlayerLayers(ComponentType cpType, Sc
 
         // Mask
         prefabRowProperty = snapshot.layers.empty() ? std::string("layers") : prefix + ".mask";
-        propertyHeader("Mask", -1, false, false, true);
+        propertyHeader("Mask", -1, false, false, true, inspectorrow::need(inspectorrow::Field::Object));
         std::string picked;
         std::string rejected;
         if (assetField(project, "layer_mask", layer.mask, !layer.mask.empty() && !fileExists(project, layer.mask), FILE_DIALOG_AVATAR_MASK,
@@ -576,7 +577,7 @@ void editor::InspectorWindow::drawAnimationPlayerLayers(ComponentType cpType, Sc
     endTable();
 
     beginTable(cpType, labelWidth, "player_layers_add");
-    propertyHeader("");
+    propertyHeader("", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     ImGui::BeginDisabled(!stopped);
     if (ImGui::Button(ICON_FA_PLUS " Add Layer##player_layer_add", ImVec2(ImGui::GetContentRegionAvail().x, 0))){
         AnimationPlayerLayer added;
@@ -613,13 +614,13 @@ void editor::InspectorWindow::drawPlayerClipLayerRow(ComponentType cpType, Scene
     const int layer = player->clips[index].layer;
     const std::string prefix = "clips[" + std::to_string(index) + "]";
     prefabRowProperty = prefix + ".layer";
-    if (propertyHeader("Layer", -1, layer != 0, false, true)){
+    if (propertyHeader("Layer", -1, layer != 0, false, true, inspectorrow::need(inspectorrow::Field::Object))){
         CommandHandle::get(sceneProject->id)->addCommandNoMerge(new PropertyCmd<int>(project, sceneProject->id, entity, cpType, prefix + ".layer", 0));
     }
     const bool known = layer >= 0 && (size_t)layer < layers.size();
     const std::string current = known ? layers[(size_t)layer].name : "Layer " + std::to_string(layer) + " (missing: plays on the base)";
     ImGui::BeginDisabled(sceneProject->playState != ScenePlayState::STOPPED);
-    const bool comboOpen = ImGui::BeginCombo("##clip_layer", current.c_str());
+    const bool comboOpen = inspectorrow::beginCombo("##clip_layer", current);
     UIProbe::item("player.clip." + std::to_string(index) + ".layer");
     if (comboOpen){
         for (size_t l = 0; l < layers.size(); l++){
@@ -651,7 +652,7 @@ void editor::InspectorWindow::drawPlayerMaskCoverage(SceneProject* sceneProject,
         std::string error;
         std::shared_ptr<AnimatorAssetDocument> document = maskDocument(project, state, layer.mask, &error);
         if (!document){
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s: mask: %s (the layer contributes nothing)", layer.name.c_str(),
+            inspectorrow::noteColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s: mask: %s (the layer contributes nothing)", layer.name.c_str(),
                                fileExists(project, layer.mask) ? error.c_str() : "missing");
             ImGui::PopID();
             continue;
@@ -730,7 +731,7 @@ void editor::InspectorWindow::drawAnimatorAssetUsers(const std::string& projectP
     ImGui::SeparatorText("Users");
     UIProbe::item(mask ? "asset.mask.users" : "asset.controller.users");
     if (entry.users.empty()){
-        ImGui::TextDisabled(mask ? "No Animation Player layer or controller layer uses this mask" : "No Animator uses this controller");
+        inspectorrow::noteDisabled(mask ? "No Animation Player layer or controller layer uses this mask" : "No Animator uses this controller");
         return;
     }
     size_t shown = 0;

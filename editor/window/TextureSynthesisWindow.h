@@ -120,6 +120,7 @@ namespace jasperengine::editor {
         float zoom = 0.0f;                     // 0 = fit
         ImVec2 pan = ImVec2(0, 0);
         float footerHeight = 0.0f;
+        bool showPreviewPane = false;          // Generate was pressed: its result, when one pane shows at a time
         std::string savedOutput;               // the output the shown result was saved to
         // inpaint brush
         float brushSize = 24.0f;               // example pixels (radius)
@@ -146,6 +147,8 @@ namespace jasperengine::editor {
         // The spec's fingerprint without the painted mask (that is maskRevision)
         std::string specKey() const;
         bool paintsMask() const;
+        // no example chosen yet and nothing generated: the form is not wrong, only empty
+        bool untouched() const;
         void loadExampleForDisplay();
         void updateGpuImage(GpuImage& gpu, const texsynth::Image& rgba, uint64_t serial);
         void retire(GpuImage& gpu);

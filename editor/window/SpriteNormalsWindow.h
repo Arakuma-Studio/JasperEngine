@@ -401,6 +401,9 @@ namespace jasperengine::editor {
         int pickingRegion = -1;                  // the eyedropper's region, -1 = off
         int lastEditedRegion = -1;
         float footerHeight = 0.0f;
+        float fittedZoom = -1.0f;              // the zoom and the canvas of the last fit
+        ImVec2 fittedArea = ImVec2(0, 0);
+        bool showPreviewPane = false;          // Generate was pressed: its result, when one pane shows at a time
         float lastFitZoom = 1.0f;
         ImVec2 canvasSize = ImVec2(0, 0);
         int visibleX0 = 0, visibleY0 = 0, visibleX1 = 0, visibleY1 = 0;   // All view of a large image

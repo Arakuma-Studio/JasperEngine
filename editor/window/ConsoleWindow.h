@@ -90,6 +90,9 @@ namespace jasperengine::editor {
         size_t storedLogLineCount;           // raw log lines kept, trimmed to MAX_STORED_LOG_LINES
         uint64_t lastPulledId;               // the newest record taken from the log (Out)
         size_t severityCounts[SEVERITY_COUNT];
+        // of the category, Events and text filters' messages, whatever severities are shown
+        size_t matchingCounts[SEVERITY_COUNT] = {};
+        size_t shownMessages = 0;            // in the rows, those merged by Collapse included
 
         static constexpr size_t MAX_STORED_LOG_LINES = 10000;
 
@@ -120,6 +123,13 @@ namespace jasperengine::editor {
 
         bool autoScroll;                     // stick to the newest message
         float detailsHeight;                 // logical px, the pane under the list
+        float detailsShare = 0.45f;          // of the width, the pane beside the list (a short wide panel)
+        bool optionsLoaded = false;          // the toolbar toggles and sizes were read from the settings
+        // the details pane's message height, measured once per message, width and font size
+        uint64_t measuredLogId = 0;
+        float measuredWidth = -1.0f;
+        float measuredFont = 0.0f;
+        float measuredHeight = 0.0f;
 
         // Play-state tracking for Clear on Play and Error Pause.
         bool wasPlaying;
@@ -146,14 +156,21 @@ namespace jasperengine::editor {
         std::string originText(const LogData& log) const;
         void addEntry(LogEntry&& entry);
         void updatePlayState();
+        void loadOptions();
+        void saveOptions() const;
         void showToolbar();
+        void showCategoryItems();
+        void setEventsOnly(bool enabled);
+        // "Showing 4 of 212: warnings off, search 'net'" with Show All, while messages are hidden
+        void showFilterBar();
+        void showAllMessages();
         // Build And Run's device strip (docs/specs/build-and-run-on-device.md R19): each device run,
         // its state, Stop and Screenshot
         void showDeviceStrip();
         std::set<std::string> crashActions;  // the device runs whose "crashed" line selects its fatal line
-        void showDeviceCommandField(const std::string& deviceId, const std::string& deviceName, bool running);
+        void showDeviceCommandField(const std::string& deviceId, const std::string& deviceName, bool running, float fieldWidth);
         std::map<std::string, std::shared_ptr<DeviceCommandField>> deviceCommandFields;
-        void showList(float height);
+        void showList(const ImVec2& size);
         void showDetails();
         void copyAllToClipboard() const;
         // Where a message's links go: the logger's source first, then its locations
@@ -194,9 +211,9 @@ namespace jasperengine::editor {
 
         // Toolbar toggles (MCP preferences)
         bool isClearOnPlay() const { return clearOnPlay; }
-        void setClearOnPlay(bool enabled) { clearOnPlay = enabled; }
+        void setClearOnPlay(bool enabled) { loadOptions(); clearOnPlay = enabled; }
         bool isErrorPause() const { return errorPause; }
-        void setErrorPause(bool enabled) { errorPause = enabled; }
+        void setErrorPause(bool enabled) { loadOptions(); errorPause = enabled; }
 
         // Newest message, for the status bar. False when the Console is empty.
         bool getLatestLog(LogType& type, std::string& message) const;
@@ -228,7 +245,11 @@ namespace jasperengine::editor {
         ViewState viewState(size_t maxRows);
         // The Category filter as the menu sets it (unknown names are kept for later messages)
         void setHiddenCategories(const std::vector<std::string>& categories);
-        void setCollapse(bool enabled) { collapse = enabled; needsRebuild = true; }
+        void setCollapse(bool enabled) { loadOptions(); collapse = enabled; needsRebuild = true; }
+        // What hides messages now, in the filter bar's words ("" when nothing does)
+        std::string filterSummary() const;
+        void setSeverityShown(Severity severity, bool shown) { loadOptions(); severityFilters[severity] = shown; needsRebuild = true; }
+        size_t hiddenMessageCount() const { return logs.size() - shownMessages; }
         // Selects a message by id, as a click does; false when it is not shown
         bool selectLog(uint64_t id);
 

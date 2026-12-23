@@ -66,6 +66,9 @@ namespace jasperengine::editor {
         std::string groupFilter;             // "" all
         std::string status;
         int tab = 0;                         // 0 asset, 1 debug
+        // a narrow panel's actions and properties: the first one's share, the one shown under tabs
+        float paneShare = 0.45f;
+        int paneTab = 0;
 
         // inline renames
         std::string renamingMap;
@@ -88,9 +91,16 @@ namespace jasperengine::editor {
         bool commit(const InputJson& op);
 
         void drawToolbar();
-        void drawMaps();
-        void drawActions();
-        void drawProperties();
+        // bottomReserve: room kept under the panes (the status line)
+        void drawPanes(float bottomReserve);
+        void drawMaps(float bottomReserve);
+        void drawActions(float bottomReserve);
+        void drawProperties(float bottomReserve);
+        void drawMapPicker();
+        void drawMapButtons();
+        void startMapRename(const std::string& name);
+        void drawMapRename(const std::string& name);
+        bool drawMapMenuItems(const std::string& map);
         void drawMapProperties(const InputActionMapDesc& map);
         void drawActionProperties(const InputActionDesc& action);
         void drawProcessors(const InputBindingDesc& binding);

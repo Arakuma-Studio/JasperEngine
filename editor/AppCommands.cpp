@@ -9,6 +9,7 @@
 #include "App.h"
 #include "lighting/LightingWindow.h"
 #include "titleart/localisation/TitleLanguageEditing.h"
+#include "window/profiler/ProfilerWindow.h"
 #include "window/TitleArtInterchangeWindows.h"
 #include "window/AudioCapturesWindow.h"
 #include "window/SoundBrowserWindow.h"
@@ -516,6 +517,20 @@ void editor::App::registerCommands(){
          [this]() { return projectWindow->hasAssetSelection(); }, projectKeys);
     bind("project.rename", [this](const CommandArgs&) { projectWindow->renameSelectedOrHovered(); }, nullptr, projectKeys);
     bind("project.focusSearch", [this](const CommandArgs&) { projectWindow->focusSearch(); });
+    bind("project.back", [this](const CommandArgs&) { projectWindow->goInHistory(-1); }, nullptr, projectKeys);
+    bind("project.forward", [this](const CommandArgs&) { projectWindow->goInHistory(1); }, nullptr, projectKeys);
+
+    // ---- Inspector
+    bind("inspector.focusSearch", [this](const CommandArgs&) { inspectorWindow->focusSearch(); });
+    bind("inspector.toggleLock", [this](const CommandArgs&) { inspectorWindow->setLocked(!inspectorWindow->isLocked()); });
+    bind("inspector.collapseAll", [this](const CommandArgs&) { inspectorWindow->foldComponents(false); });
+    bind("inspector.expandAll", [this](const CommandArgs&) { inspectorWindow->foldComponents(true); });
+
+    // ---- Profiler
+    auto profilerOpen = [this]() { return profilerWindow->isOpen(); };
+    bind("profiler.previousFrame", [this](const CommandArgs&) { profilerWindow->stepFrame(-1); }, profilerOpen);
+    bind("profiler.nextFrame", [this](const CommandArgs&) { profilerWindow->stepFrame(1); }, profilerOpen);
+    bind("profiler.fitScope", [this](const CommandArgs&) { profilerWindow->fitScope(); }, profilerOpen);
 
     // ---- Console
     bind("console.copy", [this](const CommandArgs&) { consoleWindow->copySelectedMessage(); },
@@ -649,7 +664,8 @@ void editor::App::registerPanelClaims(){
                 {{Verb::Delete, {{}, [this]() { return inputActionsWindow->canDelete(); }, [this]() { inputActionsWindow->requestDelete(); }}}}});
     // its selected state, sub-state machine, transition or layer
     claims.add({"Animator", [this]() { return animatorWindow->isFocused(); },
-                {{Verb::Delete, {{}, [this]() { return animatorWindow->canDelete(); }, [this]() { animatorWindow->removeSelection(); }}}}});
+                {{Verb::Delete, {{}, [this]() { return animatorWindow->canDelete(); }, [this]() { animatorWindow->removeSelection(); }}},
+                 {Verb::Frame, {{}, nullptr, [this]() { animatorWindow->frameSelected(); }}}}});
     // its selected nodes or wire; Copy and Paste carry nodes as JSON text
     // (any graph window: the Graph Editor or a graph kind's own)
     // the graph window that held the keys when the claim was found may have lost them by the time the
@@ -686,6 +702,8 @@ void editor::App::registerPanelClaims(){
     claims.add({"Visual Effect Designer", [this]() { return vfxDesignerWindow->isFocused(); },
                 {{Verb::Delete, own("vfxDesigner.deleteSelection")}, {Verb::Duplicate, own("vfxDesigner.duplicate")}, {Verb::Copy, own("vfxDesigner.copy")},
                  {Verb::Paste, own("vfxDesigner.paste")}, {Verb::SelectAll, own("vfxDesigner.selectAll")}, {Verb::Frame, own("vfxDesigner.frameSelection")}}});
+    // F fits its timeline: it never reaches the Scene view
+    claims.add({"Profiler", [this]() { return profilerWindow->isFocused(); }, {{Verb::Frame, own("profiler.fitScope")}}});
     claims.add({"Sprite Normal Map", [this]() { return spriteNormalsWindow->isFocused(); },
                 {{Verb::Frame, {{}, nullptr, [this]() { spriteNormalsWindow->requestFit(); }}}}});
     claims.add({"Pixel Art Cleanup", [this]() { return pixelArtCleanupWindow->isFocused(); },
@@ -792,6 +810,8 @@ editor::ShortcutState editor::App::shortcutState() const{
     if (titledesigner::titleAnimationPanelFocused()) state.panels.push_back(ShortcutContext::TitleAnimation);
     else if (titleDesignerWindow->isFocused()) state.panels.push_back(ShortcutContext::TitleDesigner);
     if (vfxDesignerWindow->isFocused()) state.panels.push_back(ShortcutContext::VfxDesigner);
+    if (focusedWindowName() == InspectorWindow::WINDOW_NAME) state.panels.push_back(ShortcutContext::Inspector);
+    if (profilerWindow->isFocused()) state.panels.push_back(ShortcutContext::Profiler);
     if (paletteWindow->takesKeys() || applyPaletteDialog->takesKeys()) state.panels.push_back(ShortcutContext::Palette);
     if (pixelArtCheckWindow->takesKeys()) state.panels.push_back(ShortcutContext::PixelArtCheck);
     if (sceneCheckWindow->isFocused()) state.panels.push_back(ShortcutContext::SceneCheck);

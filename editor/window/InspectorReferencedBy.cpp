@@ -10,6 +10,8 @@
 
 #include "imgui.h"
 
+#include "Theme.h"
+
 #include <string>
 #include <vector>
 
@@ -22,7 +24,7 @@ void jasperengine::editor::drawReferencedBy(Project* project, SceneProject* scen
     if (sites.empty()) return;
     ImGui::Spacing();
     const std::string header = std::string(ICON_FA_LINK " Referenced By (") + std::to_string(sites.size()) + ")###inspector_referenced_by";
-    const bool open = ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+    const bool open = Theme::foldoutHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
     ImGui::SetItemTooltip("The script properties of this scene that reference this GameObject; click one to select its GameObject. "
                           "Deleting this GameObject sets them to None (undo brings them back)");
     if (!open) return;

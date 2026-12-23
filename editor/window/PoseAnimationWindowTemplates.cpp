@@ -10,6 +10,8 @@
 // PoseTemplates; every change is one project undo step.
 
 #include "PoseAnimationWindow.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/FileUtils.h"
 
 #include "App.h"
@@ -62,18 +64,6 @@ namespace {
         return x.size() == y.size() && std::equal(x.begin(), x.end(), y.begin(), [](char p, char q){
             return std::tolower(static_cast<unsigned char>(p)) == std::tolower(static_cast<unsigned char>(q));
         });
-    }
-
-    // `text` cut to `width` pixels with "..", whole UTF-8 characters
-    std::string fitText(const std::string& text, float width){
-        if (ImGui::CalcTextSize(text.c_str()).x <= width) return text;
-        std::string cut = text;
-        while (!cut.empty()){
-            cut.pop_back();
-            while (!cut.empty() && (static_cast<unsigned char>(cut.back()) & 0xC0) == 0x80) cut.pop_back();
-            if (ImGui::CalcTextSize((cut + "..").c_str()).x <= width) return cut + "..";
-        }
-        return "..";
     }
 
     // the project's template files (names, sizes, times): a change re-reads the list
@@ -287,7 +277,10 @@ void editor::PoseAnimationWindow::drawTemplatesTab(){
         std::none_of(categories.begin(), categories.end(), [this](const std::string& c){ return sameName(c, templateCategory); })){
         templateCategory.clear();   // its last template went away
     }
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    responsive::Flow row;
+    const float categoryWidth = row.fieldWidth(Theme::dpi(140.0f));
+    row.next(categoryWidth);
+    ImGui::SetNextItemWidth(categoryWidth);
     if (ImGui::BeginCombo("##TemplateCategory", templateCategory.empty() ? "All categories" : templateCategory.c_str())){
         if (ImGui::Selectable("All categories", templateCategory.empty())) templateCategory.clear();
         for (const std::string& category : categories){
@@ -296,21 +289,21 @@ void editor::PoseAnimationWindow::drawTemplatesTab(){
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Show the templates of one category");
-    ImGui::SameLine();
     const char* saveLabel = ICON_FA_FLOPPY_DISK " Save Current as Template...";
-    const float saveWidth = ImGui::CalcTextSize(saveLabel).x + ImGui::GetStyle().FramePadding.x * 2;
-    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - saveWidth - ImGui::GetStyle().ItemSpacing.x,
-                                       Theme::dpi(80.0f), Theme::dpi(200.0f)));
+    const float saveWidth = textfit::buttonWidth(saveLabel);
+    // the search takes what the button leaves, or the rest of its row when the button goes under it
+    const float after = ImGui::GetContentRegionAvail().x - categoryWidth - ImGui::GetStyle().ItemSpacing.x;
+    const float beside = after - saveWidth - ImGui::GetStyle().ItemSpacing.x;
+    const float searchWidth = std::min(beside >= Theme::dpi(80.0f) ? beside : std::max(after, Theme::dpi(80.0f)), Theme::dpi(200.0f));
+    row.next(searchWidth);
+    ImGui::SetNextItemWidth(searchWidth);
     ImGui::InputTextWithHint("##TemplateSearch", ICON_FA_MAGNIFYING_GLASS " search", templateSearch, sizeof(templateSearch));
     ImGui::SetItemTooltip("Name, category or description words");
     const pose::PoseAnimationData* animation = data();
     const bool canSave = animation && !animation->poses.empty();
-    if (ImGui::GetContentRegionAvail().x > saveWidth + ImGui::GetStyle().ItemSpacing.x){
-        ImGui::SameLine();
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - saveWidth));
-    }
+    if (row.next(saveWidth)) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - saveWidth));
     ImGui::BeginDisabled(!canSave);
-    if (ImGui::Button(saveLabel)){
+    if (textfit::button(saveLabel, ImVec2(std::min(saveWidth, ImGui::GetContentRegionAvail().x), 0.0f))){
         const auto& doc = session.document();
         copyTo(templateSaveName, sizeof(templateSaveName), doc ? editor::FileUtils::pathToUtf8(editor::FileUtils::pathFromUtf8(doc->path()).stem()) : std::string());
         templateSaveDescription[0] = '\0';
@@ -444,8 +437,8 @@ bool editor::PoseAnimationWindow::drawTemplateCard(TemplateEntry& entry, const I
     const float textX = pos.x + Theme::dpi(7.0f);
     const float maxText = cardWidth - Theme::dpi(14.0f);
     const float nameY = thumbMax.y + Theme::dpi(3.0f);
-    draw->AddText(ImVec2(textX, nameY), color(ImGui::GetStyle().Colors[ImGuiCol_Text]), fitText(info.name, maxText).c_str());
-    const std::string summary = fitText(poseui::templateSummary(info.poseCount, info.loop), maxText);
+    draw->AddText(ImVec2(textX, nameY), color(ImGui::GetStyle().Colors[ImGuiCol_Text]), textfit::line(info.name, maxText).c_str());
+    const std::string summary = textfit::line(poseui::templateSummary(info.poseCount, info.loop), maxText);
     draw->AddText(ImVec2(textX, nameY + ImGui::GetTextLineHeight()), color(Theme::Colors::SubtleText), summary.c_str());
     return texture != nullptr;
 }
@@ -516,13 +509,13 @@ void editor::PoseAnimationWindow::drawTemplatePopups(){
         }
         ImGui::Text("Template: %s", templateCreateName.c_str());
         if (entry && !entry->tmpl.info.description.empty()){
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + Theme::dpi(420.0f));
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(Theme::dpi(420.0f), ImGui::GetMainViewport()->WorkSize.x - responsive::em(4.0f)));
             ImGui::TextColored(Theme::Colors::SubtleText, "%s", entry->tmpl.info.description.c_str());
             ImGui::PopTextWrapPos();
         }
         ImGui::Spacing();
         ImGui::TextUnformatted("Save as (project folder)");
-        ImGui::SetNextItemWidth(Theme::dpi(420.0f));
+        ImGui::SetNextItemWidth(std::min(Theme::dpi(420.0f), ImGui::GetMainViewport()->WorkSize.x - responsive::em(4.0f)));
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         EditorModal::pathField("path", templateCreatePath, sizeof(templateCreatePath));
         const bool enter = ImGui::InputText("##PoseTemplatePath", templateCreatePath, sizeof(templateCreatePath),
@@ -602,7 +595,7 @@ void editor::PoseAnimationWindow::drawTemplatePopups(){
     if (EditorModal::begin("Save as Template###PoseTemplateSave", nullptr, flags)){
         EditorModal::message("Save this animation as a project template (pose-templates/, one undo step).");
         const float labelWidth = Theme::dpi(90.0f);
-        const float fieldWidth = Theme::dpi(320.0f);
+        const float fieldWidth = std::min(Theme::dpi(320.0f), ImGui::GetMainViewport()->WorkSize.x - labelWidth - responsive::em(4.0f));
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Name");
         ImGui::SameLine(labelWidth);

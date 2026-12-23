@@ -41,6 +41,8 @@ namespace jasperengine::editor::vcs {
         };
         void rebuildRows();
         void commit(bool saveFirst);
+        void drawChanges(size_t checkedCount);
+        void drawMessage(size_t checkedCount);
 
         VcsUi* ui;
         bool windowOpen = false;
@@ -52,6 +54,8 @@ namespace jasperengine::editor::vcs {
         char message[4096] = {};
         std::string output;
         bool outputError = false;
+        float listShare = 0.62f;        // the changes' part of the window, and the pane shown when only one fits
+        int shownPane = 0;
     };
 
 }

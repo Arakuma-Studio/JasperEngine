@@ -49,6 +49,8 @@ namespace jasperengine::editor::titledesigner {
         std::string id;
         std::function<void(TitleDesignerState& state)> draw;
         bool overflowOnly = false;
+        // what it draws in the row, so the toolbar knows when to start another (null: a small button)
+        std::function<float(TitleDesignerState& state)> width;
     };
     void addToolbarItem(ToolbarItemDef item);
     void removeToolbarItem(const std::string& id);

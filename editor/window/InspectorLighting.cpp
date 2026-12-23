@@ -8,6 +8,7 @@
 // lighting/LightingActions.h; both read the bake job's caches (checked at most once a second).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
 
 #include "EditorHost.h"
 #include "Theme.h"
@@ -45,7 +46,7 @@ void editor::InspectorWindow::drawLightBakeStatus(SceneProject* sceneProject, En
     const LightBakeState state = status ? status->state : LightBakeState::NOT_BAKED;
     const bool running = bakes.isRunning(sceneProject->id);
 
-    propertyHeader("");
+    propertyHeader("", -1, false, false, false, 10.0f * ImGui::GetFontSize());
     const ImVec4 color = running || state == LightBakeState::BAKED ? ImGui::GetStyleColorVec4(ImGuiCol_Text)
                        : state == LightBakeState::OVERFLOWED ? Theme::Colors::ErrorText : Theme::Colors::WarningText;
     const float buttonWidth = ImGui::CalcTextSize("Bake").x + ImGui::GetStyle().FramePadding.x * 2.0f;
@@ -55,7 +56,8 @@ void editor::InspectorWindow::drawLightBakeStatus(SceneProject* sceneProject, En
     ImGui::TextColored(color, "%s", running ? "Baking..." : lightingui::lightStatusText(status).c_str());
     ImGui::PopTextWrapPos();
     ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), textRight + ImGui::GetStyle().ItemSpacing.x));
+    // at the right end of the row
+    ImGui::SetCursorPosX(textRight + ImGui::GetStyle().ItemSpacing.x);
     ImGui::BeginDisabled(running);
     if (ImGui::Button("Bake##light_bake")) lightingui::startBake(project, sceneProject->id, LightBakeRunMode::DIRTY);
     ImGui::EndDisabled();
@@ -77,7 +79,7 @@ void editor::InspectorWindow::drawBakedReflectionProbeStatus(SceneProject* scene
         text = std::string("Needs a bake: ") + ((status->reasons & REFLECTION_STALE_PROBE_MOVED) ? std::string(moved)
                                                 : std::string(reflectionStaleReasonNames(status->reasons).front()));
     }
-    propertyHeader("");
+    propertyHeader("", -1, false, false, false, 10.0f * ImGui::GetFontSize());
     const ImVec4 color = running || (status && status->reasons == 0) ? ImGui::GetStyleColorVec4(ImGuiCol_Text) : Theme::Colors::WarningText;
     const float buttonWidth = ImGui::CalcTextSize("Bake").x + ImGui::GetStyle().FramePadding.x * 2.0f;
     const float textRight = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x;
@@ -86,7 +88,8 @@ void editor::InspectorWindow::drawBakedReflectionProbeStatus(SceneProject* scene
     ImGui::TextColored(color, "%s", running ? "Baking..." : text.c_str());
     ImGui::PopTextWrapPos();
     ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), textRight + ImGui::GetStyle().ItemSpacing.x));
+    // at the right end of the row
+    ImGui::SetCursorPosX(textRight + ImGui::GetStyle().ItemSpacing.x);
     ImGui::BeginDisabled(running);
     if (ImGui::Button("Bake##reflection_bake")) lightingui::startReflectionBake(project, sceneProject->id);
     ImGui::EndDisabled();
@@ -112,10 +115,8 @@ void editor::InspectorWindow::drawMeshLightmapHelp(SceneProject* sceneProject, E
         ? problem + ": it occludes but is lit as a moving object. Generate Lightmap UVs on its model gives it a set that bakes."
         : problem + (missing ? ", and this kind of mesh cannot have one" : "") + ": it will occlude and be lit as a moving object.";
 
-    propertyHeader("");
-    ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-    ImGui::SameLine();
-    ImGui::TextWrapped("%s", text.c_str());
+    propertyHeader("", -1, false, false, false, 14.0f * ImGui::GetFontSize());
+    editor::inspectornotes::warning(text);
     if (model.empty()) return;
     if (ImGui::Button("Fix##lightmap_uvs")){
         std::string error;

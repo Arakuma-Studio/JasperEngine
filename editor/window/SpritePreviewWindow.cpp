@@ -19,6 +19,7 @@
 #include "EditorHost.h"
 #include "Out.h"
 #include "Project.h"
+#include "Theme.h"
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/SetAssetMetaCmd.h"
@@ -28,8 +29,10 @@
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "shortcuts/CommandCatalog.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
 #include "util/UIProbe.h"
 #include "util/UserFiles.h"
+#include "window/PaneLayout.h"
 #include "window/ProjectWindow.h"
 
 #include "jobs/JobSystem.h"
@@ -837,28 +840,52 @@ void SpritePreviewWindow::show() {
     }
 
     if (assetPath.empty()) {
-        textfit::wrappedDisabled("Select an .aseprite file in the Project window, or use Open Sprite Preview in its Inspector.");
+        if (responsive::emptyState(ICON_FA_IMAGE, "No sprite file", "Select an .aseprite file in the Project window, or use Open Sprite Preview in its Inspector.",
+                                   {"Go to Project Window"}) == 0) {
+            ImGui::SetWindowFocus(ProjectWindow::WINDOW_NAME);
+        }
     } else {
         drawToolbar();
         drawAgentEditLine();
         ImGui::Separator();
-        if (ImGui::BeginTable("##spritePreviewLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("panel", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 15.0f);
-            ImGui::TableSetupColumn("view", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            drawSidePanel();
-            UIProbe::item("spritePreview.panel");
-            ImGui::TableSetColumnIndex(1);
+        // side by side: the layers, then the picture; without room for both the picture comes first
+        const ImVec2 leastPanel(responsive::em(13.0f), responsive::em(8.0f)), leastView(responsive::em(16.0f), responsive::em(13.0f));
+        const bool beside = responsive::paneMode(ImGui::GetContentRegionAvail(), leastPanel, leastView, ImGui::GetStyle().ItemSpacing.x) == responsive::Panes::SideBySide;
+        auto panel = [&](bool open) {
+            if (open) {
+                drawSidePanel();
+                UIProbe::item("spritePreview.panel");
+            }
+        };
+        auto picture = [&](bool open) {
+            if (!open) return;
             const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
             const float stripHeight = lineHeight * static_cast<float>(stripLanes + 2) + ImGui::GetStyle().ScrollbarSize + ImGui::GetStyle().WindowPadding.y * 2.0f;
             const ImVec2 avail = ImGui::GetContentRegionAvail();
-            drawCanvas(ImVec2(avail.x, std::max(avail.y - stripHeight - ImGui::GetStyle().ItemSpacing.y, lineHeight * 4.0f)));
+            // many tag lanes scroll in the strip rather than take the picture's room
+            const float strip = std::min(stripHeight, std::max(avail.y * 0.4f, lineHeight * 2.0f));
+            drawCanvas(ImVec2(avail.x, std::max(avail.y - strip - ImGui::GetStyle().ItemSpacing.y, lineHeight * 4.0f)));
             UIProbe::item("spritePreview.canvas");
             drawFrameStrip();
             UIProbe::item("spritePreview.frameStrip");
-            ImGui::EndTable();
-        }
+        };
+        const bool room = panelayout::beginRoom(leastPanel, leastView);
+        const float share = beside ? 0.25f : 0.62f;
+        panelayout::Panes& panes = panelayout::of(project, beside ? "sprite_preview" : "sprite_preview_narrow", {share, 0});
+        // (the two orders keep a share each)
+        responsive::Split split(beside ? "##spritePreviewLayout" : "##spritePreviewNarrow", &panes.share, &panes.tab, beside ? "Layers" : "Preview", beside ? "Preview" : "Layers", beside ? leastPanel : leastView,
+                                beside ? leastView : leastPanel, 0.0f, ImGuiChildFlags_None, share);
+        const ImGuiWindowFlags still = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+        const bool first = split.beginFirst(still);
+        if (beside) panel(first);
+        else picture(first);
+        split.endFirst();
+        const bool second = split.beginSecond(still);
+        if (beside) picture(second);
+        else panel(second);
+        split.endSecond();
+        panelayout::endRoom(room);
+        panelayout::store();
     }
     ImGui::End();
 
@@ -869,7 +896,7 @@ void SpritePreviewWindow::show() {
 
 void SpritePreviewWindow::drawAgentEditLine() {
     if (!externalSaveNotice.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "%s", externalSaveNotice.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, externalSaveNotice.c_str());
         UIProbe::item("spritePreview.externalSave");
     }
     if (!agentEdit || !agentEdit->showLine) return;
@@ -906,31 +933,43 @@ void SpritePreviewWindow::drawAgentEditLine() {
     UIProbe::item("spritePreview.agentEdit.undo");
     if (!onTop) UIProbe::item("spritePreview.agentEdit.undoDisabled");
     if (!onTop && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("A newer step is on top of the undo history; undo that one first");
-    ImGui::TextDisabled("Edited by %s \xE2\x80\x94 reopen it in Aseprite before editing there", agentEdit->by.c_str());
+    textfit::wrappedDisabled(("Edited by " + agentEdit->by + " \xE2\x80\x94 reopen it in Aseprite before editing there").c_str());
     UIProbe::item("spritePreview.agentEdit.reopen." + agentEdit->revision);
 }
 
 void SpritePreviewWindow::drawToolbar() {
     const CommandCatalog& catalog = CommandCatalog::editor();
+    const ImGuiStyle& style = ImGui::GetStyle();
     const int frames = frameCount();
     const bool importedAvailable = sheet && !sheet->frames.empty();
     if (view == View::Imported && !importedAvailable && loaded && loaded->document) view = View::Source;
+    const auto checkWidth = [&style](const char* label) { return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; };
+    const auto labelled = [&style](float field, const char* label) { return field + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; };
 
-    ImGui::TextUnformatted(assetPath.c_str());
-    ImGui::SameLine();
+    // ---- the file and what is shown of it; the playback goes beside it when there is room
+    const float whole = ImGui::GetContentRegionAvail().x;
+    responsive::Flow head;
+    const float pathWidth = std::min(ImGui::CalcTextSize(assetPath.c_str()).x, whole > responsive::em(50.0f) ? responsive::em(14.0f) : whole);
+    head.next(pathWidth);
+    ImGui::AlignTextToFramePadding();
+    responsive::pathText(assetPath.c_str(), pathWidth);
+    head.nextCheckbox("Source");
     if (ImGui::RadioButton("Source", view == View::Source)) view = View::Source;
     UIProbe::item("spritePreview.view.Source");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The file as Aseprite composes it (the layers ticked under Layers)");
-    ImGui::SameLine();
+    head.nextCheckbox("Imported");
     ImGui::BeginDisabled(!importedAvailable);
     if (ImGui::RadioButton("Imported", view == View::Imported)) view = View::Imported;
     ImGui::EndDisabled();
     UIProbe::item("spritePreview.view.Imported");
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("What the game draws: the import's sprite sheet");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip(importedAvailable ? "What the game draws: the import's sprite sheet" : "Not imported yet: the import's sprite sheet shows here");
+    }
 
     if (view == View::Imported && spriteGroups() > 1) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        const float field = std::min(ImGui::GetFontSize() * 8.0f, whole - labelled(0.0f, "Sprite"));
+        head.next(labelled(field, "Sprite"));
+        ImGui::SetNextItemWidth(field);
         if (ImGui::BeginCombo("Sprite", spriteGroupName(spriteGroup).c_str())) {
             for (int g = 0; g < spriteGroups(); g++) {
                 if (ImGui::Selectable(spriteGroupName(g).c_str(), g == spriteGroup)) spriteGroup = g;
@@ -939,12 +978,12 @@ void SpritePreviewWindow::drawToolbar() {
         }
     }
 
-    // ---- playback
+    // ---- playback: play and the steps stay whatever the width
     const std::vector<SpriteTag>& list = tags();
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
-    const char* tagPreview = tag >= 0 && tag < static_cast<int>(list.size()) ? list[static_cast<size_t>(tag)].name.c_str() : "All Frames";
-    if (ImGui::BeginCombo("##tag", tagPreview)) {
+    responsive::OverflowBar playback("##spritePreviewPlayback");
+    const float tagWidth = ImGui::GetFontSize() * 9.0f;
+    const std::string tagName = tag >= 0 && tag < static_cast<int>(list.size()) ? list[static_cast<size_t>(tag)].name : std::string("All Frames");
+    const auto tagEntries = [this, &list]() {
         if (ImGui::Selectable("All Frames", tag < 0)) selectTag(-1);
         UIProbe::item("spritePreview.tagAll");
         for (size_t i = 0; i < list.size(); i++) {
@@ -958,120 +997,166 @@ void SpritePreviewWindow::drawToolbar() {
             UIProbe::item("spritePreview.tagItem." + list[i].name);
             ImGui::PopID();
         }
-        ImGui::EndCombo();
-    }
-    // the combo again once its popup ends (End restores the last item)
-    UIProbe::item("spritePreview.tagDropdown");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tag");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(frames <= 0);
-    if (ImGui::Button(playing ? ICON_FA_PAUSE : ICON_FA_PLAY)) togglePlay();
-    UIProbe::item(playing ? "spritePreview.pause" : "spritePreview.play");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", catalog.tooltip("spritePreview.playPause", playing ? "Pause" : "Play").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_BACKWARD_STEP)) stepFrame(-1);
-    UIProbe::item("spritePreview.previousFrame");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", catalog.tooltip("spritePreview.previousFrame", "Previous Frame").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FORWARD_STEP)) stepFrame(1);
-    UIProbe::item("spritePreview.nextFrame");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", catalog.tooltip("spritePreview.nextFrame", "Next Frame").c_str());
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Checkbox("Loop", &loop);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.5f);
-    char speedText[16];
-    std::snprintf(speedText, sizeof(speedText), "%gx", static_cast<double>(speed));
-    if (ImGui::BeginCombo("Speed", speedText)) {
+    };
+    playback.add(tagWidth, 40, [=]() {
+        ImGui::SetNextItemWidth(tagWidth);
+        if (ImGui::BeginCombo("##tag", textfit::line(tagName, tagWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
+            tagEntries();
+            ImGui::EndCombo();
+        }
+        // the combo again once its popup ends (End restores the last item)
+        UIProbe::item("spritePreview.tagDropdown");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Tag: %s", tagName.c_str());
+    }, [=]() {
+        if (!ImGui::BeginMenu("Tag")) return;
+        tagEntries();
+        ImGui::EndMenu();
+    });
+    const auto transport = [&](const char* icon, int priority, const char* probe, std::string tip, std::function<void()> run) {
+        playback.add(textfit::buttonWidth(icon), priority, [=]() {
+            ImGui::BeginDisabled(frames <= 0);
+            if (ImGui::Button(icon)) run();
+            UIProbe::item(probe);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tip.c_str());
+        }, {});
+    };
+    transport(playing ? ICON_FA_PAUSE : ICON_FA_PLAY, 100, playing ? "spritePreview.pause" : "spritePreview.play",
+              catalog.tooltip("spritePreview.playPause", playing ? "Pause" : "Play"), [this]() { togglePlay(); });
+    transport(ICON_FA_BACKWARD_STEP, 90, "spritePreview.previousFrame", catalog.tooltip("spritePreview.previousFrame", "Previous Frame"), [this]() { stepFrame(-1); });
+    transport(ICON_FA_FORWARD_STEP, 90, "spritePreview.nextFrame", catalog.tooltip("spritePreview.nextFrame", "Next Frame"), [this]() { stepFrame(1); });
+    playback.add(checkWidth("Loop"), 20, [this]() { ImGui::Checkbox("Loop", &loop); }, [this]() { ImGui::MenuItem("Loop", nullptr, &loop); });
+    const auto speedText = [](float s) {
+        char text[16];
+        std::snprintf(text, sizeof(text), "%gx", static_cast<double>(s));
+        return std::string(text);
+    };
+    const float speedWidth = ImGui::GetFontSize() * 4.5f;
+    playback.add(labelled(speedWidth, "Speed"), 15, [=, this]() {
+        ImGui::SetNextItemWidth(speedWidth);
+        if (!ImGui::BeginCombo("Speed", speedText(speed).c_str())) return;
         for (float s : kSpritePreviewSpeeds) {
-            char label[16];
-            std::snprintf(label, sizeof(label), "%gx", static_cast<double>(s));
-            if (ImGui::Selectable(label, s == speed)) speed = s;
+            if (ImGui::Selectable(speedText(s).c_str(), s == speed)) speed = s;
         }
         ImGui::EndCombo();
+    }, [=, this]() {
+        if (!ImGui::BeginMenu("Speed")) return;
+        for (float s : kSpritePreviewSpeeds) {
+            if (ImGui::MenuItem(speedText(s).c_str(), nullptr, s == speed)) speed = s;
+        }
+        ImGui::EndMenu();
+    });
+    std::string readout;
+    if (frames > 0) readout = "Frame " + std::to_string(frame) + " / " + std::to_string(frames - 1) + "  " + std::to_string(frameDuration(frame)) + " ms";
+    else if (loadTask.isValid()) readout = "Reading...";
+    if (!readout.empty()) {
+        playback.add(ImGui::CalcTextSize(readout.c_str()).x, 10, [readout]() {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(readout.c_str());
+        }, {});
     }
-    ImGui::SameLine();
-    if (frames > 0) ImGui::Text("Frame %d / %d  %u ms", frame, frames - 1, frameDuration(frame));
-    else if (loadTask.isValid()) ImGui::TextDisabled("Reading...");
+    if (whole > responsive::em(50.0f)) ImGui::SameLine();
+    playback.draw();
 
     // ---- view options
-    ImGui::BeginDisabled(frames <= 0);
-    if (ImGui::Button(ICON_FA_MAGNIFYING_GLASS_MINUS)) zoomBy(-1);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", catalog.tooltip("spritePreview.zoomOut", "Zoom Out").c_str());
-    ImGui::SameLine();
-    ImGui::Text("%dx", zoom);
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_MAGNIFYING_GLASS_PLUS)) zoomBy(1);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", catalog.tooltip("spritePreview.zoomIn", "Zoom In").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Fit")) fitRequested = true;
-    UIProbe::item("spritePreview.fit");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The largest whole zoom that fits the view");
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::Checkbox("Onion Skin", &onionSkin);
-    UIProbe::item("spritePreview.onionSkin");
+    responsive::OverflowBar options("##spritePreviewOptions");
+    const auto zoomButton = [&](const char* icon, std::string tip, const char* probe, std::function<void()> run) {
+        options.add(textfit::buttonWidth(icon), 50, [=]() {
+            ImGui::BeginDisabled(frames <= 0);
+            if (ImGui::Button(icon)) run();
+            if (probe) UIProbe::item(probe);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip.c_str());
+            ImGui::EndDisabled();
+        }, {});
+    };
+    zoomButton(ICON_FA_MAGNIFYING_GLASS_MINUS, catalog.tooltip("spritePreview.zoomOut", "Zoom Out"), nullptr, [this]() { zoomBy(-1); });
+    options.add(ImGui::CalcTextSize("32x").x, 50, [this]() {
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%dx", zoom);
+    }, {});
+    zoomButton(ICON_FA_MAGNIFYING_GLASS_PLUS, catalog.tooltip("spritePreview.zoomIn", "Zoom In"), nullptr, [this]() { zoomBy(1); });
+    zoomButton("Fit", "The largest whole zoom that fits the view", "spritePreview.fit", [this]() { fitRequested = true; });
+    const auto toggle = [&](const char* label, bool& value, int priority, const char* probe, const char* tip) {
+        options.add(checkWidth(label), priority, [=, &value]() {
+            ImGui::Checkbox(label, &value);
+            UIProbe::item(probe);
+            if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+        }, [=, &value]() {
+            ImGui::MenuItem(label, nullptr, &value);
+            UIProbe::item(probe);
+            if (tip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+        });
+    };
+    toggle("Onion Skin", onionSkin, 30, "spritePreview.onionSkin", "The frames before in red, after in blue");
+    toggle("Slices", showSlices, 25, "spritePreview.slices", nullptr);
+    toggle("Pivot", showPivot, 24, "spritePreview.pivot", nullptr);
+    toggle("Trim", showTrim, 20, "spritePreview.trim", "The rectangle the import keeps of each frame");
+    toggle("Pixel Grid", showGrid, 22, "spritePreview.pixelGrid", nullptr);
+    static const char* const backgrounds[] = {"Checkerboard", "Color", "Scene"};
+    const float backgroundWidth = ImGui::GetFontSize() * 8.5f, swatchWidth = ImGui::GetFontSize() * 3.0f;
+    const float swatch = background == Background::Checkerboard ? 0.0f : swatchWidth + style.ItemSpacing.x;
+    options.add(labelled(backgroundWidth, "Background") + swatch, 15, [=, this]() {
+        ImGui::SetNextItemWidth(backgroundWidth);
+        int index = static_cast<int>(background);
+        if (ImGui::Combo("Background", &index, backgrounds, IM_ARRAYSIZE(backgrounds))) background = static_cast<Background>(index);
+        UIProbe::item("spritePreview.background");
+        if (background != Background::Checkerboard) {
+            ImGui::SameLine();
+            drawBackgroundSwatch(swatchWidth);
+        }
+    }, [=, this]() {
+        if (!ImGui::BeginMenu("Background")) return;
+        for (int i = 0; i < IM_ARRAYSIZE(backgrounds); i++) {
+            if (ImGui::MenuItem(backgrounds[i], nullptr, static_cast<int>(background) == i)) background = static_cast<Background>(i);
+        }
+        if (background != Background::Checkerboard) drawBackgroundSwatch(swatchWidth);
+        ImGui::EndMenu();
+    });
+    options.draw();
     if (onionSkin) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+        // how many frames each way and how strong: a row of their own while the onion skin is on
+        responsive::Flow onion;
+        const float count = ImGui::GetFontSize() * 4.0f, opacity = ImGui::GetFontSize() * 5.0f;
+        onion.next(labelled(count, "Previous"));
+        ImGui::SetNextItemWidth(count);
         ImGui::SliderInt("Previous", &onionPrevious, 1, 3);
         UIProbe::item("spritePreview.onionPrevious");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+        onion.next(labelled(count, "Next"));
+        ImGui::SetNextItemWidth(count);
         ImGui::SliderInt("Next", &onionNext, 1, 3);
         UIProbe::item("spritePreview.onionNext");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+        onion.next(labelled(opacity, "Opacity"));
+        ImGui::SetNextItemWidth(opacity);
         ImGui::SliderFloat("Opacity", &onionOpacity, 0.05f, 1.0f, "%.2f");
         UIProbe::item("spritePreview.onionOpacity");
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Slices", &showSlices);
-    UIProbe::item("spritePreview.slices");
-    ImGui::SameLine();
-    ImGui::Checkbox("Pivot", &showPivot);
-    UIProbe::item("spritePreview.pivot");
-    ImGui::SameLine();
-    ImGui::Checkbox("Trim", &showTrim);
-    UIProbe::item("spritePreview.trim");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The rectangle the import keeps of each frame");
-    ImGui::SameLine();
-    ImGui::Checkbox("Pixel Grid", &showGrid);
-    UIProbe::item("spritePreview.pixelGrid");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
-    const char* backgrounds[] = {"Checkerboard", "Color", "Scene"};
-    int backgroundIndex = static_cast<int>(background);
-    if (ImGui::Combo("Background", &backgroundIndex, backgrounds, IM_ARRAYSIZE(backgrounds))) background = static_cast<Background>(backgroundIndex);
-    UIProbe::item("spritePreview.background");
+}
+
+// the colour behind the sprite: the scene's (read-only here) or the preview's own
+void SpritePreviewWindow::drawBackgroundSwatch(float width) {
     if (background == Background::Scene) {
-        ImGui::SameLine();
         ImVec4 sceneColor;
         std::string sceneName;
         if (sceneBackgroundColor(sceneColor, &sceneName)) {
             // read-only here: the colour is the scene's, edited in its Inspector
-            ImGui::ColorButton("##sceneBackground", sceneColor, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker,
-                               ImVec2(ImGui::GetFontSize() * 3.0f, ImGui::GetFrameHeight()));
+            ImGui::ColorButton("##sceneBackground", sceneColor, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoPicker, ImVec2(width, ImGui::GetFrameHeight()));
             UIProbe::item("spritePreview.sceneBackground");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The Background of %s (edit it in the scene's Inspector)", sceneName.c_str());
         } else {
             ImGui::TextDisabled("No scene open");
         }
+        return;
     }
-    if (background == Background::Color) {
-        ImGui::SameLine();
-        // the preview's own colour (sRGB as shown), no undo: nothing of the project changes
-        Vector3 shown(backgroundColor[0], backgroundColor[1], backgroundColor[2]);
-        ui::ColorFieldOptions options;
-        options.linearStorage = false;
-        options.label = "Background";
-        options.width = ImGui::GetFontSize() * 3.0f;
-        if (ui::colorField("##backgroundColor", shown, options) != ui::EditPhase::None) {
-            backgroundColor[0] = shown.x;
-            backgroundColor[1] = shown.y;
-            backgroundColor[2] = shown.z;
-        }
+    // the preview's own colour (sRGB as shown), no undo: nothing of the project changes
+    Vector3 shown(backgroundColor[0], backgroundColor[1], backgroundColor[2]);
+    ui::ColorFieldOptions colourOptions;
+    colourOptions.linearStorage = false;
+    colourOptions.label = "Background";
+    colourOptions.width = width;
+    if (ui::colorField("##backgroundColor", shown, colourOptions) != ui::EditPhase::None) {
+        backgroundColor[0] = shown.x;
+        backgroundColor[1] = shown.y;
+        backgroundColor[2] = shown.z;
     }
 }
 
@@ -1106,7 +1191,7 @@ void SpritePreviewWindow::drawSidePanel() {
 }
 
 void SpritePreviewWindow::drawLayers() {
-    if (!ImGui::CollapsingHeader("Layers", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Layers", ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (!loaded || !loaded->document) {
         ImGui::TextDisabled("No layers");
         return;
@@ -1115,6 +1200,15 @@ void SpritePreviewWindow::drawLayers() {
     const int n = static_cast<int>(doc.layers.size());
     ImGui::BeginDisabled(view != View::Source);
     // Aseprite's order: the top layer first, a group above its children
+    // a long layer name ends in an ellipsis before the pane's edge (or before what follows it)
+    auto layerCheckbox = [](const std::string& name, bool* value, float after) {
+        const float room = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x - after;
+        bool cut = false;
+        const std::string shown = textfit::line(name, room, &cut) + "###" + name;
+        const bool changed = ImGui::Checkbox(shown.c_str(), value);
+        if (cut) ImGui::SetItemTooltip("%s", name.c_str());
+        return changed;
+    };
     std::function<void(int, int)> rows = [&](int parent, int depth) {
         std::vector<int> children = doc.children(parent);
         for (auto it = children.rbegin(); it != children.rend(); ++it) {
@@ -1129,7 +1223,7 @@ void SpritePreviewWindow::drawLayers() {
                     if (spritePreviewLeaf(doc.layers[static_cast<size_t>(c)]) && spritePreviewUnder(doc, c, l) && layerOn(c)) anyOn = true;
                 }
                 bool value = anyOn;
-                if (ImGui::Checkbox((layer.name + "/").c_str(), &value)) {
+                if (layerCheckbox(layer.name + "/", &value, 0.0f)) {
                     for (int c = 0; c < n; c++) {
                         if (spritePreviewLeaf(doc.layers[static_cast<size_t>(c)]) && spritePreviewUnder(doc, c, l)) setLayerOn(c, value);
                     }
@@ -1137,7 +1231,7 @@ void SpritePreviewWindow::drawLayers() {
                 UIProbe::item("spritePreview.layer." + doc.layerPath(l));
             } else if (spritePreviewLeaf(layer)) {
                 bool value = layerOn(l);
-                if (ImGui::Checkbox(layer.name.c_str(), &value)) setLayerOn(l, value);
+                if (layerCheckbox(layer.name, &value, doc.visibleHierarchy(l) ? 0.0f : ImGui::CalcTextSize("(hidden)").x + ImGui::GetStyle().ItemSpacing.x)) setLayerOn(l, value);
                 UIProbe::item("spritePreview.layer." + doc.layerPath(l));
                 if (value) UIProbe::item("spritePreview.layerOn." + doc.layerPath(l));
                 if (!doc.visibleHierarchy(l)) {
@@ -1152,7 +1246,7 @@ void SpritePreviewWindow::drawLayers() {
     };
     rows(-1, 0);
     ImGui::EndDisabled();
-    if (view != View::Source) ImGui::TextDisabled("Layer toggles show in the Source view.");
+    if (view != View::Source) textfit::wrappedDisabled("Layer toggles show in the Source view.");
 
     if (ImGui::Button("Exclude from Import")) excludeFromImport();
     UIProbe::item("spritePreview.excludeFromImport");
@@ -1166,7 +1260,7 @@ void SpritePreviewWindow::drawLayers() {
 }
 
 void SpritePreviewWindow::drawCompareSection() {
-    if (!ImGui::CollapsingHeader("Compare at 1\xc3\x97", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Compare at 1\xc3\x97", ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::Checkbox("Compare", &compare);
     UIProbe::item("spritePreview.compare");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("This frame next to a reference frame of another sheet, at the same whole scale");
@@ -1442,6 +1536,12 @@ void SpritePreviewWindow::drawOverlays(ImDrawList* draw, ImVec2 origin) {
         draw->AddLine(ImVec2(p.x, p.y - r), ImVec2(p.x, p.y + r + 1.0f), color, 1.0f);
     };
 
+    // a name drawn over the picture stays inside the canvas
+    const ImVec2 viewMin = draw->GetClipRectMin(), viewMax = draw->GetClipRectMax();
+    auto inView = [&](ImVec2 p, ImVec2 size) {
+        return ImVec2(std::max(viewMin.x, std::min(p.x, viewMax.x - size.x)), std::max(viewMin.y, std::min(p.y, viewMax.y - size.y)));
+    };
+
     // R41: what the agent changed, fading over 3 s
     if (agentEdit && view == View::Source && AppSettings::getPixelArtPreferences().agentEditHighlight) {
         const double age = spritePreviewNow() - agentEdit->at;
@@ -1473,7 +1573,7 @@ void SpritePreviewWindow::drawOverlays(ImDrawList* draw, ImVec2 origin) {
     if (showTrim && f) {
         const ImU32 trim = IM_COL32(255, 210, 0, 255);
         draw->AddRect(at(f->offset.x, f->offset.y), at(f->offset.x + f->rect.getWidth(), f->offset.y + f->rect.getHeight()), trim);
-        draw->AddText(ImVec2(at(f->offset.x, f->offset.y).x + 2.0f, at(f->offset.x, f->offset.y + f->rect.getHeight()).y + 1.0f), trim, "trim");
+        draw->AddText(inView(ImVec2(at(f->offset.x, f->offset.y).x + 2.0f, at(f->offset.x, f->offset.y + f->rect.getHeight()).y + 1.0f), ImGui::CalcTextSize("trim")), trim, "trim");
     }
 
     if (showSlices) {
@@ -1492,7 +1592,7 @@ void SpritePreviewWindow::drawOverlays(ImDrawList* draw, ImVec2 origin) {
                 cross(at(static_cast<float>(slice.bounds.x + slice.pivot.x), static_cast<float>(slice.bounds.y + slice.pivot.y)), slice.color);
             }
             const ImVec2 textSize = ImGui::CalcTextSize(slice.name.c_str());
-            const ImVec2 label(a.x, a.y - textSize.y - 1.0f);
+            const ImVec2 label = inView(ImVec2(a.x, a.y - textSize.y - 1.0f), ImVec2(textSize.x + 4.0f, textSize.y));
             draw->AddRectFilled(label, ImVec2(label.x + textSize.x + 4.0f, label.y + textSize.y), (slice.color & 0x00FFFFFFu) | (static_cast<ImU32>(200) << IM_COL32_A_SHIFT));
             draw->AddText(ImVec2(label.x + 2.0f, label.y), IM_COL32_WHITE, slice.name.c_str());
         }
@@ -1503,7 +1603,7 @@ void SpritePreviewWindow::drawOverlays(ImDrawList* draw, ImVec2 origin) {
         const ImVec2 p = at(f->pivot.x, f->pivot.y);
         cross(p, pivot);
         draw->AddCircle(p, 3.0f, pivot);
-        draw->AddText(ImVec2(p.x + 5.0f, p.y + 2.0f), pivot, "pivot");
+        draw->AddText(inView(ImVec2(p.x + 5.0f, p.y + 2.0f), ImGui::CalcTextSize("pivot")), pivot, "pivot");
     }
 }
 

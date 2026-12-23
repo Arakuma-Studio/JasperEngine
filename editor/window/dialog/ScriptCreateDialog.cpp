@@ -3,6 +3,7 @@
 
 #include "util/CppIdentifier.h"
 #include "ScriptCreateDialog.h"
+#include "DialogFrame.h"
 #include "window/EditorModal.h"
 #include "util/AtomicFileStream.h"
 #include "external/IconsFontAwesome6.h"
@@ -246,9 +247,7 @@ void ScriptCreateDialog::show() {
 
     ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImVec2 center = viewport->GetWorkCenter();
-    const float dialogWidth = std::min(Theme::dpi(360.0f), viewport->WorkSize.x * 0.9f);
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(dialogWidth, 0.0f), ImGuiCond_Always);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoSavedSettings |
@@ -264,6 +263,7 @@ void ScriptCreateDialog::show() {
     }
     EditorModal::message("Add a new or existing script to the selected GameObject");
     EditorModal::error(m_attachError);
+    dialogui::beginBody(24.0f);
 
     {
         int source = m_attachExisting ? 1 : 0;
@@ -338,7 +338,7 @@ void ScriptCreateDialog::show() {
             std::error_code ec;
             const fs::path relative = fs::relative(m_existingSourcePath, rootPath, ec);
             const std::string label = ec ? m_existingSourcePath.string() : relative.generic_string();
-            ImGui::TextUnformatted(label.c_str());
+            responsive::pathText(label.c_str());
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", m_existingSourcePath.string().c_str());
         }
@@ -354,7 +354,7 @@ void ScriptCreateDialog::show() {
                 std::error_code ec;
                 const fs::path relative = fs::relative(m_existingHeaderPath, m_projectPath, ec);
                 const std::string label = ec ? m_existingHeaderPath.string() : relative.generic_string();
-                ImGui::TextUnformatted(label.c_str());
+                responsive::pathText(label.c_str());
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", m_existingHeaderPath.string().c_str());
             }
@@ -384,7 +384,7 @@ void ScriptCreateDialog::show() {
             m_selectedPath = rootPath.string();
         }
 
-        if (ImGui::BeginChild("DirBrowser", ImVec2(0.0f, Theme::dpi(200.0f)), true)) {
+        if (ImGui::BeginChild("DirBrowser", ImVec2(0.0f, std::min(Theme::dpi(200.0f), std::max(ImGui::GetFontSize() * 5.0f, ImGui::GetMainViewport()->WorkSize.y * 0.3f))), true)) {
             if (ImGui::BeginTable("DirTree", 1, ImGuiTableFlags_Resizable)) {
                 ImGui::TableNextRow();
                 ImGui::TableSetColumnIndex(0);
@@ -497,35 +497,16 @@ void ScriptCreateDialog::show() {
         }
     }
 
-    ImGui::Separator();
-
-    auto cancelDialog = [this]() {
-        m_isOpen = false;
-        if (m_onCancel) m_onCancel();
-        ImGui::CloseCurrentPopup();
-    };
-
-    const float actionButtonWidth = Theme::dpi(120.0f);
-    const float actionButtonsWidth = actionButtonWidth * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-    // Unity-style button row: right-aligned, primary first
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - actionButtonsWidth));
-    const bool escapePressed = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-                               ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-
+    dialogui::endBody();
+    const std::string noName = hasBase ? std::string() : std::string(isLua ? "Type a module name." : "Type a class name.");
+    int pressed = -1;
     if (m_attachExisting) {
-        ImGui::BeginDisabled(!hasBase || !attachFilesValid);
-        if (EditorModal::button("Add", "yes", ImVec2(actionButtonWidth, 0)) ||
-                (enterPressed && hasBase && attachFilesValid)) {
-            if (finalizeAttachment(m_existingHeaderPath, m_existingSourcePath, name, m_existingScriptType))
-                ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(actionButtonWidth, 0)) || escapePressed)
-            cancelDialog();
+        const std::string problem = !attachFilesValid ? std::string(isLua ? "Choose a script file." : "Choose the script's source and header.") : noName;
+        pressed = dialogui::footer({{"Add", "yes"}, {"Cancel", "cancel"}}, problem, enterPressed);
+        if (pressed == 0 && finalizeAttachment(m_existingHeaderPath, m_existingSourcePath, name, m_existingScriptType)) ImGui::CloseCurrentPopup();
     } else {
-        ImGui::BeginDisabled(!hasBase);
-        if (EditorModal::button("Create and Add", "yes", ImVec2(actionButtonWidth, 0)) || (enterPressed && hasBase)) {
+        pressed = dialogui::footer({{"Create and Add", "yes"}, {"Cancel", "cancel"}}, noName, enterPressed);
+        if (pressed == 0) {
             if (anyCreateFileExists) {
                 m_attachError.clear();
                 ImGui::OpenPopup("Script Files Already Exist");
@@ -534,18 +515,19 @@ void ScriptCreateDialog::show() {
                 ImGui::CloseCurrentPopup();
             }
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(actionButtonWidth, 0)) || escapePressed)
-            cancelDialog();
+    }
+    if (pressed == 1) {
+        m_isOpen = false;
+        if (m_onCancel) m_onCancel();
+        ImGui::CloseCurrentPopup();
     }
 
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(dialogWidth, 0.0f), ImGuiCond_Always);
     ImGuiWindowFlags alertFlags = ImGuiWindowFlags_AlwaysAutoResize |
                                   ImGuiWindowFlags_NoSavedSettings |
                                   ImGuiWindowFlags_Modal;
     if (EditorModal::begin("Script Files Already Exist", nullptr, alertFlags)) {
+        dialogui::beginBody(24.0f);
         if (allCreateFilesExist) {
             ImGui::TextUnformatted("These script files already exist.\nAdd them unchanged or replace their contents?");
             EditorModal::message("These script files already exist. Add them unchanged or replace their contents?");
@@ -558,36 +540,27 @@ void ScriptCreateDialog::show() {
             ImGui::TextWrapped("%s", m_attachError.c_str());
             ImGui::PopStyleColor();
         }
-        ImGui::Separator();
-
-        const float alertButtonWidth = Theme::dpi(105.0f);
-        const int alertButtonCount = allCreateFilesExist ? 3 : 2;
-        const float alertButtonsWidth = alertButtonWidth * alertButtonCount +
-            ImGui::GetStyle().ItemSpacing.x * (alertButtonCount - 1);
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - alertButtonsWidth));
-
-        if (allCreateFilesExist) {
-            if (EditorModal::button("Add Existing", "yes", ImVec2(alertButtonWidth, 0))) {
-                const ScriptType type = m_creationKind == CreationKind::LUA
-                    ? ScriptType::LUA
-                    : ScriptType::CPP;
-                const std::string attachName = type == ScriptType::CPP
-                    ? inferClassName(headerPath, name)
-                    : name;
-                if (finalizeAttachment(headerPath, sourcePath, attachName, type))
-                    ImGui::CloseCurrentPopup();
-            }
-            ImGui::SameLine();
+        dialogui::endBody();
+        // Enter never replaces the files
+        const int answer = allCreateFilesExist
+            ? dialogui::footer({{"Add Existing", "yes"}, {"Replace Files", "no", true}, {"Cancel", "cancel"}})
+            : dialogui::footer({{"Replace Files", "yes", true}, {"Cancel", "cancel"}}, {}, false, 1);
+        const int choice = answer < 0 ? -1 : allCreateFilesExist ? answer : answer + 1;
+        if (choice == 0) {
+            const ScriptType type = m_creationKind == CreationKind::LUA
+                ? ScriptType::LUA
+                : ScriptType::CPP;
+            const std::string attachName = type == ScriptType::CPP
+                ? inferClassName(headerPath, name)
+                : name;
+            if (finalizeAttachment(headerPath, sourcePath, attachName, type))
+                ImGui::CloseCurrentPopup();
         }
-
-        if (EditorModal::button("Replace Files", allCreateFilesExist ? "no" : "yes", ImVec2(alertButtonWidth, 0))) {
+        if (choice == 1) {
             finalizeCreation(headerPath, sourcePath, name);
             ImGui::CloseCurrentPopup();
         }
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(alertButtonWidth, 0))) {
-            ImGui::CloseCurrentPopup();
-        }
+        if (choice == 2) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 

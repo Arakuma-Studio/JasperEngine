@@ -79,7 +79,7 @@ namespace animwindowdriver {
         "drag", "ease", "delete", "copy", "paste", "duplicate", "key", "add_key", "add_property", "set_value", "remove_track",
         "rebind", "frame_rate", "snap_keys", "time_format", "preview_model", "add_event", "select_event", "event",
         "drag_event", "delete_event", "create_clip", "extract", "list_paths", "entity_mode_entries", "entity_move_frame",
-        "brief", "view", "curve_visible", "frame_curves", "curve_drag", "record", "gizmo", "inspector", "morph",
+        "brief", "view", "curve_visible", "search", "frame_curves", "curve_drag", "record", "gizmo", "inspector", "morph",
         "lattice_drag", "curve_select", "drop", "add_cue", "select_cue", "cue", "drag_cue", "delete_cue", "align_cue", "drop_sounds",
         "command", "entity_audio_action", "entity_select_frame", "entity_command", "entity_time", "entity_play"};
 
@@ -673,6 +673,8 @@ inline bool jasperengine::editor::AnimationWindowClipTestAccess::drive(Animation
         self.view = name == "curves" ? AnimationWindowClip::View::Curves : AnimationWindowClip::View::Dopesheet;
         self.saveSettings();
     }
+    // the property search over the rows
+    if (hook.contains("search")) self.rowFilter = hook["search"].is_string() ? hook["search"].get<std::string>() : std::string();
     if (hook.contains("curve_visible")){
         // a curve's visibility toggle: {track, component, visible}
         const nlohmann::json& toggle = hook["curve_visible"];

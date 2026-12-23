@@ -119,8 +119,9 @@ thumbnail work begins, then commits twice, as a step whose warmup committed firs
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor
 there (`CrashLeftovers.*` in `editor/tests/hub/HubTest.cpp`, `tools/mcp/tests/test_crash_leftovers.py`).
 `JASPER_UI_LAYOUT_AUDIT=<file>` has the editor write, each time they change, the layout findings of its last frame
-(`editor/util/UiLayoutAudit.h`): text drawn over other text, text cut off by its box and labels wider than their
-widget, read from the frame's glyphs and ImGui's label hooks; a UI sweep opens each surface at several UI scales and
+(`editor/util/UiLayoutAudit.h`): text drawn over other text, text cut off by its box, labels wider than their
+widget, values cut to their field, widgets past their panel's or column's edge and windows off the screen, read from the
+frame's glyphs and ImGui's hooks (the first report is written even when it is clean: no file means it did not run); a UI sweep opens each surface at several UI scales and
 window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAuditTest.cpp`).
 
 ### HTML UI, MCP, smoke, web

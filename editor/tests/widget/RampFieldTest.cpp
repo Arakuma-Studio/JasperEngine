@@ -11,6 +11,8 @@
 #include "math/Vector3.h"
 #include "titleart/render/TitleRenderServices.h"
 
+#include "util/UiLayoutAudit.h"
+
 #include "imgui.h"
 
 #include <gtest/gtest.h>
@@ -423,6 +425,40 @@ TEST(RampFieldTest, MixedTargetsStripeTheBarAndAnEditSetsAll) {
     second = step.value;
     EXPECT_TRUE(ramp::sameGradient(first, second));
     EXPECT_EQ(second.stops.size(), 3u);
+}
+
+// The stop's fields wrap in a narrow Inspector instead of running off its edge. Red control: the same
+// tools on one row report "outside" under 330 px.
+TEST(RampFieldTest, ANarrowFieldKeepsItsToolsInside) {
+    ImGuiContext* previous = ImGui::GetCurrentContext();
+    ImGuiContext* context = ImGui::CreateContext();
+    ImGui::SetCurrentContext(context);
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(800, 600);
+    unsigned char* pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    UiLayoutAudit::setRecording(true);
+    for (const float panel : {180.0f, 220.0f, 260.0f, 340.0f, 520.0f}) {
+        ta::TitleGradient shown = threeStops();
+        for (int frame = 0; frame < 3; frame++) {
+            UiLayoutAudit::takeLabelFindings();
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(10, 10));
+            ImGui::SetNextWindowSize(ImVec2(panel, 300));
+            ImGui::Begin("Ramp", nullptr, ImGuiWindowFlags_NoSavedSettings);
+            ui::RampFieldOptions options;
+            ui::rampField("##ramp", shown, options);
+            ImGui::End();
+            ImGui::Render();
+        }
+        for (const UiLayoutAudit::Finding& f : UiLayoutAudit::takeLabelFindings()) ADD_FAILURE() << panel << " px: " << f.kind << " \"" << f.text << "\" at " << f.x0;
+        for (const UiLayoutAudit::Finding& f : UiLayoutAudit::analyze(*ImGui::GetDrawData())) ADD_FAILURE() << panel << " px: " << f.kind << " \"" << f.text << "\"";
+    }
+    UiLayoutAudit::setRecording(false);
+    ImGui::DestroyContext(context);
+    ImGui::SetCurrentContext(previous);
 }
 
 }  // namespace RampFieldTest_cpp

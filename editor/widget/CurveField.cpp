@@ -12,6 +12,8 @@
 #include "external/IconsFontAwesome6.h"
 #include "math/CurveJson.h"
 #include "particles/ParticleModules.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "imgui_internal.h"
 
@@ -331,7 +333,11 @@ EditPhase minMaxCurveField(const char* id, particles::MinMaxCurve& value, const 
     }
     // Unity's mode triangle
     ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_CARET_DOWN "##mode")) ImGui::OpenPopup("##minMaxMode");
+    // as wide as the room kept for it above: with its own padding it ran past the panel
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
+    const bool openModes = ImGui::Button(ICON_FA_CARET_DOWN "##mode", ImVec2(ImGui::GetFrameHeight(), 0.0f));
+    ImGui::PopStyleVar();
+    if (openModes) ImGui::OpenPopup("##minMaxMode");
     if (ImGui::BeginPopup("##minMaxMode")) {
         struct ModeItem {
             const char* label;
@@ -485,9 +491,12 @@ void CurveWindow::close() {
 }
 
 void CurveWindow::drawPresets() {
+    responsive::Flow row;
+    row.nextText("Presets");
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Presets");
-    ImGui::SameLine();
     const char* preview = activeLibrary < loaded.size() ? loaded[activeLibrary].name.c_str() : "(none)";
+    row.next(Theme::dpi(140.0f));
     ImGui::SetNextItemWidth(Theme::dpi(140.0f));
     if (ImGui::BeginCombo("##presetLibrary", preview)) {
         for (size_t i = 0; i < loaded.size(); i++) {
@@ -498,7 +507,7 @@ void CurveWindow::drawPresets() {
     }
     if (activeLibrary >= loaded.size()) return;
     CurvePresetLibrary& library = loaded[activeLibrary];
-    ImGui::SameLine();
+    row.nextButton("Save Current as Preset");
     ImGui::BeginDisabled(library.readOnly || curves.empty());
     if (ImGui::Button("Save Current as Preset")) {
         std::string error;
@@ -508,10 +517,19 @@ void CurveWindow::drawPresets() {
     if (library.readOnly && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("%s", library.scope == CurveLibraryScope::BuiltIn ? "Pick a user or project library to save into" : library.warning.c_str());
     }
-    // the strip: a thumbnail per preset, a click applies it mapped onto the range
+    // a thumbnail per preset, a click applies it mapped onto the range: rows of them, two in view and
+    // the rest by scrolling, so a long library leaves the graph its room
     const float thumb = Theme::dpi(44.0f);
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float line = thumb * 0.6f + ImGui::GetStyle().ItemSpacing.y;
+    const float room = ImGui::GetContentRegionAvail().x;
+    const auto perRow = [&](float width) { return std::max(1, (int)std::floor((width + spacing) / (thumb + spacing))); };
+    int rows = ((int)library.presets.size() + perRow(room) - 1) / perRow(room);
+    const bool scrolls = rows > 2;
+    if (scrolls) ImGui::BeginChild("##presetRows", ImVec2(0.0f, line * 2.0f), ImGuiChildFlags_None);
+    const int columns = perRow(ImGui::GetContentRegionAvail().x);
     for (size_t i = 0; i < library.presets.size(); i++) {
-        if (i > 0) ImGui::SameLine();
+        if ((int)i % columns != 0) ImGui::SameLine();
         ImGui::PushID((int)i);
         const ImVec2 min = ImGui::GetCursorScreenPos();
         if (ImGui::InvisibleButton("##preset", ImVec2(thumb, thumb * 0.6f)) && !curves.empty()) {
@@ -535,6 +553,7 @@ void CurveWindow::drawPresets() {
         }
         ImGui::PopID();
     }
+    if (scrolls) ImGui::EndChild();
 }
 
 std::vector<CurveBinding> CurveWindow::bindings() {
@@ -597,8 +616,10 @@ void CurveWindow::show() {
     const std::string windowTitle = title + "###" + WINDOW_NAME;
     if (ImGui::Begin(windowTitle.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
         windowFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        const float presetsHeight = Theme::dpi(44.0f) * 0.6f + ImGui::GetFrameHeightWithSpacing() * 2.0f;
-        const float graphHeight = std::max(Theme::dpi(80.0f), ImGui::GetContentRegionAvail().y - presetsHeight - ImGui::GetFrameHeightWithSpacing() * 2.0f);
+        // the graph takes what the rows under it left last frame (they wrap in a narrow window)
+        if (controlsHeight <= 0.0f) controlsHeight = Theme::dpi(44.0f) * 0.6f + ImGui::GetFrameHeightWithSpacing() * 4.0f;
+        const float top = ImGui::GetCursorPosY();
+        const float graphHeight = std::max(Theme::dpi(80.0f), ImGui::GetContentRegionAvail().y - controlsHeight);
         std::vector<CurveBinding> shown = bindings();
         const CurveEditorResult result = editor.draw("##curveEditor", shown, ImVec2(0.0f, graphHeight));
         if (result.began && !gestureOpen) beginGesture();
@@ -619,7 +640,8 @@ void CurveWindow::show() {
         }
         ImGui::Separator();
         drawPresets();
-        if (!warning.empty()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", warning.c_str());
+        if (!warning.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), warning.c_str());
+        controlsHeight = ImGui::GetCursorPosY() - top - graphHeight;
     }
     ImGui::End();
     if (!open) {

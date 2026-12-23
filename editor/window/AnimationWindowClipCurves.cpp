@@ -653,7 +653,7 @@ void AnimationWindowClip::drawCurves(SceneProject* sceneProject, ImVec2 origin, 
         ImGui::SetItemTooltip("%s", anyVisible ? "Hide this property's curves" : "Show this property's curves");
         ImGui::SameLine();
         if (row.missing) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
-        if (ImGui::Selectable(row.leaf.c_str(), false)){
+        if (ImGui::Selectable(rowText(row, ImGui::GetContentRegionAvail().x).c_str(), false, 0, clipui::rowSize())){
             // the property's keys (as a click on a dopesheet label), its curves framed
             std::vector<KeyId> ids;
             for (const ClipKey& key : track.keys) ids.push_back(keyIdOf(track, key.time));
@@ -1065,7 +1065,10 @@ void AnimationWindowClip::drawCurves(SceneProject* sceneProject, ImVec2 origin, 
         const CurvePoint& point = points[(size_t)hoveredPoint];
         const ClipTrackData& track = data.tracks[point.track];
         const std::vector<std::string> names = track.channel == ClipChannel::Morph ? componentLabels(point.track) : std::vector<std::string>();
-        ImGui::SetTooltip("%s %s\n%s\n%.4g%s", rows[(size_t)std::max(0, rowOfTrack(point.track))].leaf.c_str(),
+        const int row = rowOfTrack(point.track);
+        // (a curve whose row the property search leaves out)
+        const std::string rowName = row >= 0 ? rows[(size_t)row].leaf : ClipValidation::trackLabel(track);
+        ImGui::SetTooltip("%s %s\n%s\n%.4g%s", rowName.c_str(),
                           clipcurves::componentLabel(track, (size_t)point.component, names).c_str(),
                           clipui::formatBoth(point.time, fps, showFrames).c_str(), point.value,
                           clipui::isAngleTrack(track) ? " deg" : "");

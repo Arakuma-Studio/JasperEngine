@@ -7,6 +7,8 @@
 #include "shortcuts/CommandCatalog.h"
 #include <cstdio>
 #include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIUtils.h"
 #include "App.h"
 #include "Out.h"
@@ -154,16 +156,6 @@ bool toolbarButton(const char* label, bool toggledOn = false, const char* toolti
         ImGui::SetTooltip("%s", tooltip);
     }
     return pressed;
-}
-
-void toolbarSeparator() {
-    ImGui::SameLine();
-    ImVec2 pos = ImGui::GetCursorScreenPos();
-    float h = ImGui::GetFrameHeight();
-    ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x, pos.y + h * 0.15f), ImVec2(pos.x, pos.y + h * 0.85f),
-                                        ImGui::GetColorU32(Theme::Colors::ToolbarBorder), Theme::dpi(1.0f));
-    ImGui::Dummy(ImVec2(Theme::dpi(1.0f), h));
-    ImGui::SameLine();
 }
 
 std::string countLabel(size_t count) {
@@ -564,16 +556,20 @@ void ConsoleWindow::selectEventObject(const std::string& message) {
 
 void ConsoleWindow::rebuildRows() {
     rows.clear();
+    shownMessages = 0;
+    std::fill(std::begin(matchingCounts), std::end(matchingCounts), size_t(0));
     // Collapse merges every identical message (same type, category and text) into the
     // row of its first occurrence, like Unity.
     std::unordered_map<std::string, size_t> collapsedRows;
 
     for (size_t i = 0; i < logs.size(); i++) {
         const LogData& log = logs[i];
-        if (!severityFilters[log.severity]) continue;
         if (!hiddenCategories.empty() && hiddenCategories.count(log.category)) continue;
         if (eventsOnly && log.category != "events") continue;
         if (!passTextFilter(log.message.c_str())) continue;
+        matchingCounts[log.severity]++;
+        if (!severityFilters[log.severity]) continue;
+        shownMessages++;
 
         if (collapse) {
             // same type, category and text
@@ -659,86 +655,84 @@ void ConsoleWindow::updatePlayState() {
     }
 }
 
+void ConsoleWindow::loadOptions() {
+    // the Console is made before the settings are read
+    if (optionsLoaded) return;
+    optionsLoaded = true;
+    const ConsoleSettings settings = AppSettings::getConsoleSettings();
+    collapse = settings.collapse;
+    clearOnPlay = settings.clearOnPlay;
+    errorPause = settings.errorPause;
+    severityFilters[SEVERITY_LOG] = settings.showLogs;
+    severityFilters[SEVERITY_WARNING] = settings.showWarnings;
+    severityFilters[SEVERITY_ERROR_MESSAGE] = settings.showErrors;
+    detailsHeight = settings.detailsHeight;
+    detailsShare = settings.detailsShare;
+    needsRebuild = true;
+}
+
+void ConsoleWindow::saveOptions() const {
+    ConsoleSettings settings;
+    settings.collapse = collapse;
+    settings.clearOnPlay = clearOnPlay;
+    settings.errorPause = errorPause;
+    settings.showLogs = severityFilters[SEVERITY_LOG];
+    settings.showWarnings = severityFilters[SEVERITY_WARNING];
+    settings.showErrors = severityFilters[SEVERITY_ERROR_MESSAGE];
+    settings.detailsHeight = detailsHeight;
+    settings.detailsShare = detailsShare;
+    AppSettings::setConsoleSettings(settings);
+    AppSettings::saveSettings();
+}
+
+void ConsoleWindow::setEventsOnly(bool enabled) {
+    if (enabled == eventsOnly) return;
+    eventsOnly = enabled;
+    if (eventsOnly && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info) {
+        EventTrace::setLogging(true);
+        eventsTurnedOn = true;
+    } else if (!eventsOnly && eventsTurnedOn) {
+        EventTrace::setLogging(false);
+        eventsTurnedOn = false;
+    }
+    needsRebuild = true;
+}
+
+void ConsoleWindow::showCategoryItems() {
+    if (ImGui::MenuItem("Everything", nullptr, false, !hiddenCategories.empty())) {
+        hiddenCategories.clear();
+        needsRebuild = true;
+    }
+    if (ImGui::MenuItem("Nothing", nullptr, false, hiddenCategories.size() != seenCategories.size())) {
+        hiddenCategories = seenCategories;
+        needsRebuild = true;
+    }
+    ImGui::Separator();
+    for (const std::string& category : seenCategories) {
+        bool shown = hiddenCategories.count(category) == 0;
+        if (ImGui::MenuItem(category.empty() ? "(none)" : category.c_str(), nullptr, &shown, true)) {
+            if (shown) hiddenCategories.erase(category);
+            else hiddenCategories.insert(category);
+            needsRebuild = true;
+        }
+    }
+}
+
 void ConsoleWindow::showToolbar() {
     ImGuiStyle& style = ImGui::GetStyle();
     const float barPadY = Theme::dpi(2.0f);
     const float barPadX = Theme::dpi(4.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(Theme::dpi(6.0f), Theme::dpi(2.0f)));
-    const float frameH = ImGui::GetFrameHeight();
-    const float barH = frameH + barPadY * 2.0f;
-
-    ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImVec2 barMin = ImGui::GetCursorScreenPos();
-    ImVec2 barMax = ImVec2(barMin.x + ImGui::GetContentRegionAvail().x, barMin.y + barH);
-    dl->AddRectFilled(barMin, barMax, ImGui::GetColorU32(Theme::Colors::ToolbarBackground));
-    dl->AddLine(ImVec2(barMin.x, barMax.y - 0.5f), ImVec2(barMax.x, barMax.y - 0.5f), ImGui::GetColorU32(Theme::Colors::ToolbarBorder), Theme::dpi(1.0f));
-
-    ImGui::SetCursorScreenPos(ImVec2(barMin.x + barPadX, barMin.y + barPadY));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Theme::dpi(2.0f), style.ItemSpacing.y));
+    const float frameH = ImGui::GetFrameHeight();
+    const float gap = Theme::dpi(6.0f);
 
-    if (toolbarButton("Clear", false, "Clear all messages")) {
-        // and what Out keeps for structured reads (the MCP console tools)
-        Out::clearConsole();
-    }
-    toolbarSeparator();
-    if (toolbarButton("Collapse", collapse, "Merge identical messages into one row with a count")) {
-        collapse = !collapse;
-        needsRebuild = true;
-    }
-    ImGui::SameLine();
-    if (toolbarButton("Clear on Play", clearOnPlay, "Clear the Console when entering Play mode")) {
-        clearOnPlay = !clearOnPlay;
-    }
-    ImGui::SameLine();
-    if (toolbarButton("Error Pause", errorPause, "Pause Play mode when an error is logged")) {
-        errorPause = !errorPause;
-    }
-    toolbarSeparator();
-    if (toolbarButton(hiddenCategories.empty() ? "Category " ICON_FA_CARET_DOWN : "Category* " ICON_FA_CARET_DOWN,
-                      !hiddenCategories.empty(), "Show messages of these log categories")) {
-        ImGui::OpenPopup("##ConsoleCategories");
-    }
-    ImGui::SameLine();
-    // Events: the Event dispatch trace alone, turned on while shown (script-debugging R36)
-    if (toolbarButton("Events", eventsOnly, "Show only the events log (every Event dispatch: sender, listeners, arguments) and "
-                                            "log it while this is on; click a line to select its GameObject")) {
-        eventsOnly = !eventsOnly;
-        if (eventsOnly && Logger::categoryLevel(logCategoryEvents()) > LogLevel::Info) {
-            EventTrace::setLogging(true);
-            eventsTurnedOn = true;
-        } else if (!eventsOnly && eventsTurnedOn) {
-            EventTrace::setLogging(false);
-            eventsTurnedOn = false;
-        }
-        needsRebuild = true;
-    }
-    if (ImGui::BeginPopup("##ConsoleCategories")) {
-        if (ImGui::MenuItem("Everything", nullptr, false, !hiddenCategories.empty())) {
-            hiddenCategories.clear();
-            needsRebuild = true;
-        }
-        if (ImGui::MenuItem("Nothing", nullptr, false, hiddenCategories.size() != seenCategories.size())) {
-            hiddenCategories = seenCategories;
-            needsRebuild = true;
-        }
-        ImGui::Separator();
-        for (const std::string& category : seenCategories) {
-            bool shown = hiddenCategories.count(category) == 0;
-            if (ImGui::MenuItem(category.empty() ? "(none)" : category.c_str(), nullptr, &shown, true)) {
-                if (shown) hiddenCategories.erase(category);
-                else hiddenCategories.insert(category);
-                needsRebuild = true;
-            }
-        }
-        ImGui::EndPopup();
-    }
-
-    // Right side: search field, then the Log / Warning / Error counters.
-    struct Counter { Severity severity; LogType iconType; const char* tooltip; };
+    // the Log / Warning / Error counters: always at the right end of the bar
+    struct Counter { Severity severity; LogType iconType; const char* what; };
     const Counter counters[] = {
-        { SEVERITY_LOG, LogType::Info, "Show log messages" },
-        { SEVERITY_WARNING, LogType::Warning, "Show warnings" },
-        { SEVERITY_ERROR_MESSAGE, LogType::Error, "Show errors" },
+        { SEVERITY_LOG, LogType::Info, "log messages" },
+        { SEVERITY_WARNING, LogType::Warning, "warnings" },
+        { SEVERITY_ERROR_MESSAGE, LogType::Error, "errors" },
     };
     const float iconGap = Theme::dpi(4.0f);
     std::string counterLabels[SEVERITY_COUNT];
@@ -748,18 +742,96 @@ void ConsoleWindow::showToolbar() {
         counterLabels[i] = countLabel(severityCounts[counters[i].severity]);
         counterWidths[i] = ImGui::CalcTextSize(logIcon(counters[i].iconType)).x + iconGap +
                            ImGui::CalcTextSize(counterLabels[i].c_str()).x + style.FramePadding.x * 2.0f;
-        countersWidth += counterWidths[i] + Theme::dpi(2.0f);
+        countersWidth += counterWidths[i] + (i ? style.ItemSpacing.x : 0.0f);
     }
+
+    // the tools, least needed first into the "»" menu when the bar is narrow
+    bool openCategories = false;
+    responsive::OverflowBar bar("##ConsoleTools");
+    float toolsWidth = 0.0f;
+    float pinnedWidth = textfit::buttonWidth("\xC2\xBB");
+    auto addTool = [&](const char* label, int priority, bool on, const char* tooltip, std::function<void()> run) {
+        const float width = textfit::buttonWidth(label);
+        toolsWidth += width + style.ItemSpacing.x;
+        if (priority >= 90) pinnedWidth += width + style.ItemSpacing.x;
+        bar.add(width, priority, [=]() { if (toolbarButton(label, on, tooltip)) run(); },
+                [=]() {
+                    if (ImGui::MenuItem(label, nullptr, on)) run();
+                    ImGui::SetItemTooltip("%s", tooltip);
+                });
+    };
+    auto addSeparator = [&](int priority) {
+        const float width = Theme::dpi(1.0f);
+        toolsWidth += width + style.ItemSpacing.x;
+        bar.add(width, priority, [frameH]() {
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x, pos.y + frameH * 0.15f), ImVec2(pos.x, pos.y + frameH * 0.85f),
+                                                ImGui::GetColorU32(Theme::Colors::ToolbarBorder), Theme::dpi(1.0f));
+            ImGui::Dummy(ImVec2(Theme::dpi(1.0f), frameH));
+        }, nullptr);
+    };
+    // (Out::clearConsole also clears what it keeps for structured reads, the MCP console tools)
+    addTool("Clear", 100, false, "Clear all messages", []() { Out::clearConsole(); });
+    addSeparator(90);
+    addTool("Collapse", 90, collapse, "Merge identical messages into one row with a count", [this]() {
+        collapse = !collapse;
+        needsRebuild = true;
+        saveOptions();
+    });
+    addTool("Clear on Play", 60, clearOnPlay, "Clear the Console when entering Play mode", [this]() {
+        clearOnPlay = !clearOnPlay;
+        saveOptions();
+    });
+    addTool("Error Pause", 70, errorPause, "Pause Play mode when an error is logged", [this]() {
+        errorPause = !errorPause;
+        saveOptions();
+    });
+    addSeparator(50);
+    {
+        const char* label = hiddenCategories.empty() ? "Category " ICON_FA_CARET_DOWN : "Category* " ICON_FA_CARET_DOWN;
+        const float width = textfit::buttonWidth(label);
+        toolsWidth += width + style.ItemSpacing.x;
+        bar.add(width, 50, [&openCategories, this, label]() {
+            if (toolbarButton(label, !hiddenCategories.empty(), "Show messages of these log categories")) openCategories = true;
+        }, [this]() {
+            if (ImGui::BeginMenu("Category")) {
+                showCategoryItems();
+                ImGui::EndMenu();
+            }
+        });
+    }
+    // Events: the Event dispatch trace alone, turned on while shown (script-debugging R36)
+    addTool("Events", 40, eventsOnly, "Show only the events log (every Event dispatch: sender, listeners, arguments) and "
+                                      "log it while this is on; click a line to select its GameObject",
+            [this]() { setEventsOnly(!eventsOnly); });
+
+    // one row while the main tools, a readable search field and the counters fit, else the search
+    // on a row of its own
+    const ImVec2 barMin = ImGui::GetCursorScreenPos();
+    const float barW = ImGui::GetContentRegionAvail().x;
+    const float room = barW - barPadX * 2.0f;
+    const float searchMin = Theme::dpi(110.0f);
+    const bool oneRow = pinnedWidth + searchMin + countersWidth + gap * 2.0f <= room;
+    const float searchWidth = oneRow ? std::clamp(room - countersWidth - gap * 2.0f - toolsWidth, searchMin, Theme::dpi(220.0f)) : room;
+    const float barH = (frameH + barPadY * 2.0f) + (oneRow ? 0.0f : frameH + barPadY);
+    const ImVec2 barMax(barMin.x + barW, barMin.y + barH);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(barMin, barMax, ImGui::GetColorU32(Theme::Colors::ToolbarBackground));
+    dl->AddLine(ImVec2(barMin.x, barMax.y - 0.5f), ImVec2(barMax.x, barMax.y - 0.5f), ImGui::GetColorU32(Theme::Colors::ToolbarBorder), Theme::dpi(1.0f));
 
     const float rightEdge = barMax.x - barPadX;
-    const float searchWidth = std::min(Theme::dpi(220.0f), std::max(Theme::dpi(90.0f), (rightEdge - barMin.x) * 0.3f));
-    const float searchX = rightEdge - countersWidth - Theme::dpi(6.0f) - searchWidth;
-
-    ImGui::SameLine();
-    if (searchX > ImGui::GetCursorScreenPos().x) {
-        ImGui::SetCursorScreenPos(ImVec2(searchX, barMin.y + barPadY));
+    const float countersX = std::max(barMin.x + barPadX, rightEdge - countersWidth);
+    ImGui::SetCursorScreenPos(ImVec2(barMin.x + barPadX, barMin.y + barPadY));
+    bar.draw(barPadX + countersWidth + gap + (oneRow ? searchWidth + gap : 0.0f));
+    if (openCategories) ImGui::OpenPopup("##ConsoleCategories");
+    if (ImGui::BeginPopup("##ConsoleCategories")) {
+        showCategoryItems();
+        ImGui::EndPopup();
     }
-    bool prevMatchCase = searchMatchCase;
+
+    if (oneRow) ImGui::SetCursorScreenPos(ImVec2(countersX - gap - searchWidth, barMin.y + barPadY));
+    else ImGui::SetCursorScreenPos(ImVec2(barMin.x + barPadX, barMin.y + barPadY * 2.0f + frameH));
+    const bool prevMatchCase = searchMatchCase;
     const bool focusSearchNow = focusSearchRequested;
     focusSearchRequested = false;
     if (UIUtils::searchInput("##console_search", "Search", filter.InputBuf, IM_ARRAYSIZE(filter.InputBuf), focusSearchNow, &searchMatchCase, searchWidth)) {
@@ -770,13 +842,15 @@ void ConsoleWindow::showToolbar() {
         needsRebuild = true;
     }
 
-    ImGui::SameLine(0.0f, Theme::dpi(6.0f));
+    float x = countersX;
     for (int i = 0; i < SEVERITY_COUNT; i++) {
         bool& enabled = severityFilters[counters[i].severity];
+        ImGui::SetCursorScreenPos(ImVec2(x, barMin.y + barPadY));
+        x += counterWidths[i] + style.ItemSpacing.x;
         ImGui::PushID(i);
         ImVec4 iconCol = logIconColor(counters[i].iconType);
         if (!enabled) iconCol.w *= 0.45f;
-        ImVec2 pos = ImGui::GetCursorScreenPos();
+        const ImVec2 pos = ImGui::GetCursorScreenPos();
         ImGui::PushStyleColor(ImGuiCol_Button, enabled ? Theme::Colors::ButtonActivated : ImVec4(0, 0, 0, 0));
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, enabled ? Theme::Colors::ButtonActivated : Theme::Colors::IconButtonHovered);
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::Colors::IconButtonActive);
@@ -784,11 +858,15 @@ void ConsoleWindow::showToolbar() {
         if (ImGui::Button("##counter", ImVec2(counterWidths[i], frameH))) {
             enabled = !enabled;
             needsRebuild = true;
+            saveOptions();
         }
         ImGui::PopStyleVar();
         ImGui::PopStyleColor(3);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
-            ImGui::SetTooltip("%s", counters[i].tooltip);
+            const size_t all = severityCounts[counters[i].severity];
+            const size_t matching = matchingCounts[counters[i].severity];
+            if (matching < all) ImGui::SetTooltip("%s %s (%zu of %zu match the filters)", enabled ? "Hide" : "Show", counters[i].what, matching, all);
+            else ImGui::SetTooltip("%s %s (%zu)", enabled ? "Hide" : "Show", counters[i].what, all);
         }
         const char* icon = logIcon(counters[i].iconType);
         ImVec2 textPos(pos.x + style.FramePadding.x, pos.y + (frameH - ImGui::GetTextLineHeight()) * 0.5f);
@@ -796,7 +874,6 @@ void ConsoleWindow::showToolbar() {
         textPos.x += ImGui::CalcTextSize(icon).x + iconGap;
         dl->AddText(textPos, ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled), counterLabels[i].c_str());
         ImGui::PopID();
-        if (i + 1 < SEVERITY_COUNT) ImGui::SameLine();
     }
 
     ImGui::PopStyleVar(2);
@@ -804,9 +881,50 @@ void ConsoleWindow::showToolbar() {
     ImGui::Dummy(ImVec2(0.0f, 0.0f));
 }
 
-void ConsoleWindow::showList(float height) {
+std::string ConsoleWindow::filterSummary() const {
+    std::string text;
+    auto add = [&text](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
+    if (!severityFilters[SEVERITY_LOG]) add("logs off");
+    if (!severityFilters[SEVERITY_WARNING]) add("warnings off");
+    if (!severityFilters[SEVERITY_ERROR_MESSAGE]) add("errors off");
+    if (eventsOnly) add("Events only");
+    if (!hiddenCategories.empty()) add(hiddenCategories.size() == 1 ? "1 category off" : std::to_string(hiddenCategories.size()) + " categories off");
+    if (filter.IsActive()) add(std::string("search \"") + filter.InputBuf + "\"");
+    return text;
+}
+
+void ConsoleWindow::showAllMessages() {
+    for (bool& shown : severityFilters) shown = true;
+    hiddenCategories.clear();
+    setEventsOnly(false);
+    filter.Clear();
+    needsRebuild = true;
+    saveOptions();
+}
+
+void ConsoleWindow::showFilterBar() {
+    if (shownMessages == logs.size()) return;
+    const float padX = Theme::dpi(8.0f);
+    const ImVec2 min = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float height = ImGui::GetTextLineHeight() + Theme::dpi(4.0f);
+    ImGui::GetWindowDrawList()->AddRectFilled(min, ImVec2(min.x + width, min.y + height), ImGui::GetColorU32(Theme::Colors::RowBackgroundAlt));
+    const std::string text = "Showing " + std::to_string(shownMessages) + " of " + std::to_string(logs.size()) + ": " + filterSummary();
+    const float buttonWidth = textfit::buttonWidth("Show All");
+    ImGui::SetCursorScreenPos(ImVec2(min.x + padX, min.y + Theme::dpi(2.0f)));
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+    textfit::text(text.c_str(), std::max(1.0f, width - padX * 2.0f - buttonWidth));
+    ImGui::PopStyleColor();
+    ImGui::SetCursorScreenPos(ImVec2(min.x + width - buttonWidth - Theme::dpi(4.0f), min.y + Theme::dpi(2.0f)));
+    if (ImGui::SmallButton("Show All")) showAllMessages();
+    ImGui::SetItemTooltip("Turn every filter off");
+    ImGui::SetCursorScreenPos(ImVec2(min.x, min.y + height));
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
+}
+
+void ConsoleWindow::showList(const ImVec2& size) {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
-    ImGui::BeginChild("##ConsoleList", ImVec2(0, height), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav);
+    ImGui::BeginChild("##ConsoleList", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoNav);
     ImGui::PopStyleVar();
 
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -817,8 +935,12 @@ void ConsoleWindow::showList(float height) {
 
     int selectedRow = -1;
     if (hasSelection) {
-        for (size_t i = 0; i < rows.size(); i++) {
-            if (logs[rows[i].logIndex].id == selectedLogId) { selectedRow = static_cast<int>(i); break; }
+        // the rows are in the order of their ids
+        const auto found = std::lower_bound(rows.begin(), rows.end(), selectedLogId, [this](const Row& row, uint64_t id) {
+            return row.logIndex < logs.size() && logs[row.logIndex].id < id;
+        });
+        if (found != rows.end() && found->logIndex < logs.size() && logs[found->logIndex].id == selectedLogId) {
+            selectedRow = static_cast<int>(found - rows.begin());
         }
     }
 
@@ -845,6 +967,8 @@ void ConsoleWindow::showList(float height) {
     const ImU32 detailCol = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImU32 badgeBg = ImGui::GetColorU32(style.Colors[ImGuiCol_Button]);
     const float iconColumn = ImGui::GetFontSize() + Theme::dpi(10.0f);
+
+    const ImU32 hitBg = ImGui::GetColorU32(ImGuiCol_TextSelectedBg);
 
     int clickedRow = -1;
     int doubleClickedRow = -1;
@@ -902,14 +1026,31 @@ void ConsoleWindow::showList(float height) {
 
             const std::string text = firstLine(log.message);
             ImVec2 textPos(min.x + iconColumn, min.y + textOffsetY);
-            ImVec4 clip(textPos.x, min.y, textRight, max.y);
+            // what the search found
+            for (const ImGuiTextFilter::ImGuiTextRange& term : filter.Filters) {
+                if (term.empty() || *term.b == '-') continue;
+                const auto hit = std::search(text.begin(), text.end(), term.b, term.e, [this](char a, char b) {
+                    return searchMatchCase ? a == b : std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                });
+                if (hit == text.end()) continue;
+                const char* from = text.c_str() + (hit - text.begin());
+                const float x0 = textPos.x + ImGui::CalcTextSize(text.c_str(), from).x;
+                const float x1 = std::min(textRight, x0 + ImGui::CalcTextSize(from, from + (term.e - term.b)).x);
+                if (x0 < x1) dl->AddRectFilled(ImVec2(x0, textPos.y), ImVec2(x1, textPos.y + ImGui::GetTextLineHeight()), hitBg);
+            }
             // Debug and Trace rows are grey
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), textPos, log.detail ? detailCol : textCol, text.c_str(),
-                        nullptr, 0.0f, &clip);
+            ImGui::PushStyleColor(ImGuiCol_Text, log.detail ? detailCol : textCol);
+            ImGui::RenderTextEllipsis(dl, textPos, ImVec2(textRight, max.y), textRight, text.c_str(), nullptr, nullptr);
+            ImGui::PopStyleColor();
         }
     }
     clipper.End();
     ImGui::PopStyleVar();
+
+    if (rows.empty()) {
+        if (logs.empty()) responsive::emptyState(nullptr, "No messages", "What the game, the scripts and the builds log is listed here.");
+        else responsive::emptyState(nullptr, "The filters hide every message", nullptr);
+    }
 
     if (clickedRow >= 0 && rows[clickedRow].logIndex < logs.size()) {
         selectedLogId = logs[rows[clickedRow].logIndex].id;
@@ -1009,66 +1150,96 @@ void ConsoleWindow::showDetails() {
     ImGui::PopStyleVar();
     if (log) {
         ImGui::PushID(static_cast<int>(log->id));
-        // where it comes from: category, the call site (file:line), frame and thread
-        const std::string origin = originText(*log);
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(8.0f));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextUnformatted(origin.c_str());
-        ImGui::PopStyleColor();
-        if (!log->file.empty() && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s:%u", log->file.c_str(), log->line);
-        }
-        // every location in the message is a link (click-to-source)
-        const std::vector<SourceLocation> targets = linkTargets(*log);
-        if (!targets.empty()) {
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(8.0f));
-            const ImVec4 linkColor = ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive);
-            for (size_t i = 0; i < targets.size(); i++) {
-                const std::string text = formatSourceLocation(targets[i].path, targets[i].line, targets[i].column);
-                if (i > 0) {
-                    ImGui::SameLine();
-                    if (ImGui::GetContentRegionAvail().x < ImGui::CalcTextSize(text.c_str()).x) ImGui::NewLine();
-                }
-                ImGui::PushID(static_cast<int>(i));
-                ImGui::PushStyleColor(ImGuiCol_Text, linkColor);
-                ImGui::TextUnformatted(text.c_str());
-                ImGui::PopStyleColor();
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-                    ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x, max.y), max, ImGui::GetColorU32(linkColor));
-                    ImGui::SetTooltip("Open %s", text.c_str());
-                }
-                if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) openLocation(targets[i], false);
-                ImGui::PopID();
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float padX = Theme::dpi(8.0f);
+        const ImVec2 textPad = Theme::dpi(ImVec2(8.0f, 6.0f));
+
+        // the message first, as tall as its text (the pane scrolls), its text selectable
+        const float copyWidth = textfit::buttonWidth(ICON_FA_COPY);
+        const ImVec2 top = ImGui::GetCursorPos();
+        const float inputWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - copyWidth - Theme::dpi(4.0f));
+        // where ImGui wraps a multiline field: room kept for its scrollbar
+        const float wrapWidth = std::max(1.0f, inputWidth - textPad.x * 2.0f - style.ScrollbarSize);
+        if (measuredLogId != log->id || measuredWidth != wrapWidth || measuredFont != ImGui::GetFontSize()) {
+            measuredLogId = log->id;
+            measuredWidth = wrapWidth;
+            measuredFont = ImGui::GetFontSize();
+            // the lines ImGui's field makes of it (its wrap keeps blanks, CalcTextSize's does not)
+            int lines = 1;
+            const char* end = log->message.c_str() + log->message.size();
+            for (const char* at = log->message.c_str(); at < end; lines++) {
+                at = ImFontCalcWordWrapPositionEx(ImGui::GetFont(), ImGui::GetFontSize(), at, end, wrapWidth, ImDrawTextFlags_WrapKeepBlanks);
+                if (at >= end) break;
+                if (*at == '\n') at++;
             }
+            measuredHeight = static_cast<float>(lines) * ImGui::GetTextLineHeight();
         }
+        // (a very long message scrolls in its own field)
+        const float inputHeight = std::min(measuredHeight, ImGui::GetTextLineHeight() * 200.0f) + textPad.y * 2.0f + ImGui::GetTextLineHeight() * 0.5f;
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, textPad);
+        // Read-only, so ImGui never writes into the buffer.
+        ImGui::InputTextMultiline("##details", const_cast<char*>(log->message.c_str()), log->message.size() + 1,
+                                  ImVec2(inputWidth, inputHeight), ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        const ImVec2 below = ImGui::GetCursorPos();
+        ImGui::SetCursorPos(ImVec2(top.x + inputWidth, top.y + Theme::dpi(4.0f)));
+        if (toolbarButton(ICON_FA_COPY "##CopyMessage")) copySelectedMessage();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            const std::string keys = CommandCatalog::editor().menuShortcutText("console.copy");
+            ImGui::SetTooltip("Copy Message%s", keys.empty() ? "" : (" (" + keys + ")").c_str());
+        }
+        ImGui::SetCursorPos(below);
+
         // a feature's commands on this line, as buttons
-        bool first = true;
+        ImGui::Indent(padX);
+        responsive::Flow commands(padX);
         for (const ConsoleMessageCommand& command : messageCommands()) {
             if (log->message.rfind(command.prefix, 0) != 0) continue;
-            if (first) ImGui::SetCursorPosX(ImGui::GetCursorPosX() + Theme::dpi(8.0f));
-            else ImGui::SameLine();
-            first = false;
+            commands.nextSmallButton(command.label.c_str());
             ImGui::BeginDisabled(command.enabled && !command.enabled(log->message));
             if (ImGui::SmallButton(command.label.c_str())) command.run(log->message);
             ImGui::EndDisabled();
         }
-        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, Theme::dpi(ImVec2(8.0f, 6.0f)));
-        // Read-only, so ImGui never writes into the buffer.
-        ImGui::InputTextMultiline("##details", const_cast<char*>(log->message.c_str()), log->message.size() + 1,
-                                  ImVec2(-FLT_MIN, -FLT_MIN), ImGuiInputTextFlags_ReadOnly | ImGuiInputTextFlags_WordWrap);
-        ImGui::PopStyleVar(2);
-        ImGui::PopStyleColor();
+        // every location in the message is a link (click-to-source), a row each: a long path
+        // loses its middle, never its file and line
+        const std::vector<SourceLocation> targets = linkTargets(*log);
+        const ImVec4 linkColor = ImGui::GetStyleColorVec4(ImGuiCol_TextLink);
+        for (size_t i = 0; i < targets.size(); i++) {
+            const std::string text = formatSourceLocation(targets[i].path, targets[i].line, targets[i].column);
+            const std::string shown = responsive::middle(text, ImGui::GetContentRegionAvail().x - padX);
+            ImGui::PushID(static_cast<int>(i));
+            ImGui::PushStyleColor(ImGuiCol_Text, linkColor);
+            ImGui::TextUnformatted(shown.c_str());
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+                const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x, max.y), max, ImGui::GetColorU32(linkColor));
+                ImGui::SetTooltip("Open %s", text.c_str());
+            }
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) openLocation(targets[i], false);
+            ImGui::PopID();
+        }
+        // where it comes from: category, the call site (file:line), frame and thread
+        textfit::wrappedDisabled(originText(*log).c_str());
+        if (!log->file.empty() && ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("%s:%u", log->file.c_str(), log->line);
+        }
+        ImGui::Unindent(padX);
         ImGui::PopID();
+    } else {
+        ImGui::SetCursorPos(Theme::dpi(ImVec2(8.0f, 6.0f)));
+        textfit::wrappedDisabled("Select a message to read it whole.");
     }
     ImGui::EndChild();
 }
 
 void ConsoleWindow::show() {
     listFocused = false;
+    loadOptions();
     pullLogs();
     updatePlayState();
 
@@ -1108,30 +1279,49 @@ void ConsoleWindow::show() {
     }
 
     showToolbar();
+    showFilterBar();
     showDeviceStrip();
 
-    // List above, details pane below, split by a draggable bar.
-    const float splitterH = Theme::dpi(4.0f);
-    const float avail = ImGui::GetContentRegionAvail().y;
-    const float minPane = ImGui::GetTextLineHeight() * 2.0f;
-    float details = std::clamp(Theme::dpi(detailsHeight), minPane, std::max(minPane, avail - minPane - splitterH));
-    const float listH = std::max(1.0f, avail - details - splitterH);
-
-    showList(listH);
-
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
-    ImVec2 splitMin = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##ConsoleSplitter", ImVec2(ImGui::GetContentRegionAvail().x, splitterH));
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
-        ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-    }
-    if (ImGui::IsItemActive()) {
-        detailsHeight = std::max(20.0f, detailsHeight - ImGui::GetIO().MouseDelta.y / Theme::dpiScale());
-    }
+    const ImVec2 room = ImGui::GetContentRegionAvail();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    dl->AddRectFilled(splitMin, ImVec2(splitMin.x + ImGui::GetItemRectSize().x, splitMin.y + splitterH),
-                      ImGui::GetColorU32(Theme::Colors::ToolbarBorder));
-    ImGui::PopStyleVar();
+    const float splitterSize = Theme::dpi(4.0f);
+    if (room.y < responsive::em(15.0f) && room.x > responsive::em(36.0f)) {
+        // short and wide: the details beside the list, which keeps the panel's height
+        const float listW = responsive::splitSize(1.0f - detailsShare, room.x, responsive::em(14.0f), responsive::em(14.0f), splitterSize);
+        showList(ImVec2(listW, room.y));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        ImGui::SameLine(0.0f, 0.0f);
+        const ImVec2 splitMin = ImGui::GetCursorScreenPos();
+        float share = 1.0f - detailsShare;
+        const bool resized = responsive::splitter("##ConsoleSideSplitter", true, room.y, room.x, &share, 0.55f, splitterSize);
+        if (resized) detailsShare = std::clamp(1.0f - share, 0.1f, 0.9f);
+        if (ImGui::IsItemDeactivated()) saveOptions();
+        dl->AddRectFilled(splitMin, ImVec2(splitMin.x + Theme::dpi(1.0f), splitMin.y + room.y), ImGui::GetColorU32(Theme::Colors::ToolbarBorder));
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::PopStyleVar();
+    } else {
+        // List above, details pane below, split by a draggable bar.
+        const float minPane = ImGui::GetTextLineHeight() * 2.0f;
+        const float details = std::clamp(Theme::dpi(detailsHeight), minPane, std::max(minPane, room.y - minPane * 1.5f - splitterSize));
+        const float listH = std::max(1.0f, room.y - details - splitterSize);
+
+        showList(ImVec2(0.0f, listH));
+
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
+        ImVec2 splitMin = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##ConsoleSplitter", ImVec2(ImGui::GetContentRegionAvail().x, splitterSize));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        }
+        if (ImGui::IsItemActive()) {
+            // from the height drawn, so a drag against a limit leaves no dead travel behind
+            if (ImGui::GetIO().MouseDelta.y != 0.0f) detailsHeight = std::max(20.0f, (details - ImGui::GetIO().MouseDelta.y) / Theme::dpiScale());
+        }
+        if (ImGui::IsItemDeactivated()) saveOptions();
+        dl->AddRectFilled(splitMin, ImVec2(splitMin.x + ImGui::GetItemRectSize().x, splitMin.y + splitterSize),
+                          ImGui::GetColorU32(Theme::Colors::ToolbarBorder));
+        ImGui::PopStyleVar();
+    }
 
     showDetails();
 
@@ -1151,25 +1341,28 @@ void ConsoleWindow::showDeviceStrip() {
     for (const platform::DeviceRuns::Run& run : runs) {
         const platform::DeviceRunState& state = run.state;
         ImGui::PushID(run.device.id.c_str());
-        ImGui::Dummy(ImVec2(Theme::dpi(4.0f), 0.0f));
-        ImGui::SameLine();
+        ImGui::Indent(Theme::dpi(6.0f));
+        responsive::Flow row(Theme::dpi(6.0f));
         const char* icon = run.device.kind == platform::RunDeviceKind::Browser ? ICON_FA_GLOBE
                          : run.device.kind == platform::RunDeviceKind::Host ? ICON_FA_DESKTOP : ICON_FA_MOBILE_SCREEN_BUTTON;
+        const std::string title = std::string(icon) + " " + run.device.name;
+        row.nextText(title.c_str());
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s %s", icon, run.device.name.c_str());
-        ImGui::SameLine();
+        ImGui::TextUnformatted(title.c_str());
         const ImVec4 color = state.crashed ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f) : state.running ? ImVec4(0.3f, 1.0f, 0.3f, 1.0f)
                                                                                             : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled);
-        ImGui::TextColored(color, "%s", state.phase.empty() ? "Installing" : state.phase.c_str());
+        const char* phase = state.phase.empty() ? "Installing" : state.phase.c_str();
+        row.nextText(phase);
+        ImGui::TextColored(color, "%s", phase);
         if (!state.url.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", state.url.c_str());
+            row.nextText(state.url.c_str());
+            responsive::pathText(state.url.c_str(), 0.0f, true);
         }
-        ImGui::SameLine();
         ImGui::BeginDisabled(!state.running);
+        row.nextSmallButton(ICON_FA_STOP " Stop");
         if (ImGui::SmallButton(ICON_FA_STOP " Stop")) platform::DeviceRuns::get().stop(run.device.id);
         ImGui::SetItemTooltip("Stop the game on %s", run.device.name.c_str());
-        ImGui::SameLine();
+        row.nextSmallButton(ICON_FA_CAMERA " Screenshot");
         if (ImGui::SmallButton(ICON_FA_CAMERA " Screenshot")) {
             // a device answers in a second or two: off the UI thread
             const std::string id = run.device.id;
@@ -1182,10 +1375,11 @@ void ConsoleWindow::showDeviceStrip() {
         }
         ImGui::SetItemTooltip("Saved in Recordings/Device/ of the project");
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        showDeviceCommandField(run.device.id, run.device.name, state.running);
+        const float fieldWidth = row.fieldWidth(Theme::dpi(260.0f));
+        row.next(fieldWidth);
+        showDeviceCommandField(run.device.id, run.device.name, state.running, fieldWidth);
         if (!state.running) {
-            ImGui::SameLine();
+            row.nextSmallButton(ICON_FA_XMARK);
             if (ImGui::SmallButton(ICON_FA_XMARK)) platform::DeviceRuns::get().dismiss(run.device.id);
             ImGui::SetItemTooltip("Remove this run from the strip");
         }
@@ -1205,6 +1399,7 @@ void ConsoleWindow::showDeviceStrip() {
         } else if (!state.crashed && crashActions.erase(run.device.id)) {
             setMessageAction("[" + run.device.name + "] crashed", nullptr);
         }
+        ImGui::Unindent(Theme::dpi(6.0f));
         ImGui::PopID();
     }
     ImGui::PopStyleVar();
@@ -1279,7 +1474,7 @@ int ConsoleWindow::DeviceCommandFieldAccess::callback(ImGuiInputTextCallbackData
 
 // R23: Enter sends the line (the device's log brings its echo and output); Tab asks the device to
 // complete; Up/Down walk what was sent
-void ConsoleWindow::showDeviceCommandField(const std::string& deviceId, const std::string& deviceName, bool running) {
+void ConsoleWindow::showDeviceCommandField(const std::string& deviceId, const std::string& deviceName, bool running, float fieldWidth) {
     std::shared_ptr<DeviceCommandField>& slot = deviceCommandFields[deviceId];
     if (!slot) slot = std::make_shared<DeviceCommandField>();
     DeviceCommandField& f = *slot;
@@ -1301,7 +1496,7 @@ void ConsoleWindow::showDeviceCommandField(const std::string& deviceId, const st
             if (!applied.listed.empty()) Out::info("[%s] %s", deviceName.c_str(), applied.listed.c_str());
         }
     }
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    ImGui::SetNextItemWidth(fieldWidth);
     ImGui::BeginDisabled(!running);
     DeviceCommandFieldAccess access{&f, deviceId};
     const ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_CallbackCompletion |

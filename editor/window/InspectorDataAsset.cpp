@@ -6,6 +6,8 @@
 // add, remove and reorder, and what the check finds (values of no field are kept and listed).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -52,7 +54,7 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
     DataAssets::Document document;
     std::string error;
     if (!DataAssets::read(asset, document, &error)) {
-        ImGui::TextColored(Theme::Colors::WarningText, "Cannot read this Data Asset: %s", error.c_str());
+        inspectornotes::colored(Theme::Colors::WarningText, "Cannot read this Data Asset: %s", error.c_str());
         return;
     }
 
@@ -62,7 +64,7 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
     ImGui::TextDisabled("Class");
     ImGui::SameLine();
     if (!known) {
-        ImGui::TextColored(Theme::Colors::WarningText, "%s (no Lua module of this name holds ---@dataasset)", document.className.c_str());
+        inspectornotes::colored(Theme::Colors::WarningText, "%s (no Lua module of this name holds ---@dataasset)", document.className.c_str());
         return;
     }
     ImGui::TextUnformatted(document.className.c_str());
@@ -74,7 +76,7 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
 
     std::vector<ScriptProperty> schema;
     if (!DataAssets::readSchema(dataClass, schema, error)) {
-        ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", dataClass.luaPath.c_str(), error.c_str());
+        inspectornotes::colored(Theme::Colors::WarningText, "%s: %s", dataClass.luaPath.c_str(), error.c_str());
         return;
     }
     ImGui::Separator();
@@ -83,21 +85,18 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
     for (const ScriptProperty& field : schema) labelSize = std::max(labelSize, getLabelSize(field.displayName.empty() ? field.name : field.displayName));
 
     bool editing = false;
-    if (ImGui::BeginTable("data_asset_fields", 2, ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelSize);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    if (inspectorrow::beginTable("data_asset_fields", labelSize)) {
         for (const ScriptProperty& field : schema) {
             ScriptPropertyValue value = DataAssets::valueOf(project, field, document);
             // S106 R115: the field's header, its tooltip, and R45's error mark
             if (!field.attributes.header.empty()) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
+                inspectorrow::noteRow(true);
                 ImGui::PushFont(App::getBoldFont(), 0.0f);
                 ImGui::TextUnformatted(field.attributes.header.c_str());
                 ImGui::PopFont();
             }
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
+            const bool toggle = field.type == ScriptPropertyType::Bool;
+            inspectorrow::beginRow(toggle ? 0.0f : inspectorrow::need(inspectorrow::Field::Object), field.attributes.tooltip.c_str());
             ImGui::AlignTextToFramePadding();
             std::string issueText;
             for (const ScriptPropertyIssue& issue : scriptPropertyIssues(field.name, field.type, field.elementType, field.attributes, value)) {
@@ -108,10 +107,10 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", issueText.c_str());
                 ImGui::SameLine();
             }
-            ImGui::TextUnformatted((field.displayName.empty() ? field.name : field.displayName).c_str());
-            if (!field.attributes.tooltip.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", field.attributes.tooltip.c_str());
-            ImGui::TableNextColumn();
+            inspectorrow::label((field.displayName.empty() ? field.name : field.displayName).c_str());
+            inspectorrow::beginValue();
             const ScriptValueEdit edit = drawScriptValue(project, nullptr, field, value, field.name);
+            inspectorrow::help();
             editing |= edit.editing;
             if (!edit.changed) continue;
             DataAssets::Document changed = document;
@@ -122,7 +121,7 @@ void editor::InspectorWindow::drawDataAssetAsset(const fs::path& asset) {
                 Out::error("Data Asset: %s", error.c_str());
             }
         }
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     // the next drag is a step of its own
     if (!editing) view.editSerial++;

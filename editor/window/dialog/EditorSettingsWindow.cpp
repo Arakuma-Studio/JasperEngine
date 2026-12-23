@@ -25,6 +25,8 @@
 #include "util/FileDialogs.h"
 #include "window/Widgets.h"
 #include "SettingsCategoryList.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "reload/HotReloadService.h"
 #include "util/ExternalCodeEditor.h"
@@ -58,9 +60,6 @@ namespace jasperengine::editor {
 namespace {
     namespace fs = std::filesystem;
 
-    static constexpr float prefsDialogWidth = 860.0f;
-    static constexpr float prefsDialogHeight = 520.0f;
-    static constexpr float prefsCategoryListWidth = 190.0f;
 
     enum class PreferencesCategory {
         General,
@@ -90,10 +89,9 @@ namespace {
         ImGui::TableNextColumn();
         ImGui::Spacing();
         settingsui::boldText(title);
-        ImGui::TableNextColumn();
+        settingsui::valueColumn();
         return true;
     }
-    static constexpr float prefsSettingsLabelWidth = 190.0f;
     static constexpr float prefsSettingsPanelPadding = 12.0f;
     static constexpr float prefsSettingsButtonWidth = 120.0f;
     static constexpr ImGuiWindowFlags prefsNoScrollFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
@@ -106,42 +104,26 @@ namespace {
         ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(style.CellPadding.x, Theme::dpi(6.0f)));
 
         bool panelVisible = ImGui::BeginChild(panelId, ImVec2(0, 0), ImGuiChildFlags_Borders);
-        float labelWidth = std::min(Theme::dpi(prefsSettingsLabelWidth), ImGui::GetContentRegionAvail().x * 0.4f);
-        if (panelVisible && ImGui::BeginTable("##EditorSettingsTable", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        // values, notes and errors wrap in their column instead of running out of it
+        ImGui::PushTextWrapPos(0.0f);
+        if (panelVisible && settingsui::beginRowTable("##EditorSettingsTable")) {
             drawContents();
             ImGui::EndTable();
         }
+        ImGui::PopTextWrapPos();
         ImGui::EndChild();
         ImGui::PopStyleVar(3);
     }
 
     bool prefsBeginSettingsRow(const char* label, const char* tooltip = nullptr, bool defChanged = false) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        // the search's matches highlighted, a row the Search palette opened flashing
-        settingsui::rowLabel(label);
-        if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
+        return settingsui::settingRow(label, defChanged, "Restore default", tooltip);
+    }
 
-        bool reset = false;
-        if (defChanged) {
-            const ImGuiStyle& style = ImGui::GetStyle();
-            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, style.ItemSpacing.y));
-            ImGui::SameLine();
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, style.FramePadding.y));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-            ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
-            reset = ImGui::Button((ICON_FA_ROTATE_LEFT "##" + std::string(label)).c_str());
-            ImGui::PopStyleColor(2);
-            ImGui::PopStyleVar(3);
-            ImGui::SetItemTooltip("Restore default");
-        }
-
-        ImGui::TableNextColumn();
-        return reset;
+    // "licence_needed" -> "Licence needed"
+    std::string toolStatusText(std::string code) {
+        std::replace(code.begin(), code.end(), '_', ' ');
+        if (!code.empty()) code[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(code[0])));
+        return code;
     }
 
     void showDisabledItemTooltip(const std::string& text) {
@@ -171,11 +153,13 @@ namespace {
         const ImGuiStyle& style = ImGui::GetStyle();
         float browseWidth = buttonVisibleWidth(browseId);
         float autoWidth = buttonVisibleWidth(autoId);
-        float pathWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - browseWidth - autoWidth - style.ItemSpacing.x * 2.0f);
+        const float room = ImGui::GetContentRegionAvail().x;
+        const bool oneLine = room - browseWidth - autoWidth - style.ItemSpacing.x * 2.0f > ImGui::GetFontSize() * 7.0f;
+        float pathWidth = oneLine ? room - browseWidth - autoWidth - style.ItemSpacing.x * 2.0f : room;
 
         Widgets::pathDisplay(id, displayPath, Vector2(pathWidth, ImGui::GetFrameHeight()));
 
-        ImGui::SameLine();
+        if (oneLine) ImGui::SameLine();
         if (ImGui::Button(browseId)) {
             std::string startDir;
             if (!displayPath.empty() && displayPath.string().rfind("<", 0) != 0) {
@@ -200,6 +184,7 @@ namespace {
 void EditorSettingsWindow::open(Project* project) {
     m_isOpen = true;
     m_project = project;
+    m_rowEdits.clear();
     m_cacheStatus.clear();
 
     m_availableKits = Generator::detectAvailableKits();
@@ -269,10 +254,11 @@ void EditorSettingsWindow::open(Project* project) {
     refreshEmsdkStatus();
 }
 
-bool EditorSettingsWindow::showPage(const std::string& name) {
+bool EditorSettingsWindow::showPage(const std::string& name, const char* search) {
     const int index = settingsui::pageIndex(SettingsScope::Preference, name);
     if (index < 0) return false;
     m_category = index;
+    std::snprintf(m_categorySearch, sizeof(m_categorySearch), "%s", search);
     return true;
 }
 
@@ -283,9 +269,7 @@ const char* EditorSettingsWindow::pageName() const {
 
 void EditorSettingsWindow::open(Project* project, const std::string& category) {
     open(project);
-    if (showPage(category)) {
-        m_categorySearch[0] = '\0';
-    }
+    showPage(category);
 }
 
 LocalBuildSettings EditorSettingsWindow::projectBuildSettings() const {
@@ -325,19 +309,9 @@ void EditorSettingsWindow::show() {
 
     ImGui::OpenPopup("Preferences##EditorSettingsModal");
 
-    ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImVec2 center = viewport->GetWorkCenter();
-    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImVec2 size(
-        std::min(Theme::dpi(prefsDialogWidth), viewport->WorkSize.x * 0.9f),
-        std::min(Theme::dpi(prefsDialogHeight), viewport->WorkSize.y * 0.9f)
-    );
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings |
-                             ImGuiWindowFlags_Modal |
-                             ImGuiWindowFlags_NoResize |
-                             prefsNoScrollFlags;
+    // resizable; its size is kept with the project's working layout
+    responsive::dialogSize(ImVec2(60.0f, 38.0f), ImVec2(26.0f, 14.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_Modal | prefsNoScrollFlags;
 
     bool popupOpen = EditorModal::begin("Preferences##EditorSettingsModal", &m_isOpen, flags);
 
@@ -354,25 +328,31 @@ void EditorSettingsWindow::show() {
 
 void EditorSettingsWindow::drawSettings() {
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float footerY = ImGui::GetWindowHeight() - style.WindowPadding.y - ImGui::GetFrameHeight();
-    float regionHeight = std::max(1.0f, footerY - style.ItemSpacing.y * 2.0f - ImGui::GetCursorPosY());
+    settingsui::drawPages("##PreferencesCategories", SettingsScope::Preference, m_category, m_categorySearch, sizeof(m_categorySearch),
+                          responsive::dialogFooterHeight(), [this]() { drawPage(); });
 
-    ImGui::BeginChild("##PreferencesRegion", ImVec2(0, regionHeight), ImGuiChildFlags_None, prefsNoScrollFlags);
+    ImGui::Separator();
+    // Unity-style footer: buttons on the right, primary first.
+    const float buttonWidth = std::min(Theme::dpi(prefsSettingsButtonWidth), (ImGui::GetContentRegionAvail().x - style.ItemSpacing.x) * 0.5f);
+    const float buttonsWidth = buttonWidth * 2.0f + style.ItemSpacing.x;
+    ImGui::SetCursorPosX(std::max(style.WindowPadding.x, ImGui::GetWindowContentRegionMax().x - buttonsWidth));
 
-    const float listWidth = std::min(Theme::dpi(prefsCategoryListWidth), ImGui::GetContentRegionAvail().x * 0.3f);
-    // the Search palette opened a row: its page
-    if (const std::string revealPage = settingsui::pendingRevealPage(); !revealPage.empty()) {
-        const int index = settingsui::pageIndex(SettingsScope::Preference, revealPage);
-        if (index >= 0) m_category = index;
+    if (EditorModal::button("OK", "ok", ImVec2(buttonWidth, 0))) {
+        if (applySettings()) {
+            m_isOpen = false;
+            ImGui::CloseCurrentPopup();
+        }
     }
-    settingsui::pageList("##PreferencesCategories", SettingsScope::Preference, m_category,
-                         m_categorySearch, sizeof(m_categorySearch), ImVec2(listWidth, ImGui::GetContentRegionAvail().y));
-    ImGui::SameLine();
 
-    ImGui::BeginGroup();
-    const SettingsPage* page = settingsui::pageAt(SettingsScope::Preference, m_category);
-    settingsui::categoryTitle(page ? page->displayName().c_str() : "");
-    settingsui::beginPage(page ? page->name : std::string(), m_categorySearch);
+    ImGui::SameLine();
+    if (EditorModal::button("Cancel", "cancel", ImVec2(buttonWidth, 0)) ||
+        (!ImGui::GetIO().WantTextInput && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        m_isOpen = false;
+        ImGui::CloseCurrentPopup();
+    }
+}
+
+void EditorSettingsWindow::drawPage() {
     switch (static_cast<PreferencesCategory>(m_category)) {
         case PreferencesCategory::General: drawGeneralSettings(); break;
         case PreferencesCategory::CodeEditor: drawCodeEditorSettings(); break;
@@ -390,32 +370,14 @@ void EditorSettingsWindow::drawSettings() {
         case PreferencesCategory::PlayMode: drawPlayModeSettings(); break;
         default: break;
     }
-    settingsui::endPage();
-    ImGui::EndGroup();
+}
 
-    ImGui::EndChild();
-
-    ImGui::SetCursorPos(ImVec2(style.WindowPadding.x, footerY - style.ItemSpacing.y));
-    ImGui::Separator();
-
-    // Unity-style footer: buttons on the right, primary first.
-    const float buttonWidth = Theme::dpi(prefsSettingsButtonWidth);
-    const float buttonsWidth = buttonWidth * 2.0f + style.ItemSpacing.x;
-    ImGui::SetCursorPos(ImVec2(std::max(style.WindowPadding.x, ImGui::GetWindowContentRegionMax().x - buttonsWidth), footerY));
-
-    if (EditorModal::button("OK", "ok", ImVec2(buttonWidth, 0))) {
-        if (applySettings()) {
-            m_isOpen = false;
-            ImGui::CloseCurrentPopup();
-        }
-    }
-
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(buttonWidth, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
-        m_isOpen = false;
-        ImGui::CloseCurrentPopup();
-    }
+SettingsContext EditorSettingsWindow::rowContext() const {
+    SettingsContext ctx;
+    ctx.projectPtr = m_project;
+    ctx.consoleWindowPtr = Backend::getApp().getConsoleWindow();
+    ctx.playing = m_project && m_project->isAnyScenePlaying();
+    return ctx;
 }
 
 // The system's file manager on a folder
@@ -472,8 +434,8 @@ void EditorSettingsWindow::drawGeneralSettings() {
             }
             static const char* const hubModes[] = {"When No Project", "Always"};
             int mode = m_projectHubAlways ? 1 : 0;
-            ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-            if (ImGui::Combo("##ProjectHubAtStartup", &mode, hubModes, 2)) m_projectHubAlways = mode == 1;
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(160.0f)));
+            if (textfit::combo("##ProjectHubAtStartup", &mode, hubModes, 2)) m_projectHubAlways = mode == 1;
         }
 
         if (settingsui::beginRow("preferences.editor_vsync")) {
@@ -492,8 +454,8 @@ void EditorSettingsWindow::drawGeneralSettings() {
                 m_uiScalePercent = 100;
             }
             static constexpr int uiScalePercents[] = { 50, 75, 90, 100, 110, 125, 150, 175, 200, 250, 300 };
-            ImGui::SetNextItemWidth(Theme::dpi(100.0f));
-            if (ImGui::BeginCombo("##EditorUiScale", (std::to_string(m_uiScalePercent) + "%").c_str(), ImGuiComboFlags_HeightLarge)) {
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(100.0f)));
+            if (settingsui::beginCombo("##EditorUiScale", (std::to_string(m_uiScalePercent) + "%").c_str(), ImGuiComboFlags_HeightLarge)) {
                 for (int percent : uiScalePercents) {
                     const bool selected = percent == m_uiScalePercent;
                     if (ImGui::Selectable((std::to_string(percent) + "%").c_str(), selected)) {
@@ -521,7 +483,7 @@ void EditorSettingsWindow::drawGeneralSettings() {
                 m_autosaveInterval = AppSettings::defaultAutosaveInterval;
             }
             ImGui::BeginDisabled(!m_autosaveEnabled);
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##AutosaveInterval", &m_autosaveInterval, 1.0f, AppSettings::minAutosaveInterval,
                            AppSettings::maxAutosaveInterval, "%d", ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
@@ -569,6 +531,18 @@ void EditorSettingsWindow::drawGeneralSettings() {
             ImGui::Checkbox("##UncompressedTexturePreviews", &m_uncompressedTexturePreviews);
         }
 
+        // set by their own windows and over MCP too: found here, applied by OK
+        SettingsContext ctx = rowContext();
+        sectionRow("Editor Font");
+        settingsui::registryRow("preferences.cjk_font_language", ctx, m_rowEdits, "auto");
+        sectionRow("Console");
+        settingsui::registryRow("preferences.clear_on_play", ctx, m_rowEdits, false);
+        settingsui::registryRow("preferences.error_pause", ctx, m_rowEdits, false);
+        if (m_project && sectionRow("Game View")) settingsui::registryRow("preferences.simulate_touch", ctx, m_rowEdits, false);
+        sectionRow("Sound Browser");
+        settingsui::registryRow("preferences.sound_browser_autoplay", ctx, m_rowEdits, false);
+        settingsui::registryRow("preferences.sound_browser_match_loudness", ctx, m_rowEdits, true);
+
         sectionRow("HTML UI");
         if (settingsui::beginRow("preferences.html_ui_import_remote")) {
             if (prefsBeginSettingsRow("Import Remote Resources",
@@ -596,8 +570,9 @@ void EditorSettingsWindow::drawGeneralSettings() {
                 m_htmlUiPatchReload = true;
             }
             int reloadMode = m_htmlUiPatchReload ? 0 : 1;
-            ImGui::SetNextItemWidth(Theme::dpi(260.0f));
-            if (ImGui::Combo("##HtmlUiHotReload", &reloadMode, "Patch (keep runtime state)\0Rebuild\0"))
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(260.0f)));
+            static const char* const reloadModes[] = {"Patch (keep runtime state)", "Rebuild"};
+            if (textfit::combo("##HtmlUiHotReload", &reloadMode, reloadModes, 2))
                 m_htmlUiPatchReload = reloadMode == 0;
         }
     });
@@ -610,7 +585,7 @@ void EditorSettingsWindow::drawCodeEditorSettings() {
             if (prefsBeginSettingsRow("Font Size", "Font size of the code editor. Ctrl + mouse wheel zooms it too.", fontChanged)) {
                 m_codeEditorFontSize = AppSettings::defaultCodeEditorFontSize;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragFloat("##CodeEditorFontSize", &m_codeEditorFontSize, 0.2f, AppSettings::minCodeEditorFontSize,
                              AppSettings::maxCodeEditorFontSize, "%.0f", ImGuiSliderFlags_AlwaysClamp);
         }
@@ -643,7 +618,7 @@ void EditorSettingsWindow::drawLatticeSettings() {
                 if (prefsBeginSettingsRow("Line Thickness", "Width of the cage's edges in pixels.", m_lattice.lineThickness != defaults.lineThickness)) {
                     m_lattice.lineThickness = defaults.lineThickness;
                 }
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+                ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
                 ImGui::SliderFloat("##LatticeLineThickness", &m_lattice.lineThickness, 1.0f, 4.0f, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
             }
             if (settingsui::beginRow("preferences.lattice.behind_opacity")) {
@@ -651,7 +626,7 @@ void EditorSettingsWindow::drawLatticeSettings() {
                                      m_lattice.behindOpacity != defaults.behindOpacity)) {
                     m_lattice.behindOpacity = defaults.behindOpacity;
                 }
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+                ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
                 ImGui::SliderFloat("##LatticeBehindOpacity", &m_lattice.behindOpacity, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             }
         }
@@ -661,7 +636,7 @@ void EditorSettingsWindow::drawLatticeSettings() {
                 if (prefsBeginSettingsRow("Point Size", "Size of the point squares in pixels.", m_lattice.pointSize != defaults.pointSize)) {
                     m_lattice.pointSize = defaults.pointSize;
                 }
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+                ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
                 ImGui::SliderFloat("##LatticePointSize", &m_lattice.pointSize, 3.0f, 20.0f, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
             }
             colorRow("preferences.lattice.point_color", "Point Colour", nullptr, m_lattice.pointColor, defaults.pointColor);
@@ -693,15 +668,15 @@ void EditorSettingsWindow::drawLatticeSettings() {
                 if (prefsBeginSettingsRow("Falloff Curve", tooltip.c_str(), m_lattice.falloffCurve != defaults.falloffCurve)) {
                     m_lattice.falloffCurve = defaults.falloffCurve;
                 }
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-                ImGui::Combo("##LatticeFalloffCurve", &m_lattice.falloffCurve, curves, IM_ARRAYSIZE(curves));
+                ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
+                textfit::combo("##LatticeFalloffCurve", &m_lattice.falloffCurve, curves, IM_ARRAYSIZE(curves));
             }
             if (settingsui::beginRow("preferences.lattice.falloff_radius")) {
                 if (prefsBeginSettingsRow("Default Radius", "Falloff radius in lattice local units (the cage is 1 across); "
                                      "the mouse wheel changes it during a drag.", m_lattice.falloffRadius != defaults.falloffRadius)) {
                     m_lattice.falloffRadius = defaults.falloffRadius;
                 }
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+                ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
                 ImGui::DragFloat("##LatticeFalloffRadius", &m_lattice.falloffRadius, 0.01f, 0.01f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             }
         }
@@ -730,8 +705,8 @@ void EditorSettingsWindow::drawSceneViewSettings() {
                 }
                 static const char* const meanings[] = {"Pan", "Zoom"};
                 int meaning = m_sceneView.twoFingerZoom ? 1 : 0;
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-                if (ImGui::Combo("##SceneViewTwoFingerDrag", &meaning, meanings, IM_ARRAYSIZE(meanings))) m_sceneView.twoFingerZoom = meaning == 1;
+                ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
+                if (textfit::combo("##SceneViewTwoFingerDrag", &meaning, meanings, IM_ARRAYSIZE(meanings))) m_sceneView.twoFingerZoom = meaning == 1;
             }
         }
         if (sectionRow("Picking")) {
@@ -776,7 +751,7 @@ void EditorSettingsWindow::drawPlayModeSettings() {
                                       m_recordInput.frameRate != defaults.frameRate)) {
                 m_recordInput.frameRate = defaults.frameRate;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             if (ImGui::InputInt("##RecordInputFrameRate", &m_recordInput.frameRate)) m_recordInput.frameRate = std::clamp(m_recordInput.frameRate, 1, 240);
             ImGui::SameLine();
             ImGui::TextDisabled("fps");
@@ -786,7 +761,7 @@ void EditorSettingsWindow::drawPlayModeSettings() {
                                       m_recordInput.checkpointFrames != defaults.checkpointFrames)) {
                 m_recordInput.checkpointFrames = defaults.checkpointFrames;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             if (ImGui::InputInt("##RecordInputCheckpoints", &m_recordInput.checkpointFrames, 10, 60))
                 m_recordInput.checkpointFrames = std::clamp(m_recordInput.checkpointFrames, 0, 100000);
             ImGui::SameLine();
@@ -842,22 +817,23 @@ void EditorSettingsWindow::drawAssetPipelineSettings() {
                 m_fileWatcher = 0;
             }
             static const char* const watchers[] = {"Auto", "Native", "Polling"};
-            ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(160.0f)));
             ImGui::BeginDisabled(overridden);
-            ImGui::Combo("##AssetWatcher", &m_fileWatcher, watchers, IM_ARRAYSIZE(watchers));
+            textfit::combo("##AssetWatcher", &m_fileWatcher, watchers, IM_ARRAYSIZE(watchers));
             ImGui::EndDisabled();
         }
 
         // only polling has an interval
-        if (m_fileWatcher == 2) {
-            if (settingsui::beginRow("preferences.polling_interval")) {
-                if (prefsBeginSettingsRow("Polling Interval", "Seconds between two looks at the project's files.",
-                                     std::fabs(m_pollingInterval - 1.0f) > 1e-4f)) {
-                    m_pollingInterval = 1.0f;
-                }
-                ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-                ImGui::DragFloat("##AssetPollingInterval", &m_pollingInterval, 0.05f, 0.25f, 10.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        if (settingsui::beginRow("preferences.polling_interval")) {
+            if (prefsBeginSettingsRow("Polling Interval", "Seconds between two looks at the project's files.",
+                                 std::fabs(m_pollingInterval - 1.0f) > 1e-4f)) {
+                m_pollingInterval = 1.0f;
             }
+            // (only the polling watcher looks at intervals)
+            ImGui::BeginDisabled(m_fileWatcher != 2);
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
+            ImGui::DragFloat("##AssetPollingInterval", &m_pollingInterval, 0.05f, 0.25f, 10.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::EndDisabled();
         }
 
         if (settingsui::beginRow("preferences.log_reloads")) {
@@ -881,8 +857,8 @@ void EditorSettingsWindow::drawScriptingSettings() {
                 m_scriptChangesWhilePlaying = 0;
             }
             static const char* const policies[] = {"Reload And Continue Playing", "Reload After Stopping Play", "Stop Playing And Reload"};
-            ImGui::SetNextItemWidth(Theme::dpi(240.0f));
-            ImGui::Combo("##ScriptChangesWhilePlaying", &m_scriptChangesWhilePlaying, policies, IM_ARRAYSIZE(policies));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(240.0f)));
+            textfit::combo("##ScriptChangesWhilePlaying", &m_scriptChangesWhilePlaying, policies, IM_ARRAYSIZE(policies));
         }
 
         if (settingsui::beginRow("preferences.reload_cpp_during_play")) {
@@ -906,23 +882,29 @@ void EditorSettingsWindow::drawExternalScriptEditorSettings() {
                              m_externalScriptEditor != 0)) {
             m_externalScriptEditor = 0;
         }
-        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
-        if (ImGui::BeginCombo("##ExternalScriptEditor", choices[static_cast<size_t>(m_externalScriptEditor)].name)) {
+        ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(220.0f)));
+        if (settingsui::beginCombo("##ExternalScriptEditor", choices[static_cast<size_t>(m_externalScriptEditor)].name)) {
             for (size_t i = 0; i < choices.size(); i++) {
                 if (ImGui::Selectable(choices[i].name, static_cast<int>(i) == m_externalScriptEditor)) m_externalScriptEditor = static_cast<int>(i);
             }
             ImGui::EndCombo();
         }
-        if (std::string(choices[static_cast<size_t>(m_externalScriptEditor)].id) == "custom") {
-            prefsBeginSettingsRow("Command", "The program and its arguments: {file} {line} {column} {project} are filled in. "
-                                             "Quote arguments that contain spaces. Runs without a shell.");
-            ImGui::SetNextItemWidth(-FLT_MIN);
-            char buffer[512];
-            std::snprintf(buffer, sizeof(buffer), "%s", m_externalScriptEditorCommand.c_str());
-            if (ImGui::InputTextWithHint("##ExternalScriptEditorCommand", "myeditor --goto \"{file}:{line}\"", buffer, sizeof(buffer))) {
-                m_externalScriptEditorCommand = buffer;
-            }
+    }
+    if (settingsui::beginRow("preferences.external_script_editor_command")) {
+        // (the other editors' commands are known)
+        const bool custom = std::string(choices[static_cast<size_t>(m_externalScriptEditor)].id) == "custom";
+        prefsBeginSettingsRow("Command", "For a custom External Script Editor: the program and its arguments. {file} {line} {column} {project} are filled in. "
+                                         "Quote arguments that contain spaces. Runs without a shell.");
+        ImGui::BeginDisabled(!custom);
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), "%s", m_externalScriptEditorCommand.c_str());
+        if (ImGui::InputTextWithHint("##ExternalScriptEditorCommand", "myeditor --goto \"{file}:{line}\"", buffer, sizeof(buffer))) {
+            m_externalScriptEditorCommand = buffer;
         }
+        ImGui::SetItemTooltip("The program and its arguments: {file} {line} {column} {project} are filled in. "
+                              "Quote arguments that contain spaces. Runs without a shell.");
+        ImGui::EndDisabled();
     }
 }
 
@@ -1023,7 +1005,7 @@ void EditorSettingsWindow::drawShippingSettings() {
     for (const ToolRow& row : rows) {
         if (!settingsui::beginRow(row.key)) continue;
         std::string& value = m_toolPaths[row.tool];
-        prefsBeginSettingsRow(row.label, row.help, !value.empty());
+        if (prefsBeginSettingsRow(row.label, row.help, !value.empty())) value.clear();
         const fs::path display = value.empty() ? fs::path("<Auto-detect>") : fs::path(value);
         drawPathPicker((std::string("##ShippingTool") + row.tool).c_str(), (std::string("Browse##") + row.tool).c_str(),
                        (std::string("Auto##") + row.tool).c_str(), display, !value.empty(), row.directory,
@@ -1044,13 +1026,14 @@ void EditorSettingsWindow::drawShippingSettings() {
     if (settingsui::beginRow("preferences.player_runtimes")) {
         prefsBeginSettingsRow("Player Runtimes", "The prebuilt players builds use, per platform, graphics API and flavour. "
             "Build Settings downloads them; an engine checkout builds its own (tools/build.sh players, JASPER_PLAYERS_DIR).", false);
+        settingsui::beginWide();
         if (m_playerRuntimes.empty()) {
             ImGui::TextDisabled("None installed (%s)", PlayerRuntimes::installRoot().string().c_str());
         } else if (ImGui::BeginTable("##PlayerRuntimes", 4, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Runtime");
-            ImGui::TableSetupColumn("Editor");
-            ImGui::TableSetupColumn("Size");
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Runtime", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+            ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5.0f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth("Remove"));
             std::string removeId;
             for (const PlayerInfo& info : m_playerRuntimes) {
                 ImGui::TableNextRow();
@@ -1099,18 +1082,20 @@ void EditorSettingsWindow::drawShippingSettings() {
             ImGui::TextDisabled("%s", m_playerRuntimeStatus.c_str());
             ImGui::PopTextWrapPos();
         }
+        settingsui::endWide("##AfterPlayerRuntimes");
     }
 
     if (settingsui::beginRow("preferences.engine_libraries")) {
         prefsBeginSettingsRow("Engine Libraries", "The prebuilt engine libraries C++-script builds link instead of compiling the engine, "
             "per platform, graphics API, variant and flavour. A build downloads the one it needs; an engine checkout points at its own "
             "(--engine-libs-dir, JASPER_ENGINE_LIBS_DIR).", false);
+        settingsui::beginWide();
         if (m_engineLibraries.empty()) {
             ImGui::TextDisabled("None installed (%s)", EngineLibrary::installRoot().string().c_str());
         } else if (ImGui::BeginTable("##EngineLibraries", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Library");
-            ImGui::TableSetupColumn("Size");
-            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+            ImGui::TableSetupColumn("Library", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 5.0f);
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth("Remove"));
             std::string removeId;
             for (const EngineLibraryInfo& info : m_engineLibraries) {
                 ImGui::TableNextRow();
@@ -1153,6 +1138,7 @@ void EditorSettingsWindow::drawShippingSettings() {
             ImGui::TextDisabled("%s", m_engineLibraryStatus.c_str());
             ImGui::PopTextWrapPos();
         }
+        settingsui::endWide("##AfterEngineLibraries");
     }
 }
 
@@ -1164,12 +1150,15 @@ void EditorSettingsWindow::drawToolchainSettings() {
         prefsBeginSettingsRow("Linux Compiler", "The compiler of Linux C++ builds. The pinned Clang toolchain is the players' own, so a "
             "game and a prebuilt player are the same code. The system compiler is used unpinned, and the build says so.", !value.empty());
         int mode = value == "system" ? 1 : 0;
-        if (ImGui::Combo("##LinuxCompiler", &mode, "Pinned Clang toolchain (recommended)\0System compiler\0"))
+        static const char* const compilers[] = {"Pinned Clang toolchain (recommended)", "System compiler"};
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        if (textfit::combo("##LinuxCompiler", &mode, compilers, 2))
             value = mode == 1 ? "system" : "";
     }
     if (!settingsui::beginRow("preferences.toolchains")) return;
     prefsBeginSettingsRow("Toolchains", "The tools native builds need. The pinned ones are installed by the editor, each checked "
         "against the SHA-256 built into it; Visual Studio and Xcode are yours, checked against their minimum version.", false);
+        settingsui::beginWide();
     tc::ToolchainInstallTask& task = tc::ToolchainInstallTask::get();
     const tc::ToolchainInstallTask::Snapshot state = task.snapshot();
     // probed when the page opens and after each install (Visual Studio and Xcode run a program)
@@ -1180,10 +1169,11 @@ void EditorSettingsWindow::drawToolchainSettings() {
     m_toolchainsInstalling = state.running;
     std::string install;
     if (ImGui::BeginTable("##Toolchains", 4, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Tool");
-        ImGui::TableSetupColumn("State");
-        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+        const float em = ImGui::GetFontSize();
+        ImGui::TableSetupColumn("Tool", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed, em * 4.0f);
+        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth("Accept..."));
         for (const tc::Probe& p : m_toolchainProbes) {
             if (p.status == tc::Status::Unavailable && p.message.find(" only") != std::string::npos) continue;   // another OS's
             ImGui::TableNextRow();
@@ -1193,7 +1183,7 @@ void EditorSettingsWindow::drawToolchainSettings() {
             ImGui::TableNextColumn();
             if (p.ok() && p.pinned) ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), ICON_FA_CIRCLE_CHECK " Installed");
             else if (p.ok()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), ICON_FA_CIRCLE_CHECK " Yours (unpinned)");
-            else ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", tc::statusCode(p.status));
+            else ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", toolStatusText(tc::statusCode(p.status)).c_str());
             if (!p.message.empty()) ImGui::SetItemTooltip("%s", p.message.c_str());
             ImGui::TableNextColumn();
             if (p.downloadBytes) ImGui::Text("%.0f MB", double(p.downloadBytes) / (1024.0 * 1024.0));
@@ -1220,7 +1210,7 @@ void EditorSettingsWindow::drawToolchainSettings() {
         const std::string overlay = state.progress.tool + " " + state.progress.step +
             (state.progress.total ? " " + std::to_string(state.progress.done >> 20) + " / " + std::to_string(state.progress.total >> 20) + " MB"
                                   : std::string());
-        ImGui::ProgressBar(state.progress.total ? fraction : -1.0f * float(ImGui::GetTime()), ImVec2(-80.0f, 0.0f), overlay.c_str());
+        ImGui::ProgressBar(state.progress.total ? fraction : -1.0f * float(ImGui::GetTime()), ImVec2(-textfit::buttonWidth("Cancel") - ImGui::GetStyle().ItemSpacing.x, 0.0f), overlay.c_str());
         ImGui::SameLine();
         if (ImGui::Button("Cancel##Toolchains")) task.cancel();
     } else if (state.result && !state.result->ok) {
@@ -1229,12 +1219,17 @@ void EditorSettingsWindow::drawToolchainSettings() {
         ImGui::PopTextWrapPos();
     }
     if (!state.running && ImGui::Button("Refresh##Toolchains")) m_toolchainsProbed = false;
+    settingsui::endWide("##AfterToolchains");
 }
 
 void EditorSettingsWindow::drawCMakeSettings() {
     {
         if (settingsui::beginRow("preferences.cmake_path")) {
-            prefsBeginSettingsRow("CMake", "Path to cmake executable. Empty means auto-detect from PATH.", !m_cmakeOverride.empty());
+            if (prefsBeginSettingsRow("CMake", "Path to cmake executable. Empty means auto-detect from PATH.", !m_cmakeOverride.empty())) {
+                m_cmakeOverride.clear();
+                m_cmakePickError.clear();
+                refreshCMakeStatus();
+            }
             fs::path cmakeDisplay = m_cmakeOverride.empty()
                 ? fs::path(m_cmakeInfo.found ? m_cmakeInfo.path : "<Not found on PATH>")
                 : fs::path(m_cmakeOverride);
@@ -1286,7 +1281,7 @@ void EditorSettingsWindow::drawCMakeSettings() {
                 : m_availableKits[m_cmakeKitIndex - 1].displayName.c_str();
 
             ImGui::SetNextItemWidth(-1);
-            if (ImGui::BeginCombo("##EditorCMakeKit", currentLabel)) {
+            if (settingsui::beginCombo("##EditorCMakeKit", currentLabel)) {
                 bool selected = m_cmakeKitIndex == 0;
                 if (ImGui::Selectable("Default", selected)) m_cmakeKitIndex = 0;
                 if (selected) ImGui::SetItemDefaultFocus();
@@ -1334,7 +1329,10 @@ void EditorSettingsWindow::drawCMakeSettings() {
 void EditorSettingsWindow::drawWebSettings() {
     {
         if (settingsui::beginRow("preferences.emsdk_path")) {
-            prefsBeginSettingsRow("Emscripten SDK", "Path to emsdk root. Empty means EMSDK/PATH auto-detect.", !m_emsdkOverride.empty());
+            if (prefsBeginSettingsRow("Emscripten SDK", "Path to emsdk root. Empty means EMSDK/PATH auto-detect.", !m_emsdkOverride.empty())) {
+                m_emsdkOverride.clear();
+                refreshEmsdkStatus();
+            }
 
             fs::path emsdkDisplay = m_emsdkOverride.empty()
                 ? fs::path("<Auto-detect>")
@@ -1352,11 +1350,7 @@ void EditorSettingsWindow::drawWebSettings() {
                 }
             );
 
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Status");
-            ImGui::TableNextColumn();
+            settingsui::subRow("Status");
             if (m_emsdkInfo.found) {
                 ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), ICON_FA_CIRCLE_CHECK " Found %s", m_emsdkInfo.description.c_str());
             } else {
@@ -1368,8 +1362,11 @@ void EditorSettingsWindow::drawWebSettings() {
 
 void EditorSettingsWindow::drawVideoImportSettings() {
     if (settingsui::beginRow("preferences.ffmpeg_path")) {
-        prefsBeginSettingsRow("FFmpeg", "ffmpeg executable that converts imported videos to AV1 + Opus WebM (the format <video> plays). "
-            "Empty means JASPER_FFMPEG, then PATH. It runs as a separate program; it is never shipped.", !m_ffmpegOverride.empty());
+        if (prefsBeginSettingsRow("FFmpeg", "ffmpeg executable that converts imported videos to AV1 + Opus WebM (the format <video> plays). "
+            "Empty means JASPER_FFMPEG, then PATH. It runs as a separate program; it is never shipped.", !m_ffmpegOverride.empty())) {
+            m_ffmpegOverride.clear();
+            refreshFfmpegStatus();
+        }
         const fs::path display = m_ffmpegOverride.empty() ? fs::path("<Auto-detect>") : fs::path(m_ffmpegOverride);
         drawPathPicker(
             "##EditorFfmpegPath", "Browse##editor_ffmpeg", "Auto##editor_ffmpeg",
@@ -1384,11 +1381,7 @@ void EditorSettingsWindow::drawVideoImportSettings() {
             }
         );
 
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Status");
-        ImGui::TableNextColumn();
+        settingsui::subRow("Status");
         if (m_ffmpegUsable) {
             ImGui::TextColored(ImVec4(0.3f, 1.0f, 0.3f, 1.0f), ICON_FA_CIRCLE_CHECK " %s", m_ffmpegStatus.c_str());
         } else {
@@ -1407,7 +1400,7 @@ void EditorSettingsWindow::drawUndoSettings() {
                                  m_undoMaxSteps != AppSettings::defaultUndoMaxSteps)) {
                 m_undoMaxSteps = AppSettings::defaultUndoMaxSteps;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##UndoMaxSteps", &m_undoMaxSteps, 10.0f, AppSettings::minUndoMaxSteps, AppSettings::maxUndoMaxSteps,
                            "%d", ImGuiSliderFlags_AlwaysClamp);
         }
@@ -1419,7 +1412,7 @@ void EditorSettingsWindow::drawUndoSettings() {
                                  m_undoMemoryLimitMB != AppSettings::defaultUndoMemoryLimitMB)) {
                 m_undoMemoryLimitMB = AppSettings::defaultUndoMemoryLimitMB;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##UndoMemoryLimit", &m_undoMemoryLimitMB, 8.0f, 0, AppSettings::maxUndoMemoryLimitMB, "%d",
                            ImGuiSliderFlags_AlwaysClamp);
         }
@@ -1454,8 +1447,8 @@ namespace {
         LogLevel level = LogLevel::Info;
         parseLogLevel(levelName.c_str(), level);
         int index = static_cast<int>(level);
-        ImGui::SetNextItemWidth(Theme::dpi(140.0f));
-        if (ImGui::Combo(id, &index, prefsLogLevelLabels, IM_ARRAYSIZE(prefsLogLevelLabels))) {
+        ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(140.0f)));
+        if (textfit::combo(id, &index, prefsLogLevelLabels, IM_ARRAYSIZE(prefsLogLevelLabels))) {
             levelName = logLevelName(static_cast<LogLevel>(index));
             return true;
         }
@@ -1553,7 +1546,7 @@ void EditorSettingsWindow::drawDiagnosticsSettings() {
                 m_diagnostics.reportAfterSeconds = defaults.reportAfterSeconds;
             }
             ImGui::BeginDisabled(!m_diagnostics.hangWatchdog);
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##HangReportAfter", &m_diagnostics.reportAfterSeconds, 0.2f, DiagnosticsSettings::minReportAfterSeconds,
                            DiagnosticsSettings::maxReportAfterSeconds, "%d", ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
@@ -1567,7 +1560,7 @@ void EditorSettingsWindow::drawDiagnosticsSettings() {
                 m_diagnostics.breakLuaAfterSeconds = defaults.breakLuaAfterSeconds;
             }
             ImGui::BeginDisabled(!m_diagnostics.hangWatchdog);
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##BreakLuaAfter", &m_diagnostics.breakLuaAfterSeconds, 0.2f, 0,
                            DiagnosticsSettings::maxBreakLuaAfterSeconds, "%d", ImGuiSliderFlags_AlwaysClamp);
             ImGui::EndDisabled();
@@ -1632,8 +1625,8 @@ void EditorSettingsWindow::drawVersionControlSettings() {
             }
             int mode = static_cast<int>(m_versionControl.lockOnEdit);
             const char* modes[] = {"Off", "Ask", "Auto"};
-            ImGui::SetNextItemWidth(Theme::dpi(140.0f));
-            if (ImGui::Combo("##LockOnEdit", &mode, modes, 3)) m_versionControl.lockOnEdit = static_cast<LockOnEdit>(mode);
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(140.0f)));
+            if (textfit::combo("##LockOnEdit", &mode, modes, 3)) m_versionControl.lockOnEdit = static_cast<LockOnEdit>(mode);
         }
         sectionRow("Refresh");
         if (settingsui::beginRow("editor.vcs.poll_seconds")) {
@@ -1641,7 +1634,7 @@ void EditorSettingsWindow::drawVersionControlSettings() {
                                       m_versionControl.pollSeconds != defaults.pollSeconds)) {
                 m_versionControl.pollSeconds = defaults.pollSeconds;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##VcsPoll", &m_versionControl.pollSeconds, 0.2f, 2, 120, "%d", ImGuiSliderFlags_AlwaysClamp);
         }
         if (settingsui::beginRow("editor.vcs.lock_poll_seconds")) {
@@ -1649,7 +1642,7 @@ void EditorSettingsWindow::drawVersionControlSettings() {
                                       m_versionControl.lockPollSeconds != defaults.lockPollSeconds)) {
                 m_versionControl.lockPollSeconds = defaults.lockPollSeconds;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             if (ImGui::DragInt("##VcsLockPoll", &m_versionControl.lockPollSeconds, 0.5f, 0, 600, "%d", ImGuiSliderFlags_AlwaysClamp) &&
                 m_versionControl.lockPollSeconds > 0 && m_versionControl.lockPollSeconds < 30) {
                 m_versionControl.lockPollSeconds = 30;
@@ -1660,7 +1653,7 @@ void EditorSettingsWindow::drawVersionControlSettings() {
                                       m_versionControl.autoFetchMinutes != defaults.autoFetchMinutes)) {
                 m_versionControl.autoFetchMinutes = defaults.autoFetchMinutes;
             }
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(120.0f)));
             ImGui::DragInt("##VcsAutoFetch", &m_versionControl.autoFetchMinutes, 0.2f, 0, 24 * 60, "%d", ImGuiSliderFlags_AlwaysClamp);
         }
         sectionRow("Commit");
@@ -1803,6 +1796,8 @@ bool EditorSettingsWindow::applySettings() {
     for (const auto& [tool, path] : m_toolPaths) {
         if (AppSettings::getExternalToolPath(tool) != path) AppSettings::setExternalToolPath(tool, path);
     }
+    SettingsContext ctx = rowContext();
+    if (std::string why; !settingsui::applyEdits(ctx, m_rowEdits, why)) Out::error("Preferences: %s", why.c_str());
     return AppSettings::saveSettings();
 }
 

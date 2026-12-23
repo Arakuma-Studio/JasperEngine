@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureImporterView.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
+#include "widget/FitTable.h"
 #include "ImporterFields.h"
 
 #include "Backend.h"
@@ -278,14 +283,7 @@ void TextureImporterView::apply(){
 
 bool TextureImporterView::comboField(const char* label, const std::string& key, const std::vector<std::string>& names,
                                      const std::vector<std::string>& labels, const std::string& shown, const char* tooltip){
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    if (tooltip && ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", tooltip);
-    ImGui::TableSetColumnIndex(1);
-    ImGui::SetNextItemWidth(-1);
+    inspectorrow::row(label, inspectorrow::need(inspectorrow::Field::Text), tooltip);
     const bool isMixed = mixed.count(key) > 0;
     size_t index = 0;
     for (size_t i = 0; i < names.size(); i++)
@@ -293,7 +291,7 @@ bool TextureImporterView::comboField(const char* label, const std::string& key, 
     bool changed = false;
     const std::string id = std::string("##") + key;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
-    if (ImGui::BeginCombo(id.c_str(), isMixed ? "\xE2\x80\x94" : labels[index].c_str())){
+    if (inspectorrow::beginCombo(id.c_str(), isMixed ? "\xE2\x80\x94" : labels[index])){
         for (size_t i = 0; i < names.size(); i++){
             if (ImGui::Selectable(labels[i].c_str(), i == index && !isMixed)){
                 setWorking(key, YAML::Node(names[i]));
@@ -303,23 +301,19 @@ bool TextureImporterView::comboField(const char* label, const std::string& key, 
         ImGui::EndCombo();
     }
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     return changed;
 }
 
 bool TextureImporterView::boolField(const char* label, const std::string& key, bool shown, const char* tooltip){
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(label);
-    if (tooltip && ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", tooltip);
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row(label, 0.0f, tooltip);
     const bool isMixed = mixed.count(key) > 0;
     bool value = shown;
     const std::string id = std::string("##") + key;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     const bool changed = ImGui::Checkbox(id.c_str(), &value);
     if (isMixed) ImGui::PopItemFlag();
+    inspectorrow::help();
     if (changed)
         setWorking(key, YAML::Node(value));
     return changed;
@@ -336,21 +330,17 @@ void TextureImporterView::drawGeneral(const ResolvedTextureSettings& r){
         if (psd.resolvedImportMode() == TextureImportMode::Layers){
             boolField("Character Rig", "characterRig", psd.characterRig.value_or(false),
                       "The prefab gets the layers' skin bones as GameObjects, each layer's Sprite Skin bound to them.");
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Layers");
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::row("Layers", inspectorrow::need(inspectorrow::Field::Text));
             if (assetPaths.size() == 1 && PsdLayerImporter::get().isLayered(assetPaths[0])){
                 std::shared_ptr<const SpriteSheetData> sheet = SpriteSheetPool::get(assetPaths[0]);
-                ImGui::TextDisabled("%d sprites; %s", sheet ? sheet->frameCount() : 0, PsdLayerImporter::prefabPathOf(assetPaths[0]).c_str());
+                inspectornotes::dim("%d sprites; %s", sheet ? sheet->frameCount() : 0, PsdLayerImporter::prefabPathOf(assetPaths[0]).c_str());
                 if (ImGui::SmallButton("Reimport Layers")){
                     std::string error;
                     PsdLayerImporter::get().invalidate(assetPaths[0]);
                     if (!PsdLayerImporter::get().writePrefab(assetPaths[0], error)) Out::warning("%s: %s", assetPaths[0].c_str(), error.c_str());
                 }
             }else{
-                ImGui::TextDisabled("Apply to import the layers");
+                inspectornotes::dim("Apply to import the layers");
             }
         }
     }
@@ -362,11 +352,7 @@ void TextureImporterView::drawGeneral(const ResolvedTextureSettings& r){
     boolField("Pixel Art", "pixelArt", settings.resolvedPixelArt(),
               "Point filtering, no mipmaps, lossless on every platform, Nearest resizing and binary alpha (Alpha Clip) for "
               "the fields left at their defaults.");
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Presets");
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("Presets", inspectorrow::need(inspectorrow::Field::Toggle));
     if (ImGui::SmallButton("Presets##TexturePresets"))
         ImGui::OpenPopup("##TextureImportPresets");
     if (ImGui::BeginPopup("##TextureImportPresets")){
@@ -386,25 +372,14 @@ void TextureImporterView::drawGeneral(const ResolvedTextureSettings& r){
     comboField("Filter Mode", "filterMode", textureEnumValues("filterMode"), {"Point (no filter)", "Bilinear", "Trilinear"},
                textureFilterModeName(settings.resolvedFilterMode(project->getDefaultFilterMode())),
                "What a reference to this texture starts with when you assign it (the reference keeps its own afterwards).");
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Pixels Per Unit");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("What a Sprite or Tilemap takes when this texture is assigned (the project's: %d).", project->getPixelsPerUnit());
-    ImGui::TableSetColumnIndex(1);
-    ImGui::SetNextItemWidth(-1);
+    inspectorrow::row("Pixels Per Unit", inspectorrow::need(inspectorrow::Field::Number), ("What a Sprite or Tilemap takes when this texture is assigned (the project's: " + std::to_string(project->getPixelsPerUnit()) + ").").c_str());
     int ppu = settings.resolvedPixelsPerUnit(project->getPixelsPerUnit());
     if (ImGui::InputInt("##pixelsPerUnit", &ppu, 0))
         setWorking("pixelsPerUnit", YAML::Node(std::clamp(ppu, 1, 256)));
+    inspectorrow::help();
     boolField("Alpha Clip", "alphaClip", r.alphaClip, "Alpha becomes fully opaque at the cutoff and above, fully transparent below.");
     if (r.alphaClip && !r.preserveCoverage){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Alpha Cutoff");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
+        inspectorrow::row("Alpha Cutoff", inspectorrow::need(inspectorrow::Field::Slider));
         float cutoff = r.alphaCutoff;
         if (ImGui::SliderFloat("##alphaClipCutoff", &cutoff, 0.0f, 1.0f, "%.2f"))
             setWorking("alphaCutoff", YAML::Node(cutoff));
@@ -454,28 +429,17 @@ void TextureImporterView::drawMipMaps(const ResolvedTextureSettings& r){
         return;
     comboField("Mip Filter", "mipFilter", textureEnumValues("mipFilter"), importerLabels(textureEnumValues("mipFilter")),
                mipFilterName(r.mipFilter), nullptr);
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Mip Limit");
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The most levels kept (0: all of them).");
-    ImGui::TableSetColumnIndex(1);
-    ImGui::SetNextItemWidth(-1);
+    inspectorrow::row("Mip Limit", inspectorrow::need(inspectorrow::Field::Slider), "The most levels kept (0: all of them).");
     int limit = r.mipLimit;
     if (mixed.count("mipLimit")) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
     if (ImGui::SliderInt("##mipLimit", &limit, 0, 16))
         setWorking("mipLimit", YAML::Node(limit));
     if (mixed.count("mipLimit")) ImGui::PopItemFlag();
+    inspectorrow::help();
     boolField("Preserve Coverage", "preserveCoverage", r.preserveCoverage,
               "Keeps the alpha-tested area of every mip (foliage, fences) at the source's.");
     if (r.preserveCoverage){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Alpha Cutoff");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
+        inspectorrow::row("Alpha Cutoff", inspectorrow::need(inspectorrow::Field::Slider));
         float cutoff = r.alphaCutoff;
         if (ImGui::SliderFloat("##alphaCutoff", &cutoff, 0.0f, 1.0f, "%.2f"))
             setWorking("alphaCutoff", YAML::Node(cutoff));
@@ -514,62 +478,64 @@ void TextureImporterView::drawPlatform(const ResolvedTextureSettings& r){
     comboField("Encoder Effort", prefix + "effort", textureEnumValues("effort"), {"Fast", "Normal", "Best"}, textureEffortName(r.effort),
                "More effort: better quality for the same size, slower cooks.");
     if (platformTab){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("RDO / ETC1S Level");
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Rate-distortion lambda of BC7 and UASTC (smaller files, more error); ETC1S: its quality level 1-255. "
-                              "Negative: the table's.");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
+        inspectorrow::row("RDO / ETC1S Level", inspectorrow::need(inspectorrow::Field::Number), "Rate-distortion lambda of BC7 and UASTC (smaller files, more error); ETC1S: its quality level 1-255. "
+                          "Negative: the table's.");
         float rdo = r.rdo;
         if (ImGui::DragFloat("##rdo", &rdo, 0.05f, -1.0f, 255.0f, rdo < 0.0f ? "default" : "%.2f"))
             setWorking(prefix + "rdo", rdo < 0.0f ? YAML::Node() : YAML::Node(rdo));
+        inspectorrow::help();
     }
     ImGui::EndDisabled();
 }
 
 void TextureImporterView::drawPlatformTable(){
-    if (!ImGui::BeginTable("texture_platforms", 5, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp))
+    // the sizes leave first in a narrow Inspector: a row's tooltip has what it does not show
+    FitTable table("texture_platforms", {{"Platform", 4.0f, FitTable::MAIN}, {"Format", 5.8f, 3}, {"VRAM", 4.2f, 1}, {"Disk", 4.2f, 2},
+                                         {"Status", 4.6f, 4}, {"PSNR", 3.8f, 0}});
+    if (!table.begin(ImGuiTableFlags_BordersInnerH))
         return;
-    ImGui::TableSetupColumn("Platform");
-    ImGui::TableSetupColumn("Format");
-    ImGui::TableSetupColumn("VRAM");
-    ImGui::TableSetupColumn("Disk");
-    ImGui::TableSetupColumn("Status");
-    ImGui::TableHeadersRow();
     TextureCookQueue& queue = TextureCookQueue::get();
     for (TextureFamily family : shownFamilies()){
         TextureCookState state;
         const bool known = queue.getState(assetPaths[0], family, state);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(textureFamilyLabel(family));
-        ImGui::TableSetColumnIndex(1);
-        if (state.status == TextureCookStatus::Cooked)
-            ImGui::TextUnformatted(state.record.label.c_str());
-        else if (!state.plan.key.empty())
-            ImGui::TextDisabled("%s", state.plan.choice.label().c_str());
-        ImGui::TableSetColumnIndex(2);
-        if (state.status == TextureCookStatus::Cooked)
-            ImGui::TextUnformatted(TextureCookReport::formatBytes(state.record.gpuBytes).c_str());
-        ImGui::TableSetColumnIndex(3);
-        if (state.status == TextureCookStatus::Cooked)
-            ImGui::TextUnformatted(TextureCookReport::formatBytes(state.record.diskBytes).c_str());
-        ImGui::TableSetColumnIndex(4);
-        const char* status = !known ? "not cooked" : state.stale ? "stale" : textureCookStatusName(state.status);
-        if (state.status == TextureCookStatus::Failed){
+        const bool cooked = state.status == TextureCookStatus::Cooked;
+        const bool failed = state.status == TextureCookStatus::Failed;
+        const std::string format = cooked ? state.record.label : state.plan.key.empty() ? std::string() : state.plan.choice.label();
+        const std::string vram = cooked ? TextureCookReport::formatBytes(state.record.gpuBytes) : std::string();
+        const std::string disk = cooked ? TextureCookReport::formatBytes(state.record.diskBytes) : std::string();
+        std::string status = !known ? "not cooked" : state.stale ? "stale" : textureCookStatusName(state.status);
+        std::string quality;
+        if (cooked && state.record.psnr > 0.0){
+            char psnr[32];
+            std::snprintf(psnr, sizeof(psnr), "%.1f dB", state.record.psnr);
+            quality = psnr;
+        }
+        const std::string statusLine = failed ? "failed: " + state.error : status;
+        table.nextRow([&](int column) -> std::string {
+            return column == 0 ? textureFamilyLabel(family) : column == 1 ? format : column == 2 ? vram : column == 3 ? disk : column == 4 ? statusLine : quality;
+        });
+        ImGui::TableNextColumn();
+        table.text(textureFamilyLabel(family));
+        ImGui::TableNextColumn();
+        if (!cooked) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        table.text(format);
+        if (!cooked) ImGui::PopStyleColor();
+        ImGui::TableNextColumn();
+        table.text(vram);
+        ImGui::TableNextColumn();
+        table.text(disk);
+        ImGui::TableNextColumn();
+        if (failed){
             ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " failed");
             if (ImGui::IsItemHovered())
                 ImGui::SetTooltip("%s", state.error.c_str());
-        }else if (state.status == TextureCookStatus::Cooked && state.record.psnr > 0.0){
-            ImGui::Text("%s \xC2\xB7 %.1f dB", status, state.record.psnr);
         }else{
-            ImGui::TextUnformatted(status);
+            table.text(statusLine);
         }
+        ImGui::TableNextColumn();
+        table.text(quality);
     }
-    ImGui::EndTable();
+    table.end();
 }
 
 void TextureImporterView::updatePreviewJobs(const TextureCookState* state){
@@ -748,7 +714,7 @@ void TextureImporterView::drawPreview(const TextureCookState* state){
     const float avail = ImGui::GetContentRegionAvail().x;
     if (previewWidth > 0 && previewHeight > 0){
         if (TextureRender* render = previewTexture.getRender()){
-            float scale = std::min(avail / previewWidth, 256.0f / previewHeight);
+            float scale = std::min(avail / previewWidth, Theme::dpi(256.0f) / previewHeight);
             // pixel art (S42 R20): whole-number zoom with nearest sampling, or 1x
             if (workingSettings().resolvedPixelArt() && scale >= 1.0f)
                 scale = previewOneX ? 1.0f : std::floor(scale);
@@ -757,36 +723,49 @@ void TextureImporterView::drawPreview(const TextureCookState* state){
             ImGui::Image(Backend::getImGuiTexture(render), size);
         }
     }else if (!source.error.empty()){
-        ImGui::TextDisabled("%s", source.error.c_str());
+        inspectornotes::dim("%s", source.error.c_str());
     }else{
-        ImGui::TextDisabled("Loading preview...");
+        inspectornotes::dim("Loading preview...");
     }
     static const char* const channelNames[] = {"R", "G", "B", "A"};
+    responsive::Flow tools;
     for (int c = 0; c < 4; c++){
-        if (c > 0) ImGui::SameLine();
+        tools.nextButton(channelNames[c]);
         const bool on = showChannel[c];
         if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::SmallButton(channelNames[c]))
+        if (ImGui::Button(channelNames[c]))
             showChannel[c] = !showChannel[c];
         if (on) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("Show the %s channel", channelNames[c]);
     }
     if (workingSettings().resolvedPixelArt()){
-        ImGui::SameLine();
-        if (previewOneX) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::SmallButton("1x"))
+        tools.nextButton("1x");
+        const bool on = previewOneX;
+        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        if (ImGui::Button("1x"))
             previewOneX = !previewOneX;
-        if (previewOneX) ImGui::PopStyleColor();
+        if (on) ImGui::PopStyleColor();
         ImGui::SetItemTooltip("One texel per screen pixel");
     }
-    ImGui::SameLine();
     const int levels = state && state->status == TextureCookStatus::Cooked ? std::max(1, state->record.levels) : 1;
     mip = std::min(mip, levels - 1);
-    ImGui::SetNextItemWidth(std::max(60.0f, ImGui::GetContentRegionAvail().x * 0.4f));
-    ImGui::SliderInt("##mip", &mip, 0, levels - 1, "Mip %d");
+    if (levels > 1){
+        const float mipWidth = tools.fieldWidth(responsive::em(7.0f));
+        tools.next(mipWidth);
+        ImGui::SetNextItemWidth(mipWidth);
+        ImGui::SliderInt("##mip", &mip, 0, levels - 1, "Mip %d");
+    }
     if (!cooked.rgba.empty() && !source.rgba.empty()){
-        ImGui::SameLine();
+        // the names at its ends, not under its handle
+        tools.next(responsive::em(9.0f));
         ImGui::SetNextItemWidth(-1);
-        ImGui::SliderFloat("##split", &split, 0.0f, 1.0f, "Source | Cooked");
+        ImGui::SliderFloat("##split", &split, 0.0f, 1.0f, "");
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        const ImGuiStyle& style = ImGui::GetStyle();
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImU32 color = ImGui::GetColorU32(ImGuiCol_Text);
+        draw->AddText(ImVec2(min.x + style.FramePadding.x, min.y + style.FramePadding.y), color, "Source");
+        draw->AddText(ImVec2(max.x - style.FramePadding.x - ImGui::CalcTextSize("Cooked").x, min.y + style.FramePadding.y), color, "Cooked");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Left of the line: the source. Right: the %s cook, decoded on the CPU.",
                               textureFamilyLabel(tabFamily()));
@@ -798,15 +777,8 @@ bool TextureImporterView::draw(const std::vector<fs::path>& selection){
     if (assetPaths.empty())
         return false;
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(ICON_FA_IMAGE);
-    ImGui::SameLine();
-    if (assetPaths.size() == 1)
-        ImGui::TextUnformatted(fs::path(assetPaths[0]).filename().string().c_str());
-    else
-        ImGui::Text("%zu textures", assetPaths.size());
-    ImGui::TextDisabled("Texture Import Settings");
-    ImGui::Separator();
+    importer::title(ICON_FA_IMAGE, assetPaths.size() == 1 ? fs::path(assetPaths[0]).filename().string() : std::to_string(assetPaths.size()) + " textures",
+                    "Texture Import Settings");
 
     const bool cookable = isCookableTexture(assetPaths[0]);
     if (!cookable){
@@ -815,6 +787,7 @@ bool TextureImporterView::draw(const std::vector<fs::path>& selection){
         return true;
     }
 
+    importer::beginBody(selectionKey);
     const TextureFamily family = tabFamily();
     TextureCookState state;
     const bool hasState = TextureCookQueue::get().getState(assetPaths[0], family, state);
@@ -822,7 +795,7 @@ bool TextureImporterView::draw(const std::vector<fs::path>& selection){
     if (hasState)
         ImGui::TextWrapped("%s", TextureCookReport::infoLine(state).c_str());
     else
-        ImGui::TextDisabled("Not cooked yet");
+        inspectornotes::dim("Not cooked yet");
 
     // the tabs: Default, then each family
     const std::vector<TextureFamily> families = shownFamilies();
@@ -842,22 +815,19 @@ bool TextureImporterView::draw(const std::vector<fs::path>& selection){
 
     const TextureImportSettings settings = workingSettings();
     const ResolvedTextureSettings resolved = settings.resolve(family, textureProjectSettingsOf(*project));
-    const ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchProp;
     auto section = [&](const char* title, auto&& body){
-        if (ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)){
-            if (ImGui::BeginTable(title, 2, flags)){
-                ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-                ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+        if (Theme::foldoutHeader(title, ImGuiTreeNodeFlags_DefaultOpen)){
+            if (inspectorrow::beginTable(title, ImGui::CalcTextSize("Alpha Is Transparency").x)){
                 body();
-                ImGui::EndTable();
+                inspectorrow::endTable();
             }
         }
     };
     if (tab == 0){
         if (!stored[0] && !inferredReason.empty())
-            ImGui::TextDisabled("Inferred: %s", inferredReason.c_str());
+            inspectornotes::dim("Inferred: %s", inferredReason.c_str());
         else if (!settings.inferredFrom.empty())
-            ImGui::TextDisabled("Inferred: %s", settings.inferredFrom.c_str());
+            inspectornotes::dim("Inferred: %s", settings.inferredFrom.c_str());
         section("General", [&]{ drawGeneral(resolved); });
         section("Advanced", [&]{ drawAdvanced(resolved); });
         section("Mip Maps", [&]{ drawMipMaps(resolved); });
@@ -867,9 +837,9 @@ bool TextureImporterView::draw(const std::vector<fs::path>& selection){
     // the warnings of this platform: references that do not fit, R6, clamping
     if (hasState){
         for (const std::string& warning : state.warnings)
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", warning.c_str());
+            inspectornotes::colored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", warning.c_str());
         if (state.status == TextureCookStatus::Failed)
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", state.error.c_str());
+            inspectornotes::colored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", state.error.c_str());
     }
     drawPixelArtNotes(settings);
 
@@ -883,14 +853,13 @@ bool TextureImporterView::draw(const std::vector<fs::path>& selection){
         drawPixelArtCleanup(assetPaths[0]);
     }
 
-    ImGui::Separator();
-    ImGui::BeginDisabled(touched.empty());
-    if (ImGui::Button("Revert"))
-        revert();
-    ImGui::SameLine();
-    if (ImGui::Button("Apply"))
-        apply();
-    ImGui::EndDisabled();
+    importer::endBody();
+
+    switch (importer::footer(!touched.empty())){
+        case importer::Footer::Revert: revert(); break;
+        case importer::Footer::Apply: apply(); break;
+        case importer::Footer::None: break;
+    }
     return true;
 }
 
@@ -935,11 +904,13 @@ void TextureImporterView::drawPixelArtCleanup(const std::string& assetPath){
     // .aseprite, .svg and .ktx2 never take the step
     if (!isCookableTexture(assetPath) || lower == ".aseprite" || lower == ".ase")
         return;
-    if (!ImGui::CollapsingHeader("Pixel Art Cleanup", ImGuiTreeNodeFlags_DefaultOpen))
+    if (!Theme::foldoutHeader("Pixel Art Cleanup", ImGuiTreeNodeFlags_DefaultOpen))
         return;
     reloadCleanupSection(assetPath);
     const bool hasSection = cleanupSection && cleanupSection.IsMap();
     bool enabled = hasSection && (!cleanupSection["enabled"] || cleanupSection["enabled"].as<bool>(false));
+    responsive::Flow cleanup;
+    cleanup.nextCheckbox("Enabled");
     if (ImGui::Checkbox("Enabled", &enabled)){
         YAML::Node node = hasSection ? YAML::Clone(cleanupSection) : YAML::Node(YAML::NodeType::Map);
         node["enabled"] = enabled;
@@ -952,11 +923,11 @@ void TextureImporterView::drawPixelArtCleanup(const std::string& assetPath){
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Cook the fixed pixels instead of the source; the source file stays as it is. Applied at once as its own undo "
                           "step: Revert does not undo it, Ctrl+Z does.");
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Open in Cleanup Window"))
+    cleanup.nextButton("Open in Cleanup Window");
+    if (ImGui::Button("Open in Cleanup Window"))
         getEditorHost().openPixelArtCleanup(project->normalizeToProjectRelative(project->getAssetsPath() / assetPath));
     if (!cleanupSummary.empty())
-        ImGui::TextDisabled("%s", cleanupSummary.c_str());
+        inspectornotes::dim("%s", cleanupSummary.c_str());
     TextureCookState state;
     if (enabled && TextureCookQueue::get().getState(assetPath, TextureFamily::Desktop, state) && state.status == TextureCookStatus::Cooked){
         const std::string& stepState = state.plan.analysis.stepState;
@@ -965,12 +936,12 @@ void TextureImporterView::drawPixelArtCleanup(const std::string& assetPath){
             const std::string& verdict = state.plan.analysis.stepVerdict;
             const ImVec4 color = verdict == "clean" ? ImVec4(0.3f, 0.72f, 0.36f, 1.0f) : verdict == "needs_person" ? ImVec4(0.9f, 0.64f, 0.2f, 1.0f) : ImVec4(0.27f, 0.55f, 0.9f, 1.0f);
             const char* label = verdict == "clean" ? "Clean" : verdict == "needs_person" ? "Needs a Person" : "Fixable";
-            ImGui::TextColored(color, ICON_FA_CIRCLE_CHECK " %s: fixed pixels cooked", label);
+            inspectornotes::colored(color, ICON_FA_CIRCLE_CHECK " %s: fixed pixels cooked", label);
         }
         else if (stepState == "guarded")
-            ImGui::TextColored(ImVec4(0.9f, 0.64f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " Cleanup needs a person (%s): the raw source was cooked", state.plan.analysis.stepGuard.c_str());
+            inspectornotes::colored(ImVec4(0.9f, 0.64f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " Cleanup needs a person (%s): the raw source was cooked", state.plan.analysis.stepGuard.c_str());
         else if (stepState == "failed")
-            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " Cleanup did not run: %s", state.plan.analysis.stepGuard.c_str());
+            inspectornotes::colored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " Cleanup did not run: %s", state.plan.analysis.stepGuard.c_str());
     }
 }
 
@@ -988,10 +959,10 @@ void TextureImporterView::drawPixelArtNotes(const TextureImportSettings& setting
                 lossy += std::string(lossy.empty() ? "" : ", ") + textureFamilyLabel((TextureFamily)f);
         }
         if (!lossy.empty())
-            ImGui::TextColored(warning, ICON_FA_TRIANGLE_EXCLAMATION " mipmaps_compression: this pixel-art texture is compressed or "
+            inspectornotes::colored(warning, ICON_FA_TRIANGLE_EXCLAMATION " This pixel-art texture is compressed or "
                                "mipmapped on %s (an override wins over Pixel Art): colours shift and edges smear.", lossy.c_str());
         if (previewWidth * previewHeight > 2048 * 2048 || (source.width > 2048 && source.height > 2048))
-            ImGui::TextColored(warning, ICON_FA_TRIANGLE_EXCLAMATION " Over 2048x2048 and uncompressed (4 bytes a texel): a sheet this "
+            inspectornotes::colored(warning, ICON_FA_TRIANGLE_EXCLAMATION " Over 2048x2048 and uncompressed (4 bytes a texel): a sheet this "
                                "big is better split (a Sprite Atlas packs the parts).");
     }
     // only where a Filter Mode is meant: a pixel-art texture, one whose Filter Mode is set, or a

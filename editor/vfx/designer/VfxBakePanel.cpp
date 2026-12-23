@@ -15,6 +15,7 @@
 #include "PostProcessingPresets.h"
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "vfx/VfxBake.h"
 #include "vfx/VisualEffectDocument.h"
 
@@ -48,11 +49,11 @@ namespace {
     // how often the Baked data's status is read again from disk
     constexpr double VFX_BAKEP_STATUS_SECONDS = 1.0;
 
-    bool vfxBakepInput(const char* label, const char* hint, std::string& value, float width) {
+    bool vfxBakepInput(responsive::Form& form, const char* label, const char* hint, std::string& value) {
         char buffer[512];
         std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
-        ImGui::SetNextItemWidth(width);
-        if (ImGui::InputTextWithHint(label, hint, buffer, sizeof(buffer))) {
+        form.row(label);
+        if (ImGui::InputTextWithHint((std::string("##") + label).c_str(), hint, buffer, sizeof(buffer))) {
             value = buffer;
             return true;
         }
@@ -211,9 +212,9 @@ struct VfxBakePanel::Impl {
 };
 
 void VfxBakePanel::Impl::drawBakeRows(const VfxDesignerContext& c) {
-    const float width = Theme::dpi(160.0f);
-    ImGui::SetNextItemWidth(width);
-    if (ImGui::BeginCombo("Output", VFX_BAKEP_OUTPUTS[output].label)) {
+    responsive::Form form(7.0f, 7.0f);
+    form.row("Output");
+    if (ImGui::BeginCombo("##Output", VFX_BAKEP_OUTPUTS[output].label)) {
         for (int i = 0; i < (int)(sizeof(VFX_BAKEP_OUTPUTS) / sizeof(VFX_BAKEP_OUTPUTS[0])); i++) {
             if (ImGui::Selectable(VFX_BAKEP_OUTPUTS[i].label, output == i)) output = i;
         }
@@ -221,26 +222,26 @@ void VfxBakePanel::Impl::drawBakeRows(const VfxDesignerContext& c) {
     }
     ImGui::SetItemTooltip("Sprite Sheet: a plain grid any sprite reads. PNG Sequence and Still: images. Baked: what a Visual Effect "
                           "with Render Mode Baked plays.");
-    ImGui::SetNextItemWidth(width);
-    ImGui::SliderInt("FPS", &fps, 1, 60);
+    form.row("FPS");
+    ImGui::SliderInt("##FPS", &fps, 1, 60);
     ImGui::Checkbox("Whole Effect", &wholeEffect);
     if (!wholeEffect) {
         const float duration = c.document->doc().duration;
-        ImGui::SetNextItemWidth(width);
-        ImGui::DragFloatRange2("Frame Range", &rangeStart, &rangeEnd, 0.01f, 0.0f, std::max(duration, 0.01f) * 4.0f, "%.2f s", "%.2f s");
+        form.row("Frame Range");
+        ImGui::DragFloatRange2("##Frame Range", &rangeStart, &rangeEnd, 0.01f, 0.0f, std::max(duration, 0.01f) * 4.0f, "%.2f s", "%.2f s");
     }
-    ImGui::SetNextItemWidth(width);
+    form.row("Cell Size");
     char cellLabel[16];
     std::snprintf(cellLabel, sizeof(cellLabel), "%d px", VFX_BAKEP_CELLS[cell]);
-    if (ImGui::BeginCombo("Cell Size", cellLabel)) {
+    if (ImGui::BeginCombo("##Cell Size", cellLabel)) {
         for (int i = 0; i < (int)(sizeof(VFX_BAKEP_CELLS) / sizeof(VFX_BAKEP_CELLS[0])); i++) {
             std::snprintf(cellLabel, sizeof(cellLabel), "%d px", VFX_BAKEP_CELLS[i]);
             if (ImGui::Selectable(cellLabel, cell == i)) cell = i;
         }
         ImGui::EndCombo();
     }
-    ImGui::SetNextItemWidth(width);
-    if (ImGui::BeginCombo("View", VFX_BAKEP_VIEWS[view].label)) {
+    form.row("View");
+    if (ImGui::BeginCombo("##View", VFX_BAKEP_VIEWS[view].label)) {
         for (int i = 0; i < (int)(sizeof(VFX_BAKEP_VIEWS) / sizeof(VFX_BAKEP_VIEWS[0])); i++) {
             if (ImGui::Selectable(VFX_BAKEP_VIEWS[i].label, view == i)) view = i;
         }
@@ -254,20 +255,20 @@ void VfxBakePanel::Impl::drawBakeRows(const VfxDesignerContext& c) {
 }
 
 void VfxBakePanel::Impl::drawRecordRows(const VfxDesignerContext& c) {
-    const float width = Theme::dpi(160.0f);
-    ImGui::SetNextItemWidth(width);
+    responsive::Form form(7.0f, 7.0f);
+    form.row("FPS");
     char label[32];
     std::snprintf(label, sizeof(label), "%d", VFX_BAKEP_VIDEO_FPS[videoFps]);
-    if (ImGui::BeginCombo("FPS", label)) {
+    if (ImGui::BeginCombo("##FPS", label)) {
         for (int i = 0; i < (int)(sizeof(VFX_BAKEP_VIDEO_FPS) / sizeof(VFX_BAKEP_VIDEO_FPS[0])); i++) {
             std::snprintf(label, sizeof(label), "%d", VFX_BAKEP_VIDEO_FPS[i]);
             if (ImGui::Selectable(label, videoFps == i)) videoFps = i;
         }
         ImGui::EndCombo();
     }
-    ImGui::SetNextItemWidth(width);
+    form.row("Resolution");
     std::snprintf(label, sizeof(label), "%d x %d", VFX_BAKEP_RESOLUTIONS[resolution][0], VFX_BAKEP_RESOLUTIONS[resolution][1]);
-    if (ImGui::BeginCombo("Resolution", label)) {
+    if (ImGui::BeginCombo("##Resolution", label)) {
         for (int i = 0; i < (int)(sizeof(VFX_BAKEP_RESOLUTIONS) / sizeof(VFX_BAKEP_RESOLUTIONS[0])); i++) {
             std::snprintf(label, sizeof(label), "%d x %d", VFX_BAKEP_RESOLUTIONS[i][0], VFX_BAKEP_RESOLUTIONS[i][1]);
             if (ImGui::Selectable(label, resolution == i)) resolution = i;
@@ -275,8 +276,8 @@ void VfxBakePanel::Impl::drawRecordRows(const VfxDesignerContext& c) {
         ImGui::EndCombo();
     }
     const std::vector<std::string>& backgrounds = vfx::previewBackgrounds();
-    ImGui::SetNextItemWidth(width);
-    if (ImGui::BeginCombo("Background", backgrounds[(size_t)background].c_str())) {
+    form.row("Background");
+    if (ImGui::BeginCombo("##Background", backgrounds[(size_t)background].c_str())) {
         for (size_t i = 0; i < backgrounds.size(); i++) {
             if (ImGui::Selectable(backgrounds[i].c_str(), background == (int)i)) background = (int)i;
         }
@@ -287,8 +288,8 @@ void VfxBakePanel::Impl::drawRecordRows(const VfxDesignerContext& c) {
     const std::string lookLabel = look == "none" ? std::string("None")
                                   : chosen       ? chosen->name
                                                  : "The Effect's" + (effectLook.empty() ? std::string(" (none)") : " (" + effectLook + ")");
-    ImGui::SetNextItemWidth(width);
-    if (ImGui::BeginCombo("Look", lookLabel.c_str())) {
+    form.row("Look");
+    if (ImGui::BeginCombo("##Look", lookLabel.c_str())) {
         if (ImGui::Selectable("The Effect's", look.empty())) look.clear();
         if (ImGui::Selectable("None", look == "none")) look = "none";
         for (const PostProcessingPreset* p : listPostProcessingPresets(PostProcessingPresetFilter::LOOKS)) {
@@ -323,7 +324,7 @@ void VfxBakePanel::Impl::drawRun(const VfxDesignerContext& c) {
         if (!made.sheet.isEmpty()) sheet.set(made.sheet);
     }
     if (const uint64_t texture = sheet.texture()) {
-        const float side = Theme::dpi(220.0f);
+        const float side = std::max(16.0f, std::min(responsive::em(16.0f), ImGui::GetContentRegionAvail().x));
         const float scale = std::min(side / (float)sheet.width(), side / (float)sheet.height());
         ImGui::Image((ImTextureID)texture, ImVec2((float)sheet.width() * scale, (float)sheet.height() * scale));
     }
@@ -345,7 +346,7 @@ void VfxBakePanel::Impl::drawRun(const VfxDesignerContext& c) {
         ImGui::EndTable();
     }
     for (const std::string& w : made.warnings) vfxBakepText(Theme::Colors::WarningText, w);
-    for (const VfxBakeFile& f : made.files) ImGui::BulletText("%s", f.path.c_str());
+    for (const VfxBakeFile& f : made.files) responsive::pathText(f.path.c_str());
     if (run.state() == VfxBakeRun::State::Done) {
         vfxBakepText(Theme::Colors::SubtleText, made.files.empty() ? std::string("Nothing to write.") : "Written as one undo step.");
         return;
@@ -400,9 +401,9 @@ void VfxBakePanel::draw(const VfxDesignerContext& context) {
     ImGui::BeginDisabled(running);
     if (s.kind == Kind::Bake) s.drawBakeRows(context);
     else s.drawRecordRows(context);
-    const float width = Theme::dpi(160.0f);
-    vfxBakepInput("Folder", "project-relative folder", s.folder, width);
-    vfxBakepInput("Name", "file name", s.name, width);
+    responsive::Form form(7.0f, 7.0f);
+    vfxBakepInput(form, "Folder", "project-relative folder", s.folder);
+    vfxBakepInput(form, "Name", "file name", s.name);
     ImGui::Checkbox("Overwrite Files", &s.overwrite);
     ImGui::EndDisabled();
 

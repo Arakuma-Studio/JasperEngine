@@ -28,6 +28,7 @@
 #include "util/FileUtils.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -540,4 +541,38 @@ std::string animlayersui::meshSpaceBoundaryLine(Scene* scene, Entity root, const
     }
     if (boundary.size() > SHOWN) text += " and " + std::to_string(boundary.size() - SHOWN) + " more";
     return text;
+}
+
+std::string animlayersui::controllerPlace(const anim::ControllerDef& def, const std::string& path){
+    // "<key>[<index>]" from `at`: the index, and `at` past it (and past the "." after it)
+    auto indexed = [&path](const char* key, size_t& at) -> int{
+        const std::string start = std::string(key) + "[";
+        if (path.compare(at, start.size(), start) != 0) return -1;
+        const size_t close = path.find(']', at);
+        if (close == std::string::npos) return -1;
+        const int index = std::atoi(path.c_str() + at + start.size());
+        at = close + 1;
+        if (at < path.size() && path[at] == '.') at++;
+        return index;
+    };
+    size_t at = 0;
+    if (const int parameter = indexed("parameters", at); parameter >= 0 && (size_t)parameter < def.parameters.size()){
+        return def.parameters[(size_t)parameter].name;
+    }
+    at = 0;
+    const int layer = indexed("layers", at);
+    if (layer < 0 || (size_t)layer >= def.layers.size()) return path;
+    std::string place = def.layers[(size_t)layer].name;
+    const std::string machineKey = "state_machine.";
+    if (path.compare(at, machineKey.size(), machineKey) != 0) return place;
+    at += machineKey.size();
+    const anim::StateMachineDef* machine = &def.layers[(size_t)layer].machine;
+    for (int sub = indexed("sub_state_machines", at); sub >= 0 && (size_t)sub < machine->subMachines.size(); sub = indexed("sub_state_machines", at)){
+        machine = &machine->subMachines[(size_t)sub];
+        place += " > " + machine->name;
+    }
+    if (const int state = indexed("states", at); state >= 0 && (size_t)state < machine->states.size()){
+        place += " > " + machine->states[(size_t)state].name;
+    }
+    return place;
 }

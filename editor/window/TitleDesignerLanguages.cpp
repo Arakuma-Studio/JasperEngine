@@ -12,6 +12,7 @@
 
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "titleart/TitleArtRenderHost.h"
@@ -127,8 +128,9 @@ namespace {
         for (const TitleLanguageState& s : states) {
             if (s.code == current) label += " \xc2\xb7 " + std::string(s.source ? "Source" : statusText(s));
         }
-        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
-        if (ImGui::BeginCombo("##titleLanguage", label.c_str())) {
+        const float width = std::min(responsive::em(18.0f), ImGui::GetContentRegionAvail().x);
+        ImGui::SetNextItemWidth(width);
+        if (ImGui::BeginCombo("##titleLanguage", textfit::line(label, width - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x).c_str())) {
             for (const TitleLanguageState& s : states) {
                 const bool complete = !s.source && !s.missing && !s.stale && !s.overflow;
                 const char* icon = s.source ? ICON_FA_STAR : complete ? ICON_FA_CHECK : ICON_FA_TRIANGLE_EXCLAMATION;
@@ -147,7 +149,7 @@ namespace {
     void drawEditLanguages(titledesigner::TitleDesignerState& state) {
         Dialogs& d = dialogs();
         if (d.editOpen && !ImGui::IsPopupOpen("Edit Languages###titleEditLanguages")) ImGui::OpenPopup("Edit Languages###titleEditLanguages");
-        ImGui::SetNextWindowSize(Theme::dpi(ImVec2(620.0f, 520.0f)), ImGuiCond_Appearing);
+        responsive::dialogSize(ImVec2(42.0f, 35.0f));
         if (!EditorModal::begin("Edit Languages###titleEditLanguages", &d.editOpen)) return;
         EditorModal::message("The document's languages: its source, the languages it holds, and adding or removing one");
         const ta::TitleArtDoc& doc = state.committed();
@@ -156,10 +158,12 @@ namespace {
         ImGui::BeginDisabled(!editable);
 
         // the source, with the swap (D6)
-        ImGui::Text("Source Language: %s", source.empty() ? "(none: the first language added sets it)" : titleLanguageLabel(source).c_str());
+        ImGui::TextWrapped("Source Language: %s", source.empty() ? "(none: the first language added sets it)" : titleLanguageLabel(source).c_str());
         if (!source.empty() && doc.root.contains("languages") && !doc.root["languages"].empty()) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(Theme::dpi(170.0f));
+            responsive::Flow row;
+            const float sourceWidth = row.fieldWidth(responsive::em(11.0f));
+            row.next(sourceWidth);
+            ImGui::SetNextItemWidth(sourceWidth);
             if (ImGui::BeginCombo("##titleSourceLanguage", "Make Source...")) {
                 for (const ta::Json& l : doc.root["languages"]) {
                     const std::string code = str(l, "code");
@@ -169,14 +173,16 @@ namespace {
                 }
                 ImGui::EndCombo();
             }
-            ImGui::SameLine();
+            row.nextCheckbox("Swap texts");
             ImGui::Checkbox("Swap texts", &d.swapSource);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("The new source's texts become the base; the old base becomes its language");
         }
         ImGui::Separator();
 
         // the languages
-        if (ImGui::BeginTable("##titleLanguagesTable", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) {
+        if (ImGui::BeginTable("##titleLanguagesTable", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_ScrollX,
+                              ImVec2(0.0f, ImGui::GetFrameHeightWithSpacing() * (float)(doc.root.value("languages", ta::Json::array()).size() + 1) + ImGui::GetStyle().ScrollbarSize + 4.0f),
+                              responsive::tableInnerWidth(responsive::em(34.0f)))) {
             ImGui::TableSetupColumn("Code", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(70.0f));
             ImGui::TableSetupColumn("Name");
             ImGui::TableSetupColumn("Font");
@@ -248,7 +254,9 @@ namespace {
             const std::string question = "Remove " + titleLanguageLabel(d.removeCode) + " and its " + std::to_string(lost) +
                                          " translation(s)? (Undo brings them back.)";
             EditorModal::message(question);
+            ImGui::PushTextWrapPos(responsive::em(26.0f));
             ImGui::TextUnformatted(question.c_str());
+            ImGui::PopTextWrapPos();
             if (EditorModal::button("Remove", "yes")) {
                 commit(state, ta::Json{{"op", "remove_language"}, {"code", d.removeCode}}, "Remove Language " + d.removeCode);
                 if (state.language() == d.removeCode) state.setLanguage({});
@@ -266,12 +274,15 @@ namespace {
 
         // add: the common game languages, or any BCP 47 tag
         ImGui::TextUnformatted("Add Language");
-        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+        responsive::Flow row;
+        const float searchWidth = row.fieldWidth(responsive::em(14.0f)), tagWidth = responsive::em(8.0f);
+        row.next(searchWidth);
+        ImGui::SetNextItemWidth(searchWidth);
         ImGui::InputTextWithHint("##titleLanguageSearch", "Search (German, de, \xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e)", d.search, sizeof(d.search));
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        row.next(tagWidth);
+        ImGui::SetNextItemWidth(tagWidth);
         ImGui::InputTextWithHint("##titleLanguageTag", "or a tag: pt-BR", d.tag, sizeof(d.tag));
-        ImGui::SameLine();
+        row.nextButton("Add");
         std::string error;
         const bool tagValid = d.tag[0] && TitleArtLanguage::isValid(d.tag, &error);
         ImGui::BeginDisabled(!tagValid);
@@ -279,10 +290,9 @@ namespace {
             if (commit(state, ta::Json{{"op", "add_language"}, {"code", std::string(d.tag)}}, "Add Language " + std::string(d.tag))) d.tag[0] = '\0';
         }
         ImGui::EndDisabled();
-        if (d.tag[0] && !tagValid) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", error.c_str());
         Project* project = state.project();
         if (project && !project->getLocalizationSettings().languages.empty()) {
-            ImGui::SameLine();
+            row.nextButton("Add Project Languages");
             if (ImGui::Button("Add Project Languages")) {
                 ta::Json ops = ta::Json::array();
                 for (const std::string& code : project->getLocalizationSettings().languages) {
@@ -291,7 +301,8 @@ namespace {
                 if (!ops.empty()) commit(state, ops, "Add Project Languages");
             }
         }
-        ImGui::BeginChild("##titleLanguageList", ImVec2(0.0f, 150.0f), true);
+        if (d.tag[0] && !tagValid) textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), error.c_str());
+        ImGui::BeginChild("##titleLanguageList", ImVec2(0.0f, responsive::em(10.0f)), true);
         std::string needle = d.search;
         std::transform(needle.begin(), needle.end(), needle.begin(), [](unsigned char c) { return (char)std::tolower(c); });
         for (const TitleLanguageName& n : titleLanguageNames()) {
@@ -306,7 +317,7 @@ namespace {
         }
         ImGui::EndChild();
         ImGui::EndDisabled();
-        if (!lastError().empty()) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", lastError().c_str());
+        if (!lastError().empty()) textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), lastError().c_str());
         if (!lastError().empty()) EditorModal::error(lastError());
         if (EditorModal::button("Close", "ok")) {
             d.editOpen = false;
@@ -335,8 +346,8 @@ namespace {
         }
         const ta::TitleArtDoc& doc = state.committed();
         const std::vector<TitleLanguageState>& states = statesOf(state);
-        const float cell = 220.0f;
-        const int columns = std::max(1, (int)(ImGui::GetContentRegionAvail().x / (cell + 12.0f)));
+        const float cell = std::min(responsive::em(14.0f), std::max(48.0f, ImGui::GetContentRegionAvail().x - 2.0f * ImGui::GetStyle().FramePadding.x));
+        const int columns = std::max(1, (int)(ImGui::GetContentRegionAvail().x / (cell + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x)));
         int column = 0;
         const ta::TitleRect canvas{-doc.canvasWidth() / 2.0, -doc.canvasHeight() / 2.0, (double)doc.canvasWidth(), (double)doc.canvasHeight()};
         const ta::AssetResolver* assets = TitleArtRenderHost::editor().resolver(state.project());
@@ -360,7 +371,9 @@ namespace {
             }
             ImGui::PopID();
             const std::string caption = ta::isSourceLanguage(doc.root, s.code) ? s.code + " (source)" : titleLanguageRowLabel(doc, s.code, assets);
-            ImGui::TextColored(s.overflow ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f) : ImVec4(0.8f, 0.8f, 0.8f, 1.0f), "%s", caption.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Text, s.overflow ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f) : ImVec4(0.8f, 0.8f, 0.8f, 1.0f));
+            textfit::text(caption.c_str(), cell);
+            ImGui::PopStyleColor();
             ImGui::EndGroup();
         }
         ImGui::End();
@@ -376,17 +389,16 @@ namespace {
         if (!layer) return;
         const std::string code = state.language();
         if (code.empty()) {
-            ImGui::TextDisabled("The source language (%s). Pick a language in the toolbar to edit its translation.",
-                                ta::titleSourceLanguage(doc.root).c_str());
+            textfit::wrappedDisabled(("The source language (" + ta::titleSourceLanguage(doc.root) + "). Pick a language in the toolbar to edit its translation.").c_str());
             return;
         }
-        ImGui::TextColored(ImVec4(0.45f, 0.7f, 1.0f, 1.0f), ICON_FA_LANGUAGE " Editing %s: text, font, size, layout and fit write its translation",
-                           titleLanguageLabel(code).c_str());
+        textfit::wrappedColored(ImVec4(0.45f, 0.7f, 1.0f, 1.0f),
+                                (ICON_FA_LANGUAGE " Editing " + titleLanguageLabel(code) + ": text, font, size, layout and fit write its translation").c_str());
         textfit::wrappedDisabled("Shared property: colours, rims and effects change every language");
         const std::vector<std::string> overrides = titleLayerOverrides(*layer, code);
         const ta::Json* t = ta::findTranslation(*layer, code);
         if (ta::translationHasText(t)) {
-            ImGui::Text("Text: %s", str(*t, "text").c_str());
+            textfit::text(("Text: " + str(*t, "text")).c_str());
             if (str(*t, "status") == "needs_review") ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f), "needs review");
         } else if (ta::layerTypeOf(*layer) == ta::LayerType::Text && layer->value("translate", true)) {
             ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "No %s text: the source text shows", code.c_str());
@@ -399,7 +411,7 @@ namespace {
             ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + 3.0f, p.y + ImGui::GetTextLineHeight()), IM_COL32(60, 140, 255, 255));
             ImGui::Dummy(ImVec2(6.0f, 0.0f));
             ImGui::SameLine();
-            ImGui::Text("%s = %s", member.c_str(), (*t)[member].dump().c_str());
+            textfit::text((member + " = " + (*t)[member].dump()).c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x - textfit::buttonWidth("Revert") - ImGui::GetStyle().ItemSpacing.x));
             if (ImGui::BeginPopupContextItem("##override")) {
                 if (ImGui::MenuItem("Revert to Source")) {
                     commit(state, ta::Json{{"op", "revert_translation"}, {"layer", "id:" + layers.front()}, {"language", code}, {"fields", ta::Json::array({member})}},
@@ -509,6 +521,10 @@ void editor::registerTitleDesignerLanguages() {
         drawSwitcher(state);
         drawEditLanguages(state);
         drawCompare(state);
+    };
+    switcher.width = [](titledesigner::TitleDesignerState& state) {
+        const bool combo = state.isOpen() && ta::titleIsMultilingual(state.committed().root);
+        return combo ? responsive::em(18.0f) : textfit::buttonWidth(ICON_FA_LANGUAGE " Languages...");
     };
     titledesigner::addToolbarItem(std::move(switcher));
     titledesigner::CanvasOverlayDef overlay;

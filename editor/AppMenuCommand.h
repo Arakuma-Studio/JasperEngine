@@ -194,7 +194,10 @@ namespace jasperengine::editor {
         ToggleTileRules,              // Window > 2D > Tile Rules (S106 R105; payload: a .tilerules to open)
         AssetsCreateVisualEffect,     // Assets > Create > Visual Effect (docs/specs/VFX-visual-effects.md R59)
         ToggleVisualEffectDesigner,   // Window > Visual Effects > Visual Effect Designer (VFX R78)
-        AssetsCreatePostProcessingProfile // Assets > Create > Post-processing Profile (docs/specs/scene-rendering-controls.md R10)
+        AssetsCreatePostProcessingProfile, // Assets > Create > Post-processing Profile (docs/specs/scene-rendering-controls.md R10)
+        SearchWindows,                // Window > Search Windows... (the Search palette's windows)
+        ToggleTerrainWorld,           // Window > Terrain > Terrain World
+        ToggleContactSheet            // Window > 2D > Contact Sheet (docs/specs/S48-pixel-fx.md R40)
     };
 
 }

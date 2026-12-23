@@ -9,11 +9,14 @@
 #include "recorder/RecordInput.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "window/GameResolutions.h"
 #include "window/dialog/EditorSettingsWindow.h"
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <sstream>
@@ -27,18 +30,9 @@ namespace {
 
     constexpr const char* CAPTURE_WINDOW = "Capture Screenshots";
 
-    void captureLabel(const char* label) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableNextColumn();
-    }
-
-    bool captureTextField(const char* id, std::string& value, float width) {
+    bool captureTextField(const char* id, std::string& value) {
         std::array<char, 1024> buffer{};
         std::snprintf(buffer.data(), buffer.size(), "%s", value.c_str());
-        ImGui::SetNextItemWidth(width);
         if (!ImGui::InputText(id, buffer.data(), buffer.size())) return false;
         value = buffer.data();
         return true;
@@ -118,19 +112,21 @@ void CaptureScreenshotsDialog::capture(Project* project) {
 
 void CaptureScreenshotsDialog::show(Project* project) {
     if (!windowOpen || !project) return;
-    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(520.0f, 520.0f)), ImGuiCond_FirstUseEver);
+    responsive::dialogSize(ImVec2(34.0f, 34.0f), ImVec2(17.0f, 14.0f));
     if (!ImGui::Begin(CAPTURE_WINDOW, &windowOpen, ImGuiWindowFlags_NoDocking)) {
         ImGui::End();
         return;
     }
     const float browseWidth = Theme::dpi(28.0f);
+    const float footerHeight = responsive::dialogFooterHeight(capturing ? 2 : 1) +
+                               (message.empty() ? 0.0f : ImGui::CalcTextSize(message.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + ImGui::GetStyle().ItemSpacing.y);
     ImGui::BeginDisabled(capturing);
-    if (ImGui::BeginTable("##CaptureScreenshots", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(110.0f));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-        captureLabel("Input File");
-        const float fieldWidth = ImGui::GetContentRegionAvail().x - browseWidth - ImGui::GetStyle().ItemSpacing.x;
-        if (captureTextField("##CaptureInput", file, fieldWidth)) output.clear();
+    // the settings scroll, the button and its answer stay in view
+    if (ImGui::BeginChild("##CaptureSettings", ImVec2(0.0f, -footerHeight), ImGuiChildFlags_None)) {
+        responsive::Form form(8.0f, 10.0f);
+        const float browseReserve = browseWidth + ImGui::GetStyle().ItemSpacing.x;
+        form.row("Input File", nullptr, browseReserve);
+        if (captureTextField("##CaptureInput", file)) output.clear();
         ImGui::SameLine();
         if (ImGui::Button("...##CaptureInputBrowse", ImVec2(browseWidth, 0.0f))) {
             const fs::path folder = recordingsFolder(project->getProjectPath());
@@ -144,8 +140,9 @@ void CaptureScreenshotsDialog::show(Project* project) {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A .input.json whose shot steps name the screenshots");
 
-        captureLabel("Resolutions");
-        if (ImGui::BeginChild("##CaptureSizes", ImVec2(0.0f, Theme::dpi(220.0f)), ImGuiChildFlags_Borders)) {
+        form.row("Resolutions");
+        const float rowsBelow = ImGui::GetFrameHeightWithSpacing() * (form.isStacked() ? 4.0f : 2.0f);
+        if (ImGui::BeginChild("##CaptureSizes", ImVec2(0.0f, std::max(responsive::em(8.0f), ImGui::GetContentRegionAvail().y - rowsBelow)), ImGuiChildFlags_Borders)) {
             for (const GameResolution& resolution : builtInGameResolutions()) {
                 bool checked = sizes.count(resolution.name) > 0;
                 if (ImGui::Checkbox(gameResolutionLabel(resolution).c_str(), &checked)) {
@@ -156,21 +153,21 @@ void CaptureScreenshotsDialog::show(Project* project) {
         }
         ImGui::EndChild();
 
-        captureLabel("Custom");
-        captureTextField("##CaptureCustom", custom, -FLT_MIN);
+        form.row("Custom");
+        captureTextField("##CaptureCustom", custom);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("More sizes, comma-separated: 1290x2796, 2048x2732");
 
-        captureLabel("Output Folder");
+        form.row("Output Folder", nullptr, browseReserve);
         std::string shown = output.empty() ? defaultCaptureFolder(file) : output;
-        if (captureTextField("##CaptureOutput", shown, fieldWidth)) output = shown;
+        if (captureTextField("##CaptureOutput", shown)) output = shown;
         ImGui::SameLine();
         if (ImGui::Button("...##CaptureOutputBrowse", ImVec2(browseWidth, 0.0f))) {
             const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(project->getProjectPath()), FILE_DIALOG_ALL, true);
             if (!picked.empty()) output = FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(FileUtils::pathFromUtf8(picked)));
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("One folder per resolution inside it (1290x2796/01_menu.png)");
-        ImGui::EndTable();
     }
+    ImGui::EndChild();
     ImGui::EndDisabled();
 
     ImGui::Separator();
@@ -182,7 +179,11 @@ void CaptureScreenshotsDialog::show(Project* project) {
         ImGui::BeginDisabled(file.empty() || playing || InputCapture::get().active());
         if (ImGui::Button("Capture##CaptureStart", ImVec2(Theme::dpi(120.0f), 0.0f))) capture(project);
         ImGui::EndDisabled();
-        if (playing && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Stop Play first: each resolution replays the file in its own session");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (playing) ImGui::SetTooltip("Stop Play first: each resolution replays the file in its own session");
+            else if (file.empty()) ImGui::SetTooltip("Choose an Input File first");
+            else if (InputCapture::get().active()) ImGui::SetTooltip("Another capture runs");
+        }
     }
     if (!message.empty()) {
         ImGui::PushTextWrapPos(0.0f);

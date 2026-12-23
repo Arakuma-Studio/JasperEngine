@@ -66,6 +66,9 @@ namespace jasperengine::editor::tilemap {
     // pixels times zoom, its flips and transpose in the texture's corners
     void drawTileImage(ImDrawList* list, ImVec2 min, float pixelZoom, const TilesetRuntime& tileset, int32_t tile, uint32_t flags = 0, ImU32 tint = IM_COL32_WHITE);
 
+    // screen pixels of one tile pixel at 1x: whole, so tiles stay crisp, and larger with the UI scale
+    float tileUiScale();
+
     // the tile image and details of a hover tooltip (id, name, properties)
     void showTileTooltip(const TilesetRuntime& tileset, int32_t tile, int zoom = 3);
 

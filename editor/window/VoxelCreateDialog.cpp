@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "VoxelCreateDialog.h"
+#include "dialog/DialogFrame.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -32,7 +33,8 @@ namespace {
 
     std::string dialogMegabytes(int64_t bytes) {
         char text[64];
-        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+        if (bytes < 1024 * 1024) std::snprintf(text, sizeof(text), "%.0f KB", static_cast<double>(bytes) / 1024.0);
+        else std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
         return text;
     }
 
@@ -89,8 +91,8 @@ void VoxelCreateDialog::draw() {
         justOpened = false;
     }
     bool keepOpen = true;
-    ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 26.0f, 0.0f), ImGuiCond_Appearing);
-    if (!EditorModal::begin(VOXEL_CREATE_TITLE, &keepOpen)) {
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetWorkCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (!EditorModal::begin(VOXEL_CREATE_TITLE, &keepOpen, ImGuiWindowFlags_AlwaysAutoResize)) {
         if (!keepOpen || !ImGui::IsPopupOpen(VOXEL_CREATE_TITLE)) isOpen = false;
         return;
     }
@@ -102,12 +104,16 @@ void VoxelCreateDialog::draw() {
         return;
     }
 
+    dialogui::beginBody(28.0f);
+    responsive::Form form(9.0f);
     char name[128];
     std::snprintf(name, sizeof(name), "%s", options.name.c_str());
-    if (ImGui::InputText("Name", name, sizeof(name))) options.name = name;
+    form.row("Name");
+    if (ImGui::InputText("##Name", name, sizeof(name))) options.name = name;
 
     int preset = static_cast<int>(options.preset);
-    if (ImGui::BeginCombo("Size", voxelCreatePresetLabel(options.preset))) {
+    form.row("Size");
+    if (ImGui::BeginCombo("##Size", voxelCreatePresetLabel(options.preset))) {
         for (int i = 0; i <= static_cast<int>(VoxelCreatePreset::Custom); i++) {
             if (ImGui::Selectable(voxelCreatePresetLabel(static_cast<VoxelCreatePreset>(i)), i == preset)) options.preset = static_cast<VoxelCreatePreset>(i);
         }
@@ -115,12 +121,15 @@ void VoxelCreateDialog::draw() {
     }
     if (options.preset == VoxelCreatePreset::Custom) {
         int size[3] = {options.dimensions.x, options.dimensions.y, options.dimensions.z};
-        if (ImGui::DragInt3("Dimensions", size, 16.0f, 16, 1024)) options.dimensions = voxel::Int3{size[0], size[1], size[2]};
+        form.row("Dimensions");
+        if (ImGui::DragInt3("##Dimensions", size, 16.0f, 16, 1024)) options.dimensions = voxel::Int3{size[0], size[1], size[2]};
         ImGui::SetItemTooltip("Voxels per axis, rounded up to multiples of 16");
     }
-    ImGui::DragFloat("Voxel Size", &options.voxelSize, 0.01f, 0.01f, 64.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+    form.row("Voxel Size");
+    ImGui::DragFloat("##Voxel Size", &options.voxelSize, 0.01f, 0.01f, 64.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
 
-    if (ImGui::BeginCombo("Base", voxelCreateBaseLabel(options.base))) {
+    form.row("Base");
+    if (ImGui::BeginCombo("##Base", voxelCreateBaseLabel(options.base))) {
         for (int i = 0; i <= static_cast<int>(VoxelCreateBase::FromMesh); i++) {
             const VoxelCreateBase candidate = static_cast<VoxelCreateBase>(i);
             if (ImGui::Selectable(voxelCreateBaseLabel(candidate), candidate == options.base)) options.base = candidate;
@@ -130,7 +139,8 @@ void VoxelCreateDialog::draw() {
     if (options.base == VoxelCreateBase::NoiseGraph) {
         char text[256];
         std::snprintf(text, sizeof(text), "%s", options.graphPath.c_str());
-        ImGui::InputTextWithHint("Graph", "None", text, sizeof(text), ImGuiInputTextFlags_ReadOnly);
+        form.row("Graph", nullptr, textfit::buttonWidth(ICON_FA_FOLDER_OPEN) + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::InputTextWithHint("##Graph", "None", text, sizeof(text), ImGuiInputTextFlags_ReadOnly);
         ImGui::SameLine();
         if (ImGui::Button(ICON_FA_FOLDER_OPEN "##source")) {
             const std::string chosen = FileDialogs::openFileDialog(project->getAssetsPath().string(), FILE_DIALOG_ALL);
@@ -140,7 +150,8 @@ void VoxelCreateDialog::draw() {
     if (options.base == VoxelCreateBase::FromMesh) {
         // R36 voxelizes a GameObject's mesh; a model file comes in as GameObjects first
         const std::string current = options.mesh == NULL_ENTITY ? std::string("None") : sceneProject->scene->getEntityName(options.mesh);
-        if (ImGui::BeginCombo("Mesh", current.c_str())) {
+        form.row("Mesh");
+        if (ImGui::BeginCombo("##Mesh", current.c_str())) {
             auto meshes = sceneProject->scene->getComponentArray<MeshComponent>();
             for (size_t i = 0; i < meshes->size(); i++) {
                 const Entity entity = meshes->getEntity(i);
@@ -153,13 +164,15 @@ void VoxelCreateDialog::draw() {
         }
     }
     int seed = static_cast<int>(options.seed);
-    if (ImGui::InputInt("Seed", &seed)) options.seed = static_cast<uint64_t>(seed < 0 ? 0 : seed);
+    form.row("Seed");
+    if (ImGui::InputInt("##Seed", &seed)) options.seed = static_cast<uint64_t>(seed < 0 ? 0 : seed);
 
     // the terrains of the scene; what is in view comes selected
     auto terrains = sceneProject->scene->getComponentArray<TerrainComponent>();
     if (terrains->size() > 0) {
         const std::string current = options.terrain == NULL_ENTITY ? std::string("None") : sceneProject->scene->getEntityName(options.terrain);
-        if (ImGui::BeginCombo("Terrain", current.c_str())) {
+        form.row("Terrain");
+        if (ImGui::BeginCombo("##Terrain", current.c_str())) {
             if (ImGui::Selectable("None", options.terrain == NULL_ENTITY)) options.terrain = NULL_ENTITY;
             for (size_t i = 0; i < terrains->size(); i++) {
                 const Entity entity = terrains->getEntity(i);
@@ -187,8 +200,9 @@ void VoxelCreateDialog::draw() {
         ImGui::PopTextWrapPos();
     }
 
-    ImGui::BeginDisabled(!problem.empty());
-    if (EditorModal::button("Create", "ok", ImVec2(ImGui::GetFontSize() * 7.0f, 0.0f))) {
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Create", "ok"}, {"Cancel", "cancel"}}, problem);
+    if (pressed == 0) {
         const Entity entity = createVoxelVolume(project, sceneId, options, &error);
         if (entity != NULL_ENTITY) {
             // the slow bases run as a job the panel shows; the rest resolved already
@@ -203,9 +217,7 @@ void VoxelCreateDialog::draw() {
             ImGui::CloseCurrentPopup();
         }
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(ImGui::GetFontSize() * 7.0f, 0.0f))) {
+    if (pressed == 1) {
         isOpen = false;
         ImGui::CloseCurrentPopup();
     }

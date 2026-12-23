@@ -2,10 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 #include "BitmapFontInspector.h"
+#include "ImporterFields.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Project.h"
+#include "Theme.h"
 #include "command/CommandHistory.h"
 #include "command/type/WriteFilesCmd.h"
 #include "external/IconsFontAwesome6.h"
@@ -80,6 +85,14 @@ namespace {
         if (TextureRender* render = texture.getRender())
             ImGui::Image(Backend::getImGuiTexture(render), ImVec2(width, height));
     }
+
+    // the rows of a section (the longest label of them all)
+    bool bfiTable(const char* id){
+        return inspectorrow::beginTable(id, ImGui::CalcTextSize("Alpha Cutoff").x);
+    }
+
+    float bfiNumber(){ return inspectorrow::need(inspectorrow::Field::Number); }
+    float bfiChoice(){ return inspectorrow::need(inspectorrow::Field::Text); }
 
     void bfiBackdrop(bfi::RasterImage& image, int backdrop){
         if (backdrop == 1) image.fill(bfi::rgbaColor(24, 24, 28));
@@ -272,12 +285,7 @@ void BitmapFontInspector::draw(const fs::path& file, bool header){
 
     const std::string ext = bfiExtension(file);
     if (header){
-        ImGui::TextUnformatted(ICON_FA_FONT);
-        ImGui::SameLine();
-        ImGui::TextUnformatted(FileUtils::pathToUtf8(file.filename()).c_str());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", ext == ".bitmapfont" ? "Bitmap Font" : ext == ".fnt" ? "BMFont" : "Font");
-        ImGui::Separator();
+        importer::title(ICON_FA_FONT, FileUtils::pathToUtf8(file.filename()), ext == ".bitmapfont" ? "Bitmap Font" : ext == ".fnt" ? "BMFont" : "Font");
     }
 
     if (ext == ".bitmapfont")
@@ -290,9 +298,9 @@ void BitmapFontInspector::drawFntOrTrueType(){
     const std::string ext = bfiExtension(asset);
     if (ext == ".fnt"){
         if (font){
-            ImGui::Text("%d glyphs, %d px, line %d, baseline %d", report.glyphs, report.nativeSize, report.lineHeight, report.baseline);
+            ImGui::TextWrapped("%d glyphs, %d px, line %d, baseline %d", report.glyphs, report.nativeSize, report.lineHeight, report.baseline);
         }else{
-            for (const bfi::FontError& e : report.errors) ImGui::TextColored(ImVec4(1, 0.45f, 0.35f, 1), "%s (%s)", e.message.c_str(), e.fix.c_str());
+            for (const bfi::FontError& e : report.errors) inspectornotes::colored(ImVec4(1, 0.45f, 0.35f, 1), "%s (%s)", e.message.c_str(), e.fix.c_str());
         }
         ImGui::TextWrapped("A .fnt is a font by itself, read-only here: a Bitmap Font over it adds overrides, kerning and metrics.");
         if (ImGui::Button(ICON_FA_FONT " Create Bitmap Font to edit")){
@@ -319,24 +327,24 @@ void BitmapFontInspector::drawFntOrTrueType(){
 
 void BitmapFontInspector::drawBitmapFont(){
     if (!docValid){
-        ImGui::TextColored(ImVec4(1, 0.45f, 0.35f, 1), "Not a valid .bitmapfont (JSON): fix it in a text editor.");
+        inspectornotes::colored(ImVec4(1, 0.45f, 0.35f, 1), "Not a valid .bitmapfont (JSON): fix it in a text editor.");
         return;
     }
     const bool readOnly = settings.version > bfi::kBitmapFontVersion;
     if (readOnly)
-        ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), "Version %d is newer than this editor's: read-only.", settings.version);
+        inspectornotes::colored(ImVec4(1, 0.75f, 0.3f, 1), "Version %d is newer than this editor's: read-only.", settings.version);
     for (const bfi::FontError& e : report.errors)
-        ImGui::TextColored(ImVec4(1, 0.45f, 0.35f, 1), ICON_FA_TRIANGLE_EXCLAMATION " %s: %s (%s)", e.field.c_str(), e.message.c_str(), e.fix.c_str());
+        inspectornotes::colored(ImVec4(1, 0.45f, 0.35f, 1), ICON_FA_TRIANGLE_EXCLAMATION " %s: %s (%s)", e.field.c_str(), e.message.c_str(), e.fix.c_str());
     if (readOnly) ImGui::BeginDisabled();
-    if (ImGui::CollapsingHeader("Source", ImGuiTreeNodeFlags_DefaultOpen)) drawSource();
-    if (ImGui::CollapsingHeader("Glyph Grid", ImGuiTreeNodeFlags_DefaultOpen)){
+    if (Theme::foldoutHeader("Source", ImGuiTreeNodeFlags_DefaultOpen)) drawSource();
+    if (Theme::foldoutHeader("Glyph Grid", ImGuiTreeNodeFlags_DefaultOpen)){
         drawGrid();
         drawGlyphPanel();
     }
-    if (ImGui::CollapsingHeader("Metrics", ImGuiTreeNodeFlags_DefaultOpen)) drawMetrics();
-    if (ImGui::CollapsingHeader("Kerning")) drawKerning();
-    if (ImGui::CollapsingHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen)) drawPreview();
-    if (ImGui::CollapsingHeader("Report", ImGuiTreeNodeFlags_DefaultOpen)) drawReport();
+    if (Theme::foldoutHeader("Metrics", ImGuiTreeNodeFlags_DefaultOpen)) drawMetrics();
+    if (Theme::foldoutHeader("Kerning")) drawKerning();
+    if (Theme::foldoutHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen)) drawPreview();
+    if (Theme::foldoutHeader("Report", ImGuiTreeNodeFlags_DefaultOpen)) drawReport();
     if (readOnly) ImGui::EndDisabled();
 }
 
@@ -345,41 +353,43 @@ void BitmapFontInspector::drawSource(){
     static const char* const types[] = {"grid", "bmfont", "truetype"};
     static const char* const typeLabels[] = {"Grid Sheet", "BMFont (.fnt)", "TrueType Pixel Font"};
     int type = (int)settings.source;
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##bfSourceType", &type, typeLabels, 3) && type != (int)settings.source){
+    if (!bfiTable("##bfSource"))
+        return;
+    inspectorrow::row("Type", inspectorrow::needCombo(typeLabels, 3));
+    if (textfit::combo("##bfSourceType", &type, typeLabels, 3) && type != (int)settings.source){
         const std::string file = settings.file;
         source = nlohmann::json{{"type", types[type]}};
         source[type == 0 ? "image" : "file"] = file;
         write();
+        inspectorrow::endTable();
         return;
     }
     const char* key = settings.source == bfi::BitmapFontSettings::Source::GRID ? "image" : "file";
     char path[512] = {};
     std::strncpy(path, settings.file.c_str(), sizeof(path) - 1);
-    ImGui::TextUnformatted(settings.source == bfi::BitmapFontSettings::Source::GRID ? "Sheet" : "File");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1);
+    inspectorrow::row(settings.source == bfi::BitmapFontSettings::Source::GRID ? "Sheet" : "File", bfiChoice());
     if (ImGui::InputText("##bfSourceFile", path, sizeof(path), ImGuiInputTextFlags_EnterReturnsTrue)){
         source[key] = std::string(path);
         write();
     }
+    const float detectWidth = textfit::buttonWidth("Detect") + ImGui::GetStyle().ItemSpacing.x;
     if (settings.source == bfi::BitmapFontSettings::Source::GRID){
-        int cell[2] = {settings.cellWidth, settings.cellHeight};
-        if (ImGui::InputInt2("Cell Size##bfCell", cell) && cell[0] > 0 && cell[1] > 0){
+        const float pair = inspectorrow::need(inspectorrow::Field::Vector2);
+        // not in the file: the size the loader found, in the greyed look of a value nobody set
+        const bool automatic = settings.cellWidth <= 0 || settings.cellHeight <= 0;
+        int cell[2] = {automatic ? cellWidth : settings.cellWidth, automatic ? cellHeight : settings.cellHeight};
+        inspectorrow::row("Cell Size", pair + detectWidth, automatic ? "Automatic: from the file name (@WxH), else from the sheet's transparent gutters. Type a size to set it" : nullptr);
+        ImGui::SetNextItemWidth(-detectWidth);
+        if (automatic) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        const bool sized = ImGui::InputInt2("##bfCell", cell);
+        if (automatic) ImGui::PopStyleColor();
+        if (automatic) ImGui::SetItemTooltip("Automatic: from the file name (@WxH), else from the sheet's transparent gutters");
+        if (sized && cell[0] > 0 && cell[1] > 0){
             source["cell"] = {cell[0], cell[1]};
             write();
         }
-        int margin[2] = {settings.marginX, settings.marginY};
-        if (ImGui::InputInt2("Margin##bfMargin", margin)){
-            source["margin"] = {std::max(0, margin[0]), std::max(0, margin[1])};
-            write();
-        }
-        int gap[2] = {settings.gapX, settings.gapY};
-        if (ImGui::InputInt2("Gap##bfGap", gap)){
-            source["gap"] = {std::max(0, gap[0]), std::max(0, gap[1])};
-            write();
-        }
         // D8: detection fills the file once
+        ImGui::SameLine();
         if (ImGui::Button("Detect##bfDetectCell")){
             int w = 0, h = 0, gx = 0, gy = 0;
             if (bfi::cellFromFileName(settings.file, w, h) ||
@@ -391,27 +401,45 @@ void BitmapFontInspector::drawSource(){
             }
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The cell from the file name (@WxH), else from transparent gutters");
+        inspectorrow::help();
+        int margin[2] = {settings.marginX, settings.marginY};
+        inspectorrow::row("Margin", pair);
+        if (ImGui::InputInt2("##bfMargin", margin)){
+            source["margin"] = {std::max(0, margin[0]), std::max(0, margin[1])};
+            write();
+        }
+        int gap[2] = {settings.gapX, settings.gapY};
+        inspectorrow::row("Gap", pair);
+        if (ImGui::InputInt2("##bfGap", gap)){
+            source["gap"] = {std::max(0, gap[0]), std::max(0, gap[1])};
+            write();
+        }
         char chars[1024] = {};
         std::strncpy(chars, settings.chars.empty() ? "ascii" : settings.chars.c_str(), sizeof(chars) - 1);
+        inspectorrow::row("Characters", bfiChoice(), "ascii, latin1, or the cells' characters in order (Enter applies)");
         if (settings.rows.empty()){
-            ImGui::SetNextItemWidth(-1);
             if (ImGui::InputText("##bfChars", chars, sizeof(chars), ImGuiInputTextFlags_EnterReturnsTrue)){
                 source["chars"] = std::string(chars);
                 write();
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Characters: ascii, latin1, or the cells' characters in order (Enter applies)");
         }else{
-            ImGui::TextDisabled("Characters by row (%zu rows)", settings.rows.size());
+            inspectornotes::dim("By row (%zu rows)", settings.rows.size());
         }
+        inspectorrow::help();
     }else if (settings.source == bfi::BitmapFontSettings::Source::TRUETYPE){
         float threshold = settings.threshold;
-        if (ImGui::SliderFloat("Threshold##bfThreshold", &threshold, 0.05f, 0.95f, "%.2f")) source["threshold"] = std::round(threshold * 100.0f) / 100.0f;
+        inspectorrow::row("Threshold", inspectorrow::need(inspectorrow::Field::Slider));
+        if (ImGui::SliderFloat("##bfThreshold", &threshold, 0.05f, 0.95f, "%.2f")) source["threshold"] = std::round(threshold * 100.0f) / 100.0f;
         if (ImGui::IsItemDeactivatedAfterEdit()) write();
         int size = settings.pixelSize;
-        if (ImGui::InputInt("Pixel Size##bfPixelSize", &size)){
+        inspectorrow::row("Pixel Size", bfiNumber() + detectWidth);
+        ImGui::SetNextItemWidth(-detectWidth);
+        if (ImGui::InputInt("##bfPixelSize", &size)){
             source["pixel_size"] = std::clamp(size, 0, 64);
             write();
         }
+        ImGui::SameLine();
         if (ImGui::Button("Detect##bfDetectSize")){
             const int detected = editor::pixelart::detectedPixelFontSize(asset.parent_path() / FileUtils::pathFromUtf8(settings.file), project->getAssetsPath());
             if (detected > 0){
@@ -420,11 +448,15 @@ void BitmapFontInspector::drawSource(){
             }
         }
     }
+    inspectorrow::endTable();
 }
 
 void BitmapFontInspector::drawGrid(){
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-    ImGui::SliderInt("Zoom##bfZoom", &zoom, 1, 8, "%dx");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Zoom");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::min(ImGui::GetFontSize() * 8, ImGui::GetContentRegionAvail().x));
+    ImGui::SliderInt("##bfZoom", &zoom, 1, 8, "%dx");
     if (cols <= 0 || rows <= 0){
         if (font && settings.source != bfi::BitmapFontSettings::Source::GRID){
             // a BMFont or TrueType source: its glyphs, select one to override it
@@ -553,20 +585,30 @@ void BitmapFontInspector::drawGlyphPanel(){
     if (cols > 0 && selectedCell >= 0 && selectedCell < cols * rows) c = cellChars()[(size_t)selectedCell];
     else if (selectedGlyph) c = selectedGlyph;
     if (selectedCell < 0 && !selectedGlyph){
-        ImGui::TextDisabled("Click a cell to edit its glyph.");
+        inspectornotes::dim("Click a cell to edit its glyph.");
         return;
     }
+    if (!bfiTable("##bfGlyph"))
+        return;
+    char code[16] = "";
+    if (c != 0xFFFF) std::snprintf(code, sizeof(code), "U+%04X", c);
+    inspectorrow::row("Character", cols > 0 ? ImGui::GetFontSize() * 4 + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("U+0000").x : 0.0f);
     if (cols > 0){
         char character[16] = {};
         if (c != 0xFFFF) std::strncpy(character, bfiUtf8(c).c_str(), sizeof(character) - 1);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4);
-        if (ImGui::InputText("Character##bfChar", character, sizeof(character), ImGuiInputTextFlags_EnterReturnsTrue) && character[0])
+        const bool entered = ImGui::InputText("##bfChar", character, sizeof(character), ImGuiInputTextFlags_EnterReturnsTrue);
+        inspectornotes::answersTo("Character##bfChar");
+        if (entered && character[0])
             assignCell(selectedCell, bfiFirst(character));
+        ImGui::SameLine();
     }
-    if (c == 0xFFFF || !font || !font->hasGlyph(c))
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", code);
+    if (c == 0xFFFF || !font || !font->hasGlyph(c)){
+        inspectorrow::endTable();
         return;
-    ImGui::SameLine();
-    ImGui::TextDisabled("U+%04X", c);
+    }
     const std::string name = bfiUtf8(c);
     nlohmann::json* override = (doc.contains("glyphs") && doc["glyphs"].contains(name)) ? &doc["glyphs"][name] : nullptr;
     // "Auto" is what the source measures: the rightmost ink column + 1
@@ -576,16 +618,23 @@ void BitmapFontInspector::drawGlyphPanel(){
         autoAdvance = std::max(0, cellInkRight(selectedCell) + 1 - pen);
     }
     bool overridden = override && override->contains("advance");
-    if (ImGui::Checkbox("Advance##bfAdvanceOn", &overridden)){
+    const std::string automatic = "Auto: " + std::to_string(autoAdvance);
+    const float tick = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+    inspectorrow::row("Advance", tick + ImGui::GetFontSize() * 4 + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("Auto: 000").x,
+                      "How far the next character starts. Off: what the source measures");
+    const bool toggled = ImGui::Checkbox("##bfAdvanceOn", &overridden);
+    ImGui::SetItemTooltip("Set it by hand");
+    if (toggled){
         if (overridden) doc["glyphs"][name]["advance"] = font->glyph(c)->advance;
         else if (override) override->erase("advance");
         if (doc["glyphs"].contains(name) && doc["glyphs"][name].empty()) doc["glyphs"].erase(name);
         write();
+        inspectorrow::endTable();
         return;
     }
     ImGui::SameLine();
     int advance = font->glyph(c)->advance;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4);
     if (!overridden) ImGui::BeginDisabled();
     if (ImGui::DragInt("##bfAdvance", &advance, 0.2f, 0, 255)){
         doc["glyphs"][name]["advance"] = advance;
@@ -594,14 +643,16 @@ void BitmapFontInspector::drawGlyphPanel(){
     if (ImGui::IsItemDeactivated()) dragSerial++;
     if (!overridden) ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::TextDisabled("Auto: %d", autoAdvance);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", automatic.c_str());
+    inspectorrow::help();
     int offset[2] = {0, 0};
     if (override && override->contains("offset") && (*override)["offset"].is_array() && (*override)["offset"].size() == 2){
         offset[0] = (*override)["offset"][0].get<int>();
         offset[1] = (*override)["offset"][1].get<int>();
     }
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-    if (ImGui::InputInt2("Offset##bfOffset", offset)){
+    inspectorrow::row("Offset", inspectorrow::need(inspectorrow::Field::Vector2));
+    if (ImGui::InputInt2("##bfOffset", offset)){
         if (offset[0] == 0 && offset[1] == 0){
             if (override) override->erase("offset");
             if (doc["glyphs"].contains(name) && doc["glyphs"][name].empty()) doc["glyphs"].erase(name);
@@ -610,45 +661,51 @@ void BitmapFontInspector::drawGlyphPanel(){
         }
         write();
     }
+    inspectorrow::endTable();
 }
 
 void BitmapFontInspector::drawMetrics(){
-    auto intRow = [this](const char* label, const char* key, int value, int minimum, int maximum){
+    if (!bfiTable("##bfMetrics"))
+        return;
+    auto intRow = [this](const char* label, const char* id, const char* key, int value, int minimum, int maximum){
         int v = value;
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-        if (ImGui::DragInt(label, &v, 0.2f, minimum, maximum)){
+        inspectorrow::row(label, bfiNumber());
+        if (ImGui::DragInt(id, &v, 0.2f, minimum, maximum)){
             doc[key] = std::clamp(v, minimum, maximum);
             write(mergeKey(key));
         }
         if (ImGui::IsItemDeactivated()) dragSerial++;
     };
-    intRow("Spacing##bfSpacing", "spacing", settings.spacing, -16, 16);
-    intRow("Space Width##bfSpace", "space_width", font ? font->getSpaceWidth() : 3, 0, 255);
-    intRow("Line Height##bfLine", "line_height", font ? font->getLineHeight() : 10, 1, 255);
-    intRow("Baseline##bfBaseline", "baseline", font ? font->getBaseline() : 7, 0, 255);
+    intRow("Spacing", "##bfSpacing", "spacing", settings.spacing, -16, 16);
+    intRow("Space Width", "##bfSpace", "space_width", font ? font->getSpaceWidth() : 3, 0, 255);
+    intRow("Line Height", "##bfLine", "line_height", font ? font->getLineHeight() : 10, 1, 255);
+    intRow("Baseline", "##bfBaseline", "baseline", font ? font->getBaseline() : 7, 0, 255);
     char fallback[16] = {};
     std::strncpy(fallback, settings.fallback.empty() ? "?" : settings.fallback.c_str(), sizeof(fallback) - 1);
+    inspectorrow::row("Fallback", 0.0f, "Drawn for a character the font does not have");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4);
-    if (ImGui::InputText("Fallback##bfFallback", fallback, sizeof(fallback), ImGuiInputTextFlags_EnterReturnsTrue) && fallback[0]){
+    if (ImGui::InputText("##bfFallback", fallback, sizeof(fallback), ImGuiInputTextFlags_EnterReturnsTrue) && fallback[0]){
         doc["fallback"] = bfiUtf8(bfiFirst(fallback));
         write();
     }
+    inspectorrow::help();
     static const char* const colored[] = {"Auto", "Monochrome", "Coloured"};
     int mode = settings.colored < 0 ? 0 : (settings.colored == 0 ? 1 : 2);
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8);
-    if (ImGui::Combo("Colored##bfColored", &mode, colored, 3)){
+    inspectorrow::row("Colored", inspectorrow::needCombo(colored, 3));
+    if (textfit::combo("##bfColored", &mode, colored, 3)){
         if (mode == 0) doc["colored"] = "auto";
         else doc["colored"] = (mode == 2);
         write();
     }
     int cutoff = settings.alphaCutoff;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
-    if (ImGui::SliderInt("Alpha Cutoff##bfCutoff", &cutoff, 0, 255)){
+    inspectorrow::row("Alpha Cutoff", inspectorrow::need(inspectorrow::Field::Slider));
+    if (ImGui::SliderInt("##bfCutoff", &cutoff, 0, 255)){
         doc["alpha_cutoff"] = cutoff;
         write(mergeKey("alpha_cutoff"));
     }
     if (ImGui::IsItemDeactivated()) dragSerial++;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("0 keeps the alpha; else texels at or above it become opaque and the rest clear");
+    inspectorrow::endTable();
 }
 
 void BitmapFontInspector::drawKerning(){
@@ -685,6 +742,8 @@ void BitmapFontInspector::drawKerning(){
     char left[16] = {}, right[16] = {};
     std::strncpy(left, kernLeft.c_str(), sizeof(left) - 1);
     std::strncpy(right, kernRight.c_str(), sizeof(right) - 1);
+    responsive::Flow add;
+    add.next(ImGui::GetFontSize() * 9.0f + 2.0f * ImGui::GetStyle().ItemSpacing.x);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 2.5f);
     if (ImGui::InputText("##bfKernLeft", left, sizeof(left))) kernLeft = left;
     ImGui::SameLine();
@@ -693,7 +752,8 @@ void BitmapFontInspector::drawKerning(){
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4);
     ImGui::DragInt("##bfKernNew", &kernAmount, 0.1f, -32, 32);
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Pixels the second character moves");
+    add.nextButton("Add Pair");
     if (ImGui::Button("Add Pair##bfKernAdd") && bfiFirst(kernLeft) && bfiFirst(kernRight)){
         const std::string l = bfiUtf8(bfiFirst(kernLeft)), r = bfiUtf8(bfiFirst(kernRight));
         bool replaced = false;
@@ -729,31 +789,34 @@ void BitmapFontInspector::drawKerning(){
 void BitmapFontInspector::drawPreview(){
     char buffer[512] = {};
     std::strncpy(buffer, previewText.c_str(), sizeof(buffer) - 1);
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputText("##bfPreviewText", buffer, sizeof(buffer))) previewText = buffer;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-    ImGui::SliderInt("Scale##bfPreviewScale", &previewScale, 1, 8, "%dx");
-    ImGui::SameLine();
-    static const char* const backdrops[] = {"Checker", "Dark", "Light"};
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-    ImGui::Combo("Backdrop##bfBackdrop", &previewBackdrop, backdrops, 3);
-    static const char* const outlines[] = {"0", "1", "2"};
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3);
-    ImGui::Combo("Outline##bfPreviewOutline", &previewOutline, outlines, 3);
-    ImGui::SameLine();
-    static const char* const neighbors[] = {"4", "8"};
-    int n = previewNeighbors == 4 ? 0 : 1;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3);
-    if (ImGui::Combo("Neighbors##bfPreviewNeighbors", &n, neighbors, 2)) previewNeighbors = n == 0 ? 4 : 8;
-    ImGui::Checkbox("Shadow##bfPreviewShadow", &previewShadow);
-    if (previewShadow){
-        ImGui::SameLine();
-        int offset[2] = {previewShadowX, previewShadowY};
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6);
-        if (ImGui::InputInt2("##bfPreviewShadowOffset", offset)){
-            previewShadowX = std::clamp(offset[0], -8, 8);
-            previewShadowY = std::clamp(offset[1], -8, 8);
+    if (bfiTable("##bfPreview")){
+        static const char* const backdrops[] = {"Checker", "Dark", "Light"};
+        static const char* const outlines[] = {"0", "1", "2"};
+        static const char* const neighbors[] = {"4", "8"};
+        inspectorrow::row("Text", bfiChoice());
+        if (ImGui::InputText("##bfPreviewText", buffer, sizeof(buffer))) previewText = buffer;
+        inspectorrow::row("Scale", inspectorrow::need(inspectorrow::Field::Slider));
+        ImGui::SliderInt("##bfPreviewScale", &previewScale, 1, 8, "%dx");
+        inspectorrow::row("Backdrop", inspectorrow::needCombo(backdrops, 3));
+        textfit::combo("##bfBackdrop", &previewBackdrop, backdrops, 3);
+        inspectorrow::row("Outline", inspectorrow::needCombo(outlines, 3));
+        textfit::combo("##bfPreviewOutline", &previewOutline, outlines, 3);
+        int n = previewNeighbors == 4 ? 0 : 1;
+        inspectorrow::row("Neighbors", inspectorrow::needCombo(neighbors, 2), "The outline's corners: 4 leaves them out, 8 fills them");
+        if (textfit::combo("##bfPreviewNeighbors", &n, neighbors, 2)) previewNeighbors = n == 0 ? 4 : 8;
+        inspectorrow::help();
+        inspectorrow::row("Shadow", previewShadow ? ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x + inspectorrow::need(inspectorrow::Field::Vector2) : 0.0f);
+        ImGui::Checkbox("##bfPreviewShadow", &previewShadow);
+        if (previewShadow){
+            ImGui::SameLine();
+            int offset[2] = {previewShadowX, previewShadowY};
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputInt2("##bfPreviewShadowOffset", offset)){
+                previewShadowX = std::clamp(offset[0], -8, 8);
+                previewShadowY = std::clamp(offset[1], -8, 8);
+            }
         }
+        inspectorrow::endTable();
     }
     if (!font)
         return;
@@ -793,17 +856,17 @@ void BitmapFontInspector::drawReport(){
         textfit::wrappedDisabled("The font does not load (see the errors above).");
         return;
     }
-    ImGui::Text("%d glyphs, %d cells used, %d empty", report.glyphs, report.cellsUsed, report.cellsEmpty);
-    ImGui::Text("Native size %d px, baseline %d, line height %d%s", report.nativeSize, report.baseline, report.lineHeight,
+    ImGui::TextWrapped("%d glyphs, %d cells used, %d empty", report.glyphs, report.cellsUsed, report.cellsEmpty);
+    ImGui::TextWrapped("Native size %d px, baseline %d, line height %d%s", report.nativeSize, report.baseline, report.lineHeight,
                 report.colored ? ", coloured" : ", monochrome");
     ImGui::Text("Partial alpha: %.2f %%", report.partialAlphaShare * 100.0f);
-    for (const std::string& detection : report.detections) ImGui::TextDisabled("Detected: %s", detection.c_str());
+    for (const std::string& detection : report.detections) inspectornotes::dim("Detected: %s", detection.c_str());
     if (report.partialAlphaShare > 0.0f)
-        ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), ICON_FA_TRIANGLE_EXCLAMATION " Partial alpha: set Alpha Cutoff (pixel art has opaque texels)");
+        inspectornotes::colored(ImVec4(1, 0.75f, 0.3f, 1), ICON_FA_TRIANGLE_EXCLAMATION " Partial alpha: set Alpha Cutoff (pixel art has opaque texels)");
     if (!report.missingAscii.empty()){
         std::string missing;
         for (uint32_t c : report.missingAscii) missing += bfiUtf8(c);
-        ImGui::TextColored(ImVec4(1, 0.75f, 0.3f, 1), ICON_FA_TRIANGLE_EXCLAMATION " Missing ASCII: %s", missing.c_str());
+        inspectornotes::colored(ImVec4(1, 0.75f, 0.3f, 1), ICON_FA_TRIANGLE_EXCLAMATION " Missing ASCII: %s", missing.c_str());
     }
     // empty glyphs: a click selects the cell
     const std::vector<uint32_t> chars = cellChars();
@@ -815,22 +878,24 @@ void BitmapFontInspector::drawReport(){
         }
     }
     for (const bfi::FontError& w : report.warnings){
-        const std::string label = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + w.message + "##bfWarn" + w.field;
-        if (ImGui::Selectable(label.c_str()) && w.field.rfind("glyphs.", 0) == 0){
+        bool cut = false;
+        const std::string line = textfit::line(ICON_FA_TRIANGLE_EXCLAMATION " " + w.message, ImGui::GetContentRegionAvail().x, &cut);
+        const bool picked = ImGui::Selectable((line + "##bfWarn" + w.field).c_str());
+        if (cut) ImGui::SetItemTooltip("%s", w.message.c_str());
+        if (picked && w.field.rfind("glyphs.", 0) == 0){
             const uint32_t c = bfiFirst(w.field.substr(7));
             for (size_t i = 0; i < chars.size(); i++) if (chars[i] == c) selectedCell = (int)i;
             selectedGlyph = c;
         }
     }
-    if (report.overridesApplied > 0) ImGui::TextDisabled("%d overrides applied", report.overridesApplied);
+    if (report.overridesApplied > 0) inspectornotes::dim("%d overrides applied", report.overridesApplied);
 }
 
 bool BitmapFontInspector::drawFontSheetBanner(Project* project, const fs::path& image){
     int w = 0, h = 0;
     if (!editor::pixelart::looksLikeFontSheet(image.filename().string(), w, h))
         return false;
-    ImGui::TextColored(ImVec4(0.55f, 0.8f, 1.0f, 1.0f), ICON_FA_FONT " This looks like a font sheet (%dx%d cells):", w, h);
-    ImGui::SameLine();
+    inspectornotes::colored(ImVec4(0.55f, 0.8f, 1.0f, 1.0f), ICON_FA_FONT " This looks like a font sheet (%dx%d cells):", w, h);
     if (ImGui::SmallButton("Create Bitmap Font##bfBanner")){
         std::string error;
         if (editor::pixelart::createBitmapFont(project, image, error).empty())

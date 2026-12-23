@@ -16,7 +16,9 @@
 #include "util/FileUtils.h"
 #include "util/ProjectUtils.h"
 #include "Generator.h"
+#include "util/Responsive.h"
 #include "util/ScriptParser.h"
+#include "util/TextFit.h"
 #include "util/Util.h"
 #include "widget/SemanticSuggestions.h"
 #include "command/type/PropertyCmd.h"
@@ -32,6 +34,7 @@
 #include <algorithm>
 #include <regex>
 #include <cctype>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -654,6 +657,7 @@ void editor::CodeEditor::handleFileChangePopup() {
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(responsive::em(18.0f), ImGui::GetMainViewport()->WorkSize.x), 0.0f), ImVec2(responsive::em(34.0f), FLT_MAX));
     if (EditorModal::begin("Files Changed###FilesChanged", NULL, ImGuiWindowFlags_AlwaysAutoResize)) {
         std::string changedNames;
         for (const auto& change : changedFilesQueue) {
@@ -662,7 +666,7 @@ void editor::CodeEditor::handleFileChangePopup() {
         EditorModal::message("Modified externally while the code editor has unsaved edits: " + changedNames +
                              ". Do you want to reload the modified files? (yes = take the disk version, no = keep the editor's text)");
         if (changedFilesQueue.size() == 1) {
-            ImGui::Text("The file '%s' has been modified externally.",
+            ImGui::TextWrapped("The file '%s' has been modified externally.",
                 changedFilesQueue[0].filepath.filename().string().c_str());
         } else {
             ImGui::Text("%zu files have been modified externally:", changedFilesQueue.size());
@@ -676,11 +680,11 @@ void editor::CodeEditor::handleFileChangePopup() {
             }
         }
 
-        ImGui::Text("Do you want to reload the modified files?");
-        ImGui::Text("Warning: You have unsaved changes that will be lost.");
+        ImGui::TextWrapped("Do you want to reload the modified files?");
+        ImGui::TextWrapped("Warning: You have unsaved changes that will be lost.");
         ImGui::Separator();
 
-        float buttonWidth = 120.0f;
+        float buttonWidth = editor::Theme::dpi(90.0f);
         float windowWidth = ImGui::GetWindowSize().x;
 
         ImGui::SetCursorPosX((windowWidth - buttonWidth * 2 - ImGui::GetStyle().ItemSpacing.x) * 0.5f);
@@ -819,7 +823,8 @@ void editor::CodeEditor::showSettingsButton() {
 
     if (ImGui::BeginPopup("CodeEditorSettingsPopup")) {
         if (ImGui::BeginTable("code_editor_settings_table", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, editor::Theme::dpi(120.0f));
+            // the name and its reset arrow whole, in any font
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize(ICON_FA_FONT " Font size " ICON_FA_ROTATE_LEFT).x + editor::Theme::dpi(16.0f));
             ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, editor::Theme::dpi(80.0f));
 
             float fontSize = AppSettings::getCodeEditorFontSize();
@@ -1582,7 +1587,7 @@ void editor::CodeEditor::updateBaselines() {
     }
 }
 
-void editor::CodeEditor::showVcsSegment(EditorInstance& instance) {
+void editor::CodeEditor::showVcsSegment(EditorInstance& instance, float right) {
     const vcs::TextBaseline& baseline = baselines.get(resolveFilepath(instance.filepath).lexically_normal());
     if (baseline.state == vcs::BaselineState::None) return;
     CustomTextEditor& editor = *instance.editor;
@@ -1605,16 +1610,21 @@ void editor::CodeEditor::showVcsSegment(EditorInstance& instance) {
     }
     if (label.empty()) return;
 
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
+    // cut to its icon where the row has no room for the words; the tooltip has them
+    const std::string words = std::string(ICON_FA_CODE_BRANCH " ") + label;
+    const float at = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x;
+    const bool whole = at + ImGui::CalcTextSize(words.c_str()).x <= right;
+    if (!whole && at + ImGui::CalcTextSize(ICON_FA_CODE_BRANCH).x > right) return;
     ImGui::SameLine();
     const std::string popup = "##vcs_segment_menu";
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-    if (ImGui::SmallButton((std::string(ICON_FA_CODE_BRANCH " ") + label + "##vcs_segment").c_str())) ImGui::OpenPopup(popup.c_str());
-    ImGui::PopStyleVar();
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    if (ImGui::SmallButton(((whole ? words : std::string(ICON_FA_CODE_BRANCH)) + "##vcs_segment").c_str())) ImGui::OpenPopup(popup.c_str());
+    ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
     if (ImGui::BeginItemTooltip()) {
+        if (!whole) ImGui::TextUnformatted(label.c_str());
         if (editor.HasDiffBase()) {
             ImGui::Text("%d modified, %d added, %d removed against %s", modified, added, deleted, baseline.revision.c_str());
         } else if (baseline.state == vcs::BaselineState::Failed) {
@@ -1639,6 +1649,29 @@ void editor::CodeEditor::showVcsSegment(EditorInstance& instance) {
         if (ImGui::MenuItem(ICON_FA_ROTATE_LEFT " Revert File...", nullptr, false, canRevert)) ui->run(vcs::VcsAction::Revert, {file});
         if (!canRevert && !why.empty()) ImGui::SetItemTooltip("%s", why.c_str());
         ImGui::EndPopup();
+    }
+}
+
+// The caret, the change count, the language and the length, as many as fit left of the row's buttons
+void editor::CodeEditor::showStatusSegments(EditorInstance& instance, int line, int column, float reserved) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - reserved - ImGui::GetStyle().ItemSpacing.x;
+    char position[64];
+    std::snprintf(position, sizeof(position), "Ln %d, Col %d", line + 1, column + 1);
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+    const std::string shown = textfit::line(position, std::max(1.0f, right - ImGui::GetCursorScreenPos().x));
+    if (ImGui::SmallButton((shown + "###caret_segment").c_str())) instance.editor->OpenGoToLine();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("%s\nGo To Line (Ctrl+G)", position);
+    showVcsSegment(instance, right);
+    const int count = instance.editor->GetLineCount();
+    const std::string lines = std::to_string(count) + (count == 1 ? " line" : " lines");
+    for (const std::string& text : {std::string(instance.editor->GetLanguageName()), lines}) {
+        if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(text.c_str()).x > right) break;
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", text.c_str());
     }
 }
 
@@ -1834,9 +1867,12 @@ void editor::CodeEditor::showBreakpointMenu(EditorInstance& instance) {
     ImGui::Text("Breakpoint at line %d", shownLine);
     ImGui::Separator();
     ImGui::Checkbox("Enabled", &draft.enabled);
-    ImGui::SetNextItemWidth(Theme::dpi(320.0f));
+    // the fields as wide as the screen leaves them beside their labels
+    const float field = std::min(responsive::em(22.0f), ImGui::GetWindowViewport()->WorkSize.x * 0.92f - ImGui::CalcTextSize("Log Message").x -
+                                                            2.0f * ImGui::GetStyle().WindowPadding.x - ImGui::GetStyle().ItemInnerSpacing.x);
+    ImGui::SetNextItemWidth(field);
     ImGui::InputTextWithHint("Condition", "a Lua expression, e.g. self.health < 10", draft.condition, sizeof(draft.condition));
-    ImGui::SetNextItemWidth(Theme::dpi(320.0f));
+    ImGui::SetNextItemWidth(field);
     ImGui::InputTextWithHint("Log Message", "logs this ({expressions} evaluated) instead of pausing", draft.logMessage, sizeof(draft.logMessage));
     ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     ImGui::InputInt("Hit Count", &draft.hitCount);
@@ -1901,14 +1937,6 @@ void editor::CodeEditor::show() {
 
             float statusRowY = ImGui::GetCursorPosY();
 
-            ImGui::Text("%6d/%-6d %6d lines  | %s | %s",
-                line + 1,
-                column + 1,
-                instance.editor->GetLineCount(),
-                instance.editor->GetLanguageName(),
-                instance.isModified ? "*" : " ");
-            showVcsSegment(instance);
-
             // Full-height buttons vertically centered on the status row, overlapping the
             // spacing above and below so the row keeps its text-only height
             std::string filepath = instance.filepath.string();
@@ -1918,6 +1946,7 @@ void editor::CodeEditor::show() {
             if (showEvents) {
                 buttonsWidth += ImGui::CalcTextSize(ICON_FA_BOLT).x + framePadding + ImGui::GetStyle().ItemSpacing.x;
             }
+            showStatusSegments(instance, line, column, buttonsWidth);
             float buttonsY = statusRowY - (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f;
             ImGui::SameLine(ImGui::GetContentRegionMax().x - buttonsWidth);
             ImGui::SetCursorPosY(buttonsY);
@@ -1930,8 +1959,7 @@ void editor::CodeEditor::show() {
             ImGui::SetCursorPosY(statusRowY + ImGui::GetTextLineHeightWithSpacing());
 
             if (!instance.breakpointMessage.empty() && ImGui::GetTime() - instance.breakpointMessageTime < 6.0) {
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), "%s", instance.breakpointMessage.c_str());
+                textfit::wrappedColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), instance.breakpointMessage.c_str());
             }
             syncBreakpointGutter(instance);
 

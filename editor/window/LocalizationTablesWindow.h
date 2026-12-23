@@ -65,6 +65,7 @@ namespace jasperengine::editor {
         char renameTo[65] = {0};
         std::string selectedKey;
         bool pseudoPreview = false;
+        std::string shownLanguage;          // the one a narrow panel shows
         bool selectMisses = false;
         bool importAddLanguages = true;
         int exportFormat = 0;               // 0 CSV, 1 XLIFF
@@ -79,11 +80,22 @@ namespace jasperengine::editor {
         std::string editBuffer;
         std::string editProblem;
         uint64_t editSession = 0;
+        // what the grid's cells did this frame, applied when its rows are drawn
+        struct PendingEdit {
+            l10n::Json ops;
+            std::string label;
+            std::string mergeKey;
+        };
+        std::vector<PendingEdit> pendingEdits;
 
         void reload();
         bool apply(const l10n::Json& ops, const std::string& label, const std::string& mergeKey = {});
         void drawTableList();
+        void tableTooltip(const l10n::StringTableSet& set) const;
+        void drawTablePicker();
+        void createTable();
         void drawGrid(l10n::StringTableSet& set);
+        void drawCell(const l10n::StringTableSet& set, const l10n::TableEntry& entry, const std::string& code, bool roomy);
         void drawMisses();
         void drawToolbar(l10n::StringTableSet& set);
         void drawDialogs(l10n::StringTableSet& set);

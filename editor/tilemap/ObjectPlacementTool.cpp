@@ -23,6 +23,8 @@
 #include "tilemap/ObjectPlacement.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "util/Prefab.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
@@ -123,7 +125,9 @@ namespace opt = jasperengine::editor::objectplacementtool;
 namespace op = jasperengine::editor::objectplacement;
 
 ObjectBrush& ObjectBrush::get() {
-    static ObjectBrush instance;
+    // never destroyed: a tile tool still up when the editor quits ends its session from the Scene
+    // tools' own static, which goes after this one would
+    static ObjectBrush& instance = *new ObjectBrush();
     return instance;
 }
 
@@ -444,17 +448,21 @@ void ObjectBrush::drawSettings(Project* project, const fs::path& chosen) {
     const std::optional<PrefabPlacement> block = op::placementOf(project, chosen);
     if (!block) return;
     ImGui::SeparatorText(chosen.stem().string().c_str());
-    if (!own) ImGui::TextDisabled("Placement from its base prefab: an edit gives this variant its own");
+    if (!own) textfit::wrappedDisabled("Placement from its base prefab: an edit gives this variant its own");
     PrefabPlacement edit = *block;
     bool commit = false;
     std::string error;
 
     // the colour: one of the palette's, a click is one undo step
+    // the fields' labels are on their right, all in one column
+    const float beside = -(ImGui::CalcTextSize("Max Per Level").x + ImGui::GetStyle().ItemInnerSpacing.x);
+    responsive::Flow row;
+    row.nextText("Color");
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Color");
     const std::vector<Vector4>& colors = op::placementColors();
     for (size_t i = 0; i < colors.size(); i++) {
-        ImGui::SameLine(0.0f, Theme::dpi(i == 0 ? 8.0f : 2.0f));
+        row.next(ImGui::GetFrameHeight());
         const Vector4& color = colors[i];
         const std::string id = "##objectColor" + std::to_string(i);
         const bool current = color == edit.color;
@@ -470,14 +478,14 @@ void ObjectBrush::drawSettings(Project* project, const fs::path& chosen) {
 
     static const char* const kSnapNames[] = {"Layer's Snap", "Cell Center", "Cell Bottom", "Cell Corner", "None"};
     int snap = edit.snap ? (int)*edit.snap + 1 : 0;
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    ImGui::SetNextItemWidth(beside);
     if (ImGui::Combo("Snap##objectSnap", &snap, kSnapNames, IM_ARRAYSIZE(kSnapNames))) {
         edit.snap = snap == 0 ? std::nullopt : std::optional<ObjectSnap>((ObjectSnap)(snap - 1));
         commit = true;
     }
 
     if (!maxHeld) heldMax = edit.maxPerLevel;
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    ImGui::SetNextItemWidth(beside);
     ImGui::InputInt("Max Per Level##objectMax", &heldMax, 0, 0);
     maxHeld = ImGui::IsItemActive();
     heldMax = std::max(heldMax, 0);
@@ -489,7 +497,7 @@ void ObjectBrush::drawSettings(Project* project, const fs::path& chosen) {
 
     static const char* const kLimitNames[] = {"Move Existing", "Prevent"};
     int limit = (int)edit.limit;
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    ImGui::SetNextItemWidth(beside);
     if (ImGui::Combo("Limit##objectLimit", &limit, kLimitNames, IM_ARRAYSIZE(kLimitNames))) {
         edit.limit = (PlacementLimit)limit;
         commit = true;
@@ -507,7 +515,7 @@ void ObjectBrush::drawSettings(Project* project, const fs::path& chosen) {
             }
         }
     }
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    ImGui::SetNextItemWidth(beside);
     if (ImGui::BeginCombo("Chain##objectChain", edit.chain.empty() ? "None" : edit.chain.c_str())) {
         for (const std::string& name : references) {
             if (ImGui::Selectable(name.empty() ? "None" : name.c_str(), name == edit.chain)) {
@@ -540,8 +548,8 @@ void ObjectBrush::drawTab(Project* project) {
         listedAt = now;
         listDirty = false;
     }
-    if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    if (!tools.statusLine().empty()) textfit::wrappedDisabled(tools.statusLine().c_str());
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(260.0f), ImGui::GetContentRegionAvail().x));
     ImGui::InputTextWithHint("##objectFilter", "Filter", filter, sizeof(filter));
     const std::string wanted = opt::lowered(filter);
     const fs::path chosen = prefab();

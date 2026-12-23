@@ -6,6 +6,7 @@
 #ifndef INSPECTORWINDOWHELPERS_H
 #define INSPECTORWINDOWHELPERS_H
 
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 
 #include "util/TextFit.h"
@@ -84,11 +85,12 @@ inline editor::Command* textureAssignmentCmd(editor::Project* project, editor::S
     return multi;
 }
 
-    // a value that fills its column leaves room for the row's trailing "(?)" marker, which ran past
-    // the Inspector's edge otherwise
-    inline float valueWidthBesideHelp(const editor::RowSettings& settings) {
-        if (settings.help.empty() || settings.secondColSize > 0.0f) return settings.secondColSize;
-        return -(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x);
+    // Escape in a field being typed into: every value it changed comes back, exactly, and no step
+    // stays. ImGui puts only the field's own text back, which on several GameObjects (or a number
+    // shown with fewer decimals than it has) is not what they had. The first edit of the field opened
+    // the step (App's CommandHistory::beforeRecord). After the field, as the last item
+    inline bool cancelEscapedEdit(editor::CommandHistory* history) {
+        return ImGui::IsItemDeactivated() && ImGui::IsKeyPressed(ImGuiKey_Escape, false) && history->cancelInteractive();
     }
 
     // Numeric fields of a row (S23 R25-R26): its unit and the selection size for the
@@ -123,6 +125,33 @@ inline editor::Command* textureAssignmentCmd(editor::Project* project, editor::S
 // member templates more than one Inspector source instantiates
 namespace jasperengine {
 
+// what a scene property's widget needs (InspectorRows.h)
+template<typename T>
+float editor::InspectorWindow::scenePropertyNeed(ScenePropertyInputType type) {
+    using editor::inspectorrow::Field;
+    switch (type) {
+        case ScenePropertyInputType::Checkbox: return editor::inspectorrow::need(Field::Toggle);
+        case ScenePropertyInputType::SliderFloat: return editor::inspectorrow::need(Field::Slider);
+        case ScenePropertyInputType::ColorRGB:
+        case ScenePropertyInputType::ColorRGBA: return editor::inspectorrow::need(Field::Color);
+        case ScenePropertyInputType::LayerMask:
+        case ScenePropertyInputType::SampleCount: return editor::inspectorrow::need(Field::Text);
+        case ScenePropertyInputType::Combo: {
+            // the longest name of its dropdown
+            const char* longest = "Hard Only";
+            if constexpr (std::is_same_v<T, UIRenderMode>) longest = "Screen Space - Overlay";
+            else if constexpr (std::is_same_v<T, WaterWakeResolution>) longest = "Medium (256)";
+            else if constexpr (std::is_same_v<T, SceneColorScale> || std::is_same_v<T, LightState>) longest = "Auto";
+            return editor::inspectorrow::needCombo(&longest, 1);
+        }
+        default: break;
+    }
+    if constexpr (std::is_same_v<T, Vector2>) return editor::inspectorrow::need(Field::Vector2);
+    else if constexpr (std::is_same_v<T, Vector3>) return editor::inspectorrow::need(Field::Vector3);
+    else if constexpr (std::is_same_v<T, Vector4>) return editor::inspectorrow::need(Field::Vector4);
+    else return editor::inspectorrow::need(Field::Number);
+}
+
 template<typename T>
 void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, const std::string& propertyName, const char* label, ScenePropertyInputType inputType, float inputWidth, float minValue, float maxValue, const std::string& help) {
     T value = Catalog::getSceneProperty<T>(sceneProject->scene, propertyName);
@@ -148,40 +177,15 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
         defChanged = (value != defaultValue);
     }
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::Text("%s", label);
-
     // Reset-to-default arrow, only shown when the value differs from the default.
-    if (defChanged) {
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
-        ImGui::SameLine();
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        if (ImGui::Button((ICON_FA_ROTATE_LEFT"##reset_" + propertyName).c_str())) {
-            Command* resetCmd = new ScenePropertyCmd<T>(project, sceneProject->id, propertyName, defaultValue);
-            CommandHandle::get(sceneProject->id)->addCommandNoMerge(resetCmd);
-        }
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar(3);
+    inspectorrow::beginRow(scenePropertyNeed<T>(inputType), help.c_str(), defChanged);
+    inspectorrow::label(label);
+    if (defChanged && inspectorrow::resetArrow(("reset_" + propertyName).c_str())) {
+        Command* resetCmd = new ScenePropertyCmd<T>(project, sceneProject->id, propertyName, defaultValue);
+        CommandHandle::get(sceneProject->id)->addCommandNoMerge(resetCmd);
     }
-
-    ImGui::TableSetColumnIndex(1);
-
-    if (inputWidth > 0.0f) {
-        if (!help.empty()) {
-            const float reservedHelpWidth = ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x;
-            const float availableInputWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - reservedHelpWidth);
-            ImGui::SetNextItemWidth(std::min(inputWidth, availableInputWidth));
-        } else {
-            ImGui::SetNextItemWidth(inputWidth);
-        }
-    } else if (!help.empty()){
-        // leave room in the value column for the trailing "(?)" marker
-        ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x));
-    }
+    // a field no wider than inputWidth, when it gives one
+    inspectorrow::beginValue(inputWidth);
 
     switch (inputType) {
         case ScenePropertyInputType::Checkbox:
@@ -191,26 +195,30 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             break;
         case ScenePropertyInputType::DragFloat:
             if constexpr (std::is_same_v<T, float>) {
-                changed = ImGui::DragFloat(("##" + propertyName).c_str(), &value, 0.01f);
+                const std::string fieldId = "##" + propertyName;
+                inspectorrow::labelDrags(fieldId.c_str());
+                changed = ImGui::DragFloat(fieldId.c_str(), &value, 0.01f, 0.0f, 0.0f,
+                                           inspectorrow::displayFormat(fieldId.c_str(), value, "%.3f", inspectorrow::valueWidth(), false));
             } else if constexpr (std::is_same_v<T, Vector2>) {
-                changed = ImGui::DragFloat2(("##" + propertyName).c_str(), (float*)&value.x);
+                changed = inspectorrow::dragVector(("##" + propertyName).c_str(), (float*)&value.x, 2);
             } else if constexpr (std::is_same_v<T, Vector3>) {
-                changed = ImGui::DragFloat3(("##" + propertyName).c_str(), (float*)&value.x);
+                changed = inspectorrow::dragVector(("##" + propertyName).c_str(), (float*)&value.x, 3);
             } else if constexpr (std::is_same_v<T, Vector4>) {
-                changed = ImGui::DragFloat4(("##" + propertyName).c_str(), (float*)&value.x);
+                changed = inspectorrow::dragVector(("##" + propertyName).c_str(), (float*)&value.x, 4);
             }
             break;
         case ScenePropertyInputType::DragInt:
             if constexpr (std::is_same_v<T, int>) {
                 // Light Steps' 0 is Off
                 const char* format = (propertyName == "light_2d_steps" && value == 0) ? "Off" : "%d";
-                changed = ImGui::DragInt(("##" + propertyName).c_str(), &value, 1.0f, (int)minValue, (int)maxValue, format);
+                const std::string fieldId = "##" + propertyName;
+                inspectorrow::labelDrags(fieldId.c_str());
+                changed = ImGui::DragInt(fieldId.c_str(), &value, 1.0f, (int)minValue, (int)maxValue, format);
             }
             break;
         case ScenePropertyInputType::SliderFloat:
             if constexpr (std::is_same_v<T, float>) {
                 // Slider that can be double-clicked to type an exact value (also allows values above the max).
-                if (help.empty()) ImGui::SetNextItemWidth(-1);
                 changed = UIUtils::sliderFloatInput(("##" + propertyName).c_str(), &value, minValue, maxValue);
                 if (changed && (propertyName == "ssao_radius" || propertyName == "ssao_intensity" || propertyName == "ssao_bias")) {
                     if (!std::isfinite(value) || (value <= 0.0f && sceneProject->scene->getSSAOMethod() == SSAOMethod::CORTAO)) {
@@ -254,7 +262,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, LightState>) {
                 const char* lightStateNames[] = { "Off", "On", "Auto" };
                 int currentItem = static_cast<int>(value);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, lightStateNames, IM_ARRAYSIZE(lightStateNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, lightStateNames, IM_ARRAYSIZE(lightStateNames));
                 if (changed) {
                     value = static_cast<LightState>(currentItem);
                 }
@@ -269,14 +277,14 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
                     for (int q = 0; q < IM_ARRAYSIZE(qualityValues); q++) {
                         if (qualityValues[q] == value) currentItem = q;
                     }
-                    changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, qualityNames, IM_ARRAYSIZE(qualityNames));
+                    changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, qualityNames, IM_ARRAYSIZE(qualityNames));
                     if (changed) {
                         value = qualityValues[currentItem];
                     }
                 } else {
                     const char* qualityNames[] = { "None", "Low", "Medium", "High" };
                     int currentItem = std::clamp(static_cast<int>(value), 0, 3);
-                    changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, qualityNames, IM_ARRAYSIZE(qualityNames));
+                    changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, qualityNames, IM_ARRAYSIZE(qualityNames));
                     if (changed) {
                         value = static_cast<ShadowQuality>(currentItem);
                     }
@@ -285,7 +293,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, AmbientMode>) {
                 const char* sourceNames[] = { "Color", "Gradient" };
                 int currentItem = std::clamp(static_cast<int>(value), 0, 1);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, sourceNames, IM_ARRAYSIZE(sourceNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, sourceNames, IM_ARRAYSIZE(sourceNames));
                 if (changed) {
                     value = static_cast<AmbientMode>(currentItem);
                 }
@@ -293,7 +301,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, LitQuality>) {
                 const char* qualityNames[] = { "Standard", "High" };
                 int currentItem = static_cast<int>(value);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, qualityNames, IM_ARRAYSIZE(qualityNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, qualityNames, IM_ARRAYSIZE(qualityNames));
                 if (changed) {
                     value = static_cast<LitQuality>(currentItem);
                 }
@@ -301,7 +309,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, PlanarReflectionResolution>) {
                 const char* resolutionNames[] = { "Off", "Quarter", "Half", "Full" };
                 int currentItem = std::clamp(static_cast<int>(value), 0, 3);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, resolutionNames, IM_ARRAYSIZE(resolutionNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, resolutionNames, IM_ARRAYSIZE(resolutionNames));
                 if (changed) {
                     value = static_cast<PlanarReflectionResolution>(currentItem);
                 }
@@ -309,7 +317,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, WaterWakeResolution>) {
                 const char* resolutionNames[] = { "Auto", "Low (128)", "Medium (256)", "High (512)" };
                 int currentItem = std::clamp(static_cast<int>(value), 0, 3);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, resolutionNames, IM_ARRAYSIZE(resolutionNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, resolutionNames, IM_ARRAYSIZE(resolutionNames));
                 if (changed) {
                     value = static_cast<WaterWakeResolution>(currentItem);
                 }
@@ -326,7 +334,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, SceneColorScale>) {
                 const char* scaleNames[] = { "Full", "Half" };
                 int currentItem = static_cast<int>(value);
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, scaleNames, IM_ARRAYSIZE(scaleNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, scaleNames, IM_ARRAYSIZE(scaleNames));
                 if (changed) {
                     value = static_cast<SceneColorScale>(currentItem);
                 }
@@ -334,7 +342,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
             if constexpr (std::is_same_v<T, TextureFilter>) {
                 const char* filterNames[] = { "Nearest", "Linear" };
                 int currentItem = (value == TextureFilter::LINEAR) ? 1 : 0;
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, filterNames, IM_ARRAYSIZE(filterNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, filterNames, IM_ARRAYSIZE(filterNames));
                 if (changed) {
                     value = (currentItem == 1) ? TextureFilter::LINEAR : TextureFilter::NEAREST;
                 }
@@ -343,7 +351,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
         case ScenePropertyInputType::LayerMask:
             if constexpr (std::is_same_v<T, uint32_t>) {
                 // Unity's mask field: toggles keep the list open, Nothing and Everything set every bit
-                if (ImGui::BeginCombo(("##" + propertyName).c_str(), sceneLayerMaskLabel(value).c_str())) {
+                if (inspectorrow::beginCombo(("##" + propertyName).c_str(), sceneLayerMaskLabel(value))) {
                     ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
                     uint32_t namedMask = 0;
                     for (int layer = 0; layer < MAX_LAYERS; layer++) {
@@ -387,7 +395,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
                 for (int c = 0; c < IM_ARRAYSIZE(countValues); c++) {
                     if (countValues[c] == value) currentItem = c;
                 }
-                changed = ImGui::Combo(("##" + propertyName).c_str(), &currentItem, countNames, IM_ARRAYSIZE(countNames));
+                changed = textfit::combo(("##" + propertyName).c_str(), &currentItem, countNames, IM_ARRAYSIZE(countNames));
                 if (changed) {
                     value = countValues[currentItem];
                 }
@@ -405,6 +413,9 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
         }
     }
 
+    if (inspectorwindow::cancelEscapedEdit(CommandHandle::get(sceneProject->id))) {
+        cmd = nullptr;
+    }
     if (ImGui::IsItemDeactivatedAfterEdit()) {
         if (cmd) {
             cmd->setNoMerge();
@@ -413,9 +424,7 @@ void editor::InspectorWindow::drawScenePropertyRow(SceneProject* sceneProject, c
     }
 
     // after IsItemDeactivatedAfterEdit so that check still refers to the widget
-    if (!help.empty()){
-        ImGui::SameLine(); helpMarker(help);
-    }
+    inspectorrow::help();
 }
 
 }

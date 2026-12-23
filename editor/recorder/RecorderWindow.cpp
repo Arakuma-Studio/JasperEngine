@@ -11,6 +11,8 @@
 #include "recorder/RecorderSession.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "imgui.h"
 
@@ -32,7 +34,9 @@ namespace {
             if (item.first == value) preview = item.second;
         }
         bool changed = false;
-        if (ImGui::BeginCombo(id, preview)) {
+        const float width = ImGui::CalcItemWidth();
+        const std::string shown = textfit::line(preview, width - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f);
+        if (ImGui::BeginCombo(id, shown.c_str())) {
             for (const auto& item : items) {
                 if (ImGui::Selectable(item.second, item.first == value) && item.first != value) {
                     value = item.first;
@@ -40,18 +44,10 @@ namespace {
                 }
             }
             ImGui::EndCombo();
+        } else if (shown != preview) {
+            ImGui::SetItemTooltip("%s", preview);
         }
         return changed;
-    }
-
-    void row(const char* label, const char* tooltip = nullptr) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-FLT_MIN);
     }
 
     bool inputText(const char* id, std::string& value) {
@@ -135,9 +131,11 @@ void RecorderWindow::show() {
         ImGui::BeginDisabled(blocked);
         if (ImGui::Button(ICON_FA_CIRCLE " Start Recording", ImVec2(-FLT_MIN, Theme::dpi(32.0f)))) toggleRecording();
         ImGui::EndDisabled();
+        if (blocked && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", !ffmpeg.probed ? "Looking for FFmpeg, which encodes movies" : "Movies need FFmpeg with an H.264 encoder: see Encoder below, or record an Image Sequence");
     }
     if (session.audioMuted()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), ICON_FA_VOLUME_XMARK " The audio is being captured: you hear nothing until it stops.");
+        textfit::wrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), ICON_FA_VOLUME_XMARK " The audio is being captured: you hear nothing until it stops.");
     }
     if (locked && !session.startWarningText().empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.8f, 0.3f, 1.0f));
@@ -148,9 +146,19 @@ void RecorderWindow::show() {
     ImGui::Separator();
 
     ImGui::BeginDisabled(locked);
-    if (ImGui::BeginTable("##recorderSettings", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(130.0f));
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+    {
+        responsive::Form form(9.5f, 11.0f);
+        auto row = [&form](const char* label, const char* tooltip = nullptr, float reserve = 0.0f) { form.row(label, tooltip, reserve); };
+        // a checkbox beside its name, whichever side: never a line of its own
+        auto checkRow = [&form](const char* label, const char* id, bool* value, const char* tooltip) {
+            if (form.isStacked()) {
+                ImGui::Checkbox((std::string(label) + id).c_str(), value);
+                ImGui::SetItemTooltip("%s", tooltip);
+            } else {
+                form.row(label, tooltip);
+                ImGui::Checkbox(id, value);
+            }
+        };
         row("Recorder");
         combo("##kind", current.kind, {{recorder::Kind::ImageSequence, "Image Sequence"}, {recorder::Kind::Movie, "Movie"}});
         row("Capture");
@@ -185,7 +193,7 @@ void RecorderWindow::show() {
             if (current.frameRate == kRates[i]) rateChoice = i + 1;
         }
         static const char* const kRateLabels[] = {"Custom", "24", "25", "30", "50", "60"};
-        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
+        ImGui::SetNextItemWidth(std::min(ImGui::CalcItemWidth(), Theme::dpi(100.0f)));
         if (ImGui::Combo("##frameRate", &rateChoice, kRateLabels, 6) && rateChoice > 0) current.frameRate = kRates[rateChoice - 1];
         if (rateChoice == 0) {
             ImGui::SameLine();
@@ -213,10 +221,8 @@ void RecorderWindow::show() {
                 current.timeEnd = std::max(current.timeStart, times[1]);
             }
         }
-        row("Exit Play Mode", "Stop Play when the recording ends");
-        ImGui::Checkbox("##exitPlay", &current.exitPlayMode);
-        row("Record on Play", "Start recording whenever Play starts");
-        ImGui::Checkbox("##recordOnPlay", &current.recordOnPlay);
+        checkRow("Exit Play Mode", "##exitPlay", &current.exitPlayMode, "Stop Play when the recording ends");
+        checkRow("Record on Play", "##recordOnPlay", &current.recordOnPlay, "Start recording whenever Play starts");
 
         if (current.kind == recorder::Kind::Movie) {
             row("Format");
@@ -228,41 +234,41 @@ void RecorderWindow::show() {
             }
             row("Quality");
             combo("##quality", current.quality, {{recorder::Quality::Low, "Low"}, {recorder::Quality::Medium, "Medium"}, {recorder::Quality::High, "High"}});
-            row("Capture Audio", "Mixed offline in step with the frames: you hear nothing while it records; the recording must start with Play");
-            ImGui::Checkbox("##captureAudio", &current.captureAudio);
+            checkRow("Capture Audio", "##captureAudio", &current.captureAudio, "Mixed offline in step with the frames: you hear nothing while it records; the recording must start with Play");
             row("Encoder");
             if (!ffmpeg.probed) {
                 ImGui::TextDisabled("Looking for FFmpeg...");
             } else if (movieAvailable) {
-                ImGui::TextDisabled("%s (%s)", current.format == recorder::Format::Mov ? "prores_ks" : ffmpeg.h264.c_str(), ffmpeg.path.c_str());
+                textfit::wrappedDisabled((std::string(current.format == recorder::Format::Mov ? "prores_ks" : ffmpeg.h264) + " (" + ffmpeg.path + ")").c_str());
             } else {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.3f, 1.0f));
                 ImGui::TextWrapped("Movie is not available: %s", ffmpeg.why.c_str());
                 ImGui::PopStyleColor();
                 if (ImGui::SmallButton("Open Preferences...") && openPreferences) openPreferences();
-                ImGui::SameLine();
+                textfit::flowNext(textfit::buttonWidth("Look Again"), ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
                 if (ImGui::SmallButton("Look Again")) session.refreshFfmpeg();
             }
         }
 
-        row("Output Folder", "Relative to the project, or absolute. Takes outside Recordings/ are assets unless their folder is in Excluded Folders");
-        const float browse = ImGui::CalcTextSize("Browse...").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - browse);
+        // the button is an icon where the path needs its room
+        const char* browse = ImGui::GetContentRegionAvail().x > responsive::em(26.0f) ? "Browse...##recorderFolder" : ICON_FA_FOLDER_OPEN "##recorderFolder";
+        row("Output Folder", "Relative to the project, or absolute. Takes outside Recordings/ are assets unless their folder is in Excluded Folders",
+            textfit::buttonWidth(browse) + ImGui::GetStyle().ItemSpacing.x);
         inputText("##folder", current.outputFolder);
+        ImGui::SetItemTooltip("%s", current.outputFolder.c_str());
         ImGui::SameLine();
-        if (ImGui::Button("Browse...")) {
+        if (ImGui::Button(browse)) {
             const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(outputFolder(current, projectPath)), FILE_DIALOG_ALL, true);
             if (!picked.empty()) current.outputFolder = picked;
         }
+        ImGui::SetItemTooltip("Choose the output folder");
         row("File Name", "<Scene> <Take> <Date> <Time> <Resolution>, and <Frame> for a sequence");
         inputText("##name", current.kind == recorder::Kind::Movie ? current.movieName : current.sequenceName);
         if (current.kind == recorder::Kind::Movie) {
-            row("Overwrite Existing", "Replace a movie of the same name; off, the recording takes \"<name> (2)\"");
-            ImGui::Checkbox("##overwrite", &current.overwrite);
+            checkRow("Overwrite Existing", "##overwrite", &current.overwrite, "Replace a movie of the same name; off, the recording takes \"<name> (2)\"");
         }
         row("Take", "Goes up after each recording");
         if (ImGui::InputInt("##take", &current.take)) current.take = std::max(1, current.take);
-        ImGui::EndTable();
     }
     ImGui::EndDisabled();
 
@@ -277,7 +283,7 @@ void RecorderWindow::show() {
     context.width = width;
     context.height = height;
     context.frame = current.kind == recorder::Kind::ImageSequence ? 0 : -1;
-    ImGui::TextDisabled("%s", FileUtils::pathToUtf8(outputFile(current, projectPath, context)).c_str());
+    responsive::pathText(FileUtils::pathToUtf8(outputFile(current, projectPath, context)).c_str(), 0.0f, true);
     if (ImGui::SmallButton("Open Output Folder")) {
         std::error_code ec;
         const fs::path folder = outputFolder(current, projectPath);

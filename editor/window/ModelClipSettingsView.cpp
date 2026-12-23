@@ -21,7 +21,11 @@
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
 #include "util/UIProbe.h"
+#include "util/Responsive.h"
 #include "window/ImporterFields.h"
+#include "window/InspectorNotes.h"
+#include "window/InspectorRows.h"
+#include "window/widget/FitTable.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -88,12 +92,12 @@ namespace {
     }
 
     void clipSettingLabel(const char* label, const char* tooltip){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
-        ImGui::TableSetColumnIndex(1);
+        // the widest of these values: its check box says what it does
+        const ImGuiStyle& style = ImGui::GetStyle();
+        inspectorrow::beginRow(ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Bake Into Pose").x, nullptr);
+        const bool cut = inspectorrow::label(label);
+        if (tooltip && !cut) ImGui::SetItemTooltip("%s", tooltip);
+        inspectorrow::beginValue();
     }
 
 }
@@ -276,7 +280,7 @@ void ModelClipSettingsView::draw(const fs::path& newFile, const std::string& new
 
     ImGui::SeparatorText("Animation Clips");
     if (rows.empty()){
-        ImGui::TextDisabled("The model has no animations.");
+        inspectornotes::dim("The model has no animations.");
         return;
     }
     drawTable();
@@ -286,43 +290,41 @@ void ModelClipSettingsView::draw(const fs::path& newFile, const std::string& new
 
 void ModelClipSettingsView::drawTable(){
     const bool bakeColumn = vatbakeentry::available();
-    const int columns = bakeColumn ? 8 : 7;
     // the Inspector's width and every row, no scrolling of its own: a row is a whole item in the
-    // Inspector (find_ui_item, clicks), which scrolls a long list. A narrow Inspector truncates the
-    // cells: columns resize, and hide from the header's menu
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp |
-                                  ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable;
-    if (!ImGui::BeginTable("model_clip_settings_table", columns, flags)) return;
-    ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-    ImGui::TableSetupColumn("Length");
-    ImGui::TableSetupColumn("Wrap Mode");
-    ImGui::TableSetupColumn("Root Motion");
-    ImGui::TableSetupColumn("Memory");
-    ImGui::TableSetupColumn("Keys");
-    ImGui::TableSetupColumn("Loop Match");
-    if (bakeColumn) ImGui::TableSetupColumn("Bake");
-    ImGui::TableHeadersRow();
+    // Inspector (find_ui_item, clicks), which scrolls a long list. In a narrow one the measures
+    // leave first: a row's tooltip has them, and so has the clip shown below
+    std::vector<FitTable::Column> columns = {{"Clip", 5.0f, FitTable::MAIN}, {"Length", 3.0f, 4}, {"Wrap Mode", 5.4f, 6}, {"Root Motion", 7.5f, 3},
+                                             {"Memory", 4.5f, 2}, {"Keys", 4.0f, 1}, {"Loop Match", 5.0f, 5}};
+    if (bakeColumn) columns.push_back({"Bake", 5.1f, 7});
+    FitTable table("model_clip_settings_table", columns);
+    if (!table.begin(ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable)) return;
     const bool playing = project->isAnyScenePlaying();
     for (size_t r = 0; r < rows.size(); r++){
         const Row& row = rows[r];
         const std::string& name = row.info.name;
         const std::string id = std::to_string(row.info.index);
-        ImGui::TableNextRow();
         const bool isSelected = selected.count(name) > 0;
         const bool known = row.measured && row.report.ok;
         const bool seam = known && row.report.loopSeam.has_value();
         const std::string pending = row.measured ? "-" : "...";
-        bool clicked = clipCell(name, "model_clip." + id, isSelected, false);
+        const std::string cells[] = {name, inspectorclips::formatSeconds(row.info.duration), inspectorclips::wrapLabel(wrapOf(name)),
+                                     clipRootMotionText(rootMotionOf(name)),
+                                     known ? anim::formatClipField("runtime_bytes", (double)row.report.runtimeBytes) : pending,
+                                     known ? anim::formatClipField("keys", (double)row.report.keys) : pending,
+                                     seam ? anim::formatClipField("loop_seam.max_error_mm", row.report.loopSeam->maxErrorMm) : pending};
+        table.nextRow([&](int column){
+            if (column == 6 && seam && !row.report.loopSeam->worstJoint.empty()) return cells[6] + ", worst at " + row.report.loopSeam->worstJoint;
+            return column < 7 ? cells[column] : std::string();
+        });
+        bool clicked = clipCell(cells[0], "model_clip." + id, isSelected, false);
         UIProbe::item("modelClips.row." + id);
-        clicked |= clipCell(inspectorclips::formatSeconds(row.info.duration), "model_clip.length." + id, isSelected, true);
-        clicked |= clipCell(inspectorclips::wrapLabel(wrapOf(name)), "model_clip.wrap." + id, isSelected, false);
-        clicked |= clipCell(clipRootMotionText(rootMotionOf(name)), "model_clip.root_motion." + id, isSelected, false);
-        clicked |= clipCell(known ? anim::formatClipField("runtime_bytes", (double)row.report.runtimeBytes) : pending,
-                            "model_clip.memory." + id, isSelected, true);
-        clicked |= clipCell(known ? anim::formatClipField("keys", (double)row.report.keys) : pending, "model_clip.keys." + id, isSelected, true);
-        clicked |= clipCell(seam ? anim::formatClipField("loop_seam.max_error_mm", row.report.loopSeam->maxErrorMm) : pending,
-                            "model_clip.loop_match." + id, isSelected, true);
-        if (seam && ImGui::IsItemHovered() && !row.report.loopSeam->worstJoint.empty()){
+        clicked |= clipCell(cells[1], "model_clip.length." + id, isSelected, true);
+        clicked |= clipCell(cells[2], "model_clip.wrap." + id, isSelected, false);
+        clicked |= clipCell(cells[3], "model_clip.root_motion." + id, isSelected, false);
+        clicked |= clipCell(cells[4], "model_clip.memory." + id, isSelected, true);
+        clicked |= clipCell(cells[5], "model_clip.keys." + id, isSelected, true);
+        clicked |= clipCell(cells[6], "model_clip.loop_match." + id, isSelected, true);
+        if (seam && table.isShown(6) && !table.anyLeftOut() && ImGui::IsItemHovered() && !row.report.loopSeam->worstJoint.empty()){
             ImGui::SetTooltip("The pose at the end against the start, the root's travel taken out: worst at %s",
                               row.report.loopSeam->worstJoint.c_str());
         }
@@ -357,13 +359,13 @@ void ModelClipSettingsView::drawTable(){
             ImGui::PopID();
         }
     }
-    ImGui::EndTable();
+    table.end();
 }
 
 void ModelClipSettingsView::drawSettings(){
     const std::vector<std::string> names = selectedInOrder();
     if (names.empty()) return;
-    if (names.size() > 1) ImGui::TextDisabled("%zu clips selected", names.size());
+    if (names.size() > 1) inspectornotes::dim("%zu clips selected", names.size());
     if (!readError.empty()){
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
         ImGui::TextWrapped("%s", readError.c_str());
@@ -391,14 +393,10 @@ void ModelClipSettingsView::drawSettings(){
         }
     };
 
-    if (ImGui::BeginTable("model_clip_settings_fields", 2, ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Root Transform Position (XZ)").x +
-                                ImGui::GetStyle().ItemSpacing.x);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
-
+    if (inspectorrow::beginTable("model_clip_settings_fields", ImGui::CalcTextSize("Root Transform Position (XZ)").x)){
         clipSettingLabel("Wrap Mode", "How the clip plays past its end. Once: the model's own (glTF has no loop flag)");
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##model_clip_wrap", wrapMixed ? MIXED_DASH : inspectorclips::wrapLabel(wrap))){
+        if (inspectorrow::beginCombo("##model_clip_wrap", wrapMixed ? MIXED_DASH : inspectorclips::wrapLabel(wrap))){
             for (ClipWrapMode choice : wrapChoices){
                 if (ImGui::Selectable(inspectorclips::wrapLabel(choice), !wrapMixed && choice == wrap)){
                     for (const std::string& name : names) working[name].wrap = choice;
@@ -421,17 +419,19 @@ void ModelClipSettingsView::drawSettings(){
         const inspectorclips::RootTransformEdit edit = inspectorclips::drawRootTransformRows(
             rootMotion, rootMixed, "model_clip", [](const char* label, const char* tooltip){ clipSettingLabel(label, tooltip); });
         if (edit.changed()) editRootMotion([&](anim::ClipRootMotion& changed){ edit.applyTo(changed); });
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
 
     // R30: shown, never applied by itself
     const std::vector<std::string> loops = suggestedLoops();
     if (!loops.empty()){
-        ImGui::AlignTextToFramePadding();
-        if (loops.size() == 1) ImGui::TextColored(Theme::Colors::WarningText, "Suggestion: looks like a loop");
-        else ImGui::TextColored(Theme::Colors::WarningText, "Suggestion: %zu clips look like loops", loops.size());
+        const std::string suggestion = loops.size() == 1 ? std::string("Suggestion: looks like a loop")
+                                                         : "Suggestion: " + std::to_string(loops.size()) + " clips look like loops";
+        responsive::Flow line;
+        line.nextText(suggestion.c_str());
+        inspectornotes::colored(Theme::Colors::WarningText, "%s", suggestion.c_str());
         ImGui::SetItemTooltip("A cycle's name and a Loop Match under %.0f mm: Use sets Wrap Mode to Loop (then Apply)", LOOP_SUGGESTION_MM);
-        ImGui::SameLine();
+        line.nextSmallButton("Use");
         if (ImGui::SmallButton("Use##model_clip_suggestion")){
             for (const std::string& name : loops) working[name].wrap = ClipWrapMode::Loop;
         }
@@ -451,10 +451,14 @@ void ModelClipSettingsView::drawActions(){
     const bool playing = project->isAnyScenePlaying();
     ImGui::BeginDisabled(playing || names.empty());
     const std::string count = names.size() > 1 ? " (" + std::to_string(names.size()) + ")" : std::string();
-    if (ImGui::Button((ICON_FA_FILE_EXPORT " Extract to .anim..." + count + "##model_clips_extract").c_str())) extractSelected();
+    const std::string extract = ICON_FA_FILE_EXPORT " Extract to .anim..." + count + "##model_clips_extract";
+    const std::string add = ICON_FA_DIAGRAM_PROJECT " Add to Animator..." + count + "##model_clips_add";
+    responsive::Flow actions;
+    actions.nextButton(extract.c_str());
+    if (textfit::button(extract.c_str())) extractSelected();
     ImGui::SetItemTooltip("The selected clips as editable .anim files, in one folder (one undo step); the model is unchanged");
-    ImGui::SameLine();
-    if (ImGui::Button((ICON_FA_DIAGRAM_PROJECT " Add to Animator..." + count + "##model_clips_add").c_str())){
+    actions.nextButton(add.c_str());
+    if (textfit::button(add.c_str())){
         // the project's controllers, listed once as the menu opens
         controllers.clear();
         std::error_code ec;

@@ -14,6 +14,7 @@
 //   written when they change.
 
 #include "AnimationWindowClip.h"
+#include "AnimationUiSettings.h"
 #include "AnimationWindowClipUtil.h"
 
 #include "imgui_internal.h"
@@ -29,24 +30,17 @@ using namespace jasperengine::editor;
 
 namespace {
 
-    // what the layout ini holds (one Animation window)
-    struct SavedSettings{
-        float labelWidth = -1.0f;
-        int view = -1;
-    };
-
-    SavedSettings& saved(){
-        static SavedSettings settings;
-        return settings;
-    }
-
     constexpr const char* SETTINGS_TYPE = "JasperAnimationWindow";
 
     void readLine(const char* line){
         float width = 0.0f;
         int view = 0;
-        if (std::sscanf(line, "LabelWidth=%f", &width) == 1 && std::isfinite(width)) saved().labelWidth = width;
-        else if (std::sscanf(line, "View=%d", &view) == 1) saved().view = view;
+        AnimationUiSettings& saved = AnimationUiSettings::get();
+        if (std::sscanf(line, "LabelWidth=%f", &width) == 1 && std::isfinite(width)) saved.clipLabelWidth = width;
+        else if (std::sscanf(line, "View=%d", &view) == 1) saved.clipView = view;
+        else if (std::sscanf(line, "SequenceLabelWidth=%f", &width) == 1 && std::isfinite(width)) saved.entityLabelWidth = width;
+        else if (std::sscanf(line, "AnimatorShare=%f", &width) == 1 && std::isfinite(width)) saved.animatorShare = width;
+        else if (std::sscanf(line, "AnimatorPane=%d", &view) == 1) saved.animatorPane = view != 0;
     }
 
 }
@@ -70,6 +64,11 @@ bool AnimationWindowClip::setRecording(SceneProject* sceneProject, bool on, std:
     }
     if (doc->isReadOnly()){
         if (error) *error = "Record: '" + doc->path() + "' is a model's animation (read-only): Extract to .anim to edit it";
+        return false;
+    }
+    if (doc->data().isHumanoid() && c.getRoot() != NULL_ENTITY && !c.boundHumanoid()){
+        // it keys the rig's joint rotations (anim-retarget 9): the button, its menu entry and R alike
+        if (error) *error = "Record: bind a humanoid character to record this humanoid clip";
         return false;
     }
     if (sceneProject && sceneProject->playState != ScenePlayState::STOPPED){
@@ -123,7 +122,21 @@ std::string AnimationWindowClip::recordStatus(bool full) const{
 
 // ---- settings ----
 
+AnimationUiSettings& AnimationUiSettings::get(){
+    static AnimationUiSettings settings;
+    return settings;
+}
+
+void AnimationUiSettings::save(){
+    registerHandler();
+    if (ImGui::GetCurrentContext()) ImGui::MarkIniSettingsDirty();
+}
+
 void AnimationWindowClip::registerSettingsHandler(){
+    AnimationUiSettings::registerHandler();
+}
+
+void AnimationUiSettings::registerHandler(){
     // the App calls this right after creating the ImGui context, before the first frame loads the
     // ini: ImGui drops sections of unknown handlers at load and writes only registered ones, so a
     // session that never shows the window keeps the saved values (T3c review I6)
@@ -136,11 +149,14 @@ void AnimationWindowClip::registerSettingsHandler(){
     };
     handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void*, const char* line){ readLine(line); };
     handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* buf){
-        const SavedSettings& values = saved();
-        if (values.labelWidth < 0.0f && values.view < 0) return;
+        const AnimationUiSettings& values = AnimationUiSettings::get();
+        if (values.clipLabelWidth < 0.0f && values.clipView < 0 && values.entityLabelWidth < 0.0f && values.animatorShare < 0.0f && values.animatorPane) return;
         buf->appendf("[%s][Clip]\n", handler->TypeName);
-        if (values.labelWidth >= 0.0f) buf->appendf("LabelWidth=%.1f\n", values.labelWidth);
-        if (values.view >= 0) buf->appendf("View=%d\n", values.view);
+        if (values.clipLabelWidth >= 0.0f) buf->appendf("LabelWidth=%.1f\n", values.clipLabelWidth);
+        if (values.clipView >= 0) buf->appendf("View=%d\n", values.clipView);
+        if (values.entityLabelWidth >= 0.0f) buf->appendf("SequenceLabelWidth=%.1f\n", values.entityLabelWidth);
+        if (values.animatorShare >= 0.0f) buf->appendf("AnimatorShare=%.4f\n", values.animatorShare);
+        if (!values.animatorPane) buf->append("AnimatorPane=0\n");
         buf->append("\n");
     };
     ImGui::AddSettingsHandler(&handler);
@@ -149,18 +165,17 @@ void AnimationWindowClip::registerSettingsHandler(){
 void AnimationWindowClip::loadSettings(){
     settingsLoaded = true;
     registerSettingsHandler();
-    const SavedSettings& values = saved();
-    if (values.labelWidth > 0.0f) labelWidth = std::clamp(values.labelWidth, 160.0f, 900.0f);
-    if (values.view == 0) view = View::Dopesheet;
-    if (values.view == 1) view = View::Curves;
+    const AnimationUiSettings& values = AnimationUiSettings::get();
+    if (values.clipLabelWidth > 0.0f) labelWidth = std::clamp(values.clipLabelWidth, MIN_LABEL_WIDTH, 900.0f);
+    if (values.clipView == 0) view = View::Dopesheet;
+    if (values.clipView == 1) view = View::Curves;
 }
 
 void AnimationWindowClip::saveSettings(){
-    registerSettingsHandler();
-    SavedSettings& values = saved();
+    AnimationUiSettings& values = AnimationUiSettings::get();
     const int shown = view == View::Curves ? 1 : 0;
-    if (values.labelWidth == labelWidth && values.view == shown) return;
-    values.labelWidth = labelWidth;
-    values.view = shown;
-    if (ImGui::GetCurrentContext()) ImGui::MarkIniSettingsDirty();
+    if (values.clipLabelWidth == labelWidth && values.clipView == shown) return;
+    values.clipLabelWidth = labelWidth;
+    values.clipView = shown;
+    AnimationUiSettings::save();
 }
