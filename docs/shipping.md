@@ -399,6 +399,11 @@ folders; a plain folder path names everything below it). Exclude From Build appl
 modes and wins over Always Include. The Project window's context menu adds or removes the
 selection with **Exclude From Build** and **Always Include in Build** (each one undo step).
 
+A font only Realtime Title Art documents use ships as a subset, under both modes, and the whole
+font stays out. It ships whole too when a component names it (a Title Art override included), when
+a shipped document no scene places reads it, or when Always Include names it: add it there if a
+script sets it by a path it builds.
+
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):
 
