@@ -410,6 +410,7 @@ void editor::Project::collectRegistryEdges(EntityRegistry* registry, const Guid&
             const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
             if (found.found()) edge.target = found.guid;
         }
+        AssetIndex::followDoubledAssetsDir(assetDatabase, edge);
         if (isValidDepEdge(edge)) out.push_back(std::move(edge));
     });
 }

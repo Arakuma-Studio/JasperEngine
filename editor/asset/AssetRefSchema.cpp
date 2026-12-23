@@ -19,6 +19,7 @@
 #include "util/Util.h"
 #include "texture/MaterialPbr.h"
 
+#include <filesystem>
 #include <unordered_map>
 
 using namespace jasperengine;
@@ -79,7 +80,7 @@ namespace {
 
     // How the walk reaches what a field holds
     enum class RefStep : uint8_t {
-        Struct, Array, Texture, Shader, Asset, Font, ShaderTextures, StringPath, ClipEntry, PrefabRoot, Scripts, InlineEffect, Material
+        Struct, Array, Texture, Shader, Asset, Font, ShaderTextures, StringPath, ClipEntry, PrefabRoot, Scripts, InlineEffect, PathOnly, Material
     };
 
     struct RefWalkNode {
@@ -221,6 +222,10 @@ namespace {
                     node.step = RefStep::InlineEffect;
                     node.row = add(path, Shape::ParticleEffect, AssetType::Unknown, Base::Assets);
                     return true;
+                case reflect::AssetForm::PathOnly:
+                    node.step = RefStep::PathOnly;
+                    node.row = add(path, Shape::PathOnly, rowExpectedType(field.asset), Base::Assets, Kind::ComponentFile);
+                    return true;
                 case reflect::AssetForm::Deduced:
                     break;
             }
@@ -360,6 +365,17 @@ namespace {
 
     const AssetRefField& documentRow(Scope scope, const std::string& path) {
         return findRow(AssetRefSchema::documentFields(), scope, ComponentType::Transform, path);
+    }
+
+    // The file a PathOnly field names: "" for a URL or an absolute path (no asset), the model of a
+    // "<model>#<clip>" (its clip in `clip`)
+    std::string pathOnlyFile(const std::string& value, const AssetRefField& row, AssetType& expected, std::string& clip) {
+        if (value.find("://") != std::string::npos || std::filesystem::path(value).is_absolute()) return std::string();
+        anim::SubClipReference sub;
+        if (row.expected != AssetType::AnimationClip || !anim::parseSubClipReference(value, sub)) return value;
+        expected = AssetType::Model;
+        clip = sub.clip;
+        return sub.model;
     }
 
     // ---------------------------------------------------------------- memory
@@ -540,6 +556,24 @@ namespace {
                 return true;
             }
             return prefab(clip, guid, row, field);
+        }
+
+        // a path with no GUID: only a new path is written back
+        bool pathOnly(std::string& path, const AssetRefField& row, const std::string& field) {
+            AssetRefSite where = site(row, field);
+            std::string clip;
+            AssetRef ref(pathOnlyFile(path, row, where.expected, clip));
+            if (!ref.isSet()) {
+                return false;
+            }
+            const std::string before = ref.path;
+            visitor(ref, where);
+            if (ref.path == before) {
+                return false;
+            }
+            changed = true;
+            path = clip.empty() || ref.path.empty() ? ref.path : anim::formatSubClipReference(ref.path, clip);
+            return true;
         }
 
         bool prefab(std::string& path, std::string& guid, const AssetRefField& row, const std::string& field) {
@@ -744,6 +778,9 @@ namespace {
                     // the entry is the element: "clips[2]"
                     pathChanged = visit.clipEntry(*static_cast<std::string*>(value), *static_cast<std::string*>(node.guid->ref(owner)), rows[node.row],
                                                   prefix.substr(0, prefix.size() - 1));
+                    break;
+                case RefStep::PathOnly:
+                    pathChanged = visit.pathOnly(*static_cast<std::string*>(value), rows[node.row], path);
                     break;
                 case RefStep::PrefabRoot:
                     pathChanged = visit.prefab(*static_cast<std::string*>(value), *static_cast<std::string*>(node.guid->ref(owner)), rows[node.row], path);
@@ -995,6 +1032,12 @@ namespace {
                     case AssetRefShape::GuidSibling:
                         found(row, AssetRef(scalar(value), parent ? Guid::parse(scalar(parent["guid"])) : Guid()), field);
                         break;
+                    case AssetRefShape::PathOnly: {
+                        AssetType expected = row.expected;
+                        std::string clip;
+                        found(row, AssetRef(pathOnlyFile(scalar(value), row, expected, clip)), field, 0, AssetPathBase::Project, false, expected);
+                        break;
+                    }
                     case AssetRefShape::ClipEntry: {
                         const std::string clip = value.IsMap() ? scalar(value["clip"]) : scalar(value);
                         anim::SubClipReference sub;

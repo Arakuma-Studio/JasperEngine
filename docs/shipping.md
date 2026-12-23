@@ -382,7 +382,8 @@ jasperengine-editor build --project MyGame --platform web --json   # build_repor
   shipped before.
 - **Referenced Only** (new projects): what the build's scenes reference, followed through the
   prefabs, materials, shaders, models, UI documents and stylesheets, animation, particle and
-  sound assets they use; what project settings name (the window icon, the audio mixer); every
+  sound assets they use, and the files a component names by path (a Video Player's clip, or a URL
+  that is a file of the project; an Animator's replacement clips); what project settings name (the window icon, the audio mixer); every
   file a string literal in a Lua or C++ source, or a JSON data file, names by path
   (`Texture("ui/logo.png")` keeps `ui/logo.png`); and **Always Include**. An FBX ships its
   import only when something reaches it, and Play and the export import only those.
