@@ -67,6 +67,8 @@ namespace jasperengine::editor{
 
         void updateCameraGauge(float distance, float minDistance, float maxDistance);
         bool isCameraGaugeAnimating() const;
+        // Ends the highlight a new value started, for a picture that must not depend on when it is taken
+        void settleCameraGauge();
 
         void showSpeedGauge(float newSpeed, float minSpeed, float maxSpeed);
         void hideSpeedGauge();
