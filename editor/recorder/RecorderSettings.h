@@ -24,6 +24,7 @@ namespace jasperengine::editor::recorder {
     enum class Mode : uint8_t { Manual, SingleFrame, FrameInterval, TimeInterval };
     enum class Format : uint8_t { Mp4, Mov };
     enum class Quality : uint8_t { Low, Medium, High };
+    enum class Chroma : uint8_t { Yuv420, Yuv444 };
 
     struct Settings {
         Kind kind = Kind::ImageSequence;
@@ -45,6 +46,10 @@ namespace jasperengine::editor::recorder {
         int take = 1;
         Format format = Format::Mp4;
         Quality quality = Quality::High;
+        // MP4 only (a MOV is ProRes 422 HQ)
+        std::string encoder = "auto";     // or one of h264Encoders: that one or an error, never another
+        int constantQuality = 0;          // the encoder's CRF / CQ in place of quality (1-51, lower is better); 0: quality
+        Chroma chroma = Chroma::Yuv420;
         bool captureAudio = false;
         // a movie replaces an existing file of its name instead of taking "name (2).mp4"
         bool overwrite = false;
@@ -60,6 +65,7 @@ namespace jasperengine::editor::recorder {
     constexpr int kMaxSize = 8192;
     constexpr int kMinFrameRate = 1;
     constexpr int kMaxFrameRate = 240;
+    constexpr int kMaxConstantQuality = 51;
     constexpr int kAudioRate = 48000;
     constexpr int kAudioChannels = 2;
     constexpr size_t kQueueFrames = 8;
@@ -97,15 +103,28 @@ namespace jasperengine::editor::recorder {
 
     // the encoders of `ffmpeg -hide_banner -encoders` output, by name
     std::vector<std::string> parseEncoders(const std::string& encodersOutput);
-    // the first present of libx264, h264_videotoolbox, h264_mf, h264_nvenc, h264_qsv, h264_amf, libopenh264
+    // those of libx264, h264_videotoolbox, h264_mf, h264_nvenc, h264_qsv, h264_amf and libopenh264
+    // present, in that order of preference
+    std::vector<std::string> h264Encoders(const std::vector<std::string>& encoders);
+    // the first of them ("": none)
     std::string pickH264(const std::vector<std::string>& encoders);
+    bool takesConstantQuality(const std::string& encoder);
+    bool takesChroma444(const std::string& encoder);
+    // The encoder of an MP4 with these settings, of those `present` (h264Encoders): "auto" is the first.
+    // "" with `error`, which names those that can, when the one asked for is not there or cannot do the
+    // constant quality or the chroma
+    std::string chooseH264(const Settings& settings, const std::vector<std::string>& present, std::string& error);
     bool hasProRes(const std::vector<std::string>& encoders);
 
     // The arguments (argv after the executable) streaming raw RGBA frames from stdin into
     // `output`, which may be a temporary name (the container is named, not taken from it): BT.709
-    // tagged, yuv420p H.264 with +faststart, or yuv422p10le ProRes 422 HQ
+    // tagged, yuv420p (or yuv444p) H.264 with +faststart, or yuv422p10le ProRes 422 HQ
     std::vector<std::string> movieArguments(const std::string& encoder, Format format, Quality quality, int width, int height,
-                                            int frameRate, const std::filesystem::path& output);
+                                            int frameRate, const std::filesystem::path& output, int constantQuality = 0,
+                                            Chroma chroma = Chroma::Yuv420);
+    // The same encode of an MP4, to nowhere: one raw frame on stdin tells whether the encoder works here
+    // (an FFmpeg lists h264_nvenc with no NVIDIA card in the computer)
+    std::vector<std::string> encoderTestArguments(const std::string& encoder, const Settings& settings, int width, int height);
     // the second pass muxing `audio` (16-bit WAV) into `video`: AAC 192 kb/s (MP4) or PCM (MOV)
     std::vector<std::string> muxArguments(Format format, const std::filesystem::path& video, const std::filesystem::path& audio,
                                           const std::filesystem::path& output);

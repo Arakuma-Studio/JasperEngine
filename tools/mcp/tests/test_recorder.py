@@ -6,6 +6,7 @@ points per game second. record_game:
   frame k sits k x 60/30 points from frame 0 (frame k is game time k/30);
 - the same recording twice gives identical bytes (fixed timestep);
 - Frame Interval [30, 59]: 30 frames named frame_0030..frame_0059, and Exit Play Mode stops Play;
+- the encoder, constant quality and chroma asked for are the movie's, or the call fails (#1470);
 - mp4 through FFmpeg (when the host has one with an H.264 encoder): ffprobe says h264, 90 frames,
   30 fps, 640x360, BT.709; mov is ProRes 422 HQ (yuv422p10le); with audio an AAC stream of 3 s;
 - without FFmpeg (JASPER_FFMPEG=/nonexistent) a movie fails pointing at Preferences, png works;
@@ -273,6 +274,43 @@ async def test_mp4(ed: Editor):
     ed.check_eq(video["r_frame_rate"], "30/1")
     ed.check_eq(video.get("color_space"), "bt709", f"BT.709 tagged: {video}")
     ed.check(Path(str(movie) + ".recording.json").is_file(), "the sidecar")
+
+
+@cache
+def h264_encoders() -> list[str]:
+    out = subprocess.run([shutil.which("ffmpeg"), "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=60).stdout
+    return [name for name in ("libx264", "h264_nvenc", "h264_qsv", "h264_amf") if f" {name} " in out]
+
+
+def encodes(name: str) -> bool:
+    """Whether the encoder works on this computer: FFmpeg lists h264_nvenc with no card in it"""
+    return subprocess.run(["ffmpeg", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "640x360", "-i", "pipe:0", "-c:v", name,
+                           "-pix_fmt", "yuv420p", "-f", "null", "-"], input=bytes(640 * 360 * 4), capture_output=True, timeout=60).returncode == 0
+
+
+async def test_mp4_encoder_choice(ed: Editor):
+    """The encoder asked for records or the call fails naming the others, never another one (#1470)"""
+    if not has_h264() or "libx264" not in h264_encoders():
+        harness.skip("no ffmpeg/ffprobe with libx264 on this host")
+    await setup(ed)
+    movie = ed.scratch.root / "rec-444.mp4"
+    r = await record(ed, frames=6, fps=30, format="mp4", width=640, height=360, output=str(movie), encoder="libx264", constant_quality=12, chroma="444")
+    ed.check_eq(r["encoder"], "libx264")
+    video = ffprobe(movie)["streams"][0]
+    ed.check_eq((video["codec_name"], video["pix_fmt"], int(video["nb_read_frames"])), ("h264", "yuv444p", 6), f"4:4:4: {video}")
+    # the CRF is x264's own note in the stream
+    ed.check(b"crf=12.0" in movie.read_bytes(), "constant_quality is the encoder's CRF")
+    small = {"frames": 6, "fps": 30, "width": 640, "height": 360}
+    missing = ed.scratch.root / "missing.mp4"
+    msg = await ed.call("record_game", **small, format="mp4", output=str(missing), encoder="h264_nothing", expect_error=True)
+    ed.check("h264_nothing" in msg and "libx264" in msg, f"the error names those there are: {msg}")
+    for name in [n for n in h264_encoders() if not encodes(n)]:
+        msg = await ed.call("record_game", **small, format="mp4", output=str(missing), encoder=name, expect_error=True)
+        ed.check(name in msg and "libx264" in msg, f"listed, but not working here: {msg}")
+    ed.check(not missing.exists(), "nothing was recorded with another encoder")
+    msg = await ed.call("record_game", **small, format="mov", encoder="libx264", expect_error=True)
+    ed.check("mp4" in msg, f"a MOV is ProRes: {msg}")
+    ed.check_eq((await ed.call("get_play_state"))["state"], "stopped", "a refused take does not enter Play")
 
 
 async def test_mov(ed: Editor):

@@ -102,6 +102,36 @@ TEST(RecorderSettings, Encoders) {
     EXPECT_TRUE(hasProRes(encoders));
     EXPECT_EQ(pickH264({"libx264", "h264_nvenc"}), "libx264");
     EXPECT_EQ(pickH264({"aac"}), "");
+    EXPECT_EQ(h264Encoders({"aac", "h264_nvenc", "h264_vaapi", "libx264"}), (std::vector<std::string>{"libx264", "h264_nvenc"}));
+}
+
+TEST(RecorderSettings, ChoosesTheEncoderAskedForOrFails) {
+    const std::vector<std::string> present = {"libx264", "h264_mf", "h264_nvenc"};
+    Settings s;
+    std::string error;
+    EXPECT_EQ(chooseH264(s, present, error), "libx264");
+    s.encoder = "h264_nvenc";
+    EXPECT_EQ(chooseH264(s, present, error), "h264_nvenc");
+    s.constantQuality = 20;
+    s.chroma = Chroma::Yuv444;
+    EXPECT_EQ(chooseH264(s, present, error), "h264_nvenc");
+    EXPECT_EQ(error, "");
+    // never another in its place: the error names those there are
+    s.encoder = "h264_qsv";
+    EXPECT_EQ(chooseH264(s, present, error), "");
+    EXPECT_NE(error.find("libx264, h264_mf, h264_nvenc"), std::string::npos) << error;
+    // and those that can do what was asked
+    s.encoder = "h264_mf";
+    EXPECT_EQ(chooseH264(s, present, error), "");
+    EXPECT_NE(error.find("constant quality"), std::string::npos) << error;
+    EXPECT_NE(error.find("libx264, h264_nvenc"), std::string::npos) << error;
+    s.constantQuality = 0;
+    EXPECT_EQ(chooseH264(s, present, error), "");
+    EXPECT_NE(error.find("4:4:4"), std::string::npos) << error;
+    // auto keeps its order, and fails too when its encoder cannot
+    s.encoder = "auto";
+    EXPECT_EQ(chooseH264(s, {"libopenh264"}, error), "");
+    EXPECT_NE(error.find("these do: none"), std::string::npos) << error;
 }
 
 TEST(RecorderSettings, FfmpegArguments) {
@@ -123,6 +153,23 @@ TEST(RecorderSettings, FfmpegArguments) {
     EXPECT_EQ(x264.back(), "/o/a.mp4");
     const std::vector<std::string> nvenc = movieArguments("h264_nvenc", Format::Mp4, Quality::High, 100, 100, 10, "/o/a.mp4");
     EXPECT_TRUE(has(nvenc, "-b:v", "20000"));   // 100 x 100 x 10 x 0.2
+    // a constant quality in each encoder's own terms, and 4:4:4
+    const auto constant = [](const char* encoder) { return movieArguments(encoder, Format::Mp4, Quality::Low, 100, 100, 10, "/o/a.mp4", 21, Chroma::Yuv444); };
+    EXPECT_TRUE(has(constant("libx264"), "-crf", "21"));
+    EXPECT_TRUE(has(constant("libx264"), "-pix_fmt", "yuv444p"));
+    EXPECT_TRUE(has(constant("h264_nvenc"), "-cq", "21"));
+    EXPECT_TRUE(has(constant("h264_nvenc"), "-b:v", "0"));
+    EXPECT_TRUE(has(constant("h264_qsv"), "-global_quality", "21"));
+    EXPECT_TRUE(has(constant("h264_amf"), "-qp_i", "21"));
+    // the test encode is the movie's own, to nowhere
+    Settings test;
+    test.constantQuality = 21;
+    test.chroma = Chroma::Yuv444;
+    const std::vector<std::string> tried = encoderTestArguments("h264_nvenc", test, 100, 100);
+    EXPECT_TRUE(has(tried, "-cq", "21"));
+    EXPECT_TRUE(has(tried, "-pix_fmt", "yuv444p"));
+    EXPECT_TRUE(has(tried, "-f", "null"));
+    EXPECT_EQ(tried.back(), "-");
     const std::vector<std::string> prores = movieArguments("", Format::Mov, Quality::High, 64, 64, 24, "/o/a.mov");
     EXPECT_TRUE(has(prores, "-c:v", "prores_ks"));
     EXPECT_TRUE(has(prores, "-pix_fmt", "yuv422p10le"));
@@ -242,6 +289,9 @@ TEST(RecorderSettings, Persist) {
     s.take = 9;
     s.format = Format::Mov;
     s.captureAudio = true;
+    s.encoder = "h264_nvenc";
+    s.constantQuality = 19;
+    s.chroma = Chroma::Yuv444;
     s.movieName = "<Scene>-<Date>";
     s.overwrite = true;
     // editor only, as the Scene view's: never saved
@@ -254,6 +304,9 @@ TEST(RecorderSettings, Persist) {
     ASSERT_TRUE(load(file, read, error)) << error;
     EXPECT_TRUE(read == s);
     EXPECT_TRUE(read.overwrite);
+    EXPECT_EQ(read.encoder, "h264_nvenc");
+    EXPECT_EQ(read.constantQuality, 19);
+    EXPECT_EQ(read.chroma, Chroma::Yuv444);
     EXPECT_EQ(read.shadowDebugView, 0);
     // a missing file: the defaults
     Settings defaults;
