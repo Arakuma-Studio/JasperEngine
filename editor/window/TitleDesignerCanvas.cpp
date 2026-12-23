@@ -9,6 +9,10 @@
 
 #include "TitleDesignerWindow.h"
 #include "util/TextFit.h"
+#include "Theme.h"
+#include "util/Responsive.h"
+#include "util/FileDialogs.h"
+#include "window/ProjectWindow.h"
 
 #include "Backend.h"
 #include "widget/CanvasNavigation.h"
@@ -53,7 +57,10 @@ namespace {
         return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
     }
 
-    constexpr float RULER = 18.0f;
+    // the rulers' thickness: a line of their text, at any UI scale
+    float rulerSize() {
+        return std::ceil(ImGui::GetTextLineHeight() + 3.0f);
+    }
     constexpr double SETTLE_SECONDS = 0.15;      // R29: the visible window re-renders 150 ms after the view settles
     constexpr int MAX_RENDER_SIDE = 8192;
 
@@ -771,18 +778,20 @@ void TitleDesignerWindow::drawRulers(ImDrawList* dl) {
     JE_PROFILE_SCOPE("TD drawRulers");
     const titledesigner::DocumentView& v = view();
     if (!v.rulers) return;
-    const ImVec2 top0(canvasMin.x, canvasMin.y - RULER), left0(canvasMin.x - RULER, canvasMin.y);
+    const float ruler = rulerSize();
+    const ImVec2 top0(canvasMin.x, canvasMin.y - ruler), left0(canvasMin.x - ruler, canvasMin.y);
     const ImU32 bg = IM_COL32(40, 40, 44, 255), tick = IM_COL32(150, 150, 155, 255);
     dl->AddRectFilled(top0, ImVec2(canvasMax.x, canvasMin.y), bg);
     dl->AddRectFilled(left0, ImVec2(canvasMin.x, canvasMax.y), bg);
-    // a step of 1, 2 or 5 x 10^n canvas px that leaves at least 60 screen px between labels
+    // a step of 1, 2 or 5 x 10^n canvas px that leaves room for a label between two
+    const double least = std::max(60.0f, ImGui::CalcTextSize("-10000").x + 8.0f);
     double step = 1.0;
-    while (step * xform.zoom < 60.0) {
-        if (step * 2.0 * xform.zoom >= 60.0) {
+    while (step * xform.zoom < least) {
+        if (step * 2.0 * xform.zoom >= least) {
             step *= 2.0;
             break;
         }
-        if (step * 5.0 * xform.zoom >= 60.0) {
+        if (step * 5.0 * xform.zoom >= least) {
             step *= 5.0;
             break;
         }
@@ -790,18 +799,31 @@ void TitleDesignerWindow::drawRulers(ImDrawList* dl) {
     }
     const titledesigner::TitleVec2 a = xform.toDoc(canvasMin), b = xform.toDoc(canvasMax);
     char label[32];
-    for (double x = std::floor(a.x / step) * step; x <= b.x; x += step) {
+    dl->PushClipRect(top0, ImVec2(canvasMax.x, canvasMin.y), true);
+    for (double x = std::ceil(a.x / step) * step; x <= b.x; x += step) {
         const float sx = xform.toScreen({x, 0}).x;
         dl->AddLine(ImVec2(sx, canvasMin.y - 6.0f), ImVec2(sx, canvasMin.y), tick);
-        std::snprintf(label, sizeof(label), "%.0f", x);
+        std::snprintf(label, sizeof(label), "%.0f", std::round(x) + 0.0);   // (+ 0.0: no "-0")
         dl->AddText(ImVec2(sx + 2.0f, top0.y + 1.0f), tick, label);
     }
+    dl->PopClipRect();
+    dl->PushClipRect(left0, ImVec2(canvasMin.x, canvasMax.y), true);
+    const float small = std::floor(ImGui::GetFontSize() * 0.8f);
     for (double y = std::floor(b.y / step) * step; y <= a.y; y += step) {
         const float sy = xform.toScreen({0, y}).y;
         dl->AddLine(ImVec2(canvasMin.x - 6.0f, sy), ImVec2(canvasMin.x, sy), tick);
-        std::snprintf(label, sizeof(label), "%.0f", y);
-        dl->AddText(ImVec2(left0.x + 1.0f, sy + 1.0f), tick, label);
+        std::snprintf(label, sizeof(label), "%.0f", std::round(y) + 0.0);
+        float height = 0.0f;
+        for (const char* c = label; *c; c++) height += *c == '-' ? small * 0.6f : small * 0.85f;
+        if (sy + 1.0f + height > canvasMax.y) continue;   // half a number reads as another one
+        // a digit under the other: the ruler is as thin as the one on top
+        float at = sy + 1.0f;
+        for (const char* c = label; *c; c++) {
+            dl->AddText(ImGui::GetFont(), small, ImVec2(left0.x + 2.0f, at), tick, c, c + 1);
+            at += *c == '-' ? small * 0.6f : small * 0.85f;
+        }
     }
+    dl->PopClipRect();
     // the cursor on the rulers
     if (cursorInCanvas) {
         const ImVec2 m = ImGui::GetIO().MousePos;
@@ -1003,20 +1025,27 @@ void TitleDesignerWindow::drawCanvas(float width, float height) {
     ImGui::BeginChild("##canvas", ImVec2(width, height), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     regionFocus(RegionCanvas);
     if (newerVersion()) {
-        ImGui::TextDisabled("%s", doc.readOnlyReason().c_str());
+        textfit::wrappedDisabled(doc.readOnlyReason().c_str());
         ImGui::EndChild();
         return;
     }
     if (!doc.isOpen()) {
-        const ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(ImVec2(p.x + 20.0f, p.y + height * 0.4f));
-        textfit::wrappedDisabled("Open a Title Art: double-click a .titleart in the Project window, or Assets > Create > Title Art");
+        const int action = responsive::emptyState(ICON_FA_FILE_IMAGE, "No Title Art open", "Double-click a .titleart in the Project window, or start here. Recent ones are in the toolbar.",
+                                                  {ICON_FA_PLUS " New Title Art", "Open..."});
         ImGui::EndChild();
+        if (action == 0) {
+            if (ProjectWindow* projectWindow = Backend::getApp().getProjectWindow())
+                projectWindow->createAsset(AssetCreateKind::TitleArt, projectWindow->createTargetDirectory());
+        } else if (action == 1 && project) {
+            const std::string file = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Title Art", "titleart");
+            std::string error;
+            if (!file.empty() && !open(FileUtils::pathFromUtf8(file), &error)) reportError(error);
+        }
         return;
     }
     if (!geometry) geometry = std::make_unique<ta::geometry::TitleGeometry>(&transient);
     const titledesigner::DocumentView& v = view();
-    const float ruler = v.rulers ? RULER : 0.0f;
+    const float ruler = v.rulers ? rulerSize() : 0.0f;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     canvasMin = ImVec2(origin.x + ruler, origin.y + ruler);
@@ -1424,8 +1453,9 @@ void TitleDesignerWindow::drawCanvas(float width, float height) {
     // a ruler press starts a new guide (R32)
     if (v.rulers && doc.editable() && drag == Drag::None && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsWindowHovered()) {
         const ImVec2 m = ImGui::GetIO().MousePos;
-        const bool onTop = m.y >= canvasMin.y - RULER && m.y < canvasMin.y && m.x > canvasMin.x;
-        const bool onLeft = m.x >= canvasMin.x - RULER && m.x < canvasMin.x && m.y > canvasMin.y;
+        const float ruler = rulerSize();
+        const bool onTop = m.y >= canvasMin.y - ruler && m.y < canvasMin.y && m.x > canvasMin.x;
+        const bool onLeft = m.x >= canvasMin.x - ruler && m.x < canvasMin.x && m.y > canvasMin.y;
         if (onTop || onLeft) {
             titledesigner::DocumentView& mv = view();
             const titledesigner::TitleVec2 p = titleXform.toDoc(m);
@@ -1437,8 +1467,9 @@ void TitleDesignerWindow::drawCanvas(float width, float height) {
     }
     if (contentEmpty() && !textEditing()) drawEmptyState(dl);
     // the tiny layout's Panels button (R3)
-    if (width < 480.0f * ImGui::GetFontSize() / 16.0f) {
-        ImGui::SetCursorScreenPos(ImVec2(canvasMax.x - 80.0f, canvasMin.y + 6.0f));
+    if (tinyLayout) {
+        const float inset = ImGui::GetStyle().ItemSpacing.y;
+        ImGui::SetCursorScreenPos(ImVec2(canvasMax.x - textfit::buttonWidth("Panels") - inset, canvasMin.y + inset));
         if (ImGui::SmallButton("Panels###panels")) narrowPanelsOpen = true;
     }
     ImGui::EndChild();

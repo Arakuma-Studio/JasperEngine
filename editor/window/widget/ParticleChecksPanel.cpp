@@ -16,6 +16,8 @@
 #include "texture/TextureData.h"
 #include "util/ParticleEffectEdit.h"
 #include "util/ProjectFileWrites.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 
 #include "imgui.h"
@@ -266,27 +268,32 @@ void ParticleChecksPanel::draw(Project* project){
     static const char* const platforms[] = {"mobile", "web", "desktop"};
     int platformIndex = (int)(std::find(std::begin(platforms), std::end(platforms), platform) - std::begin(platforms));
     if (platformIndex > 2) platformIndex = 0;
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    responsive::Flow row;
+    // a field and its label at the right move to the next row together
+    auto labelled = [](float width, const char* label) { return width + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; };
+    const float comboWidth = responsive::em(6.5f), numberWidth = responsive::em(5.0f);
+    row.next(labelled(comboWidth, "Platform"));
+    ImGui::SetNextItemWidth(comboWidth);
     if (ImGui::Combo("Platform##particleChecks", &platformIndex, platforms, 3)) platform = platforms[platformIndex];
     UIProbe::item("particleChecks.platform");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    row.next(labelled(numberWidth, "Frames"));
+    ImGui::SetNextItemWidth(numberWidth);
     ImGui::SliderInt("Frames##particleChecks", &frames, 0, ParticleEffectPreview::MAX_FRAMES);
-    ImGui::SameLine();
+    row.nextCheckbox("Overdraw");
     ImGui::BeginDisabled(pixelView);
     ImGui::Checkbox("Overdraw##particleChecks", &overdrawMap);
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    row.nextCheckbox("Pixel Grid");
     // pixel art (S49): the base-pixel grid from the front, the cells at an integer scale, off_grid measured
     ImGui::Checkbox("Pixel Grid##particleChecks", &pixelView);
     ImGui::SetItemTooltip("Draw on the project's base-pixel grid, from the front (pixel art): the cells are base pixels at Scale, and off_grid measures them");
     UIProbe::item("particleChecks.pixel");
     if (pixelView){
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+        row.next(labelled(numberWidth, "Scale"));
+        ImGui::SetNextItemWidth(numberWidth);
         ImGui::SliderInt("Scale##particleChecks", &pixelScale, 1, 8);
     }
-    ImGui::SameLine();
+    row.nextButton("Preview");
     ImGui::BeginDisabled(isRunning());
     if (ImGui::Button("Preview##particleChecks")){
         std::string error;
@@ -295,8 +302,9 @@ void ParticleChecksPanel::draw(Project* project){
     UIProbe::item("particleChecks.preview");
     ImGui::EndDisabled();
     if (isRunning()){
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s (%d%%)", run->getStage().c_str(), (int)(run->getProgress() * 100.0));
+        const std::string stage = run->getStage() + " (" + std::to_string((int)(run->getProgress() * 100.0)) + "%)";
+        row.nextText(stage.c_str());
+        ImGui::TextDisabled("%s", stage.c_str());
     }
     if (!message.empty()) ImGui::TextWrapped("%s", message.c_str());
 
@@ -311,72 +319,99 @@ void ParticleChecksPanel::draw(Project* project){
     }
 
     // ---- Checks: the tool's rows
-    if (!rows.empty() && ImGui::BeginTable("##particleChecksRows", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)){
+    int fixClicked = -1;
+    auto fixButton = [&fixClicked](const Row& check){
+        ImGui::PushID(check.id.c_str());
+        if (ImGui::SmallButton("Fix")) fixClicked = check.fix;
+        UIProbe::item("particleChecks.fix." + check.id);
+        ImGui::PopID();
+    };
+    if (ImGui::GetContentRegionAvail().x < responsive::em(38.0f)){
+        // no room for five columns: a line for the check, what was measured and why under it
+        for (const Row& check : rows){
+            ImGui::TextColored(statusColor(check.status), "%s", check.status.c_str());
+            UIProbe::item("particleChecks.status." + check.id + "." + check.status);
+            ImGui::SameLine();
+            const float fix = check.fix >= 0 ? textfit::buttonWidth("Fix") + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+            textfit::text(check.id.c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x - fix));
+            UIProbe::item("particleChecks.row." + check.id);
+            if (check.fix >= 0){
+                ImGui::SameLine();
+                fixButton(check);
+            }
+            std::string about = check.measured;
+            if (!check.threshold.empty()) about += (about.empty() ? "threshold " : " (threshold ") + check.threshold + (about.empty() ? "" : ")");
+            if (!check.detail.empty()) about += (about.empty() ? "" : " - ") + check.detail;
+            if (!about.empty()) textfit::wrappedDisabled(about.c_str());
+        }
+    }else if (!rows.empty() && ImGui::BeginTable("##particleChecksRows", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)){
         ImGui::TableSetupColumn("Check");
         ImGui::TableSetupColumn("Status");
         ImGui::TableSetupColumn("Measured");
         ImGui::TableSetupColumn("Threshold");
         ImGui::TableSetupColumn("Why / Fix", ImGuiTableColumnFlags_WidthStretch, 3.0f);
         ImGui::TableHeadersRow();
-        int fixClicked = -1;
-        for (const Row& row : rows){
+        for (const Row& check : rows){
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(row.id.c_str());
-            UIProbe::item("particleChecks.row." + row.id);
+            textfit::text(check.id.c_str());
+            UIProbe::item("particleChecks.row." + check.id);
             ImGui::TableNextColumn();
-            ImGui::TextColored(statusColor(row.status), "%s", row.status.c_str());
-            UIProbe::item("particleChecks.status." + row.id + "." + row.status);
+            ImGui::TextColored(statusColor(check.status), "%s", check.status.c_str());
+            UIProbe::item("particleChecks.status." + check.id + "." + check.status);
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(row.measured.c_str());
+            ImGui::TextWrapped("%s", check.measured.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(row.threshold.c_str());
+            ImGui::TextWrapped("%s", check.threshold.c_str());
             ImGui::TableNextColumn();
-            if (row.fix >= 0){
-                ImGui::PushID(row.id.c_str());
-                if (ImGui::SmallButton("Fix")) fixClicked = row.fix;
-                UIProbe::item("particleChecks.fix." + row.id);
-                ImGui::PopID();
+            if (check.fix >= 0){
+                fixButton(check);
                 ImGui::SameLine();
             }
-            ImGui::TextWrapped("%s", row.detail.c_str());
+            ImGui::TextWrapped("%s", check.detail.c_str());
         }
         ImGui::EndTable();
-        if (fixClicked >= 0) applyFix(project, fixClicked);
     }
+    if (fixClicked >= 0) applyFix(project, fixClicked);
 
     // ---- Record: a sprite sheet with its effect, or a PNG sequence, to the path below
     ImGui::SeparatorText("Record");
+    responsive::Flow kinds;
+    kinds.nextCheckbox("Sprite Sheet");
     ImGui::RadioButton("Sprite Sheet##particleRecord", &recordKind, 0);
-    ImGui::SameLine();
+    kinds.nextCheckbox("Sequence");
     ImGui::RadioButton("Sequence##particleRecord", &recordKind, 1);
+    responsive::Flow sizes;
+    const float stepper = responsive::em(6.5f);   // InputInt's number and its - and +
     if (recordKind == 0){
-        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+        sizes.next(labelled(stepper, "Columns"));
+        ImGui::SetNextItemWidth(stepper);
         ImGui::InputInt("Columns##particleRecord", &columns);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+        sizes.next(labelled(stepper, "Rows"));
+        ImGui::SetNextItemWidth(stepper);
         ImGui::InputInt("Rows##particleRecord", &rowsCount);
         columns = std::clamp(columns, 1, ParticleSheetBake::MAX_TILES);
         rowsCount = std::clamp(rowsCount, 1, ParticleSheetBake::MAX_TILES);
     }else{
-        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+        sizes.next(labelled(stepper, "Frames"));
+        ImGui::SetNextItemWidth(stepper);
         ImGui::InputInt("Frames##particleRecordFrames", &columns);
         columns = std::clamp(columns, 1, ParticleEffectPreview::MAX_FRAMES);
         rowsCount = 1;
     }
-    ImGui::SameLine();
+    sizes.next(labelled(stepper, "Cell Size"));
     ImGui::BeginDisabled(pixelView);   // the pixel view's cells are its base pixels at Scale
-    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
+    ImGui::SetNextItemWidth(stepper);
     ImGui::InputInt("Cell Size##particleRecord", &cellSize, 16);
     cellSize = std::clamp(cellSize, 16, 1024);
     ImGui::EndDisabled();
     if (recordKind == 0){
-        ImGui::SameLine();
+        sizes.nextCheckbox("Aseprite JSON");
         ImGui::Checkbox("Aseprite JSON##particleRecord", &aseprite);
         ImGui::SetItemTooltip("Also <path>.json, the frames as Aseprite's json-hash (a texture's Sprite Mode slices it: Slice... > From JSON)");
     }
     if (recordPath[0] == 0) std::snprintf(recordPath, sizeof(recordPath), "%s", defaultRecordPath(project).c_str());
-    ImGui::SetNextItemWidth(-90.0f);
+    ImGui::SetNextItemWidth(std::max(responsive::em(4.0f), ImGui::GetContentRegionAvail().x - textfit::buttonWidth("Record") - ImGui::GetStyle().ItemSpacing.x));
     ImGui::InputText("##particleRecordPath", recordPath, sizeof(recordPath));
     UIProbe::item("particleRecord.path");
     ImGui::SameLine();

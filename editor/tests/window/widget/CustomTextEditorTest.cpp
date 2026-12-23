@@ -58,14 +58,26 @@ namespace {
             frame(editor);
         }
 
+        // the editor's window, narrower than the screen in the cases about a narrow one
+        ImVec2 windowSize = ImVec2(800, 600);
+        // off where the keyboard belongs to the find bar
+        bool takeFocus = true;
+
+        ImGuiWindow* window(const char* name) const {
+            for (ImGuiWindow* candidate : context->Windows) {
+                if (std::strcmp(candidate->Name, name) == 0 && candidate->Active) return candidate;
+            }
+            return nullptr;
+        }
+
         // One frame of the editor in a window at the top-left corner
         void frame(CustomTextEditor& editor) {
             ImGui::SetCurrentContext(context);
             editor.SetAutoComplete(false);
-            editor.RequestFocus();
+            if (takeFocus) editor.RequestFocus();
             ImGui::NewFrame();
             ImGui::SetNextWindowPos(ImVec2(0, 0));
-            ImGui::SetNextWindowSize(ImVec2(800, 600));
+            ImGui::SetNextWindowSize(windowSize);
             ImGui::Begin("Code editor");
             editor.Render("Text");
             ImGui::End();
@@ -476,6 +488,86 @@ namespace {
 
 // C++ completion offers what C++ has (Doriax 755972f92): Engine.deltatime is a Lua property backed
 // by Engine::getDeltatime(); Engine::deltatime does not compile
+TEST(CustomTextEditorFind, TypingGoesToTheFirstMatchFromTheCaret) {
+    Editor editor(SyntaxLanguage::Lua, "speed = 1\nlocal spin = speed\nspeedy = 2\n");
+    editor.SetCursorPosition(1, 0);
+    editor.SetSearchText("sp");
+    ASSERT_TRUE(editor.FindFromCaret());
+    EXPECT_EQ(editor.GetSelectedText(), "sp");
+    EXPECT_EQ(cursor(editor), "1:8") << "the match after the caret, not the file's first";
+    EXPECT_EQ(editor.GetFindCount(), std::make_pair(2, 4));
+    // a longer text moves on only when the match it was at no longer matches
+    editor.SetSearchText("spe");
+    ASSERT_TRUE(editor.FindFromCaret());
+    EXPECT_EQ(cursor(editor), "1:16");
+    editor.SetSearchText("speed");
+    ASSERT_TRUE(editor.FindFromCaret());
+    EXPECT_EQ(cursor(editor), "1:18");
+    // past the last one it starts again from the top
+    editor.SetCursorPosition(2, 8);
+    ASSERT_TRUE(editor.FindFromCaret());
+    EXPECT_EQ(cursor(editor), "0:5");
+}
+
+TEST(CustomTextEditorFind, WholeWordSkipsPartsOfWords) {
+    Editor editor(SyntaxLanguage::Lua, "speed = 1\nself.speed = speedy + max_speed\n");
+    editor.SetSearchText("speed");
+    EXPECT_EQ(editor.GetFindCount().second, 4);
+    editor.SetFindWholeWord(true);
+    EXPECT_EQ(editor.GetFindCount().second, 2) << "speed and self.speed";
+    EXPECT_EQ(editor.ReplaceAll("speed", "pace", true, true), 2);
+    EXPECT_EQ(editor.GetText(), "pace = 1\nself.pace = speedy + max_speed\n");
+}
+
+TEST(CustomTextEditorFind, FindAgainWorksWithTheBarClosed) {
+    Editor editor(SyntaxLanguage::Lua, "one two one two one");
+    EXPECT_FALSE(editor.FindAgain(false)) << "nothing was searched for and nothing is selected";
+    editor.SetSearchText("one");
+    ASSERT_TRUE(editor.FindFromCaret());
+    editor.SetSearchText("");
+    ASSERT_TRUE(editor.FindAgain(false)) << "the selection is what F3 looks for";
+    EXPECT_EQ(cursor(editor), "0:11");
+    ASSERT_TRUE(editor.FindAgain(false));
+    EXPECT_EQ(cursor(editor), "0:19");
+    ASSERT_TRUE(editor.FindAgain(true));
+    EXPECT_EQ(cursor(editor), "0:8");
+    EXPECT_EQ(editor.GetFindCount().second, 0) << "no bar, no highlights left";
+}
+
+TEST(CustomTextEditorFind, GoToLineTakesALineAndAColumn) {
+    EditorInput input;
+    Editor editor(SyntaxLanguage::Lua, "first\nsecond\nthird");
+    input.frame(editor);
+    EXPECT_TRUE(editor.GoToLine("2"));
+    EXPECT_EQ(cursor(editor), "1:0");
+    EXPECT_TRUE(editor.GoToLine(" 3:4 "));
+    EXPECT_EQ(cursor(editor), "2:3");
+    EXPECT_TRUE(editor.GoToLine("99")) << "past the end is the last line";
+    EXPECT_EQ(cursor(editor), "2:0");
+    for (const char* text : {"", "x", "0", "-2", "2:0"}) EXPECT_FALSE(editor.GoToLine(text)) << text;
+    EXPECT_EQ(cursor(editor), "2:0") << "what is no line moves nothing";
+}
+
+// the bar covered the panel beside a narrow editor
+TEST(CustomTextEditorFind, TheBarsStayOverTheirEditor) {
+    EditorInput input;
+    input.takeFocus = false;
+    Editor editor(SyntaxLanguage::Lua, "first\nsecond\nthird");
+    for (const float width : {200.0f, 260.0f, 340.0f, 800.0f}) {
+        input.windowSize = ImVec2(width, 300.0f);
+        for (const char* bar : {"##FindDialog", "##GoToLine"}) {
+            if (std::strcmp(bar, "##FindDialog") == 0) editor.OpenFind();
+            else editor.OpenGoToLine();
+            // (the first frames size it)
+            for (int i = 0; i < 4; i++) input.frame(editor);
+            const ImGuiWindow* shown = input.window(bar);
+            ASSERT_TRUE(shown) << bar << " at " << width;
+            EXPECT_GE(shown->Pos.x, 0.0f) << bar << " at " << width;
+            EXPECT_LE(shown->Pos.x + shown->Size.x, width) << bar << " at " << width;
+        }
+    }
+}
+
 TEST(CustomTextEditorCompletion, CppHidesLuaOnlyMembers) {
     EXPECT_FALSE(suggests(SyntaxLanguage::Cpp, "jasperengine::Engine::delta", "deltatime"));
     EXPECT_TRUE(suggests(SyntaxLanguage::Cpp, "jasperengine::Engine::getDelta", "getDeltatime"));

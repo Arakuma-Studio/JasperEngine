@@ -1062,6 +1062,8 @@ Recorded by the implementer. Each names what changed and why; the spec text abov
   footer line; the zoom-0.5 rule for thumbnails (R56) is the window's `drawThumbnail`. Nodes are S90's 170-unit width with a 112-unit
   thumbnail slot. A `.noisegraph` opened through the Graph Editor's routes (`focus_window graph_editor`, a graph link) opens in the
   Noise Graph window (`GraphEditorHooks::kindWindows`).
+- **Thumbnails show at every zoom, not from 0.5 (R56).** A graph framed in a small window was a set of black squares. The images are
+  uploaded whatever the zoom, and a node outside the view draws nothing, so what is added is one quad per visible node.
 - **"Connect FBm → Remap", not `graph::describe`'s text (R57).** `describe` names a connection's source by its port, and nearly every
   noise port is called Out ("Connect Out → Remap"). The window names it by the two nodes' display names instead.
 - **Previews run on `Lane::Normal`, not R28's Background + Heavy (coordinator's decision).** The reason is the gate's arithmetic,

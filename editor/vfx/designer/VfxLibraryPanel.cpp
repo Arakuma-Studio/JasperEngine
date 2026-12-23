@@ -18,6 +18,8 @@
 #include "PostProcessingPresets.h"
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "math/CurveJson.h"
 #include "vfx/VfxColorScheme.h"
 #include "vfx/VfxLibrary.h"
@@ -37,6 +39,8 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cfloat>
+#include <iterator>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -229,6 +233,7 @@ struct VfxLibraryPanel::Impl {
 
     Project* project = nullptr;
     Tab tab = Tab::Starters;
+    bool tabsFolded = false;        // the tabs are a drop-down (a narrow pane)
     int scope = 0;                  // 0 every scope, then Built-in, Project, User
     KindTab starters, kits, presets;
     std::unique_ptr<VfxThumbnails> thumbnails;
@@ -592,15 +597,14 @@ void VfxLibraryPanel::Impl::drawForms(const VfxDesignerContext& c) {
     if (newFromStarter.open) {
         ImGui::PushID("newFromStarter");
         auto found = starters.entries.find(newFromStarter.entry);
-        ImGui::TextUnformatted(("New From Starter: " + (found != starters.entries.end() ? found->second.name() : newFromStarter.entry)).c_str());
-        ImGui::TextUnformatted("Assets/");
-        ImGui::SameLine(0.0f, 0.0f);
-        vfxLibpInput("##folder", "folder", newFromStarter.folder, Theme::dpi(140.0f));
-        ImGui::SameLine(0.0f, 2.0f);
-        ImGui::TextUnformatted("/");
-        ImGui::SameLine(0.0f, 2.0f);
-        vfxLibpInput("##name", "name", newFromStarter.name, Theme::dpi(140.0f));
-        ImGui::SameLine(0.0f, 2.0f);
+        textfit::text(("New From Starter: " + (found != starters.entries.end() ? found->second.name() : newFromStarter.entry)).c_str());
+        responsive::Form form(7.0f, 7.0f);
+        form.row("Folder", "In the project's assets");
+        vfxLibpInput("##folder", "folder", newFromStarter.folder, ImGui::CalcItemWidth());
+        const float extension = ImGui::CalcTextSize(vfx::kVfxExtension).x + ImGui::GetStyle().ItemInnerSpacing.x;
+        form.row("Name", nullptr, extension);
+        vfxLibpInput("##name", "name", newFromStarter.name, ImGui::CalcItemWidth());
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
         ImGui::TextUnformatted(vfx::kVfxExtension);
         if (ImGui::Button("Create")) createFromStarter(c);
         ImGui::SameLine();
@@ -613,35 +617,36 @@ void VfxLibraryPanel::Impl::drawForms(const VfxDesignerContext& c) {
         ImGui::PushID("addToEffect");
         KindTab& t = addForm.kind == VfxLibraryKind::Starter ? starters : kits;
         auto found = t.entries.find(addForm.entry);
-        ImGui::TextUnformatted(("Add To Effect: " + (found != t.entries.end() ? found->second.name() : addForm.entry)).c_str());
+        textfit::text(("Add To Effect: " + (found != t.entries.end() ? found->second.name() : addForm.entry)).c_str());
         char playheadLabel[64];
         std::snprintf(playheadLabel, sizeof(playheadLabel), "Playhead (%.2f s)", c.playhead);
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        if (ImGui::BeginCombo("Marker", addForm.slots.marker.empty() ? playheadLabel : addForm.slots.marker.c_str())) {
+        responsive::Form form(7.0f, 7.0f);
+        form.row("Marker");
+        if (ImGui::BeginCombo("##Marker", addForm.slots.marker.empty() ? playheadLabel : addForm.slots.marker.c_str())) {
             if (ImGui::Selectable(playheadLabel, addForm.slots.marker.empty())) addForm.slots.marker.clear();
             for (const auto& m : doc.markers) {
                 if (ImGui::Selectable(m.id.c_str(), addForm.slots.marker == m.id)) addForm.slots.marker = m.id;
             }
             ImGui::EndCombo();
         }
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        if (ImGui::BeginCombo("Path", addForm.slots.path.empty() ? "Its own" : addForm.slots.path.c_str())) {
+        form.row("Path");
+        if (ImGui::BeginCombo("##Path", addForm.slots.path.empty() ? "Its own" : addForm.slots.path.c_str())) {
             if (ImGui::Selectable("Its own", addForm.slots.path.empty())) addForm.slots.path.clear();
             for (const auto& p : doc.paths) {
                 if (ImGui::Selectable(p.id.c_str(), addForm.slots.path == p.id)) addForm.slots.path = p.id;
             }
             ImGui::EndCombo();
         }
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        if (ImGui::BeginCombo("Color Role", addForm.slots.role.empty() ? "Its own" : addForm.slots.role.c_str())) {
+        form.row("Color Role");
+        if (ImGui::BeginCombo("##Color Role", addForm.slots.role.empty() ? "Its own" : addForm.slots.role.c_str())) {
             if (ImGui::Selectable("Its own", addForm.slots.role.empty())) addForm.slots.role.clear();
             for (const auto& g : doc.gradients) {
                 if (ImGui::Selectable(g.id.c_str(), addForm.slots.role == g.id)) addForm.slots.role = g.id;
             }
             ImGui::EndCombo();
         }
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        ImGui::DragFloat("Scale", &addForm.slots.scale, 0.01f, 0.05f, 20.0f, "%.2f");
+        form.row("Scale");
+        ImGui::DragFloat("##Scale", &addForm.slots.scale, 0.01f, 0.05f, 20.0f, "%.2f");
         addForm.slots.scale = std::clamp(addForm.slots.scale, 0.05f, 20.0f);
         ImGui::BeginDisabled(!c.document->editable());
         if (ImGui::Button("Add")) addToEffect(c);
@@ -662,11 +667,17 @@ void VfxLibraryPanel::Impl::drawKindTab(const VfxDesignerContext& c, KindTab& t,
     // the selected tile's actions, above the grid
     auto selected = t.entries.find(t.selected);
     if (selected != t.entries.end() && t.kind != VfxLibraryKind::LayerPreset) {
-        ImGui::TextUnformatted(selected->second.name().c_str());
-        ImGui::SameLine();
+        responsive::Flow row;
+        const std::string name = selected->second.name();
+        const float nameWidth = row.fieldWidth(ImGui::CalcTextSize(name.c_str()).x + 1.0f);
+        row.next(nameWidth);
+        textfit::text(name.c_str(), nameWidth);
         ImGui::BeginDisabled(!c.document->editable());
-        if (t.kind == VfxLibraryKind::Starter && ImGui::SmallButton("New From Starter...")) openNewFromStarter(c, selected->second);
-        if (t.kind == VfxLibraryKind::Starter) ImGui::SameLine();
+        if (t.kind == VfxLibraryKind::Starter) {
+            row.nextSmallButton("New From Starter...");
+            if (ImGui::SmallButton("New From Starter...")) openNewFromStarter(c, selected->second);
+        }
+        row.nextSmallButton("Add To Effect...");
         if (ImGui::SmallButton("Add To Effect...")) openAdd(c, selected->second);
         ImGui::EndDisabled();
     } else if (t.kind == VfxLibraryKind::LayerPreset) {
@@ -781,12 +792,15 @@ void VfxLibraryPanel::Impl::drawColorSchemes(const VfxDesignerContext& c, std::s
     ImGui::EndDisabled();
     ImGui::NewLine();
     // a custom hue (R85: one field)
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    responsive::Flow hueRow;
+    const float hueWidth = hueRow.fieldWidth(responsive::em(9.0f));
+    hueRow.next(hueWidth);
+    ImGui::SetNextItemWidth(hueWidth);
     ImGui::SliderFloat("##hue", &customHue, 0.0f, 360.0f, "Hue %.0f");
-    ImGui::SameLine();
+    hueRow.next(chip);
     const Vector3 hueRgb = vfxHslToRgb(Vector3(customHue, 0.85f, 0.55f));
     ImGui::ColorButton("##hueSwatch", ImVec4(hueRgb.x, hueRgb.y, hueRgb.z, 1.0f), ImGuiColorEditFlags_NoTooltip, ImVec2(chip, chip));
-    ImGui::SameLine();
+    hueRow.nextSmallButton("Apply Hue");
     vfx::Json hueOp = vfx::Json::object();
     hueOp["op"] = "apply_color_scheme";
     hueOp["hue"] = std::round(customHue);
@@ -815,9 +829,12 @@ void VfxLibraryPanel::Impl::drawGradients(const VfxDesignerContext& c) {
     std::string target = gradientTarget;
     if (!target.empty() && !doc.gradients.contains(target)) target.clear();
     if (target.empty() && !layerHasGradient) target = doc.gradients.contains("main") || doc.gradients.empty() ? "main" : doc.gradients.begin()->id;
+    responsive::Flow row;
+    row.nextText("Element Gradients");
     ImGui::TextUnformatted("Element Gradients");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(170.0f));
+    const float targetWidth = row.fieldWidth(responsive::em(11.0f));
+    row.next(targetWidth);
+    ImGui::SetNextItemWidth(targetWidth);
     const std::string layerLabel = layerHasGradient ? "Layer " + (layer->name.empty() ? layer->id : layer->name) : std::string();
     const std::string current = target.empty() ? layerLabel : "Role " + target;
     if (ImGui::BeginCombo("##gradientTarget", current.c_str())) {
@@ -876,8 +893,11 @@ void VfxLibraryPanel::Impl::drawLooks(const VfxDesignerContext& c, std::string& 
         if (ch >= 'A' && ch <= 'Z') ch = (char)(ch - 'A' + 'a');
     }
     const PostProcessingPreset* applied = doc.preview.look.empty() ? nullptr : findPostProcessingPreset(doc.preview.look);
-    ImGui::TextUnformatted(("Preview Look: " + (applied ? applied->name : doc.preview.look.empty() ? std::string("None") : doc.preview.look)).c_str());
-    ImGui::SameLine();
+    responsive::Flow row;
+    const std::string lookLine = "Preview Look: " + (applied ? applied->name : doc.preview.look.empty() ? std::string("None") : doc.preview.look);
+    row.nextText(lookLine.c_str());
+    textfit::text(lookLine.c_str());
+    row.nextSmallButton("Apply To Scene");
     // R42, R88: the scene's own post-processing, one step of the scene's history
     const bool canApply = applied && c.project && c.project->getSelectedScene();
     ImGui::BeginDisabled(!canApply);
@@ -1050,12 +1070,13 @@ void VfxLibraryPanel::Impl::drawVariations(const VfxDesignerContext& c) {
     }
     const vfx::VfxDocument& doc = c.document->doc();
     int seed = (int)variationSeed;
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
-    if (ImGui::InputInt("Seed", &seed)) variationSeed = (uint32_t)std::max(1, seed);
+    responsive::Form form(6.0f, 7.0f);
+    form.row("Seed", nullptr, textfit::buttonWidth("Shuffle") + ImGui::GetStyle().ItemSpacing.x);
+    if (ImGui::InputInt("##Seed", &seed)) variationSeed = (uint32_t)std::max(1, seed);
     ImGui::SameLine();
     if (ImGui::SmallButton("Shuffle")) variationSeed = variationSeed % 99999u + 1u;
-    ImGui::SetNextItemWidth(Theme::dpi(150.0f));
-    ImGui::SliderFloat("Amount", &variationAmount, 0.0f, 2.0f, "%.2f");
+    form.row("Amount");
+    ImGui::SliderFloat("##Amount", &variationAmount, 0.0f, 2.0f, "%.2f");
     if (ImGui::TreeNode("Locks")) {
         const std::vector<VfxVariationGroup> groups = vfxVariationFields(doc);
         if (groups.empty()) vfxLibpSubtle("Nothing in this effect varies.");
@@ -1097,7 +1118,13 @@ void VfxLibraryPanel::Impl::drawVariations(const VfxDesignerContext& c) {
     stepVariants();
     if (variants && !variants->error.empty()) vfxLibpError("The variants did not render: " + variants->error);
 
-    const float cell = Theme::dpi(96.0f);
+    // three in a row as the grid they are, two or one where three would be too small to compare
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float available = ImGui::GetContentRegionAvail().x;
+    auto cellOf = [&](int columns) { return std::floor((available - style.ItemSpacing.x * (float)(columns - 1)) / (float)columns) - 2.0f * style.FramePadding.x; };
+    int columns = 3;
+    while (columns > 1 && cellOf(columns) < responsive::em(4.5f)) columns--;
+    const float cell = std::clamp(cellOf(columns), 16.0f, responsive::em(9.0f));
     ImGui::BeginDisabled(!c.document->editable());
     for (size_t i = 0; i < variationSeeds.size() && i < VFX_LIBP_VARIANTS; i++) {
         ImGui::PushID((int)i);
@@ -1114,7 +1141,7 @@ void VfxLibraryPanel::Impl::drawVariations(const VfxDesignerContext& c) {
             const vfx::Json ops = vfx::Json::array({vfxRandomizeOp(variationSeeds[i], variationAmount, locked)});
             apply(c, ops, "Adopt Variation " + std::to_string(variationSeeds[i]));
         }
-        if (i % 3 != 2) ImGui::SameLine();
+        if ((int)i % columns != columns - 1 && i + 1 < variationSeeds.size() && i + 1 < VFX_LIBP_VARIANTS) ImGui::SameLine();
         ImGui::PopID();
     }
     ImGui::EndDisabled();
@@ -1129,27 +1156,36 @@ void VfxLibraryPanel::Impl::drawSave(const VfxDesignerContext& c) {
     ImGui::TextUnformatted("Save To Library");
     const vfx::VfxDocument& doc = c.document->doc();
     const std::vector<std::string> layers = vfxLibpSelectedLayers(doc, c.selection);
+    responsive::Flow kinds;
+    kinds.nextCheckbox("Starter");
     if (ImGui::RadioButton("Starter", saveForm.kind == VfxLibraryKind::Starter)) saveForm.kind = VfxLibraryKind::Starter;
     ImGui::SetItemTooltip("The whole effect");
-    ImGui::SameLine();
+    kinds.nextCheckbox("Kit");
     ImGui::BeginDisabled(layers.empty());
     if (ImGui::RadioButton("Kit", saveForm.kind == VfxLibraryKind::Kit)) saveForm.kind = VfxLibraryKind::Kit;
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("The selected layers, with their paths, markers and roles");
-    ImGui::SameLine();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", layers.empty() ? "Select layers first" : "The selected layers, with their paths, markers and roles");
+    kinds.nextCheckbox("Layer Preset");
     ImGui::BeginDisabled(layers.size() != 1);
     if (ImGui::RadioButton("Layer Preset", saveForm.kind == VfxLibraryKind::LayerPreset)) saveForm.kind = VfxLibraryKind::LayerPreset;
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("The one selected layer");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", layers.size() != 1 ? "Select one layer first" : "The one selected layer");
     if ((saveForm.kind == VfxLibraryKind::Kit && layers.empty()) || (saveForm.kind == VfxLibraryKind::LayerPreset && layers.size() != 1))
         saveForm.kind = VfxLibraryKind::Starter;
     if (ImGui::RadioButton("Project", saveForm.scope == VfxLibraryScope::Project)) saveForm.scope = VfxLibraryScope::Project;
     ImGui::SameLine();
     if (ImGui::RadioButton("User", saveForm.scope == VfxLibraryScope::User)) saveForm.scope = VfxLibraryScope::User;
-    vfxLibpInput("Name", "English name", saveForm.name, Theme::dpi(200.0f));
-    vfxLibpInput("Japanese Name", "optional", saveForm.nameJa, Theme::dpi(200.0f));
-    vfxLibpInput("Id", vfxLibrarySlug(saveForm.name).c_str(), saveForm.slug, Theme::dpi(200.0f));
-    vfxLibpInput("Tags", "fire, impact", saveForm.tags, Theme::dpi(200.0f));
+    responsive::Form form(8.0f, 7.0f);
+    form.row("Name");
+    vfxLibpInput("##Name", "English name", saveForm.name, ImGui::CalcItemWidth());
+    form.row("Japanese Name");
+    vfxLibpInput("##Japanese Name", "optional", saveForm.nameJa, ImGui::CalcItemWidth());
+    form.row("Id");
+    vfxLibpInput("##Id", vfxLibrarySlug(saveForm.name).c_str(), saveForm.slug, ImGui::CalcItemWidth());
+    form.row("Tags");
+    vfxLibpInput("##Tags", "fire, impact", saveForm.tags, ImGui::CalcItemWidth());
     ImGui::Checkbox("Overwrite", &saveForm.overwrite);
     if (ImGui::Button("Save")) {
         saveError.clear();
@@ -1217,34 +1253,49 @@ void VfxLibraryPanel::draw(const VfxDesignerContext& context, ImVec2 size) {
     std::string hovered;
     vfx::Json hoveredOps;
     if (ImGui::BeginChild("##vfxLibrary", size)) {
-        if (ImGui::SmallButton("Variations...")) openVariations();
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Save To Library...")) openSaveToLibrary();
-        if (!s.message.empty()) {
-            ImGui::SameLine();
-            vfxLibpSubtle(s.message);
-        }
+        // (Variations and Save To Library are the window's toolbar's: their forms open here)
+        if (!s.message.empty()) vfxLibpSubtle(s.message);
         vfxLibpError(s.error);
         if (s.variationsOpen) s.drawVariations(context);
         if (s.saveOpen) s.drawSave(context);
         s.drawForms(context);
 
-        if (ImGui::BeginTabBar("##vfxLibraryTabs")) {
-            const struct {
-                Impl::Tab tab;
-                const char* label;
-            } tabs[] = {{Impl::Tab::Starters, "Starters"}, {Impl::Tab::Kits, "Kits"}, {Impl::Tab::LayerPresets, "Layer Presets"},
-                        {Impl::Tab::ColorSchemes, "Color Schemes"}, {Impl::Tab::Looks, "Looks"}, {Impl::Tab::Paths, "Paths"}};
+        const struct {
+            Impl::Tab tab;
+            const char* label;
+        } tabs[] = {{Impl::Tab::Starters, "Starters"}, {Impl::Tab::Kits, "Kits"}, {Impl::Tab::LayerPresets, "Layer Presets"},
+                    {Impl::Tab::ColorSchemes, "Color Schemes"}, {Impl::Tab::Looks, "Looks"}, {Impl::Tab::Paths, "Paths"}};
+        float names = 0.0f;
+        for (const auto& t : tabs) names += ImGui::CalcTextSize(t.label).x + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemInnerSpacing.x;
+        // six names do not fit the pane beside the viewport: one drop-down, and none is out of sight
+        const bool folded = names > ImGui::GetContentRegionAvail().x;
+        const bool unfolding = s.tabsFolded && !folded;
+        s.tabsFolded = folded;
+        if (folded) {
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            const auto current = std::find_if(std::begin(tabs), std::end(tabs), [&s](const auto& t) { return t.tab == s.tab; });
+            if (ImGui::BeginCombo("##vfxLibraryKind", current->label)) {
+                for (const auto& t : tabs) {
+                    if (ImGui::Selectable(t.label, t.tab == s.tab) && t.tab != s.tab) {
+                        s.tab = t.tab;
+                        s.endHover(context);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+        }
+        if (folded || ImGui::BeginTabBar("##vfxLibraryTabs")) {
             for (const auto& t : tabs) {
-                if (!ImGui::BeginTabItem(t.label)) continue;
-                if (s.tab != t.tab) {
+                // (the bar comes back with the drop-down's choice selected, from its next frame)
+                if (folded ? t.tab != s.tab : !ImGui::BeginTabItem(t.label, nullptr, unfolding && t.tab == s.tab ? ImGuiTabItemFlags_SetSelected : 0)) continue;
+                if (!unfolding && s.tab != t.tab) {
                     s.tab = t.tab;
                     s.endHover(context);
                 }
                 const bool libraryKind = t.tab == Impl::Tab::Starters || t.tab == Impl::Tab::Kits || t.tab == Impl::Tab::LayerPresets;
                 if (libraryKind) {
                     const char* scopes[] = {"All Scopes", "Built-in", "Project", "User"};
-                    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+                    ImGui::SetNextItemWidth(responsive::em(8.0f));
                     ImGui::Combo("##scope", &s.scope, scopes, 4);
                 }
                 if (t.tab == Impl::Tab::LayerPresets) s.drawSurfaceStyles(context, hovered, hoveredOps);
@@ -1255,9 +1306,9 @@ void VfxLibraryPanel::draw(const VfxDesignerContext& context, ImVec2 size) {
                 else if (t.tab == Impl::Tab::ColorSchemes) s.drawColorSchemes(context, hovered, hoveredOps);
                 else if (t.tab == Impl::Tab::Looks) s.drawLooks(context, hovered, hoveredOps);
                 else s.drawPaths(context);
-                ImGui::EndTabItem();
+                if (!folded) ImGui::EndTabItem();
             }
-            ImGui::EndTabBar();
+            if (!folded) ImGui::EndTabBar();
         }
         vfxLibpError(s.hoverError);
     }

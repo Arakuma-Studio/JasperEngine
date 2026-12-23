@@ -9,6 +9,8 @@
 
 #include "TitleDesignerWindow.h"
 #include "util/TextFit.h"
+#include "Theme.h"
+#include "util/Responsive.h"
 
 #include "Backend.h"
 #include "Project.h"
@@ -397,32 +399,37 @@ void TitleDesignerWindow::drawPropertiesHeader() {
         }
         if (layer && primary.kind == titledesigner::NodeKind::Mask) crumbs.push_back({"Mask", primary});
     }
+    responsive::Flow trail;
+    const float arrow = ImGui::CalcTextSize("\xE2\x80\xBA").x + ImGui::GetStyle().ItemSpacing.x;
     for (size_t i = 0; i < crumbs.size(); i++) {
+        const float crumb = trail.fieldWidth(textfit::buttonWidth(crumbs[i].first.c_str()));
+        trail.next((i ? arrow : 0.0f) + crumb);
         if (i) {
-            ImGui::SameLine(0, 2);
             ImGui::TextDisabled("\xE2\x80\xBA");
-            ImGui::SameLine(0, 2);
+            ImGui::SameLine();
         }
         ImGui::PushID((int)i);
-        if (ImGui::SmallButton(crumbs[i].first.c_str())) {
+        const std::string shownCrumb = textfit::line(crumbs[i].first, crumb - (i && crumb + arrow > trail.fieldWidth(FLT_MAX) ? arrow : 0.0f) - 2.0f * ImGui::GetStyle().FramePadding.x);
+        if (ImGui::SmallButton((shownCrumb + "###crumb").c_str())) {
             if (crumbs[i].second.kind == titledesigner::NodeKind::Document) doc.select({});
             else selectNode(crumbs[i].second);
         }
         ImGui::PopID();
     }
     // type badge, lint badge
+    const size_t issues = findings.size();
+    const std::string badge = issues ? std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(issues) : std::string(ICON_FA_CHECK " ") + std::to_string(checksRun) + " checks";
     ImGui::TextColored(ImVec4(0.55f, 0.75f, 1.0f, 1.0f), "[%s]", badgeOf(shown, primary));
     ImGui::SameLine();
+    const float nameRoom = std::max(1.0f, ImGui::GetContentRegionAvail().x - textfit::buttonWidth(badge.c_str()) - ImGui::GetStyle().ItemSpacing.x);
     if (primary.kind == titledesigner::NodeKind::Layer || primary.kind == titledesigner::NodeKind::Document) {
         const ta::Json* layer = titledesigner::layerById(shown, primary.layer);
-        ImGui::TextUnformatted(layer ? str(*layer, "name").c_str() : "Title Art");
+        textfit::text(layer ? str(*layer, "name").c_str() : "Title Art", nameRoom);
     } else {
-        ImGui::TextUnformatted(crumbs.back().first.c_str());
+        textfit::text(crumbs.back().first.c_str(), nameRoom);
     }
     ImGui::SameLine();
-    const size_t issues = findings.size();
     ImGui::PushStyleColor(ImGuiCol_Text, issues ? ImVec4(1.0f, 0.75f, 0.3f, 1.0f) : ImVec4(0.5f, 0.85f, 0.5f, 1.0f));
-    const std::string badge = issues ? std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(issues) : std::string(ICON_FA_CHECK " ") + std::to_string(checksRun) + " checks";
     if (ImGui::SmallButton((badge + "###proplint").c_str())) {
         lintPopup = true;
         ImGui::OpenPopup("##lintpopup");
@@ -538,6 +545,10 @@ void TitleDesignerWindow::refreshLint(bool pixels) {
 
 void TitleDesignerWindow::drawLintPopup() {
     JE_PROFILE_SCOPE("TD drawLintPopup");
+    // a readable measure, within the screen; as high as its findings, then it scrolls
+    const ImVec2 screen = ImGui::GetWindowViewport()->WorkSize;
+    const float popupWidth = std::min(responsive::em(28.0f), screen.x * 0.94f);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(popupWidth, 0.0f), ImVec2(popupWidth, screen.y * 0.8f));
     if (!ImGui::BeginPopup("##lintpopup")) return;
     if (findings.empty()) ImGui::Text(ICON_FA_CHECK " No issues found by %zu checks", checksRun);
     else ImGui::Text(ICON_FA_TRIANGLE_EXCLAMATION " %zu finding%s", findings.size(), findings.size() == 1 ? "" : "s");
@@ -554,9 +565,12 @@ void TitleDesignerWindow::drawLintPopup() {
             ImGui::TextDisabled(ICON_FA_CIRCLE_INFO);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", f.rule.c_str());
         }
-        if (!f.measured.empty()) ImGui::TextDisabled("measured %s (threshold %s)", f.measured.c_str(), f.threshold.c_str());
+        // numbers read by themselves; a structure is for the tools, its message says what it found
+        const bool plain = !f.measured.empty() && f.measured[0] != '{' && f.measured[0] != '[';
+        if (plain) textfit::wrappedDisabled(("measured " + f.measured + " (threshold " + f.threshold + ")").c_str());
+        bool buttons = false;   // Look and Fix share a line
         if (!f.at.empty()) {
-            ImGui::SameLine();
+            buttons = true;
             if (ImGui::SmallButton("Look")) {
                 const double cx = f.at.x + f.at.width * 0.5 - doc.shown().canvasWidth() * 0.5;
                 const double cy = doc.shown().canvasHeight() * 0.5 - (f.at.y + f.at.height * 0.5);
@@ -566,7 +580,7 @@ void TitleDesignerWindow::drawLintPopup() {
             }
         }
         if (!f.fix.is_null() && doc.editable()) {
-            ImGui::SameLine();
+            if (buttons) ImGui::SameLine();
             if (ImGui::SmallButton("Fix")) {
                 commitNamed(f.fix, f.fixName.empty() ? "Style Fix" : f.fixName);
                 lintDirtyAt = now() - 1.0;
@@ -584,7 +598,7 @@ void TitleDesignerWindow::drawLintPopup() {
     if (ImGui::Button("Check Rendered") || pixelChecksWaiting) refreshLint(true);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Run the pixel checks too (contrast, legibility at the Device's height, clipping)");
     if (pixelChecksWaiting) ImGui::TextDisabled("Waiting for shaders to compile...");
-    ImGui::TextDisabled("%s", TitleArtChecks::guidance());
+    textfit::wrappedDisabled(TitleArtChecks::guidance());
     ImGui::EndPopup();
 }
 
@@ -599,7 +613,9 @@ void TitleDesignerWindow::drawExposeDialog() {
     if (!EditorModal::begin("Expose as Parameter###exposedialog", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     const std::string question = "Expose " + exposeLabel + " as a parameter instances can override";
     EditorModal::message(question);
+    ImGui::PushTextWrapPos(responsive::em(24.0f));
     ImGui::TextUnformatted(question.c_str());
+    ImGui::PopTextWrapPos();
     char buffer[128];
     std::snprintf(buffer, sizeof(buffer), "%s", exposeName.c_str());
     if (EditorModal::inputText("Name", "name", buffer, sizeof(buffer))) exposeName = buffer;

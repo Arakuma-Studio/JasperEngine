@@ -21,7 +21,9 @@ A closed Designer costs nothing: it holds no preview, thumbnail or render target
 ## Regions
 
 One window with internal regions. Drag the gaps between them to resize; the chevrons collapse them.
-Below 960 px wide they become tabs (Viewport, Properties, Timeline, Library, Checks).
+Below 960 px wide, or in a short window, they become tabs (Viewport, Properties, Timeline, Library,
+Checks), and Bake, Record, Variations and Save To Library open theirs. A toolbar row that has no room
+for all of its tools keeps the rest behind its **»**.
 
 - **Toolbar**: the effect's name (a lock when it is read-only), the viewport tools (Orbit, Draw Path and
   its plane), **Add Layer**, **Variations**, **Save To Library**, **Bake**, **Record**, **In Context**

@@ -7,6 +7,8 @@
 #include "SemanticSuggestions.h"
 #include "engine_api_suggestions.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIUtils.h"
 #include "App.h"
 #include "Backend.h"
@@ -18,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <numeric>
 #include <sstream>
 #include <cstring>
@@ -34,6 +37,16 @@
 namespace jasperengine::editor {
 
 namespace {
+
+    // `pos` moved in so that a popup of `size` is whole on the screen its editor is on
+    ImVec2 insideScreen(const ImVec2& pos, const ImVec2& size) {
+        const ImGuiViewport* screen = ImGui::GetWindowViewport();
+        return responsive::keepInside(pos, size, screen->WorkPos, ImVec2(screen->WorkPos.x + screen->WorkSize.x, screen->WorkPos.y + screen->WorkSize.y));
+    }
+
+    // the find bar's Match Whole Word, as editors draw it
+    const char* const FIND_WHOLE_WORD = "ab|";
+
 
 // Case-folded copy, for case-insensitive search
 std::string toLower(std::string text) {
@@ -1412,8 +1425,32 @@ void CustomTextEditor::SetSearchText(const std::string& text) {
     updateSearchResults();
 }
 
+void CustomTextEditor::SetFindWholeWord(bool enable) {
+    findWholeWord = enable;
+    updateSearchResults();
+}
+
+void CustomTextEditor::OpenGoToLine() {
+    showFindDialog = false;
+    showGoToLine = true;
+    goToLineBuffer[0] = '\0';
+}
+
+bool CustomTextEditor::GoToLine(const std::string& text) {
+    int line = 0, column = 1;
+    if (std::sscanf(text.c_str(), " %d : %d", &line, &column) < 1 || line < 1 || column < 1) return false;
+    line = std::min(line, static_cast<int>(lines.size()));
+    ClearExtraCursors();
+    ClearSelection();
+    SetCursorPosition(line - 1, pixelXToByteOffset(line - 1, (column - 1) * charWidth));
+    pendingScrollToCursor = true;
+    return true;
+}
+
 void CustomTextEditor::OpenFind() {
     showFindDialog = true;
+    showGoToLine = false;
+    findRefocusInput = true;
     if (HasSelection()) {
         std::string selection = GetSelectedText();
         // Only use single-line selections
@@ -1421,6 +1458,7 @@ void CustomTextEditor::OpenFind() {
             strncpy(findInputBuffer, selection.c_str(), sizeof(findInputBuffer) - 1);
             findInputBuffer[sizeof(findInputBuffer) - 1] = '\0';
             SetSearchText(selection);
+            FindFromCaret();
         }
     }
 }
@@ -1445,10 +1483,54 @@ void CustomTextEditor::updateSearchResults() {
 
         size_t pos = 0;
         while ((pos = line.find(searchLower, pos)) != std::string::npos) {
-            searchResults.push_back(TextPosition(lineIdx, static_cast<int>(pos)));
+            if (!findWholeWord || isWholeWord(line, pos, searchLower.size())) {
+                searchResults.push_back(TextPosition(lineIdx, static_cast<int>(pos)));
+            }
             ++pos;
         }
     }
+}
+
+// Nothing of a word goes on past either end; an end that is no word character ends it by itself
+bool CustomTextEditor::isWholeWord(const std::string& line, size_t pos, size_t length) const {
+    const size_t end = pos + length;
+    const bool startsInside = pos > 0 && isWordChar(line[pos]) && isWordChar(line[pos - 1]);
+    const bool endsInside = end < line.size() && isWordChar(line[end - 1]) && isWordChar(line[end]);
+    return !startsInside && !endsInside;
+}
+
+void CustomTextEditor::selectSearchResult(int index, bool caretAtStart) {
+    pendingScrollToCursor = true;
+    currentSearchResult = index;
+    const TextPosition result = searchResults[index];
+    SetCursorPosition(result.line, result.column);
+    cursors[primaryCursor].selection.start = result;
+    cursors[primaryCursor].selection.end = TextPosition(result.line, result.column + static_cast<int>(searchText.size()));
+    cursors[primaryCursor].position = caretAtStart ? result : cursors[primaryCursor].selection.end;
+}
+
+bool CustomTextEditor::FindFromCaret() {
+    if (searchResults.empty()) return false;
+    // from the start of what is selected: a longer or a shorter text stays on the match it was at
+    const TextPosition from = cursors[primaryCursor].selection.isEmpty() ? cursors[primaryCursor].position : cursors[primaryCursor].selection.getMin();
+    const auto at = std::find_if(searchResults.begin(), searchResults.end(), [&from](const TextPosition& result) { return result >= from; });
+    selectSearchResult(at == searchResults.end() ? 0 : static_cast<int>(at - searchResults.begin()), false);
+    return true;
+}
+
+bool CustomTextEditor::FindAgain(bool backward) {
+    if (showFindDialog) return backward ? FindPrevious() : FindNext();
+    std::string text = findInputBuffer;
+    if (text.empty() && HasSelection()) text = GetSelectedText();
+    if (text.empty() || text.find('\n') != std::string::npos || text.size() >= sizeof(findInputBuffer)) return false;
+    std::snprintf(findInputBuffer, sizeof(findInputBuffer), "%s", text.c_str());
+    searchText = text;
+    const bool found = backward ? FindPrevious() : FindNext();
+    // no bar, no highlights
+    searchText.clear();
+    searchResults.clear();
+    currentSearchResult = -1;
+    return found;
 }
 
 bool CustomTextEditor::ReplaceNext() {
@@ -1462,6 +1544,7 @@ bool CustomTextEditor::ReplaceNext() {
         std::string selText = lines[pMin.line].substr(pMin.column, searchText.size());
         match = findCaseSensitive ? (selText == searchText)
                                   : (toLower(selText) == toLower(searchText));
+        match = match && (!findWholeWord || isWholeWord(lines[pMin.line], static_cast<size_t>(pMin.column), searchText.size()));
     }
 
     if (match) {
@@ -1473,6 +1556,7 @@ bool CustomTextEditor::ReplaceNext() {
 }
 
 bool CustomTextEditor::FindNext() {
+    updateSearchResults();   // the text may have changed since
     if (searchResults.empty()) return false;
 
     TextPosition cursorPos = cursors[primaryCursor].position;
@@ -1481,26 +1565,19 @@ bool CustomTextEditor::FindNext() {
         cursorPos = cursors[primaryCursor].selection.getMax();
     }
 
-    pendingScrollToCursor = true;
-
-    currentSearchResult = 0; // Wrap to the first result if none follows the cursor
+    int next = 0; // Wrap to the first result if none follows the cursor
     for (size_t i = 0; i < searchResults.size(); ++i) {
         if (searchResults[i] >= cursorPos) {
-            currentSearchResult = static_cast<int>(i);
+            next = static_cast<int>(i);
             break;
         }
     }
-
-    const TextPosition& result = searchResults[currentSearchResult];
-    SetCursorPosition(result.line, result.column);
-    cursors[primaryCursor].selection.start = result;
-    cursors[primaryCursor].selection.end = TextPosition(
-        result.line, result.column + static_cast<int>(searchText.size()));
-    cursors[primaryCursor].position = cursors[primaryCursor].selection.end;
+    selectSearchResult(next, false);
     return true;
 }
 
 bool CustomTextEditor::FindPrevious() {
+    updateSearchResults();
     if (searchResults.empty()) return false;
 
     TextPosition cursorPos = cursors[primaryCursor].position;
@@ -1509,26 +1586,18 @@ bool CustomTextEditor::FindPrevious() {
         cursorPos = cursors[primaryCursor].selection.getMin();
     }
 
-    pendingScrollToCursor = true;
-
-    currentSearchResult = static_cast<int>(searchResults.size()) - 1;
-    for (int i = currentSearchResult; i >= 0; --i) {
+    int previous = static_cast<int>(searchResults.size()) - 1;
+    for (int i = previous; i >= 0; --i) {
         if (searchResults[i] < cursorPos) {
-            currentSearchResult = i;
+            previous = i;
             break;
         }
     }
-
-    const TextPosition& result = searchResults[currentSearchResult];
-    SetCursorPosition(result.line, result.column);
-    cursors[primaryCursor].selection.start = result;
-    cursors[primaryCursor].selection.end = TextPosition(
-        result.line, result.column + static_cast<int>(searchText.size()));
-    cursors[primaryCursor].position = cursors[primaryCursor].selection.start;
+    selectSearchResult(previous, true);
     return true;
 }
 
-int CustomTextEditor::ReplaceAll(const std::string& find, const std::string& replace, bool caseSensitive) {
+int CustomTextEditor::ReplaceAll(const std::string& find, const std::string& replace, bool caseSensitive, bool wholeWord) {
     if (find.empty()) return 0;
 
     addUndoRecord();
@@ -1541,8 +1610,10 @@ int CustomTextEditor::ReplaceAll(const std::string& find, const std::string& rep
 
         size_t pos = lineText.rfind(findText);
         while (pos != std::string::npos) {
-            lines[lineIdx].replace(pos, find.size(), replace);
-            ++count;
+            if (!wholeWord || isWholeWord(lineText, pos, find.size())) {
+                lines[lineIdx].replace(pos, find.size(), replace);
+                ++count;
+            }
             if (pos == 0) break;
 
             // The replacement changed the line, so the folded view is rebuilt
@@ -2701,38 +2772,57 @@ void CustomTextEditor::renderParamHint(const ImVec2& origin) {
 
     // Position above the '(' anchor
     ImVec2 screenPos = textToScreen(paramHintAnchor, origin);
-    screenPos.y -= lineHeight + 4.0f;
+    screenPos.y -= lineHeight + Theme::dpi(4.0f);
 
     ImFont* font = ImGui::GetFont();
     float fontSize = ImGui::GetFontSize();
-
-    std::string fullText = funcPrefix;
-    for (size_t i = 0; i < params.size(); i++) {
-        if (i > 0) fullText += ", ";
-        fullText += params[i];
-    }
-    fullText += ")";
 
     std::string overloadText;
     if (paramHintSignatures.size() > 1) {
         overloadText = std::to_string(paramHintOverloadIndex + 1) + "/" + std::to_string(paramHintSignatures.size());
     }
 
-    float textWidth = font->CalcTextSizeA(fontSize, FLT_MAX, 0, fullText.c_str()).x;
-    float overloadWidth = overloadText.empty() ? 0 : font->CalcTextSizeA(fontSize, FLT_MAX, 0, overloadText.c_str()).x + 16.0f;
-    float padding = Theme::dpi(8.0f);
-    float popupWidth = textWidth + overloadWidth + padding * 2;
-    float popupHeight = lineHeight + padding;
+    const auto widthOf = [&](const std::string& text) { return font->CalcTextSizeA(fontSize, FLT_MAX, 0, text.c_str()).x; };
+    const float padding = Theme::dpi(8.0f);
+    const ImGuiViewport* screen = ImGui::GetWindowViewport();
+    const float room = std::max(fontSize * 8.0f, std::min(fontSize * 60.0f, screen->WorkSize.x - padding * 2.0f));
 
-    // Ensure popup doesn't go off-screen
-    ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-    if (screenPos.x + popupWidth > displaySize.x) {
-        screenPos.x = displaySize.x - popupWidth - Theme::dpi(10.0f);
+    // the signature in pieces, a parameter on the next line when it does not fit
+    struct Piece {
+        std::string text;
+        ImVec2 at;
+        int param;    // -1: punctuation and the name
+    };
+    std::vector<Piece> pieces;
+    const float rowHeight = std::round(fontSize * 1.25f);
+    const float indent = fontSize;
+    ImVec2 at(0.0f, 0.0f);
+    float textWidth = 0.0f;
+    const auto place = [&](const std::string& text, int param, float with = 0.0f) {
+        const float width = widthOf(text);
+        if (at.x > indent && at.x + width + with > room) at = ImVec2(indent, at.y + rowHeight);
+        pieces.push_back({text, at, param});
+        at.x += width;
+        textWidth = std::max(textWidth, at.x);
+    };
+    place(funcPrefix, -1);
+    for (size_t i = 0; i < params.size(); i++) {
+        const std::string after = i + 1 < params.size() ? ", " : ")";
+        place(params[i], static_cast<int>(i), widthOf(after));
+        place(after, -1);
     }
-    if (screenPos.x < 0) screenPos.x = Theme::dpi(10.0f);
-    if (screenPos.y < 0) {
-        screenPos.y = textToScreen(paramHintAnchor, origin).y + lineHeight + 2.0f;
+    if (params.empty()) place(")", -1);
+    if (!overloadText.empty()) {
+        at.x += Theme::dpi(12.0f);
+        place(overloadText, -2);
     }
+    const float popupWidth = std::min(textWidth + padding * 2.0f, screen->WorkSize.x);
+    const float popupHeight = at.y + lineHeight + padding;
+
+    // above the '(', or under its line where the top is near
+    screenPos.y -= at.y;
+    if (screenPos.y < screen->WorkPos.y) screenPos.y = textToScreen(paramHintAnchor, origin).y + lineHeight + Theme::dpi(2.0f);
+    screenPos = insideScreen(screenPos, ImVec2(popupWidth, popupHeight));
 
     ImGui::SetNextWindowPos(screenPos);
     ImGui::SetNextWindowSize(ImVec2(popupWidth, popupHeight));
@@ -2755,39 +2845,16 @@ void CustomTextEditor::renderParamHint(const ImVec2& origin) {
         ImU32 activeColor = ImGui::ColorConvertFloat4ToU32(ImVec4(1.0f, 1.0f, 1.0f, 1.0f));
         ImU32 activeUnderline = ImGui::ColorConvertFloat4ToU32(ImVec4(0.35f, 0.65f, 0.95f, 1.0f));
 
-        float x = textPos.x;
+        const ImU32 dimColor = ImGui::ColorConvertFloat4ToU32(ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
 
-        drawList->AddText(font, fontSize, ImVec2(x, textPos.y), normalColor, funcPrefix.c_str());
-        x += font->CalcTextSizeA(fontSize, FLT_MAX, 0, funcPrefix.c_str()).x;
-
-        for (size_t i = 0; i < params.size(); i++) {
-            if (i > 0) {
-                drawList->AddText(font, fontSize, ImVec2(x, textPos.y), normalColor, ", ");
-                x += font->CalcTextSizeA(fontSize, FLT_MAX, 0, ", ").x;
-            }
-
-            const std::string& param = params[i];
-            bool isActive = (static_cast<int>(i) == paramHintActiveParam);
-            ImU32 color = isActive ? activeColor : normalColor;
-
-            drawList->AddText(font, fontSize, ImVec2(x, textPos.y), color, param.c_str());
-            float paramWidth = font->CalcTextSizeA(fontSize, FLT_MAX, 0, param.c_str()).x;
-
+        for (const Piece& piece : pieces) {
+            const bool isActive = piece.param >= 0 && piece.param == paramHintActiveParam;
+            const ImVec2 p(textPos.x + piece.at.x, textPos.y + piece.at.y);
+            drawList->AddText(font, fontSize, p, isActive ? activeColor : piece.param == -2 ? dimColor : normalColor, piece.text.c_str());
             if (isActive) {
-                float underlineY = textPos.y + fontSize + 1.0f;
-                drawList->AddLine(ImVec2(x, underlineY), ImVec2(x + paramWidth, underlineY), activeUnderline, 2.0f);
+                const float underlineY = p.y + fontSize + 1.0f;
+                drawList->AddLine(ImVec2(p.x, underlineY), ImVec2(p.x + widthOf(piece.text), underlineY), activeUnderline, Theme::dpi(2.0f));
             }
-
-            x += paramWidth;
-        }
-
-        drawList->AddText(font, fontSize, ImVec2(x, textPos.y), normalColor, ")");
-        x += font->CalcTextSizeA(fontSize, FLT_MAX, 0, ")").x;
-
-        if (!overloadText.empty()) {
-            x += 12.0f;
-            ImU32 dimColor = ImGui::ColorConvertFloat4ToU32(ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
-            drawList->AddText(font, fontSize, ImVec2(x, textPos.y), dimColor, overloadText.c_str());
         }
     }
     ImGui::End();
@@ -3072,6 +3139,14 @@ void CustomTextEditor::handleKeyboardInput() {
 
     if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F)) {
         OpenFind();
+    }
+
+    if (ctrl && !shift && !alt && ImGui::IsKeyPressed(ImGuiKey_G)) {
+        OpenGoToLine();
+    }
+
+    if (!ctrl && !alt && ImGui::IsKeyPressed(ImGuiKey_F3)) {
+        FindAgain(shift);
     }
 
     if (ctrl && (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd))) {
@@ -3888,26 +3963,18 @@ void CustomTextEditor::renderSuggestions(const ImVec2& origin) {
     ImVec2 screenPos = textToScreen(pos, origin);
     screenPos.y += lineHeight + 1.0f;
 
-    float popupWidth = 350.0f;
-    float itemHeight = ImGui::GetTextLineHeight() + 4.0f;
-    float maxVisibleItems = 10.0f;
-    float popupMaxHeight = itemHeight * maxVisibleItems + 8.0f;
-    float popupActualHeight = std::min(popupMaxHeight, itemHeight * currentSuggestions.size() + 8.0f);
-
-    // Ensure popup doesn't go off-screen
-    ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-
-    if (screenPos.x + popupWidth > displaySize.x) {
-        screenPos.x = displaySize.x - popupWidth - 10;
-    }
-    if (screenPos.x < 0) {
-        screenPos.x = 10;
-    }
+    // on the screen the editor is on, which is not the main one for a window dragged out
+    const ImGuiViewport* screen = ImGui::GetWindowViewport();
+    const float popupWidth = std::min(Theme::dpi(350.0f), screen->WorkSize.x);
+    const float itemHeight = ImGui::GetTextLineHeight() + Theme::dpi(4.0f);
+    const float padding = Theme::dpi(8.0f);
+    const float popupActualHeight = std::min(itemHeight * 10.0f, itemHeight * currentSuggestions.size()) + padding;
 
     // If popup would go below screen, show it above the cursor instead
-    if (screenPos.y + popupActualHeight > displaySize.y) {
-        screenPos.y = textToScreen(pos, origin).y - popupActualHeight - 2.0f;
+    if (screenPos.y + popupActualHeight > screen->WorkPos.y + screen->WorkSize.y) {
+        screenPos.y = textToScreen(pos, origin).y - popupActualHeight - Theme::dpi(2.0f);
     }
+    screenPos = insideScreen(screenPos, ImVec2(popupWidth, popupActualHeight));
 
     ImGui::SetNextWindowPos(screenPos);
     ImGui::SetNextWindowSize(ImVec2(popupWidth, popupActualHeight));
@@ -3966,14 +4033,14 @@ void CustomTextEditor::renderSuggestions(const ImVec2& origin) {
 
             // Draw content on top of selectable - center vertically
             float textY = cursorPos.y + (itemHeight - ImGui::GetTextLineHeight()) * 0.5f;
-            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + 4.0f, textY));
+            ImGui::SetCursorScreenPos(ImVec2(cursorPos.x + Theme::dpi(4.0f), textY));
 
             ImVec4 iconColor = SemanticSuggestions::GetKindColor(item.kind);
             const char* icon = SemanticSuggestions::GetKindIcon(item.kind);
             ImGui::TextColored(iconColor, "%s", icon);
             ImGui::SameLine();
 
-            ImGui::TextUnformatted(item.label.c_str());
+            textfit::text(item.label.c_str());
 
             // Detail (right-aligned, dimmed), without its "Parent.name" start when too long
             if (!item.detail.empty()) {
@@ -3981,14 +4048,15 @@ void CustomTextEditor::renderSuggestions(const ImVec2& origin) {
                 float iconWidth = ImGui::CalcTextSize(icon).x + ImGui::GetStyle().ItemSpacing.x;
                 std::string detail = item.detail;
                 float detailWidth = ImGui::CalcTextSize(detail.c_str()).x;
-                float spacing = availWidth - labelWidth - iconWidth - detailWidth - 20;
+                const float gap = Theme::dpi(20.0f);
+                float spacing = availWidth - labelWidth - iconWidth - detailWidth - gap;
 
-                if (spacing <= 20) {
+                if (spacing <= gap) {
                     detail = detailAfterName(detail, item.parentType, item.label);
                     spacing += detailWidth - ImGui::CalcTextSize(detail.c_str()).x;
                 }
 
-                if (!detail.empty() && spacing > 20) {
+                if (!detail.empty() && spacing > gap) {
                     ImGui::SameLine(0, spacing);
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.5f, 0.5f, 0.5f, 1.0f));
                     ImGui::TextUnformatted(detail.c_str());
@@ -4032,9 +4100,18 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
     // Calculate dialog size first, then position it from the right edge
     ImGui::SetNextWindowPos(dialogPos, ImGuiCond_Always, ImVec2(1.0f, 0.0f)); // Pivot at right edge
 
+    // over the editor and never past its left edge: the field gives way first, then the count and the
+    // arrows take a row of their own
+    const float available = editorSize.x - Theme::dpi(15.0f) - padding - 2.0f * Theme::dpi(8.0f);
+    const float close = ImGui::GetFrameHeight();
+    const float countWidth = ImGui::CalcTextSize("9999/9999").x;
+    const float arrows = textfit::buttonWidth(ICON_FA_CHEVRON_UP) + textfit::buttonWidth(ICON_FA_CHEVRON_DOWN) + textfit::buttonWidth(FIND_WHOLE_WORD) + countWidth + 4.0f * spacing;
+    const float around = Theme::dpi(16.0f) + close + 2.0f * spacing;
+    const bool twoRows = available - around - arrows < Theme::dpi(90.0f);
+    const float inputWidth = std::clamp(available - around - (twoRows ? 0.0f : arrows), Theme::dpi(40.0f), Theme::dpi(180.0f));
+
     if (ImGui::Begin("##FindDialog", nullptr, flags)) {
 
-        const float inputWidth = Theme::dpi(180.0f);
         const float controlHeight = ImGui::GetFrameHeight();
 
         bool focusInput = ImGui::IsWindowAppearing();
@@ -4069,6 +4146,7 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
         if (UIUtils::searchInput("##FindInput", "Find...", findInputBuffer, sizeof(findInputBuffer), false, &findCaseSensitive, inputWidth)) {
             if (strcmp(searchText.c_str(), findInputBuffer) != 0) {
                 SetSearchText(findInputBuffer);
+                FindFromCaret();
             }
         }
 
@@ -4083,6 +4161,9 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
             findLastCaseSensitive = findCaseSensitive;
         }
 
+        const bool findAgain = ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_F3);
+        if (findAgain) FindAgain(ImGui::GetIO().KeyShift);
+
         if (shiftEnterPressed) {
             FindPrevious();
             findRefocusInput = true;
@@ -4090,6 +4171,34 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
             FindNext();
             findRefocusInput = true;
         }
+
+        const auto closeButton = [&] {
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Colors::IconButtonHovered);
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::Colors::IconButtonActive);
+            if (ImGui::Button(ICON_FA_XMARK "##Close", ImVec2(controlHeight, controlHeight)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+                CloseFind();
+            }
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close (Escape)");
+        };
+
+        ImGui::SameLine();
+        if (twoRows) {
+            closeButton();
+            ImGui::SetCursorPosX(findInputStartX);
+        }
+
+        const bool wholeWord = findWholeWord;
+        if (wholeWord) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+        if (ImGui::Button(FIND_WHOLE_WORD)) {
+            SetFindWholeWord(!findWholeWord);
+            FindFromCaret();
+        }
+        if (wholeWord) ImGui::PopStyleColor();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Match Whole Word");
 
         ImGui::SameLine();
 
@@ -4101,7 +4210,6 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
             snprintf(countBuf, sizeof(countBuf), "0/0");
         }
 
-        float countWidth = 50.0f;
         float textWidth = ImGui::CalcTextSize(countBuf).x;
         float offsetX = (countWidth - textWidth) * 0.5f;
 
@@ -4124,27 +4232,19 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
         if (ImGui::Button(ICON_FA_CHEVRON_UP "##Prev") || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_UpArrow))) {
             FindPrevious();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Previous (Shift+Enter)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Previous (Shift+Enter or Shift+F3)");
 
         ImGui::SameLine();
 
         if (ImGui::Button(ICON_FA_CHEVRON_DOWN "##Next") || (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_DownArrow))) {
             FindNext();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Next (Enter)");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Next (Enter or F3)");
 
-        ImGui::SameLine(0.0f, 15.0f);
-
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Colors::IconButtonHovered);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, Theme::Colors::IconButtonActive);
-        if (ImGui::Button(ICON_FA_XMARK "##Close", ImVec2(controlHeight, controlHeight)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
-            CloseFind();
+        if (!twoRows) {
+            ImGui::SameLine();
+            closeButton();
         }
-        ImGui::PopStyleColor(3);
-        ImGui::PopStyleVar();
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close (Escape)");
 
         if (showReplaceInput) {
             ImGui::SetCursorPosX(findInputStartX);
@@ -4157,7 +4257,8 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
             bool replaceEnter = replaceInputFocused && ImGui::IsKeyPressed(ImGuiKey_Enter);
             bool replaceShiftEnter = replaceInputFocused && ImGui::GetIO().KeyShift && ImGui::IsKeyPressed(ImGuiKey_Enter);
 
-            ImGui::SameLine();
+            if (twoRows) ImGui::SetCursorPosX(findInputStartX);
+            else ImGui::SameLine();
 
             if (ImGui::Button("Replace") || (replaceEnter && !replaceShiftEnter)) {
                 ReplaceNext();
@@ -4167,7 +4268,7 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
             ImGui::SameLine();
 
             if (ImGui::Button("All") || replaceShiftEnter) {
-                ReplaceAll(findInputBuffer, replaceInputBuffer, findCaseSensitive);
+                ReplaceAll(findInputBuffer, replaceInputBuffer, findCaseSensitive, findWholeWord);
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Replace All (Shift+Enter)");
         }
@@ -4175,6 +4276,38 @@ void CustomTextEditor::renderFindDialog(const ImVec2& editorPos, const ImVec2& e
     ImGui::End();
 
     ImGui::PopStyleVar(2);
+}
+
+void CustomTextEditor::renderGoToLine(const ImVec2& editorPos, const ImVec2& editorSize) {
+    if (!showGoToLine) return;
+
+    // where the find bar goes: one bar at a time
+    const float padding = Theme::dpi(8.0f);
+    ImGui::SetNextWindowPos(ImVec2(editorPos.x + editorSize.x - Theme::dpi(15.0f), editorPos.y + padding), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Theme::dpi(ImVec2(8.0f, 6.0f)));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing;
+    if (ImGui::Begin("##GoToLine", nullptr, flags)) {
+        const bool appearing = ImGui::IsWindowAppearing();
+        if (appearing) ImGui::SetKeyboardFocusHere();
+        const std::string hint = "Go to line (1 to " + std::to_string(lines.size()) + ")";
+        const float available = editorSize.x - Theme::dpi(15.0f) - 3.0f * padding;
+        ImGui::SetNextItemWidth(std::max(Theme::dpi(40.0f), std::min(available, ImGui::CalcTextSize(hint.c_str()).x + 4.0f * ImGui::GetStyle().FramePadding.x)));
+        const bool entered = ImGui::InputTextWithHint("##GoToLineInput", hint.c_str(), goToLineBuffer, sizeof(goToLineBuffer), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::SetItemTooltip("A line, or line:column; Enter goes there, Escape closes");
+        if (entered && GoToLine(goToLineBuffer)) {
+            showGoToLine = false;
+            pendingFocus = true;
+        } else if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            showGoToLine = false;
+            pendingFocus = true;
+        } else if (!appearing && !ImGui::IsWindowFocused() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            // a click elsewhere keeps the focus it gave (the Hierarchy, a menu)
+            showGoToLine = false;
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar();
 }
 
 // One cursor per line of the box from the middle-drag anchor to the mouse
@@ -4225,7 +4358,8 @@ void CustomTextEditor::renderContextMenu() {
         return;
     }
 
-    ImGui::SetNextWindowPos(contextMenuPos, ImGuiCond_Always);
+    // (the first frame sizes it unseen; from the second it opens upward where the bottom is near)
+    ImGui::SetNextWindowPos(insideScreen(contextMenuPos, contextMenuSize), ImGuiCond_Always);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                              ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -4239,6 +4373,7 @@ void CustomTextEditor::renderContextMenu() {
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.3f, 0.3f, 0.3f, 0.8f));
 
     if (ImGui::Begin("##ContextMenu", nullptr, flags)) {
+        contextMenuSize = ImGui::GetWindowSize();
         if (ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             showContextMenu = false;
         } else if (!ImGui::IsWindowHovered() &&
@@ -4265,6 +4400,7 @@ void CustomTextEditor::renderContextMenu() {
             menuItem(ICON_FA_I_CURSOR " Select All", "Ctrl+A", hasLine, [&] { SelectAll(); });
             ImGui::Separator();
             menuItem(ICON_FA_MAGNIFYING_GLASS " Find", "Ctrl+F", true, [&] { OpenFind(); });
+            menuItem(ICON_FA_ARROW_RIGHT " Go To Line...", "Ctrl+G", true, [&] { OpenGoToLine(); });
             if (diffBase) {
                 ImGui::Separator();
                 const int changeAtCaret = cursors.empty() ? -1 : GetDiffChangeAt(cursors[primaryCursor].position.line);
@@ -4430,6 +4566,7 @@ void CustomTextEditor::Render(const char* title, const ImVec2& size, bool border
 
         ImGui::PushFont(ImGui::GetIO().FontDefault);
         renderFindDialog(ImGui::GetWindowPos(), contentSize);
+        renderGoToLine(ImGui::GetWindowPos(), contentSize);
         ImGui::PopFont();
         renderDiffPeek(origin);
 

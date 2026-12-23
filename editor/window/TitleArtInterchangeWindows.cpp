@@ -12,6 +12,7 @@
 
 #include "TitleArtInterchangeWindows.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Backend.h"
@@ -119,12 +120,12 @@ namespace {
     void drawImportDialog(Project* project) {
         ImportState& s = importState();
         if (s.dialog && !ImGui::IsPopupOpen("Import Title Art###titleImport")) ImGui::OpenPopup("Import Title Art###titleImport");
-        ImGui::SetNextWindowSize(ImVec2(560.0f, 0.0f), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(ImVec2(responsive::fitDialog(ImVec2(responsive::em(36.0f), 1.0f), ImGui::GetMainViewport()->WorkSize, responsive::em(0.5f)).x, 0.0f), ImGuiCond_Appearing);
         if (EditorModal::begin("Import Title Art###titleImport", &s.dialog)) {
             EditorModal::message("Import a Pachislop project, a layered PSD or an SVG as a new Title Art");
             ImGui::TextWrapped("A Pachislop project (.pslot.json), a layered Photoshop file (.psd, .psb) or an SVG becomes a new Title Art: "
                                "its fonts and pictures go to <name>_assets beside it.");
-            ImGui::SetNextItemWidth(-90.0f);
+            ImGui::SetNextItemWidth(-(textfit::buttonWidth("Browse...") + ImGui::GetStyle().ItemSpacing.x));
             EditorModal::pathField("source", s.source, sizeof(s.source));
             ImGui::InputText("##titleImportSource", s.source, sizeof(s.source));
             ImGui::SameLine();
@@ -132,12 +133,12 @@ namespace {
                 const std::string file = FileDialogs::openFileDialogFiltered("", "Title Art sources", "json,psd,psb,svg");
                 if (!file.empty()) std::snprintf(s.source, sizeof(s.source), "%s", file.c_str());
             }
-            ImGui::TextUnformatted("Destination folder (in the assets)");
+            ImGui::TextWrapped("Destination folder (in the assets)");
             ImGui::SetNextItemWidth(-1.0f);
             EditorModal::field("folder", s.folder, sizeof(s.folder));
             ImGui::InputText("##titleImportFolder", s.folder, sizeof(s.folder));
             EditorModal::error(s.error);
-            if (!s.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", s.error.c_str());
+            if (!s.error.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), s.error.c_str());
             ImGui::BeginDisabled(!s.source[0] || !project);
             if (EditorModal::button("Import", "ok")) runImport(project);
             ImGui::EndDisabled();
@@ -155,13 +156,13 @@ namespace {
         if (!s.report) return;
         ImGui::SetNextWindowSize(Theme::dpi(ImVec2(620.0f, 360.0f)), ImGuiCond_FirstUseEver);
         if (ImGui::Begin("Import Report###titleImportReport", &s.report)) {
-            ImGui::Text("%s: a %s, %zu file(s), %zu note(s)", s.document.filename().string().c_str(), titleImportKindLabel(s.kind).c_str(), s.files,
+            ImGui::TextWrapped("%s: a %s, %zu file(s), %zu note(s)", s.document.filename().string().c_str(), titleImportKindLabel(s.kind).c_str(), s.files,
                         s.notes.size());
             ImGui::Separator();
-            if (ImGui::BeginTable("##importNotes", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY)) {
+            if (ImGui::BeginTable("##importNotes", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable, ImVec2(0.0f, 0.0f), responsive::tableInnerWidth(responsive::em(32.0f)))) {
                 ImGui::TableSetupColumn("Layer");
                 ImGui::TableSetupColumn("Field");
-                ImGui::TableSetupColumn("What");
+                ImGui::TableSetupColumn("What", ImGuiTableColumnFlags_WidthStretch, 2.0f);
                 ImGui::TableSetupColumn("Action");
                 ImGui::TableHeadersRow();
                 for (size_t i = 0; i < s.notes.size(); i++) {
@@ -345,8 +346,8 @@ namespace {
             ImGui::End();
             return;
         }
-        ImGui::Text("%s", s.document.filename().string().c_str());
-        if (ImGui::BeginTabBar("##exportTabs")) {
+        textfit::text(s.document.filename().string().c_str());
+        if (ImGui::BeginTabBar("##exportTabs", ImGuiTabBarFlags_TabListPopupButton)) {
             for (int i = 0; i < 8; i++) {
                 if (ImGui::BeginTabItem(TABS[i])) {
                     s.tab = i;
@@ -389,14 +390,15 @@ namespace {
         if (!s.languages.empty()) {
             ImGui::Separator();
             ImGui::TextUnformatted("Languages");
+            responsive::Flow row;
             for (size_t i = 0; i < s.languages.size(); i++) {
                 bool on = s.chosen[i] != 0;
-                if (i) ImGui::SameLine();
+                row.nextCheckbox(s.languages[i].c_str());
                 if (ImGui::Checkbox(s.languages[i].c_str(), &on)) s.chosen[i] = on ? 1 : 0;
             }
         }
         ImGui::Separator();
-        ImGui::TextUnformatted("Output folder (project-relative; empty: Recordings/Title Art/<name>)");
+        ImGui::TextWrapped("Output folder (project-relative; empty: Recordings/Title Art/<name>)");
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputText("##exportOut", s.out, sizeof(s.out));
         // the readout: the canvas at the scale, trimmed when exported
@@ -405,8 +407,10 @@ namespace {
             const double scale = o.value("scale", 1.0);
             size_t count = 0;
             for (char c : s.chosen) count += c ? 1 : 0;
-            ImGui::TextDisabled("Up to %d x %d px%s, %zu language(s)", (int)std::lround(doc.canvasWidth() * scale), (int)std::lround(doc.canvasHeight() * scale),
-                                o.value("trim", true) ? " (trimmed to the content)" : "", std::max<size_t>(count, 1));
+            char size[160];
+            std::snprintf(size, sizeof(size), "Up to %d x %d px%s, %zu language(s)", (int)std::lround(doc.canvasWidth() * scale), (int)std::lround(doc.canvasHeight() * scale),
+                          o.value("trim", true) ? " (trimmed to the content)" : "", std::max<size_t>(count, 1));
+            textfit::wrappedDisabled(size);
         }
         ImGui::BeginDisabled(s.job != nullptr);
         if (ImGui::Button(ICON_FA_FILE_EXPORT " Export")) startExport(project, s);
@@ -418,7 +422,7 @@ namespace {
         if (!s.message.empty()) ImGui::TextWrapped("%s", s.message.c_str());
         if (!s.files.empty()) {
             if (ImGui::Button("Show in Folder")) EditorSettingsWindow::openInFileManager(s.folder);
-            for (const std::string& f : s.files) ImGui::BulletText("%s", f.c_str());
+            for (const std::string& f : s.files) responsive::pathText(f.c_str());
         }
         ImGui::End();
     }
@@ -502,6 +506,9 @@ void editor::registerTitleArtInterchangeUi() {
     titledesigner::ToolbarItemDef menu;
     menu.id = "s87.interchange";
     menu.draw = drawDesignerMenu;
+    menu.width = [](titledesigner::TitleDesignerState&) {
+        return textfit::buttonWidth(ICON_FA_FILE_EXPORT " Export...") + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(ICON_FA_FILE_IMPORT);
+    };
     titledesigner::addToolbarItem(std::move(menu));
     InspectorWindowTitleArt::addSummarySection("s87.languages", drawInspector);
 }

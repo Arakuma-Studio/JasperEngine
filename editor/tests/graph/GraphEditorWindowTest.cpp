@@ -27,9 +27,11 @@
 #include "window/GraphEditorWindow.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include "support/PosixCompat.h"
 
+#include <cstring>
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -666,6 +668,67 @@ TEST_F(GraphEditorWindowTest, AKindWindowHearsItsGraphGo) {
     window.prepareForProjectSwitch();
     EXPECT_EQ(window.closed, 2) << "the project switched";
     EXPECT_FALSE(window.getDocument());
+}
+
+namespace {
+
+    // a kind with a preview beside its graph, as Procedural Material and Dialogue have
+    class PreviewWindow : public GraphEditorWindow {
+    public:
+        using GraphEditorWindow::GraphEditorWindow;
+        int previews = 0;
+        ImVec2 canvasSize = ImVec2(0.0f, 0.0f);
+        using GraphEditorWindow::showPreviewPane;
+
+        // one frame at this window size: what of the two panes was drawn
+        void frameAt(GraphEditorWindowFrames& frames, const ImVec2& size) {
+            // (the window takes its own first size, so it is there before it is given one)
+            frames.frame(*this);
+            ImGui::SetWindowSize(ImGui::FindWindowByName(windowName().c_str()), size);
+            frames.frame(*this);
+            previews = 0;
+            canvasSize = ImVec2(0.0f, 0.0f);
+            frames.frame(*this);
+            for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+                if (window->Active && std::strstr(window->Name, "##graph_canvas_") == nullptr && std::strstr(window->Name, "##first")) canvasSize = window->Size;
+            }
+        }
+
+    protected:
+        bool hasPreviewPane() const override { return true; }
+        void drawPreviewPane() override { previews++; }
+    };
+
+}
+
+// the preview took a fixed width, so a narrow window had a strip of a canvas
+TEST_F(GraphEditorWindowTest, ANarrowWindowStacksItsPanesOrShowsOneAtATime) {
+    PreviewWindow window(graphEditorWindowProject(), "Preview Graph", "window_test");
+    window.setOpen(true);
+    ASSERT_TRUE(window.openGraph(writeGraph("panes")));
+    GraphEditorWindowFrames frames;
+    const float em = 13.0f;   // ImGui's built-in font
+    window.frameAt(frames, ImVec2(em * 80.0f, em * 50.0f));
+    EXPECT_GT(window.previews, 0);
+    EXPECT_GT(window.canvasSize.x, em * 18.0f);
+    EXPECT_LT(window.canvasSize.x, em * 70.0f) << "side by side";
+    // tall and narrow: both, the canvas over its preview, as wide as the window
+    window.frameAt(frames, ImVec2(em * 22.0f, em * 60.0f));
+    EXPECT_GT(window.previews, 0);
+    EXPECT_GT(window.canvasSize.x, em * 18.0f);
+    EXPECT_GE(window.canvasSize.y, em * 11.0f);
+    // short and narrow: one of them, the one asked for
+    window.frameAt(frames, ImVec2(em * 24.0f, em * 22.0f));
+    EXPECT_EQ(window.previews, 0);
+    EXPECT_GT(window.canvasSize.x, em * 18.0f);
+    window.showPreviewPane();
+    window.frameAt(frames, ImVec2(em * 24.0f, em * 22.0f));
+    EXPECT_GT(window.previews, 0);
+    EXPECT_EQ(window.canvasSize.x, 0.0f);
+    // what asks for the canvas brings it back
+    window.frameSelected();
+    window.frameAt(frames, ImVec2(em * 24.0f, em * 22.0f));
+    EXPECT_GT(window.canvasSize.x, em * 18.0f);
 }
 
 // review I8: Arrange leaves room for a node's ports and its image

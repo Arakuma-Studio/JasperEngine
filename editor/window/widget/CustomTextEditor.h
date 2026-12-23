@@ -185,7 +185,17 @@ namespace jasperengine::editor {
         bool ReplaceNext();
         void OpenFind();
         void CloseFind();
-        int ReplaceAll(const std::string& find, const std::string& replace, bool caseSensitive = true);
+        int ReplaceAll(const std::string& find, const std::string& replace, bool caseSensitive = true, bool wholeWord = false);
+        // the match at or after the caret (the first past the end), as the text to find is typed
+        bool FindFromCaret();
+        // F3 and Shift+F3: with the find bar closed too, the last text searched for or the selection
+        bool FindAgain(bool backward);
+        void SetFindWholeWord(bool enable);
+        // {the match selected, from 1 (0: none), how many}: the find bar's "3/72"
+        std::pair<int, int> GetFindCount() const { return {currentSearchResult + 1, static_cast<int>(searchResults.size())}; }
+        // Go To Line's bar; GoToLine takes its text, "120" or "120:8" (from 1), false when it is no line
+        void OpenGoToLine();
+        bool GoToLine(const std::string& text);
 
         // Editor settings
         void SetTabSize(int size) { tabSize = size; }
@@ -337,8 +347,12 @@ namespace jasperengine::editor {
         bool findRefocusInput = false;
         bool pendingFocus = false;
         bool findLastCaseSensitive = false;
+        bool findWholeWord = false;
+        bool showGoToLine = false;
+        char goToLineBuffer[32] = {};
         bool showContextMenu = false;
         ImVec2 contextMenuPos;
+        ImVec2 contextMenuSize = ImVec2(0.0f, 0.0f);    // its last frame's: it is kept inside the screen by it
 
         // Visual settings
         ImVec4 palette[static_cast<int>(TokenType::Count)];
@@ -514,6 +528,7 @@ namespace jasperengine::editor {
         void renderMatchingBrackets(ImDrawList* drawList, const ImVec2& origin);
         void renderSearchHighlights(ImDrawList* drawList, const ImVec2& origin, int startLine, int endLine);
         void renderFindDialog(const ImVec2& editorPos, const ImVec2& editorSize);
+        void renderGoToLine(const ImVec2& editorPos, const ImVec2& editorSize);
         void renderContextMenu();
 
         void placeCursorAtClick(const TextPosition& clickPos);
@@ -540,6 +555,8 @@ namespace jasperengine::editor {
         TextPosition findDeleteWordEnd(const TextPosition& pos) const;
 
         void updateSearchResults();
+        void selectSearchResult(int index, bool caretAtStart);
+        bool isWholeWord(const std::string& line, size_t pos, size_t length) const;
     };
 
 } // namespace jasperengine::editor

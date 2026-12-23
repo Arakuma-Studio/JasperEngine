@@ -5,6 +5,7 @@
 
 #include "TitleDesignerWindow.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Project.h"
@@ -49,11 +50,9 @@ namespace {
         return clicked;
     }
 
-    // the toolbar wraps onto a second row when the next item does not fit (R4)
-    void nextItem(float width) {
-        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
-        ImGui::SameLine();
-        if (ImGui::GetCursorScreenPos().x + width > right) ImGui::NewLine();
+    // a checkbox's width, its gap and label included
+    float checkWidth(const char* label) {
+        return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
     }
 
 }
@@ -81,9 +80,14 @@ void TitleDesignerWindow::drawToolbar() {
     const bool editable = doc.editable();
     // document chip: name, recent list, Show in Project, Duplicate As...; dragging it into a scene
     // drops the shown file (R61)
+    // the toolbar wraps onto further rows when the next item does not fit (R4)
+    responsive::Flow row;
     const std::string chip = open ? fs::path(doc.document()->assetPath()).filename().string() : std::string("Open a Title Art");
     // the menu opens on the release of a click: opened on the press it took the drag (R61)
-    const bool chipClicked = ImGui::Button((ICON_FA_FILE_IMAGE " " + chip + " " ICON_FA_CARET_DOWN "###docchip").c_str());
+    const std::string chipShown = textfit::line(chip, row.fieldWidth(responsive::em(18.0f)) - ImGui::CalcTextSize(ICON_FA_FILE_IMAGE "  " ICON_FA_CARET_DOWN).x -
+                                                          2.0f * ImGui::GetStyle().FramePadding.x);
+    row.next(0.0f);
+    const bool chipClicked = ImGui::Button((ICON_FA_FILE_IMAGE " " + chipShown + " " ICON_FA_CARET_DOWN "###docchip").c_str());
     if (open && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceAllowNullID)) {
         // the Project window's payload: the project-relative path
         const std::string payload = doc.document()->projectPath();
@@ -124,7 +128,10 @@ void TitleDesignerWindow::drawToolbar() {
     }
 
     // tools (Unity's Q W E R T) and Pivot/Center (Z)
-    nextItem(220.0f);
+    float tools = 8.0f + ImGui::GetStyle().ItemSpacing.x + std::max(textfit::buttonWidth("Pivot"), textfit::buttonWidth("Center"));
+    for (const char* icon : {ICON_FA_HAND, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, ICON_FA_ROTATE, ICON_FA_UP_RIGHT_AND_DOWN_LEFT_FROM_CENTER, ICON_FA_VECTOR_SQUARE})
+        tools += textfit::buttonWidth(icon);
+    row.next(tools);
     if (toolButton(ICON_FA_HAND, "toolHand", currentTool == titledesigner::Tool::Hand, "Hand Tool (Q): drag to pan")) setTool(titledesigner::Tool::Hand);
     ImGui::SameLine(0, 2);
     if (toolButton(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "toolMove", currentTool == titledesigner::Tool::Move, "Move Tool (W)")) setTool(titledesigner::Tool::Move);
@@ -139,7 +146,7 @@ void TitleDesignerWindow::drawToolbar() {
     tooltip("Toggle Pivot/Center (Z): rotate and scale about the layer's position or its centre");
 
     // Add
-    nextItem(70.0f);
+    row.nextButton(ICON_FA_PLUS " Add " ICON_FA_CARET_DOWN);
     if (!editable) ImGui::BeginDisabled();
     if (ImGui::Button(ICON_FA_PLUS " Add " ICON_FA_CARET_DOWN "###add")) openAddPalette({});
     if (!editable) ImGui::EndDisabled();
@@ -148,14 +155,105 @@ void TitleDesignerWindow::drawToolbar() {
     if (!open || newerVersion()) return;
     titledesigner::DocumentView& v = view();
 
+    // what changes only how the title is looked at: in the row where there is room, else one View
+    // menu, so a small window's canvas is not under five rows of them
+    if (compact) {
+        row.nextButton(ICON_FA_EYE " View " ICON_FA_CARET_DOWN);
+        if (ImGui::Button(ICON_FA_EYE " View " ICON_FA_CARET_DOWN "###viewoptions")) ImGui::OpenPopup("##viewoptionsmenu");
+        tooltip("Preview, quality, background, device, guides and panels");
+        if (ImGui::BeginPopup("##viewoptionsmenu")) {
+            responsive::Form form(7.0f, 5.0f);
+            drawViewOptions([&form](const char* label, float width) {
+                form.row(label);
+                ImGui::SetNextItemWidth(width);
+            });
+            drawPanelToggles();
+            ImGui::EndPopup();
+        }
+    } else {
+        drawViewOptions([&row](const char*, float width) {
+            row.next(width);
+            ImGui::SetNextItemWidth(width);
+        });
+    }
+
+    // zoom
+    const float zoomWidth = responsive::em(5.0f);
+    row.next(zoomWidth);
+    char zoomText[32];
+    if (v.fit) std::snprintf(zoomText, sizeof(zoomText), "Fit");
+    else std::snprintf(zoomText, sizeof(zoomText), "%.0f%%", xform.zoom * 100.0f);
+    ImGui::SetNextItemWidth(zoomWidth);
+    if (ImGui::BeginCombo("##zoomcombo", zoomText)) {
+        if (ImGui::Selectable("Fit (Home)", v.fit)) fit();
+        for (float z : {0.5f, 1.0f, 2.0f, 4.0f}) {
+            char label[16];
+            std::snprintf(label, sizeof(label), "%.0f%%", z * 100.0f);
+            if (ImGui::Selectable(label, !v.fit && std::abs(v.zoom - z) < 1e-3f)) setZoom(z);
+        }
+        ImGui::EndCombo();
+    }
+
+    // Bake (R9)
+    const TitleBakeStatus& status = bakeStatus();
+    const bool baking = TitleArtAutoBake::get().baking(doc.document()->absolutePath());
+    std::string bakeLabel = baking ? "Baking..." : status.allFresh() ? "Up to date" : status.anyBaked() ? "Out of date" : "Not baked";
+    row.nextButton((ICON_FA_FIRE " Bake (" + bakeLabel + ")").c_str());
+    if (!editable) ImGui::BeginDisabled();
+    if (ImGui::Button((ICON_FA_FIRE " Bake (" + bakeLabel + ")###bake").c_str())) bake();
+    if (!editable) ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        std::string text = "Bake every output now (Ctrl+B)";
+        for (const TitleOutputState& output : status.outputs) {
+            text += "\n" + output.id + ": " + titleOutputStatusLabel(output.status) + (output.reason.empty() ? std::string() : " (" + output.reason + ")");
+        }
+        ImGui::SetTooltip("%s", text.c_str());
+    }
+    row.nextCheckbox("Auto");
+    bool autoBake = project->getTitleArtSettings().autoBake;
+    if (ImGui::Checkbox("Auto###autobake", &autoBake)) {
+        TitleArtProjectSettings next = project->getTitleArtSettings();
+        next.autoBake = autoBake;
+        project->getProjectCommandHistory()->addCommand(new TitleArtSettingsCmd(project, project->getTitleArtSettings(), next));
+    }
+    tooltip("Auto Bake: rebake the outputs 500 ms after the last edit (Project Settings > Title Art)");
+
+    // lint badge (R53)
+    const size_t issues = findings.size();
+    char lintText[64];
+    if (issues == 0) std::snprintf(lintText, sizeof(lintText), ICON_FA_CHECK " %zu checks###lint", checksRun);
+    else std::snprintf(lintText, sizeof(lintText), ICON_FA_TRIANGLE_EXCLAMATION " %zu###lint", issues);
+    row.nextButton(lintText);
+    if (ImGui::Button(lintText)) {
+        lintPopup = true;
+        ImGui::OpenPopup("##lintpopup");
+    }
+    tooltip(issues == 0 ? "No issues found by the checks (measurements, not approval)" : "Style lint: findings with fixes");
+    drawLintPopup();
+
+    for (const titledesigner::ToolbarItemDef& item : titledesigner::toolbarItems()) {
+        if (item.overflowOnly || !item.draw) continue;
+        row.next(item.width ? item.width(doc) : responsive::em(5.0f));
+        item.draw(doc);
+    }
+    if (project && project->isPlaySessionActive()) {
+        const char* playing = ICON_FA_PLAY " Playing: changes are saved to the asset";
+        row.nextText(playing);
+        textfit::wrappedColored(ImVec4(0.4f, 0.75f, 1.0f, 1.0f), playing);
+    }
+}
+
+// Preview As, Quality, Background, Device, Guides, Snap and Stats; `place` puts the next one where it
+// goes and gives it its width (its label is for a menu's rows, "" for what names itself)
+void TitleDesignerWindow::drawViewOptions(const std::function<void(const char* label, float width)>& place) {
+    titledesigner::DocumentView& v = view();
     // Preview As (S81's Render Modes; S86 adds its tiers through the hooks)
-    nextItem(170.0f);
     std::string previewLabel = v.previewAs == "baked" ? "Baked" : "Realtime";
     for (const titledesigner::PreviewModeDef& mode : titledesigner::previewModes()) {
         if (mode.id == v.previewAs) previewLabel = mode.label;
     }
-    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
-    if (ImGui::BeginCombo("##previewas", ("Preview: " + previewLabel).c_str())) {
+    place("Preview", responsive::em(9.5f));
+    if (ImGui::BeginCombo("##previewas", (compact ? previewLabel : "Preview: " + previewLabel).c_str())) {
         if (ImGui::Selectable("Realtime", v.previewAs == "realtime")) setPreviewAs("realtime");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("The renderer on the working document (what a Realtime title shows)");
         if (ImGui::Selectable("Baked", v.previewAs == "baked")) setPreviewAs("baked");
@@ -167,8 +265,7 @@ void TitleDesignerWindow::drawToolbar() {
         ImGui::EndCombo();
     }
     // Quality
-    nextItem(110.0f);
-    ImGui::SetNextItemWidth(Theme::dpi(100.0f));
+    place("Quality", responsive::em(6.0f));
     const char* qualities[] = {"Auto", "Draft", "Full"};
     int q = (int)settings.quality;
     if (ImGui::Combo("##quality", &q, qualities, 3)) {
@@ -179,15 +276,14 @@ void TitleDesignerWindow::drawToolbar() {
     tooltip("Quality: Auto renders Draft while you drag and Full when it settles");
 
     // Background
-    nextItem(120.0f);
     static const char* const kinds[][2] = {{"checker", "Checker"}, {"black", "Black"},       {"white", "White"},           {"gray", "50% Gray"},
                                            {"color", "Color..."},  {"image", "Image..."},    {"game_scene", "Game Scene"}, {"in_context", "In Context"}};
     std::string bgLabel = v.backdrop.kind;
     for (const auto& k : kinds) {
         if (v.backdrop.kind == k[0]) bgLabel = k[1];
     }
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-    if (ImGui::BeginCombo("##background", ("BG: " + bgLabel).c_str())) {
+    place("Background", responsive::em(8.5f));
+    if (ImGui::BeginCombo("##background", (compact ? bgLabel : "BG: " + bgLabel).c_str())) {
         for (const auto& k : kinds) {
             const bool needsContext = std::string(k[0]) == "in_context";
             if (needsContext && !inContext) {
@@ -217,14 +313,15 @@ void TitleDesignerWindow::drawToolbar() {
     }
     tooltip("The backdrop behind the title (view only: the document's own background is on the Document page)");
     // Device
-    nextItem(130.0f);
     std::string deviceLabel = "None";
     if (!v.device.profile.empty()) {
         if (const DeviceProfile* p = findDeviceProfile(v.device.profile)) deviceLabel = p->name;
         else deviceLabel = v.device.profile.substr(v.device.profile.rfind(':') + 1);
     }
-    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-    if (ImGui::BeginCombo("##device", ("Device: " + deviceLabel).c_str())) {
+    const float deviceWidth = responsive::em(9.0f);
+    place("Device", deviceWidth);
+    const float deviceRoom = deviceWidth - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (ImGui::BeginCombo("##device", textfit::line(compact ? deviceLabel : "Device: " + deviceLabel, deviceRoom).c_str(), ImGuiComboFlags_HeightLarge)) {
         if (ImGui::Selectable("None", v.device.profile.empty())) {
             titledesigner::DeviceChoice d = v.device;
             d.profile.clear();
@@ -271,7 +368,7 @@ void TitleDesignerWindow::drawToolbar() {
         ImGui::EndCombo();
     }
     // Guides
-    nextItem(90.0f);
+    place("", textfit::buttonWidth("Guides " ICON_FA_CARET_DOWN));
     if (ImGui::Button("Guides " ICON_FA_CARET_DOWN "###guides")) ImGui::OpenPopup("##guidesmenu");
     if (ImGui::BeginPopup("##guidesmenu")) {
         ImGui::MenuItem("Rulers", nullptr, &v.rulers);
@@ -290,77 +387,14 @@ void TitleDesignerWindow::drawToolbar() {
         if (ImGui::DragFloat("Scale", &settings.snapScale, 0.01f, 0.001f, 10.0f, "%.2f")) settings.save();
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    place("", checkWidth("Snap"));
     ImGui::Checkbox("Snap###snap", &v.snap);
     tooltip("Snap to edges, centres, other layers and guides within 8 px (hold Ctrl for increments)");
 
-    // zoom
-    nextItem(90.0f);
-    char zoomText[32];
-    if (v.fit) std::snprintf(zoomText, sizeof(zoomText), "Fit");
-    else std::snprintf(zoomText, sizeof(zoomText), "%.0f%%", xform.zoom * 100.0f);
-    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
-    if (ImGui::BeginCombo("##zoomcombo", zoomText)) {
-        if (ImGui::Selectable("Fit (Home)", v.fit)) fit();
-        for (float z : {0.5f, 1.0f, 2.0f, 4.0f}) {
-            char label[16];
-            std::snprintf(label, sizeof(label), "%.0f%%", z * 100.0f);
-            if (ImGui::Selectable(label, !v.fit && std::abs(v.zoom - z) < 1e-3f)) setZoom(z);
-        }
-        ImGui::EndCombo();
-    }
-
-    // Bake (R9)
-    nextItem(220.0f);
-    const TitleBakeStatus& status = bakeStatus();
-    const bool baking = TitleArtAutoBake::get().baking(doc.document()->absolutePath());
-    std::string bakeLabel = baking ? "Baking..." : status.allFresh() ? "Up to date" : status.anyBaked() ? "Out of date" : "Not baked";
-    if (!editable) ImGui::BeginDisabled();
-    if (ImGui::Button((ICON_FA_FIRE " Bake (" + bakeLabel + ")###bake").c_str())) bake();
-    if (!editable) ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        std::string text = "Bake every output now (Ctrl+B)";
-        for (const TitleOutputState& output : status.outputs) {
-            text += "\n" + output.id + ": " + titleOutputStatusLabel(output.status) + (output.reason.empty() ? std::string() : " (" + output.reason + ")");
-        }
-        ImGui::SetTooltip("%s", text.c_str());
-    }
-    ImGui::SameLine();
-    bool autoBake = project->getTitleArtSettings().autoBake;
-    if (ImGui::Checkbox("Auto###autobake", &autoBake)) {
-        TitleArtProjectSettings next = project->getTitleArtSettings();
-        next.autoBake = autoBake;
-        project->getProjectCommandHistory()->addCommand(new TitleArtSettingsCmd(project, project->getTitleArtSettings(), next));
-    }
-    tooltip("Auto Bake: rebake the outputs 500 ms after the last edit (Project Settings > Title Art)");
-
-    // lint badge (R53)
-    nextItem(100.0f);
-    const size_t issues = findings.size();
-    char lintText[64];
-    if (issues == 0) std::snprintf(lintText, sizeof(lintText), ICON_FA_CHECK " %zu checks###lint", checksRun);
-    else std::snprintf(lintText, sizeof(lintText), ICON_FA_TRIANGLE_EXCLAMATION " %zu###lint", issues);
-    if (ImGui::Button(lintText)) {
-        lintPopup = true;
-        ImGui::OpenPopup("##lintpopup");
-    }
-    tooltip(issues == 0 ? "No issues found by the checks (measurements, not approval)" : "Style lint: findings with fixes");
-    drawLintPopup();
-
     // Stats (R72)
-    nextItem(70.0f);
+    place("", checkWidth("Stats"));
     if (ImGui::Checkbox("Stats###stats", &settings.stats)) settings.save();
     tooltip("Per-pass GPU times and preview budget use (acquires GPU timing while on)");
-
-    for (const titledesigner::ToolbarItemDef& item : titledesigner::toolbarItems()) {
-        if (item.overflowOnly || !item.draw) continue;
-        nextItem(80.0f);
-        item.draw(doc);
-    }
-    if (project && project->isPlaySessionActive()) {
-        nextItem(260.0f);
-        ImGui::TextColored(ImVec4(0.4f, 0.75f, 1.0f, 1.0f), ICON_FA_PLAY " Playing: changes are saved to the asset");
-    }
 }
 
 void TitleDesignerWindow::drawStatusBar() {
@@ -370,69 +404,28 @@ void TitleDesignerWindow::drawStatusBar() {
         textfit::wrappedDisabled("Open a Title Art: double-click one in the Project window, or Assets > Create > Title Art");
         return;
     }
-    const ta::TitleArtDoc& shown = doc.shown();
-    ImGui::Text("%d \xC3\x97 %d", shown.canvasWidth(), shown.canvasHeight());
-    if (cursorInCanvas) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("x %.0f  y %.0f", cursorDoc.x, cursorDoc.y);
-    }
-    const std::vector<std::string> layers = doc.selectedLayers();
-    if (!layers.empty()) {
-        titledesigner::TitleRect box = layerBounds(layers.back());
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s %.0f \xC3\x97 %.0f", layers.size() > 1 ? (std::to_string(layers.size()) + " layers").c_str() : "selection", box.width, box.height);
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%.0f%%", xform.zoom * 100.0f);
-    if (canvas) {
-        const titledesigner::CanvasRenderInfo& info = canvas->info();
-        ImGui::SameLine();
-        if (info.busy && info.runningMs > 250.0) {
-            ImGui::Text("Rendering %u/%u passes", info.passesDone, info.passesTotal);
-        } else if (info.hasImage) {
-            ImGui::TextDisabled("%s \xC2\xB7 %.1f ms \xC2\xB7 %d \xC3\x97 %d \xC2\xB7 cached %zu of %zu layers", info.draft ? "Draft" : "Full",
-                                info.lastRenderMs, info.imageWidth, info.imageHeight, info.cachedLayers, info.totalLayers);
-        } else if (!info.error.empty()) {
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), "Render failed: %s", info.error.c_str());
-        }
-    }
-    if (TitleArtAutoBake::get().baking(doc.document()->absolutePath())) {
-        ImGui::SameLine();
-        ImGui::Text(ICON_FA_FIRE " Baking...");
-    }
-    if (textEditing()) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.6f, 0.85f, 1.0f, 1.0f), "Enter: new line \xC2\xB7 Ctrl+Enter: done \xC2\xB7 Esc: cancel");
-    }
-    if (!notice.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), "%s", notice.c_str());
-    }
-    if (!errorText.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), ICON_FA_CIRCLE_EXCLAMATION " %s", errorText.c_str());
-    }
-    if (!toasts.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.6f, 0.9f, 0.6f, 1.0f), "%s", toasts.back().c_str());
-    }
-    if (!chipText.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.75f, 0.7f, 1.0f, 1.0f), ICON_FA_ROBOT " %s", chipText.c_str());
-        // Undo while the agent's step is the timeline's newest (it undoes that step only)
-        const UndoTimeline::EntryView next = UndoTimeline::nextUndo(project->getSelectedSceneId());
-        if (chipEntry && next && next.entry->info.id == chipEntry) {
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Undo###chipundo")) {
-                std::string why;
-                if (!UndoTimeline::undo(project->getSelectedSceneId(), &why)) reportError(why);
-                chipText.clear();
-            }
-        }
-    }
-    if (!renamePromptOld.empty()) {
-        ImGui::SameLine();
-        ImGui::Text("Rename title to %s?", renamePromptNew.c_str());
+    // one row: what just happened first, then what the title is as far as there is room
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    bool first = true;
+    // `buttons`: the width of the ones that belong to the message, after it
+    auto message = [&](const ImVec4& color, const std::string& text, float buttons = 0.0f) {
+        first = false;
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        textfit::text(text.c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x - (buttons > 0.0f ? buttons + ImGui::GetStyle().ItemSpacing.x : 0.0f)));
+        ImGui::PopStyleColor();
+    };
+    auto fits = [&](float width) { return ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right; };
+    auto segment = [&](const std::string& text, bool dim = true) {
+        if (!first && !fits(ImGui::CalcTextSize(text.c_str()).x)) return;
+        if (!first) ImGui::SameLine();
+        first = false;
+        if (dim) ImGui::TextDisabled("%s", text.c_str());
+        else textfit::text(text.c_str());
+    };
+    if (!errorText.empty()) message(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), ICON_FA_CIRCLE_EXCLAMATION " " + errorText);
+    if (first && !renamePromptOld.empty()) {
+        const float buttons = textfit::buttonWidth("Rename") + textfit::buttonWidth("Keep") + ImGui::GetStyle().ItemSpacing.x;
+        message(ImGui::GetStyleColorVec4(ImGuiCol_Text), "Rename title to " + renamePromptNew + "?", buttons);
         ImGui::SameLine();
         if (ImGui::SmallButton("Rename###renametitle")) {
             commitNamed(titledesigner::editsToOps({{std::string(), "name", renamePromptNew}}), "Rename Title");
@@ -441,7 +434,74 @@ void TitleDesignerWindow::drawStatusBar() {
         ImGui::SameLine();
         if (ImGui::SmallButton("Keep###keeptitle")) renamePromptOld.clear();
     }
-    if (settings.stats) drawStats();
+    if (first && !chipText.empty()) {
+        // Undo while the agent's step is the timeline's newest (it undoes that step only)
+        const UndoTimeline::EntryView next = UndoTimeline::nextUndo(project->getSelectedSceneId());
+        const bool undoable = chipEntry && next && next.entry->info.id == chipEntry;
+        message(ImVec4(0.75f, 0.7f, 1.0f, 1.0f), ICON_FA_ROBOT " " + chipText, undoable ? textfit::buttonWidth("Undo") : 0.0f);
+        if (undoable) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Undo###chipundo")) {
+                std::string why;
+                if (!UndoTimeline::undo(project->getSelectedSceneId(), &why)) reportError(why);
+                chipText.clear();
+            }
+        }
+    }
+    if (first && !toasts.empty()) message(ImVec4(0.6f, 0.9f, 0.6f, 1.0f), toasts.back());
+    if (first && !notice.empty()) message(ImVec4(1.0f, 0.8f, 0.4f, 1.0f), notice);
+    if (first && textEditing()) message(ImVec4(0.6f, 0.85f, 1.0f, 1.0f), "Enter: new line \xC2\xB7 Ctrl+Enter: done \xC2\xB7 Esc: cancel");
+
+    char line[160];
+    const ta::TitleArtDoc& shown = doc.shown();
+    if (TitleArtAutoBake::get().baking(doc.document()->absolutePath())) segment(ICON_FA_FIRE " Baking...", false);
+    std::snprintf(line, sizeof(line), "%d \xC3\x97 %d", shown.canvasWidth(), shown.canvasHeight());
+    segment(line, false);
+    std::snprintf(line, sizeof(line), "%.0f%%", xform.zoom * 100.0f);
+    segment(line);
+    const std::vector<std::string> layers = doc.selectedLayers();
+    if (!layers.empty()) {
+        titledesigner::TitleRect box = layerBounds(layers.back());
+        std::snprintf(line, sizeof(line), "%s %.0f \xC3\x97 %.0f", layers.size() > 1 ? (std::to_string(layers.size()) + " layers").c_str() : "selection", box.width, box.height);
+        segment(line);
+    }
+    if (canvas) {
+        const titledesigner::CanvasRenderInfo& info = canvas->info();
+        if (info.busy && info.runningMs > 250.0) {
+            std::snprintf(line, sizeof(line), "Rendering %u/%u passes", info.passesDone, info.passesTotal);
+            segment(line, false);
+        } else if (info.hasImage) {
+            std::snprintf(line, sizeof(line), "%s \xC2\xB7 %.1f ms \xC2\xB7 %d \xC3\x97 %d \xC2\xB7 cached %zu of %zu layers", info.draft ? "Draft" : "Full",
+                          info.lastRenderMs, info.imageWidth, info.imageHeight, info.cachedLayers, info.totalLayers);
+            segment(line);
+        } else if (!info.error.empty()) {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.45f, 0.35f, 1.0f));
+            textfit::text(("Render failed: " + info.error).c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+    if (cursorInCanvas) {
+        std::snprintf(line, sizeof(line), "x %.0f  y %.0f", cursorDoc.x, cursorDoc.y);
+        segment(line);
+    }
+}
+
+// The panels a strip of a window keeps out of sight (their headers would be all it shows)
+void TitleDesignerWindow::drawPanelToggles() {
+    if (!strip) return;
+    ImGui::SeparatorText("Panels");
+    if (library()) {
+        if (ImGui::MenuItem("Library", nullptr, libraryNarrowOpen && !settings.libraryCollapsed)) {
+            libraryNarrowOpen = settings.libraryCollapsed || !libraryNarrowOpen;
+            settings.libraryCollapsed = false;
+        }
+    }
+    for (const titledesigner::PanelDef& panel : titledesigner::panels()) {
+        if (panel.region != titledesigner::PanelDef::Region::Bottom) continue;
+        const bool shown = panelOpen(panel);
+        if (ImGui::MenuItem(panel.title.c_str(), nullptr, shown)) panelOpenStates[panel.id] = !shown;
+    }
 }
 
 void TitleDesignerWindow::drawStats() {

@@ -474,7 +474,8 @@ TimelineBarsResult TimelineBars::draw(const char* id, timelinebars::Model& model
     const ImU32 textDim = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     const ImU32 frame = ImGui::GetColorU32(ImGuiCol_FrameBg);
     const ImU32 selectionColor = ImGui::GetColorU32(Theme::Colors::Selection);
-    const ImU32 altRow = ImGui::GetColorU32(Theme::Colors::RowBackgroundAlt);
+    // over either background, in Edit and in Play's tint
+    const ImU32 altRow = IM_COL32(255, 255, 255, 10);
     const ImU32 markerColor = ImGui::GetColorU32(Theme::Colors::AnimationSnapshot);
     const float trackX = layout.trackX0();
     const float rulerY1 = layout.y0 + layout.rulerHeight;
@@ -485,8 +486,9 @@ TimelineBarsResult TimelineBars::draw(const char* id, timelinebars::Model& model
     const bool probing = UIProbe::enabled();
 
     dl->PushClipRect(min, max, true);
-    dl->AddRectFilled(min, max, ImGui::GetColorU32(ImGuiCol_ChildBg) | IM_COL32_A_MASK);
-    dl->AddRectFilled(ImVec2(trackX, layout.y0), ImVec2(max.x, laneY1), frame);
+    // the names on the panel, the track in it as a field is (ChildBg is see-through: made opaque it was black)
+    dl->AddRectFilled(min, max, ImGui::GetColorU32(ImGuiCol_WindowBg));
+    dl->AddRectFilled(ImVec2(trackX, layout.y0), max, frame);
 
     // ruler and markers lane, over the track only
     dl->PushClipRect(ImVec2(trackX, layout.y0), max, true);
@@ -503,6 +505,7 @@ TimelineBarsResult TimelineBars::draw(const char* id, timelinebars::Model& model
     }
     if (probing) UIProbe::rect(probeName + ".ruler", trackX, layout.y0, max.x, rulerY1);
     dl->AddLine(ImVec2(trackX, rulerY1), ImVec2(max.x, rulerY1), IM_COL32(0, 0, 0, 120));
+    dl->AddLine(ImVec2(trackX, laneY1), ImVec2(max.x, laneY1), IM_COL32(0, 0, 0, 90));
     // past the duration
     if (durationX < max.x) dl->AddRectFilled(ImVec2(std::max(durationX, trackX), layout.y0), max, IM_COL32(0, 0, 0, 70));
     if (model.loop && model.loopEnd > model.loopStart) {
