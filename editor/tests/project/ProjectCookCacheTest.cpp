@@ -1060,7 +1060,8 @@ TEST_F(SceneSaveWhileEditingTest, ASceneStaysUnsavedUntilItsFileIsWritten) {
 // in that one frame (1.3 s for 5000 GameObjects and 200 nested prefab instances). It removes the
 // scene's cooked file now, and the cook pass makes it again over the next steps, with the bytes a
 // save_scene (the synchronous save) writes. A script build right after the save (Play's C++ build,
-// compile_scripts) cooks the saved scene itself
+// compile_scripts) cooks the saved scene itself. The file's hash and its references for the asset
+// index are worked out by the worker too, after its write
 TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWritesWhatASaveNowWrites) {
     SceneProject* saved = mainScene();
     ASSERT_NE(saved, nullptr);
@@ -1073,11 +1074,20 @@ TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWrit
     runCookPass();
     ASSERT_TRUE(exists(cookedScene(id)));
 
+    project->getAssetIndex().waitUntilReady();
+
     HostScope scope(host);
     saved->scene->setEntityName(renamed, "Named before the save");
     saved->isModified = true;
     ASSERT_TRUE(saveInTheBackground(id));
     ASSERT_NE(text("Main Scene.scene").find("Named before the save"), std::string::npos);
+    // its worker read the file's references for the asset index: those a read now gives
+    AssetDatabase::AssetInfo info;
+    ASSERT_TRUE(project->getAssetDatabase().getInfo(fs::path("Main Scene.scene"), info));
+    const std::vector<DepEdge> indexed = project->getAssetIndex().fileEdgesOf(info.guid);
+    EXPECT_FALSE(indexed.empty()) << "the scene's prefabs and scripts";
+    project->getAssetIndex().updateReferrer("Main Scene.scene");
+    EXPECT_EQ(project->getAssetIndex().fileEdgesOf(info.guid), indexed);
     EXPECT_FALSE(exists(cookedScene(id))) << "the save's end leaves the cook to the pass, and no stale cooked scene";
     runCookPass();
     EXPECT_FALSE(project->getCookProgress().active);
@@ -1146,9 +1156,10 @@ namespace {
 }
 
 // The background save's main-thread time on that scene: the call (its text and shader keys, made
-// before the worker writes it) and its end, which cooked the scene for the project's build (1266 ms
-// on Namespace 8x16 before #1431). The end leaves the cook to the pass now, which cooks it over
-// many steps: those are checked, the times reported against a frame budget
+// before the worker writes it) and its end, which cooked the scene for the project's build and
+// parsed the file for the asset index (1266 ms on Namespace 8x16 before #1431). The worker reads
+// the file now, and the pass cooks the scene from it over many steps: those are checked, the times
+// reported against a frame budget
 TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) {
     SceneProject* saved = mainScene();
     ASSERT_NE(saved, nullptr);
@@ -1199,6 +1210,7 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
     EXPECT_TRUE(exists(cookedScene(id))) << "the pass cooked it";
     EXPECT_GT(pass.steps, 2u) << "over several steps";
     EXPECT_LT(pass.mostNodesInAStep, static_cast<size_t>(BENCH_GAMEOBJECTS)) << "not the whole scene in one step";
+    EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";
 
     const double end = median(ends);
     std::printf("[ bench ] background save of %zu GameObjects (%d prefab instances), median of %d: call %.1f ms, its end %.1f ms "

@@ -1851,15 +1851,15 @@ namespace jasperengine::editor{
         // One scene without its cooked file, now (it could not be cooked: false); a closed one read
         // from its file
         bool cookMissingScene(SceneProject& sceneProject);
-        // A scene's decode across steps, a closed one's from its file, a loaded one's from its text:
-        // its probe kept between frames under a scene id of its own, so no lookup by a scene's id
-        // finds its prefab instances, and the document it decodes (the decode writes the document's
-        // styles: it is the probe's alone)
+        // A scene's decode across steps, from its file (a closed one, or a loaded one its file holds)
+        // or from its text (a loaded one with unsaved changes): its probe kept between frames under
+        // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
+        // document it decodes (the decode writes the document's styles: it is the probe's alone)
         struct CookSlice {
             uint32_t sceneId = 0;                 // the scene cooked
             std::filesystem::path file;
-            // a closed scene: its file as the pass's job read it; a loaded one: the scene as a save
-            // would write it, its text made when the slice began (withAuthoredScene's copy)
+            // from its file: the file as the pass's job read it; from its text (`authored`): the scene
+            // as a save would write it, its text made when the slice began (withAuthoredScene's copy)
             jobs::Task<DocumentFile> read;
             bool authored = false;
             YAML::Node authoredRoot;
@@ -1893,7 +1893,7 @@ namespace jasperengine::editor{
             size_t next = 0;
             bool cookedAny = false;
             bool active = false;
-            // the next closed scene's file read, parsed and migrated on a Background job (it reads
+            // the next scene cooked from its file: read, parsed and migrated on a Background job (it reads
             // nothing of the editor), then decoded and cooked here: what `readScene` was at `readFile`
             jobs::Task<DocumentFile> read;
             uint32_t readScene = 0;
@@ -1936,7 +1936,7 @@ namespace jasperengine::editor{
             std::map<uint32_t, Held> held;
         };
         static constexpr unsigned COOK_QUIET_STEPS = 30;
-        // what a step did (CookPass::workThisStep)
+        // what a step did (CookPass::workThisStep): CookLoaded, a loaded scene's text and its decode
         enum CookWork : uint8_t { CookLoaded = 1, CookClosed = 2, CookBake = 4, CookFinal = 8 };
         // the scene id of the cook pass's probe: no project scene has it, nor withAuthoredScene's,
         // instantiatePrefabPreview's or a Play copy's
@@ -1948,8 +1948,10 @@ namespace jasperengine::editor{
         uint64_t cookPassCounter = 0;
         // writeCookedPrefabs calls so far
         uint64_t cookedPrefabWrites = 0;
-        // the read of the queue's next closed scene, started when none is in flight for it
+        // the read of the queue's next scene cooked from its file, started when none is in flight for it
         void readNextCookScene();
+        // Its file holds it: a closed scene with a file, or a loaded one without unsaved changes
+        static bool cooksFromItsFile(const SceneProject& sceneProject);
         // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
         // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
         // the cook. True when the scene is done (`cooked`: and written); false when it goes on next
@@ -3148,8 +3150,9 @@ namespace jasperengine::editor{
             // engine frame as the step before them (0: the frames go on between steps)
             size_t mostNodesInAStep = 0;
             size_t stepsSharingAFrame = 0;
-            // the longest step of each kind of work (0: none): a loaded scene's cook, a closed
-            // scene's decode and cook, a prefab's bake, the build's prefabs and files at the end
+            // the longest step of each kind of work (0: none): a loaded scene's cook from its text, a
+            // scene's decode and cook from its file, a prefab's bake, the build's prefabs and files at
+            // the end
             double longestLoadedMs = 0;
             double longestClosedMs = 0;
             double longestBakeMs = 0;
