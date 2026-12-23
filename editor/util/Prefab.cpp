@@ -214,6 +214,7 @@ namespace {
 }
 
 Prefab::FileHeader Prefab::loadRegistry(const YAML::Node& node, const std::string& legacyRootName) {
+    contentVersion++;
     Entity counter = NULL_ENTITY;
     if (registry) {
         counter = registry->getLastEntity();
@@ -455,6 +456,7 @@ std::vector<Entity> Prefab::getAddedObjectTops(Entity nestedRoot) const {
 }
 
 void Prefab::takeAssetData(Prefab&& loaded) {
+    contentVersion++;
     const Entity counter = registry ? registry->getLastEntity() : NULL_ENTITY;
     registry = std::move(loaded.registry);
     if (registry && registry->getLastEntity() < counter) {

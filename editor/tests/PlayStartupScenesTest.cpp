@@ -71,6 +71,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace PlayStartupScenesTest_cpp {
@@ -626,6 +627,65 @@ TEST_F(PlayPrefabRecords, AnInlineChildSceneKeepsOneRecordPerInstance) {
 }
 
 // ---- the played scene and the scenes vector --------------------------------------------------
+
+// #1397: Play started while the cook pass is half way through a closed scene's decode (it decodes a
+// few top-level GameObjects a step): the probe goes with its instances, and the scene is cooked again
+// once Play has gone
+TEST_F(PlayPrefabRecords, APlayHalfWayThroughACookDropsItsProbe) {
+    const fs::path root = dir.path() / "cooking";
+    fs::copy(base, root, fs::copy_options::recursive);
+    std::ofstream(root / "CMakeLists.txt") << "# the project's build\n";
+    // (Level's save cooked it: the pass has it to cook again)
+    std::error_code ec;
+    fs::remove_all(root / ".jasperengine" / "cooked", ec);
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(root, false));
+    std::string error;
+    const uint32_t startId = project.findSceneByPath(root / "scenes" / "Start.scene");
+    const uint32_t levelId = project.findSceneByPath(root / "scenes" / "Level.scene");
+    ASSERT_NE(startId, NULL_PROJECT_SCENE);
+    ASSERT_NE(levelId, NULL_PROJECT_SCENE);
+    if (!project.getScene(startId)->scene) {
+        ASSERT_EQ(project.openSceneNow(root / "scenes" / "Start.scene", false, UnsavedChoice::Discard, &error), startId) << error;
+    }
+    if (project.getScene(levelId)->scene) {
+        ASSERT_TRUE(project.closeSceneNow(levelId, UnsavedChoice::Discard, &error)) << error;
+    }
+    // Crate's instance records under no project scene's id: the cook pass's probe's
+    const auto probeRecords = [&project]() {
+        const Prefab* crate = project.getPrefab(CRATE);
+        size_t records = 0;
+        if (!crate) return records;
+        for (const auto& [sceneId, instances] : crate->instances) {
+            if (!project.getScene(sceneId)) records += instances.size();
+        }
+        return records;
+    };
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1);
+    project.markGeneratedSourcesDirty();
+    do {
+        project.updateGeneratedSources();
+        std::this_thread::yield();
+    } while (probeRecords() == 0 && project.getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+    unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS");
+    ASSERT_GT(probeRecords(), 0u) << "Level's decode holds a Crate, a node a step";
+    ASSERT_TRUE(project.getCookProgress().active);
+
+    std::string message;
+    EXPECT_TRUE(PlaySessionTestAccess::preparePlay(project, startId, message)) << message;
+    EXPECT_EQ(probeRecords(), 0u) << "Play drops the probe";
+
+    while (project.getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+        project.updateGeneratedSources();
+        std::this_thread::yield();
+    }
+    EXPECT_FALSE(project.getCookProgress().active);
+    EXPECT_TRUE(fs::exists(root / ".jasperengine" / "cooked" / "scenes" / (std::to_string(levelId) + ".jscn"))) << "Level cooked after Play";
+    EXPECT_EQ(probeRecords(), 0u);
+    jasperengine::editor::test::closeProject(project);
+}
 
 TEST(PlayedScene, FoundByIdWhenTheScenesVectorMoves) {
     Project project;
