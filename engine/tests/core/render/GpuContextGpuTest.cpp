@@ -12,11 +12,14 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
+#include "component/VideoPlayerComponent.h"
 #include "jobs/Primitives.h"
 #include "manager/SceneManager.h"
+#include "media/VideoTextureConverter.h"
 #include "object/Camera.h"
 #include "object/Points.h"
 #include "object/Primitive.h"
+#include "object/VideoPlayer.h"
 #include "pixelart/ScreenTransition.h"
 #include "pool/MeshBufferPool.h"
 #include "pool/ShaderPool.h"
@@ -793,6 +796,56 @@ TEST(GpuContextGpu, AWarmUpEntryThatFailsIsReportedAndNotCountedDone){
     ShaderWarmup::end();
     ShaderWarmup::clear();
 }
+
+#if JASPERENGINE_VIDEO
+// A Video Player paused on a frame draws that frame again after the loss, on a camera plane and as a
+// renderer's Material Override, and is still paused there: its render texture (the target, the planes
+// and the two programs of VideoTextureConverter) goes with the lost context and is made again
+TEST(GpuContextGpu, AVideoPlayerShowsItsFrameAgainAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    // the video is on the frame of its time
+    struct FixedStep {
+        FixedStep(){ Engine::setFixedDeltatime(1.0 / 60.0); }
+        ~FixedStep(){ Engine::setFixedDeltatime(0.0); }
+    } fixed;
+    for (const VideoRenderMode mode : {VideoRenderMode::CAMERA_NEAR_PLANE, VideoRenderMode::MATERIAL_OVERRIDE}){
+        SCOPED_TRACE(mode == VideoRenderMode::MATERIAL_OVERRIDE ? "Material Override" : "camera plane");
+        ColouredScene made(1.0f, 1.0f, 1.0f);
+        Engine::setScene(&made.scene);
+        ASSERT_TRUE(made.settle());
+        const std::vector<uint8_t> without = drawnFrame();
+
+        made.box.addComponent<VideoPlayerComponent>();
+        VideoPlayer player(&made.scene, made.box.getEntity());
+        player.setPlayOnAwake(false);
+        player.setAudioOutputMode(VideoAudioOutputMode::NONE);
+        player.setRenderMode(mode);
+        player.setClip((std::filesystem::path(JASPER_TEST_REPO_DIR) / "engine/tests/htmlui/fixtures/video/testcard-noaudio.webm")
+                           .lexically_normal().generic_string());
+        int started = 0;
+        player.getOnStarted().add("GpuContextGpu|started", [&started](VideoPlayer){ started++; });
+        player.play();
+        ASSERT_TRUE(GpuEnvironment::runFrames([&started](){ return started > 0; })) << player.getError();
+        player.pause();
+        player.setFrame(6);
+        const VideoTextureConverter& output = *player.getComponent().output;
+        auto showsItsFrame = [&](){
+            return player.getFrame() == 6 && output.hasPicture() && !output.hasPending() &&
+                   made.scene.getSystem<RenderSystem>()->isAllLoaded();
+        };
+        ASSERT_TRUE(GpuEnvironment::runFrames(showsItsFrame));
+        const std::vector<uint8_t> before = drawnFrame();
+        ASSERT_GT(differingPixels(before, without), 1000u) << "the video is not in the frame";
+
+        loseTheView();
+        EXPECT_TRUE(GpuEnvironment::runFrames(showsItsFrame)) << "no frame was converted again: frame " << player.getFrame();
+        EXPECT_EQ(differingPixels(drawnFrame(), before), 0u) << "the frame after the view loss is not the one before it";
+        EXPECT_TRUE(player.isPaused());
+        EXPECT_EQ(started, 1) << "the player started over";
+        Engine::removeScene(&made.scene);
+    }
+}
+#endif
 
 // A process that exits through exit() while its frames are still on the GPU, without the engine's
 // shutdown (an iOS game's XCTest host ends so, as a game calling exit() would): the exit handlers end
