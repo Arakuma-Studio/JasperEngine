@@ -57,7 +57,8 @@ h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled w
 - No frame shows a stand-in: a frame drawn while a shader, pipeline, texture or model was still
   loading is drawn again with the game held (in game time: the recording's clock does not move)
   until one is drawn with everything ready. A load that finishes nothing for 120 s fails the
-  recording, naming it. Objects that never report loaded are waited for 6 s once, with a warning.
+  recording, naming it; a texture that is still cooking is waited for however long it takes, and
+  `record_game`'s job names it meanwhile. Objects that never report loaded are waited for 6 s once, with a warning.
 - At the end the Console says "Recorded N frames to <path>", and `<output>.recording.json` holds
   `{frames, fps, width, height, encoder, scene, take, startFrame, warnings}`.
 - Play ending before the Frame Interval or Time Interval does (a script error stops it, or you do)

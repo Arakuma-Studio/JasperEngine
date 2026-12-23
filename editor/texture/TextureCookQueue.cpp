@@ -17,6 +17,7 @@
 #include "pool/TexturePool.h"
 #include "texture/CookedTextures.h"
 #include "util/AssetDatabase.h"
+#include "util/TestJobHold.h"
 
 #include "stb_image.h"
 
@@ -183,6 +184,17 @@ bool editor::gatherTextureInputs(Project& project, const std::string& assetPath,
             out.settings = std::move(inferred);
     }
     return true;
+}
+
+YAML::Node editor::importSettingsToEdit(Project& project, const std::string& assetPath, bool infer){
+    const YAML::Node stored = SetAssetMetaCmd::read((project.getAssetsPath() / fs::path(assetPath)).lexically_normal(), TextureImportSettings::metaKey);
+    YAML::Node node = stored && stored.IsMap() ? YAML::Clone(stored) : YAML::Node(YAML::NodeType::Map);
+    TextureCookInputs inputs;
+    if (infer && node.size() == 0 && gatherTextureInputs(project, assetPath, inputs))
+        node = inputs.settings.serialize();
+    if (!node["version"])
+        node["version"] = TextureImportSettings::currentVersion;
+    return node;
 }
 
 bool editor::looksLikePixelArt(const fs::path& absolute, const std::string& assetPath){
@@ -777,6 +789,10 @@ size_t TextureCookQueue::pendingShownReplacements(std::string* describe) const{
     return count;
 }
 
+bool TextureCookQueue::isCookingForShown() const{
+    return cooksOnWorkers > 0 && pendingShownReplacements() > 0;
+}
+
 bool TextureCookQueue::isBusy() const{
     std::lock_guard<std::mutex> lock(mutex);
     if (!running.empty() || !swaps.empty() || !metaWrites.empty() || !rereads.empty())
@@ -969,7 +985,14 @@ void TextureCookQueue::startJobs(){
         options.gate = jobs::GateClass::Heavy;
         options.name = "texture-cook";
         TextureCookCache* cookCache = &cache;
-        job->task = jobs::submit([job, cookCache](){
+        job->task = jobs::submit([this, job, cookCache, projectRoot = project->getProjectPath()](){
+            struct OnWorker {
+                std::atomic<int>& cooks;
+                explicit OnWorker(std::atomic<int>& counter) : cooks(counter) { cooks++; }
+                ~OnWorker() { cooks--; }
+            } onWorker(cooksOnWorkers);
+            while (testTextureCookHeld(projectRoot) && !job->cancel)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
             TextureCookRequest request = makeTextureCookRequest(job->inputs, job->project, job->family);
             request.step.memo = job->stepMemo;
             request.uncompressedPreview = job->uncompressedPreview;

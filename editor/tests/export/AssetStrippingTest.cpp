@@ -10,6 +10,7 @@
 #include "Scene.h"
 #include "component/AnimatorComponent.h"
 #include "component/MeshComponent.h"
+#include "component/TitleArtRendererComponent.h"
 #include "component/Transform.h"
 #include "component/VideoPlayerComponent.h"
 #include "asset/AssetIndex.h"
@@ -105,6 +106,27 @@ namespace {
             yaml += "windowIcon: textures/icon.png\n";
             dir.write("project.yaml", yaml);
         }
+        AssetStrippingPlan referencedOnly() {
+            project->getAssetIndex().waitUntilReady();
+            AssetStrippingSettings settings;
+            settings.mode = AssetStrippingMode::ReferencedOnly;
+            project->setAssetStripping(settings);
+            return AssetStrippingPlan::make(*project);
+        }
+        // points the one field of a closed file whose locator ends in `field` at another file, as Missing Assets does
+        void point(const std::string& owner, const std::string& field, const std::string& target) {
+            project->getAssetIndex().waitUntilReady();
+            std::vector<std::string> locators;
+            project->getAssetIndex().forEachEdge([&](const DepEdge& edge) {
+                if (project->getAssetIndex().referrerPath(edge.referrer) == owner && edge.field.find(field) != std::string::npos) locators.push_back(edge.field);
+            });
+            ASSERT_EQ(locators.size(), 1u) << field;
+            std::vector<AssetRefEditor::Undo> undo;
+            std::vector<std::string> written;
+            std::string error;
+            ASSERT_TRUE(AssetRefEditor::apply(*project, {{owner, locators[0], 0}}, AssetRef(target, project->getAssetDatabase().getAssetGuid(target)), undo, written, error)) << error;
+            EXPECT_EQ(written, std::vector<std::string>{owner}) << "a closed file";
+        }
     };
 
 }
@@ -175,6 +197,192 @@ TEST_F(AssetStrippingDoubledEffectTest, AnEffectWithTheAssetsFolderTwiceShipsIts
 
 namespace {
 
+    // Scripts whose List properties hold prefabs and assets, by GUID and by path alone: in a scene of the
+    // build that is not open, and in a prefab
+    class AssetStrippingScriptListTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            for (const char* name : {"skin_a", "skin_b", "enemy_skin", "none"}) dir.write(std::string("assets/skins/") + name + ".png", "png");
+            const std::string skins = "              - name: skins\n                type: List\n                elementType: Asset\n                assetType: texture\n                value:\n";
+            const std::string wave = "              - name: wave\n                type: List\n                elementType: Prefab\n                value:\n"
+                                     "                  - {guid: d0d0d0d0d0d0d0d0d0d0d0d0d0d00009, path: prefabs/Boss.prefab}\n";
+            dir.write("prefabs/Boss.prefab", "type: Prefab\nversion: 3\nguid: d0d0d0d0d0d0d0d0d0d0d0d0d0d00009\nnextEntity: 1002\nroot: 1001\nmembers:\n  - type: Entity\n"
+                                             "    entity: 1001\n    name: Boss\n    components:\n      transform:\n        position: [0, 0, 0]\n");
+            // (declared: opening a scene drops the values its script does not declare)
+            const std::string declared = "{name = \"skins\", type = \"list\", of = \"asset\", assetType = \"texture\"},\n";
+            dir.write("scripts/Level.lua", "local Level = {properties = {\n" + declared + "{name = \"wave\", type = \"list\", of = \"prefab\"},\n}}\nreturn Level\n");
+            std::string enemy = dir.read("scripts/Enemy.lua");
+            const std::string list = "    properties = {\n";
+            const size_t entries = enemy.find(list);
+            ASSERT_NE(entries, std::string::npos);
+            dir.write("scripts/Enemy.lua", enemy.insert(entries + list.size(), declared));
+            dir.write("Level.scene", "id: 2\nname: Level\nscene:\n  backgroundColor: [0, 0, 0, 1]\nentities:\n  - type: Entity\n    entity: 1001\n    name: Level\n    components:\n"
+                                     "      transform:\n        position: [0, 0, 0]\n      script:\n        scripts:\n          - type: lua\n            path: Level.lua\n"
+                                     "            className: Level\n            enabled: true\n            properties:\n" + skins +
+                                     "                  - {path: assets/skins/skin_a.png}\n                  - {path: assets/skins/skin_b.png}\n" + wave);
+            std::string yaml = dir.read("project.yaml");
+            const std::string listed = "  - filepath: Main Scene.scene\n";
+            const size_t at = yaml.find(listed);
+            ASSERT_NE(at, std::string::npos);
+            yaml.insert(at + listed.size(), "  - filepath: Level.scene\n");
+            dir.write("project.yaml", yaml);
+            std::string prefab = dir.read("prefabs/Enemy.prefab");
+            const std::string properties = "            properties:\n";
+            const size_t first = prefab.find(properties);
+            ASSERT_NE(first, std::string::npos);
+            prefab.insert(first + properties.size(), skins + "                  - {path: assets/skins/enemy_skin.png}\n");
+            dir.write("prefabs/Enemy.prefab", prefab);
+        }
+        void expectListsShip(const AssetStrippingPlan& plan, const char* when) {
+            for (const char* file : {"assets/skins/skin_a.png", "assets/skins/skin_b.png", "assets/skins/enemy_skin.png", "prefabs/Boss.prefab"})
+                EXPECT_EQ(plan.leftOutReason(file), "") << file << ", " << when;
+            EXPECT_EQ(plan.leftOutReason("assets/skins/none.png"), "unreferenced") << when;
+        }
+    };
+
+    // a Prefab not saved since instances kept their changes in prefabOverrides and prefabLocalEntities
+    class AssetStrippingOldInstanceTest : public AssetStrippingProjectTest {
+    protected:
+        static std::string mesh(const std::string& indent, const std::string& texture) {
+            return indent + "mesh:\n" + indent + "  submeshes:\n" + indent + "    - material:\n" + indent + "        baseColorTexture:\n" +
+                   indent + "          textureType: 2D\n" + indent + "          source: path\n" + indent + "          path: textures/" + texture + ".png\n";
+        }
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            for (const char* name : {"override", "local"}) dir.write(std::string("assets/textures/") + name + ".png", "png");
+            dir.write("prefabs/Closed.prefab", "type: Prefab\nversion: 3\nguid: d0d0d0d0d0d0d0d0d0d0d0d0d0d00010\nnextEntity: 1002\nroot: 1001\nmembers:\n  - type: Entity\n"
+                                               "    entity: 1001\n    name: Closed\n    components:\n      transform:\n        position: [0, 0, 0]\n");
+            // the project opens no scene with it, so its file is what the build reads
+            dir.write("scripts/Spawn.lua", "local p = 'prefabs/Closed.prefab'\n");
+            std::string document = dir.read("prefabs/Closed.prefab");
+            const std::string components = "    components:\n";
+            const size_t at = document.find(components);
+            ASSERT_NE(at, std::string::npos);
+            document.insert(at, "    prefabOverrides:\n      - registryEntity: 7\n        components:\n" + mesh("          ", "override") +
+                                "    prefabLocalEntities:\n      - type: Entity\n        entity: 9001\n        name: Local\n        components:\n" + mesh("          ", "local"));
+            dir.write("prefabs/Closed.prefab", document);
+        }
+    };
+
+}
+
+// The same project builds the same game whichever scene is open in the editor
+TEST_F(AssetStrippingScriptListTest, AScriptListsFilesShipWhetherItsSceneIsOpenOrNot) {
+    expectListsShip(referencedOnly(), "with the scene closed");
+    project->openScene(abs("Level.scene"), false);
+    SceneProject* level = project->getScene(2);
+    ASSERT_NE(level, nullptr);
+    ASSERT_NE(level->scene, nullptr);
+    expectListsShip(referencedOnly(), "with the scene open");
+}
+
+// The scene is closed: its old path is found through the moved file's identity
+TEST_F(AssetStrippingScriptListTest, ARenamedFileOfAListStillShips) {
+    project->getAssetIndex().waitUntilReady();
+    ASSERT_TRUE(AssetOps::move(*project, abs("assets/skins/skin_b.png"), abs("assets/skins/skin_c.png")).ok);
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/skins/skin_a.png"), "") << "the other element";
+    EXPECT_EQ(plan.leftOutReason("assets/skins/skin_c.png"), "");
+}
+
+TEST_F(AssetStrippingOldInstanceTest, ReferencedOnlyKeepsWhatTheOldBlocksName) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("prefabs/Closed.prefab"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/override.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/local.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/unused.png"), "unreferenced");
+}
+
+TEST_F(AssetStrippingOldInstanceTest, AFieldOfTheOldBlocksIsPointedAtAnotherFile) {
+    point("prefabs/Closed.prefab", "prefabInstance[7]", "assets/textures/unused.png");
+    point("prefabs/Closed.prefab", "entity:9001/", "assets/textures/icon.png");
+    const YAML::Node member = YAML::Load(text("prefabs/Closed.prefab"))["members"][0];
+    const auto texture = [](const YAML::Node& node) { return node["components"]["mesh"]["submeshes"][0]["material"]["baseColorTexture"]["path"].as<std::string>(); };
+    EXPECT_EQ(texture(member["prefabOverrides"][0]), "textures/unused.png");
+    EXPECT_EQ(texture(member["prefabLocalEntities"][0]), "textures/icon.png");
+}
+
+TEST_F(AssetStrippingScriptListTest, OneElementOfAListIsPointedAtAnotherFile) {
+    point("Level.scene", "properties[0][1]", "assets/skins/none.png");
+    const YAML::Node value = YAML::Load(text("Level.scene"))["entities"][0]["components"]["script"]["scripts"][0]["properties"][0]["value"];
+    ASSERT_EQ(value.size(), 2u);
+    EXPECT_EQ(value[0]["path"].as<std::string>(), "assets/skins/skin_a.png") << "the other element";
+    EXPECT_EQ(value[1]["path"].as<std::string>(), "assets/skins/none.png");
+}
+
+namespace {
+
+    // a document that names its files in the ways a src="..." does not cover, its own Lua among them
+    class AssetStrippingDocumentTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            dir.write("assets/ui/hud.html",
+                      "<html><head><style>.a { background: image-set(\"set.png\" 1x) }</style></head><body>\n"
+                      "<img src=bare.png>\n<img alt=\"a > b\" src=\"after.png\">\n<img srcset=\"one.png 1x, two.png 2x\">\n"
+                      "<img data-attr-src=\"on ? 'on.png' : 'gone.png'\">\n"
+                      "<script type=\"text/lua\">\nlocal t = 'textures/lua_named.png'\nlocal u = 'textures/hud/' .. name .. '.png'\nlocal v = require('hud_parts')\n</script>\n</body></html>\n");
+            dir.write("scripts/Hud.lua", "local d = 'ui/hud.html'\n");
+            dir.write("assets/ui/unused.png", "png");
+            if (imagesFirst()) writeImages();
+        }
+        virtual bool imagesFirst() const { return true; }
+        static std::vector<std::string> images() {
+            return {"assets/ui/set.png", "assets/ui/bare.png", "assets/ui/after.png", "assets/ui/one.png", "assets/ui/two.png", "assets/ui/on.png",
+                    "assets/textures/lua_named.png", "assets/textures/hud/built.png"};
+        }
+        void writeImages() {
+            for (const std::string& image : images()) dir.write(image, "png");
+        }
+        void expectImagesShip(const char* when) {
+            const AssetStrippingPlan plan = referencedOnly();
+            ASSERT_EQ(plan.leftOutReason("assets/ui/hud.html"), "") << when;
+            for (const std::string& image : images()) EXPECT_EQ(plan.leftOutReason(image), "") << image << ", " << when;
+            EXPECT_EQ(plan.leftOutReason("assets/ui/unused.png"), "unreferenced") << when;
+        }
+    };
+
+    // the document is saved before its images exist
+    class AssetStrippingLateImagesTest : public AssetStrippingDocumentTest {
+    protected:
+        bool imagesFirst() const override { return false; }
+    };
+
+}
+
+TEST_F(AssetStrippingDocumentTest, ReferencedOnlyKeepsWhatADocumentNamesInAnyForm) {
+    expectImagesShip("as the project opens");
+    for (const std::string& image : images()) {
+        fs::remove(abs(image));
+        fs::remove(abs(image + ".meta"));
+    }
+    project->refreshAssetDatabase(true);
+    writeImages();
+    project->refreshAssetDatabase(true);
+    expectImagesShip("deleted and put back");
+}
+
+// No change to the document says that its images came
+TEST_F(AssetStrippingLateImagesTest, ImagesAddedAfterTheirDocumentShip) {
+    project->getAssetIndex().waitUntilReady();
+    writeImages();
+    project->refreshAssetDatabase(true);
+    expectImagesShip("added with the project open");
+}
+
+TEST_F(AssetStrippingLateImagesTest, ImagesAddedWhileTheProjectIsClosedShip) {
+    project->getAssetIndex().waitUntilReady();
+    editor::test::closeProject(*project);
+    writeImages();
+    project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    expectImagesShip("added with the project closed");
+}
+
+namespace {
+
     // Files a component names by path alone, in the scene and in the prefabs the build reaches through it: a
     // Video Player's clip in both spellings a player opens and its url, an Animator's replacement clips
     class AssetStrippingVideoTest : public AssetStrippingProjectTest {
@@ -208,13 +416,6 @@ namespace {
             ASSERT_NE(at, std::string::npos) << file;
             document.insert(at + components.size(), "      " + component + ":\n" + values);
             dir.write(file, document);
-        }
-        AssetStrippingPlan referencedOnly() {
-            project->getAssetIndex().waitUntilReady();
-            AssetStrippingSettings settings;
-            settings.mode = AssetStrippingMode::ReferencedOnly;
-            project->setAssetStripping(settings);
-            return AssetStrippingPlan::make(*project);
         }
     };
 
@@ -397,6 +598,52 @@ TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsTheTexturesOfAnObjsMate
     EXPECT_EQ(plan.leftOutReason("assets/models/wood_e.png"), "");
     EXPECT_EQ(plan.leftOutReason("assets/models/tex/wood_o.png"), "");
     EXPECT_EQ(plan.leftOutReason("assets/models/tex/unused.png"), "unreferenced");
+}
+
+namespace {
+
+    // A Title Art Renderer whose overrides name an image and a font, and a text that reads like a path
+    class AssetStrippingTitleTest : public AssetStrippingVideoTest {
+    protected:
+        void prepare() override {
+            AssetStrippingVideoTest::prepare();
+            for (const char* file : {"textures/icon_event.png", "textures/plain_text.png", "fonts/event.ttf", "fonts/unused.ttf"}) dir.write(std::string("assets/") + file, "data");
+            dir.write("assets/titles/logo.titleart", "{}");
+            addComponent("prefabs/Enemy.prefab", "titleart",
+                         "        title: assets/titles/logo.titleart\n        overrides:\n          - {name: Icon, type: image, text: textures/icon_event.png}\n"
+                         "          - {name: Face, type: font, text: assets/fonts/event.ttf}\n          - {name: Line, type: text, text: textures/plain_text.png}\n");
+        }
+    };
+
+}
+
+TEST_F(AssetStrippingTitleTest, ReferencedOnlyKeepsWhatATitlesOverridesName) {
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/titles/logo.titleart"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/icon_event.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/event.ttf"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/plain_text.png"), "unreferenced") << "a text override is text, whatever it reads like";
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/unused.ttf"), "unreferenced");
+}
+
+// The old path finds a file whose GUID was made from it (one added with none), by the build and by the next load
+TEST_F(AssetStrippingTitleTest, ARenamedFileIsFollowedByTheOverridesThatNameItsOldPath) {
+    for (const auto& [from, to] : {std::pair("assets/textures/icon_event.png", "assets/textures/icon_summer.png"), std::pair("assets/fonts/event.ttf", "assets/fonts/summer.ttf"),
+                                   std::pair("assets/textures/plain_text.png", "assets/textures/other.png")}) {
+        project->getAssetIndex().waitUntilReady();
+        ASSERT_TRUE(AssetOps::move(*project, abs(from), abs(to)).ok) << from;
+    }
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/textures/icon_summer.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/summer.ttf"), "");
+    Prefab* enemy = project->loadPrefabAsset("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    const TitleArtRendererComponent* title = enemy->registry->findComponent<TitleArtRendererComponent>(enemy->root);
+    ASSERT_NE(title, nullptr);
+    ASSERT_EQ(title->overrides.size(), 3u);
+    EXPECT_EQ(title->overrides[0].text, "textures/icon_summer.png");
+    EXPECT_EQ(title->overrides[1].text, "fonts/summer.ttf");
+    EXPECT_EQ(title->overrides[2].text, "textures/plain_text.png") << "the author's text";
 }
 
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root

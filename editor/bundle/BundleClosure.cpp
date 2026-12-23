@@ -50,6 +50,10 @@ namespace {
         return extension;
     }
 
+    bool bundleIsDocument(const std::string& extension) {
+        return extension == ".html" || extension == ".htm" || extension == ".rml";
+    }
+
     bool bundleIsCppSource(const std::string& extension) {
         return extension == ".cpp" || extension == ".h" || extension == ".hpp" || extension == ".cc" || extension == ".cxx" ||
                extension == ".c" || extension == ".hh" || extension == ".inl";
@@ -412,8 +416,10 @@ namespace {
                 }
             }
         }
-        if (extension == ".lua") {
-            const std::string text = readText(path);
+        // a script's Lua, or what a document holds in <script type="text/lua">
+        const bool document = bundleIsDocument(extension);
+        const std::string text = document ? TextReferences::inlineLua(readText(path)) : extension == ".lua" ? readText(path) : std::string();
+        if (!text.empty()) {
             for (const TextReference& reference : TextReferences::scanLua(text)) {
                 if (reference.kind != DepEdgeKind::LuaRequire) continue;
                 std::string target = requireTarget(reference.target);
@@ -462,9 +468,12 @@ namespace {
         std::vector<std::pair<std::string, uint32_t>> out;
         const std::string extension = bundleExtension(path);
         auto visit = [&](const std::string& key, int line) { out.emplace_back(key, static_cast<uint32_t>(line)); };
-        if (extension == ".html" || extension == ".htm" || extension == ".rml") {
+        if (bundleIsDocument(extension)) {
             const std::string text = readText(path);
             if (text.find("data-l10n-") != std::string::npos) editor::l10n::forEachKeyReference(text, "html", visit);
+            for (const std::string& literal : TextReferences::scanStringLiterals(TextReferences::inlineLua(text), true)) {
+                if (bundleKeyShaped(literal)) out.emplace_back(literal, 0);
+            }
         } else if (extension == ".scene" || extension == ".prefab") {
             const std::string text = readText(path);
             if (text.find("localizationKey") != std::string::npos) editor::l10n::forEachKeyReference(text, "scene", visit);
