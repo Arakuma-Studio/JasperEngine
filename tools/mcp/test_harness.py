@@ -303,6 +303,19 @@ class FailedLogs(unittest.TestCase):
             self.assertIsNone(harness.save_failed_logs(root, self.dest, "test_x.py::test_z"), "the cap")
         self.assertEqual(self.saved(), ["test_x.py_test_y", "test_x.py_test_y-2"])
 
+    def test_the_images_of_a_failed_comparison(self):
+        root = self.tmp / "scratch"
+        root.mkdir()
+        (root / "editor.log").write_text("log\n")
+        for name in ("cells_diff.png", "cells_actual.png", "ball-diff.png", "scene.png", "big_diff.png"):
+            (root / name).write_bytes(name.encode() * (harness.FAILED_IMAGE_BYTES if name == "big_diff.png" else 1))
+        out = harness.save_failed_logs(root, self.dest, "test_x.py::test_y")
+        self.assertEqual(sorted(p.name for p in out.glob("*.png")), ["ball-diff.png", "cells_actual.png", "cells_diff.png"],
+                         "not a plain screenshot, nor one over the size limit")
+        self.assertEqual((out / "cells_diff.png").read_bytes(), b"cells_diff.png")
+        with unittest.mock.patch.object(harness, "FAILED_IMAGES", 1):
+            self.assertEqual(len(list(harness.save_failed_logs(root, self.dest, "test_x.py::test_z").glob("*.png"))), 1)
+
     def test_a_failed_editor_saves_its_logs_once_and_a_passing_one_none(self):
         async def run(fail: bool, runner_saved: bool) -> None:
             async with Editor(fake=True, create=True, name="Logs") as ed:

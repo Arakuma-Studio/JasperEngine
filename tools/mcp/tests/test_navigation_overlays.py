@@ -314,6 +314,8 @@ async def test_grid_overlay_draws_exact_cells(ed: Editor):
     same, fraction, diff = pngdiff.compare(exact, drawn, max_fraction=0.002)
     if not same and diff:
         (evidence(ed) / "grid_cells_lod_diff.png").write_bytes(diff)
+        (evidence(ed) / "grid_cells_lod_on_actual.png").write_bytes(pngdiff.encode(drawn))
+        (evidence(ed) / "grid_cells_lod_off_actual.png").write_bytes(pngdiff.encode(exact))
     ed.check(same, f"the overlay with the scene's LOD on differs from it with LOD off in {fraction:.4f} of the pixels")
 
 

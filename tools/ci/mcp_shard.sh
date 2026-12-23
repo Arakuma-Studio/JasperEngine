@@ -13,7 +13,7 @@
 # same command in the image through `tools/build.sh exec linux` (the same mounts and forwarded
 # variables, no fixture mount).
 #
-# The editors' crash reports go to build/test-results/mcp-crash-reports, each failed test's editor logs to
+# The editors' crash reports go to build/test-results/mcp-crash-reports, each failed test's editor logs (and failed comparisons' images) to
 # build/test-results/mcp-failed-logs/<test>, the GNU build IDs of the editor and its engine library to
 # build/test-results/mcp-build-ids.txt, followed by what the editors render with (the Mesa package, glxinfo's
 # renderer and version, LP_NUM_THREADS, GALLIUM_DRIVER, the CPUs, the heap checks: tools/mcp/harness.py
