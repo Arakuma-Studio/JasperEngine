@@ -440,12 +440,12 @@ async def test_camera_projection(ed: Editor):
     wall = await make_entity(ed, "Wall", "box", position=[0, 0, -8], rotation={"euler": [0, 15, 0]}, scale=[60, 60, 1])
     block = await make_entity(ed, "Block", "box", position=[0.2, 0.5, 0], rotation={"euler": [10, 40, 0]}, scale=[2, 2, 2])
 
-    async def project(**params):
-        await ed.call("set_properties", entities=[wall, block], values={"mesh": {
-            M + "shader": "library:camera_projection", M + "shaderTextures.u_baseTexture": texture,
+    async def project(on=(wall, block), features=None, **params):
+        await ed.call("set_properties", entities=list(on), values={"mesh": {
+            M + "shader": "library:camera_projection", M + "shaderTextures.u_baseTexture": texture, M + "shaderFeatures": features or {},
             M + "shaderParams": {"projectorPosition": position, "projectorRotation": rotation, "fieldOfView": 50, "aspect": aspect,
                                  "outsideColor": [1, 0, 0, 1], **params}}})
-        await ready_variant(ed, wall)
+        await ready_variant(ed, on[0])
         return await shot(ed)
 
     def outside(img) -> float:
@@ -461,14 +461,35 @@ async def test_camera_projection(ed: Editor):
     narrow = outside(await project(fieldOfView=25))
     share = 1 - (math.tan(math.radians(12.5)) / math.tan(math.radians(25))) ** 2
     ed.check(abs(narrow - share) < 0.02, f"the frame of a narrower lens: {narrow:.3f} outside of {share:.3f}")
-    await ed.call("set_properties", entities=[wall, block], values={"mesh": {M + "shaderFeatures": {"ANGLE_FADE": True}}})
-    steep = await project(angleFadeStart=0, angleFadeEnd=1)
-    ed.check(outside(steep) > 0.9, f"surfaces turned from the camera fade to Outside: {outside(steep):.3f}")
-    await ed.call("set_properties", entities=[wall, block], values={"mesh": {M + "shaderFeatures": {"ANGLE_FADE": False}}})
     await project()
     await ed.call("set_properties", entity=cam, values={"transform": {"position": [-2.0, 3.0, 6.0]}})
     moved = pngdiff.stats(await shot(ed), reference, tolerance=24)
     ed.check(moved["fraction_over"] > 0.2, f"the plate stays on the scene when the view moves: {moved}")
+
+    # the angle fade reads each surface's own normal: a far projector at 45 degrees faces the right card and
+    # sees the left one at 85, past the default end of the fade; the view sees both well
+    await ed.call("delete_entities", entities=[wall, block])
+    await ed.call("set_properties", entity=cam, values={"transform": {"position": [0, 0, 10], "rotation": {"euler": [0, 0, 0]}}})
+    cards = [await make_entity(ed, name, "box", position=[x, 0, 0], rotation={"euler": [0, yaw, 0]}, scale=[3, 6, 0.01])
+             for name, x, yaw in (("Steep", -2, -40), ("Facing", 2, 45))]
+    far = 500 * math.sqrt(0.5)
+    lens = {"projectorPosition": [far, 0, far], "projectorRotation": [0, 45, 0], "fieldOfView": 10}
+
+    def middle(img, x) -> list:
+        """the pixels around the middle of the card at x"""
+        width, height, rgba = img
+        cx, cy = round(width / 2 * (1 + x / (10 * math.tan(yfov / 2) * aspect))), height // 2
+        starts = [(row * width + col) * 4 for row in range(cy - 8, cy + 8) for col in range(cx - 8, cx + 8)]
+        return [tuple(rgba[i:i + 3]) for i in starts]
+
+    def is_outside(pixels) -> bool:
+        return all(r > 200 and g < 30 and b < 30 for r, g, b in pixels)
+
+    plain = await project(on=cards, **lens)
+    ed.check(not any(g < 30 for x in (-2, 2) for _, g, _ in middle(plain, x)), "without the fade both cards show the image")
+    faded = await project(on=cards, features={"ANGLE_FADE": True}, **lens)
+    ed.check(is_outside(middle(faded, -2)), f"a surface at 85 degrees is Outside: {middle(faded, -2)[:3]}")
+    ed.check(middle(faded, 2) == middle(plain, 2), f"one that faces the camera keeps the image: {middle(faded, 2)[:3]}")
 
 
 async def test_spec_aa_shimmer(ed: Editor):
