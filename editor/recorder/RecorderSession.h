@@ -169,6 +169,9 @@ namespace jasperengine::editor::recorder {
         void setOnFinished(std::function<void(const Result&)> callback) { onFinished = std::move(callback); }
         // called (main thread) after each recorded frame with the frames recorded so far (MCP get_job)
         void setOnProgress(std::function<void(int64_t)> callback) { onProgress = std::move(callback); }
+        // called (main thread) once a second while a frame waits for its loads, with the frames
+        // recorded so far and what is loading (MCP get_job)
+        void setOnWaiting(std::function<void(int64_t, const std::string&)> callback) { onWaiting = std::move(callback); }
 
     private:
         struct Sink;
@@ -210,6 +213,7 @@ namespace jasperengine::editor::recorder {
         std::mutex mutex;
         std::function<void(const Result&)> onFinished;
         std::function<void(int64_t)> onProgress;
+        std::function<void(int64_t, const std::string&)> onWaiting;
         // the log's last id when it started: the errors logged since are the result's
         uint64_t logCursor = 0;
         // the last time a game frame ran: a recording no frame comes to fails (a held or paused app)
@@ -238,6 +242,7 @@ namespace jasperengine::editor::recorder {
         bool heldBeforeHold = false;
         bool settleGivenUp = false;
         std::chrono::steady_clock::time_point holdStart;
+        std::chrono::steady_clock::time_point waitingSaid;
         std::chrono::steady_clock::time_point settleStart;
 
         bool arm(const Settings& settings, bool fromPlayStart, std::string& error);

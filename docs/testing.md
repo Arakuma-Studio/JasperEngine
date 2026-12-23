@@ -114,6 +114,7 @@ loaded a model in the background while that file exists, so what else loads the 
 committed while that file exists, up to 60 s, after removing `<path>.armed`; with `<path>.cancel` it holds until a cancel of the
 thumbnail work begins, then commits twice, as a step whose warmup committed first does (`test_model_texture_bind.py`).
 `JASPER_TEST_JOB_HOLD=<project-relative file>` keeps a VAT bake, a texture synthesis and a sprite atlas build from finishing while that file exists, so a test cancels one or outlasts a timeout on any machine (`test_bake_vertex_animation.py`, `test_synthesize_texture_tool.py`, `test_sprite_atlas.py`).
+`JASPER_TEST_TEXTURE_COOK_HOLD=<project-relative file>` keeps the editor's texture cooks at work while that file exists (`test_recorder_integrity.py`).
 `JASPER_TEST_TRANSITION_TWIN_SKEW=<coverage>` shifts the CPU evaluation a transition capture's `transition_edges` compares the frames with, for the lint's red path (`tools/mcp/tests/test_contact_sheet.py`).
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor

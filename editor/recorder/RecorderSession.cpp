@@ -28,6 +28,7 @@
 #include "subsystem/UISystem.h"
 #include "texture/Framebuffer.h"
 #include "texture/Texture.h"
+#include "texture/TextureCookQueue.h"
 #include "util/FileUtils.h"
 #include "util/GraphicUtils.h"
 #include "vcs/ProcessExec.h"
@@ -1050,7 +1051,7 @@ void RecorderSession::captureFrame() {
         holdingFrame = true;
         heldBeforeHold = Engine::isSimulationHeld();
         Engine::setSimulationHeld(true);
-        holdStart = settleStart = Clock::now();
+        holdStart = settleStart = waitingSaid = Clock::now();
         return;
     }
     recordFrame();
@@ -1063,14 +1064,19 @@ void RecorderSession::releaseHold() {
 }
 
 // The limits of a hold. Loads may take long, but one that finishes nothing for kLoadLimit fails the
-// recording naming it (a screenshot does the same: never a stand-in). The rest stops being waited
+// recording naming it (a screenshot does the same: never a stand-in); a texture cook at work is
+// progress, however long it takes (one big texture may need minutes). The rest stops being waited
 // for after kSettleLimit, with a warning: objects that report loaded late or never do not stop a
 // recording, and the frames after this one do not wait for them again.
 void RecorderSession::checkHold(const FrameMarks& before) {
     const Clock::time_point now = Clock::now();
-    if (before.created != drawn.created || before.textureEpoch != drawn.textureEpoch) holdStart = now;
+    if (before.created != drawn.created || before.textureEpoch != drawn.textureEpoch || TextureCookQueue::get().isCookingForShown()) holdStart = now;
     if (!drawn.assetsIdle || !before.assetsIdle) {
         settleStart = now;
+        if (onWaiting && now - waitingSaid >= std::chrono::seconds(1)) {
+            waitingSaid = now;
+            if (const std::string loading = describeLoading(); !loading.empty()) onWaiting(recorded, loading);
+        }
         const auto limit = sink->faults.holdLimitMs >= 0 ? std::chrono::milliseconds(sink->faults.holdLimitMs)
                                                          : std::chrono::duration_cast<std::chrono::milliseconds>(kLoadLimit);
         if (now - holdStart > limit) {
@@ -1159,6 +1165,7 @@ void RecorderSession::update() {
             }
             startWarning.clear();
             onProgress = nullptr;
+            onWaiting = nullptr;
             if (onFinished) {
                 auto callback = std::move(onFinished);
                 onFinished = nullptr;

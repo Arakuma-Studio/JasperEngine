@@ -80,6 +80,8 @@ namespace jasperengine { namespace vfx {
         // source that plays by itself (the browser's element) runs between updates. Outside any
         // render pass. False once the video failed (error()).
         bool update(double videoTime, bool loop, double rate);
+        // frees the converted frame's GPU side (a view loss); the next update() converts it again
+        void releaseGpu();
         // the card's texture: null until a frame has been converted
         Texture* texture();
         // the picture's display width / height (1 before the metadata)
