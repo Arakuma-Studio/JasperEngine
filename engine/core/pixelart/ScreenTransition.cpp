@@ -508,7 +508,14 @@ namespace jasperengine::pixelart {
 
         bool ensureProgram(){
             if (!gpu) gpu = new Gpu();
-            if (gpu->loaded) return true;
+            if (gpu->loaded){
+                if (gpu->shader->isCreated()) return true;
+                // the pool destroyed the shader under it (ShaderPool::clear, Engine::clearPools), and
+                // its pipelines with it: made again as on the first use
+                gpu->render.destroy();
+                gpu->shader.reset();
+                gpu->loaded = false;
+            }
             // asked again until it is created: a background build finishes in a later get()
             gpu->shader = ShaderPool::get(ShaderType::TRANSITION, 0);
             if (!gpu->shader || !gpu->shader->isCreated())
@@ -1165,7 +1172,7 @@ namespace jasperengine::pixelart {
     }
 
     bool ScreenTransition::isProgramCreated(){
-        return gpu && gpu->loaded;
+        return gpu && gpu->loaded && gpu->shader->isCreated();
     }
 
 }

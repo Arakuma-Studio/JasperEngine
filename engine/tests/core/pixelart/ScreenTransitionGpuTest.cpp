@@ -67,7 +67,8 @@ namespace {
         }
 
         std::vector<uint8_t> drawn(int& width, int& height){
-            GpuEnvironment::runFrames([]{ return ScreenTransition::isProgramCreated() || !ScreenTransition::needsDraw(); }, 600);
+            EXPECT_TRUE(GpuEnvironment::runFrames([]{ return ScreenTransition::isProgramCreated() || !ScreenTransition::needsDraw(); }, 600))
+                << "the transition's program was never made";
             GpuEnvironment::drawFrames(2);
             Framebuffer& target = GpuEnvironment::target();
             width = int(target.getWidth());
@@ -254,6 +255,46 @@ TEST_F(ScreenTransitionGpu, DISABLED_BenchAHiddenLoadOfManyPrograms){
                 PROGRAMS, LAYERS, width, height, mode ? mode : "adaptive", seconds, frames, longestVisible * 1000.0, steadyMs,
                 creatingFrames, (unsigned long long)mostCreated, holdingFrames);
     EXPECT_TRUE(done);
+}
+
+// The pools cleared under a transition (Engine::clearPools: its shader destroyed): its program is made
+// again, once each time, and it covers the scene as before (#1454: it drew nothing for good)
+TEST_F(ScreenTransitionGpu, DrawsAgainAfterThePoolsAreCleared){
+    TransitionOptions options;
+    options.ink = Vector4(0.2f, 0.4f, 0.6f, 1.0f);
+    ScreenTransition::cover(TransitionKind::FADE, 0.0f, options);
+    auto expectAllInk = [this](const std::string& when){
+        int width = 0, height = 0;
+        const std::vector<uint8_t> rgba = drawn(width, height);
+        int wrong = 0;
+        for (size_t i = 0; i < rgba.size(); i += 4)
+            wrong += (rgba[i] != 51 || rgba[i + 1] != 102 || rgba[i + 2] != 153) ? 1 : 0;
+        EXPECT_FALSE(rgba.empty()) << when;
+        EXPECT_EQ(wrong, 0) << when;
+    };
+    expectAllInk("before the pools are cleared");
+    uint32_t shaders = 0, pipelines = 0;
+    for (int round = 0; round < 3; round++){
+        const std::string when = "clear " + std::to_string(round + 1);
+        Engine::clearPools();
+        EXPECT_TRUE(ScreenTransition::needsDraw()) << when;
+        EXPECT_FALSE(ScreenTransition::isProgramCreated()) << when;
+        expectAllInk(when);
+        EXPECT_TRUE(ScreenTransition::isProgramCreated()) << when;
+        // what the first clear left is what each later one leaves: nothing of the old program stays
+        const sg_stats stats = sg_query_stats();
+        if (round == 0){
+            shaders = stats.total.shaders.alive;
+            pipelines = stats.total.pipelines.alive;
+        }
+        EXPECT_EQ(stats.total.shaders.alive, shaders) << when;
+        EXPECT_EQ(stats.total.pipelines.alive, pipelines) << when;
+    }
+    // idle again, a clear costs nothing: no program until the next transition
+    ScreenTransition::reset();
+    Engine::clearPools();
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(ScreenTransition::isProgramCreated());
 }
 
 // R17: no program before the first transition; made on first use and kept
