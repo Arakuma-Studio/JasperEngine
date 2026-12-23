@@ -12,6 +12,7 @@
 #include "window/EditorModal.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <functional>
 #include <string>
@@ -148,6 +149,43 @@ TEST(Responsive, ATallDialogDoesNotHangOffTheBottom) {
     }
     ASSERT_GT(size.y, 100.0f);
     EXPECT_LE(pos.y + size.y, 800.0f);
+}
+
+TEST(Responsive, ADraggedSplitComesBackWithTheLayout) {
+    PanelContext ui;
+    responsive::registerSplitSettings();
+    float share = 0.35f;
+    int tab = 0;
+    ImVec2 bar;
+    auto draw = [&] {
+        responsive::Split split("##panes", &share, &tab, "A", "B", ImVec2(50, 50), ImVec2(50, 50));
+        if (split.beginFirst()) ImGui::TextUnformatted("a");
+        split.endFirst();
+        bar = ImGui::GetItemRectMin();
+        if (split.beginSecond()) ImGui::TextUnformatted("b");
+        split.endSecond();
+    };
+    ui.findings(ImVec2(600, 400), draw);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddMousePosEvent(bar.x + 2.0f, bar.y + 40.0f);
+    ui.findings(ImVec2(600, 400), draw);
+    io.AddMouseButtonEvent(0, true);
+    ui.findings(ImVec2(600, 400), draw);
+    io.AddMousePosEvent(bar.x + 102.0f, bar.y + 40.0f);
+    ui.findings(ImVec2(600, 400), draw);
+    io.AddMouseButtonEvent(0, false);
+    ui.findings(ImVec2(600, 400), draw);
+    const float dragged = share;
+    ASSERT_GT(dragged, 0.45f);
+
+    const std::string ini = ImGui::SaveIniSettingsToMemory();
+    EXPECT_NE(ini.find("[JasperSplit][Panel/##panes]"), std::string::npos) << ini;
+    // a new session: the window's own default, then the layout
+    share = 0.35f;
+    ImGui::ClearIniSettings();
+    ImGui::LoadIniSettingsFromMemory(ini.c_str(), ini.size());
+    ui.findings(ImVec2(600, 400), draw);
+    EXPECT_NEAR(share, dragged, 0.001f);
 }
 
 TEST(Responsive, ALongTooltipWrapsOnTheScreen) {

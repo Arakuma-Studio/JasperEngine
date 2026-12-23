@@ -12,10 +12,36 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <map>
 #include <numeric>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
+
+namespace {
+
+    // the dragged shares, by "<window>/<split id>"
+    struct SavedShare {
+        float share = 0.5f;
+        bool fromIni = false;   // read since the split was last drawn: it takes the value then
+    };
+
+    std::map<std::string, SavedShare>& savedShares() {
+        static std::map<std::string, SavedShare> shares;
+        return shares;
+    }
+
+    // the name of the window without what changes with its title ("Name###id" is known by the id)
+    std::string splitKey(const char* id) {
+        const std::string window = ImGui::GetCurrentWindow()->RootWindow->Name;
+        const size_t fixed = window.find("###");
+        std::string key = (fixed == std::string::npos ? window : window.substr(fixed)) + "/" + id;
+        std::replace_if(key.begin(), key.end(), [](char c) { return c == ']' || c == '[' || c == '\n'; }, '_');
+        return key;
+    }
+
+}
 
 float responsive::em(float count) {
     return std::floor(ImGui::GetFontSize() * count);
@@ -169,9 +195,30 @@ bool responsive::splitter(const char* id, bool vertical, float length, float tot
     return true;
 }
 
+void responsive::registerSplitSettings() {
+    ImGuiSettingsHandler handler;
+    handler.TypeName = "JasperSplit";
+    handler.TypeHash = ImHashStr("JasperSplit");
+    handler.ClearAllFn = [](ImGuiContext*, ImGuiSettingsHandler*) { savedShares().clear(); };
+    handler.ReadOpenFn = [](ImGuiContext*, ImGuiSettingsHandler*, const char* name) -> void* { return &savedShares()[name]; };
+    handler.ReadLineFn = [](ImGuiContext*, ImGuiSettingsHandler*, void* entry, const char* line) {
+        float share = 0.0f;
+        if (std::sscanf(line, "Share=%f", &share) != 1 || !(share > 0.0f && share < 1.0f)) return;
+        *static_cast<SavedShare*>(entry) = {share, true};
+    };
+    handler.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* self, ImGuiTextBuffer* out) {
+        for (const auto& [name, saved] : savedShares()) out->appendf("[%s][%s]\nShare=%.3f\n\n", self->TypeName, name.c_str(), saved.share);
+    };
+    ImGui::AddSettingsHandler(&handler);
+}
+
 responsive::Split::Split(const char* id, float* share, int* tab, const char* firstName, const char* secondName, const ImVec2& minFirst, const ImVec2& minSecond,
                          float bottomReserve, ImGuiChildFlags childFlags, float defaultShare)
-    : id(id), share(share), tab(tab), minFirst(minFirst), minSecond(minSecond), room(ImGui::GetContentRegionAvail()), childFlags(childFlags), defaultShare(defaultShare) {
+    : id(id), key(splitKey(id)), share(share), tab(tab), minFirst(minFirst), minSecond(minSecond), room(ImGui::GetContentRegionAvail()), childFlags(childFlags), defaultShare(defaultShare) {
+    if (const auto saved = savedShares().find(key); saved != savedShares().end() && saved->second.fromIni) {
+        *share = saved->second.share;
+        saved->second.fromIni = false;
+    }
     const float gap = ImGui::GetStyle().ItemSpacing.x;
     room.y = std::max(1.0f, room.y - bottomReserve);
     panes = paneMode(room, minFirst, minSecond, gap);
@@ -219,7 +266,11 @@ void responsive::Split::endFirst() {
     if (splitter("##splitter", side, side ? room.y : room.x, total, &current, defaultShare, gap)) {
         const float least = (side ? minFirst.x : minFirst.y) / std::max(1.0f, total);
         const float most = 1.0f - (side ? minSecond.x : minSecond.y) / std::max(1.0f, total);
-        if (least <= most) *share = std::clamp(current, least, most);
+        if (least <= most) {
+            *share = std::clamp(current, least, most);
+            savedShares()[key] = {*share, false};
+            ImGui::MarkIniSettingsDirty();
+        }
     }
     if (side) ImGui::SameLine(0.0f, 0.0f);
     ImGui::PopStyleVar();

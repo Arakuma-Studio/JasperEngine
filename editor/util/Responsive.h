@@ -105,7 +105,8 @@ namespace jasperengine::editor::responsive {
         std::vector<Tool> tools;
     };
 
-    // Two panes with a splitter between them that keeps their share when the window is resized.
+    // Two panes with a splitter between them that keeps their share when the window is resized, and from
+    // one session to the next: dragged shares are saved with the window layout (registerSplitSettings).
     //
     //   static float share = 0.3f; static int tab = 0;
     //   Split split("##panes", &share, &tab, "List", "Preview", ImVec2(em(12), em(8)), ImVec2(em(16), em(10)));
@@ -123,6 +124,7 @@ namespace jasperengine::editor::responsive {
 
     private:
         const char* id;
+        std::string key;   // in the saved shares
         float* share;
         int* tab;
         ImVec2 minFirst;
@@ -135,6 +137,10 @@ namespace jasperengine::editor::responsive {
         bool firstOpen = false;
         bool secondOpen = false;
     };
+
+    // Saves the dragged shares of every Split in ImGui's ini ([JasperSplit][<window>/<id>] Share=0.350), so
+    // they come back with the layout. Once per ImGui context, before an ini is loaded
+    void registerSplitSettings();
 
     // A splitter between two regions, `length` long, easy to grab (wider than it looks); double-click
     // puts *share back to defaultShare. vertical: the bar stands upright. True while it changes *share
