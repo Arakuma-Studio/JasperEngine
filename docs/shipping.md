@@ -402,8 +402,9 @@ selection with **Exclude From Build** and **Always Include in Build** (each one 
 
 A font only Realtime Title Art documents use ships as a subset, under both modes, and the whole
 font stays out. It ships whole too when a component names it (a Title Art override included), when
-a shipped document no scene places reads it, or when Always Include names it: add it there if a
-script sets it by a path it builds.
+a shipped document no scene places reads it, when a path a script builds may name it (see below),
+or when Always Include names it: add it there if only C++, a data file or a path joined across
+functions names it. The export log says when a whole font is left out.
 
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):

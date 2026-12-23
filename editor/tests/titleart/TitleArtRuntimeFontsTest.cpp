@@ -34,6 +34,10 @@ namespace {
     constexpr const char* OVERRIDE_FONT = "assets/fonts/Event.otf";   // named by the document and by a prefab's override
     constexpr const char* OVERRIDE_DOC = "assets/titles/event.titleart";
     constexpr const char* SCRIPT_DOC = "assets/titles/script.titleart";   // reads FONT, in no scene
+    // each named by its document and by a path Menu.lua builds, the first too broad to tell a folder by
+    struct BuiltPathFont { const char* font; const char* document; };
+    constexpr BuiltPathFont BUILT_PATH_FONTS[] = {{"menus/Broad.otf", "assets/titles/broad.titleart"},
+                                                  {"assets/menu/Narrow.otf", "assets/titles/narrow.titleart"}};
 
     struct TitleArtRuntimeFontsHeadless {
         bool ready = false;
@@ -70,6 +74,14 @@ namespace {
             for (const char* file : {DOC, SCRIPT_DOC}) std::ofstream(out.dir / file) << titleart::writeTitleArt(doc);
             doc.layers()[0]["font"]["path"] = OVERRIDE_FONT;
             std::ofstream(out.dir / OVERRIDE_DOC) << titleart::writeTitleArt(doc);
+            for (const BuiltPathFont& built : BUILT_PATH_FONTS) {
+                fs::create_directories((out.dir / built.font).parent_path());
+                fs::copy_file(out.dir / FONT, out.dir / built.font);
+                doc.layers()[0]["font"]["path"] = built.font;
+                std::ofstream(out.dir / built.document) << titleart::writeTitleArt(doc);
+            }
+            std::ofstream(out.dir / "Menu.lua") << "function setFace(title, name)\n    title.font = \"menus/\" .. name .. \".otf\"\n"
+                                                   "    title.font = \"assets/menu/\" .. name .. \".otf\"\nend\n";
             fs::create_directories(out.dir / "prefabs");
             std::ofstream(out.dir / "prefabs" / "Event.prefab")
                 << "type: Prefab\nversion: 12\nguid: 5f0a6c1e2d3b4a59876e5d4c3b2a1920\nnextEntity: 2\nroot: 1\nmembers:\n  - type: Entity\n    entity: 1\n    name: Event\n"
@@ -158,6 +170,8 @@ TEST(TitleArtRuntimeFonts, AFontAnOverrideNamesShipsWholeBesideTheSubset) {
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.shipped.size(), 2u);
     EXPECT_FALSE(fs::exists(build / FONT)) << "only documents name it: the shipped one names its subset now, the other is not in the build";
+    for (const std::string& line : result.shipped)
+        EXPECT_EQ(line.find("the whole font is left out") != std::string::npos, line.rfind(FONT, 0) == 0) << line;
     EXPECT_TRUE(fs::exists(build / OVERRIDE_FONT));
 }
 
@@ -188,6 +202,25 @@ TEST(TitleArtRuntimeFonts, AFontInAlwaysIncludeShipsWholeBesideTheSubset) {
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.shipped.size(), 1u) << "the document still names its subset";
     EXPECT_TRUE(fs::exists(build / FONT));
+}
+
+// A path a script builds is no reference the index can follow, but Referenced Only keeps what it may name: so does this
+TEST(TitleArtRuntimeFonts, AFontAPathBuiltAtRuntimeMayNameShipsWholeBesideTheSubset) {
+    ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
+    titleArtRuntimeFontsHeadless().project->getAssetIndex().waitUntilReady();
+    for (const BuiltPathFont& built : BUILT_PATH_FONTS) {
+        const fs::path build = buildAssets();
+        fs::create_directories((build / built.font).parent_path());
+        fs::copy_file(titleArtRuntimeFontsHeadless().dir / built.font, build / built.font);
+        fs::copy_file(titleArtRuntimeFontsHeadless().dir / built.document, build / built.document);
+        TitleArtExportPlan plan;
+        plan.runtimeTitles.insert(built.document);
+        const TitleArtFontShipResult result = shipTitleArtFonts(titleArtRuntimeFontsHeadless().project.get(), plan, build);
+        ASSERT_TRUE(result.ok) << result.error;
+        ASSERT_EQ(result.shipped.size(), 1u);
+        EXPECT_EQ(result.shipped[0].find("left out"), std::string::npos) << result.shipped[0];
+        EXPECT_TRUE(fs::exists(build / built.font)) << built.font;
+    }
 }
 
 TEST(TitleArtRuntimeFonts, BakedOnlyTitlesShipNoFont) {

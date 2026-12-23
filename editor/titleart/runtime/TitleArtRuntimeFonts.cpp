@@ -42,13 +42,13 @@ namespace {
         return bytes.size() >= 4 && bytes[0] == 't' && bytes[1] == 't' && bytes[2] == 'c' && bytes[3] == 'f';
     }
 
-    // Nothing in the build reads the whole font: no component, page or script names it, nor Always Include (a script
-    // may build its path), and every shipped document that does names its subset (one only a script or a Visual
+    // Nothing in the build reads the whole font: no component, page or script names it, no path a script builds may,
+    // nor does Always Include, and every shipped document that does names its subset (one only a script or a Visual
     // Effect loads is in no plan, so it keeps the font's own path)
     bool onlyRelinkedTitlesRead(const Project* project, const ShippedFont& font, const std::string& path, const std::string& assetsPrefix, const fs::path& assetsDst){
         if (buildglob::firstMatch(project->getAssetStripping().alwaysInclude, assetsPrefix + path)) return false;
         const AssetIndex& index = project->getAssetIndex();
-        if (!index.isOpen() || !index.isReady()) return false;
+        if (!index.isOpen() || !index.isReady() || index.anyRuntimePathTo(assetsPrefix + path)) return false;
         const std::vector<DepEdge> edges = index.referencesTo(Guid::parse(font.asset.guid), assetsPrefix + path, false, SIZE_MAX);
         if (edges.empty()) return false;
         std::error_code ec;
@@ -164,13 +164,15 @@ TitleArtFontShipResult editor::shipTitleArtFonts(Project* project, const TitleAr
             return result;
         }
         for (const std::string& document : font.documents) relinks[document][path] = subsetPath;
-        if (onlyRelinkedTitlesRead(project, font, path, assetsPrefix, assetsDst)) fs::remove(assetsDst / path, ec);
+        const bool wholeLeftOut = onlyRelinkedTitlesRead(project, font, path, assetsPrefix, assetsDst);
+        if (wholeLeftOut) fs::remove(assetsDst / path, ec);
         TitleFontCredit credit = titleFontCredit(info, assetsPrefix + subsetPath, true);
         if (subset.renamed) credit.family = subset.family;
         result.credits.push_back(credit);
         result.shipped.push_back(path + " -> " + subsetPath + " (" + std::to_string(font.characters.size()) + " characters, " +
                                  std::to_string(subset.glyphs) + " glyphs, " + std::to_string(subset.bytes.size() / 1024) + " KiB of " +
-                                 std::to_string(bytes.size() / 1024) + " KiB" + (subset.renamed ? ", renamed (Reserved Font Name)" : "") + ")");
+                                 std::to_string(bytes.size() / 1024) + " KiB" + (subset.renamed ? ", renamed (Reserved Font Name)" : "") + ")" +
+                                 (wholeLeftOut ? "; the whole font is left out: only Title Art documents name it (Always Include in Build keeps it)" : ""));
         result.bytesAfter += subset.bytes.size();
     }
 
