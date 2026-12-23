@@ -1,0 +1,81 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// When a screenshot's waits give up (#1441): a given timeout_seconds is a wall-clock cap; the
+// default one waits on past its 30 s while its progress stamp moves, gives up after 10 frames in a
+// row without progress, and always before 110 s.
+
+#include <gtest/gtest.h>
+
+#include "mcp/tools/CaptureDeadline.h"
+
+#include <cstdint>
+
+namespace CaptureDeadlineTest_cpp {
+
+using jasperengine::editor::mcp::CaptureDeadline;
+
+namespace {
+
+    // a wait started at 1 s, stamp 100; frames 3 s apart (software GL under load), each one check
+    struct Wait {
+        CaptureDeadline d;
+        long long now = 1000;
+        explicit Wait(bool explicitLimit) {
+            d.limitMs = 30000;
+            d.explicitLimit = explicitLimit;
+            d.start(now, 100);
+        }
+        bool frameWith(uint64_t stamp, long long ms = 3000) {
+            now += ms;
+            return d.expired(now, stamp);
+        }
+        long long waited() const { return now - 1000; }
+    };
+
+}
+
+TEST(CaptureDeadline, KeepsWaitingPastItsTimeWhileItsWorkMoves) {
+    Wait w(false);
+    // shaders made one after another for a minute (the first shot of new variants)
+    uint64_t stamp = 100;
+    while (w.waited() < 66000)
+        EXPECT_FALSE(w.frameWith(++stamp)) << "at " << w.waited() << " ms";
+}
+
+TEST(CaptureDeadline, ASecondRoundOfWorkAfterASettledFrameKeepsIt) {
+    Wait w(false);
+    uint64_t stamp = 100;
+    while (w.waited() < 30000) EXPECT_FALSE(w.frameWith(++stamp));
+    // settled for a few frames, then a frame asks for more shaders
+    for (int i = 0; i < CaptureDeadline::kStalledFrames - 2; i++) EXPECT_FALSE(w.frameWith(stamp));
+    for (int i = 0; i < 5; i++) EXPECT_FALSE(w.frameWith(++stamp)) << "the second round counts again";
+    for (int i = 0; i < CaptureDeadline::kStalledFrames - 1; i++) EXPECT_FALSE(w.frameWith(stamp));
+    EXPECT_TRUE(w.frameWith(stamp)) << "then 10 frames without progress";
+}
+
+TEST(CaptureDeadline, GivesUpAfterTenFramesWithoutProgress) {
+    Wait w(false);
+    // nothing moves: a view that never settles fails at about 30 s, as before
+    while (w.waited() + 3000 < 30000) EXPECT_FALSE(w.frameWith(100));
+    EXPECT_TRUE(w.frameWith(100)) << "at " << w.waited() << " ms";
+    EXPECT_LE(w.waited(), 33000);
+}
+
+TEST(CaptureDeadline, EndsAtItsCapWithItsWorkStillMoving) {
+    Wait w(false);
+    uint64_t stamp = 100;
+    while (w.waited() + 3000 < CaptureDeadline::kMaxMs) EXPECT_FALSE(w.frameWith(++stamp));
+    EXPECT_TRUE(w.frameWith(++stamp)) << "never past 110 s in all";
+    EXPECT_EQ(w.d.armMs(1000), CaptureDeadline::kMaxMs);
+}
+
+TEST(CaptureDeadline, AGivenTimeoutIgnoresProgress) {
+    Wait w(true);
+    uint64_t stamp = 100;
+    while (w.waited() + 3000 < 30000) EXPECT_FALSE(w.frameWith(++stamp));
+    EXPECT_TRUE(w.frameWith(++stamp)) << "a wall-clock cap, as always";
+    EXPECT_EQ(w.d.armMs(1000), 30000);
+}
+
+}  // namespace CaptureDeadlineTest_cpp

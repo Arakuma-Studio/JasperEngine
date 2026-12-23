@@ -1176,7 +1176,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # a second try when the first fails: on a cache miss the action downloads the installer, and its
       # HEAD check of the URL has no retry of its own
-      - uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8 # v1.8.1
+      - uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1.8.2
         id: vulkan-sdk
         if: matrix.part == 'engine-vulkan'
         continue-on-error: true
@@ -1185,7 +1185,7 @@ jobs:
           install_runtime: false
           cache: true
           cache_save_if: ${{ github.event_name == 'push' }}
-      - uses: jakoch/install-vulkan-sdk-action@7fe84289ddbf750f7eff9f8e4588e600e1dd06c8 # v1.8.1
+      - uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1.8.2
         if: steps.vulkan-sdk.outcome == 'failure'
         with:
           vulkan_version: 1.3.296.0
