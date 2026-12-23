@@ -28,6 +28,7 @@ namespace jasperengine {
         bool begin(int status, const HttpHeaders& headers, const std::string& url);
         bool write(const char* bytes, size_t count);
         std::deque<Item> take();
+        bool wantsHeadersOrChunks() const { return wantHeaders || chunks; }
 
         std::string error;
         std::string lastId;

@@ -7,7 +7,7 @@
 
 #include "net/HttpBackend.h"
 #include "util/Base64.h"
-#include "util/Sha1.h"
+#include "util/Sha1Digest.h"
 #include "util/StringUtils.h"
 
 #if defined(_WIN32)

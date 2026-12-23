@@ -2313,7 +2313,7 @@ set(JASPERENGINE_SRCS
     core/util/NumberText.cpp
     core/util/PostColorLut.cpp
     core/util/Scheduler.cpp
-    core/util/Sha1.cpp
+    core/util/Sha1Digest.cpp
     core/util/Sha256.cpp
     core/util/STBText.cpp
     core/util/TextAlignment.cpp

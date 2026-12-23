@@ -12,10 +12,14 @@ import asyncio
 import base64
 import hashlib
 import json
+import ssl
 import struct
+import subprocess
+import tempfile
 import threading
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 from harness import Editor
 from htmlui_pixels import decode_png
@@ -495,6 +499,57 @@ async def echo_bytes(reader, writer):
         writer.close()
 
 
+def untrusted_server_context() -> ssl.SSLContext:
+    # Serve a matching leaf without its issuer. A name match alone must never suffice.
+    with tempfile.TemporaryDirectory() as folder:
+        def openssl(*args):
+            subprocess.run(["openssl", *args], cwd=folder, check=True, capture_output=True)
+
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                "-subj", "/CN=Jasper Test Issuer", "-keyout", "ca.key", "-out", "ca.pem")
+        openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1",
+                "-keyout", "leaf.key", "-out", "leaf.csr")
+        root = Path(folder)
+        (root / "extensions").write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n")
+        openssl("x509", "-req", "-days", "1", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+                "-set_serial", "1", "-extfile", "extensions", "-out", "leaf.pem")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(root / "leaf.pem", root / "leaf.key")
+        return context
+
+
+async def check_untrusted_issuer(ed: Editor):
+    received = []
+
+    async def observe(reader, writer):
+        try:
+            if await reader.read(1):
+                received.append("client sent application data")
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    context = await asyncio.to_thread(untrusted_server_context)
+    async with await asyncio.start_server(observe, "127.0.0.1", 0, ssl=context) as server:
+        await lua(ed, '''
+            untrusted = {}
+            local port = %d
+            local function options(key)
+                return {tls=true, onOpen=function(s) untrusted[key]="accepted"; s:close() end,
+                        onError=function(code) untrusted[key]=code end}
+            end
+            Tcp.connect("127.0.0.1",port,options("tcp"))
+            WebSocket.connect("wss://127.0.0.1:"..port.."/",options("wss"))
+            Http.get("https://127.0.0.1:"..port.."/",{http1=true},function(r)
+                untrusted.http=r.ok and "accepted" or r.errorCode
+            end)
+        ''' % server.sockets[0].getsockname()[1])
+        await ed.call("wait", **{"until": "untrusted.tcp and untrusted.wss and untrusted.http ~= nil", "timeout_seconds": 10})
+        ed.check_eq(await lua(ed, "return untrusted.tcp, untrusted.wss, untrusted.http"), ["tls", "tls", "tls"])
+        ed.check_eq(received, [])
+
+
 async def test_client_sockets(ed: Editor):
     ed.require_tools("play", "wait", "eval_lua", "configure_game_view", "get_play_state")
     server, base = start_server()
@@ -626,6 +681,7 @@ async def test_client_sockets(ed: Editor):
                 "close": [3001, "left", True, 1], "/oversize": "too_large", "/oversize-closed": [1009, False],
                 "/bad-text": "protocol", "/bad-text-closed": [1007, False],
             })
+            await check_untrusted_issuer(ed)
             await ed.call("configure_game_view", network="offline")
             await lua(ed, 'WebSocket.connect("wss://example.invalid/", {onError=function(c) offlineSocket=c end})')
             await lua(ed, r'''

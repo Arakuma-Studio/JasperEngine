@@ -97,7 +97,9 @@ namespace jasperengine::sockets {
                 policy.pvExtraPolicyPara = &data;
                 CERT_CHAIN_POLICY_STATUS result{};
                 result.cbSize = sizeof(result);
-                valid = CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &result) && result.dwError == 0;
+                // A TLS provider can report policy success even for an incomplete chain.
+                valid = chain->TrustStatus.dwErrorStatus == CERT_TRUST_NO_ERROR &&
+                        CertVerifyCertificateChainPolicy(CERT_CHAIN_POLICY_SSL, chain, &policy, &result) && result.dwError == 0;
                 CertFreeCertificateChain(chain);
             }
             CertFreeCertificateContext(peer);

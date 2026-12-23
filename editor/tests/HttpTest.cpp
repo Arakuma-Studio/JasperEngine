@@ -1087,6 +1087,12 @@ TEST_F(HttpTest, GzipIsDecodedTransparently) {
     std::string expected;
     for (int i = 0; i < 100; i++) expected += "gzip body ";
     EXPECT_EQ(text(r.body), expected);
+
+    ASSERT_EQ(lua("inflated=''; complete=nil; Http.get('" + server->url("/gzip") + "', "
+                  "{http1=false, onChunk=function(c) inflated=inflated..c end}, function(r) complete=r end)"), "");
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("complete ~= nil"); }));
+    EXPECT_TRUE(luaTrue("complete.ok"));
+    EXPECT_EQ(luaValue("inflated"), expected);
 }
 
 // 17
@@ -1237,6 +1243,13 @@ TEST_F(HttpTest, TlsVerificationIsOnByDefault) {
     EXPECT_FALSE(r.ok);
     EXPECT_EQ(r.errorCode, "tls") << r.error;
 
+    auto direct = desc;
+    direct.http1 = true;
+    direct.connectTimeout = 5;
+    r = run(direct);
+    EXPECT_FALSE(r.ok);
+    EXPECT_EQ(r.errorCode, "tls") << r.error;
+
     desc.verifyTls = false;
     r = run(desc);
     ASSERT_TRUE(r.ok) << r.error;
@@ -1356,6 +1369,33 @@ TEST_F(HttpTest, DeliversChunksWithoutRetainingTheBodyAndStopsAtTheQueueLimit) {
     EXPECT_EQ(run(desc).errorCode, "unsupported");
 }
 
+TEST_F(HttpTest, AShortTextChunkCanUnblockTheServer) {
+    auto desc = get("/held-chunk");
+    desc.timeout = 5;
+    std::string received;
+    desc.listeners.onChunk = [&](const std::string& bytes) { received += bytes; };
+    const auto result = start(desc);
+    EXPECT_TRUE(jaspertest::waitForHttp([&] { return received == "data: start\n\n" || result->calls != 0; }));
+    EXPECT_EQ(result->calls, 0);
+    EXPECT_EQ(received, "data: start\n\n");
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return result->calls != 0; }));
+    EXPECT_TRUE(result->response.ok);
+    EXPECT_EQ(received, "data: start\n\ndata: end\n\n");
+}
+
+TEST_F(HttpTest, LuaReceivesAnEventBeforeTheServerEndsTheStream) {
+    ASSERT_EQ(lua("events={}; final=nil; Http.get('" + server->url("/held-event") + "', "
+                  "{timeout=5, onEvent=function(e) table.insert(events,e.data) end}, function(r) final=r end)"), "");
+    EXPECT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("#events > 0 or final ~= nil"); }));
+    EXPECT_TRUE(luaTrue("final == nil"));
+    EXPECT_EQ(luaValue("table.concat(events)"), "start");
+    server->releaseHeld();
+    ASSERT_TRUE(jaspertest::waitForHttp([&] { return luaTrue("final ~= nil"); }));
+    EXPECT_TRUE(luaTrue("final.ok"));
+    EXPECT_EQ(luaValue("table.concat(events, ',')"), "start,end");
+}
+
 TEST_F(HttpTest, LuaEventSourceResumesAtLastEventIdAndStopsOnNoContent) {
     const auto url = server->url("/event-source");
     ASSERT_EQ(lua("events={}; final=nil; eventAttempts=0; "
@@ -1454,6 +1494,7 @@ TEST_F(HttpTest, LuaCustomMethodsFormsHeadersAndMultipartAreByteExact) {
     EXPECT_FALSE(lua("Http.encodeMultipart({{name='field\\rx',value=1}})").empty());
     EXPECT_FALSE(lua("Http.encodeMultipart({{name='x',data='--bound'}},'bound')").empty());
     EXPECT_FALSE(lua("Http.get('https://game.test/',{query={{'key',1},other=2}})").empty());
+    EXPECT_FALSE(lua("Http.request{url='https://game.test/',http1=false,method='GET',body='ignored'}").empty());
     EXPECT_FALSE(lua("Http.get('https://game.test/',{headers={{'Name','first','ignored'}}})").empty());
     EXPECT_FALSE(lua("Http.get('https://game.test/',{sensitiveHeaders={'Name',secret='Other'}})").empty());
     EXPECT_FALSE(lua("Http.get('https://game.test/',{sensitiveHeaders={'invalid name'}})").empty());

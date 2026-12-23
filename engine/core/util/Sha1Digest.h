@@ -1,8 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-#ifndef JASPERENGINE_SHA1_H
-#define JASPERENGINE_SHA1_H
+#ifndef JASPERENGINE_SHA1_DIGEST_H
+#define JASPERENGINE_SHA1_DIGEST_H
 
 #include <array>
 #include <cstdint>

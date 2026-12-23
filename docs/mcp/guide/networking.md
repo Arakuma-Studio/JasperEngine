@@ -4,11 +4,10 @@ Served as `jasper://docs/networking`. Use `Http` for HTTP(S), `WebSocket` for pe
 connections across platforms, `Tcp` and `Udp` for native sockets, and `WebTransport` for
 supporting browsers. `Network.peer` adds optional multiplayer channels. No game C++ is required.
 
-Each platform uses its own HTTP stack, so TLS, certificates, proxies and IPv6 come from the OS:
-Linux the system libcurl (`libcurl.so.4`, installed on every desktop distribution; without it
-`Http.isAvailable()` is false and requests fail with `unsupported`), Windows WinHTTP, macOS and
-iOS NSURLSession, Android OkHttp, Web the browser's `fetch()`. Editor Play uses the
-desktop's.
+The default HTTP stacks are libcurl on Linux, WinHTTP on Windows, NSURLSession on macOS and
+iOS, OkHttp on Android and `fetch()` in browsers. Progressive reads on Windows, macOS and iOS
+can use a direct HTTP/1.1 connection. Editor Play uses the desktop's stack. Without libcurl on
+Linux, `Http.isAvailable()` is false and requests fail with `unsupported`.
 
 ## The rules
 
@@ -62,7 +61,7 @@ desktop's.
 | Key | Type, default | Meaning |
 |---|---|---|
 | `headers` | `{["Name"] = "value"}` or `{{"Name", "value"}, ...}` | By default the stack manages `Host`, `Content-Length`, `Transfer-Encoding`, `Connection` and `Accept-Encoding`. Overrides log a warning or fail with `strictHeaders`. |
-| `http1` | boolean, false | Direct native HTTP/1.1 with exact fields and framing. Check `Network.capabilities().http1`. |
+| `http1` | boolean, automatic | True for exact native HTTP/1.1 fields and framing. False forces the platform stack. Check `Network.capabilities().http1`. |
 | `query` | Map of strings, numbers or booleans, or ordered pairs | Appends percent-encoded values to the URL. |
 | `body` | string | the raw body (binary-safe), for `request`; `Content-Type: application/octet-stream` unless set. |
 | `json` | any JSON value | encoded with `Json.encode` (an encode error raises: it is a bug), `Content-Type: application/json` unless set. |
@@ -164,6 +163,16 @@ self.feed = Http.get("https://game.example/scores", {
     onRetry = function(response, delay, request) self.retryIn = delay end
 }, function(response) self.feed = nil end)
 ```
+
+With `onHeaders` or `onChunk`, the default on iOS, macOS and Windows uses a direct HTTP/1.1
+connection and requests uncompressed data. Normal header rules still apply. NSURLSession
+can buffer short chunks, and WinHTTP under Wine can report a 103 response as final.
+Set `http1 = false` to force the platform stack for automatic decompression, a system
+proxy or HTTP/2. With TLS verification disabled, only the platform stack is available.
+
+On HTML5, `onHeaders` runs when Fetch exposes the response. Firefox can wait for the first
+byte of the body. Have the server send the start of the body before waiting for a client
+acknowledgment, or use a WebSocket for two-way messages.
 
 With `onEvent` the timeout defaults to 0. With either streaming handler text and binary
 responses default to `retainBody = false` so long feeds can run without accumulating the body.
@@ -533,7 +542,10 @@ streams and WebSockets need no packet acknowledgements.
   separates repeated `Set-Cookie` fields combined by NSURLSession, keeping expiry dates intact.
 - **Linux**: needs the system libcurl (`libcurl.so.4` or `libcurl-gnutls.so.4`; Debian/Ubuntu
   `libcurl4`). Certificates are the distribution's.
-- **Windows**: WinHTTP (asynchronous), the system proxy and certificate store, TLS 1.2 and 1.3.
+- **Windows** uses the system certificate store. WinHTTP follows the system proxy. Direct
+  HTTP/1.1 uses Schannel for TLS. Under Wine, if an HTTPS response ends only by closing the
+  connection, Lua can receive the bytes and then report `network`. Use `Content-Length` or
+  chunked transfer coding on the server, or set `http1 = false` to use WinHTTP in Lua.
 
 ## Testing (editor and MCP)
 

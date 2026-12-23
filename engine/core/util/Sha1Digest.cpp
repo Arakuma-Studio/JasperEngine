@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-#include "util/Sha1.h"
+#include "util/Sha1Digest.h"
 
 #include <vector>
 

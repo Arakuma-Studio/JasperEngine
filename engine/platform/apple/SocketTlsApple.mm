@@ -101,7 +101,11 @@ namespace jasperengine::sockets {
                 nw_connection_set_state_changed_handler(connection, ^(nw_connection_state_t state, nw_error_t error) {
                     std::lock_guard<std::mutex> lock(shared->mutex);
                     if (state == nw_connection_state_ready) shared->ready = true;
-                    if (state == nw_connection_state_failed || state == nw_connection_state_cancelled){
+                    // A certificate rejection can arrive as waiting with a TLS error.
+                    // Keep waiting for path changes only when the handshake has not failed.
+                    const bool tlsError = state == nw_connection_state_waiting && error &&
+                                          nw_error_get_error_domain(error) == nw_error_domain_tls;
+                    if (tlsError || state == nw_connection_state_failed || state == nw_connection_state_cancelled){
                         shared->failed = true;
                         if (error) shared->detail = "Network.framework connection failed (" + std::to_string(nw_error_get_error_code(error)) + ")";
                     }

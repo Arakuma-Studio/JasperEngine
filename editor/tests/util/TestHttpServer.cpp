@@ -444,6 +444,12 @@ void TestHttpServer::serve(int socket){
                         "HTTP/1.1 200 OK\r\nX-Test: final\r\nContent-Length: 4\r\n\r\n");
         released.wait();
         if (!stopping.isSet()) sendAll(socket, "body");
+    } else if (path == "/held-event" || path == "/held-chunk"){
+        const std::string last = "data: end\n\n";
+        const auto reply = response(200, "data: start\n\n" + last, path == "/held-event" ? "text/event-stream" : "text/plain");
+        sendAll(socket, reply.substr(0, reply.size() - last.size()));
+        released.wait();
+        if (!stopping.isSet()) sendAll(socket, last);
     } else if (path == "/event-source"){
         if (request.header("last-event-id") == "9") {
             sendAll(socket, response(204, "", "text/event-stream"));

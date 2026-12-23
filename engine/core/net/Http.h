@@ -115,7 +115,9 @@ namespace jasperengine {
         std::string cache = "no-store";          // browser fetch
         std::vector<std::string> sensitiveHeaders; // strip on cross-origin redirects
         bool strictHeaders = false;
-        bool http1 = false;                       // native, direct HTTP/1.1 with ordered fields and explicit framing
+        // True for exact HTTP/1.1 fields, false for the platform stack. On Apple and
+        // Windows, verified requests stream headers and chunks directly by default.
+        std::optional<bool> http1;
         bool preserveMethodCase = false;
         bool retainBody = true;                   // false for unbounded streams
         size_t maxPendingBytes = 4u << 20;        // undelivered chunks / SSE events

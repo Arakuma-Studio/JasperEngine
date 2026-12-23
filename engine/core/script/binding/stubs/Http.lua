@@ -51,9 +51,9 @@
 ---@field cache? "default"|"no-store"|"reload"|"no-cache"|"force-cache"|"only-if-cached" # Browser fetch, default no-store
 ---@field sensitiveHeaders? string[] # Additional headers removed on a change of origin
 ---@field strictHeaders? boolean # Fail when a requested header is reserved
----@field http1? boolean # Direct native HTTP/1.1 with ordered headers, custom Host and framing. Always verifies TLS
+---@field http1? boolean # True for exact native HTTP/1.1 fields and verified TLS. False forces the platform stack. Apple and Windows stream headers and chunks directly by default
 ---@field preserveMethodCase? boolean # Keep custom method spelling where supported
----@field onHeaders? fun(status: integer, headers: table<string, string>, url: string, request: HttpRequest)
+---@field onHeaders? fun(status: integer, headers: table<string, string>, url: string, request: HttpRequest) # Runs before onChunk. Browsers can wait for the first body byte
 ---@field onChunk? fun(bytes: string, request: HttpRequest) # Progressive binary chunks, boundaries can vary
 ---@field onEvent? fun(event: HttpServerEvent, request: HttpRequest) # Parse a text/event-stream response. Defaults to no timeout
 ---@field retainBody? boolean # Defaults to false for text/binary with onChunk or onEvent

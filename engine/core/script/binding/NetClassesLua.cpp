@@ -650,10 +650,10 @@ namespace {
         if (call == Call::Request && !hasUrl){
             return pushRaise(L, fn + ": options.url is missing");
         }
-        if (call == Call::Request && desc.method == "GET" && optionsBody && !desc.http1){
+        if (call == Call::Request && desc.method == "GET" && optionsBody && !desc.http1.value_or(false)){
             return pushRaise(L, fn + ": a GET request has no body (set method, e.g. \"POST\")");
         }
-        if (call == Call::Request && desc.method == "HEAD" && optionsBody && !desc.http1){
+        if (call == Call::Request && desc.method == "HEAD" && optionsBody && !desc.http1.value_or(false)){
             return pushRaise(L, fn + ": a HEAD request has no body");
         }
 

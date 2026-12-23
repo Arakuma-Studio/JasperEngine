@@ -711,6 +711,36 @@ CASES = [
     },
     # ---- Client networking
     {
+        "id": "guard_network_apple_streams",
+        "kind": "guard",
+        "what_happened": "The guide did not say how a Lua game can choose between early headers and the "
+                         "system HTTP stack on Apple devices.",
+        "text_at_issue": "jasper://docs/networking, Progressive reads, server-sent events and retries",
+        "source": "docs/mcp/guide/networking.md and editor/tests/HttpTest.cpp",
+        "prompt": "Read the networking guide. My iOS game uses onHeaders and the default TLS settings. "
+                  "Which HTTP version delivers the headers by default? Give the option and value to request "
+                  "Apple's system stack instead, and name that stack. Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"1\.1", r"http1\W{1,15}false", r"URLSession"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_browser_streams",
+        "kind": "guard",
+        "what_happened": "The server waited for an acknowledgment from onHeaders before starting the body, "
+                         "but Firefox had not exposed the response yet.",
+        "text_at_issue": "jasper://docs/networking, Progressive reads, server-sent events and retries",
+        "source": "docs/mcp/guide/networking.md and engine/platform/emscripten/HttpBackendWeb.cpp",
+        "prompt": "Read the networking guide. My HTML5 client acknowledges in onHeaders and the server waits "
+                  "for that before sending the body. In Firefox it stalls. Which browser API is involved, "
+                  "what should the server send first and which connection suits two-way messages? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(?i)fetch", r"(?i)body", r"(?i)first\s+(?:body\s+)?byte", r"(?i)websocket"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_network_browser_transport",
         "kind": "guard",
         "what_happened": "The networking guide listed WebSockets as unavailable and only described Http. Raw UDP needs "
@@ -818,6 +848,22 @@ CASES = [
                    "must_not_call": ["write_file", "eval_lua"],
                    "reply_must": [r"webTransportHeaders", r"webTransportProtocols", r"unsupported",
                                   r"(?i)WT-Available-Protocols", r"\bprotocols\b", r"\.protocol\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_windows_streams",
+        "kind": "guard",
+        "what_happened": "Under Wine a direct HTTPS stream delivered all its bytes, then reported a network "
+                         "error when the server signalled the end by closing the connection.",
+        "text_at_issue": "jasper://docs/networking, Platforms",
+        "source": "docs/mcp/guide/networking.md and engine/platform/win/SocketTlsWin.cpp",
+        "prompt": "Read the networking guide. My Windows game runs under Wine. With onChunk, the HTTPS "
+                  "server closes the connection after the last byte and Lua reports network. Which option "
+                  "and value switch the client to the system stack? Name that stack and both ways the server "
+                  "can mark the end of the body instead. Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"http1\W{1,15}false", r"WinHTTP", r"(?i)Content-Length", r"(?i)chunked"]},
         "max_turns": 10,
     },
     # ---- S48 Pixel FX: sprite effects (material presets and library:sprite features)

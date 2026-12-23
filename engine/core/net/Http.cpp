@@ -325,7 +325,7 @@ HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string&
     credentials = std::move(desc.credentials);
     cache = std::move(desc.cache);
     strictHeaders = desc.strictHeaders;
-    http1 = desc.http1;
+    http1 = desc.http1.value_or(false);
     for (auto& name : m_sensitiveHeaders) name = HttpUtil::lower(name);
     hasSensitiveHeaders = !m_sensitiveHeaders.empty();
     maxRedirects = std::max(0, desc.maxRedirects);
@@ -371,6 +371,15 @@ HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string&
 #endif
         }
     }
+#if defined(__APPLE__) || defined(_WIN32)
+    // NSURLSession may buffer headers and short chunks. Some WinHTTP implementations
+    // deliver 103 as final. Read the wire directly for progressive callbacks, keeping
+    // the usual request defaults and asking for uncompressed bytes.
+    if (!desc.http1.has_value() && verifyTls && m_stream && m_stream->wantsHeadersOrChunks()){
+        http1 = true;
+        if (!m_resumeOffset) headers.emplace_back("Accept-Encoding", "identity");
+    }
+#endif
 }
 
 HttpTransfer::~HttpTransfer(){
@@ -1312,27 +1321,27 @@ namespace jasperengine {
             if (!desc.retainBody && (desc.responseType == HttpResponseType::Texture || desc.responseType == HttpResponseType::Json))
                 optionError = "retainBody=false cannot decode a texture or JSON";
             if (!desc.maxPendingBytes || !desc.maxEventBytes) optionError = "stream limits must be positive";
+            const bool exactFields = desc.http1.value_or(false);
 #ifdef __EMSCRIPTEN__
             if (desc.cookieJar) optionError = "use credentials with the browser cookie store";
-            if (desc.http1) optionError = "the browser manages HTTP framing";
+            if (exactFields) optionError = "the browser manages HTTP framing";
 #endif
-            if (desc.http1 && !desc.verifyTls) optionError = "direct HTTP/1.1 requires TLS verification";
+            if (exactFields && !desc.verifyTls) optionError = "direct HTTP/1.1 requires TLS verification";
             // the stacks manage these themselves
             HttpHeaders headers;
             for (auto& header : desc.headers){
                 const std::string name = HttpUtil::lower(header.first);
-                if (!desc.http1 && (name == "host" || name == "content-length" || name == "transfer-encoding" ||
-                                    name == "connection" || name == "accept-encoding")){
+                if (!exactFields && (name == "host" || name == "content-length" || name == "transfer-encoding" ||
+                                     name == "connection" || name == "accept-encoding")){
                     if (desc.strictHeaders) optionError = "platform-managed header: " + name;
                     if (warnedHeaders.insert(name).second){
-                        Log::warn("Http: the %s header is set by the platform's HTTP stack; the one given is ignored%s", header.first.c_str(),
-                                  name == "accept-encoding" ? " (gzip is accepted and decoded on every platform)" : "");
+                        Log::warn("Http: the %s header is managed automatically and the supplied value is ignored", header.first.c_str());
                     }
                     continue;
                 }
                 if (!HttpUtil::isToken(header.first) || std::any_of(header.second.begin(), header.second.end(),
                         [](unsigned char c){ return (c < 32 && c != '\t') || c == 127; })){
-                    if (desc.strictHeaders || desc.http1) optionError = "invalid header name or value";
+                    if (desc.strictHeaders || exactFields) optionError = "invalid header name or value";
                     if (warnedHeaders.insert("invalid:" + header.first).second){
                         Log::warn("Http: header \"%s\" is not a valid header (a token name, a value without line breaks); it is not sent", header.first.c_str());
                     }
@@ -1348,7 +1357,7 @@ namespace jasperengine {
             }
             // one default on every platform for a body of unknown type (the stacks' own differ:
             // a form, nothing); Lua tables, json and form set theirs
-            if (!desc.http1 && !desc.body.empty() && method != "GET" && method != "HEAD"){
+            if (!exactFields && !desc.body.empty() && method != "GET" && method != "HEAD"){
                 bool typed = false;
                 for (const auto& header : desc.headers){
                     if (HttpUtil::lower(header.first) == "content-type") typed = true;

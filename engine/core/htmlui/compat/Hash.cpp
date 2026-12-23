@@ -3,7 +3,7 @@
 
 #include "Hash.h"
 
-#include "util/Sha1.h"
+#include "util/Sha1Digest.h"
 #include "util/Sha256.h"
 
 std::string jasperengine::htmlui::compat::sha1Hex(std::string_view data){
