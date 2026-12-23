@@ -203,6 +203,7 @@ namespace jasperengine::editor {
         RenameKind renameKind = RenameKind::None;
         int renameIndex = -1;
         char renameBuffer[128] = {0};
+        char listFilter[96] = {0};             // typed in the open list (the palettes, the usage textures)
         bool renameOpenRequested = false;
         void requestRename(RenameKind kind, int index, const std::string& current);
         void drawRenamePopup();
@@ -285,8 +286,9 @@ namespace jasperengine::editor {
 
         // ---- drawing
         void drawToolbar();
-        void drawSelector();
+        void drawSelector(float width);
         void drawImportMenu();
+        void importPicked();
         void drawExportMenu();
         void drawSortMenu();
         void drawGrid();

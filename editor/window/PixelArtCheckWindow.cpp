@@ -9,8 +9,11 @@
 #include "external/IconsFontAwesome6.h"
 #include "pixelart/PixelArtFix.h"
 #include "pixelart/PixelArtInput.h"
+#include "pixelart/PixelArtText.h"
 #include "shortcuts/CommandCatalog.h"
 #include "util/EntityPath.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "window/EditorModal.h"
 #include "window/ProjectWindow.h"
 
@@ -55,7 +58,7 @@ namespace {
     std::string changesText(const px::FixOption& option){
         std::string text = option.label;
         for (const px::FixChange& change : option.changes)
-            text += "\n" + change.target + "  " + change.field + ": " + change.from.dump() + " -> " + change.to.dump();
+            text += "\n" + px::changeLine(change);
         return text;
     }
 
@@ -298,12 +301,15 @@ void PixelArtCheckWindow::show(){
 
 void PixelArtCheckWindow::drawToolbar(){
     const bool busy = running.isValid() && !running.isReady();
-    if (ImGui::Button(busy ? ICON_FA_SPINNER " Running" : ICON_FA_PLAY " Run"))
+    responsive::Flow row;
+    const char* runLabel = busy ? ICON_FA_SPINNER " Running" : ICON_FA_PLAY " Run";
+    row.nextButton(runLabel);
+    if (ImGui::Button(runLabel))
         run();
     ImGui::SetItemTooltip("Check again (F5)");
-    ImGui::SameLine();
     static const char* const scopes[] = {"Open Scenes", "Build Scenes", "Selection", "Project"};
     int index = (int)scope;
+    row.next(Theme::dpi(130.0f));
     ImGui::SetNextItemWidth(Theme::dpi(130.0f));
     if (ImGui::Combo("##PixelArtScope", &index, scopes, 4)){
         scope = (Scope)index;
@@ -311,9 +317,9 @@ void PixelArtCheckWindow::drawToolbar(){
     }
     ImGui::SetItemTooltip("Scope: the open scenes, the build list, the selected GameObjects, or every scene file, pixel-art texture and "
                           "Aseprite sheet of the project");
-    ImGui::SameLine();
-    const std::string rulesLabel = ruleFilter.empty() ? std::string("All Rules") : std::to_string(ruleFilter.size()) + " Rules";
-    if (ImGui::Button((rulesLabel + "##PixelArtRules").c_str()))
+    const std::string rulesLabel = (ruleFilter.empty() ? std::string("All Rules") : std::to_string(ruleFilter.size()) + " Rules") + "##PixelArtRules";
+    row.nextButton(rulesLabel.c_str());
+    if (ImGui::Button(rulesLabel.c_str()))
         ImGui::OpenPopup("##PixelArtRulesPopup");
     if (ImGui::BeginPopup("##PixelArtRulesPopup")){
         bool changed = false;
@@ -321,7 +327,7 @@ void PixelArtCheckWindow::drawToolbar(){
             if (!px::isKnownRule(id))
                 continue;
             bool on = ruleFilter.empty() || ruleFilter.count(id);
-            if (ImGui::Checkbox(id.c_str(), &on)){
+            if (ImGui::Checkbox((px::ruleTitle(id) + "##" + id).c_str(), &on)){
                 if (ruleFilter.empty())
                     for (const std::string& other : px::ruleIds())
                         if (px::isKnownRule(other)) ruleFilter.insert(other);
@@ -339,22 +345,96 @@ void PixelArtCheckWindow::drawToolbar(){
         ImGui::EndPopup();
     }
     if (hasResult){
-        ImGui::SameLine();
+        const size_t fixable = px::plan(current, {"all"}).fixes.size();
+        const std::string fixLabel = "Fix All (" + std::to_string(fixable) + ")...";
+        row.nextButton(fixLabel.c_str());
+        ImGui::BeginDisabled(fixable == 0);
+        if (ImGui::Button(fixLabel.c_str()))
+            previewOpen = true;
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+            ImGui::SetTooltip("%s", fixable ? "See every change first, then apply them as one undo step" : "Nothing here can be fixed by a click");
+        row.nextButton(ICON_FA_COPY " Copy Report");
+        if (ImGui::Button(ICON_FA_COPY " Copy Report"))
+            ImGui::SetClipboardText(current.toJson().dump(1).c_str());
+        ImGui::SetItemTooltip("The whole result as JSON, for a script or an agent");
+
         const px::Verdict verdict = current.verdict;
         const ImVec4 color = verdict == px::Verdict::Clean ? Theme::Colors::DisabledGreenText
                            : verdict == px::Verdict::Fixable ? Theme::Colors::WarningText : Theme::Colors::ErrorText;
-        ImGui::TextColored(color, "%s", px::verdictName(verdict));
-        ImGui::SameLine();
-        ImGui::TextDisabled("%d FAIL, %d WARN", current.count(px::RuleStatus::Fail), current.count(px::RuleStatus::Warn));
-        const size_t fixable = px::plan(current, {"all"}).fixes.size();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(fixable == 0);
-        if (ImGui::Button(("Fix All (" + std::to_string(fixable) + ")...").c_str()))
-            previewOpen = true;
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_COPY " Copy Report"))
-            ImGui::SetClipboardText(current.toJson().dump(1).c_str());
+        const int errors = current.count(px::RuleStatus::Fail), warnings = current.count(px::RuleStatus::Warn);
+        const std::string counts = std::to_string(errors) + (errors == 1 ? " error, " : " errors, ") + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
+        row.next(ImGui::CalcTextSize(px::verdictTitle(verdict)).x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(counts.c_str()).x);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(color, "%s", px::verdictTitle(verdict));
+        if (!current.findings.empty()){
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", counts.c_str());
+        }
+    }
+}
+
+// a finding: what it is about, what is wrong with it in words, and its fix. One row of the table, or
+// one under the other in a narrow window
+void PixelArtCheckWindow::drawFinding(const px::Finding& finding, bool wide, std::string& fixKey, std::string& fixOption){
+    if (wide){
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+    }
+    const std::string start = std::string(statusIcon(finding.status)) + " ";
+    const std::string target = targetText(finding);
+    bool cut = false;
+    const std::string shown = responsive::middle(target, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(start.c_str()).x, &cut);
+    ImGui::PushStyleColor(ImGuiCol_Text, statusColor(finding.status));
+    if (ImGui::Selectable((start + shown + "##" + finding.key).c_str(), selectedKey == finding.key, ImGuiSelectableFlags_AllowDoubleClick)){
+        selectedKey = finding.key;
+        selectTarget(finding, ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
+    }
+    ImGui::PopStyleColor();
+    ImGui::SetItemTooltip("%s%s%s: click to select it, double-click to frame it", cut ? target.c_str() : "", cut ? "\n" : "", finding.id.c_str());
+
+    if (wide)
+        ImGui::TableNextColumn();
+    else
+        ImGui::Indent(ImGui::GetFontSize());
+    ImGui::TextWrapped("%s", finding.message.c_str());
+    const std::vector<std::string> lines = px::differenceLines(finding);
+    constexpr size_t kLines = 6;
+    for (size_t i = 0; i < lines.size() && i < kLines; i++)
+        textfit::wrappedColored(Theme::Colors::SubtleText, lines[i].c_str());
+    if (lines.size() > kLines)
+        textfit::wrappedColored(Theme::Colors::SubtleText, ("and " + std::to_string(lines.size() - kLines) + " more (Copy Report has them all)").c_str());
+
+    if (wide)
+        ImGui::TableNextColumn();
+    if (finding.options.empty()){
+        textfit::wrappedColored(Theme::Colors::SubtleText, ("Needs a person: " + finding.needsPerson).c_str());
+    }else{
+        if (ImGui::SmallButton(("Fix##" + finding.key).c_str())){
+            fixKey = finding.key;
+            fixOption.clear();
+        }
+        ImGui::SetItemTooltip("%s", changesText(finding.options.front()).c_str());
+        if (finding.options.size() > 1){
+            ImGui::SameLine();
+            if (ImGui::SmallButton((ICON_FA_CARET_DOWN "##more_" + finding.key).c_str()))
+                ImGui::OpenPopup(("##options_" + finding.key).c_str());
+            ImGui::SetItemTooltip("Other ways to fix it");
+            if (ImGui::BeginPopup(("##options_" + finding.key).c_str())){
+                for (const px::FixOption& option : finding.options){
+                    if (ImGui::MenuItem(option.label.c_str())){
+                        fixKey = finding.key;
+                        fixOption = option.id;
+                    }
+                    ImGui::SetItemTooltip("%s", changesText(option).c_str());
+                }
+                ImGui::EndPopup();
+            }
+        }
+    }
+    if (!wide){
+        ImGui::Unindent(ImGui::GetFontSize());
+        ImGui::Spacing();
     }
 }
 
@@ -367,66 +447,42 @@ void PixelArtCheckWindow::drawFindings(){
         ImGui::TextColored(Theme::Colors::DisabledGreenText, ICON_FA_CIRCLE_CHECK " Clean: every rule passes.");
     }
     std::string fixKey, fixOption;
-    ImGui::BeginChild("##PixelArtFindings");
+    // headers and rows draw a few pixels past their text: the padding keeps them inside
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetStyle().ItemSpacing.x * 0.5f + 1.0f, 0.0f));
+    ImGui::BeginChild("##PixelArtFindings", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    // the scrollbar's room counts as taken: its coming and going must not change the layout
+    const bool wide = ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize > responsive::em(40.0f);
     for (const px::RuleResult& rule : current.rules){
         ImGui::PushStyleColor(ImGuiCol_Text, statusColor(rule.status));
-        const std::string header = std::string(statusIcon(rule.status)) + " " + rule.id + "  (" + std::to_string(rule.findings) + " of " +
-                                   std::to_string(rule.checked) + ")###rule_" + rule.id;
-        const bool openRule = ImGui::CollapsingHeader(header.c_str(), rule.findings > 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+        const std::string counts = rule.checked == 0 ? "  (nothing to check)" : "  (" + std::to_string(rule.findings) + " of " + std::to_string(rule.checked) + ")";
+        const std::string start = std::string(statusIcon(rule.status)) + " " + px::ruleTitle(rule.id);
+        const float room = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing() - ImGui::GetStyle().FramePadding.x;
+        const std::string header = textfit::line(start + counts, room) + "###rule_" + rule.id;
+        const bool openRule = Theme::foldoutHeader(header.c_str(), rule.findings > 0 ? ImGuiTreeNodeFlags_DefaultOpen : 0);
         ImGui::PopStyleColor();
-        if (!openRule || rule.findings == 0)
+        if (!openRule)
             continue;
-        if (!ImGui::BeginTable(("##findings_" + rule.id).c_str(), 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+        if (rule.findings == 0){
+            ImGui::Indent();
+            textfit::wrappedDisabled(rule.checked == 0 ? "The project has nothing this rule looks at." : "Nothing wrong found.");
+            ImGui::Unindent();
             continue;
-        ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-        ImGui::TableSetupColumn("Measured", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-        ImGui::TableSetupColumn("Expected", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-        ImGui::TableSetupColumn("Fix", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-        ImGui::TableHeadersRow();
-        for (const px::Finding& finding : current.findings){
-            if (finding.rule != rule.id)
-                continue;
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::PushStyleColor(ImGuiCol_Text, statusColor(finding.status));
-            const std::string label = std::string(statusIcon(finding.status)) + " " + finding.id + " " + targetText(finding) + "##" + finding.key;
-            if (ImGui::Selectable(label.c_str(), selectedKey == finding.key, ImGuiSelectableFlags_AllowDoubleClick)){
-                selectedKey = finding.key;
-                selectTarget(finding, ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
-            }
-            ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("%s", finding.message.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", finding.measured.dump().c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextWrapped("%s", finding.expected.dump().c_str());
-            ImGui::TableNextColumn();
-            if (finding.options.empty()){
-                ImGui::TextColored(Theme::Colors::SubtleText, "Needs a person: %s", finding.needsPerson.c_str());
-                continue;
-            }
-            if (ImGui::SmallButton(("Fix##" + finding.key).c_str())){
-                fixKey = finding.key;
-                fixOption.clear();
-            }
-            ImGui::SetItemTooltip("%s", changesText(finding.options.front()).c_str());
-            if (finding.options.size() > 1){
-                ImGui::SameLine();
-                if (ImGui::SmallButton((ICON_FA_CARET_DOWN "##more_" + finding.key).c_str()))
-                    ImGui::OpenPopup(("##options_" + finding.key).c_str());
-                if (ImGui::BeginPopup(("##options_" + finding.key).c_str())){
-                    for (const px::FixOption& option : finding.options){
-                        if (ImGui::MenuItem(option.label.c_str())){
-                            fixKey = finding.key;
-                            fixOption = option.id;
-                        }
-                        ImGui::SetItemTooltip("%s", changesText(option).c_str());
-                    }
-                    ImGui::EndPopup();
-                }
-            }
         }
-        ImGui::EndTable();
+        if (wide){
+            if (!ImGui::BeginTable(("##findings_" + rule.id).c_str(), 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+                continue;
+            ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("Problem", ImGuiTableColumnFlags_WidthStretch, 4.0f);
+            ImGui::TableSetupColumn("Fix", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+            ImGui::TableHeadersRow();
+        }
+        for (const px::Finding& finding : current.findings){
+            if (finding.rule == rule.id)
+                drawFinding(finding, wide, fixKey, fixOption);
+        }
+        if (wide)
+            ImGui::EndTable();
     }
     ImGui::EndChild();
     if (!fixKey.empty())
@@ -446,11 +502,13 @@ void PixelArtCheckWindow::drawFixAllPreview(){
                                 " finding(s) as one undo step.";
     EditorModal::message(summary);
     ImGui::TextWrapped("%s", summary.c_str());
-    ImGui::BeginChild("##FixAllChanges", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 1.5f), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##FixAllChanges", ImVec2(0, -responsive::dialogFooterHeight()), ImGuiChildFlags_Borders);
     for (const auto& [key, option] : plan.fixes){
-        ImGui::TextUnformatted(option.label.c_str());
+        ImGui::TextWrapped("%s", option.label.c_str());
+        ImGui::Indent();
         for (const px::FixChange& change : option.changes)
-            ImGui::TextDisabled("    %s  %s: %s -> %s", change.target.c_str(), change.field.c_str(), change.from.dump().c_str(), change.to.dump().c_str());
+            textfit::wrappedDisabled(px::changeLine(change).c_str());
+        ImGui::Unindent();
     }
     ImGui::EndChild();
     if (EditorModal::button("Apply", "ok")){

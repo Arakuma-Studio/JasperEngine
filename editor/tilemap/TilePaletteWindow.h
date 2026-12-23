@@ -72,7 +72,7 @@ namespace jasperengine::editor::tilemap {
         std::vector<Entity> syncedSelection;
 
         void drawToolbar();
-        void drawActiveTilemap();
+        void drawActiveTilemap(float width);
         void drawLayers();
         void drawBody();
         void drawTiles(const std::shared_ptr<const TilesetRuntime>& tileset);

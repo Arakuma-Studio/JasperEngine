@@ -21,6 +21,7 @@
 #include "texture/Framebuffer.h"
 #include "util/FileUtils.h"
 #include "util/GraphicUtils.h"
+#include "util/Responsive.h"
 #include "widget/PaletteSwatchAdapter.h"
 #include "window/PaletteWindow.h"
 
@@ -346,7 +347,21 @@ void ColorPickerWindow::show() {
     if (ImGui::Begin(windowTitle.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
         const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         windowFocused = focused;
-        drawPicker();
+        // the picture of the colour is as high as leaves its numbers in view; a wide window has them beside it
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        const float bars = (options.alpha ? 2.0f : 1.0f) * (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
+        const float rows = ImGui::GetFrameHeightWithSpacing() * 2.0f;
+        const bool beside = room.x > responsive::em(28.0f);
+        const float square = std::max(responsive::em(8.0f), beside ? room.y - rows : room.y * 0.45f);
+        if (beside) {
+            ImGui::BeginChild("##colorPicker", ImVec2(std::min(room.x * 0.5f, square + bars), 0.0f), ImGuiChildFlags_None);
+            drawPicker(square + bars);
+            ImGui::EndChild();
+            ImGui::SameLine();
+            ImGui::BeginChild("##colorValues", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
+        } else {
+            drawPicker(square + bars);
+        }
         drawSliders();
         drawHexAlphaIntensity();
         drawSnap();
@@ -358,6 +373,7 @@ void ColorPickerWindow::show() {
         ImGui::Separator();
         drawSwatches();
         drawPalettes();
+        if (beside) ImGui::EndChild();
         if (sampling) drawLoupe(ImVec2(), true);
 
         if (focused && !ImGui::IsAnyItemActive() && !sampling && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
@@ -390,7 +406,7 @@ void ColorPickerWindow::show() {
     viewImages().clear();
 }
 
-void ColorPickerWindow::drawPicker() {
+void ColorPickerWindow::drawPicker(float mostWidth) {
     // previous | current
     const float rowHeight = ImGui::GetFrameHeight();
     const float width = ImGui::GetContentRegionAvail().x;
@@ -426,7 +442,7 @@ void ColorPickerWindow::drawPicker() {
                                 ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_NoTooltip |
                                 (hueWheel ? ImGuiColorEditFlags_PickerHueWheel : ImGuiColorEditFlags_PickerHueBar);
     flags |= options.alpha ? ImGuiColorEditFlags_AlphaBar : ImGuiColorEditFlags_NoAlpha;
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, mostWidth));
     if (ImGui::ColorPicker4("##picker", rgba, flags)) {
         current.setShown(Vector4(rgba[0], rgba[1], rgba[2], options.alpha ? rgba[3] : current.shown().w));
         const Vector3 hsv = colormath::rgbToHsv(Vector3(rgba[0], rgba[1], rgba[2]));
@@ -561,8 +577,9 @@ void ColorPickerWindow::drawHexAlphaIntensity() {
 
 void ColorPickerWindow::drawLibraryMenu() {
     const char* preview = activeLibrary < loaded.size() ? loaded[activeLibrary].name.c_str() : "(none)";
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::BeginCombo("##library", preview)) {
+    const float libraryWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - textfit::buttonWidth(ICON_FA_ELLIPSIS_VERTICAL) - ImGui::GetStyle().ItemSpacing.x);
+    ImGui::SetNextItemWidth(libraryWidth);
+    if (ImGui::BeginCombo("##library", textfit::line(preview, libraryWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
         for (size_t i = 0; i < loaded.size(); i++) {
             const std::string label = loaded[i].name + (loaded[i].scope == LibraryScope::Project ? " (Project)" : "") +
                                       (loaded[i].readOnly ? " (read-only)" : "") + "##" + std::to_string(i);
@@ -637,20 +654,30 @@ void ColorPickerWindow::drawLibraryMenu() {
     }
 }
 
+// how many swatches a row shows and their size: the library's row while they stay large enough to hit
+size_t ColorPickerWindow::swatchRow(float width, float spacing, float& size) {
+    const float least = Theme::dpi(12.0f);
+    size = std::floor((width - spacing * (SwatchLibrary::kRowLength - 1)) / SwatchLibrary::kRowLength);
+    if (size >= least) return SwatchLibrary::kRowLength;
+    const size_t count = (size_t)std::max(1.0f, std::floor((width + spacing) / (least + spacing)));
+    size = std::max(1.0f, std::floor((width - spacing * (float)(count - 1)) / (float)count));
+    return count;
+}
+
 void ColorPickerWindow::drawSwatches() {
     ImGui::TextUnformatted("Swatches");
     if (!librariesLoaded) reloadLibraries();
     drawLibraryMenu();
     if (activeLibrary >= loaded.size()) return;
     SwatchLibrary& library = loaded[activeLibrary];
-    if (library.readOnly) ImGui::TextDisabled("%s", library.warning.c_str());
+    if (library.readOnly) textfit::wrappedDisabled(library.warning.c_str());
 
     const float spacing = 2.0f;
-    const float cell = std::floor((ImGui::GetContentRegionAvail().x - spacing * (SwatchLibrary::kRowLength - 1)) / SwatchLibrary::kRowLength);
-    const float size = std::max(cell, 6.0f);
+    float size = 0.0f;
+    const size_t rowLength = swatchRow(ImGui::GetContentRegionAvail().x, spacing, size);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     for (size_t i = 0; i <= library.swatches.size(); i++) {
-        if (i % SwatchLibrary::kRowLength != 0) ImGui::SameLine(0.0f, spacing);
+        if (i % rowLength != 0) ImGui::SameLine(0.0f, spacing);
         ImGui::PushID((int)i);
         const ImVec2 min = ImGui::GetCursorScreenPos();
         const ImVec2 max(min.x + size, min.y + size);
@@ -805,8 +832,9 @@ void ColorPickerWindow::drawSnap() {
     ImGui::SameLine();
     const PaletteEntry* target = snapTarget();
     const std::string preview = target ? (target->palette.name.empty() ? target->path : target->palette.name) : std::string("(no palette)");
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
-    if (ImGui::BeginCombo("##snap_palette", preview.c_str())) {
+    const float snapWidth = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(snapWidth);
+    if (ImGui::BeginCombo("##snap_palette", textfit::line(preview, snapWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
         if (ImGui::IsWindowAppearing()) reloadPalettes();
         const std::string defaultPath = pixelart::defaultPalettePath(*paletteProject);
         const std::string defaultLabel = "Default Palette" + (defaultPath.empty() ? std::string(" (none set)") : " (" + defaultPath + ")") + "##snap_default";
@@ -867,8 +895,9 @@ void ColorPickerWindow::drawPalettes() {
     }
     PaletteEntry& entry = palettes[activePalette];
     const float addWidth = ImGui::CalcTextSize("Add to Palette").x + ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x;
-    ImGui::SetNextItemWidth(std::max(ImGui::GetFrameHeight() * 4.0f, ImGui::GetContentRegionAvail().x - addWidth));
-    if (ImGui::BeginCombo("##palette_library", entry.library.name.c_str())) {
+    const float listWidth = std::max(ImGui::GetFrameHeight() * 4.0f, ImGui::GetContentRegionAvail().x - addWidth);
+    ImGui::SetNextItemWidth(listWidth);
+    if (ImGui::BeginCombo("##palette_library", textfit::line(entry.library.name, listWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
         for (size_t i = 0; i < palettes.size(); i++) {
             const std::string label = palettes[i].library.name + "  (" + palettes[i].path + ")##palette_library_" + std::to_string(i);
             if (ImGui::Selectable(label.c_str(), i == activePalette)) activePalette = i;
@@ -884,11 +913,11 @@ void ColorPickerWindow::drawPalettes() {
 
     PaletteEntry& shown = palettes[activePalette];
     const float spacing = 2.0f;
-    const float cell = std::floor((ImGui::GetContentRegionAvail().x - spacing * (SwatchLibrary::kRowLength - 1)) / SwatchLibrary::kRowLength);
-    const float size = std::max(cell, 6.0f);
+    float size = 0.0f;
+    const size_t rowLength = swatchRow(ImGui::GetContentRegionAvail().x, spacing, size);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     for (size_t i = 0; i < shown.library.swatches.size(); i++) {
-        if (i % SwatchLibrary::kRowLength != 0) ImGui::SameLine(0.0f, spacing);
+        if (i % rowLength != 0) ImGui::SameLine(0.0f, spacing);
         ImGui::PushID((int)i);
         const ImVec2 min = ImGui::GetCursorScreenPos();
         const ImVec2 max(min.x + size, min.y + size);

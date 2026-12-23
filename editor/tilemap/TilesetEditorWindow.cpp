@@ -14,6 +14,8 @@
 #include "tilemap/TilePageTextures.h"
 #include "tilemap/TilemapBrush.h"
 #include "tilemap/TilesetEdit.h"
+#include "util/Responsive.h"
+#include "window/PaneLayout.h"
 #include "util/FileUtils.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
@@ -53,8 +55,26 @@ using namespace jasperengine::editor::tilemap;
         return text;
     }
 
-    constexpr float kTilePixelZoom = 2.0f;
     constexpr int kPainterZoom = 8;
+
+    // a field with its label on the right, as wide as wanted or as the room leaves it
+    float labelledWidth(float field, const char* label) {
+        return field + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+    }
+
+    float fieldFor(float wanted, const char* label) {
+        return std::clamp(ImGui::GetContentRegionAvail().x - labelledWidth(0.0f, label), Theme::dpi(40.0f), std::max(wanted, Theme::dpi(40.0f)));
+    }
+
+    // the item width that leaves room for the longest of a section's labels, all in one column
+    float widthBeside(const char* longest) {
+        return -std::min(labelledWidth(0.0f, longest), ImGui::GetContentRegionAvail().x * 0.6f);
+    }
+
+    // whole screen pixels per tile pixel for a tile edited up close, no wider than the pane
+    float painterZoom(int tileWidth, float room) {
+        return std::clamp(std::floor(room / static_cast<float>(std::max(tileWidth, 1))), 1.0f, static_cast<float>(kPainterZoom) * tilemap::tileUiScale());
+    }
 
     std::string readFile(const fs::path& path) {
         std::ifstream in(path, std::ios::binary);
@@ -382,47 +402,61 @@ bool TilesetEditorWindow::heldColor(const char* id, float* values, int count, co
 }
 
 void TilesetEditorWindow::drawToolbar() {
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    responsive::Flow row;
+    row.next(tileseteditor::labelledWidth(Theme::dpi(180.0f), "Name"));
+    ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(180.0f), "Name"));
     char nameBuffer[128];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", document.name.c_str());
     if (ImGui::InputText("Name##TilesetName", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
         const std::string newName = nameBuffer;
         edit("Rename Tileset", [&](TilesetData& data) { data.name = newName; });
     }
-    ImGui::SameLine();
     int tileSize[2] = {document.tileWidth, document.tileHeight};
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    row.next(tileseteditor::labelledWidth(Theme::dpi(110.0f), "Tile Size"));
+    ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(110.0f), "Tile Size"));
     if (heldField("Tile Size##TileSize", tileSize, 2, [&]() { ImGui::InputInt2("Tile Size##TileSize", tileSize); }) && tileSize[0] > 0 && tileSize[1] > 0) {
         const int w = tileSize[0], h = tileSize[1];
         edit("Set Tile Size", [&](TilesetData& data) { data.tileWidth = w; data.tileHeight = h; });
     }
-    ImGui::SameLine();
     static const char* const shapeNames[] = {"Square", "Isometric", "Hexagon (Pointy Top)", "Hexagon (Flat Top)"};
     int shape = (int)document.shape;
-    ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+    row.next(tileseteditor::labelledWidth(Theme::dpi(150.0f), "Tile Shape"));
+    ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(150.0f), "Tile Shape"));
     if (ImGui::Combo("Tile Shape##TileShape", &shape, shapeNames, IM_ARRAYSIZE(shapeNames))) {
         const TileShape chosen = (TileShape)shape;
         edit("Set Tile Shape", [&](TilesetData& data) { data.shape = chosen; });
     }
-    ImGui::SameLine(0.0f, Theme::dpi(16.0f));
+    row.nextButton("Apply Terrain Template...");
     ImGui::BeginDisabled(selection.empty() || document.terrainSets.empty());
     if (ImGui::Button("Apply Terrain Template...")) templateOpenRequested = true;
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Assign names and peering values to the block of tiles whose top-left tile is the selected one");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip(document.terrainSets.empty() ? "Add a terrain set first (Terrain Sets, under the tiles)"
+                          : selection.empty()          ? "Select the block's top-left tile first"
+                                                       : "Assign names and peering values to the block of tiles whose top-left tile is the selected one");
+    }
     // the line is always there: a first notice must not move the tile grid under the pointer
-    if (noticeIsError) ImGui::TextColored(Theme::Colors::WarningText, "%s", notice.c_str());
-    else ImGui::TextDisabled("%s", notice.empty() ? " " : notice.c_str());
+    const std::string state = !notice.empty() ? notice : std::to_string(document.tiles.size()) + " tiles, " + std::to_string(selection.size()) + " selected (Shift, Ctrl: more)";
+    ImGui::PushStyleColor(ImGuiCol_Text, !notice.empty() && noticeIsError ? Theme::Colors::WarningText : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    textfit::text(state.c_str());
+    ImGui::PopStyleColor();
     ImGui::Separator();
 }
 
 void TilesetEditorWindow::drawSources() {
-    if (!ImGui::CollapsingHeader("Sources", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Sources", ImGuiTreeNodeFlags_DefaultOpen)) return;
     int removeSource = -1;
     for (const TilesetSource& source : document.sources) {
         ImGui::PushID(source.id);
         ImGui::AlignTextToFramePadding();
-        ImGui::Text("%s  %s", tileset::sourceKindName(source.kind), source.asset.path.c_str());
-        ImGui::SameLine();
+        // the kind and the path, cut in its middle before the buttons; those go under it in a narrow pane
+        const bool texture = source.kind == TilesetSourceKind::Texture;
+        const float buttons = textfit::buttonWidth(ICON_FA_XMARK) + (texture ? textfit::buttonWidth("Close Slicing") + ImGui::GetStyle().ItemSpacing.x : 0.0f) +
+                              ImGui::GetStyle().ItemSpacing.x * 2.0f;
+        const float room = ImGui::GetContentRegionAvail().x;
+        const bool oneRow = room - buttons > responsive::em(9.0f);
+        responsive::pathText((std::string(tileset::sourceKindName(source.kind)) + "  " + source.asset.path).c_str(), oneRow ? room - buttons : room);
+        if (oneRow) ImGui::SameLine();
         if (ImGui::SmallButton(ICON_FA_XMARK "##remove")) removeSource = source.id;
         ImGui::SetItemTooltip("Remove this source and its tiles");
         if (source.kind == TilesetSourceKind::Texture) {
@@ -437,18 +471,20 @@ void TilesetEditorWindow::drawSources() {
                 sliceSkipEmpty = source.skipEmpty;
             }
             if (sliceSource == source.id) {
-                ImGui::SetNextItemWidth(Theme::dpi(100.0f));
+                responsive::Flow slice;
+                slice.next(tileseteditor::labelledWidth(Theme::dpi(100.0f), "Size"));
+                ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(100.0f), "Size"));
                 int size[2] = {sliceWidth, sliceHeight};
                 if (ImGui::InputInt2("Size##slice", size)) { sliceWidth = std::max(1, size[0]); sliceHeight = std::max(1, size[1]); }
-                ImGui::SameLine();
+                slice.next(tileseteditor::labelledWidth(Theme::dpi(60.0f), "Margin"));
                 ImGui::SetNextItemWidth(Theme::dpi(60.0f));
                 ImGui::InputInt("Margin##slice", &sliceMargin, 0);
-                ImGui::SameLine();
+                slice.next(tileseteditor::labelledWidth(Theme::dpi(60.0f), "Spacing"));
                 ImGui::SetNextItemWidth(Theme::dpi(60.0f));
                 ImGui::InputInt("Spacing##slice", &sliceSpacing, 0);
-                ImGui::SameLine();
+                slice.nextCheckbox("Skip Empty");
                 ImGui::Checkbox("Skip Empty##slice", &sliceSkipEmpty);
-                ImGui::SameLine();
+                slice.nextButton("Apply Slicing");
                 if (ImGui::Button("Apply Slicing##slice")) {
                     TextureSlicing slicing;
                     slicing.tileWidth = sliceWidth;
@@ -483,7 +519,8 @@ void TilesetEditorWindow::drawSources() {
     }
 
     // the add form: a path, or a file dragged from the Project window
-    ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+    const float addWidth = textfit::buttonWidth("Add Source") + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - addWidth, Theme::dpi(60.0f), Theme::dpi(320.0f)));
     ImGui::InputTextWithHint("##SourcePath", "Texture, atlas or .aseprite path", sourcePath, sizeof(sourcePath));
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")) {
@@ -524,20 +561,27 @@ void TilesetEditorWindow::drawSources() {
 
 void TilesetEditorWindow::drawTileGrids() {
     if (!runtime) return;
-    const float zoom = tileseteditor::kTilePixelZoom;
+    static const char* const zoomNames[] = {"1x", "2x", "3x", "4x"};
+    int zoomIndex = tileZoom - 1;
+    ImGui::SetNextItemWidth(Theme::dpi(60.0f));
+    if (ImGui::Combo("Zoom##tilesZoom", &zoomIndex, zoomNames, IM_ARRAYSIZE(zoomNames))) tileZoom = zoomIndex + 1;
+    const float zoom = static_cast<float>(tileZoom) * tileUiScale();
     const float cell = static_cast<float>(std::max(document.tileWidth, 1)) * zoom;
     const float cellH = static_cast<float>(std::max(document.tileHeight, 1)) * zoom;
     const float gap = 1.0f;
-    ImDrawList* list = ImGui::GetWindowDrawList();
     const ImGuiIO& io = ImGui::GetIO();
     for (const TilesetSource& source : document.sources) {
         ImGui::PushID(source.id);
-        ImGui::TextDisabled("%s", source.asset.path.c_str());
+        responsive::pathText(source.asset.path.c_str(), 0.0f, true);
         std::vector<TileGridCell> cells;
         int columns = 0, rows = 0;
         tileSourceGrid(*runtime, source.id, cells, columns, rows);
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 size(static_cast<float>(columns) * (cell + gap), static_cast<float>(rows) * (cellH + gap));
+        // a sheet wider than the pane scrolls sideways by itself: the forms around it keep the pane's width
+        const bool scrolls = size.x > ImGui::GetContentRegionAvail().x;
+        if (scrolls) ImGui::BeginChild("##sheet", ImVec2(0.0f, size.y + ImGui::GetStyle().ScrollbarSize), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##tiles", ImVec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f)));
         const bool hovered = ImGui::IsItemHovered();
         list->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(40, 42, 48, 255));
@@ -554,16 +598,19 @@ void TilesetEditorWindow::drawTileGrids() {
             for (const TileGridCell& at : cells) {
                 if (at.col == col && at.row == row) {
                     if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) select(at.id, io.KeyShift, io.KeyCtrl || io.KeySuper);
+                    // a double click opens the tile's settings where they do not fit beside the sheet
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) showTilePane = true;
                     showTileTooltip(*runtime, at.id);
                 }
             }
         }
+        if (scrolls) ImGui::EndChild();
         ImGui::PopID();
     }
 }
 
 void TilesetEditorWindow::drawCollision(TileDef& first) {
-    if (!ImGui::CollapsingHeader("Collision", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Collision", ImGuiTreeNodeFlags_DefaultOpen)) return;
     static const char* const modeNames[] = {"None", "Full", "Alpha", "Custom"};
     int mode = (int)first.collision.mode;
     if (ImGui::Combo("Mode##collisionMode", &mode, modeNames, IM_ARRAYSIZE(modeNames))) {
@@ -611,6 +658,8 @@ void TilesetEditorWindow::drawPolygonEditor(TileDef& first) {
     if (!info) return;
     textfit::wrappedDisabled("Click adds a point (snapped to pixels); drag moves it; right-click removes it");
     TileCollision& collision = first.collision;
+    responsive::Flow polygonRow;
+    polygonRow.nextSmallButton("Add Polygon");
     if (ImGui::SmallButton("Add Polygon")) {
         forSelected("Add Collision Polygon", [&](TileDef& tile) {
             tile.collision.polygons.push_back(TilePolygon{});
@@ -618,7 +667,7 @@ void TilesetEditorWindow::drawPolygonEditor(TileDef& first) {
         activePolygon = (int)first.collision.polygons.size();
         return;
     }
-    ImGui::SameLine();
+    polygonRow.nextSmallButton("Remove Polygon");
     if (ImGui::SmallButton("Remove Polygon") && !collision.polygons.empty() && (size_t)activePolygon < collision.polygons.size()) {
         const int removeIndex = activePolygon;
         forSelected("Remove Collision Polygon", [&](TileDef& tile) {
@@ -629,12 +678,12 @@ void TilesetEditorWindow::drawPolygonEditor(TileDef& first) {
     }
     if (collision.polygons.empty()) return;
     activePolygon = std::clamp(activePolygon, 0, (int)collision.polygons.size() - 1);
-    ImGui::SameLine();
+    polygonRow.next(tileseteditor::labelledWidth(Theme::dpi(80.0f), "Polygon"));
     ImGui::SetNextItemWidth(Theme::dpi(80.0f));
     ImGui::SliderInt("Polygon##polygonIndex", &activePolygon, 0, (int)collision.polygons.size() - 1);
 
     TilePolygon& polygon = collision.polygons[(size_t)activePolygon];
-    const float pixelZoom = static_cast<float>(tileseteditor::kPainterZoom);
+    const float pixelZoom = tileseteditor::painterZoom(info->width, ImGui::GetContentRegionAvail().x);
     const ImVec2 size(static_cast<float>(info->width) * pixelZoom, static_cast<float>(info->height) * pixelZoom);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##polygonCanvas", size);
@@ -710,7 +759,7 @@ void TilesetEditorWindow::drawPolygonEditor(TileDef& first) {
 }
 
 void TilesetEditorWindow::drawAnimation(TileDef& first) {
-    if (!ImGui::CollapsingHeader("Animation")) return;
+    if (!Theme::foldoutHeader("Animation")) return;
     textfit::wrappedDisabled("Frames play on the game clock (the layer's Animation Speed)");
     bool randomStart = first.randomStart;
     if (ImGui::Checkbox("Random Start##randomStart", &randomStart)) {
@@ -741,13 +790,15 @@ void TilesetEditorWindow::drawAnimation(TileDef& first) {
         }
         ImGui::PopID();
     }
+    responsive::Flow frameRow;
+    frameRow.nextSmallButton("Add Selected as Frames");
     if (ImGui::SmallButton("Add Selected as Frames")) {
         const std::vector<int32_t> ids = selection;
         forSelected("Add Animation Frames", [&](TileDef& tile) {
             for (int32_t id : ids) tile.animation.push_back(TileAnimationFrame{id, 100});
         });
     }
-    ImGui::SameLine();
+    frameRow.nextSmallButton("Clear Frames");
     if (ImGui::SmallButton("Clear Frames")) {
         forSelected("Clear Animation", [&](TileDef& tile) { tile.animation.clear(); });
     }
@@ -778,21 +829,23 @@ void TilesetEditorWindow::drawPeeringPainter(TileDef& first, const TerrainSetDef
     const std::vector<int> slots = tileset::peeringSlots(document.shape, set.mode);
     int setIndex = first.terrain.set;
     // the painted value: Any, None or a terrain of the set
+    responsive::Flow values;
+    values.nextCheckbox("Any");
     if (ImGui::RadioButton("Any##paintAny", paintValue == PEERING_ANY)) paintValue = PEERING_ANY;
-    ImGui::SameLine();
+    values.nextCheckbox("None");
     if (ImGui::RadioButton("None##paintNone", paintValue == PEERING_NONE)) paintValue = PEERING_NONE;
     for (size_t t = 0; t < set.terrains.size(); t++) {
-        ImGui::SameLine();
         const std::string label = set.terrains[t].name + "##paint_" + std::to_string(t);
+        values.nextCheckbox(label.c_str());
         if (ImGui::RadioButton(label.c_str(), paintValue == (int)t)) paintValue = (int)t;
     }
 
-    const float pixelZoom = static_cast<float>(tileseteditor::kPainterZoom);
-    const ImVec2 tilePixels(static_cast<float>(info->width) * pixelZoom, static_cast<float>(info->height) * pixelZoom);
-    const ImVec2 origin = ImGui::GetCursorScreenPos();
     const bool hex = document.shape == TileShape::HexPointy || document.shape == TileShape::HexFlat;
     // room around a hex's ring of slots
     const float ringMargin = hex ? Theme::dpi(40.0f) : 0.0f;
+    const float pixelZoom = tileseteditor::painterZoom(info->width, ImGui::GetContentRegionAvail().x - ringMargin * 2.0f);
+    const ImVec2 tilePixels(static_cast<float>(info->width) * pixelZoom, static_cast<float>(info->height) * pixelZoom);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 canvasSize(tilePixels.x + ringMargin * 2.0f, tilePixels.y + ringMargin * 2.0f);
     ImGui::InvisibleButton("##peeringCanvas", canvasSize);
     const bool hovered = ImGui::IsItemHovered();
@@ -876,11 +929,11 @@ void TilesetEditorWindow::drawPeeringPainter(TileDef& first, const TerrainSetDef
 }
 
 void TilesetEditorWindow::drawTerrain(TileDef& first) {
-    if (!ImGui::CollapsingHeader("Terrain", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Terrain", ImGuiTreeNodeFlags_DefaultOpen)) return;
     std::vector<std::string> setNames = {"(none)"};
     for (const TerrainSetDef& set : document.terrainSets) setNames.push_back(set.name);
     int set = first.terrain.set + 1;
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(180.0f), "Terrain Set"));
     if (ImGui::BeginCombo("Terrain Set##terrainSet", setNames[(size_t)std::clamp(set, 0, (int)setNames.size() - 1)].c_str())) {
         for (size_t i = 0; i < setNames.size(); i++) {
             if (ImGui::Selectable(setNames[i].c_str(), (int)i == set)) {
@@ -898,7 +951,7 @@ void TilesetEditorWindow::drawTerrain(TileDef& first) {
     std::vector<std::string> terrainNames = {"(none)"};
     for (const TerrainDef& terrain : setDef.terrains) terrainNames.push_back(terrain.name);
     int center = first.terrain.center + 1;
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(180.0f), "Centre Terrain"));
     if (ImGui::BeginCombo("Centre Terrain##terrainCenter", terrainNames[(size_t)std::clamp(center, 0, (int)terrainNames.size() - 1)].c_str())) {
         for (size_t i = 0; i < terrainNames.size(); i++) {
             if (ImGui::Selectable(terrainNames[i].c_str(), (int)i == center)) {
@@ -912,12 +965,17 @@ void TilesetEditorWindow::drawTerrain(TileDef& first) {
 }
 
 void TilesetEditorWindow::drawProperties(TileDef& first) {
-    if (document.propertySchema.empty() || !ImGui::CollapsingHeader("Properties", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (document.propertySchema.empty() || !Theme::foldoutHeader("Properties", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    // one column of labels: up to 45% of the pane, a longer name ends in an ellipsis
+    const float most = ImGui::GetContentRegionAvail().x * 0.45f;
+    float column = 0.0f;
+    for (const PropertySchemaEntry& entry : document.propertySchema) column = std::max(column, std::min(most, ImGui::CalcTextSize(entry.name.c_str()).x));
+    ImGui::PushItemWidth(-(column + ImGui::GetStyle().ItemInnerSpacing.x));
     for (const PropertySchemaEntry& entry : document.propertySchema) {
         ImGui::PushID(entry.name.c_str());
         auto found = first.properties.find(entry.name);
         const TilePropertyValue value = found == first.properties.end() ? entry.defaultValue : found->second;
-        const std::string label = entry.name + "##prop";
+        const std::string label = textfit::line(entry.name, most) + "##prop";
         const auto set = [&](const TilePropertyValue& next, const std::vector<int32_t>& tiles) {
             const std::string name = entry.name;
             forTiles("Set Tile Property", tiles, [&](TileDef& tile) { tile.properties[name] = next; });
@@ -952,22 +1010,25 @@ void TilesetEditorWindow::drawProperties(TileDef& first) {
                     set(next, held.tiles);
                 }
                 ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-                ImGui::TextUnformatted(entry.name.c_str());
+                ImGui::TextUnformatted(textfit::line(entry.name, most).c_str());
                 break;
             }
         }
+        if (entry.type != TilePropertyType::Color && ImGui::CalcTextSize(entry.name.c_str()).x > most) ImGui::SetItemTooltip("%s", entry.name.c_str());
         ImGui::PopID();
     }
+    ImGui::PopItemWidth();
 }
 
 void TilesetEditorWindow::drawSelectedInspector() {
     TileDef* first = selectedFirst();
     if (!first) {
-        ImGui::TextDisabled("Select tiles in the grid to edit them.");
+        textfit::wrappedDisabled("Select tiles in the grid to edit them (Shift: a range, Ctrl: one more).");
         return;
     }
     ImGui::Text("%d tile(s) selected, first #%d", (int)selection.size(), first->id);
 
+    ImGui::PushItemWidth(tileseteditor::widthBeside("Alpha Threshold"));
     char nameBuffer[128];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", first->name.c_str());
     ImGui::BeginDisabled(selection.size() > 1);
@@ -987,26 +1048,30 @@ void TilesetEditorWindow::drawSelectedInspector() {
         forTiles("Set Tile Offset", held.tiles, [&](TileDef& tile) { tile.offsetX = x; tile.offsetY = y; });
     }
     int navArea = first->navArea;
-    if (heldField("Navigation Area##navArea", &navArea, 1, [&]() { ImGui::InputInt("Navigation Area##navArea", &navArea); })) {
+    if (heldField("Navigation Area##navArea", &navArea, 1, [&]() { ImGui::InputInt("Navigation Area##navArea", &navArea, 0); })) {
         const int area = std::max(navArea, -1);
         forTiles("Set Navigation Area", held.tiles, [&](TileDef& tile) { tile.navArea = area; });
     }
-    ImGui::SetItemTooltip("The NavGrid area this tile gives its cell (-1: none, S19's tile-name table decides)");
+    ImGui::SetItemTooltip("The NavGrid area this tile gives its cell (-1: none, the NavGrid's tile-name table decides)");
 
     drawCollision(*first);
+    ImGui::PopItemWidth();
     drawAnimation(*first);
     drawTerrain(*first);
     drawProperties(*first);
 
     ImGui::Separator();
-    if (ImGui::CollapsingHeader("Property Schema")) {
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        ImGui::InputText("##schemaName", propertyName, sizeof(propertyName));
-        ImGui::SameLine();
+    if (Theme::foldoutHeader("Property Schema")) {
+        responsive::Flow schema;
+        const float nameWidth = std::min(Theme::dpi(160.0f), ImGui::GetContentRegionAvail().x);
+        schema.next(nameWidth);
+        ImGui::SetNextItemWidth(nameWidth);
+        ImGui::InputTextWithHint("##schemaName", "Property name", propertyName, sizeof(propertyName));
+        schema.next(Theme::dpi(100.0f));
         static const char* const typeNames[] = {"Bool", "Int", "Float", "String", "Color"};
         ImGui::SetNextItemWidth(Theme::dpi(100.0f));
         ImGui::Combo("##schemaType", &propertyType, typeNames, IM_ARRAYSIZE(typeNames));
-        ImGui::SameLine();
+        schema.nextButton("Add Property");
         ImGui::BeginDisabled(propertyName[0] == 0 || document.findProperty(propertyName) != nullptr);
         if (ImGui::Button("Add Property")) {
             const std::string name = propertyName;
@@ -1040,7 +1105,7 @@ void TilesetEditorWindow::drawSelectedInspector() {
 }
 
 void TilesetEditorWindow::drawTerrainSets() {
-    if (!ImGui::CollapsingHeader("Terrain Sets", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Terrain Sets", ImGuiTreeNodeFlags_DefaultOpen)) return;
     for (size_t setIndex = 0; setIndex < document.terrainSets.size(); setIndex++) {
         const TerrainSetDef& set = document.terrainSets[setIndex];
         ImGui::PushID((int)setIndex);
@@ -1075,7 +1140,7 @@ void TilesetEditorWindow::drawTerrainSets() {
             ImGui::SameLine();
             char nameBuffer[64];
             std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", terrain.name.c_str());
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+            ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - textfit::buttonWidth(ICON_FA_XMARK) - ImGui::GetStyle().ItemSpacing.x, Theme::dpi(40.0f), Theme::dpi(180.0f)));
             if (ImGui::InputText("##terrainName", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
                 const std::string name = nameBuffer;
                 edit("Rename Terrain", [&](TilesetData& data) { data.terrainSets[setIndex].terrains[t].name = name; });
@@ -1092,15 +1157,19 @@ void TilesetEditorWindow::drawTerrainSets() {
         }
         ImGui::PopID();
     }
+    responsive::Flow setRow;
+    setRow.next(Theme::dpi(120.0f));
     ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-    ImGui::InputText("##newSetName", setName, sizeof(setName));
-    ImGui::SameLine();
+    ImGui::InputTextWithHint("##newSetName", "Set name", setName, sizeof(setName));
     static const char* const modeNames[] = {"Blob (Corners and Sides)", "Sides", "Dual Grid"};
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-    ImGui::Combo("##newSetMode", &setMode, modeNames, IM_ARRAYSIZE(modeNames));
-    ImGui::SameLine();
+    const float modeWidth = std::min(ImGui::CalcTextSize(modeNames[0]).x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f, ImGui::GetContentRegionAvail().x);
+    setRow.next(modeWidth);
+    ImGui::SetNextItemWidth(modeWidth);
+    textfit::combo("##newSetMode", &setMode, modeNames, IM_ARRAYSIZE(modeNames));
+    setRow.nextCheckbox("Two Surface");
     ImGui::Checkbox("Two Surface##newTwoSurface", &setTwoSurface);
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("The set blends two terrains into each other, with no empty side");
+    setRow.nextButton("Add Set");
     ImGui::BeginDisabled(setName[0] == 0);
     if (ImGui::Button("Add Set")) {
         const std::string name = setName;
@@ -1116,9 +1185,11 @@ void TilesetEditorWindow::drawTerrainSets() {
     }
     ImGui::EndDisabled();
     if (!document.terrainSets.empty()) {
+        responsive::Flow terrainRow;
+        terrainRow.next(Theme::dpi(120.0f));
         ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-        ImGui::InputText("##newTerrainName", terrainName, sizeof(terrainName));
-        ImGui::SameLine();
+        ImGui::InputTextWithHint("##newTerrainName", "Terrain name", terrainName, sizeof(terrainName));
+        terrainRow.next(ImGui::GetFrameHeight());
         ui::ColorFieldOptions newColorOptions;
         newColorOptions.alpha = false;
         newColorOptions.linearStorage = false;
@@ -1132,7 +1203,7 @@ void TilesetEditorWindow::drawTerrainSets() {
             terrainColor[1] = newColor.y;
             terrainColor[2] = newColor.z;
         }
-        ImGui::SameLine();
+        terrainRow.nextButton("Add Terrain");
         ImGui::BeginDisabled(terrainName[0] == 0);
         if (ImGui::Button("Add Terrain")) {
             const std::string name = terrainName;
@@ -1146,17 +1217,21 @@ void TilesetEditorWindow::drawTerrainSets() {
             });
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::TextDisabled("(into the coverage set below)");
+        const std::string into = "into " + document.terrainSets[(size_t)std::clamp(coverageSet, 0, (int)document.terrainSets.size() - 1)].name;
+        terrainRow.nextText(into.c_str());
+        textfit::text(into.c_str());
+        ImGui::SetItemTooltip("The set chosen under Coverage takes the new terrain");
     }
 }
 
 void TilesetEditorWindow::drawCoverage() {
-    if (document.terrainSets.empty() || !ImGui::CollapsingHeader("Coverage")) return;
+    if (document.terrainSets.empty() || !Theme::foldoutHeader("Coverage")) return;
     std::vector<std::string> names;
     for (const TerrainSetDef& set : document.terrainSets) names.push_back(set.name);
     coverageSet = std::clamp(coverageSet, 0, (int)names.size() - 1);
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    responsive::Flow coverageRow;
+    coverageRow.next(1.0f);
+    ImGui::SetNextItemWidth(tileseteditor::fieldFor(Theme::dpi(160.0f), "Terrain Set"));
     if (ImGui::BeginCombo("Terrain Set##coverageSet", names[(size_t)coverageSet].c_str())) {
         for (size_t i = 0; i < names.size(); i++) {
             if (ImGui::Selectable(names[i].c_str(), (int)i == coverageSet)) {
@@ -1166,7 +1241,7 @@ void TilesetEditorWindow::drawCoverage() {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    coverageRow.nextCheckbox("Allow Transforms");
     if (ImGui::Checkbox("Allow Transforms", &coverageTransforms)) coverageValid = false;
     if (!coverageValid) {
         coverage = terrain::coverage(document, coverageSet, coverageTransforms);
@@ -1178,7 +1253,7 @@ void TilesetEditorWindow::drawCoverage() {
         ImGui::BeginChild("##missing", ImVec2(0.0f, Theme::dpi(140.0f)), ImGuiChildFlags_Borders);
         const std::vector<PixelImage> images = coverageImages(document, coverageSet, coverage, 6);
         ImDrawList* list = ImGui::GetWindowDrawList();
-        const float zoom = 2.0f;
+        const float zoom = 2.0f * tileUiScale();
         const float side = 6.0f * 3.0f * zoom;
         const float wrap = ImGui::GetContentRegionAvail().x;
         ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -1278,20 +1353,30 @@ void TilesetEditorWindow::show() {
     bool keepOpen = true;
     if (ImGui::Begin(WINDOW_NAME, &keepOpen)) {
         if (!loaded) {
-            if (!loadError.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", loadError.c_str());
-            else ImGui::TextDisabled("Open a .tileset from the Project window.");
+            responsive::emptyState(ICON_FA_TABLE_CELLS, loadError.empty() ? "No Tileset open" : "This Tileset could not be read",
+                                   loadError.empty() ? "Double-click a .tileset in the Project window. Its Create > 2D menu makes one from a texture." : loadError.c_str());
         } else {
             drawToolbar();
-            ImGui::BeginChild("##TilesetLeft", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
-            drawSources();
-            drawTileGrids();
-            drawTerrainSets();
-            drawCoverage();
-            ImGui::EndChild();
-            ImGui::SameLine();
-            ImGui::BeginChild("##TilesetRight", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-            drawSelectedInspector();
-            ImGui::EndChild();
+            const ImVec2 leastFirst(responsive::em(16.0f), responsive::em(12.0f));
+            const ImVec2 leastSecond(responsive::em(16.0f), responsive::em(12.0f));
+            const bool room = panelayout::beginRoom(leastFirst, leastSecond);
+            // the sheet and its sets, and the selected tiles' settings
+            panelayout::Panes& panes = panelayout::of(project, "tileset_editor", {0.5f, 0});
+            if (showTilePane) panes.tab = 1;
+            showTilePane = false;
+            const std::string tileName = selection.empty() ? std::string("Tile") : "Tile (" + std::to_string(selection.size()) + ")";
+            responsive::Split split("##TilesetPanes", &panes.share, &panes.tab, "Tileset", tileName.c_str(), leastFirst, leastSecond, 0.0f, ImGuiChildFlags_Borders, 0.5f);
+            if (split.beginFirst()) {
+                drawSources();
+                drawTileGrids();
+                drawTerrainSets();
+                drawCoverage();
+            }
+            split.endFirst();
+            if (split.beginSecond()) drawSelectedInspector();
+            split.endSecond();
+            panelayout::endRoom(room);
+            panelayout::store();
             drawTemplateModal();
         }
     }

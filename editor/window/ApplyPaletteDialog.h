@@ -48,6 +48,9 @@ namespace jasperengine::editor {
 
     private:
         Project* project;
+        char paletteFilter[96] = {0};          // typed in the open palette list
+        float settingsHeight = 0.0f;           // as drawn last frame, and the buttons and figures under them
+        float actionsHeight = 0.0f;
         bool windowOpen = false;
         bool focusRequested = false;
         bool focused = false;

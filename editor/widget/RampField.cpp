@@ -12,6 +12,8 @@
 
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "widget/ColorField.h"
 #include "widget/ColorPickerWindow.h"
 #include "widget/GradientField.h"
@@ -680,7 +682,7 @@ ui::EditPhase ui::rampField(const char* id, jasperengine::titleart::TitleGradien
 
     // the selected stop's colour, alpha and location
     const int selection = editor.selected();
-    bool sameLine = false;
+    responsive::Flow row;
     if (selection >= 0 && selection < (int)shown.stops.size()) {
         const TitleGradientStop stop = shown.stops[(size_t)selection];
         ImGui::PushID(selection);   // the Color window stays with the stop it opened on
@@ -691,11 +693,12 @@ ui::EditPhase ui::rampField(const char* id, jasperengine::titleart::TitleGradien
         colorOptions.label = colorLabel.c_str();
         colorOptions.mixed = options.mixed;
         colorOptions.width = frame * 2.0f;
+        row.next(colorOptions.width);
         Vector3 rgb(stop.color.r, stop.color.g, stop.color.b);
         const EditPhase colorPhase = colorField("##stopColor", rgb, colorOptions);
         if (colorPhase != EditPhase::None) editor.editSelectedColor(colorPhase, {rgb.x, rgb.y, rgb.z});
 
-        ImGui::SameLine();
+        row.next(ImGui::CalcTextSize("Alpha").x + ImGui::GetStyle().ItemSpacing.x + Theme::dpi(56.0f));
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Alpha");
         ImGui::SameLine();
@@ -705,7 +708,8 @@ ui::EditPhase ui::rampField(const char* id, jasperengine::titleart::TitleGradien
         itemPhases(alphaChanged, state.alphaChanged, [&](EditPhase phase) { editor.editSelectedAlpha(phase, alpha / 100.0); });
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop opacity");
 
-        ImGui::SameLine();
+        row.next(ImGui::CalcTextSize("Location").x + ImGui::GetStyle().ItemSpacing.x + Theme::dpi(56.0f));
+        ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Location");
         ImGui::SameLine();
         float location = (float)(stop.pos * 100.0);
@@ -714,26 +718,25 @@ ui::EditPhase ui::rampField(const char* id, jasperengine::titleart::TitleGradien
         itemPhases(locationChanged, state.positionChanged, [&](EditPhase phase) { editor.editSelectedPosition(phase, location / 100.0); });
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Stop location");
 
-        ImGui::SameLine();
+        row.nextButton(ICON_FA_TRASH_CAN);
         ImGui::BeginDisabled(shown.stops.size() <= ramp::MIN_STOPS);
         if (ImGui::Button(ICON_FA_TRASH_CAN "##deleteStop")) editor.deleteSelected();
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Delete stop (Delete)");
         ImGui::EndDisabled();
         ImGui::PopID();
-        sameLine = true;
     }
 
-    if (sameLine) ImGui::SameLine();
+    row.nextButton(ICON_FA_RIGHT_LEFT);
     if (ImGui::Button(ICON_FA_RIGHT_LEFT "##reverse")) editor.reverse();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reverse");
-    ImGui::SameLine();
+    row.nextCheckbox("Vivid");
     bool vivid = shown.vivid;
     if (ImGui::Checkbox("Vivid", &vivid)) editor.setVivid(vivid);
     if (ImGui::IsItemHovered()) {
         ImGui::SetTooltip("Vivid: blend through OKLCH along the shorter hue arc, so blue to white stays blue instead of greying out in the middle");
     }
     if (options.presets) {
-        ImGui::SameLine();
+        row.nextButton(ICON_FA_SWATCHBOOK);
         if (ImGui::Button(ICON_FA_SWATCHBOOK "##presets")) ImGui::OpenPopup("##rampPresets");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Presets (the swatch libraries' gradients)");
         if (ImGui::BeginPopup("##rampPresets")) {
@@ -759,7 +762,7 @@ ui::EditPhase ui::rampField(const char* id, jasperengine::titleart::TitleGradien
             ImGui::EndPopup();
         }
     }
-    if (!editor.warning().empty()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", editor.warning().c_str());
+    if (!editor.warning().empty()) textfit::wrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), editor.warning().c_str());
     ImGui::EndGroup();
 
     // Delete removes the selected stop while this field holds the last click

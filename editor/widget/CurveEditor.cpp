@@ -6,6 +6,7 @@
 #include "shortcuts/CommandCatalog.h"
 
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "widget/CanvasNavigation.h"
 #include "window/AnimationWindowClipCurves.h"
 
@@ -308,6 +309,16 @@ void CurveEditor::drawKeyMenu(std::vector<CurveBinding>& curves, CurveEditorResu
 }
 
 void CurveEditor::drawBottomBar(std::vector<CurveBinding>& curves, CurveEditorResult& result) {
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    responsive::Flow row;
+    // a label and its field stay together
+    const auto labelled = [&](const char* label, float field) {
+        row.next(ImGui::CalcTextSize(label).x + spacing + field);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(field);
+    };
     // the selected key's Time and Value (one key)
     if (selection.size() == 1 && selection.front().curve >= 0 && (size_t)selection.front().curve < curves.size()) {
         const KeyRef ref = selection.front();
@@ -315,16 +326,10 @@ void CurveEditor::drawBottomBar(std::vector<CurveBinding>& curves, CurveEditorRe
         if (ref.key >= 0 && (size_t)ref.key < curve.keys.size()) {
             CurveKey key = curve.keys[(size_t)ref.key];
             bool edited = false;
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted("Time");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+            labelled("Time", Theme::dpi(70.0f));
             edited |= ImGui::DragFloat("##keyTime", &key.time, 0.01f, 0.0f, 0.0f, "%.3f");
             const bool activatedTime = ImGui::IsItemActivated(), deactivatedTime = ImGui::IsItemDeactivated();
-            ImGui::SameLine();
-            ImGui::TextUnformatted("Value");
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+            labelled("Value", Theme::dpi(70.0f));
             edited |= ImGui::DragFloat("##keyValue", &key.value, 0.01f, 0.0f, 0.0f, "%.3f");
             const bool activatedValue = ImGui::IsItemActivated(), deactivatedValue = ImGui::IsItemDeactivated();
             if ((activatedTime || activatedValue) && !numberEditing) {
@@ -349,7 +354,6 @@ void CurveEditor::drawBottomBar(std::vector<CurveBinding>& curves, CurveEditorRe
                 numberEditing = false;
                 result.ended = true;
             }
-            ImGui::SameLine();
         }
     }
     // the wraps of the curve acted on
@@ -360,10 +364,7 @@ void CurveEditor::drawBottomBar(std::vector<CurveBinding>& curves, CurveEditorRe
                                    CurveWrapMode::LoopWithOffset};
     for (int pre = 0; pre < 2; pre++) {
         CurveWrapMode& wrap = pre == 0 ? curve.preWrapMode : curve.postWrapMode;
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(pre == 0 ? "Pre Wrap" : "Post Wrap");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        labelled(pre == 0 ? "Pre Wrap" : "Post Wrap", Theme::dpi(110.0f));
         if (ImGui::BeginCombo(pre == 0 ? "##preWrap" : "##postWrap", wrapModeLabel(wrap))) {
             for (CurveWrapMode mode : modes) {
                 if (ImGui::Selectable(wrapModeLabel(mode), mode == wrap) && mode != wrap) {
@@ -375,7 +376,6 @@ void CurveEditor::drawBottomBar(std::vector<CurveBinding>& curves, CurveEditorRe
             }
             ImGui::EndCombo();
         }
-        if (pre == 0) ImGui::SameLine();
     }
 }
 
@@ -420,7 +420,8 @@ void CurveEditor::runCommand(Command command, std::vector<CurveBinding>& curves,
 CurveEditorResult CurveEditor::draw(const char* id, std::vector<CurveBinding>& curves, ImVec2 size) {
     CurveEditorResult result;
     ImGui::PushID(id);
-    const float barHeight = ImGui::GetFrameHeightWithSpacing() * 2.0f;
+    // the bar under the graph as high as it was last frame (it wraps in a narrow panel)
+    const float barHeight = std::max(barRowsHeight, ImGui::GetFrameHeightWithSpacing() * 2.0f);
     ImVec2 avail = ImGui::GetContentRegionAvail();
     if (size.x <= 0.0f) size.x = avail.x;
     if (size.y <= 0.0f) size.y = std::max(avail.y - barHeight, Theme::dpi(80.0f));
@@ -633,7 +634,9 @@ CurveEditorResult CurveEditor::draw(const char* id, std::vector<CurveBinding>& c
         ImGui::EndPopup();
     }
 
+    const float barTop = ImGui::GetCursorPosY();
     drawBottomBar(curves, result);
+    barRowsHeight = ImGui::GetCursorPosY() - barTop;
     ImGui::PopID();
     return result;
 }

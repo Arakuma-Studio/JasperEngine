@@ -134,7 +134,8 @@ namespace jasperengine::editor::ui {
         void close(EditPhase how);
         void requestClose(EditPhase how);
         void markChanged();
-        void drawPicker();
+        void drawPicker(float mostWidth);
+        static size_t swatchRow(float width, float spacing, float& size);
         void drawSliders();
         void drawHexAlphaIntensity();
         void drawSwatches();

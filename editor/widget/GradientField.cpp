@@ -4,6 +4,7 @@
 #include "GradientField.h"
 #include "util/TextFit.h"
 #include "GradientEditorOps.h"
+#include "util/Responsive.h"
 
 #include "AppSettings.h"
 #include "Theme.h"
@@ -266,7 +267,11 @@ EditPhase minMaxGradientField(const char* id, particles::MinMaxGradient& value, 
         }
     }
     ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_CARET_DOWN "##mode")) ImGui::OpenPopup("##minMaxGradientMode");
+    // as wide as the room kept for it above: with its own padding it ran past the panel
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
+    const bool openModes = ImGui::Button(ICON_FA_CARET_DOWN "##mode", ImVec2(ImGui::GetFrameHeight(), 0.0f));
+    ImGui::PopStyleVar();
+    if (openModes) ImGui::OpenPopup("##minMaxGradientMode");
     if (ImGui::BeginPopup("##minMaxGradientMode")) {
         struct ModeItem {
             const char* label;
@@ -496,7 +501,7 @@ void GradientWindow::drawSelected() {
         colorOptions.alpha = false;
         colorOptions.linearStorage = false;   // the keys are sRGB
         colorOptions.label = "Gradient Color Key";
-        colorOptions.width = Theme::dpi(140.0f);
+        colorOptions.width = std::min(Theme::dpi(140.0f), ImGui::GetContentRegionAvail().x);
         Vector3 color = key.color;
         const EditPhase phase = colorField("##keyColor", color, colorOptions);
         // the Color window's session is this window's gesture (one step), ended once the
@@ -525,7 +530,7 @@ void GradientWindow::drawSelected() {
         ImGui::TextUnformatted("Alpha");
         ImGui::SameLine(labelWidth);
         int alpha = colormath::toByte(key.alpha);
-        ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+        ImGui::SetNextItemWidth(std::min(Theme::dpi(140.0f), ImGui::GetContentRegionAvail().x));
         if (ImGui::SliderInt("##keyAlpha", &alpha, 0, 255)) {
             beginGesture();
             key.alpha = colormath::fromByte((uint8_t)alpha);
@@ -536,9 +541,13 @@ void GradientWindow::drawSelected() {
         textfit::wrappedDisabled("Select a key: alpha keys above the bar, colour keys below.");
         return;
     }
-    ImGui::SameLine();
+    // beside the value, else on a line of its own under the same column
+    textfit::flowNext(labelWidth + Theme::dpi(80.0f), ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
+    const bool ownLine = ImGui::GetCursorPosX() <= ImGui::GetStyle().WindowPadding.x + 1.0f;
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Location");
-    ImGui::SameLine();
+    if (ownLine) ImGui::SameLine(labelWidth);
+    else ImGui::SameLine();
     float* time = selectedColor >= 0 ? &gradient.colorKeys[(size_t)selectedColor].time : &gradient.alphaKeys[(size_t)selectedAlpha].time;
     float percent = *time * 100.0f;
     ImGui::SetNextItemWidth(Theme::dpi(80.0f));
@@ -575,19 +584,21 @@ void GradientWindow::drawPresets() {
     ColorPickerWindow& colors = ColorPickerWindow::get();
     const std::vector<SwatchLibrary>& libraries = colors.libraries();
     ImGui::TextUnformatted("Presets");
+    responsive::Flow row;
     for (size_t l = 0; l < libraries.size(); l++) {
         const SwatchLibrary& library = libraries[l];
         for (size_t i = 0; i < library.gradients.size(); i++) {
             ImGui::PushID((int)(l * 1000 + i));
-            const ImVec2 min = ImGui::GetCursorScreenPos();
             const ImVec2 size(Theme::dpi(56.0f), ImGui::GetFrameHeight());
+            row.next(size.x);
+            const ImVec2 min = ImGui::GetCursorScreenPos();
             if (ImGui::InvisibleButton("##gradientPreset", size)) applyPreset(library.gradients[i].gradient);
             drawGradientBar(ImGui::GetWindowDrawList(), min, ImVec2(min.x + size.x, min.y + size.y), library.gradients[i].gradient);
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s (%s)", library.gradients[i].name.c_str(), library.name.c_str());
             ImGui::PopID();
-            ImGui::SameLine();
         }
     }
+    row.nextButton("+");
     // the current gradient into the first library that can be written
     if (ImGui::Button("+##saveGradient")) {
         std::string error = "no writable swatch library";
@@ -627,7 +638,8 @@ void GradientWindow::show() {
         ImGui::SetNextWindowFocus();
         focusOnOpen = false;
     }
-    const std::string windowTitle = title + "###" + WINDOW_NAME;
+    // the Color window shows a field's name alone: this one says what it edits
+    const std::string windowTitle = (title.find("Gradient") == std::string::npos ? title + " Gradient" : title) + "###" + WINDOW_NAME;
     if (ImGui::Begin(windowTitle.c_str(), &open, ImGuiWindowFlags_NoCollapse)) {
         windowFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         // Mode and the blend space
@@ -642,7 +654,8 @@ void GradientWindow::show() {
             gradient.mode = (GradientMode)mode;
             deliver(true);
         }
-        ImGui::SameLine();
+        textfit::flowNext(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Blend in Linear Space").x,
+                          ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
         bool linear = gradient.linear;
         if (ImGui::Checkbox("Blend in Linear Space", &linear)) {
             beginGesture();
@@ -662,10 +675,9 @@ void GradientWindow::show() {
         drawSelected();
         ImGui::Separator();
         drawPresets();
-        ImGui::NewLine();
-        ImGui::TextDisabled("%zu / %zu colour keys, %zu / %zu alpha keys", gradient.colorKeys.size(), options.maxKeys,
-                            gradient.alphaKeys.size(), options.maxKeys);
-        if (!warning.empty()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", warning.c_str());
+        textfit::wrappedDisabled((std::to_string(gradient.colorKeys.size()) + " / " + std::to_string(options.maxKeys) + " colour keys, " +
+                                  std::to_string(gradient.alphaKeys.size()) + " / " + std::to_string(options.maxKeys) + " alpha keys").c_str());
+        if (!warning.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), warning.c_str());
     }
     ImGui::End();
     if (!open) {

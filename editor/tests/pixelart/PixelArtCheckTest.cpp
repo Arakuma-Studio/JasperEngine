@@ -11,6 +11,7 @@
 
 #include "pixelart/PixelArtCheck.h"
 #include "pixelart/PixelArtRules.h"
+#include "pixelart/PixelArtText.h"
 
 #include <cmath>
 
@@ -698,6 +699,45 @@ TEST(PixelArtCheck, RenderScale){
     for (const FixChange& change : mode->options.front().changes)
         caps += change.field.rfind("quality.device_tiers.", 0) == 0 ? 1 : 0;
     EXPECT_EQ(caps, 6u);
+}
+
+// The Pixel Art Check window's words: no JSON, Unity's names, only what is wrong
+TEST(PixelArtCheck, AFindingReadsAsSentences){
+    PixelArtCheckInput input = cleanInput();
+    input.scenes.front().drawables.front().minFilter = TextureFilter::LINEAR;
+    input.scenes.front().drawables.front().magFilter = TextureFilter::LINEAR;
+    const CheckResult filtering = run(input, {"filtering"});
+    const Finding* finding = findingOf(filtering, "filtering");
+    ASSERT_TRUE(finding);
+    EXPECT_EQ(differenceLines(*finding), (std::vector<std::string>{"Filter: Bilinear, should be Point"}));
+
+    Finding scale;
+    scale.measured = {{"mode", "fixed_resolution"},
+                      {"screens", {{"1280x720", {{"scale", 2}, {"integer", true}}}, {"1366x768", {{"scale", 2.134375}, {"integer", false}}}}}};
+    scale.expected = {{"integer", true}, {"pixel_perfect_camera", true}};
+    EXPECT_EQ(differenceLines(scale), (std::vector<std::string>{"Scale on 1366x768: 2.134, should be a whole number"}));
+
+    Finding mode;
+    mode.measured = {{"pixel_art.enabled", false}, {"graphics.scaling_mode", "letterbox"}};
+    mode.expected = {{"pixel_art.enabled", true}, {"graphics.canvas", "at most 640x360"}, {"graphics.scaling_mode", "integer or integer_expand"}};
+    EXPECT_EQ(differenceLines(mode), (std::vector<std::string>{"Scaling Mode: Letterbox, should be Integer or Integer Expand", "Pixel Art Mode: Off, should be On"}));
+
+    Finding module;
+    module.measured = {{"pixel_art_module", nullptr}, {"snapping", true}};
+    module.expected = {{"pixel_art_module", {{"snap", true}}}, {"snapping", true}};
+    EXPECT_EQ(differenceLines(module), (std::vector<std::string>{"Pixel Art Module: None, should be On"}));
+}
+
+TEST(PixelArtCheck, AChangeReadsAsALine){
+    EXPECT_EQ(changeLine({"scenes/Main.scene#/Player", "mesh.submeshes[0].material.baseColorTexture.min_filter", "linear", "nearest"}), "Player: Min Filter, Bilinear -> Point");
+    EXPECT_EQ(changeLine({"project", "graphics.canvas_width", 1280, 320}), "Project Settings: Base Resolution Width, 1280 -> 320");
+    EXPECT_EQ(changeLine({"fonts/a.bitmapfont", "alpha_cutoff", nullptr, 128}), "a.bitmapfont: Alpha Cutoff, set to 128");
+    EXPECT_EQ(changeLine({"sprites/a.png", "pixels", std::string(64, 'a'), "palette game.palette"}), "a.png: Pixels, palette game.palette");
+    EXPECT_EQ(changeLine({"sprites/a.png", "import.textureImporter", {{"mipmaps", true}, {"version", 1}}, {{"pixelArt", true}, {"version", 1}}}),
+              "a.png: Mipmaps, On -> not set; Pixel Art, not set -> On");
+    EXPECT_EQ(changeLine({"project", "quality.device_tiers.low", {{"render_scale", 0.5}}, {{"render_scale", 1}}}), "Project Settings: Device Tier Low: Render Scale, 0.5 -> 1");
+    EXPECT_EQ(valueText({{"euler", {0.0, -0.0, 90.5}}}), "Euler 0, 0, 90.5");
+    EXPECT_EQ(ruleTitle("integer_scale"), "Integer Scale");
 }
 
 }  // namespace PixelArtCheckTest_cpp

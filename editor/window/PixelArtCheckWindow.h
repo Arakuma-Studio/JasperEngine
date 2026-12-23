@@ -80,6 +80,7 @@ namespace jasperengine::editor {
 
         void drawToolbar();
         void drawFindings();
+        void drawFinding(const pixelart::Finding& finding, bool wide, std::string& fixKey, std::string& fixOption);
         void drawFixAllPreview();
         void selectTarget(const pixelart::Finding& finding, bool frame);
         void collectResult();

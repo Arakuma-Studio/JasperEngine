@@ -236,6 +236,7 @@ namespace jasperengine::editor {
 
         // ---- UI
         void drawToolbar();
+        void drawBackgroundSwatch(float width);
         void drawSidePanel();
         void drawLayers();
         void drawCompareSection();

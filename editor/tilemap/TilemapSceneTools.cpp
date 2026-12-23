@@ -231,7 +231,8 @@ using namespace jasperengine::editor::tilemap;
 namespace jasperengine::editor::tilemap {
 
 TilemapTools& TilemapTools::get() {
-    static TilemapTools instance;
+    // never destroyed, as ObjectBrush: the last tool reads it while the editor quits
+    static TilemapTools& instance = *new TilemapTools();
     return instance;
 }
 

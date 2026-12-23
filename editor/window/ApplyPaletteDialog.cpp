@@ -12,8 +12,12 @@
 #include "shortcuts/CommandCatalog.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
+#include "window/PaneLayout.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cctype>
@@ -274,8 +278,16 @@ void editor::ApplyPaletteDialog::show() {
     const std::string title = std::string(reduce ? "Reduce Colours" : WINDOW_NAME) + "###ApplyPaletteDialog";
     if (ImGui::Begin(title.c_str(), &keepOpen, ImGuiWindowFlags_NoCollapse)) {
         focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-        ImGui::TextDisabled("Texture: %s", FileUtils::pathToGenericUtf8(project ? project->normalizeToProjectRelative(texture) : texture).c_str());
+        // the picture keeps its room: in a short window the settings above it scroll
+        const float room = ImGui::GetContentRegionAvail().y - actionsHeight - responsive::em(12.0f);
+        const bool scrolls = settingsHeight > std::max(room, responsive::em(4.0f));
+        if (scrolls) ImGui::BeginChild("##apply_settings", ImVec2(0.0f, std::max(room, responsive::em(4.0f))), ImGuiChildFlags_None);
+        const float settingsTop = ImGui::GetCursorPosY();
+        responsive::pathText(("Texture: " + FileUtils::pathToGenericUtf8(project ? project->normalizeToProjectRelative(texture) : texture)).c_str(), 0.0f, true);
         drawSettings();
+        settingsHeight = ImGui::GetCursorPosY() - settingsTop;
+        if (scrolls) ImGui::EndChild();
+        const float actionsTop = ImGui::GetCursorPosY();
         if (!notice.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, noticeIsError ? Theme::Colors::ErrorText : Theme::Colors::WarningText);
             ImGui::TextWrapped("%s", notice.c_str());
@@ -289,17 +301,19 @@ void editor::ApplyPaletteDialog::show() {
         ImGui::Separator();
         drawButtons();
         drawStatistics();
-        const float lostWidth = Theme::dpi(220.0f);
-        if (ImGui::BeginTable("##apply_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-            ImGui::TableSetupColumn("Preview", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Lost Colours", ImGuiTableColumnFlags_WidthFixed, lostWidth);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            drawPreview();
-            ImGui::TableSetColumnIndex(1);
-            drawLostColors();
-            ImGui::EndTable();
-        }
+        actionsHeight = ImGui::GetCursorPosY() - actionsTop;
+        const ImVec2 leastFirst(responsive::em(14.0f), responsive::em(9.0f));
+        const ImVec2 leastSecond(responsive::em(13.0f), responsive::em(6.0f));
+        const bool roomed = panelayout::beginRoom(leastFirst, leastSecond);
+        panelayout::Panes& panes = panelayout::of(project, "apply_palette", {0.7f, 0});
+        const std::string lostName = result && !result->lost.empty() ? "Lost Colours (" + std::to_string(result->lost.size()) + ")" : std::string("Lost Colours");
+        responsive::Split split("##apply_layout", &panes.share, &panes.tab, "Preview", lostName.c_str(), leastFirst, leastSecond, 0.0f, ImGuiChildFlags_None, 0.7f);
+        if (split.beginFirst()) drawPreview();
+        split.endFirst();
+        if (split.beginSecond()) drawLostColors();
+        split.endSecond();
+        panelayout::endRoom(roomed);
+        panelayout::store();
     } else {
         focused = false;
     }
@@ -328,36 +342,46 @@ void editor::ApplyPaletteDialog::clearPictures() {
 }
 
 void editor::ApplyPaletteDialog::drawSettings() {
+    responsive::Flow modes;
+    modes.nextCheckbox("Apply Palette");
     if (ImGui::RadioButton("Apply Palette##apply_mode", !reduce)) {
         reduce = false;
         if (!resolved.ok) resolvePalette(paletteName);
     }
     ImGui::SetItemTooltip("Every pixel goes to its nearest palette colour");
-    ImGui::SameLine();
+    modes.nextCheckbox("Reduce Colours");
     if (ImGui::RadioButton("Reduce Colours##reduce_mode", reduce)) reduce = true;
     ImGui::SetItemTooltip("Find the best N colours for this texture (median cut in OKLab, then k-means), then apply them");
 
-    const float labelWidth = Theme::dpi(130.0f);
-    auto label = [labelWidth](const char* text) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(text);
-        ImGui::SameLine(labelWidth);
-        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+    responsive::Form form(10.0f);
+    auto label = [&form](const char* text) {
+        form.row(text);
+        // a wide window does not stretch a short list across it
+        ImGui::SetNextItemWidth(std::min(responsive::em(24.0f), ImGui::GetContentRegionAvail().x));
     };
 
     label(reduce ? "Keep Locked Colours" : "Palette");
     std::string preview = resolved.ok ? (resolved.palette.name.empty() ? resolved.path : resolved.palette.name) : std::string(reduce ? "(None)" : "(Choose a Palette)");
+    preview = textfit::line(preview, std::min(responsive::em(24.0f), ImGui::GetContentRegionAvail().x) - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f);
     if (ImGui::BeginCombo("##apply_palette_choice", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
-        if (ImGui::IsWindowAppearing() && project) {
-            palettes = pixelart::listProjectPalettes(*project);
-            palettesListed = true;
+        if (ImGui::IsWindowAppearing()) {
+            if (project) {
+                palettes = pixelart::listProjectPalettes(*project);
+                palettesListed = true;
+            }
+            paletteFilter[0] = 0;
+            ImGui::SetKeyboardFocusHere();
         }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##apply_palette_filter", ICON_FA_MAGNIFYING_GLASS " Filter palettes", paletteFilter, sizeof(paletteFilter));
+        const auto listed = [this](const std::string& name) { return !paletteFilter[0] || ImStristr(name.c_str(), nullptr, paletteFilter, nullptr) != nullptr; };
         if (reduce && ImGui::Selectable("(None)##apply_palette_none", !resolved.ok)) {
             resolved = {};
             paletteName.clear();
         }
         ImGui::TextDisabled("Project");
         for (size_t i = 0; i < palettes.size(); i++) {
+            if (!listed(palettes[i].palette.name.empty() ? palettes[i].path : palettes[i].palette.name)) continue;
             const std::string text = (palettes[i].palette.name.empty() ? palettes[i].path : palettes[i].palette.name) + "##apply_project_" + std::to_string(i);
             if (ImGui::Selectable(text.c_str(), resolved.ok && resolved.path == palettes[i].path)) resolvePalette(palettes[i].path);
             ImGui::SetItemTooltip("%s, %d colours", palettes[i].path.c_str(), palettes[i].palette.count());
@@ -365,6 +389,7 @@ void editor::ApplyPaletteDialog::drawSettings() {
         ImGui::Separator();
         ImGui::TextDisabled("Built-in");
         for (const pixelart::BuiltinPalette& builtin : pixelart::builtinPalettes()) {
+            if (!listed(builtin.palette.name)) continue;
             const std::string text = builtin.palette.name + "##apply_builtin_" + builtin.id;
             if (ImGui::Selectable(text.c_str(), paletteName == std::string(pixelart::kBuiltinPrefix) + builtin.id)) {
                 resolvePalette(std::string(pixelart::kBuiltinPrefix) + builtin.id);
@@ -398,17 +423,23 @@ void editor::ApplyPaletteDialog::drawSettings() {
 void editor::ApplyPaletteDialog::drawButtons() {
     const bool ready = resultCurrent() && !applyTask.isValid();
     const bool png = apd::lowerExtension(texture) == ".png";
+    responsive::Flow row;
+    row.nextButton("Apply");
     ImGui::BeginDisabled(!ready || !png);
-    if (ImGui::Button("Apply##apply_write")) {
+    const bool lit = ready && png;
+    if (lit) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
+    const bool applied = ImGui::Button("Apply##apply_write");
+    if (lit) ImGui::PopStyleColor();
+    if (applied) {
         if (writeResult(texture, reduce ? "Reduce Colours" : "Apply Palette")) {
             Out::info("%s: %s.", reduce ? "Reduce Colours" : "Apply Palette", FileUtils::pathToUtf8(texture.filename()).c_str());
             windowOpen = false;
         }
     }
     ImGui::EndDisabled();
-    if (!png) ImGui::SetItemTooltip("Only a PNG is rewritten in place: Save As writes the result as a new PNG");
-    else ImGui::SetItemTooltip("Rewrite the texture (one undo step; its .meta and GUID stay)");
-    ImGui::SameLine();
+    if (!png && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Only a PNG is rewritten in place: Save As writes the result as a new PNG");
+    else if (png) ImGui::SetItemTooltip("Rewrite the texture (one undo step; its .meta and GUID stay)");
+    row.nextButton("Save As...");
     ImGui::BeginDisabled(!ready);
     if (ImGui::Button("Save As...##apply_save_as")) {
         const std::string chosen = FileDialogs::saveFileDialog(FileUtils::pathToUtf8(texture.parent_path()),
@@ -421,19 +452,19 @@ void editor::ApplyPaletteDialog::drawButtons() {
         }
     }
     if (reduce) {
-        ImGui::SameLine();
+        row.nextButton("Save Palette As...");
         if (ImGui::Button("Save Palette As...##apply_save_palette")) savePaletteAs();
         ImGui::SetItemTooltip("Write the colours Reduce Colours found as a .palette");
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    row.nextCheckbox("Flicker");
     ImGui::Checkbox("Flicker##apply_flicker", &flicker);
     ImGui::SetItemTooltip("The After half shows Before (%s toggles it)", CommandCatalog::editor().menuShortcutText("palette.flickerCompare").c_str());
-    ImGui::SameLine();
+    row.next(Theme::dpi(120.0f) + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Zoom").x);
     ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     ImGui::SliderInt("Zoom##apply_zoom", &zoom, 0, 16, zoom == 0 ? "Fit" : "x%d", ImGuiSliderFlags_AlwaysClamp);
     if (applyTask.isValid() || (source && !resultCurrent() && source->error.empty())) {
-        ImGui::SameLine();
+        row.nextText("| Mapping...");
         const char* spinner = "|/-\\";
         ImGui::Text("%c Mapping...", spinner[(int)(ImGui::GetTime() * 8.0) % 4]);
     }
@@ -441,15 +472,23 @@ void editor::ApplyPaletteDialog::drawButtons() {
 
 void editor::ApplyPaletteDialog::drawStatistics() {
     if (!result) {
-        if (source) ImGui::TextDisabled("Choose a palette (or Reduce Colours) to see the result.");
+        if (source) textfit::wrappedDisabled("Choose a palette (or Reduce Colours) to see the result.");
         else ImGui::TextDisabled("Reading the texture...");
         return;
     }
     const pixelart::ApplyStats& stats = result->stats;
     const int64_t pixels = source ? (int64_t)source->image.pixelCount() : 0;
-    ImGui::Text("Colours: %d before, %d after   Pixels Changed: %lld (%.1f%%)   dE (OKLab x100): mean %.2f, max %.2f", stats.colorsBefore,
-                stats.colorsAfter, (long long)stats.pixelsChanged, pixels > 0 ? 100.0 * (double)stats.pixelsChanged / (double)pixels : 0.0,
-                stats.meanDeltaE, stats.maxDeltaE);
+    char parts[3][96];
+    std::snprintf(parts[0], sizeof(parts[0]), "Colours: %d before, %d after", stats.colorsBefore, stats.colorsAfter);
+    std::snprintf(parts[1], sizeof(parts[1]), "Pixels Changed: %lld (%.1f%%)", (long long)stats.pixelsChanged,
+                  pixels > 0 ? 100.0 * (double)stats.pixelsChanged / (double)pixels : 0.0);
+    std::snprintf(parts[2], sizeof(parts[2]), "Colour Shift: mean %.2f, max %.2f", stats.meanDeltaE, stats.maxDeltaE);
+    responsive::Flow row(0.0f);
+    for (const char* part : parts) {
+        row.nextText(part);
+        ImGui::TextUnformatted(part);
+    }
+    ImGui::SetItemTooltip("How far the colours moved (dE in OKLab x 100): under 2 is hard to see");
 }
 
 void editor::ApplyPaletteDialog::drawPreview() {
@@ -463,8 +502,12 @@ void editor::ApplyPaletteDialog::drawPreview() {
     }
     const float gap = Theme::dpi(8.0f);
     const ImVec2 area = ImGui::GetContentRegionAvail();
-    const float half = std::max(Theme::dpi(32.0f), (area.x - gap) * 0.5f);
-    const float available = std::max(Theme::dpi(32.0f), area.y - ImGui::GetTextLineHeightWithSpacing());
+    const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
+    // side by side, or one above the other where the texture gets larger that way
+    const auto fitIn = [&](float w, float h) { return std::min(w / (float)before.width, h / (float)before.height); };
+    const bool above = fitIn(area.x, (area.y - gap) * 0.5f - captionHeight) > fitIn((area.x - gap) * 0.5f, area.y - captionHeight);
+    const float half = std::max(Theme::dpi(32.0f), above ? area.x : (area.x - gap) * 0.5f);
+    const float available = std::max(Theme::dpi(32.0f), above ? (area.y - gap) * 0.5f - captionHeight : area.y - captionHeight);
     // integer zoom, or an integer reduction when the texture is larger than the half
     float scale = (float)zoom;
     if (zoom == 0) {
@@ -474,16 +517,17 @@ void editor::ApplyPaletteDialog::drawPreview() {
     const ImVec2 size((float)before.width * scale, (float)before.height * scale);
     const bool showAfter = after.valid() && resultCurrent() && !flicker;
     const ImVec2 top = ImGui::GetCursorScreenPos();
-    const float captionHeight = ImGui::GetTextLineHeightWithSpacing();
-    ImGui::Dummy(ImVec2(size.x * 2.0f + gap, size.y + captionHeight));
+    // from the first picture to the second
+    const ImVec2 step = above ? ImVec2(0.0f, size.y + captionHeight + gap) : ImVec2(std::max(size.x, ImGui::CalcTextSize("Before").x) + gap, 0.0f);
+    ImGui::Dummy(ImVec2(size.x + step.x, size.y + captionHeight + step.y));
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
     drawList->AddText(top, text, "Before");
-    drawList->AddText(ImVec2(top.x + size.x + gap, top.y), text, flicker ? "After (showing Before)" : "After");
+    drawList->AddText(ImVec2(top.x + step.x, top.y + step.y), text, flicker ? "After (showing Before)" : "After");
     const ImVec2 origin(top.x, top.y + captionHeight);
     const ImVec2 leftMin = origin;
     const ImVec2 leftMax(origin.x + size.x, origin.y + size.y);
-    const ImVec2 rightMin(origin.x + size.x + gap, origin.y);
+    const ImVec2 rightMin(origin.x + step.x, origin.y + step.y);
     const ImVec2 rightMax(rightMin.x + size.x, rightMin.y + size.y);
     apd::drawChecker(drawList, leftMin, leftMax);
     apd::drawChecker(drawList, rightMin, rightMax);
@@ -507,10 +551,13 @@ void editor::ApplyPaletteDialog::drawLostColors() {
     ImGui::SetItemTooltip("Groups of pixels that ended far (over 0.06 OKLab) from their colour; hover one to outline it");
     if (!result) return;
     if (result->lost.empty()) {
-        ImGui::TextDisabled("None: every pixel stayed close.");
+        textfit::wrappedDisabled("None: every pixel stayed close.");
         return;
     }
-    if (!ImGui::BeginChild("##apply_lost", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None)) {
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ImGui::GetStyle().ItemSpacing.x * 0.5f + 1.0f, 0.0f));
+    const bool open = ImGui::BeginChild("##apply_lost", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+    if (!open) {
         ImGui::EndChild();
         return;
     }
@@ -526,11 +573,11 @@ void editor::ApplyPaletteDialog::drawLostColors() {
                                 IM_COL32(group.mapped.r, group.mapped.g, group.mapped.b, 255));
         ImGui::SameLine();
         char row[128];
-        std::snprintf(row, sizeof(row), "%d px at %d, %d (%d x %d)##lost_%d", group.count, group.x, group.y, group.w, group.h, i);
-        ImGui::Selectable(row, hoveredLost == i);
+        std::snprintf(row, sizeof(row), "%d px at %d, %d (%d x %d)", group.count, group.x, group.y, group.w, group.h);
+        ImGui::Selectable((textfit::line(row, ImGui::GetContentRegionAvail().x) + "##lost_" + std::to_string(i)).c_str(), hoveredLost == i);
         if (ImGui::IsItemHovered()) {
             hovered = i;
-            ImGui::SetTooltip("%s became %s", pxc::toHex(group.original).c_str(), pxc::toHex(group.mapped).c_str());
+            ImGui::SetTooltip("%s became %s\n%s", pxc::toHex(group.original).c_str(), pxc::toHex(group.mapped).c_str(), row);
         }
     }
     hoveredLost = hovered;

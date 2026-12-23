@@ -75,6 +75,9 @@ namespace jasperengine::editor {
         float zoom = 4.0f;
         ImVec2 pan = ImVec2(0.0f, 0.0f);    // screen points the frame sits off the canvas centre
         bool fitRequested = true;
+        float fittedZoom = -1.0f;             // the zoom and the canvas of the last fit
+        ImVec2 fittedSize = ImVec2(0.0f, 0.0f);
+        bool showCanvasPane = false;          // a tool was picked, when one pane shows at a time
         bool showMesh = true;
         bool showWeights = true;
         sprite::AutoGeometrySettings geometry;
