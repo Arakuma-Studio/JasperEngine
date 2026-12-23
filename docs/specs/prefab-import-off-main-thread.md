@@ -870,7 +870,7 @@ Slicing (WPS, #1397) as built, against 12.1 and WPS's conditions:
   step, as `withAuthoredScene` makes it. It is then decoded across steps and cooked as
   `writeCookedScene` cooks it. The spec only covered closed scenes, but the measure showed that
   the loaded scene's cook was the pass's longest frame (117 ms on the prefab-heavy project).
-  Making the text, which is one lump, stays one step (about 225 ms for the bench's 900 KB scene).
+  Making the text, which is one lump, stays one step (205.2 ms for the bench's 900 KB scene, median of 5 cooks, range 202.2–218.7 ms; #1446).
 - **The build's prefabs and files are cooked in a step of their own** after the bakes
   (`writeCookedPrefabs`, `configureGenerator`: about 25 ms).
 - **Slicing's limit, measured:** one top-level instance of a 337-GameObject prefab takes a single
