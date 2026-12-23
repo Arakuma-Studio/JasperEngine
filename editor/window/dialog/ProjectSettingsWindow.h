@@ -7,6 +7,7 @@
 #include "NativePluginDialog.h"
 #include "PixelArtPresetDialog.h"
 #include "imgui.h"
+#include "settings/SettingsRegistry.h"
 #include "util/ShaderGlobalsEdit.h"
 #include "util/ShaderGlobalsUsage.h"
 #include "util/NativePluginMerge.h"
@@ -331,11 +332,14 @@ namespace jasperengine::editor {
         char m_categorySearch[64] = {0};
 
         void drawSettings();
+        // the chosen page, inside settingsui::drawPages
+        void drawPage();
         void drawPlayerSettings();
         // Default Orientation, Allowed Orientations, Keep Screen On, Target Frame Rate (rows of the open table)
         void drawPresentationSettings();
         // Player > Build: Asset Stripping, Always Include, Exclude From Build
         void drawAssetStrippingSettings();
+        void drawBundleSettings();
         void drawGraphicsSettings();
         void drawShaderCreationSettings();
         void drawShaderGlobals();
@@ -366,6 +370,12 @@ namespace jasperengine::editor {
         void draw2DSettings();
         void drawAnimationSettings();
         void drawPixelArtSettings();
+        void drawVoxelSettings();
+        // rows drawn from their registry entry (settingsui::registryRow), and their values until OK
+        SettingsContext rowContext() const;
+        std::string rowEditsError() const;
+        std::string m_shippedTerrainTiers;   // read once per opening
+        std::map<std::string, mcp::Json> m_rowEdits;
         // Unity's triangular Layer Collision Matrix over the named layers (as typed in
         // Tags and Layers, not yet applied)
         void drawLayerCollisionMatrix(const char* id, LayerCollisionRows& rows);
@@ -426,6 +436,8 @@ namespace jasperengine::editor {
         // typed for it ("Size Budgets" shows that row only)
         void open(Project* project, const char* category = nullptr, const char* search = nullptr);
         void show();
+        // a page by its name with a search in its field ("" none), in the open window; false: no such page
+        bool showPage(const std::string& name, const char* search = "");
         bool isOpen() const { return m_isOpen; }
         // a native plugin's Lua mock the Create Plugin dialog wrote (to open in the code editor); once
         std::filesystem::path consumeCreatedFile() { return m_nativePluginDialog.consumeCreatedFile(); }

@@ -50,16 +50,14 @@ namespace {
     void beginPaneRow(const char* label) {
         ImGui::TableNextRow(ImGuiTableRowFlags_None, ImGui::GetFrameHeight());
         ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableNextColumn();
+        if (!settingsui::rowsStacked()) ImGui::AlignTextToFramePadding();
+        textfit::text(label, ImGui::GetContentRegionAvail().x);
+        settingsui::valueColumn();
         ImGui::SetNextItemWidth(-FLT_MIN);
     }
 
     bool beginPaneTable(const char* id) {
-        if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)) return false;
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(150.0f));
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+        if (!settingsui::beginRowTable(id)) return false;
         return true;
     }
 
@@ -232,7 +230,7 @@ void BuildProfilesPane::drawList(Project* project, float height) {
             }
             ImGui::PopID();
         }
-        if (view.entries.empty()) ImGui::TextDisabled("No Build Profiles: a platform builds the project as it is.");
+        if (view.entries.empty()) textfit::wrappedDisabled("No Build Profiles: a platform builds the project as it is.");
     }
     ImGui::EndChild();
 
@@ -285,7 +283,7 @@ void BuildProfilesPane::drawIdentity(Project* project, BuildProfile& next, bool&
             key = name;
         }
     };
-    if (!ImGui::CollapsingHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Identity", ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (!beginPaneTable("##identity")) return;
     text("Product Name", "profile_product_name", "product_name", productName, sizeof(productName), next.productName);
     text("Identifier", "profile_identifier", "identifier", identifier, sizeof(identifier), next.identifier);
@@ -300,7 +298,7 @@ void BuildProfilesPane::drawIdentity(Project* project, BuildProfile& next, bool&
 }
 
 void BuildProfilesPane::drawStore(BuildProfile& next, bool& changed, std::string& key) {
-    if (!ImGui::CollapsingHeader("Store", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Store", ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (!beginPaneTable("##store")) return;
     beginPaneRow("Store");
     std::vector<std::string> stores = buildprofiles::storeNames();
@@ -350,7 +348,7 @@ void BuildProfilesPane::drawStore(BuildProfile& next, bool& changed, std::string
 }
 
 void BuildProfilesPane::drawBuild(Project* project, BuildProfile& next, bool& changed, std::string& key) {
-    if (!ImGui::CollapsingHeader("Build", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Build", ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (!beginPaneTable("##build")) return;
     beginPaneRow("Graphics API");
     std::vector<std::string> apis = {""};
@@ -388,7 +386,7 @@ void BuildProfilesPane::drawBuild(Project* project, BuildProfile& next, bool& ch
 }
 
 void BuildProfilesPane::drawSceneList(Project* project, BuildProfile& next, bool& changed, std::string& key) {
-    if (!ImGui::CollapsingHeader("Scene List", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Scene List", ImGuiTreeNodeFlags_DefaultOpen)) return;
     bool overrideScenes = next.scenes.has_value();
     if (EditorModal::checkbox("Override Scenes In Build", "profile_override_scenes", &overrideScenes)) {
         if (overrideScenes) {
@@ -487,7 +485,7 @@ void BuildProfilesPane::drawSceneList(Project* project, BuildProfile& next, bool
 }
 
 void BuildProfilesPane::drawDefines(BuildProfile& next, bool& changed, std::string& key) {
-    if (!ImGui::CollapsingHeader("Scripting Define Symbols", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Scripting Define Symbols", ImGuiTreeNodeFlags_DefaultOpen)) return;
     int remove = -1;
     for (size_t i = 0; i < next.defines.size(); i++) {
         ImGui::PushID(static_cast<int>(i));
@@ -501,7 +499,7 @@ void BuildProfilesPane::drawDefines(BuildProfile& next, bool& changed, std::stri
         changed = true;
         key = "defines";
     }
-    ImGui::SetNextItemWidth(Theme::dpi(200.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(200.0f), ImGui::GetFrameHeightWithSpacing()));
     const bool entered = EditorModal::inputTextWithHint("##profile_new_define", "profile_new_define", "DEMO", newDefine, sizeof(newDefine),
                                                         ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
@@ -515,7 +513,7 @@ void BuildProfilesPane::drawDefines(BuildProfile& next, bool& changed, std::stri
 }
 
 void BuildProfilesPane::drawContent(Project* project, BuildProfile& next, bool& changed, std::string& key) {
-    if (!ImGui::CollapsingHeader("Content", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Content", ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::TextUnformatted("Exclude Labels");
     int remove = -1;
     for (size_t i = 0; i < next.excludeLabels.size(); i++) {
@@ -535,7 +533,7 @@ void BuildProfilesPane::drawContent(Project* project, BuildProfile& next, bool& 
         changed = true;
         key = "exclude_labels";
     }
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(160.0f), ImGui::GetFrameHeightWithSpacing()));
     if (ImGui::BeginCombo("##add_label", "Add Label...")) {
         for (const AssetLabels::LabelInfo& label : project->getAssetLabels().labels()) {
             const bool listed = std::any_of(next.excludeLabels.begin(), next.excludeLabels.end(),
@@ -562,7 +560,7 @@ void BuildProfilesPane::drawContent(Project* project, BuildProfile& next, bool& 
         changed = true;
         key = "exclude_paths";
     }
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(260.0f), ImGui::GetFrameHeightWithSpacing()));
     const bool entered = EditorModal::inputTextWithHint("##profile_new_path", "profile_new_path", "music/full/", newPath, sizeof(newPath),
                                                         ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SameLine();
@@ -576,7 +574,7 @@ void BuildProfilesPane::drawContent(Project* project, BuildProfile& next, bool& 
 }
 
 void BuildProfilesPane::drawOverrides(Project* project, BuildProfile& next, bool& changed, std::string& key) {
-    if (!ImGui::CollapsingHeader("Player Settings Overrides", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Player Settings Overrides", ImGuiTreeNodeFlags_DefaultOpen)) return;
     const std::vector<std::string> categories = buildprofiles::allowedCategories(next.platform);
     SettingsContext ctx;
     ctx.projectPtr = project;
@@ -644,7 +642,7 @@ void BuildProfilesPane::drawOverrides(Project* project, BuildProfile& next, bool
         key = "overrides";
     }
     // Add Override...: a search over the allowed keys (the settings search)
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(260.0f), ImGui::GetFrameHeightWithSpacing()));
     if (ImGui::BeginCombo("##add_override", "Add Override...", ImGuiComboFlags_HeightLarge)) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
@@ -689,8 +687,12 @@ bool BuildProfilesPane::drawPane(Project* project) {
 
     const bool active = buildprofiles::find({*entry}, view.activeName) != nullptr;
     const int platformIndex = static_cast<int>(entry->profile.platform);
-    settingsui::boldText((entry->name + " \xe2\x80\x94 " + kProfilePlatformLabels[std::clamp(platformIndex, 0, 5)]).c_str(), 1.15f);
-    ImGui::SameLine(ImGui::GetContentRegionMax().x - Theme::dpi(120.0f));
+    const std::string title = entry->name + " \xe2\x80\x94 " + kProfilePlatformLabels[std::clamp(platformIndex, 0, 5)];
+    const float switchWidth = Theme::dpi(120.0f);
+    // the button beside the name while both fit, else under it
+    const bool beside = ImGui::CalcTextSize(title.c_str()).x * 1.15f + switchWidth + ImGui::GetStyle().ItemSpacing.x * 2.0f <= ImGui::GetContentRegionAvail().x;
+    settingsui::boldText(beside ? title.c_str() : textfit::line(title, ImGui::GetContentRegionAvail().x / 1.15f).c_str(), 1.15f);
+    if (beside) ImGui::SameLine(ImGui::GetContentRegionMax().x - switchWidth);
     if (active) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("Active");

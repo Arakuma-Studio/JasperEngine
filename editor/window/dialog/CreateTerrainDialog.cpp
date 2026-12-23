@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "CreateTerrainDialog.h"
+#include "DialogFrame.h"
+#include "Theme.h"
 #include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
 
@@ -322,37 +324,38 @@ void editor::CreateTerrainDialog::show(){
     EditorModal::message("A new terrain from a preset: its sizes, a 16-bit height map (flat, generated or imported) and a collider, one undo step.");
     EditorModal::error(error);
 
-    const float width = ImGui::GetFontSize() * 12.0f;
+    dialogui::beginBody(30.0f);
+    responsive::Form form(14.0f);
     char name[128];
     std::snprintf(name, sizeof(name), "%s", settings.name.c_str());
-    ImGui::SetNextItemWidth(width);
-    if (EditorModal::inputText("Name", "name", name, sizeof(name))) settings.name = name;
+    form.row("Name");
+    if (EditorModal::inputText("##Name", "name", name, sizeof(name))) settings.name = name;
 
     std::vector<std::string> presets;
     for (const TerrainSizePreset& p : TERRAIN_SIZE_PRESETS) presets.push_back(p.label);
     int preset = settings.preset;
-    ImGui::SetNextItemWidth(width);
-    if (EditorModal::combo("Preset", "preset", &preset, presets)) applyPreset(preset);
+    form.row("Preset");
+    if (EditorModal::combo("##Preset", "preset", &preset, presets)) applyPreset(preset);
 
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputFloat("Terrain Size", "terrain_size", &settings.size, 0.0f, 0.0f, "%.1f m");
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputFloat("Terrain Height", "terrain_height", &settings.height, 0.0f, 0.0f, "%.1f m");
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputInt("Heightmap Resolution", "heightmap_resolution", &settings.heightmap, 0, 0);
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputInt("Control Texture Resolution", "control_resolution", &settings.control, 0, 0);
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputInt("Detail Resolution", "detail_resolution", &settings.detail, 0, 0);
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputFloat("Mesh Resolution", "mesh_resolution", &settings.meshResolution, 0.0f, 0.0f, "%.0f");
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputInt("Root Grid Size", "root_grid_size", &settings.rootGrid, 0, 0);
-    ImGui::SetNextItemWidth(width);
-    EditorModal::inputInt("Levels", "levels", &settings.levels, 0, 0);
+    form.row("Terrain Size");
+    EditorModal::inputFloat("##Terrain Size", "terrain_size", &settings.size, 0.0f, 0.0f, "%.1f m");
+    form.row("Terrain Height");
+    EditorModal::inputFloat("##Terrain Height", "terrain_height", &settings.height, 0.0f, 0.0f, "%.1f m");
+    form.row("Heightmap Resolution");
+    EditorModal::inputInt("##Heightmap Resolution", "heightmap_resolution", &settings.heightmap, 0, 0);
+    form.row("Control Texture Resolution");
+    EditorModal::inputInt("##Control Texture Resolution", "control_resolution", &settings.control, 0, 0);
+    form.row("Detail Resolution");
+    EditorModal::inputInt("##Detail Resolution", "detail_resolution", &settings.detail, 0, 0);
+    form.row("Mesh Resolution");
+    EditorModal::inputFloat("##Mesh Resolution", "mesh_resolution", &settings.meshResolution, 0.0f, 0.0f, "%.0f");
+    form.row("Root Grid Size");
+    EditorModal::inputInt("##Root Grid Size", "root_grid_size", &settings.rootGrid, 0, 0);
+    form.row("Levels");
+    EditorModal::inputInt("##Levels", "levels", &settings.levels, 0, 0);
     int shape = static_cast<int>(settings.shape);
-    ImGui::SetNextItemWidth(width);
-    if (EditorModal::combo("Start Shape", "start_shape", &shape, {"Flat", "Flat at Middle", "Import Raw..."})){
+    form.row("Start Shape");
+    if (EditorModal::combo("##Start Shape", "start_shape", &shape, {"Flat", "Flat at Middle", "Import Raw..."})){
         if (static_cast<StartShape>(shape) == StartShape::ImportRaw){
             chooseImportFile();
         }else{
@@ -360,8 +363,8 @@ void editor::CreateTerrainDialog::show(){
         }
     }
     if (settings.shape == StartShape::Flat){
-        ImGui::SetNextItemWidth(width);
-        EditorModal::inputFloat("Base Height", "base_height", &settings.baseHeight, 0.0f, 0.0f, "%.1f m");
+        form.row("Base Height");
+        EditorModal::inputFloat("##Base Height", "base_height", &settings.baseHeight, 0.0f, 0.0f, "%.1f m");
     }
     if (settings.shape == StartShape::ImportRaw){
         // R61's fields and preview; the file's size becomes Heightmap Resolution
@@ -372,10 +375,7 @@ void editor::CreateTerrainDialog::show(){
         }
     }
     // R58: Terrain Layer 0, covering the whole terrain until another layer is painted over it
-    ImGui::TextUnformatted("Base Layer");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", settings.baseLayer.empty() ? "None" : settings.baseLayer.c_str());
-    ImGui::SameLine();
+    form.row("Base Layer");
     if (EditorModal::button("Browse...", "base_layer")){
         const std::string chosen = FileDialogs::openFileDialog(project->getAssetsPath().string(), FILE_DIALOG_IMAGE);
         if (!chosen.empty()){
@@ -390,6 +390,9 @@ void editor::CreateTerrainDialog::show(){
         ImGui::SameLine();
         if (EditorModal::button("Clear", "base_layer_clear")) settings.baseLayer.clear();
     }
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    responsive::pathText(settings.baseLayer.empty() ? "None" : settings.baseLayer.c_str(), 0.0f, true);
     // T2 R61: generated after Create, from a preset; its recommended size and height fill the fields above.
     // An imported file is the start shape instead.
     if (settings.shape == StartShape::ImportRaw) settings.noisePreset.clear();
@@ -401,14 +404,14 @@ void editor::CreateTerrainDialog::show(){
     for (size_t i = 0; i < noisePresets.size(); i++){
         if (noisePresets[i].id == settings.noisePreset) noise = static_cast<int>(i) + 1;
     }
-    ImGui::SetNextItemWidth(width);
-    if (EditorModal::combo("Noise Graph", "noise_graph", &noise, noiseNames)){
+    form.row("Noise Graph");
+    if (EditorModal::combo("##Noise Graph", "noise_graph", &noise, noiseNames)){
         applyNoisePreset(noise > 0 && noise <= static_cast<int>(noisePresets.size()) ? noisePresets[static_cast<size_t>(noise) - 1].id : std::string());
     }
     if (!settings.noisePreset.empty()){
         int seed = static_cast<int>(settings.seed);
-        ImGui::SetNextItemWidth(width);
-        if (EditorModal::inputInt("Seed", "seed", &seed, 0, 0)) settings.seed = static_cast<uint32_t>(std::max(seed, 1));
+        form.row("Seed");
+        if (EditorModal::inputInt("##Seed", "seed", &seed, 0, 0)) settings.seed = static_cast<uint32_t>(std::max(seed, 1));
     }
     ImGui::EndDisabled();
     EditorModal::checkbox("Add Terrain Collider", "add_terrain_collider", &settings.collider);
@@ -417,10 +420,12 @@ void editor::CreateTerrainDialog::show(){
     settings.detail = std::clamp(settings.detail, 2, 8192);
     settings.rootGrid = std::clamp(settings.rootGrid, 1, 64);
     settings.levels = std::clamp(settings.levels, 1, 16);
-    ImGui::TextDisabled("%s", memoryLine(settings).c_str());
+    textfit::wrappedDisabled(memoryLine(settings).c_str());
 
-    ImGui::Separator();
-    if (EditorModal::button("Create", "ok", ImVec2(8.0f * ImGui::GetFontSize(), 0))){
+    if (!error.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, error.c_str());
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Create", "ok"}, {"Cancel", "cancel"}});
+    if (pressed == 0){
         error.clear();
         // with a preset, Create waits for its heights (one step, made when they are ready)
         const bool made = settings.noisePreset.empty()
@@ -433,8 +438,7 @@ void editor::CreateTerrainDialog::show(){
             ImGui::CloseCurrentPopup();
         }
     }
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(8.0f * ImGui::GetFontSize(), 0))){
+    if (pressed == 1){
         isOpen = false;
         ImGui::CloseCurrentPopup();
     }

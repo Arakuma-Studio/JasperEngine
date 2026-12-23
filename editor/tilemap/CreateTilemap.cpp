@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "tilemap/CreateTilemap.h"
+#include "window/dialog/DialogFrame.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -451,26 +452,27 @@ void CreateTilemapDialog::drawSource() {
     std::string text = std::string(texture ? "Tile sheet: " : request.kind == TilemapSourceKind::TileRules ? "Tile Rules: " : "Tileset: ") + request.source;
     if (texture && imageWidth > 0) text += " (" + std::to_string(imageWidth) + " x " + std::to_string(imageHeight) + " pixels)";
     EditorModal::message(text);
-    ImGui::TextUnformatted(text.c_str());
+    ImGui::TextWrapped("%s", text.c_str());
 }
 
 void CreateTilemapDialog::drawTileSize() {
-    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-    EditorModal::inputInt("Tile Width", "tile_width", &request.tileWidth);
-    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-    EditorModal::inputInt("Tile Height", "tile_height", &request.tileHeight);
+    responsive::Form form(9.0f);
+    form.row("Tile Width");
+    EditorModal::inputInt("##Tile Width", "tile_width", &request.tileWidth);
+    form.row("Tile Height");
+    EditorModal::inputInt("##Tile Height", "tile_height", &request.tileHeight);
     request.tileWidth = std::max(request.tileWidth, 1);
     request.tileHeight = std::max(request.tileHeight, 1);
-    ImGui::TextDisabled("From %s", sizeFrom.c_str());
+    textfit::wrappedDisabled(("From " + sizeFrom).c_str());
     if (request.kind != TilemapSourceKind::Texture) return;
     const std::string tileset = tilesetPathForTexture(request.source);
     if (imageWidth > 0) {
         ImGui::TextDisabled("%d x %d tiles", imageWidth / request.tileWidth, imageHeight / request.tileHeight);
     }
     if (existingWidth == 0) {
-        ImGui::TextDisabled("Makes %s", tileset.c_str());
+        textfit::wrappedDisabled(("Makes " + tileset).c_str());
     } else if (existingWidth == request.tileWidth && existingHeight == request.tileHeight) {
-        ImGui::TextDisabled("Uses %s", tileset.c_str());
+        textfit::wrappedDisabled(("Uses " + tileset).c_str());
     } else {
         ImGui::TextColored(Theme::Colors::WarningText, "Re-slices %s from %d x %d (tiles keep their ids where their place stays)", tileset.c_str(),
                            existingWidth, existingHeight);
@@ -483,30 +485,33 @@ bool CreateTilemapDialog::showCreate() {
         opening = false;
     }
     if (!EditorModal::begin(createtilemap::kCreateTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
+    dialogui::beginBody(28.0f);
     drawSource();
     drawTileSize();
     // S106 R94: the Tile Rules the tilemap is made from
     if (request.kind == TilemapSourceKind::TileRules) {
-        if (!rulesSummary.empty()) ImGui::TextDisabled("%s", rulesSummary.c_str());
-        ImGui::TextDisabled("Makes a Grid, a Values layer and a Rule layer per rule layer");
+        if (!rulesSummary.empty()) textfit::wrappedDisabled(rulesSummary.c_str());
+        textfit::wrappedDisabled("Makes a Grid, a Values layer and a Rule layer per rule layer");
     } else {
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-        EditorModal::combo("Tile Rules", "template", &request.ruleTemplate, ruleTemplateChoices());
+        responsive::Form form(9.0f);
+        form.row("Tile Rules");
+        EditorModal::combo("##Tile Rules", "template", &request.ruleTemplate, ruleTemplateChoices());
         ImGui::SetItemTooltip("Paint values (Solid) and let a template's rules draw the edges and corners");
         if (request.ruleTemplate > 0) {
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-            EditorModal::inputInt("Origin Tile", "origin_tile", &request.originTile);
+            form.row("Origin Tile");
+            EditorModal::inputInt("##Origin Tile", "origin_tile", &request.originTile);
             request.originTile = std::max(request.originTile, 0);
-            ImGui::TextDisabled("The block's top-left tile. Makes a .tilerules (value Solid, which collides), a Values layer and a Rule layer");
+            textfit::wrappedDisabled("The block's top-left tile. Makes a .tilerules (value Solid, which collides), a Values layer and a Rule layer");
         }
     }
     if (!error.empty()) {
         EditorModal::error(error);
-        ImGui::TextColored(Theme::Colors::WarningText, "%s", error.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, error.c_str());
     }
-    ImGui::Separator();
+    dialogui::endBody();
     bool created = false;
-    if (EditorModal::button("Create", "ok")) {
+    const int pressed = dialogui::footer({{"Create", "ok"}, {"Cancel", "cancel"}});
+    if (pressed == 0) {
         CreateTilemapResult result;
         std::string why;
         if (createTilemap(project, sceneId, request, result, why)) {
@@ -517,8 +522,7 @@ bool CreateTilemapDialog::showCreate() {
             error = why;
         }
     }
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel")) ImGui::CloseCurrentPopup();
+    if (pressed == 1) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     return created;
 }
@@ -530,11 +534,13 @@ void CreateTilemapDialog::showChoose() {
     }
     if (!EditorModal::begin(createtilemap::kChooseTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     EditorModal::message("The project has several tilesets: choose the one the new Tilemap Layer paints with");
+    dialogui::beginBody(24.0f);
     ImGui::TextUnformatted("The new Tilemap Layer paints with:");
-    ImGui::SetNextItemWidth(Theme::dpi(280.0f));
+    ImGui::SetNextItemWidth(-FLT_MIN);
     EditorModal::combo("##ChooseTilesetList", "tileset", &chooseIndex, chooseList);
-    ImGui::Separator();
-    if (EditorModal::button("Assign", "ok")) {
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Assign", "ok"}, {"Cancel", "cancel"}});
+    if (pressed == 0) {
         SceneProject* sceneProject = project ? project->getScene(chooseScene) : nullptr;
         if (sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(chooseLayer) && chooseIndex >= 0 &&
             chooseIndex < (int)chooseList.size()) {
@@ -544,8 +550,7 @@ void CreateTilemapDialog::showChoose() {
         }
         ImGui::CloseCurrentPopup();
     }
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel")) ImGui::CloseCurrentPopup();
+    if (pressed == 1) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 

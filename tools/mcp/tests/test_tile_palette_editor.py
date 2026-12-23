@@ -1835,7 +1835,7 @@ async def test_o1_fixed_flow_paints_a_colliding_auto_tiled_level(ed: Editor):
     ed.check_eq((fields.get("tile_width"), fields.get("tile_height")), (16, 16), f"the tile size from the name: {dialog}")
     ed.check_in("template", fields, f"R94: the dialog offers the Tile Rules template: {dialog}")
     # 2, 3: the template list opened, block_3x3 chosen
-    await ui(ed).click_item("Tile Rules", "CreateTilemap")
+    await ui(ed).click_item("##Tile Rules", "CreateTilemap")
     inputs += 1
     await ui(ed).click_item("block_3x3", "##Combo")
     inputs += 1

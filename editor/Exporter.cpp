@@ -3363,7 +3363,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
                 // V1 R92: a painted target that no longer fits its mesh would draw without its colors. An
-                // unreadable Data file is a missing asset: Export Anyway warns of it as of a missing texture
+                // unreadable Data file is a missing asset: Allow Missing Assets warns of it as of a missing texture
                 std::vector<std::string> unreadableVertexColors;
                 const std::vector<std::string> vertexColorProblems =
                     vertexColorExportProblems(*project, config.allowMissingAssets ? &unreadableVertexColors : nullptr);
@@ -3624,7 +3624,7 @@ bool editor::Exporter::checkMissingAssets() {
         else Out::error("%s", line.c_str());
     }
     if (config.allowMissingAssets) {
-        Out::warning("Exporting with %zu missing asset reference(s) (Export Anyway)", missingBuildReferences.size());
+        Out::warning("Exporting with %zu missing asset reference(s) (Allow Missing Assets)", missingBuildReferences.size());
         return true;
     }
     // the first ones in the error itself: what an agent or a CI log reads of a failed export
