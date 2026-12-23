@@ -30,6 +30,7 @@ namespace {
         std::set<std::string> profileKeys;
         std::string platform;         // the platform tab's ("" all)
         std::set<std::string>* record = nullptr;
+        std::set<std::string>* recordUnregistered = nullptr;
     };
 
     State& state() {
@@ -103,8 +104,9 @@ bool settingsui::revealingSection(const char* section) {
     return row && row->page == s.page && row->section == section;
 }
 
-void settingsui::recordRows(std::set<std::string>* into) {
+void settingsui::recordRows(std::set<std::string>* into, std::set<std::string>* unregistered) {
     state().record = into;
+    state().recordUnregistered = unregistered;
 }
 
 void settingsui::setBuildProfileOverrides(const std::string& profile, std::set<std::string> keys) {
@@ -179,7 +181,8 @@ void settingsui::highlightedText(const char* text) {
 
 void settingsui::rowLabel(const char* label, float reserve) {
     State& s = state();
-    // every row is a registry row: drawn after its beginRow (R30)
+    // every row is a registry row: drawn after its beginRow (R30); a line that is none is a subRow
+    if (s.currentKey.empty() && s.recordUnregistered) s.recordUnregistered->insert(s.page + " > " + label);
     assert(!s.currentKey.empty() && "a settings row is drawn without settingsui::beginRow");
     if (s.currentRevealed && ImGui::GetTime() < s.flashUntil) {
         // the row the palette jumped to: a fading flash behind its label
