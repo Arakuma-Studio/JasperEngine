@@ -9,6 +9,7 @@
 
 #include "util/Responsive.h"
 #include "util/UiLayoutAudit.h"
+#include "window/EditorModal.h"
 
 #include "imgui.h"
 
@@ -136,7 +137,7 @@ TEST(Responsive, ATallDialogDoesNotHangOffTheBottom) {
         ImGui::NewFrame();
         if (i == 0) ImGui::OpenPopup("Tall");
         ImGui::SetNextWindowPos(ImVec2(600, 700), ImGuiCond_Appearing);
-        if (ImGui::BeginPopupModal("Tall", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
+        if (EditorModal::begin("Tall", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
             for (int row = 0; row < 20; row++) ImGui::Text("Row %d", row);
             pos = ImGui::GetWindowPos();
             size = ImGui::GetWindowSize();
