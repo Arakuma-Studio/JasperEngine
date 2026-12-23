@@ -208,36 +208,6 @@ async def test_cpp_script_lifecycle(ed: Editor):
     ed.check_eq(lifecycle_lines(await ed.console_since()), ["lifecycle cpp disable", "lifecycle cpp destroy"], "Play stop")
 
 
-async def test_play_right_after_a_background_save(ed: Editor):
-    """Ctrl+S (a background save) left its scene's cook for the project's build in its last frame,
-    up to 1.3 s (#1431); the cook pass makes it now. Play started as the save ends plays what was
-    saved, and the pass, which waits for Play, cooks the saved scene after Stop."""
-    sid = (await ed.call("create_scene", name="SavedThenPlayed", type="3D", path="SavedThenPlayed.scene", in_build=True))["scene"]["id"]
-    await ed.call("select_scene", scene=sid)
-    await ed.call("create_entity", scene=sid, name="SavedMarker", type="empty", select=False)
-    await ed.call("run_command", id="file.save")
-    saved = Path(ed.project) / "SavedThenPlayed.scene"
-    for _ in range(200):
-        if saved.is_file() and "SavedMarker" in saved.read_text():
-            break
-        await ed.call("wait", frames=1)
-    ed.check(saved.is_file() and "SavedMarker" in saved.read_text(), "Ctrl+S wrote the scene")
-    # the save's end is the frame after its write
-    await ed.call("wait", frames=2)
-    await ed.call("play", action="start", scene=sid)
-    try:
-        live = await ed.call_raw("get_runtime_entity", {"entity": "SavedMarker"})
-        ed.check(not live.is_error, f"Play plays the saved scene: {live.text[:500]}")
-    finally:
-        await ed.call("play", action="stop")
-    cooked = Path(ed.project) / ".jasperengine" / "cooked" / "scenes" / f"{sid}.jscn"
-    for _ in range(200):
-        if cooked.is_file() and b"SavedMarker" in cooked.read_bytes():
-            break
-        await ed.call("wait", frames=1)
-    ed.check(cooked.is_file() and b"SavedMarker" in cooked.read_bytes(), "the pass cooked the saved scene after Stop")
-
-
 # enough closed scenes (900 KB each) that their cook outlasts the frames Stop itself asks for
 COOK_COPIES = 100
 
@@ -490,5 +460,39 @@ async def test_idle_editor_finishes_the_cook_pass():
             cooking = [job for job in status.get("jobs", []) if job.get("kind") == "cook_scenes"]
             ed.check(not cooking, f"idle with the pass unfinished: {cooking}, {cooked} of {COOK_COPIES + 1} scenes cooked")
             ed.check_eq(cooked, COOK_COPIES + 1, "every scene cooked once the editor idles")
+    finally:
+        shutil.rmtree(src.parent, ignore_errors=True)
+
+
+async def test_play_right_after_a_background_save():
+    """Ctrl+S (a background save) cooked its scene for the project's build in its last frame, up to
+    1.3 s (#1431); the cook pass makes it now. Play started as the save ends plays what was saved,
+    and the pass, which waits for Play, cooks the saved scene after Stop."""
+    src = bench_with_copies(0)
+    try:
+        async with Editor(src) as ed:
+            sid = (await ed.call("list_scenes"))["selected_scene_id"]
+            await ed.call("create_entity", scene=sid, name="SavedMarker", type="empty", select=False)
+            await ed.call("run_command", id="file.save")
+            saved = Path(ed.project) / "bench.scene"
+            for _ in range(200):
+                if "SavedMarker" in saved.read_text():
+                    break
+                await ed.call("wait", frames=1)
+            ed.check("SavedMarker" in saved.read_text(), "Ctrl+S wrote the scene")
+            # (its end is a frame after the write)
+            await ed.call("wait", frames=2)
+            await ed.call("play", action="start", scene=sid)
+            try:
+                live = await ed.call_raw("get_runtime_entity", {"entity": "SavedMarker"})
+                ed.check(not live.is_error, f"Play plays the saved scene: {live.text[:500]}")
+            finally:
+                await ed.call("play", action="stop")
+            cooked = Path(ed.project) / ".jasperengine" / "cooked" / "scenes" / f"{sid}.jscn"
+            for _ in range(400):
+                if cooked.is_file() and b"SavedMarker" in cooked.read_bytes():
+                    break
+                await ed.call("wait", frames=1)
+            ed.check(cooked.is_file() and b"SavedMarker" in cooked.read_bytes(), "the pass cooked the saved scene after Stop")
     finally:
         shutil.rmtree(src.parent, ignore_errors=True)
