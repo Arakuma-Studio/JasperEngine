@@ -3059,6 +3059,18 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolve(const Guid& gui
     return atHint;
 }
 
+namespace {
+
+    // The characters to take out of "assets/assets/x" for "assets/x"; 0: the path names the folder once
+    size_t doubledAssetsDirLength(const fs::path& assetsDir, const std::string& path) {
+        std::string dir = assetsDir.lexically_normal().generic_string();
+        while (!dir.empty() && dir.back() == '/') dir.pop_back();
+        if (dir.empty() || dir == "." || path.compare(0, dir.size() * 2 + 2, dir + "/" + dir + "/") != 0) return 0;
+        return dir.size() + 1;
+    }
+
+}
+
 editor::AssetDatabase::Resolution editor::AssetDatabase::resolveInAssetsDir(const std::string& hint) const {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     return hint.empty() || assetsDir.empty() ? Resolution() : lookupPath((assetsDir / FileUtils::pathFromUtf8(hint)).generic_string());
@@ -3066,16 +3078,22 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolveInAssetsDir(cons
 
 editor::AssetDatabase::Resolution editor::AssetDatabase::resolveDoubledAssetsDir(const std::string& path, AssetType expected) const {
     std::lock_guard<std::recursive_mutex> lock(mutex);
-    std::string dir = assetsDir.lexically_normal().generic_string();
-    while (!dir.empty() && dir.back() == '/') dir.pop_back();
-    if (dir.empty() || dir == "." || path.compare(0, dir.size() * 2 + 2, dir + "/" + dir + "/") != 0 || lookupPath(path).found()) {
+    const size_t doubled = doubledAssetsDirLength(assetsDir, path);
+    if (doubled == 0 || lookupPath(path).found()) {
         return Resolution();
     }
-    Resolution found = lookupPath(path.substr(dir.size() + 1));
+    Resolution found = lookupPath(path.substr(doubled));
     if (found.found() && expected != AssetType::Unknown && found.type != expected && found.type != AssetType::SubAsset) {
         return Resolution();
     }
     return found;
+}
+
+std::string editor::AssetDatabase::withoutDoubledAssetsDir(const std::string& path) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    const size_t doubled = doubledAssetsDirLength(assetsDir, path);
+    std::error_code ec;
+    return doubled == 0 || fs::exists(projectPath / FileUtils::pathFromUtf8(path), ec) ? path : path.substr(doubled);
 }
 
 std::vector<editor::AssetDatabase::OrphanMeta> editor::AssetDatabase::getOrphanMetas() const {
