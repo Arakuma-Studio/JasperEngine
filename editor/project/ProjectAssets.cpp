@@ -167,8 +167,8 @@ void editor::Project::bindLoadedAssetRefs() {
         }
     }
     for (auto& [path, prefab] : prefabAssets) {
-        if (prefab.registry) {
-            resolveRegistryAssetRefs(prefab.registry.get(), false);
+        if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
+            prefab.contentVersion++;
         }
     }
 }
@@ -277,8 +277,8 @@ void editor::Project::refreshAssetHints() {
     }
     // prefab files get the new hints when they are saved anyway (PREFABS.md §3)
     for (auto& [prefabPath, prefab] : prefabAssets) {
-        if (prefab.registry) {
-            resolveRegistryAssetRefs(prefab.registry.get(), false);
+        if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
+            prefab.contentVersion++;
         }
     }
 }
