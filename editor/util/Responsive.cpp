@@ -323,7 +323,7 @@ void responsive::dialogSize(const ImVec2& wantedEms, const ImVec2& minEms) {
 }
 
 float responsive::dialogFooterHeight(int rows) {
-    return (float)rows * ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + 1.0f;
+    return (float)rows * ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y + std::ceil(ImGui::GetFontSize() / 13.0f);   // the separator line
 }
 
 int responsive::dialogButtons(std::initializer_list<const char*> labels, int disabledIndex, const char* disabledReason) {
