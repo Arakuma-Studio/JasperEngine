@@ -399,6 +399,14 @@ void editor::Project::remapPrefabPathsInMemory(const fs::path& oldRelative, cons
         prefabAssets.emplace(std::move(filepath), std::move(prefab));
     }
 
+    for (const fs::path& prefabPath : std::vector<fs::path>(prefabsCookedUnsaved.begin(), prefabsCookedUnsaved.end())) {
+        fs::path updatedPath;
+        if (remapRelativePath(oldRelative, newRelative, prefabPath, updatedPath)) {
+            prefabsCookedUnsaved.erase(prefabPath);
+            prefabsCookedUnsaved.insert(updatedPath);
+        }
+    }
+
     bool standaloneChanged = false;
     for (fs::path& prefabPath : standalonePrefabs) {
         fs::path updatedPath;
@@ -822,6 +830,7 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
         prefab->loadReport.clearDropped();
     }
     prefab->isModified = false;
+    prefabsCookedUnsaved.erase(filepath);
     prefab->savedAt = CommandHistory::stampSave();
     prefab->needsUpgrade = false;
     markReferencedSceneIdsPersisted(prefab->registry.get());

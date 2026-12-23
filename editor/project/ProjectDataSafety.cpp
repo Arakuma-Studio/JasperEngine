@@ -579,14 +579,14 @@ bool editor::Project::restoreUntitledBackup(const SceneBackupInfo& backup) {
     return true;
 }
 
-void editor::Project::endProjectSession(bool keepBackups) {
+void editor::Project::endProjectSession(bool keepBackups, bool quick) {
     // T1 R30: the maps waiting for their debounce reach their files now, under the lock and before
     // a quit returns from main. ~Project would write them too, but the editor's is a static App's,
     // destroyed at exit after statics the write path reads (the trusted roots safewrite pinned)
     TerrainMapPersistence::get().flushAll();
     // what a background save left to the cook pass, which ends with the session
     try {
-        cookWhatSavesLeft();
+        cookWhatSavesLeft(!quick);
     } catch (const std::exception& e) {
         Out::error("Cooking the saved scenes for the project's build failed: %s", e.what());
     }

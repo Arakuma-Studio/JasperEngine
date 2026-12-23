@@ -7617,6 +7617,7 @@ void editor::Project::resetConfigs() {
     dropCookSlice();
     cookPass = CookPass();
     cooksLeftBySaves.clear();
+    prefabsCookedUnsaved.clear();
     // the next project's Excluded Folders come with it (none until then)
     excludedFolders.clear();
     if (!settingsSnapshot) {
@@ -9965,56 +9966,63 @@ void editor::Project::notePrefabsCookedUnsaved() {
 }
 
 bool editor::Project::discardPrefabsCookedUnsaved(std::set<uint32_t>& users) {
-    std::set<fs::path> discarded;
-    for (const fs::path& path : prefabsCookedUnsaved) {
-        const Prefab* prefab = getPrefab(path);
-        if (prefab && prefab->isModified) discarded.insert(path);
-    }
+    const std::set<fs::path> cookedUnsaved = std::move(prefabsCookedUnsaved);
     prefabsCookedUnsaved.clear();
-    if (discarded.empty()) return false;
+    if (cookedUnsaved.empty() && users.empty()) return false;   // nothing to cook
     // and the prefabs that nest them, which hold what those changes made of the nested instances
-    for (bool grew = true; grew;) {
-        grew = false;
-        for (const auto& [path, prefab] : prefabAssets) {
-            if (!prefab.registry || discarded.count(path)) continue;
-            const auto nested = prefab.registry->getComponentArray<PrefabComponent>();
-            for (size_t i = 0; i < nested->size(); i++) {
-                if (!discarded.count(fs::path(nested->getComponentFromIndex(i).path))) continue;
-                discarded.insert(path);
-                grew = true;
-                break;
+    const auto withNesting = [&](std::set<fs::path> paths) {
+        for (bool grew = true; grew;) {
+            grew = false;
+            for (const auto& [path, prefab] : prefabAssets) {
+                if (!prefab.registry || paths.count(path)) continue;
+                const auto nested = prefab.registry->getComponentArray<PrefabComponent>();
+                for (size_t i = 0; i < nested->size(); i++) {
+                    if (!paths.count(fs::path(nested->getComponentFromIndex(i).path))) continue;
+                    paths.insert(path);
+                    grew = true;
+                    break;
+                }
             }
         }
+        return paths;
+    };
+    const std::set<fs::path> stale = withNesting(cookedUnsaved);
+    // the cooks to come read every prefab from memory: one changed since the last cook goes back too
+    std::set<fs::path> changed = stale;
+    for (const auto& [path, prefab] : prefabAssets) {
+        if (prefab.isModified) changed.insert(path);
     }
-    for (const fs::path& path : discarded) {
+    for (const fs::path& path : withNesting(std::move(changed))) {
         std::error_code ec;
         Prefab saved;
-        // (one never written has nothing else to cook)
-        if (!fs::exists(getProjectPath() / path, ec) || !readPrefabFile(path, saved)) continue;
-        Prefab& prefab = prefabAssets.at(path);
+        // (one never written has nothing else to cook; one no scene uses may be unloaded)
+        const auto it = prefabAssets.find(path);
+        if (it == prefabAssets.end() || !fs::exists(getProjectPath() / path, ec) || !readPrefabFile(path, saved)) continue;
+        Prefab& prefab = it->second;
         prefab.takeAssetData(std::move(saved));
         prefab.isModified = false;
         for (auto& [sceneId, instances] : prefab.instances) {
             for (Prefab::Instance& instance : instances) instance.rootRegistryEntity = prefab.root;
         }
     }
+    if (stale.empty()) return false;
     for (const SceneProject& sceneProject : scenes) {
         // (an open scene's list is of what it holds now: with unsaved changes, its file may use others)
         if ((sceneProject.scene && sceneProject.isModified) ||
-            std::any_of(sceneProject.prefabs.begin(), sceneProject.prefabs.end(), [&](const PrefabSceneInfo& info) { return discarded.count(info.prefabPath) != 0; })) {
+            std::any_of(sceneProject.prefabs.begin(), sceneProject.prefabs.end(), [&](const PrefabSceneInfo& info) { return stale.count(info.prefabPath) != 0; })) {
             users.insert(sceneProject.id);
         }
     }
     return true;
 }
 
-void editor::Project::cookWhatSavesLeft() {
+void editor::Project::cookWhatSavesLeft(bool discardPrefabs) {
     // what each save wrote, whether its scene is open, changed since or closed: the session's end may
     // discard those changes. (a cook takes its id out of the set)
     std::set<uint32_t> left = std::move(cooksLeftBySaves);
     cooksLeftBySaves.clear();
-    // and what was cooked with a prefab's changes that end here unsaved (#1457)
-    const bool prefabsDiscarded = discardPrefabsCookedUnsaved(left);
+    // and what was cooked with a prefab's changes its file never got (#1457)
+    const bool prefabsDiscarded = discardPrefabs && discardPrefabsCookedUnsaved(left);
     bool cooked = false;
     for (uint32_t id : left) {
         const SceneProject* sceneProject = getScene(id);

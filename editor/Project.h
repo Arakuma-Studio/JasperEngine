@@ -1962,11 +1962,11 @@ namespace jasperengine::editor{
         // project switch before that cooks them then (cookWhatSavesLeft): the project's own build
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
-        void cookWhatSavesLeft();
-        // The prefabs a cook read with unsaved changes (their own cooked files and those of the scenes
-        // that use them hold them). The session's end puts back what the files of those still unsaved
-        // hold, and adds the scenes to cook again: the project's own build keeps no discarded change.
-        // False when there are none
+        void cookWhatSavesLeft(bool discardPrefabs);
+        // The prefabs a cook read with changes their files did not have (their own cooked files and those
+        // of the scenes that use them hold them): until the prefab is saved, whether the changes stay
+        // or are undone. The session's end reads what their files hold and adds the scenes to cook
+        // again: the project's own build keeps no discarded change. False when there are none
         std::set<std::filesystem::path> prefabsCookedUnsaved;
         void notePrefabsCookedUnsaved();
         bool discardPrefabsCookedUnsaved(std::set<uint32_t>& users);
@@ -3069,7 +3069,9 @@ namespace jasperengine::editor{
         // A clean end of the session (project switch, quit): this process's backups are
         // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
         // offers them), the lock released
-        void endProjectSession(bool keepBackups = false);
+        // (quick, for a stop by signal: whoever sent it waits, so what was cooked with a prefab's unsaved
+        // changes stays until the next cook)
+        void endProjectSession(bool keepBackups = false, bool quick = false);
 
         // Once a frame: starts the queued FBX imports, reimports the scenes' changed FBX files and
         // reloads their models

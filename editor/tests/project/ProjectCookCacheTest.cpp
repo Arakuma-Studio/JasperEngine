@@ -1241,6 +1241,57 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedPrefabChangeAsSav
     for (const auto& [file, bytes] : expected) EXPECT_TRUE(after.at(file) == bytes) << file << " holds the prefab's unsaved change";
 }
 
+// The same when the change is undone after the cook: the prefab is not modified any more, the cooked files
+// still hold it
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksAnUndonePrefabChangeAsSaved) {
+    HostScope scope(host);
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    project->prepareScriptBuild();
+    const std::map<std::string, std::string> expected = cooked();
+    const Entity body = 1004;   // Enemy's Body
+    ASSERT_TRUE(saved->scene->isEntityCreated(body));
+    const PrefabUndoState undo = project->capturePrefabUndoState(id, body, {"prefabs/Enemy.prefab"});
+    ASSERT_TRUE(CommandHandle::get(id)->addCommandNoMerge(
+        new PropertyCmd<Vector3>(project.get(), id, body, ComponentType::Transform, "position", Vector3(4, 5, 6))));
+    ASSERT_TRUE(project->applyPropertyOverride(id, body, ComponentType::Transform, {"position"}));
+    project->prepareScriptBuild();
+    ASSERT_FALSE(cooked() == expected) << "the change is in the script build's cook";
+    project->restorePrefabUndoState(undo);
+    CommandHandle::get(id)->undo();
+    ASSERT_FALSE(project->getPrefab("prefabs/Enemy.prefab")->isModified);
+    project->endProjectSession();
+    const std::map<std::string, std::string> after = cooked();
+    ASSERT_EQ(after.size(), expected.size());
+    for (const auto& [file, bytes] : expected) EXPECT_TRUE(after.at(file) == bytes) << file << " holds the undone change";
+}
+
+// What a background save left to cook is cooked with the prefabs as saved too: a change made since, in no
+// cook yet, does not enter one at the session's end
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatASaveLeftWithThePrefabsAsSaved) {
+    HostScope scope(host);
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    project->prepareScriptBuild();
+    const std::map<std::string, std::string> expected = cooked();
+    ASSERT_TRUE(saveInTheBackground(id));
+    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    ASSERT_NE(enemy->registry, nullptr);
+    enemy->registry->getComponent<Transform>(enemy->root).scale = Vector3(7, 7, 7);
+    enemy->isModified = true;
+    project->endProjectSession();
+    const std::map<std::string, std::string> after = cooked();
+    ASSERT_EQ(after.size(), expected.size());
+    for (const auto& [file, bytes] : expected) EXPECT_TRUE(after.at(file) == bytes) << file << " holds the prefab's unsaved change";
+}
+
 // The pass's read of an unchanged open scene's file, made before a background save wrote the file
 // again, is not what the pass cooks after the save
 TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
