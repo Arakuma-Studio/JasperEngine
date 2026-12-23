@@ -322,6 +322,83 @@ TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAlone) {
     EXPECT_EQ(components["animator"]["clipOverrides"][0].size(), 2u) << "no GUID beside it";
 }
 
+namespace {
+
+    // Files named inside another file the build ships: a Dialogue line's voice, and the textures of the
+    // .mtl library an .obj model names
+    class AssetStrippingNamedInsideTest : public AssetStrippingVideoTest {
+    protected:
+        void prepare() override {
+            AssetStrippingVideoTest::prepare();
+            for (const char* file : {"assets/voices/unused.wav", "assets/models/tex/unused.png", "assets/items/unused.png"}) dir.write(file, "unused");
+            if (namedFirst()) writeNamed();
+            dir.write("assets/talk/guard.dialogue",
+                      "{\"formatVersion\": 1, \"kind\": \"dialogue\", \"kindVersion\": 1, \"nextId\": 5, \"nodes\": ["
+                      "{\"id\": \"n1\", \"type\": \"entry\", \"params\": {\"name\": \"start\"}},"
+                      "{\"id\": \"n2\", \"type\": \"line\", \"params\": {\"text\": \"Halt!\", \"voice\": {\"guid\": \"\", \"path\": \"voices/line.wav\"}}},"
+                      "{\"id\": \"n3\", \"type\": \"line\", \"params\": {\"text\": \"Pass.\", \"voice\": \"voices/typed.wav\"}},"
+                      "{\"id\": \"n5\", \"type\": \"line\", \"params\": {\"text\": \"Go.\", \"voice\": \"assets/voices/rooted.wav\"}},"
+                      "{\"id\": \"n4\", \"type\": \"line\", \"params\": {\"text\": \"...\", \"voice\": {\"guid\": 4, \"path\": 7}}}], \"edges\": []}\n");
+            dir.write("assets/models/crate.obj", "mtllib crate.mtl\no Crate\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Wood\nf 1 2 3\n");
+            dir.write("assets/models/crate.mtl",
+                      "newmtl Wood\nmap_Kd tex\\wood.png\nnorm C:\\art\\wood_n.png\nmap_Ke /art/wood_e.png\nmap_Ka tex/wood_o.png\n");
+            dir.write("scripts/Talk.lua", "local m = 'models/crate.obj'\n");
+            dir.write("assets/items/sword.dataasset", "{\"version\": 1, \"class\": \"ItemData\", \"values\": {\"icon\": {\"guid\": \"\", \"path\": \"items/sword.png\"}}}\n");
+        }
+        virtual bool namedFirst() const { return true; }
+        static std::vector<std::string> named() {
+            return {"assets/voices/line.wav", "assets/voices/typed.wav", "assets/voices/rooted.wav", "assets/items/sword.png",
+                    "assets/models/tex/wood.png", "assets/models/wood_n.png", "assets/models/wood_e.png", "assets/models/tex/wood_o.png"};
+        }
+        void writeNamed() {
+            for (const std::string& file : named()) dir.write(file, "named");
+        }
+    };
+
+    // those files come after the ones that name them
+    class AssetStrippingLateNamedTest : public AssetStrippingNamedInsideTest {
+    protected:
+        bool namedFirst() const override { return false; }
+    };
+
+}
+
+TEST_F(AssetStrippingLateNamedTest, FilesAddedAfterWhatNamesThemShip) {
+    project->getAssetIndex().waitUntilReady();
+    writeNamed();
+    project->refreshAssetDatabase(true);
+    const AssetStrippingPlan plan = referencedOnly();
+    for (const std::string& file : named()) EXPECT_EQ(plan.leftOutReason(file), "") << file;
+    EXPECT_EQ(plan.leftOutReason("assets/voices/unused.wav"), "unreferenced");
+}
+
+// (nothing names the Dialogue: one ships all the same, for a script that builds its path)
+TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsADialoguesVoices) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("assets/talk/guard.dialogue"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/voices/line.wav"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/voices/typed.wav"), "") << "a voice written as a path alone";
+    EXPECT_EQ(plan.leftOutReason("assets/voices/rooted.wav"), "") << "a voice written from the project's root";
+    EXPECT_EQ(plan.leftOutReason("assets/voices/unused.wav"), "unreferenced");
+}
+
+TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsWhatADataAssetNoTextNamesHolds) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("assets/items/sword.dataasset"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/items/sword.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/items/unused.png"), "unreferenced");
+}
+
+TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsTheTexturesOfAnObjsMaterials) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("assets/models/crate.obj"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/tex/wood.png"), "") << "a path with backslashes";
+    EXPECT_EQ(plan.leftOutReason("assets/models/wood_n.png"), "") << "a path of the author's disk, read beside the model";
+    EXPECT_EQ(plan.leftOutReason("assets/models/wood_e.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/tex/wood_o.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/tex/unused.png"), "unreferenced");
+}
+
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root
 // of Referenced Only, even when project.yaml names it as a default preset
 TEST_F(AssetStrippingPresetTest, PresetReferencesAreNoRoots) {
