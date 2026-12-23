@@ -10285,6 +10285,7 @@ editor::Project::CookProgress editor::Project::getCookProgress() const {
     progress.longestClosedMs = cookPass.longestClosedMs;
     progress.longestBakeMs = cookPass.longestBakeMs;
     progress.lastStepMs = cookPass.lastStepMs;
+    progress.reading = cookPass.active && cookPass.read && !cookPass.read.isReady();
     return progress;
 }
 
