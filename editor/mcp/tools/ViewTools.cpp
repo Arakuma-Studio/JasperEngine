@@ -941,6 +941,8 @@ void captureScene(const CaptureJobPtr& job) {
             // drawn again each frame of the wait: a texture that finished loading shows from the
             // frame that draws it next (an idle editor would not)
             sc->needUpdateRender = true;
+            // the camera gauge fades by the clock after a move: the same view shot twice would differ
+            if (sc->sceneRender) sc->sceneRender->getUILayer()->settleCameraGauge();
             if (++*frames < 2) return false;
             // The view redraws on the frame after it is flagged (needUpdateRender) and keeps
             // redrawing for a few settle frames, so a few shown frames in a row mean the
