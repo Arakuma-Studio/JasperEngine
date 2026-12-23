@@ -61,8 +61,11 @@ namespace jasperengine {
         // (premultiplied blending); flipY for a destination stored bottom row first
         bool drawPlane(const RenderTargetFormat& target, CameraRender& pass, const Rect& viewport, VideoAspectRatio fit, float alpha, bool flipY);
 
-        // frees the GPU side (the component's removal, a view loss); the next frame makes it again
+        // frees the GPU side and drops the waiting frame (the component's removal)
         void release();
+        // frees the GPU side (a view loss); the frame it showed, or that waits, is converted again.
+        // A source that draws its own frames has to be submitted again
+        void releaseGpu();
 
         // the rectangle (x, y, w, h) a picture of srcW x srcH takes in dstW x dstH (it may
         // exceed it: cropping fits)

@@ -279,6 +279,39 @@ TEST(TextReferences, HtmlCssLuaShader) {
     EXPECT_EQ(shader[1].line, 3u);
 }
 
+// #1494: every way a document of the HTML UI names a file
+TEST(TextReferences, HtmlAttributesOfEveryForm) {
+    const auto targets = [](const std::vector<TextReference>& references) {
+        std::vector<std::string> out;
+        for (const TextReference& reference : references) out.push_back(reference.target + ":" + std::to_string(reference.line));
+        return out;
+    };
+    using List = std::vector<std::string>;
+    EXPECT_EQ(targets(TextReferences::scanHtml("<img src=a.png>\n<img SRC = b.png/>\n<img class=x src=c.png?v=1 alt=\"\">\n")), (List{"a.png:1", "b.png:2", "c.png:3"}));
+    EXPECT_EQ(targets(TextReferences::scanHtml("<img alt=\"a > b\" src=\"a.png\">\n<p title='<img src=\"no.png\">'>\n<div data-if=\"n > 2\" style=\"background: url(b.png)\">\n")),
+              (List{"a.png:1", "b.png:3"}));
+    EXPECT_EQ(targets(TextReferences::scanHtml("<img srcset=\"a.png, b.png 1.5x,\n c.png 2x\" src=\"d.png\">\n<source srcset='wide.png 800w'>\n")),
+              (List{"a.png:1", "b.png:1", "c.png:1", "d.png:2", "wide.png:3"}));
+    // the strings of an expression, but not the parts of a path it joins
+    EXPECT_EQ(targets(TextReferences::scanHtml("<img data-attr-src=\"on ? 'on.png' : 'off.png'\">\n<img data-attr-src=\"'icons/' + name + '.png'\">\n"
+                                               "<img data-attr-src=\"item.icon\">\n<img data-attr-src='on ? &quot;c.png&quot; : \"none\"'>\n")),
+              (List{"on.png:1", "off.png:1", "c.png:4"}));
+    EXPECT_EQ(targets(TextReferences::scanCss(".a { background: image-set(\"a.png\" 1x, url( 'b.png' ) 2x,\n \"c.webp\" type(\"image/webp\") 3x); }\n.b { content: \"d.png\"; background: url(e.png) }\n")),
+              (List{"a.png:1", "b.png:1", "c.webp:2", "e.png:3"}));
+    // markup a script's string holds, and what looks like a tag in its code
+    EXPECT_EQ(targets(TextReferences::scanHtml("<script type=\"text/lua\">\nif i <n then b.innerHTML = '<img src=\"a.png\">' end\nb.innerHTML = \"<img src=\\\"b.png\\\">\"\n</script>\n<img src=\"c.png\">\n")),
+              (List{"a.png:2", "b.png:3", "c.png:5"}));
+    // a quote nothing closes
+    EXPECT_EQ(targets(TextReferences::scanHtml("<img alt=\"x src=a.png>\n<img src=b.png>\n")), (List{"b.png:2"}));
+}
+
+TEST(TextReferences, InlineLuaKeepsItsLines) {
+    EXPECT_EQ(TextReferences::inlineLua("<p>'a.png'</p>\n<script>\nlet a = 'b.png'\n</script>\n<script type=\"text/lua\" src=\"x.lua\"></script>\n"), "");
+    const std::string lua = TextReferences::inlineLua("<p>'a.png'</p>\n<!-- <script type=\"text/lua\">local n = 'no.png'</script> -->\n<script type=\"Text/Lua\">\nlocal t = 'c.png'\n</script>\n");
+    EXPECT_EQ(TextReferences::scanStringLiterals(lua, true), (std::vector<std::string>{"c.png"}));
+    EXPECT_EQ(std::count(lua.begin(), lua.begin() + static_cast<std::ptrdiff_t>(lua.find("local")), '\n'), 3);
+}
+
 // #261: the HTML UI reads "/x" and "asset://x" from the assets directory; "//host" is a URL
 TEST(TextReferences, PathsFromTheAssetsRoot) {
     const std::vector<TextReference> html = TextReferences::scanHtml(

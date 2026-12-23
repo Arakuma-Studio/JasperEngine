@@ -61,6 +61,19 @@ namespace {
             if (findEntityNode(entity["children"], id, out)) return true;
             if (const YAML::Node block = entity["prefabInstance"]) {
                 if (findEntityNode(block["addedGameObjects"], id, out)) return true;
+            } else if (findEntityNode(entity["prefabLocalEntities"], id, out)) { // written before that block
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool findOverrideIn(const YAML::Node& overrides, const std::string& registryEntity, YAML::Node& out) {
+        if (!overrides || !overrides.IsSequence()) return false;
+        for (const YAML::Node& entry : overrides) {
+            if (entry["registryEntity"] && entry["registryEntity"].as<std::string>() == registryEntity) {
+                out.reset(entry);
+                return true;
             }
         }
         return false;
@@ -68,14 +81,7 @@ namespace {
 
     bool findOverride(const YAML::Node& block, const std::string& registryEntity, YAML::Node& out) {
         if (!block || !block.IsMap()) return false;
-        if (const YAML::Node overrides = block["overrides"]) {
-            for (const YAML::Node& entry : overrides) {
-                if (entry["registryEntity"] && entry["registryEntity"].as<std::string>() == registryEntity) {
-                    out.reset(entry);
-                    return true;
-                }
-            }
-        }
+        if (findOverrideIn(block["overrides"], registryEntity, out)) return true;
         if (const YAML::Node nested = block["nested"]) {
             for (const YAML::Node& entry : nested) {
                 if (findOverride(entry, registryEntity, out)) return true;
@@ -126,7 +132,10 @@ namespace {
             if (rest.compare(0, 15, "prefabInstance[") == 0) {
                 const size_t close = rest.find(']');
                 YAML::Node entry;
-                if (!findOverride(entity["prefabInstance"], rest.substr(15, close - 15), entry)) {
+                const std::string registryEntity = rest.substr(15, close - 15);
+                const YAML::Node instance = entity["prefabInstance"];
+                // (a file written before that block has its overrides in a list of their own)
+                if (!(instance && instance.IsMap() ? findOverride(instance, registryEntity, entry) : findOverrideIn(entity["prefabOverrides"], registryEntity, entry))) {
                     error = "no override record " + rest.substr(0, close + 1);
                     return false;
                 }
@@ -360,7 +369,19 @@ namespace {
                     if (!newRef.guid.isNull()) value["guid"] = newRef.guid.str();
                     value["path"] = hint;
                 }
-                property["value"] = value;
+                // an element of a List: "properties[2][1]"
+                const size_t element = rest.rfind("][");
+                if (element == std::string::npos) {
+                    property["value"] = value;
+                    break;
+                }
+                YAML::Node list = property["value"];
+                const size_t at = static_cast<size_t>(std::strtoul(rest.c_str() + element + 2, nullptr, 10));
+                if (!list || !list.IsSequence() || at >= list.size()) {
+                    error = "the file has no " + target.locator;
+                    return false;
+                }
+                list[at] = value;
                 break;
             }
         }

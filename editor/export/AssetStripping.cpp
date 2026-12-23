@@ -167,9 +167,9 @@ struct editor::AssetStrippingPlan::Builder::State {
     bool seeded = false;
     std::vector<std::string> seeds;
     size_t nextSeed = 0;
-    std::vector<std::string> shippedLua;
+    std::vector<std::string> shippedLua;   // scripts, and documents with inline Lua
+    size_t nextLua = 0;
     bool bundlePaths = false;
-    bool runtimePathsDone = false;
     bool finished = false;
 
     void add(std::string path) {
@@ -220,7 +220,8 @@ struct editor::AssetStrippingPlan::Builder::State {
     // with them (losing an asset a game loads is worse than shipping a few it does not)
     void keepRuntimePaths() {
         std::vector<std::pair<std::string, AssetIndex::RuntimePath>> patterns;
-        for (const std::string& script : shippedLua) {
+        for (; nextLua < shippedLua.size(); nextLua++) {
+            const std::string& script = shippedLua[nextLua];
             AssetDatabase::AssetInfo info;
             if (!database->getInfo(FileUtils::pathFromUtf8(script), info)) continue;
             for (const AssetIndex::RuntimePath& pattern : index->runtimePathsOf(info.guid)) patterns.emplace_back(script, pattern);
@@ -267,12 +268,17 @@ struct editor::AssetStrippingPlan::Builder::State {
         }
         std::string extension = FileUtils::pathToUtf8(FileUtils::pathFromUtf8(path).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        if ((known && info.type == AssetType::Script) || extension == ".json") {
+        const bool document = known && info.type == AssetType::UIDocument && extension != ".css";
+        if ((known && info.type == AssetType::Script) || extension == ".json" || document) {
             std::string text;
             if (assetio::readFile(projectPath / FileUtils::pathFromUtf8(path), text)) {
+                if (document) {
+                    text = TextReferences::inlineLua(text);
+                    if (!text.empty()) shippedLua.push_back(path);
+                }
                 // Use the exporter's fixed paths for bundled Lua, including a constant
                 // joined to a suffix. The index handles runtime patterns separately.
-                const bool lua = extension == ".lua";
+                const bool lua = extension == ".lua" || document;
                 if (bundlePaths && lua && text.find("..") != std::string::npos) {
                     const LuaPathScan scan = scanLuaPaths(text);
                     for (const LuaPathLiteral& literal : scan.fixed) addLiteral(literal.text);
@@ -369,15 +375,17 @@ bool editor::AssetStrippingPlan::Builder::step(double budgetMs) {
         s.add(path);
         if (over()) return false;
     }
-    if (!s.runtimePathsDone) {
-        s.keepRuntimePaths();
-        s.runtimePathsDone = true;
-        if (over()) return false;
-    }
-    while (s.next < s.queue.size()) {
-        const std::string path = s.queue[s.next++];
-        s.visit(path);
-        if (over() && s.next < s.queue.size()) return false;
+    // (a document the queue reaches may bring runtime paths of its own)
+    while (s.nextLua < s.shippedLua.size() || s.next < s.queue.size()) {
+        if (s.nextLua < s.shippedLua.size()) {
+            s.keepRuntimePaths();
+            if (over()) return false;
+        }
+        while (s.next < s.queue.size()) {
+            const std::string path = s.queue[s.next++];
+            s.visit(path);
+            if (over() && s.next < s.queue.size()) return false;
+        }
     }
     s.finished = true;
     return true;

@@ -9,8 +9,9 @@
 // per layer of each kind, a Lettering layer whose title has no bake rendering in Realtime at two
 // animation times (R16, Risk 5), and a video Media card showing the frame of its time, frame-exact
 // on a fixed time step (R20, R49), and a Looping emitter with no seam across the loop's wrap
-// (AC47). VfxLayersGpu (AC22): each Overlay kind as a layer, several overlays in one screen draw
-// and an Impact Frame in one frame copy, Reduce Flashing 0 removing an Impact Frame, a Lettering
+// (AC47). VfxViewLossGpu: each kind of layer drawn the same after a view loss. VfxLayersGpu
+// (AC22): each Overlay kind as a layer, several overlays in one screen draw and an Impact Frame
+// in one frame copy, Reduce Flashing 0 removing an Impact Frame, a Lettering
 // layer facing the camera. VfxLooksGpu (AC23): the sixteen Looks on the reference blast, read
 // from the cooked settings the editor test PostProcessingPresets.LookFixturesAreTheShippedLooks
 // writes (the Looks' reader is editor code). The built-in patterns are stood in for by a
@@ -20,10 +21,13 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/VisualEffectComponent.h"
 #include "object/Camera.h"
+#include "object/GameObject.h"
 #include "serialization/CookStream.h"
 #include "serialization/SceneSettingsCodec.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/VfxSystem.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "vfx/VfxCodec.h"
@@ -47,6 +51,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -267,6 +272,159 @@ namespace {
         return layer;
     }
 
+    // a red ribbon across the view, its left half behind an Occluder wall
+    vfx::VfxDocument vfxOccludedRibbon(){
+        vfx::VfxDocument doc;
+        doc.duration = 1.0f;
+        doc.paths.set("line", linePath(Vector3(-50.0f, 0.0f, 0.0f), Vector3(50.0f, 0.0f, 0.0f)));
+        vfx::Layer ribbon = makeLayer("r", vfx::LayerType::Ribbon, 1);
+        ribbon.start.seconds = 0.0f;
+        ribbon.duration = 1.0f;
+        ribbon.hasPlacement = true;
+        ribbon.placement.path = "line";
+        set(ribbon, "mode", vfx::tokenValue("full"));
+        set(ribbon, "width", vfx::numberValue(30.0f));
+        set(ribbon, "widthCurve", vfx::curveValue(flatCurve()));
+        set(ribbon, "tailErode", vfx::numberValue(0.0f));
+        set(ribbon, "edgePower", vfx::numberValue(8.0f));
+        set(ribbon, "segments", vfx::numberValue(16.0f));
+        solidSurface(ribbon, solid(1.0f, 0.0f, 0.0f));
+        doc.layers.set("r", ribbon);
+        vfx::Layer occluder = makeLayer("o", vfx::LayerType::Occluder, 0);
+        occluder.start.seconds = 0.0f;
+        occluder.duration = 1.0f;
+        occluder.hasPlacement = true;
+        // the left half of the view, in front of the ribbon
+        occluder.placement.position = Vector3(-32.0f, -64.0f, 10.0f);
+        set(occluder, "shape", vfx::tokenValue("wall"));
+        set(occluder, "size", vfx::vector3Value(Vector3(64.0f, 128.0f, 1.0f)));
+        doc.layers.set("o", occluder);
+        return doc;
+    }
+
+    // a green Mesh disc about the origin, facing the camera
+    vfx::VfxDocument vfxFrontDisc(){
+        vfx::VfxDocument doc;
+        doc.duration = 1.0f;
+        vfx::Layer disc = makeLayer("d", vfx::LayerType::Mesh, 0);
+        disc.start.seconds = 0.0f;
+        disc.duration = 1.0f;
+        disc.hasPlacement = true;
+        // the floor disc turned to face the camera
+        disc.placement.rotation = Vector3(90.0f, 0.0f, 0.0f);
+        set(disc, "shape", vfx::tokenValue("disc"));
+        set(disc, "size", vfx::vector3Value(Vector3(40.0f, 40.0f, 40.0f)));
+        set(disc, "fadeStart", vfx::numberValue(0.0f));
+        set(disc, "fadeEnd", vfx::numberValue(0.0f));
+        set(disc, "visibilityCurve", vfx::curveValue(flatCurve()));
+        set(disc, "sizeCurve", vfx::curveValue(flatCurve()));
+        solidSurface(disc, solid(0.2f, 0.9f, 0.3f));
+        doc.layers.set("d", disc);
+        return doc;
+    }
+
+    // a Particles layer emitting along a horizontal path
+    vfx::VfxDocument vfxSparksOnAPath(const char* simulationMode){
+        vfx::VfxDocument doc;
+        doc.duration = 4.0f;
+        doc.paths.set("line", linePath(Vector3(-40.0f, 0.0f, 0.0f), Vector3(40.0f, 0.0f, 0.0f)));
+        vfx::Layer sparks = makeLayer("p", vfx::LayerType::Particles, 0);
+        sparks.start.seconds = 0.0f;
+        sparks.hasDuration = false;
+        sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "duration": 1, "looping": true, "maxParticles": 1024, "modules": [
+              {"type": "main", "startLifetime": 5, "startSpeed": 0, "startSize": 3, "startColor": [1, 1, 1, 1]},
+              {"type": "emission", "rateOverTime": 400},
+              {"type": "shape", "shape": "path"},
+              {"type": "renderer", "renderMode": "billboard", "blend": "additive"}
+            ]})");
+        sparks.inlineEmitter["simulationMode"] = simulationMode;
+        set(sparks, "path", vfx::tokenValue("line"));
+        doc.layers.set("p", sparks);
+        return doc;
+    }
+
+#if JASPERENGINE_VIDEO
+    // the test card clip on a Media card the view's width
+    vfx::VfxDocument vfxTestCard(){
+        const std::string clip = (fs::path(JASPER_TEST_REPO_DIR) / "engine/tests/htmlui/fixtures/video/testcard-noaudio.webm").lexically_normal().generic_string();
+
+        vfx::VfxDocument doc;
+        doc.duration = 2.0f;
+        vfx::Layer card = makeLayer("v", vfx::LayerType::Media, 0);
+        card.start.seconds = 0.0f;
+        card.duration = 2.0f;
+        set(card, "source", vfx::tokenValue(clip));
+        set(card, "facing", vfx::tokenValue("none"));
+        // 320 x 180 at 0.4: the card 128 x 72 units, the view's width
+        set(card, "scale", vfx::numberValue(72.0f));
+        doc.layers.set("v", card);
+        return doc;
+    }
+#endif
+
+#if JASPERENGINE_TITLE_ART
+    // a Lettering layer whose title, written to `dir`, has no bake: a disc its animation grows
+    vfx::VfxDocument vfxGrowingTitle(const test::TempDir& dir){
+        const std::string title = dir.write("grow.titleart", R"({"format": "jasperengine.titleart", "version": 1,
+            "guid": "0123456789abcdef0123456789abcdef",
+            "canvas": {"width": 256, "height": 128, "background": {"transparent": true, "color": "#000000"}},
+            "layers": [{"id": "00000001", "type": "shape", "name": "Disc", "shape": "ellipse", "size": 20,
+                        "style": {"face": {"fill": {"kind": "solid", "color": "#ffffff"}}, "rims": []}}],
+            "animation": {"fps": 30, "default": "Grow", "animations": [{"id": "0000a001", "name": "Grow", "duration": 1,
+                "tracks": [{"layer": "00000001", "field": "size", "keys": [[0, 20], [1, 120]]}]}]}})").generic_string();
+
+        vfx::VfxDocument doc;
+        doc.duration = 2.0f;
+        vfx::Layer word = makeLayer("w", vfx::LayerType::Lettering, 0);
+        word.start.seconds = 0.0f;
+        word.duration = 2.0f;
+        set(word, "title", vfx::tokenValue(title));
+        set(word, "animation", vfx::tokenValue("Grow"));
+        set(word, "facing", vfx::tokenValue("none"));
+        // a card 100 units (pixels) high, whole for the clip, still
+        set(word, "scale", vfx::numberValue(100.0f));
+        set(word, "sizeCurve", vfx::curveValue(flatCurve()));
+        set(word, "visibilityCurve", vfx::curveValue(flatCurve()));
+        set(word, "jitterAmount", vfx::numberValue(0.0f));
+        doc.layers.set("w", word);
+        return doc;
+    }
+#endif
+
+    // an image on a Media card the view's width
+    vfx::VfxDocument vfxImageCard(){
+        vfx::VfxDocument doc;
+        doc.duration = 1.0f;
+        vfx::Layer card = vfxClipLayer("m", vfx::LayerType::Media, 0);
+        set(card, "source", vfx::tokenValue((fs::path(JASPER_TEST_REPO_DIR) / "engine/tests/core/fixtures/sprite-atlas/panel.png").lexically_normal().generic_string()));
+        set(card, "facing", vfx::tokenValue("none"));
+        set(card, "scale", vfx::numberValue(72.0f));
+        doc.layers.set("m", card);
+        return doc;
+    }
+
+    // the effect's bake: one sheet frame, the view's picture `pixels` (the same either way up; kept
+    // by the caller while the effect lives), the origin at its centre, its width in world units
+    bool vfxBakeFrame(vfx::VfxEffectAsset& effect, std::vector<uint8_t>& pixels){
+        vfx::BakedSheet sheet;
+        sheet.image = "vfx-test-baked.png";
+        sheet.width = VIEW;
+        sheet.height = VIEW;
+        sheet.cellWidth = VIEW;
+        sheet.cellHeight = VIEW;
+        sheet.sourceWidth = VIEW;
+        sheet.sourceHeight = VIEW;
+        sheet.worldSize = (float)VIEW;
+        sheet.cells.push_back({0, 0, VIEW, VIEW});
+        sheet.frames.push_back(0);
+        vfx::VfxEffectData* data = dynamic_cast<vfx::VfxEffectData*>(&effect);
+        if (!data)
+            return false;
+        data->setBakedSheet(sheet, std::make_shared<Texture>("vfx-test-baked",
+            TextureData(VIEW, VIEW, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data())));
+        return data->hasCurrentBake();
+    }
+
     class VfxInstanceGpu : public ::testing::Test {
     protected:
         Scene scene;
@@ -401,6 +559,77 @@ namespace {
         }
     };
 
+    // the effects a VfxViewLossGpu scene's Visual Effects load, by path
+    std::map<std::string, std::shared_ptr<vfx::VfxEffectAsset>> vfxLossEffects;
+
+    // Visual Effects of a scene (its VfxSystem owns their instances) held at one time across a view
+    // loss: an Android window or a lost WebGL context, after which they draw what they drew before
+    class VfxViewLossGpu : public VfxInstanceGpu {
+    protected:
+        VfxSystem::Services services = VfxSystem::getServices();
+        GameObject object{&scene};
+        std::vector<uint8_t> empty;
+
+        void SetUp() override{
+            VfxInstanceGpu::SetUp();
+            VfxSystem::Services fake = VfxSystem::defaultServices();
+            fake.loadEffect = [](const std::string& path, std::string*){ return vfxLossEffects[path]; };
+            VfxSystem::setServices(fake);
+            // a video is on the frame of its time
+            Engine::setFixedDeltatime(1.0 / 60.0);
+        }
+
+        void TearDown() override{
+            Engine::setFixedDeltatime(0.0);
+            VfxSystem::setServices(services);
+            if (scene.findComponent<VisualEffectComponent>(object.getEntity()))
+                object.removeComponent<VisualEffectComponent>();
+            vfxLossEffects.clear();
+            VfxInstanceGpu::TearDown();
+        }
+
+        // the view with nothing in it
+        void drawEmpty(){
+            Scene* current = &scene;
+            ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+            empty = readTarget();
+        }
+
+        // the GameObject's Visual Effect plays `doc`, held at `time`
+        void hold(const std::string& name, const vfx::VfxDocument& doc, float time){
+            vfxLossEffects[name] = vfx::VfxEffectAsset::fromDocument(doc);
+            VisualEffectComponent component;
+            component.effect.path = name;
+            component.driveTime = true;
+            component.time = time;
+            component.autoRandomSeed = false;
+            component.seed = 1;
+            if (scene.findComponent<VisualEffectComponent>(object.getEntity()))
+                object.removeComponent<VisualEffectComponent>();
+            object.addComponent<VisualEffectComponent>(component);
+        }
+
+        // the picture once it is not the empty view and holds; empty when it never was
+        std::vector<uint8_t> drawn(){
+            if (vfxMediaSettledAfter(empty).empty())
+                return {};
+            return readTarget();
+        }
+
+        bool drawsAgain(const std::vector<uint8_t>& before){
+            return GpuEnvironment::runFrames([&before](){
+                const std::vector<uint8_t> now = readTarget();
+                return now.size() == before.size() && vfxDifferentPixels(now, before) == 0;
+            });
+        }
+
+        void loseTheView(){
+            Engine::systemViewDestroyed();
+            Engine::systemViewLoaded();
+            Engine::systemViewChanged();
+        }
+    };
+
     const char* const kVfxLookSlugs[] = {"anime_glow", "cel_shade", "ink_and_paper", "ink_negative", "manga_tone", "pixel_art",
                                          "game_boy", "neon_night", "pastel_dream", "comic_pop", "noir", "retro_tape",
                                          "hologram", "ember_gold", "frost", "blueprint"};
@@ -485,21 +714,7 @@ TEST_F(VfxInstanceGpu, ReferenceEffectsAtThreeTimes){
 TEST_F(VfxInstanceGpu, PathShapeDrawsAlongThePath){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
-    vfx::VfxDocument doc;
-    doc.duration = 4.0f;
-    doc.paths.set("line", linePath(Vector3(-40.0f, 0.0f, 0.0f), Vector3(40.0f, 0.0f, 0.0f)));
-    vfx::Layer sparks = makeLayer("p", vfx::LayerType::Particles, 0);
-    sparks.start.seconds = 0.0f;
-    sparks.hasDuration = false;
-    sparks.inlineEmitter = vfx::Json::parse(R"({"version": 1, "duration": 1, "looping": true, "simulationMode": "analytic",
-        "maxParticles": 1024, "modules": [
-          {"type": "main", "startLifetime": 5, "startSpeed": 0, "startSize": 3, "startColor": [1, 1, 1, 1]},
-          {"type": "emission", "rateOverTime": 400},
-          {"type": "shape", "shape": "path"},
-          {"type": "renderer", "renderMode": "billboard", "blend": "additive"}
-        ]})");
-    set(sparks, "path", vfx::tokenValue("line"));
-    doc.layers.set("p", sparks);
+    const vfx::VfxDocument doc = vfxSparksOnAPath("analytic");
 
     const uint32_t baseline = baselineDraws();
     play(doc, 2.0);
@@ -535,31 +750,7 @@ TEST_F(VfxInstanceGpu, PathShapeDrawsAlongThePath){
 TEST_F(VfxInstanceGpu, OccluderHidesARibbon){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
-    vfx::VfxDocument doc;
-    doc.duration = 1.0f;
-    doc.paths.set("line", linePath(Vector3(-50.0f, 0.0f, 0.0f), Vector3(50.0f, 0.0f, 0.0f)));
-    vfx::Layer ribbon = makeLayer("r", vfx::LayerType::Ribbon, 1);
-    ribbon.start.seconds = 0.0f;
-    ribbon.duration = 1.0f;
-    ribbon.hasPlacement = true;
-    ribbon.placement.path = "line";
-    set(ribbon, "mode", vfx::tokenValue("full"));
-    set(ribbon, "width", vfx::numberValue(30.0f));
-    set(ribbon, "widthCurve", vfx::curveValue(flatCurve()));
-    set(ribbon, "tailErode", vfx::numberValue(0.0f));
-    set(ribbon, "edgePower", vfx::numberValue(8.0f));
-    set(ribbon, "segments", vfx::numberValue(16.0f));
-    solidSurface(ribbon, solid(1.0f, 0.0f, 0.0f));
-    doc.layers.set("r", ribbon);
-    vfx::Layer occluder = makeLayer("o", vfx::LayerType::Occluder, 0);
-    occluder.start.seconds = 0.0f;
-    occluder.duration = 1.0f;
-    occluder.hasPlacement = true;
-    // the left half of the view, in front of the ribbon
-    occluder.placement.position = Vector3(-32.0f, -64.0f, 10.0f);
-    set(occluder, "shape", vfx::tokenValue("wall"));
-    set(occluder, "size", vfx::vector3Value(Vector3(64.0f, 128.0f, 1.0f)));
-    doc.layers.set("o", occluder);
+    const vfx::VfxDocument doc = vfxOccludedRibbon();
 
     const uint32_t baseline = baselineDraws();
     play(doc, 0.5);
@@ -577,22 +768,7 @@ TEST_F(VfxInstanceGpu, OccluderHidesARibbon){
 TEST_F(VfxInstanceGpu, BakedMatchesLive){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
-    vfx::VfxDocument doc;
-    doc.duration = 1.0f;
-    vfx::Layer disc = makeLayer("d", vfx::LayerType::Mesh, 0);
-    disc.start.seconds = 0.0f;
-    disc.duration = 1.0f;
-    disc.hasPlacement = true;
-    // the floor disc turned to face the camera
-    disc.placement.rotation = Vector3(90.0f, 0.0f, 0.0f);
-    set(disc, "shape", vfx::tokenValue("disc"));
-    set(disc, "size", vfx::vector3Value(Vector3(40.0f, 40.0f, 40.0f)));
-    set(disc, "fadeStart", vfx::numberValue(0.0f));
-    set(disc, "fadeEnd", vfx::numberValue(0.0f));
-    set(disc, "visibilityCurve", vfx::curveValue(flatCurve()));
-    set(disc, "sizeCurve", vfx::curveValue(flatCurve()));
-    solidSurface(disc, solid(0.2f, 0.9f, 0.3f));
-    doc.layers.set("d", disc);
+    const vfx::VfxDocument doc = vfxFrontDisc();
 
     const uint32_t baseline = baselineDraws();
     play(doc, 0.5);
@@ -601,26 +777,8 @@ TEST_F(VfxInstanceGpu, BakedMatchesLive){
     EXPECT_GT(pixelAt(live, 0.0f, 0.0f)[1], 150) << "the live disc";
     EXPECT_LT(pixelAt(live, 60.0f, 60.0f)[1], 10);
 
-    // the sheet: the live frame (a disc centred in it: the same either way up), the effect's
-    // origin at its centre, the view's width in world units
-    vfx::BakedSheet sheet;
-    sheet.image = "vfx-test-baked.png";
-    sheet.width = VIEW;
-    sheet.height = VIEW;
-    sheet.cellWidth = VIEW;
-    sheet.cellHeight = VIEW;
-    sheet.sourceWidth = VIEW;
-    sheet.sourceHeight = VIEW;
-    sheet.worldSize = (float)VIEW;
-    sheet.cells.push_back({0, 0, VIEW, VIEW});
-    sheet.frames.push_back(0);
     std::vector<uint8_t> pixels = live;
-    std::shared_ptr<Texture> image = std::make_shared<Texture>("vfx-test-baked",
-        TextureData(VIEW, VIEW, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
-    vfx::VfxEffectData* data = dynamic_cast<vfx::VfxEffectData*>(source.instance->effect().get());
-    ASSERT_NE(data, nullptr);
-    data->setBakedSheet(sheet, image);
-    ASSERT_TRUE(data->hasCurrentBake());
+    ASSERT_TRUE(vfxBakeFrame(*source.instance->effect(), pixels));
     source.instance->setRenderMode(vfx::RenderMode::Baked);
     EXPECT_EQ(source.instance->resolvedRenderMode(), vfx::RenderMode::Baked);
     GpuEnvironment::drawFrames(1);
@@ -680,29 +838,7 @@ TEST_F(VfxInstanceGpu, RealtimeLetteringFollowsItsAnimation){
     JASPER_REQUIRE_GPU();
     const LogCapture log;
     const test::TempDir dir;
-    const std::string title = dir.write("grow.titleart", R"({"format": "jasperengine.titleart", "version": 1,
-        "guid": "0123456789abcdef0123456789abcdef",
-        "canvas": {"width": 256, "height": 128, "background": {"transparent": true, "color": "#000000"}},
-        "layers": [{"id": "00000001", "type": "shape", "name": "Disc", "shape": "ellipse", "size": 20,
-                    "style": {"face": {"fill": {"kind": "solid", "color": "#ffffff"}}, "rims": []}}],
-        "animation": {"fps": 30, "default": "Grow", "animations": [{"id": "0000a001", "name": "Grow", "duration": 1,
-            "tracks": [{"layer": "00000001", "field": "size", "keys": [[0, 20], [1, 120]]}]}]}})").generic_string();
-
-    vfx::VfxDocument doc;
-    doc.duration = 2.0f;
-    vfx::Layer word = makeLayer("w", vfx::LayerType::Lettering, 0);
-    word.start.seconds = 0.0f;
-    word.duration = 2.0f;
-    set(word, "title", vfx::tokenValue(title));
-    set(word, "animation", vfx::tokenValue("Grow"));
-    set(word, "facing", vfx::tokenValue("none"));
-    // a card 100 units (pixels) high, whole for the clip, still
-    set(word, "scale", vfx::numberValue(100.0f));
-    set(word, "sizeCurve", vfx::curveValue(flatCurve()));
-    set(word, "visibilityCurve", vfx::curveValue(flatCurve()));
-    set(word, "jitterAmount", vfx::numberValue(0.0f));
-    doc.layers.set("w", word);
-
+    const vfx::VfxDocument doc = vfxGrowingTitle(dir);
     baselineDraws();
     const std::vector<uint8_t> empty = readTarget();
     play(doc, 0.2);
@@ -734,18 +870,7 @@ TEST_F(VfxInstanceGpu, VideoCardShowsTheFrameOfItsTime){
         FixedStep(){ Engine::setFixedDeltatime(1.0 / 60.0); }
         ~FixedStep(){ Engine::setFixedDeltatime(0.0); }
     } fixed;
-    const std::string clip = (fs::path(JASPER_TEST_REPO_DIR) / "engine/tests/htmlui/fixtures/video/testcard-noaudio.webm").lexically_normal().generic_string();
-
-    vfx::VfxDocument doc;
-    doc.duration = 2.0f;
-    vfx::Layer card = makeLayer("v", vfx::LayerType::Media, 0);
-    card.start.seconds = 0.0f;
-    card.duration = 2.0f;
-    set(card, "source", vfx::tokenValue(clip));
-    set(card, "facing", vfx::tokenValue("none"));
-    // 320 x 180 at 0.4: the card 128 x 72 units, the view's width
-    set(card, "scale", vfx::numberValue(72.0f));
-    doc.layers.set("v", card);
+    const vfx::VfxDocument doc = vfxTestCard();
 
     // the frame index of a test card drawn 128 x 72 about the origin (top row at y = 36)
     auto cardIndex = [](const std::vector<uint8_t>& rgba){
@@ -772,6 +897,76 @@ TEST_F(VfxInstanceGpu, VideoCardShowsTheFrameOfItsTime){
     EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
 }
 #endif
+
+// A view loss frees what the instances' layers hold of the lost context, so each kind of layer draws
+// again what it drew: a Mesh, a Ribbon behind an Occluder, Particles, the cards of an image, a bake,
+// a video held on one frame and a Realtime title
+TEST_F(VfxViewLossGpu, EachLayerKindDrawsTheSameAfterIt){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    ASSERT_NO_FATAL_FAILURE(drawEmpty());
+    struct Case {
+        const char* name;
+        vfx::VfxDocument doc;
+        float time;
+        bool baked;
+    };
+    std::vector<Case> cases = {
+        {"mesh", vfxFrontDisc(), 0.5f, false},
+        {"ribbon and occluder", vfxOccludedRibbon(), 0.5f, false},
+        // (an Analytic emitter's render is made again anyway: its key has the slot buffer's size)
+        {"particles", vfxSparksOnAPath("simulated"), 1.0f, false},
+        {"image", vfxImageCard(), 0.5f, false},
+        {"baked", vfxFrontDisc(), 0.5f, true},
+    };
+#if JASPERENGINE_VIDEO
+    cases.push_back({"video", vfxTestCard(), 0.21f, false});
+#endif
+#if JASPERENGINE_TITLE_ART
+    const test::TempDir titles;
+    cases.push_back({"lettering", vfxGrowingTitle(titles), 0.2f, false});
+#endif
+    std::vector<uint8_t> sheet;
+    for (const Case& c : cases){
+        SCOPED_TRACE(c.name);
+        hold(c.name, c.doc, c.time);
+        std::vector<uint8_t> before = drawn();
+        ASSERT_FALSE(before.empty()) << "never drew";
+        if (c.baked){
+            sheet = before;
+            ASSERT_TRUE(vfxBakeFrame(*vfxLossEffects[c.name], sheet));
+            object.getComponent<VisualEffectComponent>().renderMode = VisualEffectRenderMode::Baked;
+            GpuEnvironment::drawFrames(2);
+            before = drawn();
+            ASSERT_FALSE(before.empty()) << "never drew";
+        }
+        loseTheView();
+        EXPECT_TRUE(drawsAgain(before)) << vfxDifferentPixels(readTarget(), before) << " pixels differ after the view loss";
+    }
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
+
+// a spawned effect, and a scene out of the engine's list at the loss (Scene::releaseLiveScenesGpu)
+TEST_F(VfxViewLossGpu, SpawnInASceneOffTheListDrawsTheSameAfterIt){
+    JASPER_REQUIRE_GPU();
+    const LogCapture log;
+    ASSERT_NO_FATAL_FAILURE(drawEmpty());
+    vfx::VfxDocument doc = vfxFrontDisc();
+    vfx::Layer disc = doc.layers.entries().front().value;
+    doc.duration = disc.duration = 1000.0f;
+    doc.layers.set("d", disc);
+    vfxLossEffects["spawned"] = vfx::VfxEffectAsset::fromDocument(doc);
+    const VfxSpawnHandle handle = scene.getSystem<VfxSystem>()->spawn("spawned", VfxSpawnOptions());
+    const std::vector<uint8_t> before = drawn();
+    ASSERT_FALSE(before.empty()) << "never drew";
+
+    Engine::removeScene(&scene);
+    loseTheView();
+    Engine::setScene(&scene);
+    EXPECT_TRUE(handle.isPlaying());
+    EXPECT_TRUE(drawsAgain(before)) << vfxDifferentPixels(readTarget(), before) << " pixels differ after the view loss";
+    EXPECT_TRUE(log.errors().empty()) << log.describeErrors();
+}
 
 // R4, AC47: a looping effect whose Looping emitter runs on the unwrapped clock has no seam: the
 // frames just before and just after the wrap differ no more than two frames as far apart in the

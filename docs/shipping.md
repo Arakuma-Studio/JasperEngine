@@ -386,7 +386,8 @@ jasperengine-editor build --project MyGame --platform web --json   # build_repor
   that is a file of the project; an Animator's replacement clips; the image or font of a Title Art
   override); what project settings name (the window icon, the audio mixer); every
   file a string literal in a Lua or C++ source, or a JSON data file, names by path
-  (`Texture("ui/logo.png")` keeps `ui/logo.png`); and **Always Include**. An FBX ships its
+  (`Texture("ui/logo.png")` keeps `ui/logo.png`), and one in the Lua of a UI document
+  (`<script type="text/lua">`) that ships; and **Always Include**. An FBX ships its
   import only when something reaches it, and Play and the export import only those.
 
 A folder in Project Settings > Editor > **Excluded Folders** never ships either, under any mode: the

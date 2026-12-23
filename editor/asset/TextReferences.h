@@ -36,6 +36,9 @@ namespace jasperengine::editor {
     class TextReferences {
     public:
         static std::vector<TextReference> scanHtml(const std::string& text);
+        // The Lua of the document's inline <script type="text/lua"> blocks, at their own lines (all else is
+        // blank); empty without one
+        static std::string inlineLua(const std::string& html);
         static std::vector<TextReference> scanCss(const std::string& text);
         static std::vector<TextReference> scanLua(const std::string& text);
         static std::vector<TextReference> scanShader(const std::string& text);

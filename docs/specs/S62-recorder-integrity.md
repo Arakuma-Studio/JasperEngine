@@ -37,7 +37,8 @@ stand-ins for things still loading. A full disk today gives a movie with bad aud
   `JASPER_ASYNC_SHADERS_DELAY_MS`, and with `JASPER_ASYNC_SHADERS=sync`. A frame is now recorded only if everything was
   ready before it drew and after, nothing waited or stood in while it drew and nothing finished meanwhile (`FrameMarks`).
 - **R5, a load past its limit.** The old wait recorded the stand-in after 30 s with a warning. A load that finishes nothing
-  for 120 s (`PoseRender`'s limit) now fails the recording naming it, as a screenshot does. Only what never reports loaded
+  for 120 s (`PoseRender`'s limit) now fails the recording naming it, as a screenshot does; a texture cook at work counts as
+  progress. Only what never reports loaded
   (objects, not assets) is given up on, after 6 s, once, with a warning.
 - **A frame that cannot be read back fails the recording** (it was a warning and a gap in the file). `failed_step` is
   `readback`; the wait's is `loading`.
