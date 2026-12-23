@@ -117,6 +117,9 @@ namespace jasperengine::editor {
         static std::vector<DepEdge> extractFile(const AssetDatabase& database, const std::filesystem::path& projectPath,
                                                 const Roots& roots, const std::string& relativePath, AssetType type,
                                                 const Guid& referrer, std::vector<RuntimePath>* runtimePaths = nullptr);
+        // An assets-relative field given a project-relative path ("assets/x"), as a loaded scene takes
+        // it (#998): the edge gets the asset's GUID, or, for a file with none (a video), its path
+        static void followDoubledAssetsDir(const AssetDatabase& database, DepEdge& edge);
         // A hint relative to a base root -> project-relative (and back)
         static std::string toProjectRelative(const Roots& roots, AssetPathBase base, const std::string& hint);
         static std::string fromProjectRelative(const Roots& roots, AssetPathBase base, const std::string& projectRelative);

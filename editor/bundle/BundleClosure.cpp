@@ -568,6 +568,8 @@ namespace {
                     edge.target = ref.guid;
                     edge.targetPath = AssetIndex::toProjectRelative(roots, site.base, ref.path);
                     edge.expected = site.expected;
+                    edge.kind = site.kind;
+                    AssetIndex::followDoubledAssetsDir(database, edge);
                     const std::string target = edgeTarget(edge);
                     if (!target.empty()) add(walk, target, {std::string(), site.locator(), depEdgeKindName(site.kind), scene->name, 0}, BundleNeed::Hold);
                 });
@@ -900,6 +902,12 @@ namespace {
                     if (!referrer.component.empty()) line += " > " + referrer.component;
                     line += "." + referrer.field + ": missing " + std::string(assetTypeName(group.expected)) + " " + group.lastPath +
                             (group.guid.isNull() ? std::string() : " (GUID " + group.guid.str() + ")");
+                    // (as a build without bundles: a path a source it does not use may have left behind)
+                    if (referrer.kind == DepEdgeKind::ComponentFile) {
+                        contents.warnings.push_back({"W-BUNDLE-MISSING-FILE", line + ", which bundle '" + contents.name +
+                                                     "' names: point the field at a file or clear it", referrer.ownerPath, 0});
+                        continue;
+                    }
                     contents.errors.push_back({"E-BUNDLE-MISSING-ASSET", line + ", which bundle '" + contents.name +
                                                    "' needs: point the reference at an asset or clear it (Window > Assets > Missing Assets)", referrer.ownerPath, 0});
                 }

@@ -67,8 +67,10 @@ namespace {
     };
 
     constexpr FieldDesc kClipOverrideFields[] = {
-        JE_FIELD(AnimatorClipOverride, original, .updateFlags = kReload, .tooltip = "A clip path as the controller references it."),
-        JE_FIELD(AnimatorClipOverride, replacement, .updateFlags = kReload, .tooltip = "An .anim or a model clip (model.gltf#Walk) played instead."),
+        JE_FIELD(AnimatorClipOverride, original, .updateFlags = kReload, .asset = AssetKind::AnimationClip,
+                 .tooltip = "A clip path as the controller references it.", .assetForm = AssetForm::PathOnly),
+        JE_FIELD(AnimatorClipOverride, replacement, .updateFlags = kReload, .asset = AssetKind::AnimationClip,
+                 .tooltip = "An .anim or a model clip (model.gltf#Walk) played instead.", .assetForm = AssetForm::PathOnly),
     };
 
 }

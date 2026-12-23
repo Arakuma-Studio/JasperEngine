@@ -8,9 +8,13 @@
 
 #include "asset/FileOpsTestProject.h"
 #include "Scene.h"
+#include "component/AnimatorComponent.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "component/VideoPlayerComponent.h"
 #include "asset/AssetIndex.h"
+#include "asset/AssetOps.h"
+#include "asset/AssetRefEditor.h"
 #include "asset/TextReferences.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
 #include "cook/BuildReport.h"
@@ -18,10 +22,13 @@
 #include "asset/MissingAssetTracker.h"
 #include "TestSystem.h"
 
+#include <yaml-cpp/yaml.h>
+
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstdio>
+#include <utility>
 
 namespace AssetStrippingTest_cpp {
 
@@ -241,6 +248,155 @@ TEST_F(AssetStrippingLateImagesTest, ImagesAddedWhileTheProjectIsClosedShip) {
     project->setSkipProjectLock(true);
     ASSERT_TRUE(project->loadProject(dir.path(), false));
     expectImagesShip("added with the project closed");
+}
+
+namespace {
+
+    // Files a component names by path alone, in the scene and in the prefabs the build reaches through it: a
+    // Video Player's clip in both spellings a player opens and its url, an Animator's replacement clips
+    class AssetStrippingVideoTest : public AssetStrippingProjectTest {
+    protected:
+        void prepare() override {
+            AssetStrippingProjectTest::prepare();
+            for (const char* name : {"scene", "clip", "prefixed", "url", "unused", "unsaved"}) dir.write(std::string("assets/video/") + name + ".webm", "webm");
+            // (each clip with a GUID of its own, as the editor writes them)
+            for (const char* name : {"1/Walk", "2/Replaced", "3/Unused"}) {
+                dir.write(std::string("assets/anim/") + (name + 2) + ".anim", std::string("{\"format\": \"jasperengine.anim\", \"version\": 1, \"guid\": \"5f0a6c1e2d3b4a59876e5d4c3b2a200") + name[0] + "\", \"tracks\": []}\n");
+            }
+            for (const char* name : {"hero", "unused"}) dir.write(std::string("assets/models/") + name + ".gltf", "{\"asset\": {\"version\": \"2.0\"}}");
+            addComponent("Main Scene.scene", "videoplayer", "        clip: video/scene.webm\n        url: https://example.com/stream.webm\n");
+            addComponent("prefabs/Enemy.prefab", "videoplayer", "        clip: video/clip.webm\n");
+            addComponent("prefabs/Bullet.prefab", "videoplayer", "        clip: assets/video/prefixed.webm\n");
+            addComponent("prefabs/Wheel.prefab", "videoplayer", "        source: url\n        url: video/url.webm\n");
+            addComponent("prefabs/Wheel.prefab", "animator",
+                         "        clipOverrides:\n          - original: anim/Walk.anim\n            replacement: anim/Replaced.anim\n"
+                         "          - original: anim/Run.anim\n            replacement: models/hero.gltf#Run\n");
+            // in no scene, so in no build, and never loaded
+            dir.write("prefabs/Spare.prefab", "type: Prefab\nversion: 12\nguid: 5f0a6c1e2d3b4a59876e5d4c3b2a1998\nnextEntity: 2\nroot: 1\nmembers:\n  - type: Entity\n    entity: 1\n"
+                                              "    name: Spare\n    components:\n      transform:\n        position: [0, 0, 0]\n");
+            addComponent("prefabs/Spare.prefab", "videoplayer", "        clip: video/gone.webm\n        url: https://example.com/stream.webm\n");
+            addComponent("prefabs/Spare.prefab", "animator", "        clipOverrides:\n          - original: anim/Walk.anim\n            replacement: models/hero.gltf#Run\n");
+        }
+        // to the file's first GameObject
+        void addComponent(const std::string& file, const std::string& component, const std::string& values) {
+            std::string document = dir.read(file);
+            const std::string components = "    components:\n";
+            const size_t at = document.find(components);
+            ASSERT_NE(at, std::string::npos) << file;
+            document.insert(at + components.size(), "      " + component + ":\n" + values);
+            dir.write(file, document);
+        }
+        AssetStrippingPlan referencedOnly() {
+            project->getAssetIndex().waitUntilReady();
+            AssetStrippingSettings settings;
+            settings.mode = AssetStrippingMode::ReferencedOnly;
+            project->setAssetStripping(settings);
+            return AssetStrippingPlan::make(*project);
+        }
+    };
+
+}
+
+TEST_F(AssetStrippingVideoTest, ShipAllShipsEveryVideo) {
+    const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
+    for (const char* file : {"assets/video/clip.webm", "assets/video/prefixed.webm", "assets/video/unused.webm"}) EXPECT_EQ(plan.leftOutReason(file), "") << file;
+}
+
+TEST_F(AssetStrippingVideoTest, ReferencedOnlyKeepsAVideoPlayersClip) {
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("prefabs/Enemy.prefab"), "");
+    EXPECT_EQ(plan.leftOutReason("prefabs/Bullet.prefab"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/video/scene.webm"), "") << "a clip in the scene";
+    EXPECT_EQ(plan.leftOutReason("assets/video/clip.webm"), "") << "an assets-relative clip in a prefab";
+    EXPECT_EQ(plan.leftOutReason("assets/video/prefixed.webm"), "") << "a clip written with the assets folder";
+    EXPECT_EQ(plan.leftOutReason("assets/video/url.webm"), "") << "a url that names a file of the project";
+    EXPECT_EQ(plan.leftOutReason("assets/video/unused.webm"), "unreferenced");
+}
+
+TEST_F(AssetStrippingVideoTest, ReferencedOnlyKeepsAnAnimatorsReplacementClips) {
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("prefabs/Wheel.prefab"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/anim/Replaced.anim"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/hero.gltf"), "") << "a model's clip";
+    EXPECT_EQ(plan.leftOutReason("assets/anim/Unused.anim"), "unreferenced");
+    EXPECT_EQ(plan.leftOutReason("assets/models/unused.gltf"), "unreferenced");
+}
+
+TEST_F(AssetStrippingVideoTest, ReferencedOnlyKeepsTheClipOfASceneNeverSaved) {
+    if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
+    project->createNewScene("Unsaved", SceneType::SCENE_3D);
+    SceneProject* unsaved = project->getScene(project->getSelectedSceneId());
+    ASSERT_NE(unsaved, nullptr);
+    ASSERT_TRUE(unsaved->filepath.empty());
+    const Entity entity = unsaved->scene->createUserEntity();
+    unsaved->scene->addComponent<Transform>(entity, {});
+    VideoPlayerComponent player;
+    player.clip = "assets/video/unsaved.webm";
+    unsaved->scene->addComponent<VideoPlayerComponent>(entity, player);
+    unsaved->entities.push_back(entity);
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/video/unsaved.webm"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/video/unused.webm"), "unreferenced");
+}
+
+// A video has no asset identity: one that is there is never listed as missing, in either spelling
+TEST_F(AssetStrippingVideoTest, OnlyAFileThatIsNotThereIsMissing) {
+    project->getAssetIndex().waitUntilReady();
+    MissingAssetTracker& tracker = project->getMissingAssets();
+    tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
+    std::vector<std::string> videos;
+    for (const MissingAssetTracker::Group& group : tracker.getGroups()) {
+        if (group.lastPath.find("video/") != std::string::npos || group.lastPath.find("example.com") != std::string::npos) videos.push_back(group.lastPath);
+    }
+    EXPECT_EQ(videos, std::vector<std::string>{"assets/video/gone.webm"});
+    for (const char* file : {"assets/video/clip.webm", "assets/video/prefixed.webm"}) {
+        EXPECT_FALSE(project->getAssetIndex().referencesTo(Guid(), file, false, 10).empty()) << file << ": Find References";
+    }
+}
+
+// These fields hold no GUID, and a rename leaves closed files as they are. The old path still finds a file whose
+// GUID was made from it (one added with none); a clip with a GUID of its own is listed as missing
+TEST_F(AssetStrippingVideoTest, ARenamedFileIsFollowedOrListedAsMissing) {
+    for (const auto& [from, to] : {std::pair("assets/anim/Replaced.anim", "assets/anim/Other.anim"), std::pair("assets/models/hero.gltf", "assets/models/villain.gltf")}) {
+        project->getAssetIndex().waitUntilReady();
+        ASSERT_TRUE(AssetOps::move(*project, abs(from), abs(to)).ok) << from;
+    }
+    EXPECT_EQ(referencedOnly().leftOutReason("assets/models/villain.gltf"), "");
+    MissingAssetTracker& tracker = project->getMissingAssets();
+    tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
+    std::set<std::string> missing;
+    for (const MissingAssetTracker::Group& group : tracker.getGroups()) missing.insert(group.lastPath);
+    EXPECT_EQ(missing.count("assets/anim/Replaced.anim"), 1u);
+    EXPECT_EQ(missing.count("assets/models/hero.gltf"), 0u);
+    Prefab* wheel = project->loadPrefabAsset("prefabs/Wheel.prefab");
+    ASSERT_NE(wheel, nullptr);
+    const AnimatorComponent* animator = wheel->registry->findComponent<AnimatorComponent>(wheel->root);
+    ASSERT_NE(animator, nullptr);
+    ASSERT_EQ(animator->clipOverrides.size(), 2u);
+    EXPECT_EQ(animator->clipOverrides[1].replacement, "models/villain.gltf#Run");
+}
+
+// Missing Assets points a field of a closed file at another file: the path alone is written
+TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAlone) {
+    project->getAssetIndex().waitUntilReady();
+    auto point = [&](const std::string& field, const AssetRef& target) {
+        std::string locator;
+        project->getAssetIndex().forEachEdge([&](const DepEdge& edge) {
+            if (project->getAssetIndex().referrerPath(edge.referrer) == "prefabs/Spare.prefab" && edge.field.ends_with(field)) locator = edge.field;
+        });
+        ASSERT_FALSE(locator.empty()) << field;
+        std::vector<AssetRefEditor::Undo> undo;
+        std::vector<std::string> written;
+        std::string error;
+        ASSERT_TRUE(AssetRefEditor::apply(*project, {{"prefabs/Spare.prefab", locator, 0}}, target, undo, written, error)) << error;
+        EXPECT_EQ(written, std::vector<std::string>{"prefabs/Spare.prefab"}) << "a closed file";
+    };
+    point(".clip", AssetRef("assets/video/clip.webm"));
+    point("clipOverrides[0].replacement", AssetRef("assets/models/unused.gltf", project->getAssetDatabase().getAssetGuid("assets/models/unused.gltf")));
+    const YAML::Node components = YAML::Load(text("prefabs/Spare.prefab"))["members"][0]["components"];
+    EXPECT_EQ(components["videoplayer"]["clip"].as<std::string>(), "video/clip.webm");
+    EXPECT_EQ(components["animator"]["clipOverrides"][0]["replacement"].as<std::string>(), "models/unused.gltf#Run") << "the model's clip is kept";
+    EXPECT_EQ(components["animator"]["clipOverrides"][0].size(), 2u) << "no GUID beside it";
 }
 
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root

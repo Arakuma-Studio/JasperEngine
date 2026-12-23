@@ -330,6 +330,8 @@ editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make
             edge.target = ref.guid;
             edge.targetPath = AssetIndex::toProjectRelative(s.roots, site.base, ref.path);
             edge.expected = site.expected;
+            edge.kind = site.kind;
+            AssetIndex::followDoubledAssetsDir(*s.database, edge);
             s.follow(edge);
         });
     }

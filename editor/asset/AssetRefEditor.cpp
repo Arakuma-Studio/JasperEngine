@@ -255,6 +255,13 @@ namespace {
                 if (!clear && !newRef.guid.isNull()) parent["guid"] = newRef.guid.str(); else parent.remove("guid");
                 break;
             }
+            case AssetRefShape::PathOnly: {
+                anim::SubClipReference sub;
+                const bool subClip = row->expected == AssetType::AnimationClip && parent[key] && parent[key].IsScalar() &&
+                                     anim::parseSubClipReference(parent[key].as<std::string>(), sub);
+                parent[key] = clear ? std::string() : subClip ? anim::formatSubClipReference(hint, sub.clip) : hint;
+                break;
+            }
             case AssetRefShape::Shader: {
                 std::string value = parent[key] ? parent[key].as<std::string>() : std::string();
                 std::string guids = parent[key + "Guid"] ? parent[key + "Guid"].as<std::string>() : std::string();

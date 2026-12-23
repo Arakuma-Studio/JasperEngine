@@ -206,8 +206,8 @@ namespace {
     constexpr FieldDesc kVideoPlayerFields[] = {
         JE_FIELD(VideoPlayerComponent, enabled),
         JE_FIELD(VideoPlayerComponent, source, .enumDesc = &kVideoPlayerSource),
-        JE_FIELD(VideoPlayerComponent, clip),
-        JE_FIELD(VideoPlayerComponent, url),
+        JE_FIELD(VideoPlayerComponent, clip, .asset = AssetKind::Any, .assetForm = AssetForm::PathOnly),
+        JE_FIELD(VideoPlayerComponent, url, .asset = AssetKind::Any, .assetForm = AssetForm::PathOnly),
         JE_FIELD(VideoPlayerComponent, playOnAwake),
         JE_FIELD(VideoPlayerComponent, waitForFirstFrame),
         JE_FIELD(VideoPlayerComponent, isLooping),
