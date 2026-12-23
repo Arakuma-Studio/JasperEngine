@@ -1819,8 +1819,10 @@ namespace jasperengine::editor{
         static void writePreparedScene(PreparedSceneSave& prepared);
         bool finishSceneSave(SceneProject* sceneProject, const PreparedSceneSave& prepared, SaveResult* outcome);
         // After a scene's file is written: its tab, its cook for the project's build and the build's
-        // files. A failure there is reported, the file stays written
-        void afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const std::filesystem::path& fullPath);
+        // files. A failure there is reported, the file stays written. `cookNow` false (a background
+        // save's end, one frame): its cooked file goes and the cook pass makes it again (#1431)
+        void afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const std::filesystem::path& fullPath,
+                                   bool cookNow);
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified
@@ -1849,9 +1851,10 @@ namespace jasperengine::editor{
         // One scene without its cooked file, now (it could not be cooked: false); a closed one read
         // from its file
         bool cookMissingScene(SceneProject& sceneProject);
-        // A closed scene's decode across steps: its probe kept between frames under a scene id of
-        // its own, so no lookup by a scene's id finds its prefab instances, and the read's document
-        // it decodes (the decode writes the document's styles: it is the probe's alone)
+        // A scene's decode across steps, a closed one's from its file, a loaded one's from its text:
+        // its probe kept between frames under a scene id of its own, so no lookup by a scene's id
+        // finds its prefab instances, and the document it decodes (the decode writes the document's
+        // styles: it is the probe's alone)
         struct CookSlice {
             uint32_t sceneId = 0;                 // the scene cooked
             std::filesystem::path file;
@@ -1881,8 +1884,9 @@ namespace jasperengine::editor{
             };
             std::vector<PrefabStamp> prefabs;
         };
-        // The cook pass updateGeneratedSources runs a scene a frame (#515: one frame cooked every
-        // scene and, after each, every prefab), the open and selected scenes first, then the build's
+        // The cook pass updateGeneratedSources runs a step a frame, a few top-level GameObjects of a
+        // scene a step (#515: one frame cooked every scene and, after each, every prefab; #1397), the
+        // open and selected scenes first, then the build's
         struct CookPass {
             uint64_t id = 0;
             std::vector<uint32_t> queue;
@@ -1901,7 +1905,7 @@ namespace jasperengine::editor{
             // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
             // makes them stale, and they are baked again
             uint64_t bakedSince = 0;
-            // the closed scene being decoded, a few top-level GameObjects a step (#1397)
+            // the scene being decoded, closed or loaded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
             // its steps so far (getCookProgress): running values, so a pass that goes on (a scene
             // held) costs nothing more each frame. Each step's time is kept only for the test report
@@ -1946,9 +1950,10 @@ namespace jasperengine::editor{
         uint64_t cookedPrefabWrites = 0;
         // the read of the queue's next closed scene, started when none is in flight for it
         void readNextCookScene();
-        // One step of the slice of cookPass.queue[cookPass.next] (a closed scene): started from the
-        // pass's read, a few nodes decoded, or the last ones and the cook. True when the scene is done
-        // (`cooked`: and written); false when it goes on next step or waits for its read
+        // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
+        // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
+        // the cook. True when the scene is done (`cooked`: and written); false when it goes on next
+        // step or waits for its read
         bool stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked);
         // The slice's probe deleted and its prefab instances forgotten (a pass reset, Play, the
         // project closing, the script build's own cook)

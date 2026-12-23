@@ -2,7 +2,8 @@
 editor Play, the runtime script fields of get_runtime_entity, enabling a script while playing,
 check_script's lifecycle warnings, and a scene loaded again in Play being built anew. After Stop,
 an idle editor finishes cooking the scenes the project's build lacks, and that cook keeps the main
-thread's frames short (#1371, #1397)."""
+thread's frames short (#1371, #1397); a save from the editor leaves its scene's cook to that pass
+(#1431)."""
 
 import asyncio
 import re
@@ -207,6 +208,36 @@ async def test_cpp_script_lifecycle(ed: Editor):
     ed.check_eq(lifecycle_lines(await ed.console_since()), ["lifecycle cpp disable", "lifecycle cpp destroy"], "Play stop")
 
 
+async def test_play_right_after_a_background_save(ed: Editor):
+    """Ctrl+S (a background save) left its scene's cook for the project's build in its last frame,
+    up to 1.3 s (#1431); the cook pass makes it now. Play started as the save ends plays what was
+    saved, and the pass, which waits for Play, cooks the saved scene after Stop."""
+    sid = (await ed.call("create_scene", name="SavedThenPlayed", type="3D", path="SavedThenPlayed.scene", in_build=True))["scene"]["id"]
+    await ed.call("select_scene", scene=sid)
+    await ed.call("create_entity", scene=sid, name="SavedMarker", type="empty", select=False)
+    await ed.call("run_command", id="file.save")
+    saved = Path(ed.project) / "SavedThenPlayed.scene"
+    for _ in range(200):
+        if saved.is_file() and "SavedMarker" in saved.read_text():
+            break
+        await ed.call("wait", frames=1)
+    ed.check(saved.is_file() and "SavedMarker" in saved.read_text(), "Ctrl+S wrote the scene")
+    # the save's end is the frame after its write
+    await ed.call("wait", frames=2)
+    await ed.call("play", action="start", scene=sid)
+    try:
+        live = await ed.call_raw("get_runtime_entity", {"entity": "SavedMarker"})
+        ed.check(not live.is_error, f"Play plays the saved scene: {live.text[:500]}")
+    finally:
+        await ed.call("play", action="stop")
+    cooked = Path(ed.project) / ".jasperengine" / "cooked" / "scenes" / f"{sid}.jscn"
+    for _ in range(200):
+        if cooked.is_file() and b"SavedMarker" in cooked.read_bytes():
+            break
+        await ed.call("wait", frames=1)
+    ed.check(cooked.is_file() and b"SavedMarker" in cooked.read_bytes(), "the pass cooked the saved scene after Stop")
+
+
 # enough closed scenes (900 KB each) that their cook outlasts the frames Stop itself asks for
 COOK_COPIES = 100
 
@@ -393,7 +424,8 @@ async def prefab_heavy_project() -> Path:
 async def test_cook_after_stop_slices_prefab_heavy_scenes():
     """The project of #1395's measure: its prefab import was 343 of 407 ms a closed scene, one frame.
     A closed scene is decoded a few top-level GameObjects a step now (#1397). The test checks that
-    state: no closed scene's 32 top-level GameObjects decoded in one step, and a frame between steps.
+    state: fewer top-level GameObjects decoded in a step than a closed scene's 30 instances, and a
+    frame between steps.
     The longest step, the bakes and the last step's prefab cook included, is reported against the
     spec's R7 (50 ms) on the median of a few cooks."""
     src = await prefab_heavy_project()

@@ -63,6 +63,10 @@ unchanged project give the same bytes.
 
 The project's own CMake build (its `CMakeLists.txt` opened in an IDE) reads what the editor cooks
 into `.jasperengine/cooked/` whenever a scene is saved: `game.json`, `scenes/` and `prefabs/`.
+`save_scene` and the command line cook the scene as they save it. A save from the editor (Ctrl+S,
+File > Save) leaves the cook to the pass the editor runs over the next frames (the `cook_scenes`
+job), so a build started from the IDE right after it can miss that scene; Play and a script build
+cook what they need themselves.
 
 ## What a build checks
 

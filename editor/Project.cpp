@@ -9652,11 +9652,13 @@ bool editor::Project::writeSceneToPath(uint32_t sceneId, const std::filesystem::
     if (!saveSceneFile(sceneProject, path, stopTransientPreviews, policy, outcome)) {
         return false;
     }
-    afterSceneFileWritten(sceneProject, oldFilepath, fullPath);
+    // its callers (save_scene, the CLI) read the cooked files right after
+    afterSceneFileWritten(sceneProject, oldFilepath, fullPath, true);
     return true;
 }
 
-void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const fs::path& fullPath) {
+void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const fs::path& fullPath,
+                                            bool cookNow) {
     // Update tabs: if filepath changed, update existing tab entry
     if (sceneProject->opened) {
         if (!oldFilepath.empty() && oldFilepath != sceneProject->filepath.string()) {
@@ -9666,6 +9668,24 @@ void editor::Project::afterSceneFileWritten(SceneProject* sceneProject, const st
     }
 
     Out::info("Scene saved to: \"%s\"", fullPath.string().c_str());
+
+    if (!cookNow) {
+        // The cook (the scene decoded again, the build's prefabs) was the background save's end
+        // in one frame, 1.3 s for 5000 GameObjects and 200 nested prefab instances (#1431): the
+        // pass cooks it a few top-level GameObjects a step. The pass needs the build's files
+        clearCookedScene(sceneProject->id);
+        generatedSourcesDirty.store(true);
+        std::error_code ec;
+        if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
+            try {
+                configureGenerator();
+            } catch (const std::exception& e) {
+                reportSceneSaveFailure("Scene \"" + sceneProject->name + "\" was saved, but making the project's build files failed: " +
+                                       e.what() + ".");
+            }
+        }
+        return;
+    }
 
     try {
         writeCookedScene(sceneProject);
@@ -10448,7 +10468,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                 if (SceneProject* sceneProject = getScene(sceneId)) {
                     success = finishSceneSave(sceneProject, *prepared, nullptr);
                     if (success) {
-                        afterSceneFileWritten(sceneProject, oldFilepath, prepared->fullPath);
+                        afterSceneFileWritten(sceneProject, oldFilepath, prepared->fullPath, false);
                     }
                 } else {
                     reportSceneSaveFailure("The scene saving to \"" + FileUtils::pathToUtf8(prepared->relPath) + "\" was closed before its save ended" +
