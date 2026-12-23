@@ -264,7 +264,8 @@ namespace {
                 if (!clear && !newRef.guid.isNull()) parent["guid"] = newRef.guid.str(); else parent.remove("guid");
                 break;
             }
-            case AssetRefShape::PathOnly: {
+            case AssetRefShape::PathOnly:
+            case AssetRefShape::TypedPath: {
                 anim::SubClipReference sub;
                 const bool subClip = row->expected == AssetType::AnimationClip && parent[key] && parent[key].IsScalar() &&
                                      anim::parseSubClipReference(parent[key].as<std::string>(), sub);

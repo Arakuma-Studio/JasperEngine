@@ -80,7 +80,7 @@ namespace {
 
     // How the walk reaches what a field holds
     enum class RefStep : uint8_t {
-        Struct, Array, Texture, Shader, Asset, Font, ShaderTextures, StringPath, ClipEntry, PrefabRoot, Scripts, InlineEffect, PathOnly, Material
+        Struct, Array, Texture, Shader, Asset, Font, ShaderTextures, StringPath, ClipEntry, PrefabRoot, Scripts, InlineEffect, PathOnly, TypedPath, Material
     };
 
     struct RefWalkNode {
@@ -89,6 +89,7 @@ namespace {
         RefStep element = RefStep::Struct;                // Array: its elements (Struct: `children` of each)
         size_t row = 0;                             // the field's row in the table
         const reflect::FieldDesc* guid = nullptr;   // StringPath, ClipEntry, PrefabRoot: the GUID beside the path
+        const reflect::FieldDesc* type = nullptr;   // TypedPath: the type beside the path
         std::vector<RefWalkNode> children;
     };
 
@@ -225,6 +226,11 @@ namespace {
                 case reflect::AssetForm::PathOnly:
                     node.step = RefStep::PathOnly;
                     node.row = add(path, Shape::PathOnly, rowExpectedType(field.asset), Base::Assets, Kind::ComponentFile);
+                    return true;
+                case reflect::AssetForm::TypedPath:
+                    node.step = RefStep::TypedPath;
+                    node.type = siblingRefField(desc, "type");
+                    node.row = add(path, Shape::TypedPath, AssetType::Unknown, Base::Assets, Kind::ComponentFile);
                     return true;
                 case reflect::AssetForm::Deduced:
                     break;
@@ -376,6 +382,11 @@ namespace {
         expected = AssetType::Model;
         clip = sub.clip;
         return sub.model;
+    }
+
+    // What a TypedPath beside `type` names: Unknown when it is no path
+    AssetType typedPathType(const std::string& type) {
+        return type == "image" ? AssetType::Texture : type == "font" ? AssetType::Font : AssetType::Unknown;
     }
 
     // ---------------------------------------------------------------- memory
@@ -559,8 +570,9 @@ namespace {
         }
 
         // a path with no GUID: only a new path is written back
-        bool pathOnly(std::string& path, const AssetRefField& row, const std::string& field) {
+        bool pathOnly(std::string& path, const AssetRefField& row, const std::string& field, AssetType expected) {
             AssetRefSite where = site(row, field);
+            where.expected = expected;
             std::string clip;
             AssetRef ref(pathOnlyFile(path, row, where.expected, clip));
             if (!ref.isSet()) {
@@ -780,8 +792,13 @@ namespace {
                                                   prefix.substr(0, prefix.size() - 1));
                     break;
                 case RefStep::PathOnly:
-                    pathChanged = visit.pathOnly(*static_cast<std::string*>(value), rows[node.row], path);
+                    pathChanged = visit.pathOnly(*static_cast<std::string*>(value), rows[node.row], path, rows[node.row].expected);
                     break;
+                case RefStep::TypedPath: {
+                    const AssetType expected = typedPathType(*static_cast<const std::string*>(node.type->ref(owner)));
+                    if (expected != AssetType::Unknown) pathChanged = visit.pathOnly(*static_cast<std::string*>(value), rows[node.row], path, expected);
+                    break;
+                }
                 case RefStep::PrefabRoot:
                     pathChanged = visit.prefab(*static_cast<std::string*>(value), *static_cast<std::string*>(node.guid->ref(owner)), rows[node.row], path);
                     break;
@@ -1036,6 +1053,14 @@ namespace {
                         AssetType expected = row.expected;
                         std::string clip;
                         found(row, AssetRef(pathOnlyFile(scalar(value), row, expected, clip)), field, 0, AssetPathBase::Project, false, expected);
+                        break;
+                    }
+                    case AssetRefShape::TypedPath: {
+                        AssetType expected = parent ? typedPathType(scalar(parent["type"])) : AssetType::Unknown;
+                        std::string clip;
+                        if (expected != AssetType::Unknown) {
+                            found(row, AssetRef(pathOnlyFile(scalar(value), row, expected, clip)), field, 0, AssetPathBase::Project, false, expected);
+                        }
                         break;
                     }
                     case AssetRefShape::ClipEntry: {

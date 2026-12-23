@@ -79,6 +79,7 @@ using namespace jasperengine::editor::test;
             case AssetRefShape::ClipEntry: return "clip_entry";
             case AssetRefShape::GuidSibling: return "guid_sibling";
             case AssetRefShape::PathOnly: return "path_only";
+            case AssetRefShape::TypedPath: return "typed_path";
         }
         return "";
     }

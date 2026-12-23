@@ -40,7 +40,7 @@ namespace {
         JE_FIELD(TitleArtOverride, name),
         JE_FIELD(TitleArtOverride, type),
         JE_FIELD(TitleArtOverride, value, .flags = OmitIfDefault),
-        JE_FIELD(TitleArtOverride, text, .flags = OmitIfDefault),
+        JE_FIELD(TitleArtOverride, text, .flags = OmitIfDefault, .assetForm = AssetForm::TypedPath),
     };
 
 }

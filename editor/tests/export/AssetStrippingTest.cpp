@@ -10,6 +10,7 @@
 #include "Scene.h"
 #include "component/AnimatorComponent.h"
 #include "component/MeshComponent.h"
+#include "component/TitleArtRendererComponent.h"
 #include "component/Transform.h"
 #include "component/VideoPlayerComponent.h"
 #include "asset/AssetIndex.h"
@@ -520,6 +521,129 @@ TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAlone) {
     EXPECT_EQ(components["videoplayer"]["clip"].as<std::string>(), "video/clip.webm");
     EXPECT_EQ(components["animator"]["clipOverrides"][0]["replacement"].as<std::string>(), "models/unused.gltf#Run") << "the model's clip is kept";
     EXPECT_EQ(components["animator"]["clipOverrides"][0].size(), 2u) << "no GUID beside it";
+}
+
+namespace {
+
+    // Files named inside another file the build ships: a Dialogue line's voice, and the textures of the
+    // .mtl library an .obj model names
+    class AssetStrippingNamedInsideTest : public AssetStrippingVideoTest {
+    protected:
+        void prepare() override {
+            AssetStrippingVideoTest::prepare();
+            for (const char* file : {"assets/voices/unused.wav", "assets/models/tex/unused.png", "assets/items/unused.png"}) dir.write(file, "unused");
+            if (namedFirst()) writeNamed();
+            dir.write("assets/talk/guard.dialogue",
+                      "{\"formatVersion\": 1, \"kind\": \"dialogue\", \"kindVersion\": 1, \"nextId\": 5, \"nodes\": ["
+                      "{\"id\": \"n1\", \"type\": \"entry\", \"params\": {\"name\": \"start\"}},"
+                      "{\"id\": \"n2\", \"type\": \"line\", \"params\": {\"text\": \"Halt!\", \"voice\": {\"guid\": \"\", \"path\": \"voices/line.wav\"}}},"
+                      "{\"id\": \"n3\", \"type\": \"line\", \"params\": {\"text\": \"Pass.\", \"voice\": \"voices/typed.wav\"}},"
+                      "{\"id\": \"n5\", \"type\": \"line\", \"params\": {\"text\": \"Go.\", \"voice\": \"assets/voices/rooted.wav\"}},"
+                      "{\"id\": \"n4\", \"type\": \"line\", \"params\": {\"text\": \"...\", \"voice\": {\"guid\": 4, \"path\": 7}}}], \"edges\": []}\n");
+            dir.write("assets/models/crate.obj", "mtllib crate.mtl\no Crate\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Wood\nf 1 2 3\n");
+            dir.write("assets/models/crate.mtl",
+                      "newmtl Wood\nmap_Kd tex\\wood.png\nnorm C:\\art\\wood_n.png\nmap_Ke /art/wood_e.png\nmap_Ka tex/wood_o.png\n");
+            dir.write("scripts/Talk.lua", "local m = 'models/crate.obj'\n");
+            dir.write("assets/items/sword.dataasset", "{\"version\": 1, \"class\": \"ItemData\", \"values\": {\"icon\": {\"guid\": \"\", \"path\": \"items/sword.png\"}}}\n");
+        }
+        virtual bool namedFirst() const { return true; }
+        static std::vector<std::string> named() {
+            return {"assets/voices/line.wav", "assets/voices/typed.wav", "assets/voices/rooted.wav", "assets/items/sword.png",
+                    "assets/models/tex/wood.png", "assets/models/wood_n.png", "assets/models/wood_e.png", "assets/models/tex/wood_o.png"};
+        }
+        void writeNamed() {
+            for (const std::string& file : named()) dir.write(file, "named");
+        }
+    };
+
+    // those files come after the ones that name them
+    class AssetStrippingLateNamedTest : public AssetStrippingNamedInsideTest {
+    protected:
+        bool namedFirst() const override { return false; }
+    };
+
+}
+
+TEST_F(AssetStrippingLateNamedTest, FilesAddedAfterWhatNamesThemShip) {
+    project->getAssetIndex().waitUntilReady();
+    writeNamed();
+    project->refreshAssetDatabase(true);
+    const AssetStrippingPlan plan = referencedOnly();
+    for (const std::string& file : named()) EXPECT_EQ(plan.leftOutReason(file), "") << file;
+    EXPECT_EQ(plan.leftOutReason("assets/voices/unused.wav"), "unreferenced");
+}
+
+// (nothing names the Dialogue: one ships all the same, for a script that builds its path)
+TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsADialoguesVoices) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("assets/talk/guard.dialogue"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/voices/line.wav"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/voices/typed.wav"), "") << "a voice written as a path alone";
+    EXPECT_EQ(plan.leftOutReason("assets/voices/rooted.wav"), "") << "a voice written from the project's root";
+    EXPECT_EQ(plan.leftOutReason("assets/voices/unused.wav"), "unreferenced");
+}
+
+TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsWhatADataAssetNoTextNamesHolds) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("assets/items/sword.dataasset"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/items/sword.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/items/unused.png"), "unreferenced");
+}
+
+TEST_F(AssetStrippingNamedInsideTest, ReferencedOnlyKeepsTheTexturesOfAnObjsMaterials) {
+    const AssetStrippingPlan plan = referencedOnly();
+    ASSERT_EQ(plan.leftOutReason("assets/models/crate.obj"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/tex/wood.png"), "") << "a path with backslashes";
+    EXPECT_EQ(plan.leftOutReason("assets/models/wood_n.png"), "") << "a path of the author's disk, read beside the model";
+    EXPECT_EQ(plan.leftOutReason("assets/models/wood_e.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/tex/wood_o.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/models/tex/unused.png"), "unreferenced");
+}
+
+namespace {
+
+    // A Title Art Renderer whose overrides name an image and a font, and a text that reads like a path
+    class AssetStrippingTitleTest : public AssetStrippingVideoTest {
+    protected:
+        void prepare() override {
+            AssetStrippingVideoTest::prepare();
+            for (const char* file : {"textures/icon_event.png", "textures/plain_text.png", "fonts/event.ttf", "fonts/unused.ttf"}) dir.write(std::string("assets/") + file, "data");
+            dir.write("assets/titles/logo.titleart", "{}");
+            addComponent("prefabs/Enemy.prefab", "titleart",
+                         "        title: assets/titles/logo.titleart\n        overrides:\n          - {name: Icon, type: image, text: textures/icon_event.png}\n"
+                         "          - {name: Face, type: font, text: assets/fonts/event.ttf}\n          - {name: Line, type: text, text: textures/plain_text.png}\n");
+        }
+    };
+
+}
+
+TEST_F(AssetStrippingTitleTest, ReferencedOnlyKeepsWhatATitlesOverridesName) {
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/titles/logo.titleart"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/icon_event.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/event.ttf"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/textures/plain_text.png"), "unreferenced") << "a text override is text, whatever it reads like";
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/unused.ttf"), "unreferenced");
+}
+
+// The old path finds a file whose GUID was made from it (one added with none), by the build and by the next load
+TEST_F(AssetStrippingTitleTest, ARenamedFileIsFollowedByTheOverridesThatNameItsOldPath) {
+    for (const auto& [from, to] : {std::pair("assets/textures/icon_event.png", "assets/textures/icon_summer.png"), std::pair("assets/fonts/event.ttf", "assets/fonts/summer.ttf"),
+                                   std::pair("assets/textures/plain_text.png", "assets/textures/other.png")}) {
+        project->getAssetIndex().waitUntilReady();
+        ASSERT_TRUE(AssetOps::move(*project, abs(from), abs(to)).ok) << from;
+    }
+    const AssetStrippingPlan plan = referencedOnly();
+    EXPECT_EQ(plan.leftOutReason("assets/textures/icon_summer.png"), "");
+    EXPECT_EQ(plan.leftOutReason("assets/fonts/summer.ttf"), "");
+    Prefab* enemy = project->loadPrefabAsset("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    const TitleArtRendererComponent* title = enemy->registry->findComponent<TitleArtRendererComponent>(enemy->root);
+    ASSERT_NE(title, nullptr);
+    ASSERT_EQ(title->overrides.size(), 3u);
+    EXPECT_EQ(title->overrides[0].text, "textures/icon_summer.png");
+    EXPECT_EQ(title->overrides[1].text, "fonts/summer.ttf");
+    EXPECT_EQ(title->overrides[2].text, "textures/plain_text.png") << "the author's text";
 }
 
 // scene-check-presets-build-content R33: a preset is editor-only, so what it references is no root

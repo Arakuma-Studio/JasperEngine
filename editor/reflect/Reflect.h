@@ -76,7 +76,8 @@ namespace jasperengine::editor::reflect {
         PrefabRoot,     // the component's own map {path, guid}
         ScriptEntries,  // a component's scripts: their paths and their Asset and Prefab properties
         InlineEffect,   // an inline .particles document: what its modules name
-        PathOnly        // a path string with no GUID beside it (a video, "<model>#<clip>"); a URL names no asset
+        PathOnly,       // a path string with no GUID beside it (a video, "<model>#<clip>"); a URL names no asset
+        TypedPath       // PathOnly when the "type" beside it is "image" or "font", else plain text
     };
 
     enum class Unit : uint8_t {
