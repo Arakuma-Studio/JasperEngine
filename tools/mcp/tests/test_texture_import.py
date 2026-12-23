@@ -125,6 +125,34 @@ async def test_set_and_undo(ed: Editor):
     ed.check_eq(restored["resolved"], before["resolved"])
 
 
+async def test_an_edit_keeps_the_inferred_type(ed: Editor):
+    """A texture nothing uses has no stored settings: the first edit of another key writes the inferred
+    type with it. Red before (#1465): an .hdr read as `default` from then on, a BC1 cook clipped at 1.0"""
+    ed.require_tools(*TOOLS)
+    source = (ed.project / "assets/textures/sky.hdr").read_bytes()
+    edits = {"assets/textures/loose_size.hdr": {"settings": {"max_size": 64}},
+             "assets/textures/loose_platform.hdr": {"settings": {"max_size": 64}, "platform": "desktop"}}
+    for path in edits:
+        (ed.project / path).write_bytes(source)
+    await ed.call("sync_files", paths=list(edits))
+    for path, edit in edits.items():
+        before = await ed.call("get_texture_import_settings", path=path, platform="desktop")
+        ed.check_eq(before["stored"], None, f"{path} has no settings yet")
+        await ed.call("set_texture_import_settings", paths=[path], **edit)
+        after = await ed.call("get_texture_import_settings", path=path, platform="desktop")
+        ed.check_eq(stored_settings(ed, path).get("type"), "hdr", f"the type written with {edit}: {after['stored']}")
+        # (cooked_format: what the cook in flight has said so far)
+        was, now = ({k: v for k, v in info["resolved"]["desktop"].items() if k != "cooked_format"} for info in (before, after))
+        ed.check_eq(now, {**was, "max_size": 64}, f"only max_size changes with {edit}")
+    # a type in the call is the caller's
+    path = "assets/textures/loose_size.hdr"
+    await ed.call("undo", scope="project")
+    await ed.call("undo", scope="project")
+    ed.check_eq((await ed.call("get_texture_import_settings", path=path))["stored"], None, "undone")
+    await ed.call("set_texture_import_settings", paths=[path], settings={"type": "default"})
+    ed.check_eq(stored_settings(ed, path)["type"], "default", "the caller's type")
+
+
 async def test_invalid_values(ed: Editor):
     ed.require_tools(*TOOLS)
     await ed.check_error("set_texture_import_settings", paths=[PHOTO], settings={"type": "bump"}, contains="normal")

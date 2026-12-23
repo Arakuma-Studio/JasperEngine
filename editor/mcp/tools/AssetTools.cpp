@@ -5395,12 +5395,10 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             }
         }
         // every texture's new section, checked whole before anything is written
+        const bool typeEdited = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "type"; });
         std::vector<std::pair<size_t, YAML::Node>> writes;
         for (size_t i = 0; i < assetPaths.size(); i++) {
-            const fs::path absolute = project->getAssetsPath() / assetPaths[i];
-            const YAML::Node stored = SetAssetMetaCmd::read(absolute, TextureImportSettings::metaKey);
-            YAML::Node node = stored && stored.IsMap() ? YAML::Clone(stored) : YAML::Node(YAML::NodeType::Map);
-            if (!node["version"]) node["version"] = TextureImportSettings::currentVersion;
+            YAML::Node node = importSettingsToEdit(*project, assetPaths[i], !typeEdited);
             // an explicit choice ends the inference's say on it
             if (!perPlatform) node.remove("inferredFrom");
             auto apply = [&edits](YAML::Node target) {
@@ -5430,7 +5428,6 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             }
             // an uncompressed format override must hold the type's channels (a normal map is RG8):
             // checked for the family set here, and for every family when the type changes
-            const bool typeEdited = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "type"; });
             const std::string extension = lowerCase(fs::path(assetPaths[i]).extension().string());
             const bool floatSource = extension == ".hdr" || extension == ".exr";
             for (size_t f = 0; f < kTextureFamilyCount; f++) {

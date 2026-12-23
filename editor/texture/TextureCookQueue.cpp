@@ -185,6 +185,17 @@ bool editor::gatherTextureInputs(Project& project, const std::string& assetPath,
     return true;
 }
 
+YAML::Node editor::importSettingsToEdit(Project& project, const std::string& assetPath, bool infer){
+    const YAML::Node stored = SetAssetMetaCmd::read((project.getAssetsPath() / fs::path(assetPath)).lexically_normal(), TextureImportSettings::metaKey);
+    YAML::Node node = stored && stored.IsMap() ? YAML::Clone(stored) : YAML::Node(YAML::NodeType::Map);
+    TextureCookInputs inputs;
+    if (infer && node.size() == 0 && gatherTextureInputs(project, assetPath, inputs))
+        node = inputs.settings.serialize();
+    if (!node["version"])
+        node["version"] = TextureImportSettings::currentVersion;
+    return node;
+}
+
 bool editor::looksLikePixelArt(const fs::path& absolute, const std::string& assetPath){
     static const std::set<std::string> folders = {"sprites", "sprite", "tiles", "tileset", "tilesets", "pixelart", "pixel-art", "pixel_art"};
     for (const fs::path& part : fs::path(assetPath).parent_path()){
