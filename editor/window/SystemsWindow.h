@@ -41,6 +41,11 @@ namespace jasperengine::editor {
         bool windowOpen = false;
         bool focusRequested = false;
         std::vector<RowRect> rowRects;
+        char filter[64] = {};
+        int sortColumn = -1;            // -1: the order they run in
+        bool sortAscending = false;
+        float tableShare = 0.55f;       // the table's part of the panel, and the pane shown when only one fits
+        int shownPane = 0;
 
         void drawTable(SceneProject* scene, bool playing);
         void drawTrace(SceneProject* scene);

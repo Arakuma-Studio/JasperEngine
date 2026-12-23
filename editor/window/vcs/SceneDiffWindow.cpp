@@ -5,6 +5,8 @@
 
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "command/CommandHandle.h"
 #include "command/type/RevertToBaselineCmd.h"
 #include "external/IconsFontAwesome6.h"
@@ -15,8 +17,11 @@
 
 #include "imgui.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <tuple>
 
 namespace jasperengine::editor::vcs {
 
@@ -42,6 +47,11 @@ namespace {
             case scene::ChangeState::Unchanged: return "";
         }
         return "";
+    }
+
+    // a value for a tooltip: a material or a list can be pages of YAML
+    std::string shortValue(bool present, const std::string& value) {
+        return present ? textfit::wrapped(value, responsive::em(33.0f), 8) : std::string("(none)");
     }
 
 }
@@ -117,7 +127,7 @@ void SceneDiffWindow::drawObject(const scene::ObjectDiff& object, const scene::S
     const float revertWidth = ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x + ImGui::GetStyle().FramePadding.x * 2.0f;
     auto revertButton = [&](const scene::ComponentDiff* component, const scene::PropertyDiff* property) {
         if (!canRevert) return;
-        ImGui::SameLine(ImGui::GetContentRegionMax().x - revertWidth);
+        ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - revertWidth));
         if (ImGui::SmallButton(ICON_FA_ROTATE_LEFT)) revert(object, component, property);
         ImGui::SetItemTooltip("Revert to Baseline");
     };
@@ -130,9 +140,16 @@ void SceneDiffWindow::drawObject(const scene::ObjectDiff& object, const scene::S
     if (object.reordered) notes += (notes.empty() ? "" : ", ") + std::string("reordered");
     ImGui::PushStyleColor(ImGuiCol_Text, stateColor(object.state == scene::ChangeState::Unchanged && (object.reparented || object.reordered) ?
                                                     scene::ChangeState::Modified : object.state));
-    const bool open = ImGui::TreeNodeEx("##object", ImGuiTreeNodeFlags_SpanAvailWidth | (object.components.empty() ? ImGuiTreeNodeFlags_Leaf : 0), "%s%s%s",
-                                        label.c_str(), notes.empty() ? "" : "  - ", notes.c_str());
+    // the name is what gets cut: what happened to it stays
+    const float treeSpacing = ImGui::GetTreeNodeToLabelSpacing();
+    auto rowRoom = [&]() { return ImGui::GetContentRegionAvail().x - treeSpacing - (canRevert ? revertWidth + ImGui::GetStyle().ItemSpacing.x : 0.0f); };
+    const std::string note = notes.empty() ? std::string() : "  - " + notes;
+    bool cut = false;
+    const std::string shownName = textfit::line(label, rowRoom() - ImGui::CalcTextSize(note.c_str()).x, &cut);
+    const bool open = ImGui::TreeNodeEx("##object", ImGuiTreeNodeFlags_SpanAvailWidth | (object.components.empty() ? ImGuiTreeNodeFlags_Leaf : 0), "%s%s",
+                                        shownName.c_str(), note.c_str());
     ImGui::PopStyleColor();
+    if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", label.c_str());
     // a click selects it in the Hierarchy
     if (ImGui::IsItemClicked() && !object.settings && object.state != scene::ChangeState::Removed) {
         const SceneProject* sceneProject = project->getScene(sceneId);
@@ -145,24 +162,43 @@ void SceneDiffWindow::drawObject(const scene::ObjectDiff& object, const scene::S
         for (const scene::ComponentDiff& component : object.components) {
             ImGui::PushID(component.key.c_str());
             ImGui::PushStyleColor(ImGuiCol_Text, stateColor(component.state));
-            const bool componentOpen = ImGui::TreeNodeEx("##component", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen, "%s  %s",
-                                                         component.key.c_str(), stateWord(component.state));
+            const std::string componentText = component.key + "  " + stateWord(component.state);
+            const bool componentOpen = ImGui::TreeNodeEx("##component", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen, "%s",
+                                                         textfit::line(componentText, rowRoom()).c_str());
             ImGui::PopStyleColor();
             revertButton(&component, nullptr);
             if (componentOpen) {
                 for (const scene::PropertyDiff& property : component.properties) {
                     ImGui::PushID(property.path.c_str());
                     const std::string path = property.path.empty() ? component.key : property.path;
-                    ImGui::TreeNodeEx("##property", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
-                                      "%s:  %s  " ICON_FA_ARROW_RIGHT "  %s", path.c_str(), property.inBase ? property.baseValue.c_str() : "(none)",
-                                      property.inCurrent ? property.currentValue.c_str() : "(none)");
-                    ImGui::SetItemTooltip("%s\nBaseline: %s\nCurrent: %s", scene::propertyPath(component, property).c_str(),
-                                          property.inBase ? property.baseValue.c_str() : "(none)", property.inCurrent ? property.currentValue.c_str() : "(none)");
+                    // on one line while it fits, else the baseline over the current value, each cut to its line
+                    const std::string base = property.inBase ? property.baseValue : std::string("(none)");
+                    const std::string current = property.inCurrent ? property.currentValue : std::string("(none)");
+                    const std::string whole = path + ":  " + base + "  " ICON_FA_ARROW_RIGHT "  " + current;
+                    const float room = rowRoom();
+                    const bool oneLine = whole.find('\n') == std::string::npos && ImGui::CalcTextSize(whole.c_str()).x <= room;
+                    ImGui::TreeNodeEx("##property", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%s",
+                                      oneLine ? whole.c_str() : textfit::line(path + ":", room).c_str());
+                    const std::string tip = scene::propertyPath(component, property) + "\nBaseline: " + shortValue(property.inBase, property.baseValue) +
+                                            "\nCurrent: " + shortValue(property.inCurrent, property.currentValue);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tip.c_str());
                     if (ImGui::BeginPopupContextItem("##property_menu")) {
                         if (ImGui::MenuItem("Copy Baseline Value", nullptr, false, property.inBase)) ImGui::SetClipboardText(property.baseValue.c_str());
+                        if (ImGui::MenuItem("Copy Current Value", nullptr, false, property.inCurrent)) ImGui::SetClipboardText(property.currentValue.c_str());
                         ImGui::EndPopup();
                     }
                     revertButton(&component, &property);
+                    if (!oneLine) {
+                        ImGui::Indent(treeSpacing);
+                        const float valueRoom = ImGui::GetContentRegionAvail().x;
+                        for (const bool before : {true, false}) {
+                            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(colorOf(before ? Badge::Deleted : Badge::Added)));
+                            ImGui::TextUnformatted(textfit::line((before ? "- " : "+ ") + (before ? base : current), valueRoom).c_str());
+                            ImGui::PopStyleColor();
+                            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", tip.c_str());
+                        }
+                        ImGui::Unindent(treeSpacing);
+                    }
                     ImGui::PopID();
                 }
                 ImGui::TreePop();
@@ -185,7 +221,7 @@ void SceneDiffWindow::show() {
     Project* project = ui->getProject();
     VcsService& service = project->getVcs();
     if (!service.active()) {
-        ImGui::TextWrapped("%s", service.stateMessage().empty() ? "Version control: not available" : service.stateMessage().c_str());
+        ui->drawUnavailable();
         ImGui::End();
         return;
     }
@@ -195,7 +231,10 @@ void SceneDiffWindow::show() {
         if (sceneProject->id == sceneId) current = sceneProject->name;
     }
     if (sceneId == 0 && file.empty() && project->getSelectedScene()) sceneId = project->getSelectedSceneId();
-    ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+    responsive::Flow row;
+    const float sceneWidth = row.fieldWidth(responsive::em(14.0f));
+    row.next(sceneWidth);
+    ImGui::SetNextItemWidth(sceneWidth);
     if (ImGui::BeginCombo("##scene", current.c_str())) {
         for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
             if (!sceneProject->scene || sceneProject->filepath.empty()) continue;
@@ -203,10 +242,12 @@ void SceneDiffWindow::show() {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    const float against = ImGui::CalcTextSize("against").x;
+    row.next(against + ImGui::GetStyle().ItemSpacing.x + responsive::em(7.0f));
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("against");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    ImGui::SetNextItemWidth(responsive::em(7.0f));
     if (ImGui::InputText("##rev", revInput, sizeof(revInput), ImGuiInputTextFlags_EnterReturnsTrue)) {
         std::shared_ptr<IVcsProvider> provider = service.providerForReads();
         if (provider && provider->validRevision(revInput)) {
@@ -220,34 +261,48 @@ void SceneDiffWindow::show() {
     // (a window opened before version control was active shows the provider's name once it is)
     if (rev == "HEAD" && baselineName != "HEAD" && std::strcmp(revInput, "HEAD") == 0 && !ImGui::IsItemActive()) setRev(rev);
     ImGui::SetItemTooltip("The baseline (%s), or a revision (History's Diff with Working Copy sets it). Enter applies it.", baselineName.c_str());
-    ImGui::SameLine();
-    if (ImGui::SmallButton(baselineName.c_str())) setRev("HEAD");
-    ImGui::SameLine();
+    // back to the baseline, while another revision is compared
+    if (rev != "HEAD") {
+        const std::string back = ICON_FA_ROTATE_LEFT " " + baselineName;
+        row.nextButton(back.c_str());
+        if (ImGui::Button(back.c_str())) setRev("HEAD");
+        ImGui::SetItemTooltip("Compare with the baseline again");
+    }
+    row.nextCheckbox("Changed only");
     ImGui::Checkbox("Changed only", &changedOnly);
+    ImGui::SetItemTooltip("Off: the GameObjects without changes are listed too");
 
     std::shared_ptr<const scene::SceneDiffResult> diff;
     const scene::SceneYamlModel* baseline = nullptr;
     bool canRevert = false;
     if (!file.empty() && sceneId == 0) {
         if (fileDiffPending) ImGui::TextDisabled("Comparing...");
-        else if (!fileError.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), "%s", fileError.c_str());
-        else ImGui::TextDisabled("The saved file: open it to revert its rows");
+        else if (!fileError.empty()) textfit::wrappedColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), fileError.c_str());
+        else textfit::wrappedDisabled("The saved file: open it to revert its rows");
         diff = fileDiff;
     } else if (const SceneDiffView* view = project->getSceneDiffs().view(sceneId, rev)) {
-        if (!view->error.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), "%s", view->error.c_str());
+        if (!view->error.empty()) textfit::wrappedColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), view->error.c_str());
         else if (view->pending && !view->diff) ImGui::TextDisabled("Comparing...");
-        if (view->fromDisk) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), "Showing saved changes (the scene is too big to compare its unsaved edits as you type)");
+        if (view->fromDisk) textfit::wrappedColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), "Showing saved changes (the scene is too big to compare its unsaved edits as you type)");
         diff = view->diff;
         baseline = view->baseline.get();
         canRevert = baseline != nullptr && project->getScene(sceneId) != nullptr;
     } else {
         ImGui::TextDisabled("Comparing...");
     }
-    if (!status.empty()) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), "%s", status.c_str());
+    if (!status.empty()) textfit::wrappedColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), status.c_str());
     ImGui::Separator();
     if (diff) {
-        ImGui::TextDisabled("%zu added, %zu removed, %zu modified", diff->added, diff->removed, diff->modified);
-        ImGui::BeginChild("##scene_diff_tree");
+        // in the rows' colours
+        responsive::Flow counts;
+        for (const auto& [count, word, badge] : {std::tuple{diff->added, "added", Badge::Added}, std::tuple{diff->removed, "removed", Badge::Deleted},
+                                                 std::tuple{diff->modified, "modified", Badge::Modified}}) {
+            const std::string text = std::to_string(count) + " " + word;
+            counts.nextText(text.c_str());
+            if (count) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(badge)), "%s", text.c_str());
+            else ImGui::TextDisabled("%s", text.c_str());
+        }
+        ImGui::BeginChild("##scene_diff_tree", ImVec2(0.0f, std::max(ImGui::GetContentRegionAvail().y, responsive::em(6.0f))));
         for (const scene::ObjectDiff& object : diff->objects) drawObject(object, baseline, canRevert);
         // "Changed only" off: the GameObjects without changes too
         if (!changedOnly && sceneId != 0) {
@@ -264,7 +319,7 @@ void SceneDiffWindow::show() {
                 }
             }
         }
-        if (diff->objects.empty()) ImGui::TextDisabled("No changes against %s.", service.effectiveRevision(rev).c_str());
+        if (diff->objects.empty()) textfit::wrappedDisabled(("No changes against " + service.effectiveRevision(rev) + ".").c_str());
         ImGui::EndChild();
     }
     ImGui::End();

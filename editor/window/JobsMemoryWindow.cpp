@@ -6,6 +6,11 @@
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
 #include "memory/MemoryStats.h"
+#include "Theme.h"
+#include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
+#include "window/widget/FitTable.h"
 
 #include "imgui.h"
 
@@ -82,23 +87,25 @@ void JobsMemoryWindow::drawJobs() {
     jobs::JobSystem& system = jobs::system();
     const jobs::Stats stats = system.stats(60);
 
+    ImGui::PushTextWrapPos(0.0f);
     ImGui::Text("%d worker(s)%s", stats.workers, stats.singleThread ? " (single-thread mode: jobs run from the frame)" : "");
     ImGui::TextDisabled("Executed %llu, stolen %llu, cancelled %llu, failed %llu, asset jobs %u",
                         (unsigned long long)stats.totals.executed, (unsigned long long)stats.totals.stolen,
                         (unsigned long long)stats.totals.cancelled, (unsigned long long)stats.totals.failed, stats.assetJobs);
+    ImGui::PopTextWrapPos();
 
-    if (ImGui::CollapsingHeader("Workers", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Workers", ImGuiTreeNodeFlags_DefaultOpen)) {
         for (int worker = 0; worker < stats.workers; worker++) {
             const std::vector<float> history = system.workerHistory(worker);
             const float busy = worker < (int)stats.perWorker.size() ? stats.perWorker[(size_t)worker].busyPct : 0.0f;
             char label[48];
             std::snprintf(label, sizeof(label), "je-worker-%d  %5.1f%%", worker, busy);
             ImGui::PlotLines(("##worker" + std::to_string(worker)).c_str(), history.empty() ? &busy : history.data(),
-                             history.empty() ? 1 : (int)history.size(), 0, label, 0.0f, 100.0f, ImVec2(-1.0f, 28.0f));
+                             history.empty() ? 1 : (int)history.size(), 0, label, 0.0f, 100.0f, ImVec2(-1.0f, Theme::dpi(28.0f)));
         }
     }
 
-    if (ImGui::CollapsingHeader("Lanes", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Lanes", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::BeginTable("##Lanes", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("Lane");
             ImGui::TableSetupColumn("Queued");
@@ -115,12 +122,14 @@ void JobsMemoryWindow::drawJobs() {
             }
             ImGui::EndTable();
         }
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::Text("Background gate: %d / %d taken, Heavy %d / %d, %d reserved for the frame",
                     stats.gate.taken, stats.gate.max, stats.gate.heavyTaken, stats.gate.heavyMax, stats.gate.reserve);
         ImGui::TextDisabled("Peak over the window: %d taken, Heavy %d", stats.gate.peakTaken, stats.gate.peakHeavyTaken);
+        ImGui::PopTextWrapPos();
     }
 
-    if (ImGui::CollapsingHeader("Channels", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Channels", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (ImGui::BeginTable("##Channels", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
             ImGui::TableSetupColumn("Channel");
             ImGui::TableSetupColumn("Queued");
@@ -143,35 +152,40 @@ void JobsMemoryWindow::drawJobs() {
         ImGui::TextDisabled("%u blocking thread(s)", stats.blockingThreads);
     }
 
-    if (ImGui::CollapsingHeader("Asset I/O", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Asset I/O", ImGuiTreeNodeFlags_DefaultOpen)) {
         AssetIOService& io = AssetIOService::instance();
         const AssetIOService::IOStats ioStats = io.stats();
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::Text("%d reader thread(s)%s. Queued: Critical %u, High %u, Normal %u, Low %u", ioStats.readers,
                     ioStats.inlineMode ? " (reads run in the decode job)" : "",
                     ioStats.queuedByPriority[(size_t)IOPriority::Critical], ioStats.queuedByPriority[(size_t)IOPriority::High],
                     ioStats.queuedByPriority[(size_t)IOPriority::Normal], ioStats.queuedByPriority[(size_t)IOPriority::Low]);
-        if (!ioStats.inFlight.empty() && ImGui::BeginTable("##Reads", 4, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
-                                                           ImVec2(0.0f, 160.0f))) {
-            ImGui::TableSetupColumn("File", ImGuiTableColumnFlags_WidthStretch);
-            ImGui::TableSetupColumn("Priority");
-            ImGui::TableSetupColumn("State");
-            ImGui::TableSetupColumn("");
-            ImGui::TableHeadersRow();
+        ImGui::PopTextWrapPos();
+        FitTable table("##Reads", {{"File", 8.0f, FitTable::MAIN}, {"Priority", 4.5f, 10}, {"State", 4.5f, 20}, {"##Cancel", 4.0f, FitTable::KEEP}});
+        if (!ioStats.inFlight.empty() && table.begin(ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+                                                     ImVec2(0.0f, Theme::dpi(160.0f)))) {
             for (const AssetIOService::ReadInfo& read : ioStats.inFlight) {
-                ImGui::TableNextRow();
+                table.nextRow([&](int column) -> std::string {
+                    switch (column) {
+                        case 0: return read.path;
+                        case 1: return ioPriorityName(read.priority);
+                        case 2: return read.claimed ? "Reading" : "Queued";
+                        default: return "";
+                    }
+                });
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(read.path.c_str());
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(ioPriorityName(read.priority));
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(read.claimed ? "Reading" : "Queued");
+                table.text(read.path, true);
+                if (ImGui::TableNextColumn())
+                    ImGui::TextUnformatted(ioPriorityName(read.priority));
+                if (ImGui::TableNextColumn())
+                    ImGui::TextUnformatted(read.claimed ? "Reading" : "Queued");
                 ImGui::TableNextColumn();
                 ImGui::PushID((int)read.id);
                 if (ImGui::SmallButton("Cancel"))
                     io.cancelRead(read.id);
                 ImGui::PopID();
             }
-            ImGui::EndTable();
+            table.end();
         }
     }
 }
@@ -182,10 +196,10 @@ void JobsMemoryWindow::drawMemory() {
     uint64_t totals[3] = {0, 0, 0};
     for (const memory::StatsEntry& entry : entries)
         totals[(size_t)entry.residency] += entry.current;
-    ImGui::Text("Cpu %s, Gpu %s, Mapped %s", formatBytes(totals[0]).c_str(), formatBytes(totals[1]).c_str(), formatBytes(totals[2]).c_str());
+    ImGui::TextWrapped("CPU %s, GPU %s, Mapped %s", formatBytes(totals[0]).c_str(), formatBytes(totals[1]).c_str(), formatBytes(totals[2]).c_str());
 
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##MemoryFilter", "Filter by name", filter, sizeof(filter));
+    ImGui::InputTextWithHint("##MemoryFilter", ICON_FA_MAGNIFYING_GLASS " Search by name", filter, sizeof(filter));
 
     entries.erase(std::remove_if(entries.begin(), entries.end(), [this](const memory::StatsEntry& entry) {
         return !containsCaseInsensitive(entry.name, filter);
@@ -193,17 +207,17 @@ void JobsMemoryWindow::drawMemory() {
 
     const ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Sortable
         | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
-    if (!ImGui::BeginTable("##MemoryStats", 7, flags))
+    const ImGuiTableColumnFlags number = ImGuiTableColumnFlags_PreferSortDescending;
+    FitTable table("##MemoryStats", {{"Name", 10.0f, FitTable::MAIN},
+                                     {"Kind", 4.5f, 20},
+                                     {"Residency", 4.5f, 30},
+                                     {"Current", 5.0f, 60, number},
+                                     {"Peak", 5.0f, 50, number},
+                                     {"Capacity", 5.0f, 10, number},
+                                     {"Count", 4.0f, 40, number}});
+    table.sortedBy(3, false);
+    if (!table.begin(flags))
         return;
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableSetupColumn("Kind");
-    ImGui::TableSetupColumn("Residency");
-    ImGui::TableSetupColumn("Current", ImGuiTableColumnFlags_DefaultSort | ImGuiTableColumnFlags_PreferSortDescending);
-    ImGui::TableSetupColumn("Peak", ImGuiTableColumnFlags_PreferSortDescending);
-    ImGui::TableSetupColumn("Capacity", ImGuiTableColumnFlags_PreferSortDescending);
-    ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_PreferSortDescending);
-    ImGui::TableHeadersRow();
 
     if (const ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs()) {
         if (specs->SpecsCount > 0) {
@@ -229,21 +243,22 @@ void JobsMemoryWindow::drawMemory() {
     }
 
     for (const memory::StatsEntry& entry : entries) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(entry.name.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(memory::kindName(entry.kind));
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(memory::residencyName(entry.residency));
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(formatBytes(entry.current).c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(formatBytes(entry.peak).c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(entry.capacity ? formatBytes(entry.capacity).c_str() : "-");
-        ImGui::TableNextColumn();
-        ImGui::Text("%llu", (unsigned long long)entry.count);
+        auto value = [&](int column) -> std::string {
+            switch (column) {
+                case 1: return memory::kindName(entry.kind);
+                case 2: return memory::residencyName(entry.residency);
+                case 3: return formatBytes(entry.current);
+                case 4: return formatBytes(entry.peak);
+                case 5: return entry.capacity ? formatBytes(entry.capacity) : std::string("-");
+                case 6: return std::to_string(entry.count);
+                default: return entry.name;
+            }
+        };
+        table.nextRow(value);
+        for (int column = 0; column < 7; column++) {
+            if (ImGui::TableNextColumn())
+                table.text(value(column));
+        }
     }
-    ImGui::EndTable();
+    table.end();
 }

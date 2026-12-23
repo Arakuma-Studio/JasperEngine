@@ -47,6 +47,8 @@ namespace jasperengine::editor {
         bool enabled = false;
         bool frozen = false;
         bool drawList = false;
+        float treeShare = 0.36f;        // the pass list's part of the window, and the pane shown when only one fits
+        int shownPane = 0;
         uint32_t viewTag = 0xFFFFFFFFu;
         PassList passes;
         int selectedPass = -1;

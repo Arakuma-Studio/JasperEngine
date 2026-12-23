@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/vcs/VcsCommitWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
+#include "window/widget/FitTable.h"
 
 #include "AppSettings.h"
 #include "Out.h"
@@ -17,6 +19,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <cstring>
 
 namespace jasperengine::editor::vcs {
@@ -106,84 +109,158 @@ void VcsCommitWindow::show() {
         return;
     }
     if (!service.active()) {
-        ImGui::TextWrapped("%s", service.stateMessage().empty() ? "Version control: not available" : service.stateMessage().c_str());
+        ui->drawUnavailable();
         ImGui::End();
         return;
     }
     if (rowsVersion != service.snapshotVersion()) rebuildRows();
 
-    // ---- the change list
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    ImGui::InputTextWithHint("##commit_filter", ICON_FA_MAGNIFYING_GLASS "  Filter", filter, sizeof(filter));
-    const std::string needle = lower(filter);
-    const float listHeight = std::max(ImGui::GetContentRegionAvail().y - Theme::dpi(190.0f), Theme::dpi(120.0f));
+    // the changes over the message; beside it in a window too short for both. The message box and
+    // Commit keep their room at any height: the list is what gets short
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    const bool shortWindow = room.y < responsive::em(20.0f);
+    responsive::Split split("##commit_panes", &listShare, &shownPane, "Changes", "Message",
+                            ImVec2(shortWindow ? responsive::em(18.0f) : FLT_MAX * 0.25f, responsive::em(4.5f)),
+                            ImVec2(responsive::em(17.0f), responsive::em(6.5f)), 0.0f, ImGuiChildFlags_None, 0.62f);
     size_t checkedCount = 0;
-    std::vector<uint32_t> dirtyDocuments;
-    if (ImGui::BeginTable("##commit_changes", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable,
-                          ImVec2(0, listHeight))) {
-        ImGui::TableSetupColumn("##check", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
-        ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Status", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(90.0f));
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
-        for (const Row& row : rows) {
-            const bool checked = !unchecked.count(row.key);
-            if (checked) checkedCount++;
-            if (!needle.empty() && lower(row.key).find(needle) == std::string::npos) continue;
-            ImGui::PushID(row.key.c_str());
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            bool value = checked;
-            if (ImGui::Checkbox("##checked", &value)) {
-                if (value) unchecked.erase(row.key);
-                else unchecked.insert(row.key);
-            }
-            ImGui::TableNextColumn();
-            const VcsChange* change = service.findKey(row.key);
-            if (change) {
-                const ImVec2 pos = ImGui::GetCursorScreenPos();
-                drawBadges(ImGui::GetWindowDrawList(), pos, ImGui::GetFontSize() * 0.85f, badgeOf(*change), change->lock);
-                ImGui::Dummy(ImVec2(badgeWidth(ImGui::GetFontSize() * 0.85f) * 2.0f, ImGui::GetFontSize()));
-                ImGui::SameLine();
-            }
-            const std::string label = row.key + (row.meta.empty() ? std::string() : "  (+ .meta)");
-            if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns) &&
-                ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                ui->run(VcsAction::DiffAgainstBaseline, {service.toAbsolute(row.key)});
-            }
-            if (change) ImGui::SetItemTooltip("%s\nDouble-click: %s", tooltipOf(*change).c_str(), row.document ? "Scene Diff" : "text diff");
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(row.state.c_str());
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
+    for (const Row& row : rows) checkedCount += unchecked.count(row.key) ? 0 : 1;
+    if (split.beginFirst()) drawChanges(checkedCount);
+    split.endFirst();
+    if (split.beginSecond()) drawMessage(checkedCount);
+    split.endSecond();
+    ImGui::End();
+}
+
+void VcsCommitWindow::drawChanges(size_t checkedCount) {
+    VcsService& service = ui->getProject()->getVcs();
+    if (rows.empty()) {
+        textfit::wrappedDisabled("Nothing changed since the last commit.");
+        return;
     }
-    if (ImGui::SmallButton("All")) unchecked.clear();
-    ImGui::SameLine();
-    if (ImGui::SmallButton("None")) {
+    // the filter, All and None, the count: on one row while they fit, the list below
+    const std::string count = std::to_string(checkedCount) + " of " + std::to_string(rows.size()) + " selected";
+    responsive::Flow tools;
+    const float buttons = textfit::buttonWidth("All") + textfit::buttonWidth("None") + ImGui::CalcTextSize(count.c_str()).x + 3.0f * ImGui::GetStyle().ItemSpacing.x;
+    const float filterWidth = std::max(responsive::em(5.0f), std::min(ImGui::GetContentRegionAvail().x - buttons, responsive::em(24.0f)));
+    tools.next(filterWidth);
+    ImGui::SetNextItemWidth(filterWidth);
+    ImGui::InputTextWithHint("##commit_filter", ICON_FA_MAGNIFYING_GLASS "  Filter", filter, sizeof(filter));
+    tools.nextButton("All");
+    if (ImGui::Button("All")) unchecked.clear();
+    ImGui::SetItemTooltip("Commit every change");
+    tools.nextButton("None");
+    if (ImGui::Button("None")) {
         for (const Row& row : rows) unchecked.insert(row.key);
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu of %zu selected", checkedCount, rows.size());
+    tools.nextText(count.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s", count.c_str());
 
-    // ---- the message
-    ImGui::Spacing();
-    ImGui::TextUnformatted("Message");
-    ImGui::InputTextMultiline("##commit_message", message, sizeof(message), ImVec2(-FLT_MIN, Theme::dpi(70.0f)));
+    const std::string needle = lower(filter);
+    FitTable table("##commit_list", {{"##check", 1.5f, FitTable::KEEP, ImGuiTableColumnFlags_NoResize | ImGuiTableColumnFlags_NoHide}, {"Path", 11.0f, FitTable::MAIN}, {"Status", 5.5f, 10}});
+    if (!table.begin(ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable)) return;
+    for (const Row& row : rows) {
+        const bool checked = !unchecked.count(row.key);
+        if (!needle.empty() && lower(row.key).find(needle) == std::string::npos) continue;
+        const std::vector<fs::path> file = {service.toAbsolute(row.key)};
+        ImGui::PushID(row.key.c_str());
+        table.nextRow(nullptr);
+        ImGui::TableNextColumn();
+        bool value = checked;
+        if (ImGui::Checkbox("##checked", &value)) {
+            if (value) unchecked.erase(row.key);
+            else unchecked.insert(row.key);
+        }
+        ImGui::TableNextColumn();
+        const VcsChange* change = service.findKey(row.key);
+        if (change) {
+            const ImVec2 pos = ImGui::GetCursorScreenPos();
+            const float badge = ImGui::GetFontSize() * 0.85f;
+            const bool locked = change->lock == LockState::LockedByMe || change->lock == LockState::LockedByOther;
+            drawBadges(ImGui::GetWindowDrawList(), pos, badge, badgeOf(*change), change->lock);
+            ImGui::Dummy(ImVec2(badgeWidth(badge) * (locked ? 2.0f : 1.0f), ImGui::GetFontSize()));
+            ImGui::SameLine();
+        }
+        // (its .meta goes with it: said while there is room for it)
+        const char* withMeta = "  (+ .meta)";
+        const bool saysMeta = !row.meta.empty() && ImGui::GetContentRegionAvail().x > ImGui::CalcTextSize(withMeta).x + responsive::em(7.0f);
+        const std::string suffix = saysMeta ? withMeta : "";
+        const float pathRoom = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(suffix.c_str()).x;
+        bool cut = false;
+        const std::string label = responsive::middle(row.key, pathRoom, &cut) + suffix + "##path";
+        if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_SpanAllColumns) &&
+            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            ui->run(VcsAction::DiffAgainstBaseline, file);
+        }
+        if (change) {
+            ImGui::SetItemTooltip("%s%s%s\nDouble-click: %s", cut ? row.key.c_str() : "", cut ? "\n" : "", tooltipOf(*change).c_str(),
+                                  row.document ? "Scene Diff" : "text diff");
+        }
+        if (ImGui::BeginPopupContextItem("##commit_row")) {
+            struct Item { VcsAction action; const char* label; };
+            for (const Item& item : {Item{VcsAction::DiffAgainstBaseline, "Diff Against Baseline"}, Item{VcsAction::ShowHistory, "Show History"},
+                                     Item{VcsAction::Revert, "Revert..."}}) {
+                std::string why;
+                const bool enabled = ui->canRun(item.action, file, &why);
+                if (item.action == VcsAction::Revert) ImGui::Separator();
+                if (ImGui::MenuItem(item.label, nullptr, false, enabled)) ui->run(item.action, file);
+                if (!enabled && !why.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
+            }
+            if (ImGui::MenuItem("Copy Path")) ImGui::SetClipboardText(row.key.c_str());
+            ImGui::EndPopup();
+        }
+        if (ImGui::TableNextColumn()) ImGui::TextUnformatted(row.state.c_str());
+        ImGui::PopID();
+    }
+    table.end();
+}
+
+void VcsCommitWindow::drawMessage(size_t checkedCount) {
+    Project* project = ui->getProject();
+    VcsService& service = project->getVcs();
+    std::vector<uint32_t> dirtyDocuments;
+    const ImGuiStyle& style = ImGui::GetStyle();
+
+    // ---- the last commit's result, a few lines of it at most (a hook can say a lot)
+    if (!output.empty()) {
+        const float width = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - style.ItemSpacing.x;
+        const float height = std::min(ImGui::CalcTextSize(output.c_str(), nullptr, false, width).y, ImGui::GetTextLineHeight() * 4.0f);
+        if (ImGui::GetContentRegionAvail().y - height > responsive::em(6.5f)) {
+            if (ImGui::SmallButton(ICON_FA_XMARK "##commit_output")) output.clear();
+            ImGui::SetItemTooltip("Dismiss");
+            ImGui::SameLine();
+            ImGui::BeginChild("##commit_result", ImVec2(0.0f, height));
+            if (outputError) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)));
+            ImGui::TextWrapped("%s", output.c_str());
+            if (outputError) ImGui::PopStyleColor();
+            ImGui::EndChild();
+        }
+    }
+
+    // ---- the message: it takes what the rows under it leave
     const std::string text = message;
     const size_t firstLine = std::min(text.find('\n'), text.size());
-    if (firstLine > 72) {
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), "The first line has %zu characters: keep it within 72", firstLine);
-    } else {
-        textfit::wrappedDisabled("A first line of at most 72 characters, then a blank line and the details");
+    std::string note = "A first line of at most 72 characters, then a blank line and the details";
+    if (firstLine > 72) note = "The first line has " + std::to_string(firstLine) + " characters: keep it within 72";
+    else if (outputError && !output.empty()) note = textfit::line(output, ImGui::GetContentRegionAvail().x * 2.0f);
+    const float noteHeight = ImGui::CalcTextSize(note.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + style.ItemSpacing.y;
+    const float commitWidth = textfit::buttonWidth(ICON_FA_CODE_COMMIT "  Commit");
+    const float pushWidth = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Commit and Push").x;
+    const bool pushBeside = commitWidth + style.ItemSpacing.x + pushWidth <= ImGui::GetContentRegionAvail().x;
+    const float commitRows = ImGui::GetFrameHeightWithSpacing() * (service.caps().push && !pushBeside ? 2.0f : 1.0f) +
+                             (service.busy() ? ImGui::GetFrameHeightWithSpacing() : 0.0f);
+    const float least = ImGui::GetTextLineHeight() * 2.0f + style.FramePadding.y * 2.0f;
+    float boxHeight = ImGui::GetContentRegionAvail().y - commitRows - style.ItemSpacing.y;
+    // the hint goes in a short window (the 72 characters warning too: the box's room is worth more)
+    const bool noteShown = boxHeight - noteHeight - ImGui::GetTextLineHeightWithSpacing() >= least;
+    if (noteShown) {
+        boxHeight -= noteHeight + ImGui::GetTextLineHeightWithSpacing();
+        ImGui::TextUnformatted("Message");
     }
-    if (service.caps().push) {
-        VersionControlSettings settings = AppSettings::getVersionControlSettings();
-        bool push = settings.commitAndPush;
-        if (ImGui::Checkbox("Commit and Push", &push)) {
-            settings.commitAndPush = push;
-            AppSettings::setVersionControlSettings(settings);
-        }
+    ImGui::InputTextMultiline("##commit_message", message, sizeof(message), ImVec2(-FLT_MIN, std::max(boxHeight, least)));
+    if (noteShown) {
+        if (firstLine > 72) textfit::wrappedColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Modified)), note.c_str());
+        else textfit::wrappedDisabled(note.c_str());
     }
 
     // ---- commit
@@ -213,20 +290,26 @@ void VcsCommitWindow::show() {
         }
     }
     ImGui::EndDisabled();
-    if (!why.empty()) ImGui::SetItemTooltip("%s", why.c_str());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", why.empty() ? ("Commit " + std::to_string(checkedCount) + (checkedCount == 1 ? " file" : " files")).c_str() : why.c_str());
+    }
+    if (service.caps().push) {
+        if (pushBeside) ImGui::SameLine();
+        VersionControlSettings settings = AppSettings::getVersionControlSettings();
+        bool push = settings.commitAndPush;
+        if (ImGui::Checkbox("Commit and Push", &push)) {
+            settings.commitAndPush = push;
+            AppSettings::setVersionControlSettings(settings);
+        }
+        ImGui::SetItemTooltip("Commit also pushes to the branch's upstream");
+    }
     if (service.busy()) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", service.busyLabel().c_str());
-        ImGui::SameLine();
         if (ImGui::SmallButton("Cancel")) service.cancelRunning();
+        ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        textfit::text(service.busyLabel().c_str());
+        ImGui::PopStyleColor();
     }
-    if (!output.empty()) {
-        ImGui::Separator();
-        if (outputError) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)));
-        ImGui::TextWrapped("%s", output.c_str());
-        if (outputError) ImGui::PopStyleColor();
-    }
-    ImGui::End();
 }
 
 void VcsCommitWindow::commit(bool saveFirst) {

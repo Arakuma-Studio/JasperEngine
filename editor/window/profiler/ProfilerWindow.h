@@ -49,12 +49,18 @@ namespace jasperengine::editor {
         size_t targetFrameCount() const;
         uint64_t getSelectedFrame() const { return selectedFrame; }
         void selectFrame(uint64_t frame);
+        // the frame `frames` after (before: negative) the shown one, held to the target's; past the newest
+        // it follows the newest again
+        void stepFrame(int frames);
+        // the CPU timeline on the selected scope (the whole frame without one)
+        void fitScope();
         void selectModule(Module module) { selected = module; }
 
     private:
         App* app = nullptr;
         bool windowOpen = false;
         bool windowFocused = false;
+        bool clearRequested = false;
         bool focusRequested = false;
         bool gpuHeld = false;
         uint32_t target = 0;
@@ -62,12 +68,15 @@ namespace jasperengine::editor {
         Module selected = Module::Cpu;
         ProfilerSettings settings;
         bool settingsLoaded = false;
+        float modulesShare = 0.45f;     // the charts' part of the panel, and the pane shown when only one fits
+        int shownPane = 0;
         uint32_t cpuThread = 0;
         char search[128] = {};
         std::string selectedPath;       // the Hierarchy row the Timeline picked
         std::set<std::string> collapsed;
         float timelineZoom = 1.0f;
         float timelinePan = 0.0f;
+        bool fitRequested = false;      // the next timeline drawn fits the selected scope
         std::string statusMessage;
         // the GPU Memory table, rebuilt when the tracker's generation moves
         uint64_t memoryGeneration = ~0ull;
@@ -94,7 +103,7 @@ namespace jasperengine::editor {
         std::vector<std::string> monitorNameList() const;
 
         void drawToolbar(const std::vector<const profiler::Frame*>& list);
-        void drawModules(const std::vector<const profiler::Frame*>& list, float height);
+        void drawModules(const std::vector<const profiler::Frame*>& list);
         void drawDetail(const std::vector<const profiler::Frame*>& list);
         void drawCpuHierarchy(const profiler::Frame& frame);
         void drawCpuFlat(const profiler::Frame& frame);

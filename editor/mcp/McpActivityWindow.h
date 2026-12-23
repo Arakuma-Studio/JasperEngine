@@ -26,6 +26,9 @@ namespace jasperengine::editor::mcp {
         int httpPort = 0;
         bool autoScroll = true;
         bool showToken = false;
+        float toolsShare = 0.35f;   // the per-tool counts' part of the panel, and the pane shown when only one fits
+        int shownPane = 1;
+        int connectionOpen = -1;    // the Connection section: -1 as the height allows, else the user's 0 or 1
 
         void drawStatus();
         void drawActivity();
