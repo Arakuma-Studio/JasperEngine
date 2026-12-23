@@ -136,7 +136,11 @@ dockarrange::Nodes dockarrange::build(ImGuiID dockspace, const ImVec2& work, Arr
             const bool wide = arrangement == Arrangement::Ultrawide;
             nodes.inspector = rest.take(ImGuiDir_Right, share(0.22f, work.x, 16.0f, wide ? 40.0f : 0.0f)).id;
             takeTools();
-            Area bottom = rest.take(ImGuiDir_Down, share(0.30f, work.y, 10.0f));
+            // the room of the status bar the footer took in goes to this strip: the Scene and Game views keep the
+            // size this layout always gave them (every reference image taken through them has it)
+            const float bar = ImGui::GetFrameHeight();
+            // (up to a whole pixel: the views had what a fraction left them, rounded down)
+            Area bottom = rest.take(ImGuiDir_Down, std::ceil(share(0.30f, work.y - bar, 10.0f) + bar));
             nodes.hierarchy = rest.take(ImGuiDir_Left, share(0.18f, work.x, 12.0f, wide ? 28.0f : 0.0f)).id;
             nodes.console = wide ? bottom.take(ImGuiDir_Right, bottom.size.x * 0.5f).id : bottom.id;
             nodes.project = bottom.id;

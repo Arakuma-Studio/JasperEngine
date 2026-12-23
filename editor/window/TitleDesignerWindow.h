@@ -392,6 +392,7 @@ namespace jasperengine::editor {
         std::string libraryHover;                  // hovered tile id
         double libraryHoverSince = 0.0;
         ImVec2 libraryHoverMouse = ImVec2(-1e9f, -1e9f);
+        float libraryRowHeight = 0.0f;   // the library with one whole row of tiles, as last drawn
         bool libraryHoverMoved = false;
         int libraryHighlight = -1;
         double lastLibraryClick = 0.0;

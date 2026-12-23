@@ -231,6 +231,17 @@ TEST(DockArrangement, AToolColumnCoversNeitherTheInspectorNorTheScene) {
     }
 }
 
+TEST(DockArrangement, TheDefaultSceneViewKeepsTheSizeItAlwaysHad) {
+    // the status bar the footer took in was a row under the dock space: its room is the bottom strip's, so an
+    // image taken through the Scene view is as large as before
+    DockContext ui;
+    const ImVec2 ems(123, 64);
+    ui.build(ems, Arrangement::Landscape);
+    float bar = 0.0f;
+    ui.frame(ems, [&bar](ImVec2) { bar = ImGui::GetFrameHeight() / 13.0f; });
+    EXPECT_NEAR(ui.size(ui.nodes.scene).y, (ems.y - bar) * 0.7f, 0.2f);
+}
+
 TEST(DockArrangement, ASmallScreenHasNoToolColumnTooNarrowForItsRows) {
     // 800x600: beside the Hierarchy, the Scene view and the Inspector it was 11 ems, its values cut
     for (Arrangement arrangement : {Arrangement::Landscape, Arrangement::Compact, Arrangement::Tall, Arrangement::Wide}) {

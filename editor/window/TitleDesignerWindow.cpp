@@ -1221,10 +1221,12 @@ void TitleDesignerWindow::showContents() {
     tinyLayout = tiny;
     // R3: narrow, the Library is its header bar until a click opens it
     const bool libraryFolded = settings.libraryCollapsed || (narrow && !libraryNarrowOpen);
-    // the canvas keeps the most of a short window, whatever the panels were given in a tall one
+    // the canvas keeps the most of a short window, whatever the panels were given in a tall one; the library
+    // one whole row of tiles, as a cut one scrolls under the pointer
     const float most = std::max(0.0f, avail.y - statusHeight - std::max(responsive::em(strip ? 5.0f : 8.0f), avail.y * 0.38f));
     const float libraryHeader = strip ? 0.0f : ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().WindowPadding.y;
-    const float libraryHeight = !hasLibrary ? 0.0f : libraryFolded ? libraryHeader : std::min(settings.libraryHeight * scale, most * 0.6f);
+    const float libraryHeight = !hasLibrary ? 0.0f : libraryFolded ? libraryHeader :
+                                std::floor(std::min(settings.libraryHeight * scale, std::max(most * 0.6f, std::min(libraryRowHeight, most * 0.75f))));
     // an open Library adds its splitter and one more item gap above it
     const float librarySplitter = hasLibrary && !libraryFolded ? 2.0f * ImGui::GetStyle().ItemSpacing.y : 0.0f;
     // registered bottom panels (S85's Animation strip): an open one reserves its height, a closed

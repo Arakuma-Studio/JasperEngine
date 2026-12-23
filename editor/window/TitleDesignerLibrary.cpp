@@ -402,6 +402,10 @@ void TitleDesignerWindow::drawLibrary(float width, float height) {
     const float scale = ImGui::GetFontSize() / 16.0f;
     const ImVec2 tile = v.tileSize == "s" ? ImVec2(120, 68) : v.tileSize == "l" ? ImVec2(240, 135) : ImVec2(160, 90);
     const ImVec2 tileSize(tile.x * scale, tile.y * scale);
+    // what the window gives the library so a row of tiles is whole (TitleDesignerWindow.cpp)
+    // (whole pixels: a fraction carried from frame to frame would move the canvas, which renders at every size)
+    libraryRowHeight = std::ceil(std::floor(height) - std::floor(ImGui::GetContentRegionAvail().y) + tileSize.y + ImGui::GetStyle().ItemSpacing.y +
+                                 ImGui::GetStyle().ScrollbarSize);
     ImGui::BeginChild("##tiles", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
     if (items.empty()) {
         ImGui::TextDisabled(tab == titledesigner::LibraryTab::Templates ? "No Templates in this project yet" : "Nothing here yet");
