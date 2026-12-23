@@ -844,6 +844,9 @@ TEST(TextureCooker, FileValuesAreTheFilesOwn){
     const struct { const char* name; std::vector<float> texel, read; } kept[] = {
         {"negative", {-0.25f, 0.5f, 2.0f, 1.0f}, {-0.25f, 0.5f, 2.0f, 1.0f}},
         {"alpha", {0.25f, 0.5f, 2.0f, 0.5f}, {0.25f, 0.5f, 2.0f, 0.5f}},
+        {"alpha above one", {0.25f, 0.5f, 2.0f, 5.0f}, {0.25f, 0.5f, 2.0f, 5.0f}},
+        {"alpha below zero", {0.25f, 0.5f, 2.0f, -3.0f}, {0.25f, 0.5f, 2.0f, -3.0f}},
+        {"alpha that is no number", {0.25f, 0.5f, 2.0f, std::numeric_limits<float>::quiet_NaN()}, {0.25f, 0.5f, 2.0f, 0.0f}},
         {"huge", {-1e6f, 1e6f, 1.0f, 1.0f}, {-65504.0f, 65504.0f, 1.0f, 1.0f}},
     };
     for (const auto& c : kept)
@@ -852,6 +855,40 @@ TEST(TextureCooker, FileValuesAreTheFilesOwn){
             EXPECT_EQ(cooked.result.record.format, "RGBA16F") << c.name;
             EXPECT_EQ(cooked.texels, c.read) << c.name << " " << textureFamilyName(family);
         }
+}
+
+// the analysis a step's cook stored may be of before the file's values were asked for: their cook makes its own,
+// and a step that left the float source as it is (a guard) doesn't lose its sign
+TEST(TextureCooker, FileValuesWithAStepHaveTheirOwnAnalysis){
+    CookBench bench("cook-values-step");
+    fs::create_directories(bench.scratch.path / "src");
+    FloatImage image;
+    image.width = image.height = 8;
+    for (int i = 0; i < 64; i++) image.rgba.insert(image.rgba.end(), {-0.25f, 0.5f, 2.0f, 1.0f});
+    image.sourceChannels = 4;
+    const fs::path file = bench.scratch.path / "src" / "step.exr";
+    std::string error;
+    ASSERT_TRUE(writeExr(file.string(), image, false, &error)) << error;
+    TextureCookRequest request;
+    request.source = file;
+    request.assetPath = "step.exr";
+    request.settings = cookSettings(TextureImportType::HDR, TextureCookQuality::Normal);
+    int runs = 0;
+    request.step.key = "a step";
+    request.step.run = [&](const uint8_t*, int, int, const std::string&){
+        runs++;
+        TextureCookStep::Outcome outcome;
+        outcome.guard = "a person must look";
+        return outcome;
+    };
+    TextureCookPlan plan;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    EXPECT_EQ(runs, 1) << "the second plan reads the stored analysis";
+    request.fileValues = true;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    EXPECT_EQ(runs, 2);
+    EXPECT_EQ(plan.choice.format, GpuTextureFormat::RGBA16F);
 }
 
 // a table of data keeps its numbers, and they are the same ones on every family

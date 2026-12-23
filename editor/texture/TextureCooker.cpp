@@ -295,6 +295,8 @@ void TextureCooker::analyze(const std::array<TextureData, 6>& faces, int count, 
                 out.inputAlpha = p[i * 4 + 3] < 1.0f;
             for (size_t i = 0; i < n && !out.negative; i++)
                 out.negative = p[i * 4] < 0.0f || p[i * 4 + 1] < 0.0f || p[i * 4 + 2] < 0.0f;
+            for (size_t i = 0; i < n && !out.valueAlpha; i++)
+                out.valueAlpha = p[i * 4 + 3] != 1.0f;      // (a NaN too: it cooks as 0)
             out.grayAlpha = true;
         }else if (face.getColorFormat() == ColorFormat::RED){
             const uint8_t* p = (const uint8_t*)face.getData();
@@ -349,8 +351,9 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
             for (TextureData& face : faces)
                 face.releaseImageData();
             return true;
-        // (an analysis stored before `negative` existed doesn't have it: the file's values have their own)
-        }, step ? stepVariant(request.step) : request.fileValues ? "values" : std::string(), &out.sourceStamp)){
+        // (an analysis stored before `negative` and `valueAlpha` existed has neither: a cook that keeps the file's
+        // values has its own, also with a step, which can leave a float source as it is)
+        }, (step ? stepVariant(request.step) : std::string()) + (request.fileValues ? "values" : ""), &out.sourceStamp)){
         if (error.empty())
             error = "cannot read " + request.assetPath;
         return false;
@@ -376,7 +379,8 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
     TextureFormatInputs inputs;
     inputs.family = request.family;
     inputs.settings = out.resolved;
-    inputs.hasAlpha = out.analysis.hasAlpha(out.resolved.alphaSource);
+    inputs.hasAlpha = out.resolved.fileValues && out.resolved.alphaSource == TextureAlphaSource::Input ? out.analysis.valueAlpha
+                                                                                                    : out.analysis.hasAlpha(out.resolved.alphaSource);
     inputs.floatSource = out.analysis.floatSource;
     inputs.sixteenBitSource = out.analysis.sixteenBit;
     inputs.singleChannelSource = out.analysis.singleChannel;

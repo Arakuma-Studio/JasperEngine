@@ -49,7 +49,7 @@ namespace jasperengine::editor {
     struct TextureFormatInputs {
         TextureFamily family = TextureFamily::Desktop;
         ResolvedTextureSettings settings;
-        bool hasAlpha = false;          // any alpha < 255 after the alpha source
+        bool hasAlpha = false;          // any alpha < 255 after the alpha source (settings.fileValues: any that is not 1)
         bool floatSource = false;       // .hdr / .exr pixels
         bool sixteenBitSource = false;  // a 16-bit single-channel source (heightmaps)
         bool singleChannelSource = false;

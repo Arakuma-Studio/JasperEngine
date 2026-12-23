@@ -39,6 +39,9 @@ namespace jasperengine::editor {
     struct TextureReferenceUse {
         TextureSlot slot = TextureSlot::Color;
         std::string where;      // "MeshComponent.submeshes[0].material.normalTexture of scenes/level.scene"
+        // which reference this is, when several give the same text (two GameObjects of a scene with the same field);
+        // -1: the text tells them apart
+        int reference = -1;
     };
 
     struct TextureInference {

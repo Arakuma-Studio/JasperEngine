@@ -307,7 +307,7 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
     const size_t texels = (size_t)first.getWidth() * (size_t)first.getHeight();
     for (const TextureData* face : faces){
         TextureData& data = const_cast<TextureData&>(*face);
-        bool negative = false;      // a float colour below 0
+        bool negative = false, negativeAlpha = false;   // a float colour below 0, an alpha
         MipLevel base;
         base.width = data.getWidth();
         base.height = data.getHeight();
@@ -388,7 +388,8 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
                 for (size_t i = 0; i < texels; i++){
                     if (processing.alphaSource == TextureAlphaSource::None)
                         v[i * 4 + 3] = 1.0f;
-                    out.hasAlpha = out.hasAlpha || v[i * 4 + 3] < 1.0f;
+                    out.hasAlpha = out.hasAlpha || (processing.fileValues ? v[i * 4 + 3] != 1.0f : v[i * 4 + 3] < 1.0f);
+                    negativeAlpha = negativeAlpha || v[i * 4 + 3] < 0.0f;
                     negative = negative || v[i * 4] < 0.0f || v[i * 4 + 1] < 0.0f || v[i * 4 + 2] < 0.0f;
                 }
                 break;
@@ -415,12 +416,12 @@ bool TexturePrepare::prepare(const std::vector<const TextureData*>& faces, const
                 level.pixels = std::move(rg);
             }
         }else if (layout == Layout::RGBAF && processing.fileValues){
-            // a filter overshoots: not past what a half float holds, nor below 0 in an image that never is
+            // a filter overshoots: not past what a half float holds, nor below 0 where the image never is
             for (MipLevel& level : levels){
                 float* v = reinterpret_cast<float*>(level.pixels.data());
                 const size_t count = (size_t)level.width * (size_t)level.height * 4;
                 for (size_t i = 0; i < count; i++)
-                    v[i] = std::clamp(v[i], negative ? -kPrepHalfMax : 0.0f, kPrepHalfMax);
+                    v[i] = std::clamp(v[i], (i % 4 == 3 ? negativeAlpha : negative) ? -kPrepHalfMax : 0.0f, kPrepHalfMax);
             }
         }else if (layout == Layout::RGBAF){
             // stored display-encoded, like every colour the shaders decode with pow 2.2

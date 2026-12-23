@@ -79,7 +79,7 @@ namespace jasperengine {
         };
         Layout layout = Layout::RGBA8;
         bool srgb = true;
-        bool hasAlpha = false;      // any alpha < 255 after the alpha source
+        bool hasAlpha = false;      // any alpha < 255 after the alpha source (fileValues: any that is not 1)
         bool fileValues = false;    // RGBAF: the file's values, within a half float's range
         size_t alteredTexels = 0;   // fileValues: source texels with a value past that range (now its end) or a NaN (now 0)
         int width = 0, height = 0;  // level 0 after the size rules
