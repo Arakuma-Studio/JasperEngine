@@ -20,7 +20,7 @@ namespace jasperengine::editor::mcp {
     JobPtr syncModelImportJob(McpContext& ctx, bool ensure = false);
 
     // The pass that cooks the scenes without their cooked file for the project's CMake build
-    // (Project::getCookProgress, a scene a frame) as the job "cook_scenes": done/total, cancel_job
+    // (Project::getCookProgress, a step a frame) as the job "cook_scenes": done/total, cancel_job
     // stops it. Main thread; McpServer::tick calls it every frame.
     JobPtr syncCookScenesJob(McpContext& ctx);
 

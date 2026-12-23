@@ -1819,8 +1819,10 @@ namespace jasperengine::editor{
         static void writePreparedScene(PreparedSceneSave& prepared);
         bool finishSceneSave(SceneProject* sceneProject, const PreparedSceneSave& prepared, SaveResult* outcome);
         // After a scene's file is written: its tab, its cook for the project's build and the build's
-        // files. A failure there is reported, the file stays written
-        void afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const std::filesystem::path& fullPath);
+        // files. A failure there is reported, the file stays written. `cookNow` false (a background
+        // save's end, one frame): its cooked file goes and the cook pass makes it again (#1431)
+        void afterSceneFileWritten(SceneProject* sceneProject, const std::string& oldFilepath, const std::filesystem::path& fullPath,
+                                   bool cookNow);
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified
@@ -1840,6 +1842,8 @@ namespace jasperengine::editor{
         bool withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error);
         // `baked`: the build's prefabs baked already (the cook pass's, one a frame), the rest baked now
         void writeCookedPrefabs(const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* baked = nullptr);
+        // the cooked file of `sceneId`; no background save's cook is left for it then
+        void writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes);
         void clearCookedScene(uint32_t sceneId);
         bool hasCookedScene(uint32_t sceneId) const;
         bool hasMissingCookedScenes() const;
@@ -1849,14 +1853,17 @@ namespace jasperengine::editor{
         // One scene without its cooked file, now (it could not be cooked: false); a closed one read
         // from its file
         bool cookMissingScene(SceneProject& sceneProject);
-        // A closed scene's decode across steps: its probe kept between frames under a scene id of
-        // its own, so no lookup by a scene's id finds its prefab instances, and the read's document
-        // it decodes (the decode writes the document's styles: it is the probe's alone)
+        // The scene as its file holds it, now, open or not (it could not be read or cooked: false)
+        bool cookSceneFromItsFile(const SceneProject& sceneProject);
+        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (another
+        // loaded one, its unsaved changes included): its probe kept between frames under
+        // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
+        // document it decodes (the decode writes the document's styles: it is the probe's alone)
         struct CookSlice {
             uint32_t sceneId = 0;                 // the scene cooked
             std::filesystem::path file;
-            // a closed scene: its file as the pass's job read it; a loaded one: the scene as a save
-            // would write it, its text made when the slice began (withAuthoredScene's copy)
+            // from its file: the file as the pass's job read it; from its text (`authored`): the scene
+            // as a save would write it, its text made when the slice began (withAuthoredScene's copy)
             jobs::Task<DocumentFile> read;
             bool authored = false;
             YAML::Node authoredRoot;
@@ -1881,15 +1888,16 @@ namespace jasperengine::editor{
             };
             std::vector<PrefabStamp> prefabs;
         };
-        // The cook pass updateGeneratedSources runs a scene a frame (#515: one frame cooked every
-        // scene and, after each, every prefab), the open and selected scenes first, then the build's
+        // The cook pass updateGeneratedSources runs a step a frame, a few top-level GameObjects of a
+        // scene a step (#515: one frame cooked every scene and, after each, every prefab; #1397), the
+        // open and selected scenes first, then the build's
         struct CookPass {
             uint64_t id = 0;
             std::vector<uint32_t> queue;
             size_t next = 0;
             bool cookedAny = false;
             bool active = false;
-            // the next closed scene's file read, parsed and migrated on a Background job (it reads
+            // the next scene cooked from its file: read, parsed and migrated on a Background job (it reads
             // nothing of the editor), then decoded and cooked here: what `readScene` was at `readFile`
             jobs::Task<DocumentFile> read;
             uint32_t readScene = 0;
@@ -1901,7 +1909,7 @@ namespace jasperengine::editor{
             // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
             // makes them stale, and they are baked again
             uint64_t bakedSince = 0;
-            // the closed scene being decoded, a few top-level GameObjects a step (#1397)
+            // the scene being decoded, closed or loaded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
             // its steps so far (getCookProgress): running values, so a pass that goes on (a scene
             // held) costs nothing more each frame. Each step's time is kept only for the test report
@@ -1932,7 +1940,7 @@ namespace jasperengine::editor{
             std::map<uint32_t, Held> held;
         };
         static constexpr unsigned COOK_QUIET_STEPS = 30;
-        // what a step did (CookPass::workThisStep)
+        // what a step did (CookPass::workThisStep): CookLoaded, a loaded scene's text and its decode
         enum CookWork : uint8_t { CookLoaded = 1, CookClosed = 2, CookBake = 4, CookFinal = 8 };
         // the scene id of the cook pass's probe: no project scene has it, nor withAuthoredScene's,
         // instantiatePrefabPreview's or a Play copy's
@@ -1944,11 +1952,21 @@ namespace jasperengine::editor{
         uint64_t cookPassCounter = 0;
         // writeCookedPrefabs calls so far
         uint64_t cookedPrefabWrites = 0;
-        // the read of the queue's next closed scene, started when none is in flight for it
+        // the read of the queue's next scene cooked from its file, started when none is in flight for it
         void readNextCookScene();
-        // One step of the slice of cookPass.queue[cookPass.next] (a closed scene): started from the
-        // pass's read, a few nodes decoded, or the last ones and the cook. True when the scene is done
-        // (`cooked`: and written); false when it goes on next step or waits for its read
+        // A closed scene with a file, a loaded one without unsaved changes, or one a background save
+        // left to the pass, changed since or not
+        bool cooksFromItsFile(const SceneProject& sceneProject) const;
+        // The scenes background saves left to the pass (#1431), until one is cooked: each cooks from
+        // its file, what the save wrote, and never edits the person may still discard. A quit or a
+        // project switch before that cooks them then (cookWhatSavesLeft): the project's own build
+        // reads them
+        std::set<uint32_t> cooksLeftBySaves;
+        void cookWhatSavesLeft();
+        // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
+        // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
+        // the cook. True when the scene is done (`cooked`: and written); false when it goes on next
+        // step or waits for its read
         bool stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked);
         // The slice's probe deleted and its prefab instances forgotten (a pass reset, Play, the
         // project closing, the script build's own cook)
@@ -3143,8 +3161,9 @@ namespace jasperengine::editor{
             // engine frame as the step before them (0: the frames go on between steps)
             size_t mostNodesInAStep = 0;
             size_t stepsSharingAFrame = 0;
-            // the longest step of each kind of work (0: none): a loaded scene's cook, a closed
-            // scene's decode and cook, a prefab's bake, the build's prefabs and files at the end
+            // the longest step of each kind of work (0: none): a loaded scene's cook from its text, a
+            // scene's decode and cook from its file, a prefab's bake, the build's prefabs and files at
+            // the end
             double longestLoadedMs = 0;
             double longestClosedMs = 0;
             double longestBakeMs = 0;

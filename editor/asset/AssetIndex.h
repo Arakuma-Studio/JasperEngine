@@ -70,6 +70,21 @@ namespace jasperengine::editor {
         // Re-reads the referrers the changes touched (synchronously: one file is cheap)
         void update(const std::vector<AssetDatabase::Change>& changes);
         void updateReferrer(const std::string& projectRelativePath);
+        // A referrer's file read on any thread, then put in place on the main thread: a background
+        // save's worker reads the file it wrote, whose parse was most of the save's end for a large
+        // scene (#1431). The put reads the file again when it changed since, or is not that asset
+        struct ReadFile {
+            std::string path;
+            Guid guid;
+            AssetType type = AssetType::Unknown;
+            bool read = false;
+            uint64_t size = 0;
+            int64_t writeTime = 0;
+            std::vector<DepEdge> edges;
+            std::vector<RuntimePath> runtimePaths;
+        };
+        ReadFile readFile(const std::string& projectRelativePath, AssetType type, const Guid& guid) const;
+        void putReferrer(ReadFile&& file);
 
         // Edges into an asset (by GUID, its sub-assets included; or by path for path edges),
         // following referrers transitively when asked (who uses the material that uses this
