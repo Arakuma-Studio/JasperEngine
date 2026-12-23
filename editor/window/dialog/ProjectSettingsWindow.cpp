@@ -5718,7 +5718,7 @@ void ProjectSettingsWindow::drawMacOSSettings() {
 }
 
 void ProjectSettingsWindow::drawIOSSettings() {
-    projectBeginSettingsRow("Orientation");
+    settingsui::subRow("Orientation");
     ImGui::TextDisabled("From Player > Resolution and Presentation");
     endSettingsRow("Default Orientation and Allowed Orientations for Auto Rotation are shared by Android and iOS.");
 
@@ -5849,7 +5849,7 @@ void ProjectSettingsWindow::drawAndroidSettings() {
         m_androidTargetSdk = std::max(m_androidTargetSdk, m_androidMinSdk);
     }
 
-    projectBeginSettingsRow("Orientation");
+    settingsui::subRow("Orientation");
     ImGui::TextDisabled("From Player > Resolution and Presentation");
     endSettingsRow("Default Orientation and Allowed Orientations for Auto Rotation are shared by Android and iOS.");
 
@@ -6210,7 +6210,7 @@ namespace {
     // a non-negative number field with Unity's label
     bool inputNumberRow(const char* label, const char* id, float& value, float defaultValue, float speed, float maximum,
                         const char* tooltip) {
-        if (projectBeginSettingsRow(label, value != defaultValue)) value = defaultValue;
+        if (settingsui::subRow(label, value != defaultValue)) value = defaultValue;
         ImGui::SetNextItemWidth(-helpMarkerWidth());
         const bool changed = ImGui::DragFloat(id, &value, speed, 0.0f, maximum, "%.3f", ImGuiSliderFlags_AlwaysClamp);
         endSettingsRow(tooltip);
@@ -6320,13 +6320,13 @@ void ProjectSettingsWindow::drawApplePrivacySection(const char* platform) {
     // the search rows: apple.privacy_* on iOS, their macos.privacy_* copies on macOS
     auto rowKey = [ios](const char* name) { return std::string(ios ? "apple." : "macos.") + name; };
 
-    projectBeginSettingsRow("Privacy Manifest");
+    settingsui::subRow("Privacy Manifest");
     ImGui::TextDisabled("iOS and macOS");
     endSettingsRow("PrivacyInfo.xcprivacy of every iOS and macOS build: the engine's entries (always), what you add here, and the "
                    "PrivacyInfo.xcprivacy files of static plugins in plugins/native. App Store Connect refuses apps that use "
                    "required-reason APIs without declaring them.");
 
-    projectBeginSettingsRow("Engine");
+    settingsui::subRow("Engine");
     for (const ApplePrivacy::AccessedApi& api : ApplePrivacy::engineManifest().accessedApis) {
         for (const std::string& reason : api.reasons) {
             ImGui::TextDisabled("%s: %s (%s)", spacedName(api.type).c_str(), reason.c_str(), ApplePrivacy::reasonText(reason).c_str());
@@ -6405,7 +6405,7 @@ void ProjectSettingsWindow::drawApplePrivacySection(const char* platform) {
     for (const auto& [key, value] : m_iosPlistEntries) plistKeys.push_back(trimmed(key));
     const bool trackingUsage = ApplePrivacy::declaresTrackingUsage(plistKeys, m_iosPlistXml);
 
-    projectBeginSettingsRow("Composed");
+    settingsui::subRow("Composed");
     if (!problem.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s (fix it to save)", problem.c_str());
     }
@@ -7123,6 +7123,7 @@ void ProjectSettingsWindow::drawInputActionList() {
 void ProjectSettingsWindow::drawInputActionDetails(InputManagerAction& action, int actionIndex) {
     ImGui::PushID(actionIndex);
     if (beginSettingsTable("##InputActionTable")) {
+        // the first line is the row's own (a jump to it flashes there); the others are fields of its value
         projectBeginSettingsRow("Name");
         char name[128];
         snprintf(name, sizeof(name), "%s", action.name.c_str());
@@ -7131,7 +7132,7 @@ void ProjectSettingsWindow::drawInputActionDetails(InputManagerAction& action, i
         if (ImGui::IsItemDeactivatedAfterEdit()) action.name = TagManager::trimName(action.name);
         endSettingsRow("What scripts pass to Input.getAxis / getButton. Unique, case-sensitive.");
 
-        if (projectBeginSettingsRow("Type", action.type != InputManagerActionType::Axis)) action.type = InputManagerActionType::Axis;
+        if (settingsui::subRow("Type", action.type != InputManagerActionType::Axis)) action.type = InputManagerActionType::Axis;
         int type = static_cast<int>(action.type);
         const char* typeLabels[] = { "Axis", "Button", "Vector2" };
         ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -7139,20 +7140,20 @@ void ProjectSettingsWindow::drawInputActionDetails(InputManagerAction& action, i
         endSettingsRow("Axis: -1..1 from a positive and a negative side. Button: 0..1, negative buttons are not read. "
             "Vector2: an Input Actions VECTOR2 (a stick, a 2D composite; Window > Input Actions edits its bindings).");
 
-        projectBeginSettingsRow("Description");
+        settingsui::subRow("Description");
         char description[256];
         snprintf(description, sizeof(description), "%s", action.description.c_str());
         ImGui::SetNextItemWidth(-helpMarkerWidth());
         if (ImGui::InputText("##InputActionDescription", description, sizeof(description))) action.description = description;
         endSettingsRow("For you and settings screens; the game does not read it.");
 
-        if (projectBeginSettingsRow("Press Point", action.pressPoint != 0.5f)) action.pressPoint = 0.5f;
+        if (settingsui::subRow("Press Point", action.pressPoint != 0.5f)) action.pressPoint = 0.5f;
         ImGui::SetNextItemWidth(-helpMarkerWidth());
         ImGui::DragFloat("##InputActionPressPoint", &action.pressPoint, 0.01f, 0.01f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         endSettingsRow("How far a gamepad axis or an on-screen stick goes before getButton is true.");
 
         if (inputPlaying(m_project)) {
-            projectBeginSettingsRow("Live");
+            settingsui::subRow("Live");
             InputActions::State state;
             if (InputActions::getState(action.name, state)) {
                 const float low = action.type == InputManagerActionType::Axis ? -1.0f : 0.0f;
@@ -7293,14 +7294,14 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
 
     // another Input Actions binding (a path, a 2D composite, modifiers...): Window > Input Actions edits it
     if (binding.kind == InputManagerBindingKind::Binding) {
-        projectBeginSettingsRow("Binding");
+        settingsui::subRow("Binding");
         ImGui::TextWrapped("%s", binding.binding.c_str());
         endSettingsRow("An Input Actions binding the Input Manager's kinds cannot show: Window > Input Actions edits it.");
         ImGui::EndTable();
         return;
     }
 
-    projectBeginSettingsRow("Kind");
+    settingsui::subRow("Kind");
     int kind = static_cast<int>(binding.kind);
     ImGui::SetNextItemWidth(-helpMarkerWidth());
     if (textfit::combo("##BindingKind", &kind, inputKindLabels, 3) && kind != static_cast<int>(binding.kind)) {
@@ -7311,7 +7312,7 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
 
     const InputManagerBinding defaults = InputManagerFormat::makeBinding(binding.kind);
     auto gamepadRow = [&binding]() {
-        if (projectBeginSettingsRow("Gamepad", binding.gamepad != -1)) binding.gamepad = -1;
+        if (settingsui::subRow("Gamepad", binding.gamepad != -1)) binding.gamepad = -1;
         std::string preview = binding.gamepad < 0 ? std::string("Any") : "Gamepad " + std::to_string(binding.gamepad);
         ImGui::SetNextItemWidth(-helpMarkerWidth());
         if (settingsui::beginCombo("##BindingGamepad", preview.c_str())) {
@@ -7326,10 +7327,10 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
 
     switch (binding.kind) {
         case InputManagerBindingKind::Buttons: {
-            projectBeginSettingsRow(action.type != InputManagerActionType::Button ? "Positive Buttons" : "Buttons");
+            settingsui::subRow(action.type != InputManagerActionType::Button ? "Positive Buttons" : "Buttons");
             drawInputControls("##Positive", binding.positive, actionIndex, bindingIndex, 0);
             if (action.type != InputManagerActionType::Button) {
-                projectBeginSettingsRow("Negative Buttons");
+                settingsui::subRow("Negative Buttons");
                 drawInputControls("##Negative", binding.negative, actionIndex, bindingIndex, 1);
             }
             gamepadRow();
@@ -7339,13 +7340,13 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
                 "Values smaller than this read 0.");
             inputNumberRow("Sensitivity", "##Sensitivity", binding.sensitivity, defaults.sensitivity, 0.1f, 1000.0f,
                 "Speed in units per second that the value moves to the target (0: at once).");
-            if (projectBeginSettingsRow("Snap", binding.snap)) binding.snap = false;
+            if (settingsui::subRow("Snap", binding.snap)) binding.snap = false;
             ImGui::Checkbox("##Snap", &binding.snap);
             endSettingsRow("Pressing the opposite side jumps to 0 first instead of sliding through it.");
             break;
         }
         case InputManagerBindingKind::GamepadAxis: {
-            projectBeginSettingsRow("Axis");
+            settingsui::subRow("Axis");
             int axis = binding.axis;
             const std::vector<std::string>& axes = InputControlNames::gamepadAxisNames();
             ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(160.0f), helpMarkerWidth()));
@@ -7374,7 +7375,7 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
             break;
         }
         case InputManagerBindingKind::MouseDelta: {
-            projectBeginSettingsRow("Axis");
+            settingsui::subRow("Axis");
             int axis = static_cast<int>(binding.mouseAxis);
             ImGui::SetNextItemWidth(-helpMarkerWidth());
             if (textfit::combo("##BindingMouseAxis", &axis, mouseAxisLabels, 3)) binding.mouseAxis = static_cast<MouseDeltaAxis>(axis);
@@ -7387,7 +7388,7 @@ void ProjectSettingsWindow::drawInputBinding(InputManagerAction& action, int act
             // shown read-only above
             break;
     }
-    if (projectBeginSettingsRow("Invert", binding.invert)) binding.invert = false;
+    if (settingsui::subRow("Invert", binding.invert)) binding.invert = false;
     ImGui::Checkbox("##Invert", &binding.invert);
     endSettingsRow("Flips the sign.");
     ImGui::EndTable();

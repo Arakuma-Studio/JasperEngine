@@ -42,8 +42,9 @@ namespace jasperengine::editor::settingsui {
     // A pending reveal's row is under this foldout of the page: it opens
     bool revealingSection(const char* section);
 
-    // Tests: the keys of the rows drawn from now on go into `into` (null: no more)
-    void recordRows(std::set<std::string>* into);
+    // Tests: the keys of the rows drawn from now on go into `into`, the labels of rows drawn without a
+    // beginRow of their own into `unregistered` (null: no more)
+    void recordRows(std::set<std::string>* into, std::set<std::string>* unregistered = nullptr);
 
     // Build Profiles R20: the keys the active profile changes in builds, for the page being drawn
     // (endPage clears them); their rows' labels carry a marker saying so

@@ -264,44 +264,54 @@ namespace jasperengine::editor::settingsui {
         return ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x;
     }
 
+    // The width a changed value's reset arrow takes beside its label
+    inline float resetArrowWidth(bool changed) {
+        return changed ? ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x + 6.0f : 0.0f;
+    }
+
+    // The reset arrow of a changed value, after its label; true when it is clicked
+    inline bool resetArrow(const char* label, bool changed, const char* tooltip) {
+        if (!changed) return false;
+        const ImGuiStyle& style = ImGui::GetStyle();
+        ImGui::SameLine(0.0f, 2.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, rowsStacked() ? 0.0f : style.FramePadding.y));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+        const bool reset = ImGui::Button((ICON_FA_ROTATE_LEFT "##" + std::string(label)).c_str());
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar(2);
+        ImGui::SetItemTooltip("%s", tooltip);
+        return reset;
+    }
+
     // A row up to its value; true when its reset arrow (drawn for a changed value) is clicked
     inline bool settingRow(const char* label, bool changed, const char* resetTooltip, const char* tooltip = nullptr) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         if (!rowsStacked()) ImGui::AlignTextToFramePadding();
         // the search's matches highlighted, a row the Search palette opened flashing
-        const float arrow = changed ? ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x + 6.0f : 0.0f;
-        rowLabel(label, arrow + (tooltip ? helpMarkWidth() : 0.0f));
+        rowLabel(label, resetArrowWidth(changed) + (tooltip ? helpMarkWidth() : 0.0f));
         if (tooltip) {
             ImGui::SetItemTooltip("%s", tooltip);
             ImGui::SameLine();
             helpMark(tooltip);
         }
-
-        bool reset = false;
-        if (changed) {
-            const ImGuiStyle& style = ImGui::GetStyle();
-            ImGui::SameLine(0.0f, 2.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2.0f, rowsStacked() ? 0.0f : style.FramePadding.y));
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-            ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
-            reset = ImGui::Button((ICON_FA_ROTATE_LEFT "##" + std::string(label)).c_str());
-            ImGui::PopStyleColor(2);
-            ImGui::PopStyleVar(2);
-            ImGui::SetItemTooltip("%s", resetTooltip);
-        }
+        const bool reset = resetArrow(label, changed, resetTooltip);
         valueColumn();
         return reset;
     }
 
-    // A line of the row above with a label of its own (its status, its command)
-    inline void subRow(const char* label) {
+    // A line with a label that is no setting of the registry's: a note, a row's status or command, a
+    // field of the one value a row edits. True when its reset arrow is clicked
+    inline bool subRow(const char* label, bool changed = false) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         if (!rowsStacked()) ImGui::AlignTextToFramePadding();
-        textfit::text(label, ImGui::GetContentRegionAvail().x);
+        textfit::text(label, ImGui::GetContentRegionAvail().x - resetArrowWidth(changed));
+        const bool reset = resetArrow(label, changed, "Restore default");
         valueColumn();
+        return reset;
     }
 
     // What follows is as wide as the page (a table of its own); endWide gives the rows back
