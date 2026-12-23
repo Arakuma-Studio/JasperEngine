@@ -113,6 +113,7 @@ namespace jasperengine::editor::recorder {
         std::string path;                 // "" when none
         std::string why;
         std::string h264;                 // the H.264 encoder picked ("" when none)
+        std::vector<std::string> h264Encoders;   // all it lists; one may still not work on this computer
         bool proRes = false;
     };
 
@@ -246,6 +247,9 @@ namespace jasperengine::editor::recorder {
         std::chrono::steady_clock::time_point settleStart;
 
         bool arm(const Settings& settings, bool fromPlayStart, std::string& error);
+        // one frame of the recording to come (current, width x height) through an encoder asked for by
+        // name: false with why and the others this FFmpeg has
+        bool encoderWorks(const std::string& encoder, std::string& error);
         // the size asked for against the output's: a downgrade when the limits changed it
         void noteSizeDowngrade(int gameWidth, int gameHeight, int maxTextureSize);
         void warnAboutFreeSpace();
