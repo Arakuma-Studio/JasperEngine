@@ -103,28 +103,40 @@ TEST_P(ParallelAlgorithms, ParallelForStopsOnFalse){
     EXPECT_LT(count.load(), 100000);
 }
 
+namespace{
+    std::atomic<Event*> callerJoins{nullptr};
+    void setWhenTheCallerJoins(WaitKind kind){
+        Event* joins = callerJoins.load();
+        if (kind == WaitKind::ParallelFor && joins)
+            joins->set();
+    }
+}
+
 TEST_P(ParallelAlgorithms, ParallelForStopPollEndsTheRun){
     JobSystem system(configFor(GetParam()));
     std::atomic<int> count{0};
-    Event stopSeen;
-    const std::function<bool()> stop = [&]{
-        if (count.load() < 10) return false;
-        stopSeen.set();
-        return true;
-    };
+    const std::function<bool()> stop = [&]{ return count.load() >= 10; };
     ParallelForOptions options;
     options.stop = &stop;
-    // only the caller polls, before each of its claims: a helper's unit waits for that poll, or
-    // helpers left running while the caller is descheduled (more workers than cores) finish every
-    // unit before it polls again
+    // only the caller polls, before each of its claims, and it may be descheduled at any point until
+    // the run is closed (more workers than cores): a helper's unit waits for the caller's join, which
+    // comes after that, or the helpers could finish every unit first
+    Event joined;
+    callerJoins = &joined;
+    ProfilerHooks hooks;
+    hooks.onWaitBegin = &setWhenTheCallerJoins;
+    setProfilerHooks(hooks);
     const std::thread::id caller = std::this_thread::get_id();
-    EXPECT_FALSE(system.parallelFor(100000, [&](size_t){
+    const bool completed = system.parallelFor(100000, [&](size_t){
         count++;
-        if (std::this_thread::get_id() != caller && !stopSeen.waitFor(10000.0)){
-            stopSeen.set();
-            ADD_FAILURE() << "the caller did not poll stop";
+        if (std::this_thread::get_id() != caller && !joined.waitFor(10000.0)){
+            joined.set();
+            ADD_FAILURE() << "the caller did not join its helpers";
         }
-    }, options));
+    }, options);
+    setProfilerHooks(ProfilerHooks());
+    callerJoins = nullptr;
+    EXPECT_FALSE(completed);
     EXPECT_LT(count.load(), 100000);
 }
 
