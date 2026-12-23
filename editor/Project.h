@@ -1963,6 +1963,13 @@ namespace jasperengine::editor{
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
         void cookWhatSavesLeft();
+        // The prefabs a cook read with unsaved changes (their own cooked files and those of the scenes
+        // that use them hold them). The session's end puts back what the files of those still unsaved
+        // hold, and adds the scenes to cook again: the project's own build keeps no discarded change.
+        // False when there are none
+        std::set<std::filesystem::path> prefabsCookedUnsaved;
+        void notePrefabsCookedUnsaved();
+        bool discardPrefabsCookedUnsaved(std::set<uint32_t>& users);
         // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
         // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
         // the cook. True when the scene is done (`cooked`: and written); false when it goes on next

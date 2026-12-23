@@ -47,6 +47,7 @@
 #include "component/TextComponent.h"
 #include "pixelart/BitmapFont.h"
 #include "component/MeshPolygonComponent.h"
+#include "component/PrefabComponent.h"
 #include "io/watch/LinkedFolders.h"
 #include "io/watch/FileWatcher.h"
 #include "diag/HangWatchdog.h"
@@ -9761,6 +9762,7 @@ void editor::Project::writeCookedSceneFile(uint32_t sceneId, const std::vector<u
     const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
     FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     cooksLeftBySaves.erase(sceneId);
+    notePrefabsCookedUnsaved();
 }
 
 bool editor::Project::withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error) {
@@ -9795,6 +9797,7 @@ bool editor::Project::withAuthoredScene(SceneProject* source, const std::functio
 void editor::Project::writeCookedPrefabs(const std::map<fs::path, std::shared_ptr<BakedPrefab>>* baked) {
     // a cook pass's bakes made before this are stale now
     cookedPrefabWrites++;
+    notePrefabsCookedUnsaved();
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
     std::vector<cook::CookedFileBytes> files;
     std::vector<cook::CookedPrefabInfo> prefabs;
@@ -9955,11 +9958,63 @@ void editor::Project::startCookPass() {
     cookPass.active = true;
 }
 
+void editor::Project::notePrefabsCookedUnsaved() {
+    for (const auto& [path, prefab] : prefabAssets) {
+        if (prefab.isModified) prefabsCookedUnsaved.insert(path);
+    }
+}
+
+bool editor::Project::discardPrefabsCookedUnsaved(std::set<uint32_t>& users) {
+    std::set<fs::path> discarded;
+    for (const fs::path& path : prefabsCookedUnsaved) {
+        const Prefab* prefab = getPrefab(path);
+        if (prefab && prefab->isModified) discarded.insert(path);
+    }
+    prefabsCookedUnsaved.clear();
+    if (discarded.empty()) return false;
+    // and the prefabs that nest them, which hold what those changes made of the nested instances
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const auto& [path, prefab] : prefabAssets) {
+            if (!prefab.registry || discarded.count(path)) continue;
+            const auto nested = prefab.registry->getComponentArray<PrefabComponent>();
+            for (size_t i = 0; i < nested->size(); i++) {
+                if (!discarded.count(fs::path(nested->getComponentFromIndex(i).path))) continue;
+                discarded.insert(path);
+                grew = true;
+                break;
+            }
+        }
+    }
+    for (const fs::path& path : discarded) {
+        std::error_code ec;
+        Prefab saved;
+        // (one never written has nothing else to cook)
+        if (!fs::exists(getProjectPath() / path, ec) || !readPrefabFile(path, saved)) continue;
+        Prefab& prefab = prefabAssets.at(path);
+        prefab.takeAssetData(std::move(saved));
+        prefab.isModified = false;
+        for (auto& [sceneId, instances] : prefab.instances) {
+            for (Prefab::Instance& instance : instances) instance.rootRegistryEntity = prefab.root;
+        }
+    }
+    for (const SceneProject& sceneProject : scenes) {
+        // (an open scene's list is of what it holds now: with unsaved changes, its file may use others)
+        if ((sceneProject.scene && sceneProject.isModified) ||
+            std::any_of(sceneProject.prefabs.begin(), sceneProject.prefabs.end(), [&](const PrefabSceneInfo& info) { return discarded.count(info.prefabPath) != 0; })) {
+            users.insert(sceneProject.id);
+        }
+    }
+    return true;
+}
+
 void editor::Project::cookWhatSavesLeft() {
     // what each save wrote, whether its scene is open, changed since or closed: the session's end may
     // discard those changes. (a cook takes its id out of the set)
-    const std::set<uint32_t> left = std::move(cooksLeftBySaves);
+    std::set<uint32_t> left = std::move(cooksLeftBySaves);
     cooksLeftBySaves.clear();
+    // and what was cooked with a prefab's changes that end here unsaved (#1457)
+    const bool prefabsDiscarded = discardPrefabsCookedUnsaved(left);
     bool cooked = false;
     for (uint32_t id : left) {
         const SceneProject* sceneProject = getScene(id);
@@ -9967,7 +10022,7 @@ void editor::Project::cookWhatSavesLeft() {
             cooked = cookSceneFromItsFile(*sceneProject) || cooked;
         }
     }
-    if (cooked) {
+    if (cooked || prefabsDiscarded) {
         writeCookedPrefabs();
         configureGenerator();
     }

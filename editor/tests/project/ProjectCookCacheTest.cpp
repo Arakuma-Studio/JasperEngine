@@ -1214,6 +1214,33 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksASceneClosedAfterItsBackgro
     EXPECT_EQ(text(cookedScene(id)), expected);
 }
 
+// #1457: a prefab's unsaved change is in what the script build cooked (Play shows it so). The session's end
+// discards it, and the cooked files are those of the saved prefab again: the project's own IDE build reads them
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedPrefabChangeAsSaved) {
+    HostScope scope(host);
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    project->prepareScriptBuild();
+    const std::map<std::string, std::string> expected = cooked();
+    ASSERT_TRUE(expected.count("scenes/" + std::to_string(id) + ".jscn"));
+    // an override applied to the prefab, its file not saved
+    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    ASSERT_NE(enemy->registry, nullptr);
+    ASSERT_NE(enemy->root, NULL_ENTITY);
+    enemy->registry->getComponent<Transform>(enemy->root).scale = Vector3(7, 7, 7);
+    enemy->isModified = true;
+    project->prepareScriptBuild();
+    ASSERT_FALSE(cooked() == expected) << "the change is in the script build's cook";
+    project->endProjectSession();
+    const std::map<std::string, std::string> after = cooked();
+    ASSERT_EQ(after.size(), expected.size());
+    for (const auto& [file, bytes] : expected) EXPECT_TRUE(after.at(file) == bytes) << file << " holds the prefab's unsaved change";
+}
+
 // The pass's read of an unchanged open scene's file, made before a background save wrote the file
 // again, is not what the pass cooks after the save
 TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
