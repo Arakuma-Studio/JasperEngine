@@ -69,7 +69,9 @@ namespace {
     // 5: inline styles, RCSS decorators, Lua paths joined from literals and runtime-built ones (#261)
     // 6: Lua paths joined inside a call's arguments (#261)
     // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
-    constexpr int indexCacheVersion = 7;
+    // 8: the elements of a script's List property, and the overrides and added GameObjects of a Prefab instance
+    // written before its prefabInstance block
+    constexpr int indexCacheVersion = 8;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
