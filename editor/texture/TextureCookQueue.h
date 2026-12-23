@@ -92,8 +92,9 @@ namespace jasperengine::editor {
     TextureCookRequest makeTextureCookRequest(const TextureCookInputs& inputs, const TextureProjectSettings& project, TextureFamily family);
     // The project's settings with its TextureStrategy (a cook input, R31)
     TextureProjectSettings textureProjectSettingsOf(const Project& project);
-    // Every texture source of the project, asset-relative (cookable ones only when asked)
-    std::vector<std::string> projectTextureSources(const Project& project, bool cookableOnly);
+    // Every texture source of the project, asset-relative (cookable ones only when asked). The .exr files,
+    // which no export cooks unless something uses them, only withExr
+    std::vector<std::string> projectTextureSources(const Project& project, bool cookableOnly, bool withExr = false);
     // A texture added while Pixel Art Mode is on (S42 R1): its inferred settings written now rather
     // than at its first cook, with pixelArt: true when it infers to sprite or UI, or when nothing
     // uses it yet and it looks like pixel art (looksLikePixelArt). Only an added file gets this:
