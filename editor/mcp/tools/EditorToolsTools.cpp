@@ -258,6 +258,10 @@ void recordGameTool(const CallPtr& call) {
         if (noCamera->empty() && playing != NULL_PROJECT_SCENE && project->isNoCameraRendering(playing))
             *noCamera = McpValues::noCameraNext(project->getScene(playing));
     });
+    session.setOnWaiting([job, frames](int64_t recorded, const std::string& loading) {
+        job->setProgress(std::min(1.0, (double)recorded / (double)frames),
+                         std::to_string(recorded) + " of " + std::to_string(frames) + " frames, waiting for " + loading);
+    });
     session.setOnFinished([job, settings, noCamera](const recorder::Result& result) {
         for (const recorder::Result::Downgrade& d : result.downgrades) job->addFallback({d.step, d.from, d.to, d.reason});
         Json data = result.sidecarJson();

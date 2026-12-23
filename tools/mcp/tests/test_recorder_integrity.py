@@ -632,3 +632,36 @@ async def test_loading_past_the_limit_fails():
         ed.check("green.png" in text, f"it names what it waited for: {text}")
         ed.check(not out.exists(), "no file at the output path")
         await check_play_goes_on(ed)
+
+
+async def test_a_running_cook_is_progress():
+    """A texture that cooks for longer than the wait's limit does not fail the recording (#1467): the job
+    says what it waits for, and the take records once the cook is in"""
+    limit = 1.5
+    hold = ".cook-hold"
+    env = {"JASPER_TEST_TEXTURE_COOK_HOLD": hold, "JASPER_TEST_RECORDER_FAIL": f"hold-limit={int(limit * 1000)}"}
+    async with Editor(create=True, name="Long Cook", env=env) as ed:
+        ed.project.mkdir(parents=True, exist_ok=True)
+        (ed.project / hold).write_text("")
+        await flip_scene(ed, TEXTURE_CHANGE)
+        out = ed.scratch.root / "seq"
+        started = await ed.call("record_game", frames=FRAMES, fps=30, format="png", width=WIDTH, height=HEIGHT, output=str(out), wait=False)
+
+        async def job() -> dict:
+            return await ed.call("get_job", job_id=started["job_id"])
+
+        for _ in range(1200):
+            now = await job()
+            if "red.png (cooking)" in now["message"] or now["status"] != "running":
+                break
+            await asyncio.sleep(0.1)
+        ed.check(now["status"] == "running" and now["message"].startswith(f"0 of {FRAMES} frames, waiting for "),
+                 f"the job waits and says for what: {json.dumps(now)[:600]}")
+        # the limit is wall-clock time: well past it, the cook still at work
+        await asyncio.sleep(3 * limit)
+        now = await job()
+        ed.check_eq(now["status"], "running", f"past the limit with the cook at work: {json.dumps(now)[:600]}")
+        (ed.project / hold).unlink()
+        now = await wait_job(ed, started)
+        ed.check_eq(now["status"], "succeeded", f"{json.dumps(now)[:600]}")
+        check_flip(ed, [pngdiff.decode(p.read_bytes()) for p in sorted(out.rglob("*.png"))])
