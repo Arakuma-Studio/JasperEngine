@@ -9752,10 +9752,15 @@ void editor::Project::writeCookedScene(SceneProject* sceneProject, uint32_t scen
         Out::warning("Scene '%s' not cooked for the project's CMake build: %s", sceneProject->name.c_str(), error.c_str());
         return;
     }
-    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(id) + ".jscn");
-    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    writeCookedSceneFile(id, bytes);
     // prefabs only scripts reference or other prefabs nest are cooked too
     if (withPrefabs) writeCookedPrefabs();
+}
+
+void editor::Project::writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes) {
+    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
+    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    cooksLeftBySaves.erase(sceneId);
 }
 
 bool editor::Project::withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error) {
@@ -9852,10 +9857,21 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
         writeCookedScene(&sceneProject, 0, false);
         return true;
     }
+    return cookSceneFromItsFile(sceneProject);
+}
+
+bool editor::Project::cookSceneFromItsFile(const SceneProject& sceneProject) {
+    // under the pass's private scene id (no slice holds it now): a loaded scene keeps the records of
+    // its own prefab instances
+    dropCookSlice();
+    SceneProject identity;
+    identity.id = COOK_SLICE_SCENE_ID;
+    identity.filepath = sceneProject.filepath;
+    identity.name = sceneProject.name;
     std::unique_ptr<SceneProject> probe;
     bool cooked = false;
     try {
-        probe.reset(createRuntimeCloneFromSource(&sceneProject));
+        probe.reset(createRuntimeCloneFromSource(&identity));
         cookDecodedScene(sceneProject, *probe);
         cooked = true;
     } catch (const std::exception& e) {
@@ -9865,7 +9881,7 @@ bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
         deleteSceneProject(probe.get());
     }
     // forget the prefab instances the probe registered
-    cleanupPrefabsForScene(sceneProject.id);
+    cleanupPrefabsForScene(COOK_SLICE_SCENE_ID);
     return cooked;
 }
 
@@ -9877,8 +9893,7 @@ void editor::Project::cookDecodedScene(const SceneProject& source, SceneProject&
     resolveSceneAssetRefs(probe, false);
     const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(probe.scene, source.id, probe.entities, getSceneCamera(&probe),
                                                                      collectResourcesInRegistry(probe.scene));
-    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(source.id) + ".jscn");
-    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    writeCookedSceneFile(source.id, bytes);
 }
 
 void editor::Project::cookAuthoredScene(const SceneProject& source, SceneProject& authored) {
@@ -9887,8 +9902,7 @@ void editor::Project::cookAuthoredScene(const SceneProject& source, SceneProject
     resolveSceneAssetRefs(authored, false);
     const std::vector<uint8_t> bytes = cook::SceneCooker::cookScene(authored.scene, source.id, authored.entities, getSceneCamera(&authored),
                                                                      collectResourcesInRegistry(authored.scene));
-    const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(source.id) + ".jscn");
-    FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    writeCookedSceneFile(source.id, bytes);
 }
 
 // Scenes the editor never saved or played, like one created outside it; the build's prefabs once
@@ -9942,29 +9956,33 @@ void editor::Project::startCookPass() {
 }
 
 void editor::Project::cookWhatSavesLeft() {
+    // what each save wrote, whether its scene is open, changed since or closed: the session's end may
+    // discard those changes. (a cook takes its id out of the set)
+    const std::set<uint32_t> left = std::move(cooksLeftBySaves);
+    cooksLeftBySaves.clear();
     bool cooked = false;
-    for (uint32_t id : cooksLeftBySaves) {
-        SceneProject* sceneProject = getScene(id);
-        if (sceneProject && sceneProject->scene && !hasCookedScene(id)) {
-            writeCookedScene(sceneProject, 0, false);
-            cooked = true;
+    for (uint32_t id : left) {
+        const SceneProject* sceneProject = getScene(id);
+        if (sceneProject && !sceneProject->filepath.empty()) {
+            cooked = cookSceneFromItsFile(*sceneProject) || cooked;
         }
     }
-    cooksLeftBySaves.clear();
     if (cooked) {
         writeCookedPrefabs();
         configureGenerator();
     }
 }
 
-bool editor::Project::cooksFromItsFile(const SceneProject& sceneProject) {
+bool editor::Project::cooksFromItsFile(const SceneProject& sceneProject) const {
     // a loaded scene its file holds: just saved, or not changed since it opened (#1431: the text a
-    // large one's cook made of it was one step of half a second, right after its save)
-    return !sceneProject.filepath.empty() && (!sceneProject.scene || !sceneProject.isModified);
+    // large one's cook made of it was one step of half a second, right after its save). One a
+    // background save left to the pass cooks what that save wrote, not the edits made since
+    return !sceneProject.filepath.empty() &&
+           (!sceneProject.scene || !sceneProject.isModified || cooksLeftBySaves.count(sceneProject.id) != 0);
 }
 
 void editor::Project::readNextCookScene() {
-    // the queue's first scene still to cook from its file (one with unsaved changes cooks from memory)
+    // the queue's first scene still to cook from its file (cooksFromItsFile; the others cook from memory)
     for (size_t i = cookPass.next; i < cookPass.queue.size(); i++) {
         const SceneProject* sceneProject = getScene(cookPass.queue[i]);
         if (!sceneProject || !cooksFromItsFile(*sceneProject) || hasCookedScene(sceneProject->id)) {
@@ -10097,7 +10115,8 @@ void editor::Project::stepCookPass(double budgetMs) {
 bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked) {
     cooked = false;
     // a loaded scene with unsaved changes is cooked as a save would write it (writeCookedScene's
-    // withAuthoredScene), from its text; a closed one, and one its file holds, from that file
+    // withAuthoredScene), from its text; a closed one, one its file holds and one a background save
+    // left to the pass, from that file
     const bool loaded = sceneProject.scene != nullptr;
     const bool authored = !cooksFromItsFile(sceneProject);
     cookPass.workThisStep |= authored ? CookLoaded : CookClosed;

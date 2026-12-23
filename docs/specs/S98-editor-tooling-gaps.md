@@ -733,10 +733,15 @@ Avoiding conflicts:
 - **REQ-2, a save from the editor (issue 1431).** A background save (Ctrl+S, File > Save) no longer
   cooks its scene and the build's prefabs as it ends: that was one frame of up to 1.3 s. It removes
   the scene's cooked file and the editor's cook pass makes it again over the next frames, a few
-  top-level GameObjects a step, with the same bytes: a loaded scene without unsaved changes from its
-  file, read on a job as a closed one's, so the scene's text is not made again on the main thread.
+  top-level GameObjects a step, with the same bytes. The scene cooks from the file the save wrote,
+  read on a job as a closed one's, whether or not it was edited since: an unsaved edit is never in
+  that cook, and the scene's text is not made again on the main thread. A loaded scene without
+  unsaved changes cooks from its file in any pass. Until the pass ends the scene can be missing from
+  the project's own build: the pass waits while Play runs or an export is in progress, holds a scene
+  while a prefab it uses keeps changing, and a cancel leaves the scene to the next pass.
   The save's worker also reads the file's references for the asset index after its write. A quit
-  or a project switch before the pass reached the scene cooks it then (`endProjectSession`).
+  or a project switch before the pass cooked the scene cooks it then, open or closed, from its file
+  (`endProjectSession`).
   `save_scene` and the command line still cook at once. The first save of a project without its
   `CMakeLists.txt` writes the build's files at once, since the pass runs only once they exist.
 - **REQ-28, the build list and the editor's scenes (issues 575, 602).** `create_scene` takes

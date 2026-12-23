@@ -848,6 +848,37 @@ namespace {
             } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
         }
 
+        // Main Scene saved in the background with its first GameObject named `savedName`, its cook left
+        // to the pass; `expected`: the cooked bytes of what the save wrote (a synchronous save's)
+        void saveNamed(const char* savedName, uint32_t& id, std::string& expected) {
+            SceneProject* saved = mainScene();
+            ASSERT_NE(saved, nullptr);
+            ASSERT_NE(saved->scene, nullptr);
+            ASSERT_FALSE(saved->entities.empty());
+            id = saved->id;
+            saved->scene->setEntityName(saved->entities.front(), savedName);
+            ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+            expected = text(cookedScene(id));
+            ASSERT_NE(expected.find(savedName), std::string::npos);
+            saved->isModified = true;
+            ASSERT_TRUE(saveInTheBackground(id));
+            ASSERT_FALSE(exists(cookedScene(id)));
+        }
+
+        // an edit of the same GameObject, not saved
+        void rename(uint32_t id, const char* name) {
+            SceneProject* edited = project->getScene(id);
+            edited->scene->setEntityName(edited->entities.front(), name);
+            edited->isModified = true;
+        }
+
+        size_t enemyRecords(uint32_t sceneId) const {
+            const Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+            if (!enemy) return 0;
+            const auto records = enemy->instances.find(sceneId);
+            return records != enemy->instances.end() ? records->second.size() : 0;
+        }
+
         static std::string cookedScene(uint32_t id) { return ".jasperengine/cooked/scenes/" + std::to_string(id) + ".jscn"; }
 
         // <internal>/cooked, file -> bytes
@@ -1127,6 +1158,91 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatABackgroundSaveLeftToTh
     EXPECT_NE(text(cookedScene(id)).find("Named before the quit"), std::string::npos);
 }
 
+// Ctrl+S, then another edit before the pass reached the scene: the pass cooks what the save wrote.
+// The edit is not saved yet, and a quit may discard it
+TEST_F(SceneSaveWhileEditingTest, AnEditAfterABackgroundSaveIsNotInThePassesCook) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    rename(id, "Discarded name");
+    const OneNodeAStep budget;
+    runCookPass();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos) << "the unsaved edit";
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+    EXPECT_EQ(project->getCookProgress().longestLoadedMs, 0.0) << "no step made the scene's text";
+    EXPECT_EQ(project->getCookProgress().mostNodesInAStep, 1u) << "an open scene is cut into steps too";
+    EXPECT_TRUE(project->getScene(id)->isModified) << "the edit is still there to save";
+
+    // cooked, so nothing of the save is left for the session's end
+    fs::remove(abs(cookedScene(id)));
+    project->endProjectSession();
+    EXPECT_FALSE(exists(cookedScene(id)));
+}
+
+// ...and so does the session's end (a quit with Don't Save), whose decode leaves the open scene the
+// records of its prefab instances
+TEST_F(SceneSaveWhileEditingTest, AnEditAfterABackgroundSaveIsNotInTheSessionEndsCook) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    rename(id, "Discarded name");
+    const size_t records = enemyRecords(id);
+    ASSERT_GT(records, 0u) << "Main Scene holds an Enemy";
+    project->endProjectSession();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos) << "the unsaved edit";
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+    EXPECT_EQ(enemyRecords(id), records) << "the open scene's";
+}
+
+// A scene saved in the background and closed before the pass reached it is cooked at the session's end
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksASceneClosedAfterItsBackgroundSave) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    project->closeScene(id, true);
+    ASSERT_NE(project->getScene(id), nullptr) << "a scene of the build stays, closed";
+    ASSERT_EQ(project->getScene(id)->scene, nullptr);
+    project->endProjectSession();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)), expected);
+}
+
+// The pass's read of an unchanged open scene's file, made before a background save wrote the file
+// again, is not what the pass cooks after the save
+TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
+    HostScope scope(host);
+    uint32_t id = 0;
+    std::string before;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Name before", id, before));
+    // the job's slots held: the pass's first step leaves its read waiting, whatever its budget
+    const OneNodeAStep budget;
+    jobs::BackgroundGate& gate = jobs::system().getGate();
+    int held = 0;
+    while (gate.tryAcquire(jobs::GateClass::Default)) held++;
+    project->updateGeneratedSources();
+    const auto background = [] { return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)]; };
+    const bool waiting = background().queued > 0;
+    for (; held > 0; held--) gate.release(jobs::GateClass::Default);
+    ASSERT_TRUE(waiting) << "the read of the scene's file is queued";
+    ASSERT_EQ(project->getCookProgress().mostNodesInAStep, 0u);
+    // the old file is read, whole, before the save
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (background().queued + background().running > 0 && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    ASSERT_EQ(background().queued + background().running, 0u);
+
+    rename(id, "Name after");
+    ASSERT_TRUE(saveInTheBackground(id));
+    runCookPass();
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_NE(text(cookedScene(id)).find("Name after"), std::string::npos) << "what the save wrote";
+    EXPECT_EQ(text(cookedScene(id)).find("Name before"), std::string::npos) << "the file as read before the save";
+}
+
 // The first background save of a project without its build files writes them, which the pass needs
 TEST_F(SceneSaveWhileEditingTest, TheFirstBackgroundSaveMakesTheBuildFilesThePassNeeds) {
     SceneProject* saved = mainScene();
@@ -1176,8 +1292,8 @@ namespace {
 // The background save's main-thread time on that scene: the call (its text and shader keys, made
 // before the worker writes it) and its end, which cooked the scene for the project's build and
 // parsed the file for the asset index (1266 ms on Namespace 8x16 before #1431). The worker reads
-// the file now, and the pass cooks the scene from it over many steps: those are checked, the times
-// reported against a frame budget
+// the file now, and the pass cooks the scene from it: that is checked, the times reported against a
+// frame budget (how much a step does depends on the machine: the pass runs with its real budget here)
 TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) {
     SceneProject* saved = mainScene();
     ASSERT_NE(saved, nullptr);
@@ -1226,8 +1342,6 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
     const Project::CookProgress pass = project->getCookProgress();
     EXPECT_FALSE(pass.active);
     EXPECT_TRUE(exists(cookedScene(id))) << "the pass cooked it";
-    EXPECT_GT(pass.steps, 2u) << "over several steps";
-    EXPECT_LT(pass.mostNodesInAStep, static_cast<size_t>(BENCH_GAMEOBJECTS)) << "not the whole scene in one step";
     EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";
 
     const double end = median(ends);

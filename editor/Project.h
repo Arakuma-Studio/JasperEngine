@@ -1842,6 +1842,8 @@ namespace jasperengine::editor{
         bool withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error);
         // `baked`: the build's prefabs baked already (the cook pass's, one a frame), the rest baked now
         void writeCookedPrefabs(const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* baked = nullptr);
+        // the cooked file of `sceneId`; no background save's cook is left for it then
+        void writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes);
         void clearCookedScene(uint32_t sceneId);
         bool hasCookedScene(uint32_t sceneId) const;
         bool hasMissingCookedScenes() const;
@@ -1851,8 +1853,10 @@ namespace jasperengine::editor{
         // One scene without its cooked file, now (it could not be cooked: false); a closed one read
         // from its file
         bool cookMissingScene(SceneProject& sceneProject);
-        // A scene's decode across steps, from its file (a closed one, or a loaded one its file holds)
-        // or from its text (a loaded one with unsaved changes): its probe kept between frames under
+        // The scene as its file holds it, now, open or not (it could not be read or cooked: false)
+        bool cookSceneFromItsFile(const SceneProject& sceneProject);
+        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (another
+        // loaded one, its unsaved changes included): its probe kept between frames under
         // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
         // document it decodes (the decode writes the document's styles: it is the probe's alone)
         struct CookSlice {
@@ -1950,10 +1954,13 @@ namespace jasperengine::editor{
         uint64_t cookedPrefabWrites = 0;
         // the read of the queue's next scene cooked from its file, started when none is in flight for it
         void readNextCookScene();
-        // Its file holds it: a closed scene with a file, or a loaded one without unsaved changes
-        static bool cooksFromItsFile(const SceneProject& sceneProject);
-        // The scenes background saves left to the pass (#1431): a quit or a project switch before the
-        // pass reached them cooks them then (cookWhatSavesLeft), since the project's own build reads them
+        // A closed scene with a file, a loaded one without unsaved changes, or one a background save
+        // left to the pass, changed since or not
+        bool cooksFromItsFile(const SceneProject& sceneProject) const;
+        // The scenes background saves left to the pass (#1431), until one is cooked: each cooks from
+        // its file, what the save wrote, and never edits the person may still discard. A quit or a
+        // project switch before that cooks them then (cookWhatSavesLeft): the project's own build
+        // reads them
         std::set<uint32_t> cooksLeftBySaves;
         void cookWhatSavesLeft();
         // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
