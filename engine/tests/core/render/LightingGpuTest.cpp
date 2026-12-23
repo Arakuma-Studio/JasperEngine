@@ -32,6 +32,7 @@
 #include <cmath>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace LightingGpuTest_cpp {
@@ -599,6 +600,95 @@ TEST_F(LightingGpu, GradientAmbientSphere){
     scene.setAmbientMode(AmbientMode::COLOR);
     ASSERT_TRUE(render());
     EXPECT_LE(lightingDifferenceOf(flat, readLightingTarget()).maxDiff, 2);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+    const ShadowQuality SHADOW_TIERS[] = {ShadowQuality::LOW, ShadowQuality::MEDIUM, ShadowQuality::HIGH, ShadowQuality::ULTRA};
+
+    // a closed room, 6 x 3 x 10 m inside with 0.3 m walls, no light of its own: nothing lights it but a leak
+    struct SealedRoom{
+        std::vector<std::unique_ptr<Primitive>> walls;
+
+        explicit SealedRoom(Scene& scene){
+            const float parts[][6] = {{0.0f, -0.15f, -1.0f, 6.6f, 0.3f, 10.6f}, {0.0f, 3.15f, -1.0f, 6.6f, 0.3f, 10.6f},
+                                      {0.0f, 1.5f, -6.15f, 6.6f, 3.6f, 0.3f},   {0.0f, 1.5f, 4.15f, 6.6f, 3.6f, 0.3f},
+                                      {-3.15f, 1.5f, -1.0f, 0.3f, 3.6f, 10.6f}, {3.15f, 1.5f, -1.0f, 0.3f, 3.6f, 10.6f}};
+            for (const float (&part)[6] : parts){
+                auto wall = std::make_unique<Primitive>(&scene);
+                wall->createBox(part[3], part[4], part[5]);
+                wall->setPosition(part[0], part[1], part[2]);
+                walls.push_back(std::move(wall));
+            }
+            scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+            scene.setGlobalIllumination(0.0f);
+        }
+    };
+
+    // the brightest channel of the frame and how many pixels are over 2
+    std::pair<int, int> brightestOf(const std::vector<uint8_t>& rgba){
+        int brightest = 0, lit = 0;
+        for (size_t i = 0; i + 3 < rgba.size(); i += 4){
+            const int value = std::max({(int)rgba[i], (int)rgba[i + 1], (int)rgba[i + 2]});
+            brightest = std::max(brightest, value);
+            lit += value > 2 ? 1 : 0;
+        }
+        return {brightest, lit};
+    }
+}
+
+// #1463: a wall almost parallel to the light stays in the shadow of the wall beside it, in every tier
+// and for every kind of light (a tap's receiver plane rose past the caster, and read lit through it)
+TEST_F(LightingGpu, NoLightLeaksIntoASealedRoom){
+    JASPER_REQUIRE_GPU();
+    SealedRoom room(scene);
+    camera.setPosition(0.0f, 1.5f, 2.5f);
+    camera.setTarget(0.0f, 1.4f, -3.0f);
+    Light light(&scene);
+    light.setShadows(true);
+    light.setNumCascades(1);
+    light.setShadowDistance(30.0f);
+    for (LightType type : {LightType::DIRECTIONAL, LightType::SPOT, LightType::POINT}){
+        light.setType(type);
+        light.setDirection(-0.75f, -0.45f, -0.1f);
+        light.setIntensity(type == LightType::DIRECTIONAL ? 3.0f : 200.0f);
+        light.setRange(30.0f);
+        // outside, up the same direction from the back wall's corner with the right wall
+        light.setPosition(3.0f + 0.75f * 6.0f, 1.0f + 0.45f * 6.0f, -5.9f + 0.1f * 6.0f);
+        for (ShadowQuality tier : SHADOW_TIERS){
+            scene.setShadowQuality(tier);
+            ASSERT_TRUE(render());
+            const auto [brightest, lit] = brightestOf(readLightingTarget());
+            EXPECT_LE(brightest, 2) << "light type " << (int)type << ", tier " << (int)tier << ": " << lit << " lit pixels";
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// ... and a lit surface almost parallel to the light still does not shadow itself: the ground under a
+// sun 3 to 12 degrees up draws as it does without shadows
+TEST_F(LightingGpu, GroundUnderALowSunDoesNotShadowItself){
+    JASPER_REQUIRE_GPU();
+    Primitive ground(&scene);
+    ground.createBox(40.0f, 0.5f, 40.0f);
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setIntensity(6.0f);
+    for (float degrees : {3.0f, 6.0f, 12.0f}){
+        const float elevation = degrees * 3.14159265f / 180.0f;
+        sun.setDirection(-0.8f * std::cos(elevation), -std::sin(elevation), -0.6f * std::cos(elevation));
+        sun.setShadows(false);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> unshadowed = readLightingTarget();
+        ASSERT_GT(brightestOf(unshadowed).first, 60) << degrees << " degrees: the sun lights the ground";
+        sun.setShadows(true);
+        for (ShadowQuality tier : SHADOW_TIERS){
+            scene.setShadowQuality(tier);
+            ASSERT_TRUE(render());
+            const LightingDifference acne = lightingDifferenceOf(unshadowed, readLightingTarget());
+            EXPECT_LE(acne.maxDiff, 2) << degrees << " degrees, tier " << (int)tier << ": mean " << acne.meanDiff;
+        }
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 
