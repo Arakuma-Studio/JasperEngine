@@ -16,6 +16,7 @@
 #include "CommandLine.h"
 #include "log/Logger.h"
 #include "io/AtomicFile.h"
+#include "io/FileData.h"
 #include "navigation/NavigationFindings.h"
 #include "util/FileUtils.h"
 
@@ -3066,8 +3067,11 @@ VideoCheck checkVideoPlayers(const fs::path& root) {
                 }
                 continue;
             }
-            const fs::path video = fs::path(value).is_absolute() ? jasperengine::editor::FileUtils::pathFromUtf8(value) : (assets / jasperengine::editor::FileUtils::pathFromUtf8(value)).lexically_normal();
+            fs::path video = fs::path(value).is_absolute() ? jasperengine::editor::FileUtils::pathFromUtf8(value) : (assets / jasperengine::editor::FileUtils::pathFromUtf8(value)).lexically_normal();
             std::error_code ec;
+            // "assets/video/a.webm" plays as "video/a.webm" (VideoSourceFactory::create)
+            if (const std::string stripped = jasperengine::FileData::withoutAssetsFolder(value); !stripped.empty() && !fs::is_regular_file(video, ec))
+                video = (assets / jasperengine::editor::FileUtils::pathFromUtf8(stripped)).lexically_normal();
             if (!fs::is_regular_file(video, ec)) {
                 check.findings.push_back({"videos", rel, 0, 0, "warning", "a Video Player's " + std::string(url ? "url" : "clip") + " '" + value +
                                           "' is not in the project", "video-missing"});
