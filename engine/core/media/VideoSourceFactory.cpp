@@ -12,6 +12,7 @@
 #if JASPERENGINE_VIDEO
 #include "VideoStream.h"
 #endif
+#include "io/FileData.h"
 
 #include <algorithm>
 #include <cctype>
@@ -305,6 +306,15 @@ namespace {
         return "'" + path + "': " + reason;
     }
 
+    // #1462: the Project window and the MCP tools name an asset "assets/video/a.webm", a game reads it
+    // relative to the assets folder ("video/a.webm"): a path in the first form that names no file is
+    // read in the second (a folder really named "assets" keeps working), as AnimationPlayer's clips
+    // (#532). With neither the path as written stays, for the error
+    std::string localPath(const std::string& path){
+        const std::string stripped = FileData::withoutAssetsFolder(path);
+        return !stripped.empty() && !FileData::isAssetReadable(path) && FileData::isAssetReadable(stripped) ? stripped : path;
+    }
+
     std::unique_ptr<IVideoSource> createLocal(const std::string& path, const VideoSourceFactory::Options& options){
         std::string openError;
         std::shared_ptr<MediaByteSource> bytes = MediaByteSource::openFile(path, openError);
@@ -459,7 +469,7 @@ std::unique_ptr<IVideoSource> VideoSourceFactory::create(const std::string& path
 #endif
         return std::make_unique<CachedUrlSource>(pathOrUrl, options);
     }
-    return createLocal(pathOrUrl, options);
+    return createLocal(localPath(pathOrUrl), options);
 }
 
 std::unique_ptr<IVideoSource> VideoSourceFactory::createPlatform(std::shared_ptr<MediaByteSource> bytes, const Options& options){

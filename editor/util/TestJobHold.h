@@ -18,4 +18,12 @@ namespace jasperengine::editor {
         return std::filesystem::exists(projectRoot / file, ec);
     }
 
+    // The same for the cook queue's texture cooks (JASPER_TEST_TEXTURE_COOK_HOLD)
+    inline bool testTextureCookHeld(const std::filesystem::path& projectRoot) {
+        static const char* const file = std::getenv("JASPER_TEST_TEXTURE_COOK_HOLD");
+        if (!file || !*file || projectRoot.empty()) return false;
+        std::error_code ec;
+        return std::filesystem::exists(projectRoot / file, ec);
+    }
+
 }

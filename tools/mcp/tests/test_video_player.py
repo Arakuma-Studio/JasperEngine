@@ -318,6 +318,10 @@ async def test_material_override_every_frame(ed: Editor):
         "targetMaterialProperty": "", "isLooping": True, "audioOutputMode": "none"}})
     got = (await ed.call("get_entity", scene=scene, entity=player, components=["videoplayer"]))["components"]["videoplayer"]
     ed.check_eq((got["renderMode"], got["targetMaterialProperty"]), ("material_override", ""), f"an empty property: {got}")
+    # a custom shader's texture takes no video link: the refusal names this route (#1472)
+    refused = await ed.call_raw("set_properties", {"scene": scene, "entity": cube, "values": {
+        "mesh": {"submeshes[0].material.shaderTextures.u_tex": f"video|{player}"}}})
+    ed.check(refused.is_error and 'material_override with targetMaterialProperty "u_tex"' in refused.text, f"the refusal: {refused.text}")
     await probe_script(ed, scene, player)
     await ed.call("save_scene", scene=scene)
     cursor = (await ed.call("read_console", limit=1))["next_cursor"]
@@ -488,11 +492,13 @@ async def test_cli_check_videos(ed: Editor):
     named; the H.264 clips of the other scenes give nothing. Plain text names the Video Players."""
     install_clip(ed, "vp9_opus_160x90.webm", "assets/video/vp9.webm")
     install_clip(ed, MOOV_END, "assets/video/late.mp4")
+    install_clip(ed, FAST, "video/plain.mp4")
     await ed.call("sync_files")
     made = await ed.call("create_scene", name="VideoCheck", type="2D", path="scenes/VideoCheck")
     scene = made["scene"]["id"]
     for name, values in (("Vp9", {"clip": "assets/video/vp9.webm"}),
                          ("Late", {"source": "url", "url": "assets/video/late.mp4"}),
+                         ("Prefixed", {"clip": "assets/video/plain.mp4"}),  # plays as video/plain.mp4 (#1462)
                          ("Gone", {"clip": "assets/video/gone.mp4"})):
         made = await ed.call("create_entity", scene=scene, type="video_player", name=name)
         await ed.call("set_properties", scene=scene, entity=made["entity_id"], values={"videoplayer": values})
@@ -515,7 +521,8 @@ async def test_cli_check_videos(ed: Editor):
              f"for the Apple platforms: {findings}")
     ed.check(("video-not-faststart-url", "assets/video/late.mp4") in codes, f"the moov-at-end url: {findings}")
     ed.check(("video-missing", "assets/video/gone.mp4") in codes, f"the missing clip: {findings}")
-    ed.check(data["checked"].get("videos", 0) >= 3, f"the Video Players counted: {data['checked']}")
+    ed.check(not any(m == "assets/video/plain.mp4" for _, m in codes), f"a clip that plays without its assets/ is not missing: {findings}")
+    ed.check(data["checked"].get("videos", 0) >= 4, f"the Video Players counted: {data['checked']}")
 
     r = subprocess.run(harness.editor_command() + ["check", "--project", str(ed.project), "--videos"], cwd=str(ed.project),
                        capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)

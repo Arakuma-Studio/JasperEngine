@@ -518,7 +518,8 @@ bool mcp::McpValues::shaderTexturesFromJson(Project* project, SceneProject* scen
         // for these slots (a camera's texture goes in a material's baseColorTexture, ...)
         if (camera != NULL_ENTITY || CameraTextureLink::isCameraTexture(texture) || texture.isFramebuffer()) {
             error = uniform + ": a shader texture is an image path; a camera's render texture goes in a built-in "
-                    "material texture (baseColorTexture, emissiveTexture) or a UI image's texture.";
+                    "material texture (baseColorTexture, emissiveTexture) or a UI image's texture; a video goes here by its Video "
+                    "Player's renderMode material_override with targetMaterialProperty \"" + uniform + "\".";
             return false;
         }
         if (texture.empty()) continue; // null: the manifest default

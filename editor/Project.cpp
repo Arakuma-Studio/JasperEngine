@@ -9857,7 +9857,7 @@ bool editor::Project::hasMissingCookedScenes() const {
 }
 
 bool editor::Project::cookMissingScene(SceneProject& sceneProject) {
-    if (sceneProject.scene) {
+    if (sceneProject.scene && !cooksFromItsFile(sceneProject)) {
         writeCookedScene(&sceneProject, 0, false);
         return true;
     }
@@ -10037,11 +10037,9 @@ void editor::Project::cookWhatSavesLeft(bool discardPrefabs) {
 }
 
 bool editor::Project::cooksFromItsFile(const SceneProject& sceneProject) const {
-    // a loaded scene its file holds: just saved, or not changed since it opened (#1431: the text a
-    // large one's cook made of it was one step of half a second, right after its save). One a
-    // background save left to the pass cooks what that save wrote, not the edits made since
-    return !sceneProject.filepath.empty() &&
-           (!sceneProject.scene || !sceneProject.isModified || cooksLeftBySaves.count(sceneProject.id) != 0);
+    // open or not, changed since or not: unsaved edits may still be discarded, and the project's own
+    // build would keep them (#1457). (#1431: nor is a large open scene's text made in one step)
+    return !sceneProject.filepath.empty();
 }
 
 void editor::Project::readNextCookScene() {
@@ -10177,9 +10175,8 @@ void editor::Project::stepCookPass(double budgetMs) {
 
 bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked) {
     cooked = false;
-    // a loaded scene with unsaved changes is cooked as a save would write it (writeCookedScene's
-    // withAuthoredScene), from its text; a closed one, one its file holds and one a background save
-    // left to the pass, from that file
+    // a scene never saved is cooked as a save would write it (writeCookedScene's withAuthoredScene),
+    // from its text; any other from its file
     const bool loaded = sceneProject.scene != nullptr;
     const bool authored = !cooksFromItsFile(sceneProject);
     cookPass.workThisStep |= authored ? CookLoaded : CookClosed;
@@ -10405,11 +10402,14 @@ void editor::Project::configureGenerator() {
 }
 
 std::vector<editor::SceneScriptSource> editor::Project::prepareScriptBuild() {
+    bool cookedAny = false;
     for (SceneProject& sceneProject : scenes) {
         if (!sceneProject.scene) continue;
+        // (the scripts to build are those of the scene as it is, its cook what its file holds)
         updateSceneCppScripts(&sceneProject);
-        writeCookedScene(&sceneProject);
+        cookedAny = cookMissingScene(sceneProject) || cookedAny;
     }
+    if (cookedAny) writeCookedPrefabs();
     writeMissingCookedScenes();
     configureGenerator();
     generatedSourcesDirty.store(false);
