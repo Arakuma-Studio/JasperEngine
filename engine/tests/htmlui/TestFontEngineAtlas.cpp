@@ -314,7 +314,7 @@ TEST(TestFontEngine, StaticTextOfTheFirstFrameIsDrawnAsLater){
     // first: in normal play (distance glyphs from the background lane, the text drawn again once they are there) and at a
     // fixed step (glyphs waited for, nothing drawn again). (Red before at a fixed step: a new job's "no room in frame"
     // marker was 0, so frame 0 put every glyph off: the outline and the blur stayed on the CPU path and a blurred
-    // text-shadow was missing, for good.)
+    // text-shadow stayed weaker, for good.)
     JASPER_REQUIRE_GPU();
     S16On s16;
     struct Clock {
