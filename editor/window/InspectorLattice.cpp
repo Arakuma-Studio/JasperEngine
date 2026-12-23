@@ -5,6 +5,9 @@
 // its bindings and bake, its follower and its tracks.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "component/MeshComponent.h"
 #include "component/LatticeFollowerComponent.h"
@@ -184,7 +187,6 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     settingsOutside.enumEntries = &entriesLatticeOutside;
     settingsOutside.help = "What happens to vertices outside the cage: Fade eases the deformation out over Fade Distance, Extend carries the border's deformation on.";
     RowSettings settingsFade;
-    settingsFade.secondColSize = 6 * ImGui::GetFontSize();
     settingsFade.help = "Distance outside the cage, in lattice units (the cage is 1 across), over which the deformation fades to nothing. 0 cuts it at the border.";
 
     beginTable(cpType, getLabelSize("Interpolation"), "lattice_main");
@@ -198,7 +200,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
             break;
         }
     }
-    propertyHeader("Resolution", -1, false, false);
+    propertyHeader("Resolution", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Vector3));
     {
         const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
         const float fieldWidth = std::max(1.0f, (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f);
@@ -262,20 +264,19 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
         const int i = index % lattice.resolutionX;
         const int j = (index / lattice.resolutionX) % lattice.resolutionY;
         const int k = index / (lattice.resolutionX * lattice.resolutionY);
-        propertyHeader("Point", -1, false, false);
+        propertyHeader("Point", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
         ImGui::Text("(%d, %d, %d)  index %d", i, j, k, index);
 
         prefabRowProperty = "offsets[" + std::to_string(index) + "]";
         const Vector3 current = (size_t)index < lattice.offsets.size() ? lattice.offsets[index] : Vector3::ZERO;
-        propertyHeader("Offset", -1, false, false);
+        propertyHeader("Offset", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Vector3));
         float value[3] = {current.x, current.y, current.z};
         if (latticeOffsetEditing){
             value[0] = latticeOffsetPending.x;
             value[1] = latticeOffsetPending.y;
             value[2] = latticeOffsetPending.z;
         }
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::DragFloat3("##lattice_point_offset", value, 0.005f, 0.0f, 0.0f, "%.3f")){
+        if (editor::inspectorrow::dragVector("##lattice_point_offset", value, 3, 0.005f, "%.3f")){
             latticeOffsetPending = Vector3(value[0], value[1], value[2]);
         }
         if (ImGui::IsItemActivated()){
@@ -295,15 +296,20 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     endTable();
 
     {
-        const float spacing = ImGui::GetStyle().ItemSpacing.x;
-        const float buttonWidth = std::max(1.0f, (ImGui::GetContentRegionAvail().x - spacing) / 2.0f);
+        // two to a line, or one where a label would not fit
+        const char* const labels[] = {ICON_FA_ROTATE_LEFT " Reset Selected", ICON_FA_OBJECT_GROUP " Select All", ICON_FA_XMARK " Select None"};
+        float widest = 0.0f;
+        for (const char* label : labels) widest = std::max(widest, editor::textfit::buttonWidth(label));
+        const float room = ImGui::GetContentRegionAvail().x;
+        const float pair = (room - ImGui::GetStyle().ItemSpacing.x) / 2.0f;
+        const float buttonWidth = pair >= widest ? pair : room;
         ImGui::BeginDisabled(selected.empty());
         if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset Selected", ImVec2(buttonWidth, 0))){
             std::string error;
             reportLatticeEdit(LatticeEditorOps::resetPoints(project, sceneId, entity, selected, &error), error);
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        if (buttonWidth < room) ImGui::SameLine();
         if (ImGui::Button(ICON_FA_ROTATE_LEFT " Reset All", ImVec2(buttonWidth, 0))){
             std::string error;
             reportLatticeEdit(LatticeEditorOps::resetPoints(project, sceneId, entity, {}, &error), error);
@@ -313,7 +319,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
             // the Scene view draws only when asked: show the selected points now
             sceneProject->needUpdateRender = true;
         }
-        ImGui::SameLine();
+        if (buttonWidth < room) ImGui::SameLine();
         ImGui::BeginDisabled(selected.empty());
         if (ImGui::Button(ICON_FA_XMARK " Select None", ImVec2(buttonWidth, 0))){
             LatticeEditorOps::setSelectedPoints(sceneId, entity, {});
@@ -325,7 +331,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     {
         LatticeFalloff& falloff = LatticeEditorOps::falloff();
         beginTable(cpType, getLabelSize("Falloff Radius"), "lattice_falloff");
-        propertyHeader("Falloff", -1, false, false);
+        propertyHeader("Falloff", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
         if (ImGui::Checkbox("##lattice_falloff_enabled", &falloff.enabled)){
             sceneProject->needUpdateRender = true;
         }
@@ -335,10 +341,10 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-1);
             int curve = (int)falloff.curve;
-            if (ImGui::Combo("##lattice_falloff_curve", &curve, curves, IM_ARRAYSIZE(curves))){
+            if (editor::textfit::combo("##lattice_falloff_curve", &curve, curves, IM_ARRAYSIZE(curves))){
                 falloff.curve = (LatticeFalloffCurve)curve;
             }
-            propertyHeader("Falloff Radius", -1, false, false);
+            propertyHeader("Falloff Radius", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Number));
             ImGui::SetNextItemWidth(-1);
             if (ImGui::DragFloat("##lattice_falloff_radius", &falloff.radius, 0.01f, 0.01f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)){
                 sceneProject->needUpdateRender = true;
@@ -369,16 +375,16 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     // ---- Presets: on the selected points, all of them when none is selected
     ImGui::SeparatorText("Presets");
     beginTable(cpType, getLabelSize("Toward"), "lattice_presets");
-    propertyHeader("Preset", -1, false, false);
+    propertyHeader("Preset", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
     ImGui::SetNextItemWidth(-1);
     int presetIndex = (int)latticePreset.preset;
-    if (ImGui::Combo("##lattice_preset", &presetIndex, latticePresetLabels, IM_ARRAYSIZE(latticePresetLabels))){
+    if (editor::textfit::combo("##lattice_preset", &presetIndex, latticePresetLabels, IM_ARRAYSIZE(latticePresetLabels))){
         latticePreset.preset = (lattice::LatticePreset)presetIndex;
     }
-    propertyHeader("Axis", -1, false, false);
+    propertyHeader("Axis", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Number));
     ImGui::SetNextItemWidth(-1);
     int axisIndex = (int)latticePreset.axis;
-    if (ImGui::Combo("##lattice_preset_axis", &axisIndex, latticeAxisLabels, IM_ARRAYSIZE(latticeAxisLabels))){
+    if (editor::textfit::combo("##lattice_preset_axis", &axisIndex, latticeAxisLabels, IM_ARRAYSIZE(latticeAxisLabels))){
         latticePreset.axis = (lattice::LatticeAxis)axisIndex;
         // toward defaults to the next axis
         if (latticePreset.toward == latticePreset.axis){
@@ -387,20 +393,20 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     }
     const bool hasToward = latticePreset.preset == lattice::LatticePreset::BEND || latticePreset.preset == lattice::LatticePreset::SHEAR;
     if (hasToward){
-        propertyHeader("Toward", -1, false, false);
+        propertyHeader("Toward", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Number));
         ImGui::SetNextItemWidth(-1);
         int towardIndex = (int)latticePreset.toward;
-        if (ImGui::Combo("##lattice_preset_toward", &towardIndex, latticeAxisLabels, IM_ARRAYSIZE(latticeAxisLabels))){
+        if (editor::textfit::combo("##lattice_preset_toward", &towardIndex, latticeAxisLabels, IM_ARRAYSIZE(latticeAxisLabels))){
             latticePreset.toward = (lattice::LatticeAxis)towardIndex;
         }
     }
     const bool degrees = latticePreset.preset == lattice::LatticePreset::TWIST || latticePreset.preset == lattice::LatticePreset::BEND;
-    propertyHeader("Amount", -1, false, false);
+    propertyHeader("Amount", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Number));
     ImGui::SetNextItemWidth(-1);
     ImGui::DragFloat("##lattice_preset_amount", &latticePreset.amount, degrees ? 0.5f : 0.005f, 0.0f, 0.0f, degrees ? "%.1f deg" : "%.3f");
     if (!std::isfinite(latticePreset.amount)) latticePreset.amount = 0.0f;
     if (latticePreset.preset == lattice::LatticePreset::NOISE){
-        propertyHeader("Seed", -1, false, false);
+        propertyHeader("Seed", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Number));
         ImGui::SetNextItemWidth(-1);
         int seed = (int)latticePreset.seed;
         if (ImGui::DragInt("##lattice_preset_seed", &seed, 1.0f, 0, INT32_MAX)){
@@ -427,7 +433,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     ImGui::SeparatorText("Poses");
     beginTable(cpType, getLabelSize("Poses"), "lattice_poses_header");
     prefabRowProperty = "poses";
-    propertyHeader("Poses", -1, false, false);
+    propertyHeader("Poses", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Save Current As..."));
     ImGui::Text("%zu", lattice.poses.size());
     const float posesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Save Current As...##lattice_pose_save", posesArrowWidth)){
@@ -453,7 +459,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
         const std::string name = latticePoseName;
         const bool exists = std::any_of(lattice.poses.begin(), lattice.poses.end(), [&name](const LatticePose& pose){ return pose.name == name; });
         if (latticePoseRenaming.empty() && exists){
-            ImGui::TextDisabled("Overwrites the pose of that name");
+            editor::inspectornotes::dim("Overwrites the pose of that name");
         }
         ImGui::BeginDisabled(name.empty() || (!latticePoseRenaming.empty() && exists && name != latticePoseRenaming));
         if (ImGui::Button("OK", ImVec2(6 * ImGui::GetFontSize(), 0)) || (entered && !name.empty())){
@@ -483,17 +489,22 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
         for (size_t p = 0; p < lattice.poses.size(); p++){
             const std::string name = lattice.poses[p].name;
             ImGui::PushID((int)p);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(name.empty() ? "(unnamed)" : name.c_str());
-            if ((int)lattice.poses[p].offsets.size() != pointCount){
-                ImGui::SameLine();
-                ImGui::TextDisabled("(%zu points, resampled)", lattice.poses[p].offsets.size());
-            }
             const ImGuiStyle& style = ImGui::GetStyle();
             const float iconWidth = ImGui::GetFrameHeight();
             const float applyWidth = ImGui::CalcTextSize("Apply").x + style.FramePadding.x * 2.0f;
             const float trailing = applyWidth + iconWidth * 3.0f + style.ItemSpacing.x * 3.0f;
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - trailing));
+            // the name, then its buttons at the right end of the line, or under it where they leave it no room
+            const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+            const float beside = ImGui::GetContentRegionAvail().x - trailing - style.ItemSpacing.x;
+            const bool oneLine = beside >= 5.0f * ImGui::GetFontSize();
+            const std::string shown = (name.empty() ? std::string("(unnamed)") : name) +
+                                      ((int)lattice.poses[p].offsets.size() != pointCount ? "  (resampled)" : "");
+            ImGui::AlignTextToFramePadding();
+            editor::textfit::text(shown.c_str(), oneLine ? beside : 0.0f);
+            if ((int)lattice.poses[p].offsets.size() != pointCount){
+                ImGui::SetItemTooltip("%s: made at another resolution, with %zu points; applying it resamples them", name.c_str(), lattice.poses[p].offsets.size());
+            }
+            if (oneLine) ImGui::SameLine(right - trailing);
             std::string error;
             if (ImGui::Button("Apply")){
                 reportLatticeEdit(LatticeEditorOps::applyPose(project, sceneId, entity, name, 1.0f, &error), error);
@@ -523,7 +534,7 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
                 const bool entered = ImGui::InputText("##lattice_pose_rename_input", latticePoseName, sizeof(latticePoseName), ImGuiInputTextFlags_EnterReturnsTrue);
                 const std::string newName = latticePoseName;
                 const bool taken = newName != name && std::any_of(lattice.poses.begin(), lattice.poses.end(), [&newName](const LatticePose& pose){ return pose.name == newName; });
-                if (taken) ImGui::TextDisabled("Another pose has that name");
+                if (taken) editor::inspectornotes::dim("Another pose has that name");
                 ImGui::BeginDisabled(newName.empty() || taken);
                 if (ImGui::Button("OK", ImVec2(6 * ImGui::GetFontSize(), 0)) || (entered && !newName.empty() && !taken)){
                     if (newName != name){
@@ -544,20 +555,12 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
     }
 
     // ---- Jiggle (play mode only)
-    const float subsectionIndent = 10.0f;
     ImGui::Spacing();
-    ImGui::Indent(subsectionIndent);
-    ImGui::PushStyleColor(ImGuiCol_Header, Theme::Colors::NestedHeader);
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, Theme::Colors::NestedHeaderHovered);
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, Theme::Colors::NestedHeaderActive);
-    const bool jiggleOpen = ImGui::CollapsingHeader("Jiggle##lattice_jiggle");
-    ImGui::PopStyleColor(3);
-    ImGui::Unindent(subsectionIndent);
+    const bool jiggleOpen = Theme::foldoutHeader("Jiggle##lattice_jiggle");
     if (jiggleOpen){
         RowSettings settingsJiggle;
         settingsJiggle.help = "Springs on every point that wobble when the lattice moves or is poked (play mode only).";
         RowSettings settingsFloat;
-        settingsFloat.secondColSize = 6 * ImGui::GetFontSize();
         RowSettings settingsAnchor;
         settingsAnchor.enumEntries = &entriesLatticeJiggleAnchor;
         settingsAnchor.help = "Face that stays still (the base of a jelly); the opposite face moves the most.";
@@ -586,7 +589,8 @@ void editor::InspectorWindow::drawLatticeComponent(ComponentType cpType, ScenePr
         std::string targetName = scene->getEntityName(target);
         if (targetName.empty()) targetName = "GameObject " + std::to_string(target);
         ImGui::PushID((int)target);
-        if (ImGui::Selectable((std::string(ICON_FA_CIRCLE_DOT " ") + targetName).c_str())){
+        const std::string shownTarget = editor::textfit::line(std::string(ICON_FA_CIRCLE_DOT " ") + targetName, ImGui::GetContentRegionAvail().x) + "##target";
+        if (ImGui::Selectable(shownTarget.c_str())){
             project->clearSelectedEntities(sceneId);
             project->addSelectedEntity(sceneId, target);
         }
@@ -664,7 +668,7 @@ static void drawLatticeBakeRow(editor::Project* project, editor::SceneProject* s
     }
     bool clicked = false;
     ImGui::BeginDisabled(!canBake);
-    clicked = ImGui::Button(ICON_FA_FILE_EXPORT " Bake Deformation##lattice_bake", ImVec2(-FLT_MIN, 0));
+    clicked = editor::textfit::button(ICON_FA_FILE_EXPORT " Bake Deformation##lattice_bake", ImVec2(-FLT_MIN, 0));
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
         ImGui::SetTooltip("%s", canBake ? "Writes the current deformation into a new model file next to the original (<name>_lattice.glb), "
@@ -720,7 +724,6 @@ void editor::InspectorWindow::drawLatticeModifierComponent(ComponentType cpType,
     RowSettings settingsSubdivisions;
     settingsSubdivisions.intMin = 1;
     settingsSubdivisions.intMax = 64;
-    settingsSubdivisions.secondColSize = 6 * ImGui::GetFontSize();
     settingsSubdivisions.help = "A sprite's quad becomes an n x n grid while a lattice deforms it, so it can bend smoothly.";
 
     beginTable(cpType, getLabelSize("Include Children"), "lattice_modifier_main");
@@ -745,7 +748,7 @@ void editor::InspectorWindow::drawLatticeModifierComponent(ComponentType cpType,
     ImGui::SeparatorText("Bindings");
     beginTable(cpType, getLabelSize("Bindings"), "lattice_bindings_header");
     prefabRowProperty = "bindings";
-    propertyHeader("Bindings", -1, false, false);
+    propertyHeader("Bindings", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Binding"));
     ImGui::Text("%zu", modifier.bindings.size());
     const float bindingsArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Binding##lattice_binding_add", bindingsArrowWidth)){
@@ -874,7 +877,6 @@ void editor::InspectorWindow::drawLatticeModifierComponent(ComponentType cpType,
         settingsLattice.excludeEntities = {entity};
         settingsLattice.help = "The lattice GameObject; drag one from the Hierarchy or pick it.";
         RowSettings settingsWeight;
-        settingsWeight.secondColSize = 6 * ImGui::GetFontSize();
         settingsWeight.help = "Scales this lattice's deformation, 0 to 2.";
         RowSettings settingsStage;
         settingsStage.enumEntries = &entriesLatticeStage;
@@ -882,7 +884,6 @@ void editor::InspectorWindow::drawLatticeModifierComponent(ComponentType cpType,
         RowSettings settingsSubmesh;
         settingsSubmesh.intMin = -1;
         settingsSubmesh.intMax = 255;
-        settingsSubmesh.secondColSize = 6 * ImGui::GetFontSize();
         settingsSubmesh.help = "Only this submesh (material slot); -1 deforms all of them.";
         RowSettings settingsMask;
         settingsMask.enumEntries = &entriesLatticeMask;
@@ -933,7 +934,6 @@ void editor::InspectorWindow::drawLatticeFollowerComponent(ComponentType cpType,
     settingsRest.excludeEntities = subtree;
     settingsRest.help = "Where this GameObject stands undeformed: it is placed where the lattice moves that spot. Not this GameObject or one below it.";
     RowSettings settingsWeight;
-    settingsWeight.secondColSize = 6 * ImGui::GetFontSize();
 
     beginTable(cpType, getLabelSize("Apply Rotation"), "lattice_follower");
     propertyRow(RowPropertyType::LocalEntity, cpType, "lattice", "Lattice", sceneProject, entities, settingsLattice);

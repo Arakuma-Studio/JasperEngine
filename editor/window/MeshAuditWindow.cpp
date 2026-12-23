@@ -14,11 +14,15 @@
 #include "pose/PoseRigProvider.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
+#include "window/widget/FitTable.h"
 
 #include "imgui.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <set>
 #include <vector>
 
@@ -101,8 +105,8 @@ void MeshAuditWindow::show(){
         ImGui::SetNextWindowFocus();
         focusRequested = false;
     }
-    // wide enough for every column and the issues; a narrower window scrolls sideways
-    ImGui::SetNextWindowSize(ImVec2(std::min(1320.0f, ImGui::GetMainViewport()->WorkSize.x * 0.95f), 480.0f), ImGuiCond_FirstUseEver);
+    // wide enough for every column and the issues; a narrower window drops the least needed columns
+    ImGui::SetNextWindowSize(ImVec2(std::min(Theme::dpi(1320.0f), ImGui::GetMainViewport()->WorkSize.x * 0.95f), Theme::dpi(480.0f)), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen)){
         ImGui::End();
         return;
@@ -112,23 +116,25 @@ void MeshAuditWindow::show(){
         rescan();
 
     static const char* const platforms[] = {"Desktop", "Mobile", "Web"};
-    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+    responsive::Flow row;
+    row.next(responsive::em(8.0f) + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Platform").x);
+    ImGui::SetNextItemWidth(responsive::em(8.0f));
     if (ImGui::Combo("Platform", &platform, platforms, 3)){
         for (const ModelAuditRow& row : rows)
             ModelCookQueue::get().request(row.assetPath, (ModelFamily)platform, ModelCookQueue::Background);
         scanned = false;
     }
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_ARROWS_ROTATE " Rescan");
     if (ImGui::Button(ICON_FA_ARROWS_ROTATE " Rescan")) scanned = false;
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(220.0f));
-    ImGui::InputTextWithHint("##audit_filter", "Filter by path", filter, sizeof(filter));
-    ImGui::SameLine();
-    ImGui::RadioButton("All", &scope, 0);
-    ImGui::SameLine();
-    ImGui::RadioButton("Problems", &scope, 1);
-    ImGui::SameLine();
-    ImGui::RadioButton("In the open scene", &scope, 2);
+    const float filterWidth = row.fieldWidth(responsive::em(15.0f));
+    row.next(filterWidth);
+    ImGui::SetNextItemWidth(filterWidth);
+    ImGui::InputTextWithHint("##audit_filter", ICON_FA_MAGNIFYING_GLASS " Search by path", filter, sizeof(filter));
+    const char* const scopes[] = {"All", "Problems", "In the open scene"};
+    for (int i = 0; i < 3; i++){
+        row.nextCheckbox(scopes[i]);
+        ImGui::RadioButton(scopes[i], &scope, i);
+    }
 
     // the scope's models
     std::set<std::string> sceneModels;
@@ -159,39 +165,41 @@ void MeshAuditWindow::show(){
         download += row.downloadBytes();
         sourceDownload += row.header.fileBytes;
     }
-    ImGui::Text("%zu models: %lld tris | memory %s | download %s (sources %s)", shown.size(), triangles, ModelAudit::formatBytes(memory).c_str(),
+    ImGui::TextWrapped("%zu models: %lld tris | memory %s | download %s (sources %s)", shown.size(), triangles, ModelAudit::formatBytes(memory).c_str(),
                 ModelAudit::formatBytes(download).c_str(), ModelAudit::formatBytes(sourceDownload).c_str());
 
-    const ImGuiTableFlags flags = ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
-                                  ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
-    // the numbers keep the width of their whole header (its sort arrow too) or of a long value;
-    // Path and Issue share the rest, and have a floor below which the table scrolls sideways
-    struct FixedColumn { const char* name; const char* longest; ImGuiTableColumnFlags flags; };
-    const ImGuiTableColumnFlags descending = ImGuiTableColumnFlags_PreferSortDescending;
-    const FixedColumn numbers[] = {{"Triangles", "12,345,678", ImGuiTableColumnFlags_DefaultSort | descending}, {"Vertices", "12,345,678", descending},
-                                   {"Duplicate %", "100%", descending}, {"ACMR", "3.00", descending}, {"Overdraw", "12.34", descending},
-                                   {"Memory", "1023.9 MB", descending}, {"Download", "1023.9 MB", descending}, {"LODs", "3", descending},
-                                   {"Status", "not cooked", 0}};
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float arrow = ImGui::GetFontSize() + style.ItemInnerSpacing.x;
-    float fixedWidth = 0.0f;
-    std::vector<float> widths;
-    for (const FixedColumn& column : numbers){
-        widths.push_back(std::max(ImGui::CalcTextSize(column.name).x + arrow, ImGui::CalcTextSize(column.longest).x));
-        fixedWidth += widths.back() + style.CellPadding.x * 2.0f;
+    if (rows.empty()){
+        responsive::emptyState(ICON_FA_CUBES, "No models", "Import a glTF, FBX or OBJ file: its cost and what to fix in it show here.");
+        ImGui::End();
+        return;
     }
-    const float pathFloor = ImGui::GetFontSize() * 16.0f, issueFloor = ImGui::GetFontSize() * 24.0f;
-    const float innerWidth = std::max(ImGui::GetContentRegionAvail().x, fixedWidth + pathFloor + issueFloor);
-    if (ImGui::BeginTable("mesh_audit", 11, flags, ImVec2(0.0f, 0.0f), innerWidth)){
-        ImGui::TableSetupScrollFreeze(1, 1);
-        ImGui::TableSetupColumn("Path", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoHide, 3.0f);
-        for (size_t c = 0; c < widths.size(); c++)
-            ImGui::TableSetupColumn(numbers[c].name, ImGuiTableColumnFlags_WidthFixed | numbers[c].flags, widths[c]);
-        ImGui::TableSetupColumn("Issue", ImGuiTableColumnFlags_WidthStretch, 4.0f);
-        ImGui::TableHeadersRow();
+    if (shown.empty()){
+        textfit::wrappedDisabled(scope == 1 && needle.empty() ? "No problems found." : "No model matches.");
+        ImGui::End();
+        return;
+    }
+
+    const ImGuiTableFlags flags = ImGuiTableFlags_Sortable | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable |
+                                  ImGuiTableFlags_BordersInnerV;
+    const ImGuiTableColumnFlags number = ImGuiTableColumnFlags_PreferSortDescending;
+    FitTable table("mesh_audit", {{"Path", 12.0f, FitTable::MAIN},
+                                  {"Triangles", 5.0f, 80, number},
+                                  {"Vertices", 5.0f, 50, number},
+                                  {"Duplicate %", 5.0f, 20, number},
+                                  {"ACMR", 3.0f, 10, number},
+                                  {"Overdraw", 4.0f, 30, number},
+                                  {"Memory", 5.0f, 70, number},
+                                  {"Download", 5.0f, 60, number},
+                                  {"LODs", 3.0f, 40, number},
+                                  {"Status", 5.5f, 45},
+                                  {"Issue", 14.0f, 90, ImGuiTableColumnFlags_WidthStretch}});
+    table.sortedBy(sortColumn, sortAscending);
+    if (table.begin(flags)){
         auto cooked = [](const ModelAuditRow* r){ return r->hasState && r->state.status == ModelCookStatus::Cooked; };
         if (ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0){
             const ImGuiTableColumnSortSpecs& spec = sort->Specs[0];
+            sortColumn = spec.ColumnIndex;
+            sortAscending = spec.SortDirection == ImGuiSortDirection_Ascending;
             auto value = [&](const ModelAuditRow* r) -> double {
                 switch (spec.ColumnIndex){
                     case 1: return (double)r->triangles();
@@ -222,27 +230,67 @@ void MeshAuditWindow::show(){
             for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; i++){
                 const ModelAuditRow& row = *shown[(size_t)i];
                 ImGui::PushID(i);
-                ImGui::TableNextRow();
+                auto value = [&](int column) -> std::string {
+                    char text[32] = "";
+                    switch (column){
+                        case 0: return row.projectPath;
+                        case 1: return std::to_string(row.triangles());
+                        case 2: return std::to_string(row.vertices());
+                        case 3: if (cooked(&row)) std::snprintf(text, sizeof(text), "%.0f%%", row.state.record.duplicatePercent); return text;
+                        case 4: if (cooked(&row)) std::snprintf(text, sizeof(text), "%.2f", row.state.record.after.acmr); return text;
+                        case 5: if (cooked(&row)) std::snprintf(text, sizeof(text), "%.2f", row.state.record.after.overdraw); return text;
+                        case 6: return ModelAudit::formatBytes(row.memoryBytes());
+                        case 7: return ModelAudit::formatBytes(row.downloadBytes());
+                        case 8: return std::to_string(row.lodLevels());
+                        case 9: return row.status();
+                        default: {
+                            std::string all;
+                            for (const ModelIssue& issue : row.issues) all += (all.empty() ? "" : "\n") + issue.message;
+                            return all;
+                        }
+                    }
+                };
+                table.nextRow(value);
                 ImGui::TableSetColumnIndex(0);
                 const bool error = std::any_of(row.issues.begin(), row.issues.end(), [](const ModelIssue& issue){ return issue.severity == "error"; });
-                if (ImGui::Selectable((std::string(error ? ICON_FA_TRIANGLE_EXCLAMATION " " : "") + row.projectPath).c_str(), false,
-                                      ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
+                bool cut = false;
+                const std::string mark = error ? ICON_FA_TRIANGLE_EXCLAMATION " " : "";
+                const std::string label = mark + FitTable::label(row.projectPath, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(mark.c_str()).x, row.projectPath, true, &cut);
+                if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap))
                     project->setInspectedAssets({fs::path(row.projectPath)});
-                ImGui::TableSetColumnIndex(1); ImGui::Text("%lld", row.triangles());
-                ImGui::TableSetColumnIndex(2); ImGui::Text("%lld", row.vertices());
-                ImGui::TableSetColumnIndex(3); if (cooked(&row)) ImGui::Text("%.0f%%", row.state.record.duplicatePercent);
-                ImGui::TableSetColumnIndex(4); if (cooked(&row)) ImGui::Text("%.2f", row.state.record.after.acmr);
-                ImGui::TableSetColumnIndex(5); if (cooked(&row)) ImGui::Text("%.2f", row.state.record.after.overdraw);
-                ImGui::TableSetColumnIndex(6); ImGui::TextUnformatted(ModelAudit::formatBytes(row.memoryBytes()).c_str());
-                ImGui::TableSetColumnIndex(7); ImGui::TextUnformatted(ModelAudit::formatBytes(row.downloadBytes()).c_str());
-                ImGui::TableSetColumnIndex(8); ImGui::Text("%d", row.lodLevels());
-                ImGui::TableSetColumnIndex(9); ImGui::TextUnformatted(row.status().c_str());
-                ImGui::TableSetColumnIndex(10);
+                if (cut && !table.anyLeftOut() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", row.projectPath.c_str());
+                // the fixes are here too: the Issue column goes in a narrow window
+                if (ImGui::BeginPopupContextItem("##audit_row")){
+                    if (ImGui::MenuItem("Show in Inspector")) project->setInspectedAssets({fs::path(row.projectPath)});
+                    if (ImGui::MenuItem("Copy Path")) ImGui::SetClipboardText(row.projectPath.c_str());
+                    bool first = true;
+                    for (const ModelIssue& issue : row.issues){
+                        if (issue.fix == ModelIssue::Fix::None) continue;
+                        if (first) ImGui::Separator();
+                        first = false;
+                        if (ImGui::MenuItem(issue.fixLabel.c_str())){
+                            fixRow = &row;
+                            fixIssue = &issue;
+                        }
+                        ImGui::SetItemTooltip("%s", issue.message.c_str());
+                    }
+                    ImGui::EndPopup();
+                }
+                for (int column = 1; column < 10; column++){
+                    if (ImGui::TableSetColumnIndex(column)) table.text(value(column));
+                }
+                if (!ImGui::TableSetColumnIndex(10)){
+                    ImGui::PopID();
+                    continue;
+                }
                 int number = 1;
                 for (const ModelIssue& issue : row.issues){
                     if (issue.fix == ModelIssue::Fix::None) continue;
+                    const std::string fix = std::to_string(number) + ". " + issue.fixLabel;
+                    // (the ones without room are in the row's menu)
+                    if (textfit::buttonWidth(fix.c_str()) > ImGui::GetContentRegionAvail().x) break;
                     ImGui::PushID(number);
-                    if (ImGui::SmallButton((std::to_string(number) + ". " + issue.fixLabel).c_str())){
+                    if (ImGui::SmallButton(fix.c_str())){
                         fixRow = &row;
                         fixIssue = &issue;
                     }
@@ -252,7 +300,7 @@ void MeshAuditWindow::show(){
                     number++;
                 }
                 if (!row.issues.empty()){
-                    ImGui::TextDisabled("%s", row.issues.front().message.c_str());
+                    ImGui::TextDisabled("%s", textfit::line(row.issues.front().message, ImGui::GetContentRegionAvail().x).c_str());
                     if (ImGui::IsItemHovered()){
                         // the column cuts it: every issue of the model, whole
                         ImGui::BeginTooltip();
@@ -265,7 +313,7 @@ void MeshAuditWindow::show(){
                 ImGui::PopID();
             }
         }
-        ImGui::EndTable();
+        table.end();
         if (fixRow && fixIssue)
             applyFix(*fixRow, *fixIssue);
     }

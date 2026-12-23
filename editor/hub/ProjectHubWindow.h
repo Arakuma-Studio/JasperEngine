@@ -91,6 +91,9 @@ namespace jasperengine::editor {
 
         Actions actions;
         bool visible = false;
+        bool navigationOnTop = false;       // a narrow window: the pages in a row over the page
+        int pickedProject = 0;              // the Projects list's row Enter opens
+        float createHeight = 0.0f;          // New Project: the fields and Create, as the last frame drew them
         Page page = Page::Projects;
 
         // Projects
@@ -136,6 +139,7 @@ namespace jasperengine::editor {
         Texture* thumbnailFromBytes(const std::string& key, const std::vector<uint8_t>& png);
 
         void drawNavigation();
+        void drawNavigationRow();
         void drawProjects();
         void drawNewProject();
         void drawOpen();

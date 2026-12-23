@@ -58,6 +58,10 @@ namespace jasperengine::editor::animlayersui{
     anim::AvatarMaskDef setTransform(const anim::AvatarMaskDef& data, const std::string& path, bool on, bool subtree,
                                      const std::vector<std::string>& allPaths);
 
+    // Where a controller's problem is, by the names on its graph: "layers[1].state_machine.states[0].motion"
+    // is "Upper Body > Aim"; the path itself where it names none
+    std::string controllerPlace(const anim::ControllerDef& def, const std::string& path);
+
     // ---- builds ----
 
     // A mask that animates the selected GameObjects (and what is below them): one transform

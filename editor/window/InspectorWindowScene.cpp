@@ -5,6 +5,7 @@
 
 #include "util/TextFit.h"
 #include "pool/ShaderPool.h"
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 #include "shader/ShaderGlobals.h"
 #include "imgui_internal.h"
@@ -45,15 +46,11 @@
 
 using namespace jasperengine;
 
-void editor::InspectorWindow::drawSceneWaterWakes(SceneProject* sceneProject, ImGuiTableFlags tableFlags){
-    ImGui::SeparatorText("Water Wakes");
-    if (!ImGui::BeginTable("scene_water_wakes_table", 2, tableFlags))
+void editor::InspectorWindow::drawSceneWaterWakes(SceneProject* sceneProject){
+    if (!sceneSection("Water Wakes") || !inspectorrow::beginTable("scene_water_wakes_table", getLabelSize("Resolution")))
         return;
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Resolution"));
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
-    const float comboWidth = ImGui::CalcTextSize("Medium (256)").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-    drawScenePropertyRow<WaterWakeResolution>(sceneProject, "water_wake_resolution", "Resolution", ScenePropertyInputType::Combo, comboWidth, 0.0f, 1.0f,
+    drawScenePropertyRow<WaterWakeResolution>(sceneProject, "water_wake_resolution", "Resolution", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
         "The wakes of Water Wake components live in one map around the main camera, updated on the CPU and sent to the GPU each frame "
         "while a wake shows. Auto: 256 texels a side, 128 on mobile and web.");
     drawScenePropertyRow<float>(sceneProject, "water_wake_area", "Area", ScenePropertyInputType::DragFloat, -1.0f, 8.0f, 1024.0f,
@@ -63,20 +60,16 @@ void editor::InspectorWindow::drawSceneWaterWakes(SceneProject* sceneProject, Im
     ImGui::EndTable();
 }
 
-void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject, ImGuiTableFlags tableFlags){
-    ImGui::SeparatorText("HTML UI");
-    if (!ImGui::BeginTable("scene_html_ui_table", 2, tableFlags))
+void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject){
+    if (!sceneSection("HTML UI") || !inspectorrow::beginTable("scene_html_ui_table", getLabelSize("Anti-aliasing (MSAA)")))
         return;
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Anti-aliasing (MSAA)"));
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
-    const float comboWidth = ImGui::CalcTextSize("Screen Space - Overlay (Above Layers)").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-    drawScenePropertyRow<UIRenderMode>(sceneProject, "html_ui_render_mode", "Render Mode", ScenePropertyInputType::Combo, comboWidth, 0.0f, 2.0f,
+    drawScenePropertyRow<UIRenderMode>(sceneProject, "html_ui_render_mode", "Render Mode", ScenePropertyInputType::Combo, -1.0f, 0.0f, 2.0f,
         "Where the scene's screen UI Documents draw. Screen Space - Overlay: after post-processing, at the output resolution, "
         "so Render Scale, FXAA, CRT and the other effects leave them sharp. Screen Space - Camera: in the camera's pass, "
         "so Render Scale and post-processing apply to them too. Screen Space - Overlay (Above Layers): as Overlay, after every "
         "scene has drawn, so over the scene layers added after this one (a UI scene's on-screen controls under a pause menu).");
-    drawScenePropertyRow<int>(sceneProject, "html_ui_msaa_samples", "Anti-aliasing (MSAA)", ScenePropertyInputType::SampleCount, comboWidth, 0.0f, 8.0f,
+    drawScenePropertyRow<int>(sceneProject, "html_ui_msaa_samples", "Anti-aliasing (MSAA)", ScenePropertyInputType::SampleCount, -1.0f, 0.0f, 8.0f,
         "Multisampling of the scene's screen UI Documents (and of Texture-mode documents set to Scene Default). Project Default: "
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
@@ -180,12 +173,11 @@ void editor::InspectorWindow::drawCustomShaderRow(ComponentType cpType, ShaderTy
 
     beginTable(cpType, labelSize, "custom_shader_table");
     prefabRowProperty = "customShader";
-    propertyHeader("Shader");
+    propertyHeader("Shader", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     drawComponentShaderRow(cpType, shaderType, sceneProject, shaderEntity, "customShader", "custom_shader");
     if (uniformRows.buildFailed) {
         // a failed fork keeps rendering, the runtime falls back to the built-in
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
+        inspectorrow::noteRow();
         ImGui::TextDisabled("Shader failed to build");
     }
 
@@ -193,12 +185,12 @@ void editor::InspectorWindow::drawCustomShaderRow(ComponentType cpType, ShaderTy
     // vertices or discards can keep its shadows in step
     if (cpType == ComponentType::MeshComponent) {
         prefabRowProperty = "customDepthShader";
-        propertyHeader("Depth Shader");
+        const char* depthHelp = "Shader of the shadow maps, and of the depth pre-pass that feeds SSAO and post-process depth while SSR is off (with SSR on they read the G-buffer, which keeps the built-in shader). Fork it when the mesh shader moves vertices or discards fragments, so shadows follow.";
+        propertyHeader("Depth Shader", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object), depthHelp);
         drawComponentShaderRow(cpType, ShaderType::DEPTH, sceneProject, shaderEntity, "customDepthShader", "custom_depth_shader");
-        ImGui::SameLine(); helpMarker("Shader of the shadow maps, and of the depth pre-pass that feeds SSAO and post-process depth while SSR is off (with SSR on they read the G-buffer, which keeps the built-in shader). Fork it when the mesh shader moves vertices or discards fragments, so shadows follow.");
+        inspectorrow::help();
         if (Catalog::isCustomDepthShaderBuildFailed(sceneProject->scene, shaderEntity)) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::noteRow();
             ImGui::TextDisabled("Depth shader failed to build");
         }
     }
@@ -284,8 +276,7 @@ void editor::InspectorWindow::drawStochasticRotationWarning(ComponentType cpType
     if (!tilt.ready || !tilt.valid || tilt.degrees < NormalMapTilt::WARNING_DEGREES)
         return;
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::noteRow();
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f));
     ImGui::TextWrapped("%s: rotated tiles will look tilted. Keep Rotation at 0.", NormalMapTilt::describe(file, tilt.degrees).c_str());
     ImGui::PopStyleColor();
@@ -300,8 +291,7 @@ void editor::InspectorWindow::drawStochasticRotationWarning(ComponentType cpType
 
 void editor::InspectorWindow::drawShaderUniformWarnings(const std::vector<std::string>& warnings){
     for (const std::string& warning : warnings) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
+        inspectorrow::noteRow();
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.6f, 0.2f, 1.0f));
         ImGui::TextWrapped("%s", warning.c_str());
         ImGui::PopStyleColor();
@@ -312,61 +302,45 @@ bool editor::InspectorWindow::drawShaderUniformRow(const ShaderUniform& uniform,
                                                    float reserveRight, const UniformChain* chain, bool* revert, const char* revertTooltip){
     const std::string& name = uniform.name;
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::Text("%s", name.c_str());
-    // an own value the caller can drop (back to the scene's value, or the shader's default)
-    const bool ownValue = ShaderUniforms::has(values, name);
-    if (revert && revertTooltip && ownValue && !ShaderUniforms::isReserved(name) && ShaderUniforms::isEditable(uniform)) {
-        ImGui::SameLine();
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        *revert = ImGui::Button((ICON_FA_ROTATE_LEFT "##revert_" + name).c_str());
-        ImGui::SetItemTooltip("%s", revertTooltip);
-        ImGui::PopStyleColor(2);
-        ImGui::PopStyleVar(2);
-    }
-    ImGui::TableSetColumnIndex(1);
-
-    // RenderSystem rewrites these every frame
-    if (ShaderUniforms::isReserved(name)){
-        ImGui::TextDisabled("Set by the engine");
-        ImGui::SameLine();
-        helpMarker(name == "resolution"
+    const bool reserved = ShaderUniforms::isReserved(name);
+    const bool editable = !reserved && ShaderUniforms::isEditable(uniform);
+    const int components = editor::inspectorwindow::uniformComponents(uniform);
+    const char* note = nullptr;
+    if (reserved)
+        note = name == "resolution"
             ? "Reserved uniform, written every frame with the size of the render target: xy = width and height, zw = 1 / width and 1 / height.\n\nRename it to edit a value of your own here."
             : name == "sceneTime"
             ? "Reserved uniform, written every frame with the scene's game clock: seconds the scene has run, scaled by the time scale, held while the game is paused.\n\nRename it to edit a value of your own here."
             : name.rfind("water", 0) == 0
             ? "Reserved uniform, written every draw with the Water Excluders over the mesh and the scene's Water Wake map (includes/water_interaction_params.glsl)."
-            : "Reserved uniform, written every frame with the seconds elapsed since startup.\n\nRename it to edit a value of your own here.");
-        return false;
-    }
-
-    if (!ShaderUniforms::isEditable(uniform)){
-        ImGui::TextDisabled("Not editable");
-        ImGui::SameLine();
-        helpMarker(uniform.arrayCount > 1
+            : "Reserved uniform, written every frame with the seconds elapsed since startup.\n\nRename it to edit a value of your own here.";
+    else if (!editable)
+        note = uniform.arrayCount > 1
             ? "Array members take no value and stay zero. Declare one scalar or vector member per value instead."
-            : "Only float and int scalars and vectors take a value; this member stays zero.");
+            : "Only float and int scalars and vectors take a value; this member stays zero.";
+    // an own value the caller can drop (back to the scene's value, or the shader's default)
+    const bool ownValue = ShaderUniforms::has(values, name);
+    const bool canRevert = revert && revertTooltip && ownValue && editable;
+    using inspectorrow::Field;
+    const Field kind = components == 2 ? Field::Vector2 : components == 3 ? Field::Vector3 : components == 4 ? Field::Vector4 : editable ? Field::Number : Field::Text;
+    inspectorrow::beginRow(inspectorrow::need(kind) + reserveRight, note, canRevert);
+    inspectorrow::label(name.c_str());
+    if (canRevert) {
+        *revert = inspectorrow::resetArrow(("revert_" + name).c_str());
+        ImGui::SetItemTooltip("%s", revertTooltip);
+    }
+    inspectorrow::beginValue(reserveRight > 0.0f ? -reserveRight : -1.0f);
+
+    if (!editable){
+        ImGui::TextDisabled("%s", reserved ? "Set by the engine" : "Not editable");
+        inspectorrow::help();
         return false;
     }
 
-    int components = 0;
-    bool isInt = false;
-    switch (uniform.type){
-        case ShaderUniformType::FLOAT:  components = 1; break;
-        case ShaderUniformType::FLOAT2: components = 2; break;
-        case ShaderUniformType::FLOAT3: components = 3; break;
-        case ShaderUniformType::FLOAT4: components = 4; break;
-        case ShaderUniformType::INT:    components = 1; isInt = true; break;
-        case ShaderUniformType::INT2:   components = 2; isInt = true; break;
-        case ShaderUniformType::INT3:   components = 3; isInt = true; break;
-        case ShaderUniformType::INT4:   components = 4; isInt = true; break;
-        default: return false;
-    }
+    if (components == 0)
+        return false;
+    const bool isInt = uniform.type == ShaderUniformType::INT || uniform.type == ShaderUniformType::INT2 ||
+                       uniform.type == ShaderUniformType::INT3 || uniform.type == ShaderUniformType::INT4;
 
     UniformSource source = UniformSource::Own;
     Vector4 value = ShaderUniforms::get(values, name);
@@ -375,14 +349,13 @@ bool editor::InspectorWindow::drawShaderUniformRow(const ShaderUniform& uniform,
     float fields[4] = {value.x, value.y, value.z, value.w};
     bool changed = false;
     std::string uniformId = idPrefix + name;
-    ImGui::SetNextItemWidth(reserveRight > 0.0f ? -reserveRight : -1.0f);
     if (isInt){
         int intFields[4] = {(int)fields[0], (int)fields[1], (int)fields[2], (int)fields[3]};
         changed = ImGui::DragScalarN(uniformId.c_str(), ImGuiDataType_S32, intFields, components, 1.0f);
         for (int c = 0; c < 4; c++)
             fields[c] = (float)intFields[c];
     }else{
-        changed = ImGui::DragScalarN(uniformId.c_str(), ImGuiDataType_Float, fields, components, 0.01f);
+        changed = inspectorrow::dragVector(uniformId.c_str(), fields, components, 0.01f);
     }
     if (source == UniformSource::SceneDefault && ImGui::IsItemHovered() && !ImGui::IsItemActive())
         ImGui::SetTooltip("From the scene's default shader values (Scene > Default Shaders)");
@@ -420,11 +393,7 @@ void editor::InspectorWindow::drawShaderUniformRows(ComponentType cpType, SceneP
         const std::string bound = components > 0 ? ShaderGlobals::getBinding(bindings, uniform.name) : std::string();
         ImGui::PushID(("uniform_" + uniform.name).c_str());
         if (!bound.empty()) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::Text("%s", uniform.name.c_str());
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::row(uniform.name.c_str(), inspectorrow::need(inspectorrow::Field::Object));
             drawBoundGlobalValue(bound, components, false, ImGui::GetContentRegionAvail().x - linkWidth);
             drawGlobalLinkButton(uniform.name, components, bindings, setBindings);
             ImGui::PopID();
@@ -496,10 +465,7 @@ void editor::InspectorWindow::drawSceneShaderRow(SceneProject* sceneProject, Sha
             });
     };
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::Text("%s", label);
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row(label, inspectorrow::need(inspectorrow::Field::Object));
 
     drawLibraryShaderCombo(currentShader, shaderType, setShader, std::string("Edit Shader Files##") + scenePropertyName);
     drawShaderRowContents(currentShader, setShader, onFork, scenePropertyName);
@@ -509,18 +475,14 @@ void editor::InspectorWindow::drawSceneDefaultShader(SceneProject* sceneProject,
     Scene* scene = sceneProject->scene;
     const uint32_t sceneId = sceneProject->id;
     const std::string shader = scene->getDefaultCustomShader(shaderType);
-    const ImGuiTableFlags tableFlags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchSame;
     const Catalog::DefaultShaderUse use = shader.empty() ? Catalog::DefaultShaderUse() : Catalog::getDefaultShaderUse(scene, shaderType);
 
     ImGui::PushID(scenePropertyName);
-    if (ImGui::BeginTable("default_shader_table", 2, tableFlags)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Points").x);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    if (inspectorrow::beginTable("default_shader_table", ImGui::CalcTextSize("Points").x)) {
         drawSceneShaderRow(sceneProject, shaderType, scenePropertyName, label);
         if (!shader.empty()) {
             // who draws with it: a fork that failed everywhere renders the built-in
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::noteRow();
             if (use.users > 0 && use.failed == use.users)
                 ImGui::TextDisabled("Shader failed to build");
             else if (use.users == 0)
@@ -585,16 +547,14 @@ void editor::InspectorWindow::drawSceneDefaultShader(SceneProject* sceneProject,
     char tableId[48];
     std::snprintf(tableId, sizeof(tableId), "default_shader_properties_%016llx",
                   static_cast<unsigned long long>(shaderMembersKey(members, manifest.get())));
-    if (ImGui::BeginTable(tableId, 2, tableFlags)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getShaderPropertiesLabelSize(members, manifest.get()));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    if (inspectorrow::beginTable(tableId, getShaderPropertiesLabelSize(members, manifest.get()))) {
         prefabRowProperty.clear();
         if (manifest) {
             for (const ShaderManifestProperty& declared : manifest->properties) {
                 ImGui::PushID(("param_" + declared.member).c_str());
                 const bool hasValue = ShaderUniforms::has(values, declared.member);
                 const Vector4 value = hasValue ? ShaderUniforms::get(values, declared.member) : declared.defaultValue;
-                const bool reset = propertyHeader(declared.label.empty() ? declared.member : declared.label, -1, hasValue);
+                const bool reset = propertyHeader(declared.label.empty() ? declared.member : declared.label, -1, hasValue, false, false, inspectorrow::need(inspectorrow::Field::Object));
                 if (hasValue && ImGui::IsItemHovered())
                     ImGui::SetTooltip("Reset to the shader's default");
                 if (reset) {
@@ -649,11 +609,7 @@ void editor::InspectorWindow::drawSceneDefaultShader(SceneProject* sceneProject,
             else unused++;
         }
         if (unused > 0 && (manifest || use.users > 0)) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("Unused values (%zu)", unused);
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::row(("Unused values (" + std::to_string(unused) + ")").c_str());
             if (ImGui::SmallButton("Remove##unused_values"))
                 setValues(used, false);
             ImGui::SetItemTooltip("Values this shader does not declare (kept from another shader)");
@@ -718,7 +674,6 @@ void editor::InspectorWindow::drawScenePostProcess(SceneProject* sceneProject){
 
     // resizable: the table's id carries a hash of the pass's members, so a width saved while the
     // shader was still compiling (or before a member was added) never sticks to the new rows
-    ImGuiTableFlags tableFlags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchSame;
 
     for (size_t i = 0; i < passes.size(); i++){
         ImGui::PushID((int)i);
@@ -786,14 +741,9 @@ void editor::InspectorWindow::drawScenePostProcess(SceneProject* sceneProject){
         char passTableId[48];
         std::snprintf(passTableId, sizeof(passTableId), "scene_post_process_pass_table_%016llx",
                       static_cast<unsigned long long>(shaderMembersKey(resolved.block.members, resolved.manifest.get())));
-        if (ImGui::BeginTable(passTableId, 2, tableFlags)){
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getPostProcessLabelSize(resolved, passes[i]));
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        if (inspectorrow::beginTable(passTableId, getPostProcessLabelSize(resolved, passes[i]))){
 
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("Shader");
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::row("Shader", inspectorrow::need(inspectorrow::Field::Object));
 
             auto setShader = [&](const std::string& value){
                 std::vector<PostProcessPass> newPasses = passes;
@@ -1088,9 +1038,7 @@ void editor::InspectorWindow::drawShaderFilesPopup(const std::string& popupName,
 
     // the popup is its own window, so a fixed table name cannot collide
     ImGui::PushItemWidth(-1);
-    ImGui::BeginTable("table_edit_shader_files", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV);
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Fragment File"));
-    ImGui::TableSetupColumn("Value");
+    inspectorrow::beginTable("table_edit_shader_files", getLabelSize("Fragment File"));
     slotRow("Vertex File", vertEdit, ".vert", "vert");
     slotRow("Fragment File", fragEdit, ".frag", "frag");
     endTable();
@@ -1112,7 +1060,7 @@ void editor::InspectorWindow::drawShaderFilesPopup(const std::string& popupName,
     ImGui::EndPopup();
 }
 
-void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTableFlags tableFlags) {
+void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject) {
     // The tab still belongs to the scene that started Play. The Inspector can
     // point at either that scene or the replacement selected in the Hierarchy.
     const uint32_t playing = project->getPlaySessionSceneId();
@@ -1122,22 +1070,14 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
     }
     const auto& rendered = SSAOViews::source(*project, *sceneProject);
     if (!rendered.scene || (rendered.sceneType != SceneType::SCENE_3D && rendered.scene->getLightState() == LightState::OFF)) return;
-    const char* heading = "Screen Space Ambient Occlusion (SSAO)";
-    if (ImGui::CalcTextSize(heading).x + ImGui::GetStyle().SeparatorTextPadding.x * 2.0f > ImGui::GetContentRegionAvail().x) {
-        ImGui::Separator();
-        ImGui::TextWrapped("%s", heading);
-    } else {
-        ImGui::SeparatorText(heading);
-    }
+    if (!sceneSection("Screen Space Ambient Occlusion (SSAO)")) return;
     if (&rendered != sceneProject) {
         ImGui::TextWrapped("Playing %s (read-only). Stop Play and open that scene to edit AO.", rendered.name.c_str());
         drawSceneSSAOPreview(*sceneProject, rendered);
         return;
     }
     Scene* scene = sceneProject->scene;
-    if (!ImGui::BeginTable("scene_ssao_settings_table", 2, tableFlags)) return;
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Debug View") + ImGui::GetStyle().FramePadding.x * 2.0f);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    if (!inspectorrow::beginTable("scene_ssao_settings_table", getLabelSize("Debug View") + ImGui::GetStyle().FramePadding.x * 2.0f)) return;
     using Input = ScenePropertyInputType;
     drawScenePropertyRow<bool>(sceneProject, "ssao_enabled", "Enabled", Input::Checkbox, -1, 0, 1,
         "Darken contacts on Lit surfaces from the geometry visible to the camera. Off skips the screen AO passes.");
@@ -1175,9 +1115,7 @@ void editor::InspectorWindow::drawSceneSSAO(SceneProject* sceneProject, ImGuiTab
     if (!canSwitch) textfit::wrappedColored(Theme::Colors::WarningText, "Set Radius and Intensity above zero to use CORTAO.");
 
     if (cortao && ImGui::TreeNodeEx("Advanced##ssao_advanced", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_NoTreePushOnOpen)
-        && ImGui::BeginTable("scene_ssao_advanced", 2, tableFlags)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Temporal Filtering") + ImGui::GetStyle().FramePadding.x * 2.0f);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+        && inspectorrow::beginTable("scene_ssao_advanced", getLabelSize("Temporal Filtering") + ImGui::GetStyle().FramePadding.x * 2.0f)) {
         drawScenePropertyRow<bool>(sceneProject, "ssao_bent_normals", "Bent Normals", Input::Checkbox, -1, 0, 1,
             "Steer diffuse environment lighting toward open directions. Storing those directions uses more memory.");
         drawScenePropertyRow<bool>(sceneProject, "ssao_temporal", "Temporal Filtering", Input::Checkbox, -1, 0, 1,

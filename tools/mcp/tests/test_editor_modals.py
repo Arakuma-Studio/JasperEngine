@@ -51,7 +51,7 @@ SITES = {
     ("window/dialog/ExportWindow.cpp", "Add Shader##AddShaderModal"): "test_add_shader_nested",
     ("window/AudioMixerWindow.cpp", "Expose Parameter##AudioMixer"): "not driven: opens from a parameter's context menu in the Mixer window; edit_audio_mixer exposes for agents",
     ("window/AudioMixerWindow.cpp", "Delete Group##AudioMixer"): "not driven: from a group's context menu in the Mixer window; edit_audio_mixer removes for agents",
-    ("window/ProjectWindowSound.cpp", "Placeholder Sound"): "not driven: Assets > Create > Placeholder Sound... (S36) draws its own widgets; generate_sound makes the same clips for agents",
+    ("window/ProjectWindowSound.cpp", "Placeholder Sound"): "not driven: Assets > Create > Placeholder Sound... (S36): respond_dialog answers it; generate_sound makes the same clips for agents",
     ("window/ImporterFields.cpp", "Unapplied Import Settings##importer_prompt"): "not driven: the Model Import inspector asks it on leaving unapplied settings; set_model_import_settings applies them for agents",
     ("window/ProjectWindow.cpp", "Delete Confirmation"): "test_em2_delete_confirmation_no, test_em3_delete_confirmation_yes",
     ("window/ProjectWindow.cpp", "New Folder / Lua Script / C++ ... / HTML Document###ProjectNewItem"): "test_create_folder_prompt",
@@ -671,6 +671,15 @@ async def test_unity_import_mirror_checkbox(ed: Editor):
     ed.check(d and d["kind"] == "alert", f"then the confirm: {d}")
     ed.check_in(f'"{label}": on', d["message"], "the checkbox and its value")
     ed.check_in("mirror_x", d["message"], "how an agent chooses the other value")
+    # No copies the files as they are: Escape and Cancel must do neither
+    ed.check_eq(set(d["choices"]), {"yes", "no", "cancel"}, "Import, Copy As Is and Cancel")
+    ui(ed).xdo("key", "Escape")
+    await ui(ed).frames(6)
+    ed.check_eq(await dialog(ed), None, "Escape closes the question")
+    ed.check_eq([p for p in ed.project.rglob("Walk.anim") if ".jasperengine" not in p.parts], [], "and copies nothing into the project")
+    await ed.call("run_command", id="assets.importUnityAnimation")
+    await ed.call("respond_dialog", values={"path": str(walk)})
+    await wait_dialog(ed, "Import Unity Animation")
     await ui(ed).click_item(label)
     d = await frame_dialog(ed, "Import Unity Animation")
     ed.check(d and f'"{label}": off' in d["message"], f"the click turned it off: {d}")
@@ -1016,7 +1025,8 @@ async def test_sprite_conversion_dialog(ed: Editor):
     answered by agents: Convert All and Close (cancel), cancel closes it, nothing converted"""
     d = await open_modal(ed, "assets.convertInlineSpriteFrames", None)
     ed.check(d and "Convert Inline Sprite Frames" in d.get("title", ""), f"the dialog: {d}")
-    ed.check({"convert_all", "cancel"} <= set(d.get("choices", [])), f"Convert All and Close: {d}")
+    # this project has none: Convert All is listed, greyed out
+    ed.check("cancel" in d.get("choices", []) and "convert_all" in d.get("disabled_choices", []), f"Close, and Convert All with nothing to convert: {d}")
     ed.check("legacy sprite" in d.get("message", ""), f"says what it lists: {d}")
     await ed.call("respond_dialog", choice="cancel")
     ed.check_eq(await frame_dialog(ed), None, "cancel closes it")

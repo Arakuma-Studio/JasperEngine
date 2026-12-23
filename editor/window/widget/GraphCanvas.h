@@ -158,6 +158,7 @@ namespace jasperengine::editor{
         void frameSelected(const std::vector<Node>& nodes);
         ImVec2 toCanvas(const ImVec2& screen) const;
         ImVec2 toScreen(const ImVec2& canvas) const;
+        // 1: a box as wide as its size times the UI scale
         float getZoom() const { return zoom; }
         // the ports' and labels' opacity at this zoom (FADE_START..FADE_END)
         static float controlsAlpha(float zoom);
@@ -171,6 +172,17 @@ namespace jasperengine::editor{
         static ImVec2 portPosition(const Node& node, const std::string& port, bool output);
         // the thumbnail slot's rect in canvas units (min, max)
         static void thumbnailRect(const Node& node, ImVec2& min, ImVec2& max);
+
+        // the least zoom of the wheel and a pinch, and of a fit (a graph too large for the first is
+        // still shown whole), both over the UI scale
+        static constexpr float WHEEL_MIN_ZOOM = 0.2f;
+        static constexpr float FIT_MIN_ZOOM = 0.02f;
+        // the zoom and Fit in the bottom right corner, for a window that has them nowhere else; none in a
+        // canvas too small for them
+        bool zoomReadout = false;
+        // its box on the screen (this frame's); false when there is none
+        bool readoutRect(ImVec2& min, ImVec2& max) const;
+        std::string zoomText() const;
 
         float gridSize = 20.0f;
         bool snap = true;
@@ -193,7 +205,17 @@ namespace jasperengine::editor{
         bool wiring = false;            // a wire dragged from wireStart
         PortRef wireStart;
         bool framed = false;
+        // the view follows the panel: fitted again when the room changes while the user has not
+        // panned or zoomed since the last fit, else its middle stays in the middle
+        bool viewMoved = false;
+        bool framedAll = true;          // the last fit was on every node (not a selection)
+        ImVec2 framedMin, framedMax;    // what it was on, canvas units
+        ImVec2 viewRoom;                // regionSize / uiScale then
+        float readoutRoom = 0.0f;       // what the readout takes at the bottom, over uiScale
+        float uiScale = 1.0f;           // Theme::dpiScale(): boxes grow with their text, stored positions do not
 
+        void fit(const ImVec2& min, const ImVec2& max);
+        void followRoom(const std::vector<Node>& nodes);
         bool accepts(const PortRef& a, const PortRef& b) const;
     };
 

@@ -46,6 +46,8 @@ namespace jasperengine::editor {
         void drawTree(Project* project, gametest::Mode mode);
         void drawDetail(Project* project);
         void drawCreateMenu(Project* project);
+        void createFolder(Project* project);
+        void askScriptName();
         const gametest::CaseResult* resultOf(const std::string& id) const;
         bool passesStatusFilter(const gametest::CaseSpec& spec) const;
         void preview(Preview& slot, const std::filesystem::path& file, float width);
@@ -69,6 +71,8 @@ namespace jasperengine::editor {
         Preview golden, actual, diff;
         std::string newScriptName;
         bool scriptPopup = false;
+        float testsShare = 0.58f;          // the list's part of the window, and the pane shown when only one fits
+        int shownPane = 0;
         char scriptName[64] = {};
     };
 

@@ -27,6 +27,8 @@
 #include "settings/SettingsSearch.h"
 #include "shortcuts/CommandCatalog.h"
 #include "util/EntityPath.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "window/dialog/ComponentAddDialog.h"
 #include "window/BookmarksWindow.h"
 
@@ -35,6 +37,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <functional>
+#include <set>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -84,8 +87,8 @@ namespace {
         {"Project", "window.project"}, {"Console", "window.console"}, {"Animation", "window.animation"},
         {"Pose Animation", "window.poseAnimation"}, {"Animator", "window.animator"}, {"Vertex Animation Baker", "window.vertexAnimationBaker"},
         {"Audio Mixer", "window.audioMixer"}, {"Particle Effect", "window.particleEffect"}, {"Visual Effect Designer", "window.visualEffectDesigner"}, {"Sound Browser", "window.soundBrowser"}, {"Audio Captures", "window.audioCaptures"},
-        {"Color Picker", "window.colorPicker"},
-        {"Terrain", "window.terrain"}, {"Noise Graph", "window.noiseGraph"}, {"Voxel Volume", "window.voxelVolume"}, {"Voxel Slice", "window.voxelSlice"},
+        {"Color Picker", "window.colorPicker"}, {"Recorder", "window.recorder"}, {"Contact Sheet", "window.contactSheet"},
+        {"Terrain", "window.terrain"}, {"Terrain World", "window.terrainWorld"}, {"Noise Graph", "window.noiseGraph"}, {"Voxel Volume", "window.voxelVolume"}, {"Voxel Slice", "window.voxelSlice"},
         {"Input Actions", "window.inputActions"}, {"Navigation", "window.navigation"}, {"Lighting", "window.lighting"},
         {"Texture Synthesis", "window.textureSynthesis"}, {"Sprite Normal Map", "window.spriteNormals"}, {"Pixel Art Cleanup", "window.pixelArtCleanup"},
         {"Pixel Art Check", "window.pixelArtCheck"}, {"Physics Placement", "window.physicsPlacement"},
@@ -134,6 +137,12 @@ void SearchPalette::open(const std::string& query) {
     focusQuery = true;
     std::snprintf(queryBuffer, sizeof(queryBuffer), "%s", query.c_str());
     scope = 0;
+    // a prefix alone is its chip: the text field selects what it holds, and typing would drop it
+    for (int i = 1; i < CHIP_COUNT; i++) {
+        if (query != chips[i].prefix) continue;
+        scope = i;
+        queryBuffer[0] = '\0';
+    }
     selected = 0;
     lastQuery.clear();
     results.clear();
@@ -162,6 +171,7 @@ std::shared_ptr<SearchSnapshot> SearchPalette::buildSnapshot(const std::vector<S
 
     if (want(SearchKind::Command)) {
         std::vector<std::string> seenCatalog;
+        std::set<std::string> seenKeys;
         std::function<void(const std::vector<PlatformMenuItem>&, const std::string&)> walk =
             [&](const std::vector<PlatformMenuItem>& items, const std::string& path) {
                 for (const PlatformMenuItem& item : items) {
@@ -173,7 +183,7 @@ std::shared_ptr<SearchSnapshot> SearchPalette::buildSnapshot(const std::vector<S
                     if (item.label.empty()) continue;   // no command behind it: nothing to show
                     SearchEntry entry;
                     entry.kind = SearchKind::Command;
-                    entry.label = item.label;
+                    entry.label = commandEntryLabel(item.label, path);
                     entry.detail = path;
                     entry.shortcut = item.shortcut;
                     entry.enabled = item.enabled;
@@ -192,6 +202,8 @@ std::shared_ptr<SearchSnapshot> SearchPalette::buildSnapshot(const std::vector<S
                         entry.key = "command:" + std::to_string(item.command.id) + "+" + item.command.payload;
                         entry.searchText = path;
                     }
+                    // a command in two menus (New Scene: File, and Assets > Create) is one row
+                    if (!seenKeys.insert(entry.key).second) continue;
                     out->entries.push_back(std::move(entry));
                 }
             };
@@ -421,6 +433,8 @@ bool SearchPalette::run(const SearchEntry& entry, bool alternate, CommandSource 
             if (!fs::exists(absolute, ec)) return fail(entry.payload + " is gone.");
             app->getProjectWindow()->revealAsset(absolute);
             app->getProjectWindow()->pingAsset(entry.payload);
+            // and the Inspector shows it, as after a click in the Project window
+            if (!fs::is_directory(absolute, ec)) project->setInspectedAsset(absolute.lexically_normal());
             if (alternate) app->getProjectWindow()->assetsOpenSelected();
             break;
         }
@@ -563,14 +577,17 @@ void SearchPalette::show() {
         focusQuery = false;
     }
     ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##SearchQuery", "Search everything...  > commands  / windows  : settings  @ GameObjects  + components  asset:",
+    const char* hint = "Search everything...  > commands  / windows  : settings  @ GameObjects  + components  asset:";
+    if (ImGui::CalcTextSize(hint).x > width - ImGui::GetFontSize() * 2.0f) hint = "Search everything...";
+    ImGui::InputTextWithHint("##SearchQuery", hint,
                              queryBuffer, sizeof(queryBuffer), ImGuiInputTextFlags_AutoSelectAll);
     // Tab moves the chip, not the focus
     if (ImGui::IsItemDeactivated() && !runNow) focusQuery = true;
 
     // the chips
+    responsive::Flow chipRow;
     for (int i = 0; i < CHIP_COUNT; i++) {
-        if (i > 0) ImGui::SameLine(0.0f, Theme::dpi(4.0f));
+        chipRow.nextSmallButton(chips[i].label);
         const bool active = scope == i;
         if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
         if (ImGui::SmallButton(chips[i].label)) {
@@ -618,20 +635,27 @@ void SearchPalette::show() {
                 const ImU32 color = entry.enabled ? textColor : dimColor;
                 drawList->AddText(ImVec2(pos.x + padding, pos.y + ImGui::GetTextLineHeight() * 0.5f), dimColor, kindIcon(entry.kind));
                 const float textX = pos.x + padding + ImGui::GetFontSize() * 1.6f;
-                highlightedText(drawList, ImVec2(textX, pos.y), entry.label, parsed.text, color, highlight);
+                // the shortcut keeps its place at the row's end; the label and the detail end before it
+                const float rowRight = pos.x + ImGui::GetContentRegionAvail().x - padding;
+                const float shortcutWidth = entry.shortcut.empty() ? 0.0f : ImGui::CalcTextSize(entry.shortcut.c_str()).x;
+                bool labelCut = false;
+                bool detailCut = false;
+                const std::string label = textfit::line(entry.label, rowRight - textX - (shortcutWidth > 0.0f ? shortcutWidth + ImGui::GetFontSize() : 0.0f), &labelCut);
+                highlightedText(drawList, ImVec2(textX, pos.y), label, parsed.text, color, highlight);
                 std::string detail = std::string(searchKindTitle(entry.kind)) + (entry.detail.empty() ? "" : "  \xC2\xB7  " + entry.detail);
                 if (result.recent) detail += "  \xC2\xB7  Recent";
-                drawList->AddText(ImVec2(textX, pos.y + ImGui::GetTextLineHeight()), dimColor, detail.c_str());
-                if (!entry.shortcut.empty()) {
-                    const float shortcutWidth = ImGui::CalcTextSize(entry.shortcut.c_str()).x;
-                    drawList->AddText(ImVec2(pos.x + ImGui::GetContentRegionAvail().x - shortcutWidth - padding, pos.y),
-                                      dimColor, entry.shortcut.c_str());
+                drawList->AddText(ImVec2(textX, pos.y + ImGui::GetTextLineHeight()), dimColor, responsive::middle(detail, rowRight - textX, &detailCut).c_str());
+                if (shortcutWidth > 0.0f) drawList->AddText(ImVec2(rowRight - shortcutWidth, pos.y), dimColor, entry.shortcut.c_str());
+                if (entry.enabled && (labelCut || detailCut) && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+                    ImGui::SetTooltip("%s\n%s", entry.label.c_str(), detail.c_str());
                 }
                 ImGui::PopID();
             }
         }
         if (results.empty()) {
-            ImGui::TextDisabled(scoringPending ? "Searching..." : "Nothing matches.");
+            if (scoringPending) ImGui::TextDisabled("Searching...");
+            else textfit::wrappedDisabled(scope > 0 ? ("Nothing matches in " + std::string(chips[scope].label) + ". Tab searches the next group; All searches everything.").c_str()
+                                                    : "Nothing matches. Try fewer letters, or Unity's name for it.");
         }
     }
     ImGui::EndChild();

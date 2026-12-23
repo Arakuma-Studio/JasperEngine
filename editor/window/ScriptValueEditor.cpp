@@ -3,6 +3,9 @@
 
 #include "ScriptValueEditor.h"
 
+#include "InspectorRows.h"
+#include "util/TextFit.h"
+
 #include "Out.h"
 #include "Project.h"
 #include "dataasset/DataAssets.h"
@@ -17,6 +20,7 @@
 #include "widget/ColorField.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -113,7 +117,7 @@ namespace {
         const float buttonWidth = ImGui::GetFrameHeight();
         const float fieldWidth = std::max(1.0f, ImGui::GetContentRegionAvail().x - 2 * (buttonWidth + ImGui::GetStyle().ItemSpacing.x));
         if (label.missing) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.35f, 0.35f, 1.0f));
-        ImGui::Button((std::string(prefab ? ICON_FA_CUBE " " : ICON_FA_FILE " ") + label.text + "##ref").c_str(), ImVec2(fieldWidth, 0));
+        textfit::button((std::string(prefab ? ICON_FA_CUBE " " : ICON_FA_FILE " ") + label.text + "##ref").c_str(), ImVec2(fieldWidth, 0));
         if (label.missing) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("%s", label.tooltip.empty() ? ("Drag a " + typeLabel + " here from the Project window").c_str() : label.tooltip.c_str());
@@ -166,7 +170,7 @@ namespace {
         const float buttonWidth = ImGui::GetFrameHeight();
         const bool pickable = pick && project && scene && element >= 0;
         const int buttons = pickable ? 2 : 1;
-        ImGui::Button((ICON_FA_CUBES " " + name + "##entity").c_str(),
+        textfit::button((ICON_FA_CUBES " " + name + "##entity").c_str(),
                       ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons * (buttonWidth + ImGui::GetStyle().ItemSpacing.x)), 0));
         ImGui::SetItemTooltip("Drag a GameObject here from the Hierarchy");
         if (project && scene && ImGui::BeginDragDropTarget()) {
@@ -275,7 +279,7 @@ namespace {
         const std::string preview = known ? current : (current.empty() ? std::string("(none)") : current) + " (invalid)";
         bool changed = false;
         if (!known) ImGui::PushStyleColor(ImGuiCol_Text, kScriptFieldErrorColor);
-        const bool open = ImGui::BeginCombo("##v", preview.c_str());
+        const bool open = inspectorrow::beginCombo("##v", preview);
         if (!known) ImGui::PopStyleColor();
         if (!a.enumError.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("Enum '%s': %s", a.enumModule.c_str(), a.enumError.c_str());
         if (open) {
@@ -299,6 +303,12 @@ namespace {
     }
 
     // ---- end of S106 R115 ----
+
+    // an element of a list being dragged by its handle
+    struct ScriptListDrag {
+        ImGuiID list;
+        int index;
+    };
 
     // one value (not a list)
     bool editSingle(Project* project, SceneProject* scene, const ScriptProperty& field, ScriptPropertyValue& value, bool& editing,
@@ -335,12 +345,12 @@ namespace {
                 break;
             case ScriptPropertyType::Vector2: {
                 Vector2 v = std::get_if<Vector2>(&value) ? std::get<Vector2>(value) : Vector2(0, 0);
-                if ((changed = ImGui::DragFloat2("##v", &v.x, 0.01f))) value = v;
+                if ((changed = inspectorrow::dragVector("##v", &v.x, 2, 0.01f))) value = v;
                 break;
             }
             case ScriptPropertyType::Vector3: {
                 Vector3 v = std::get_if<Vector3>(&value) ? std::get<Vector3>(value) : Vector3(0, 0, 0);
-                if ((changed = ImGui::DragFloat3("##v", &v.x, 0.01f))) value = v;
+                if ((changed = inspectorrow::dragVector("##v", &v.x, 3, 0.01f))) value = v;
                 break;
             }
             case ScriptPropertyType::Color3: {
@@ -350,7 +360,7 @@ namespace {
             }
             case ScriptPropertyType::Vector4: {
                 Vector4 v = std::get_if<Vector4>(&value) ? std::get<Vector4>(value) : Vector4(0, 0, 0, 1);
-                if ((changed = ImGui::DragFloat4("##v", &v.x, 0.01f))) value = v;
+                if ((changed = inspectorrow::dragVector("##v", &v.x, 4, 0.01f))) value = v;
                 break;
             }
             case ScriptPropertyType::Color4: {
@@ -384,56 +394,86 @@ ScriptValueEdit jasperengine::editor::drawScriptValue(Project* project, ScenePro
 
     // a list: its size, then one row per element (Unity's reorderable list)
     ScriptPropertyList list = std::get_if<ScriptPropertyList>(&value) ? std::get<ScriptPropertyList>(value) : ScriptPropertyList();
+    const ImGuiID listId = ImGui::GetID("##list");
     ScriptProperty element = field;
     element.type = field.elementType;
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%zu %s", list.items.size(), list.items.size() == 1 ? "element" : "elements");
-    ImGui::SameLine();
-    if (ImGui::SmallButton(ICON_FA_PLUS "##add")) {
-        list.items.push_back(list.items.empty() ? scriptPropertyElementDefault(field.elementType) : list.items.back());
-        edit.changed = true;
-    }
-    ImGui::SetItemTooltip("Add an element (a copy of the last)");
-    int move = -1, moveTo = -1, remove = -1;
+    int move = -1, moveTo = -1, remove = -1, duplicate = -1;
+    ImGuiWindow* window = ImGui::GetCurrentWindow();
+    const float button = ImGui::GetFrameHeight();
+    const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    const float indexWidth = ImGui::CalcTextSize(std::to_string(list.items.empty() ? 0 : list.items.size() - 1).c_str()).x;
     for (size_t i = 0; i < list.items.size(); i++) {
         ImGui::PushID(static_cast<int>(i));
+        // the handle: drag it onto another to move the element there; its menu has the rest
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
+        if (ImGui::Button(ICON_FA_GRIP_LINES "##handle", ImVec2(button, 0))) ImGui::OpenPopup("element_menu");
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("element_menu");
+        const ScriptListDrag here{listId, static_cast<int>(i)};
+        if (ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceNoHoldToOpenOthers)) {
+            ImGui::SetDragDropPayload("script_list_element", &here, sizeof(here));
+            ImGui::Text("Element %zu", i);
+            ImGui::EndDragDropSource();
+        } else {
+            ImGui::SetItemTooltip("Drag to reorder, click for more");
+        }
+        if (ImGui::BeginPopup("element_menu")) {
+            if (ImGui::MenuItem("Move Up", nullptr, false, i > 0)) { move = static_cast<int>(i); moveTo = move - 1; }
+            if (ImGui::MenuItem("Move Down", nullptr, false, i + 1 < list.items.size())) { move = static_cast<int>(i); moveTo = move + 1; }
+            if (ImGui::MenuItem("Duplicate Element")) duplicate = static_cast<int>(i);
+            if (ImGui::MenuItem("Delete Element")) remove = static_cast<int>(i);
+            ImGui::EndPopup();
+        }
+        ImGui::SameLine(0.0f, 0.0f);
+        const float valueX = ImGui::GetCursorScreenPos().x + indexWidth + gap;
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled("%zu", i);
-        ImGui::SameLine();
-        const float buttons = 3 * (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SameLine(0.0f, valueX - ImGui::GetItemRectMax().x);
+        // the value fills the line up to its remove button
+        const float right = window->WorkRect.Max.x;
+        window->WorkRect.Max.x = std::max(valueX + 1.0f, right - button - gap);
         ImGui::BeginGroup();
-        ImGui::PushItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons));
-        ImGui::BeginChild("##element", ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttons), ImGui::GetFrameHeight()),
-                          ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
         ScriptPropertyValue item = scriptPropertyValueOf(list.items[i]);
         if (editSingle(project, scene, element, item, edit.editing, pick, static_cast<int>(i))) {
             list.items[i] = scriptPropertyElementOf(item);
             edit.changed = true;
         }
-        ImGui::EndChild();
-        ImGui::PopItemWidth();
         ImGui::EndGroup();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(i == 0);
-        if (ImGui::Button(ICON_FA_ARROW_UP "##up", ImVec2(ImGui::GetFrameHeight(), 0))) {
-            move = static_cast<int>(i);
-            moveTo = static_cast<int>(i) - 1;
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(i + 1 == list.items.size());
-        if (ImGui::Button(ICON_FA_ARROW_DOWN "##down", ImVec2(ImGui::GetFrameHeight(), 0))) {
-            move = static_cast<int>(i);
-            moveTo = static_cast<int>(i) + 1;
-        }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_XMARK "##remove", ImVec2(ImGui::GetFrameHeight(), 0))) remove = static_cast<int>(i);
+        window->WorkRect.Max.x = right;
+        ImGui::SameLine(0.0f, std::max(gap, right - button - ImGui::GetItemRectMax().x));
+        if (ImGui::Button(ICON_FA_XMARK "##remove", ImVec2(button, 0))) remove = static_cast<int>(i);
         ImGui::SetItemTooltip("Remove element %zu", i);
+        // an element dropped anywhere on the line takes its place
+        const ImRect line(ImVec2(window->WorkRect.Min.x, ImGui::GetItemRectMin().y), ImVec2(right, ImGui::GetItemRectMax().y));
+        if (const ImGuiPayload* dragged = ImGui::GetDragDropPayload(); dragged && dragged->IsDataType("script_list_element") &&
+                static_cast<const ScriptListDrag*>(dragged->Data)->list == listId && ImGui::BeginDragDropTargetCustom(line, ImGui::GetID("##line"))) {
+            if (const ImGuiPayload* dropped = ImGui::AcceptDragDropPayload("script_list_element")) {
+                move = static_cast<const ScriptListDrag*>(dropped->Data)->index;
+                moveTo = static_cast<int>(i);
+            }
+            ImGui::EndDragDropTarget();
+        }
         ImGui::PopID();
     }
-    if (move >= 0) {
-        std::swap(list.items[static_cast<size_t>(move)], list.items[static_cast<size_t>(moveTo)]);
+    if (textfit::button(ICON_FA_PLUS " Add Element##add", ImVec2(std::min(ImGui::GetContentRegionAvail().x, textfit::buttonWidth(ICON_FA_PLUS " Add Element##add")), 0.0f))) {
+        list.items.push_back(list.items.empty() ? scriptPropertyElementDefault(field.elementType) : list.items.back());
+        edit.changed = true;
+    }
+    ImGui::SetItemTooltip("Add an element (a copy of the last)");
+    if (move >= 0 && move != moveTo && move < static_cast<int>(list.items.size())) {
+        auto moved = std::move(list.items[static_cast<size_t>(move)]);
+        list.items.erase(list.items.begin() + move);
+        list.items.insert(list.items.begin() + moveTo, std::move(moved));
+        edit.changed = true;
+    }
+    if (duplicate >= 0) {
+        auto copy = list.items[static_cast<size_t>(duplicate)];
+        list.items.insert(list.items.begin() + duplicate + 1, std::move(copy));
         edit.changed = true;
     }
     if (remove >= 0) {

@@ -293,6 +293,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("recorder.toggle", "Start Recording", AppMenuCommand::ToggleRecording, C::Global, "F10").description =
         "Start or stop the Recorder (enters Play when needed)";
     b.menu("window.terrain", "Terrain", AppMenuCommand::ToggleTerrain);
+    b.menu("window.terrainWorld", "Terrain World", AppMenuCommand::ToggleTerrainWorld).description =
+        "The tiles of a Terrain World: load, unload, stream and edit them as one landscape";
     b.menu("window.vertexPaint", "Vertex Paint", AppMenuCommand::ToggleVertexPaint).description =
         "Paint, select and generate the vertex colors of Models and Meshes";
     b.menu("window.soundBrowser", "Sound Browser", AppMenuCommand::ToggleSoundBrowser);
@@ -318,6 +320,10 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
         "The pixel-art rules on the project: findings, measured values and one-click fixes";
     b.menu("window.pixelArtCleanup", "Pixel Art Cleanup", AppMenuCommand::TogglePixelArtCleanup).description =
         "Recover AI or loose art as real pixels: a grid, a palette, verdicts and a split compare";
+    b.menu("edit.searchWindows", "Search Windows...", AppMenuCommand::SearchWindows).description =
+        "Find a window by name (the Search palette, its windows only)";
+    b.menu("window.contactSheet", "Contact Sheet", AppMenuCommand::ToggleContactSheet).description =
+        "An effect, clip or GameObject captured at fixed times into one labelled picture, with its checks";
     b.menu("window.inputActions", "Input Actions", AppMenuCommand::ToggleInputActions);
     b.menu("window.navigation", "Navigation", AppMenuCommand::ToggleNavigation);
     b.menu("window.lighting", "Lighting", AppMenuCommand::ToggleLighting).description =
@@ -693,6 +699,9 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.add("project.delete", "Delete Assets", C::Project, "Delete", "Backspace");
     b.add("project.rename", "Rename Asset", C::Project, "F2");
     b.add("project.focusSearch", "Search Assets", C::Project, "Ctrl+F");
+    // the folders shown before (Unity's history keys as the second binding)
+    b.add("project.back", "Previous Folder", C::Project, "Alt+Left", "Ctrl+Shift+[");
+    b.add("project.forward", "Next Folder", C::Project, "Alt+Right", "Ctrl+Shift+]");
     b.gesture("project.resizeItems", "Resize Items", C::Project, "Ctrl+Mouse Wheel / Pinch", "Change the icon size in 16 px steps");
 
     // the Title Designer, focused (docs/specs/S82-title-designer.md §6.5): Unity's keys
@@ -799,6 +808,18 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.group = "Audio Clip";
     b.add("audioClip.detectTempo", "Detect Tempo", C::Editor).description =
         "The selected audio file's tempo, beats per bar and first beat, drawn in its Inspector; Use writes them";
+
+    b.group = "Inspector";
+    b.add("inspector.focusSearch", "Search Inspector", C::Inspector, "Ctrl+F").description = "Components and rows by name";
+    b.add("inspector.toggleLock", "Lock or Unlock Inspector", C::Editor).description = "Keeps showing what it shows now while the selection changes";
+    b.add("inspector.collapseAll", "Collapse All Components", C::Editor);
+    b.add("inspector.expandAll", "Expand All Components", C::Editor);
+
+    b.group = "Profiler";
+    b.add("profiler.previousFrame", "Previous Frame", C::Profiler, "Left").repeat = true;
+    b.add("profiler.nextFrame", "Next Frame", C::Profiler, "Right").repeat = true;
+    b.add("profiler.fitScope", "Fit Scope", C::Profiler, "F").description =
+        "The CPU timeline zoomed to the selected scope, or the whole frame without one";
 
     b.group = "Console";
     b.add("console.copy", "Copy Message", C::Console, "Ctrl+C");

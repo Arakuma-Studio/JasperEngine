@@ -10,6 +10,7 @@
 
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "titleart/TitleArtRenderHost.h"
@@ -134,15 +135,16 @@ namespace {
             return;
         }
         const char* filters[] = {"All", "Missing", "Stale", "Overflow"};
+        responsive::Flow filterRow;
         for (int i = 0; i < 4; i++) {
-            if (i) ImGui::SameLine();
+            filterRow.nextCheckbox(filters[i]);
             if (ImGui::RadioButton(filters[i], p.filter == (Filter)i)) p.filter = (Filter)i;
         }
-        ImGui::SameLine(0.0f, 24.0f);
+        filterRow.nextButton("Import...");
         ImGui::BeginDisabled(!state.editable());
         if (ImGui::Button("Import...")) importStrings(state);
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        filterRow.nextButton("Export...");
         if (ImGui::Button("Export...")) ImGui::OpenPopup("##stringsExport");
         if (ImGui::BeginPopup("##stringsExport")) {
             if (ImGui::MenuItem("CSV...")) exportStrings(state, false);
@@ -150,8 +152,8 @@ namespace {
             ImGui::EndPopup();
         }
         if (!p.message.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", p.message.c_str());
+            filterRow.nextText(p.message.c_str());
+            textfit::wrappedDisabled(p.message.c_str());
         }
         std::vector<std::string> languages;
         for (const std::string& code : ta::titleLanguageCodes(doc.root)) {
@@ -164,8 +166,11 @@ namespace {
         std::map<std::string, ta::TitleArtDoc> resolved;
         for (const std::string& code : languages) resolved[code] = ta::resolveTitleLanguage(doc, code);
         const int columns = 4 + (int)languages.size();
-        if (!ImGui::BeginTable("##titleTranslations", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable |
-                                                               ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0.0f, 260.0f))) {
+        // the height the panel leaves it; sideways it scrolls before a language is too narrow to type in
+        const float innerWidth = responsive::tableInnerWidth(responsive::em(9.0f + 9.0f + 10.0f + 3.0f + 12.0f * (float)languages.size()));
+        const float tableHeight = std::max(ImGui::GetFrameHeightWithSpacing() * 3.0f, std::min(responsive::em(26.0f), ImGui::GetContentRegionAvail().y));
+        if (!ImGui::BeginTable("##titleTranslations", columns, ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX |
+                                                               ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, ImVec2(0.0f, tableHeight), innerWidth)) {
             return;
         }
         ImGui::TableSetupScrollFreeze(0, 1);
@@ -205,9 +210,9 @@ namespace {
                 state.selectOne(titledesigner::NodeRef{titledesigner::NodeKind::Layer, row.id, "", ""});
             }
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(row.name.c_str());
+            textfit::text(row.name.c_str());
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(source.c_str());
+            textfit::text(source.c_str());
             ImGui::TableNextColumn();
             if (layer.value("max_chars", 0) > 0) ImGui::Text("%d", layer.value("max_chars", 0));
             for (const std::string& code : languages) {
@@ -225,7 +230,7 @@ namespace {
                 else if (stale) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, IM_COL32(180, 110, 20, 110));
                 const std::string cellKey = row.id + "|" + code;
                 if (p.editKey != cellKey) std::snprintf(p.buffer, sizeof(p.buffer), "%s", has ? str(*t, "text").c_str() : "");
-                ImGui::SetNextItemWidth(-48.0f);
+                ImGui::SetNextItemWidth(fits.count(code) ? -(ImGui::CalcTextSize("0.00").x + ImGui::GetStyle().ItemSpacing.x) : -1.0f);
                 ImGui::BeginDisabled(!state.editable());
                 char local[2048];
                 std::snprintf(local, sizeof(local), "%s", p.editKey == cellKey ? p.buffer : (has ? str(*t, "text").c_str() : ""));

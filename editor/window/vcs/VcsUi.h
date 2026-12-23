@@ -87,6 +87,10 @@ namespace jasperengine::editor::vcs {
 
         Project* getProject() const { return project; }
 
+        // What a version control window shows while there is nothing to work with: why, and Check Again
+        // (a repository made since the project opened is only found by looking)
+        void drawUnavailable();
+
         // A modal question with its choices, after the ones already asked (a null action: Cancel)
         void ask(std::string title, std::string message, std::vector<std::pair<std::string, std::function<void()>>> choices);
 

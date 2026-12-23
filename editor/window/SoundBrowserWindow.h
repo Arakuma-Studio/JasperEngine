@@ -77,6 +77,7 @@ namespace jasperengine::editor {
         void startIndex();
         void runSearch();
         void drawToolbar();
+        void setScope(SoundSearch::Scope next);
         void drawCards();
         void drawCard(int index, float width, float height);
         void drawMiniWave(const SoundSearch::Entry& entry, float x, float y, float width, float height);

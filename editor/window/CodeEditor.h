@@ -81,7 +81,10 @@ namespace jasperengine::editor {
         vcs::TextBaselines baselines;
         void updateBaselines();
         // the status row's version control segment and its menu
-        void showVcsSegment(EditorInstance& instance);
+        // right: the screen x the row's segments end at
+        void showVcsSegment(EditorInstance& instance, float right);
+        // reserved: the width of the buttons at the row's end
+        void showStatusSegments(EditorInstance& instance, int line, int column, float reserved);
         // Added after the windows are drawn, it can open a file
         std::string pendingEventFile;
         size_t pendingEvent = 0;

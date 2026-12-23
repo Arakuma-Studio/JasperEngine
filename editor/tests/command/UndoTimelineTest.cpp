@@ -200,6 +200,24 @@ TEST_F(UndoTimelineTests, RoutingIgnoresWindowFocus) {
     EXPECT_EQ(UndoTimeline::resolveTarget(true, true, FocusedWindow::Code), Target::TextField);
 }
 
+// a locked Inspector's rows push on the selected scene and record in the scene they edit; the rows of
+// a material drawn inside it go to the material's own history, and the lock's holds again after them
+TEST_F(UndoTimelineTests, RedirectsNest) {
+    constexpr uint32_t SCENE_M = 9103;
+    {
+        CommandHandle::Redirect locked(SCENE_A, SCENE_B);
+        EXPECT_EQ(CommandHandle::get(SCENE_A), b);
+        EXPECT_EQ(CommandHandle::resolve(SCENE_A), SCENE_B);
+        {
+            CommandHandle::Redirect material(SCENE_A, SCENE_M);
+            EXPECT_EQ(CommandHandle::resolve(SCENE_A), SCENE_M);
+        }
+        EXPECT_EQ(CommandHandle::get(SCENE_A), b);
+        EXPECT_EQ(CommandHandle::get(SCENE_B), b);
+    }
+    EXPECT_EQ(CommandHandle::get(SCENE_A), a);
+}
+
 TEST_F(UndoTimelineTests, ClosingASceneUnlinksTheProjectSteps) {
     a->addCommand(make("A part", 1));
     project.addCommand(make("P part", 2));

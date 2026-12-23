@@ -79,8 +79,10 @@ async def test_clip_view_detect_and_use(ed: Editor):
     await ed.call("sync_files", paths=[rel])
     await ed.call("set_audio_import_settings", paths=[rel], settings={"type": "music"})
     await select_clip(ed, ui, rel)
+    # Revert and Apply stay at the bottom of the view: the tempo rows scroll over them (before the
+    # waveform is measured, which they move)
     for label in ("BPM", "Beats per Bar", "First Beat", "Detect"):
-        ed.check(await ui.find(label, window="Inspector", frames=120), f"the view has {label}")
+        await ui.reveal(label, "Inspector", frames=120)
     handle = await ui.find("##audio.handle.trim_head", window="Inspector", frames=600)
     ed.check(handle, "the waveform is in")
     band = handle["rect"]

@@ -64,6 +64,9 @@ namespace jasperengine::editor {
         // A capsule standing on `base` as pairs of points: R46's gizmo; public for tests
         static void appendCapsuleLines(const Vector3& base, float radius, float height, std::vector<Vector3>& lines);
 
+        // The files of a drop or a dialog that can be a tree, in their order: public for tests
+        static std::vector<std::string> modelsOf(const std::vector<std::string>& files);
+
         // Runs each frame: Mass Place's job and the bake reach their end here
         void update();
 
@@ -91,6 +94,7 @@ namespace jasperengine::editor {
         void showOverlay(SceneProject* sceneProject, const char* label, const char* source, int layer);
         bool setPrototypes(SceneProject* sceneProject, Entity entity, const std::vector<TerrainTreePrototype>& prototypes, const std::string& name);
         void addPrototype(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, const std::string& meshPath);
+        void addDropped(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, const std::vector<std::string>& files);
         void removePrototype(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, int index);
         void commitStamp(SceneProject* sceneProject, Entity entity, terraincore::TreeDelta&& delta);
         bool stampWorld(TerrainComponent& terrain, const Vector3& local, float brushSize);
@@ -139,6 +143,7 @@ namespace jasperengine::editor {
         std::shared_ptr<FoliageOpRunner> massRunner;
         std::string massStatus;
         bool massOpen = false;
+        std::string addError;           // why the last Add or drop added nothing
 
         // the Bake
         int bakeViews = 8;

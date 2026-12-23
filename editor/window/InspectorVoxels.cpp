@@ -7,6 +7,9 @@
 // work as on any component; Make Unique, Apply to Voxel Size, Regenerate and Re-seed From Terrain.
 
 #include "InspectorWindow.h"
+#include "util/Responsive.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -47,7 +50,7 @@ void editor::InspectorWindow::drawVoxelVolumeComponent(ComponentType cpType, Sce
     beginTable(cpType, getLabelSize("Navigation Update"));
     // Voxel Size belongs to the file (R1): shown here, changed with Apply to Voxel Size
     // (propertyHeader's answer is its reset button, which these read-only rows do not have)
-    propertyHeader("Voxel Size");
+    propertyHeader("Voxel Size", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Number));
     ImGui::BeginDisabled();
     float voxelSize = asset && asset->store ? asset->store->desc().voxelSize : 0.0f;
     ImGui::SetNextItemWidth(-1);
@@ -119,29 +122,31 @@ void editor::InspectorWindow::drawVoxelVolumeComponent(ComponentType cpType, Sce
         }
         ImGui::SetItemTooltip("Give this GameObject its own copy of the volume, with a new GUID");
         if (users > 1) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%d GameObjects share this volume", users);
+            inspectornotes::dim("%d GameObjects share this volume", users);
         }
     }
 
     VoxelEditWindow* window = Backend::getApp().getVoxelEditWindow();
     ImGui::BeginDisabled(!asset || !asset->store || !window || window->isGenerating());
+    responsive::Flow baseTools;
+    baseTools.nextButton(ICON_FA_ARROWS_ROTATE " Regenerate");
     if (ImGui::Button(ICON_FA_ARROWS_ROTATE " Regenerate") && window) window->startRegenerate(sceneProject->id, entity);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Build the base again from its source. Modified blocks stay.");
-    ImGui::SameLine();
     const bool terrainBase = asset && (asset->generator.kind == "terrain" || asset->generator.otherKind == "terrain");
+    baseTools.nextButton(ICON_FA_MOUNTAIN_SUN " Re-seed From Terrain");
     ImGui::BeginDisabled(!terrainBase);
     if (ImGui::Button(ICON_FA_MOUNTAIN_SUN " Re-seed From Terrain")) {
         actionError.clear();
         reseedVoxelVolumeFromTerrain(project, sceneProject->id, entity, nullptr, &actionError);
     }
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Discard modified blocks and take the terrain again. One undo step.");
+    ImGui::SetItemTooltip("%s", terrainBase ? "Discard modified blocks and take the terrain again. One undo step."
+                                           : "Only for a volume generated from a terrain");
 
     if (!actionError.empty()) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", actionError.c_str());
+        inspectornotes::colored(ImVec4(1.0f, 0.5f, 0.4f, 1.0f), "%s", actionError.c_str());
         ImGui::PopTextWrapPos();
     }
 }

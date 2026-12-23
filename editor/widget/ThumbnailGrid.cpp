@@ -4,6 +4,8 @@
 #include "ThumbnailGrid.h"
 
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 
 #include <algorithm>
@@ -144,10 +146,9 @@ void ThumbnailGrid::draw(const char* id, const ThumbnailGridModel& model, const 
     if (mouse.x != lastMouse.x || mouse.y != lastMouse.y) keyboardActive = false;
     lastMouse = mouse;
     if (total == 0) {
-        ImGui::TextDisabled("%s", model.emptyText.c_str());
+        textfit::wrappedDisabled(model.emptyText.c_str());
     } else if (shown.empty()) {
-        ImGui::TextDisabled("Nothing matches \"%s\"", query.c_str());
-        ImGui::SameLine();
+        textfit::wrappedDisabled(("Nothing matches \"" + query + "\"").c_str());
         if (ImGui::SmallButton("Clear")) query.clear();
     }
 
@@ -225,11 +226,13 @@ void ThumbnailGrid::draw(const char* id, const ThumbnailGridModel& model, const 
                         }
                     }
                 }
+                bool nameCut = false;
                 if (visible) {
                     // the name under the picture, the badge, the star
                     dl->PushClipRect(p, ImVec2(p.x + tile.x, p.y + tile.y), true);
                     dl->AddText(ImVec2(p.x + Theme::dpi(2.0f), p.y + picture.y + Theme::dpi(2.0f)),
-                                enabled ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(ImGuiCol_TextDisabled), t.name.c_str());
+                                enabled ? ImGui::GetColorU32(ImGuiCol_Text) : ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                                responsive::middle(t.name, picture.x - Theme::dpi(4.0f), &nameCut).c_str());
                     if (!t.badge.empty()) {
                         const ImVec2 bs = ImGui::CalcTextSize(t.badge.c_str());
                         const ImVec2 b0(p.x + Theme::dpi(3.0f), p.y + Theme::dpi(3.0f));
@@ -277,6 +280,7 @@ void ThumbnailGrid::draw(const char* id, const ThumbnailGridModel& model, const 
                     if (!enabled) ImGui::SetTooltip("%s", t.disabledReason.c_str());
                     else if (image.failed && !image.error.empty()) ImGui::SetTooltip("%s\n%s", t.name.c_str(), image.error.c_str());
                     else if (!t.tooltip.empty()) ImGui::SetTooltip("%s", t.tooltip.c_str());
+                    else if (nameCut) ImGui::SetTooltip("%s", t.name.c_str());
                 }
                 ImGui::PopID();
             }

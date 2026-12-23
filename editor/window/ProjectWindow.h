@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "window/FolderHistory.h"
 #include "Project.h"
 #include "window/CodeEditor.h"
 #include "util/EntityPayload.h"
@@ -84,6 +85,12 @@ namespace jasperengine::editor {
         // because ImGui cannot lay out right-to-left text and this list has no clipper
         std::string displayName;
         std::string displayBaseName;
+        // its tile's name on one or two lines, for a cell of tileWidth at tileFont (measured once:
+        // this list has no clipper)
+        std::string tileLines[2];
+        float tileLineWidths[2] = {0.0f, 0.0f};
+        float tileWidth = -1.0f;
+        float tileFont = 0.0f;
         std::string extension;
         FileType type = FileType::NONE;
         bool isDirectory;
@@ -293,6 +300,17 @@ namespace jasperengine::editor {
         std::string typeAheadPrefix;
         double typeAheadTime = -10.0;
         std::string scrollToFile;
+        FolderHistory folderHistory;
+        // the selected files' absolute paths, and selecting those listed now
+        std::vector<fs::path> selectedPathsNow() const;
+        // what was selected as the search began, or last among its results: a search half typed
+        // matches nothing for a moment, and clearing it selects these again
+        std::vector<fs::path> searchSelection;
+        fs::path searchSelectionLast;
+        void restoreSelection(const std::vector<fs::path>& paths, const fs::path& last);
+        void clearSearchState();
+        void renderHistoryButton(bool back);
+        static void layoutTileName(FileEntry& file, float width);
         double iconSizeChangedAt = -1.0;
 
         UiState uiState;      // the last frame's
@@ -748,6 +766,10 @@ namespace jasperengine::editor {
         void renameSelectedOrHovered();
         // Ctrl+F (Cmd+F): the search field takes the keyboard
         void focusSearch() { focusSearchRequested = true; }
+        // Back and Forward over the folders shown (project.back, project.forward, the mouse's side
+        // buttons): steps < 0 goes back. A search is left first
+        void goInHistory(int steps);
+        bool canGoInHistory(int steps) const { return folderHistory.canGo(steps); }
         // Unity's ping: the item flashes in the listing (after revealAsset), scrolled into view
         void pingAsset(const std::string& projectRelative);
     };

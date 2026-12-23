@@ -17,7 +17,10 @@
 #include "util/PointerGestures.h"
 #include "widget/CanvasNavigation.h"
 
+#include "Theme.h"
+
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <cmath>
 #include <cstdio>
@@ -879,6 +882,190 @@ TEST(GraphCanvas, TrackpadDragPansAndPinchZooms) {
     rig.frame();
     EXPECT_NEAR(rig.canvas.getZoom(), pinched / 1.15f, 1e-3f) << "a wheel notch zooms as before";
     PointerGestures::reset();
+}
+
+namespace {
+
+    // the UI scale for one test, put back after it
+    struct UiScale {
+        const float before = Theme::uiScale();
+        explicit UiScale(float scale) { Theme::setUiScale(scale); }
+        ~UiScale() { Theme::setUiScale(before); }
+    };
+
+    bool everyNodeInView(const GraphCanvasRig& rig) {
+        const ImVec2 screen = ImGui::GetIO().DisplaySize;
+        for (const GraphCanvas::Node& node : rig.nodes) {
+            const ImVec2 a = rig.canvas.toScreen(node.position);
+            const ImVec2 b = rig.canvas.toScreen(ImVec2(node.position.x + node.size.x, node.position.y + node.size.y));
+            if (a.x < 0.0f || a.y < 0.0f || b.x > screen.x || b.y > screen.y) return false;
+        }
+        return true;
+    }
+
+}
+
+// A panel first shown narrow (or resized later) keeps the whole graph in view, back and forth
+TEST(GraphCanvas, AFittedViewIsFittedAgainWhenThePanelIsResized) {
+    GraphCanvasRig rig;
+    const float zoom = rig.canvas.getZoom();
+    const ImVec2 first = rig.centre(0);
+    ImGui::GetIO().DisplaySize = ImVec2(260, 400);
+    rig.frame();
+    rig.frame();
+    EXPECT_LT(rig.canvas.getZoom(), zoom);
+    EXPECT_TRUE(everyNodeInView(rig));
+    ImGui::GetIO().DisplaySize = ImVec2(1200, 800);
+    rig.frame();
+    rig.frame();
+    EXPECT_FLOAT_EQ(rig.canvas.getZoom(), zoom) << "the room is back, so is the view";
+    EXPECT_NEAR(rig.centre(0).x, first.x, 0.5f);
+    EXPECT_NEAR(rig.centre(0).y, first.y, 0.5f);
+}
+
+// A graph larger than the wheel's least zoom shows is fitted whole; the wheel goes on from there,
+// inwards only
+TEST(GraphCanvas, AFitGoesBelowTheWheelsLeastZoomAndTheWheelDoesNot) {
+    for (const float ui : {1.0f, 2.0f}) {
+        const UiScale scale(ui);
+        GraphCanvasRig rig;
+        rig.nodes[1].position = ImVec2(16000, 300);
+        rig.nodes[2].position = ImVec2(9000, 7000);
+        rig.canvas.frame({});
+        rig.frame();
+        rig.frame();
+        const float fitted = rig.canvas.getZoom();
+        EXPECT_LT(fitted, GraphCanvas::WHEEL_MIN_ZOOM / ui);
+        EXPECT_TRUE(everyNodeInView(rig)) << "at UI scale " << ui;
+        rig.moveTo(ImVec2(600, 400));
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, -3.0f);
+        rig.frame();
+        rig.frame();
+        EXPECT_FLOAT_EQ(rig.canvas.getZoom(), fitted) << "no further out than the fit";
+        ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+        rig.frame();
+        rig.frame();
+        EXPECT_NEAR(rig.canvas.getZoom(), fitted * 1.15f, fitted * 0.02f) << "in by a notch, not in a jump to the limit";
+    }
+}
+
+// Fit in the corner brings back a view the user moved; its press is no click on the canvas
+TEST(GraphCanvas, FitInTheCornerShowsTheWholeGraphAgain) {
+    GraphCanvasRig rig;
+    rig.canvas.zoomReadout = true;
+    rig.nodes[0].selected = true;
+    rig.canvas.frame({});
+    rig.frame();
+    const float fitted = rig.canvas.getZoom();
+    EXPECT_EQ(rig.canvas.zoomText(), std::to_string((int)std::lround(fitted * 100.0f)) + "%");
+    rig.moveTo(ImVec2(900, 600));
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, 5.0f);
+    rig.frame();
+    rig.frame();
+    ASSERT_FALSE(everyNodeInView(rig));
+    ImVec2 min, max;
+    ASSERT_TRUE(rig.canvas.readoutRect(min, max));
+    rig.moveTo(ImVec2((min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f));
+    rig.frame();
+    const GraphCanvas::Result pressed = rig.press();
+    const GraphCanvas::Result released = rig.release();
+    rig.frame();
+    EXPECT_FALSE(pressed.clickedBackground || pressed.selectionChanged || released.clickedBackground || released.selectionChanged);
+    EXPECT_TRUE(rig.nodes[0].selected) << "the selection stays";
+    EXPECT_FLOAT_EQ(rig.canvas.getZoom(), fitted);
+    EXPECT_TRUE(everyNodeInView(rig));
+    for (const GraphCanvas::Node& node : rig.nodes)
+        EXPECT_LE(rig.canvas.toScreen(ImVec2(0.0f, node.position.y + node.size.y)).y, min.y) << "node " << node.id << " is under the readout";
+    // no room, no readout: the graph has it
+    ImGui::GetIO().DisplaySize = ImVec2(150, 90);
+    rig.frame();
+    rig.frame();
+    EXPECT_FALSE(rig.canvas.readoutRect(min, max));
+}
+
+// Zoomed out until a node's text does not read, its name (and its error) shows under the mouse
+TEST(GraphCanvas, ANodeTooSmallToReadSaysItsNameUnderTheMouse) {
+    auto tooltip = [](GraphCanvasRig& rig) {
+        rig.moveTo(rig.centre(1));
+        for (int i = 0; i < 90; i++) rig.frame();
+        for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+            if ((window->Flags & ImGuiWindowFlags_Tooltip) && window->Active && !window->Hidden) return window->Size.y;
+        }
+        return 0.0f;
+    };
+    GraphCanvasRig rig;
+    rig.dataflow();
+    rig.nodes[1].label = "Slope";
+    EXPECT_EQ(tooltip(rig), 0.0f) << "a name that reads needs none";
+    rig.nodes[0].position = ImVec2(16000, 100);
+    rig.nodes[2].position = ImVec2(9000, 7000);
+    rig.canvas.frame({});
+    rig.frame();
+    const float name = tooltip(rig);
+    EXPECT_GT(name, 0.0f);
+    rig.nodes[1].errorText = "The angle is not a number";
+    EXPECT_GT(tooltip(rig), name) << "its error under its name";
+}
+
+// The view the user chose is not taken away: its zoom stays, and what was in the middle
+TEST(GraphCanvas, AViewTheUserMovedKeepsItsZoomAndMiddleOnAResize) {
+    GraphCanvasRig rig;
+    rig.moveTo(ImVec2(700, 300));
+    ImGui::GetIO().AddMouseWheelEvent(0.0f, 3.0f);
+    rig.frame();
+    rig.frame();
+    const float zoom = rig.canvas.getZoom();
+    const ImVec2 middle = rig.canvas.toCanvas(ImVec2(600, 400));
+    ImGui::GetIO().DisplaySize = ImVec2(500, 300);
+    rig.frame();
+    rig.frame();
+    EXPECT_FLOAT_EQ(rig.canvas.getZoom(), zoom);
+    const ImVec2 now = rig.canvas.toCanvas(ImVec2(250, 150));
+    EXPECT_NEAR(now.x, middle.x, 1.0f);
+    EXPECT_NEAR(now.y, middle.y, 1.0f);
+
+    // framed on request, it follows the panel again
+    rig.canvas.frame({});
+    rig.frame();
+    ImGui::GetIO().DisplaySize = ImVec2(300, 300);
+    rig.frame();
+    rig.frame();
+    EXPECT_TRUE(everyNodeInView(rig));
+}
+
+// A view framed on a selection stays on it
+TEST(GraphCanvas, AViewFramedOnTheSelectionFollowsThePanelOnIt) {
+    GraphCanvasRig rig;
+    rig.nodes[1].selected = true;
+    rig.canvas.frameSelected(rig.nodes);
+    rig.frame();
+    ImGui::GetIO().DisplaySize = ImVec2(500, 300);
+    rig.frame();
+    rig.frame();
+    EXPECT_NEAR(rig.centre(1).x, 250.0f, 1.0f);
+    EXPECT_NEAR(rig.centre(1).y, 150.0f, 1.0f);
+}
+
+// At UI scale 2 a box is twice as wide on the screen, as its text is, and a drag writes the same
+// canvas units: a document does not depend on the scale it was edited at
+TEST(GraphCanvas, BoxesGrowWithTheUiScaleAndPositionsDoNot) {
+    float widthAt1 = 0.0f;
+    {
+        GraphCanvasRig rig;
+        widthAt1 = (rig.canvas.toScreen(ImVec2(280, 0)).x - rig.canvas.toScreen(ImVec2(100, 0)).x) / rig.canvas.getZoom();
+    }
+    const UiScale scale(2.0f);
+    GraphCanvasRig rig;
+    const float zoom = rig.canvas.getZoom();
+    EXPECT_NEAR((rig.canvas.toScreen(ImVec2(280, 0)).x - rig.canvas.toScreen(ImVec2(100, 0)).x) / zoom, widthAt1 * 2.0f, 0.1f);
+    EXPECT_TRUE(everyNodeInView(rig)) << "the fit counts the scale";
+    const ImVec2 at = rig.centre(0);
+    const ImVec2 back = rig.canvas.toCanvas(at);
+    EXPECT_NEAR(back.x, rig.nodes[0].position.x + rig.nodes[0].size.x * 0.5f, 0.1f);
+    const GraphCanvas::Result result = rig.dragTo(at, ImVec2(at.x + 60.0f * zoom * 2.0f, at.y + 40.0f * zoom * 2.0f));
+    ASSERT_EQ(result.moved.size(), 1u);
+    EXPECT_FLOAT_EQ(result.moved[0].second.x, 160.0f);
+    EXPECT_FLOAT_EQ(result.moved[0].second.y, 140.0f);
 }
 
 }  // namespace GraphCanvasTest_cpp

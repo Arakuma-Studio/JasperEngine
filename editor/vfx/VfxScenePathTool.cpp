@@ -18,6 +18,8 @@
 #include "external/IconsFontAwesome6.h"
 #include "render/SceneRender.h"
 #include "spline/SplineEditor.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxPaths.h"
@@ -272,15 +274,17 @@ void drawVfxPathTools(Project* project, SceneProject* sceneProject, Entity effec
         const std::string& pathId = item.id;
         ImGui::PushID(pathId.c_str());
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(pathId.c_str());
-        ImGui::SameLine();
+        responsive::Flow line;
+        line.next(std::min(ImGui::CalcTextSize(pathId.c_str()).x, ImGui::GetFontSize() * 8.0f));
+        textfit::text(pathId.c_str(), ImGui::GetFontSize() * 8.0f);
         std::string error;
+        line.nextSmallButton(ICON_FA_PEN " Edit Path");
         if (ImGui::SmallButton(ICON_FA_PEN " Edit Path")){
             vspNote() = beginVfxEditPath(project, sceneId, effect, pathId, &error) ? std::string() : error;
         }
         ImGui::SetItemTooltip("Draw or edit, in the Scene view, a Spline this path follows (a child GameObject, snapped to surfaces)");
         UIProbe::item("vfx.inspector.edit_path." + pathId);
-        ImGui::SameLine();
+        line.nextSmallButton(ICON_FA_FILE_IMPORT " Import From Spline");
         const Entity bound = vfxBoundSpline(project, sceneId, effect, pathId);
         ImGui::BeginDisabled(bound == NULL_ENTITY);
         if (ImGui::SmallButton(ICON_FA_FILE_IMPORT " Import From Spline")){
@@ -289,7 +293,7 @@ void drawVfxPathTools(Project* project, SceneProject* sceneProject, Entity effec
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Copy the knots of the Spline this path follows into the Visual Effect, in its local space");
         UIProbe::item("vfx.inspector.import_path." + pathId);
-        ImGui::SameLine();
+        line.nextSmallButton(ICON_FA_FILE_EXPORT " Bake To Spline");
         if (ImGui::SmallButton(ICON_FA_FILE_EXPORT " Bake To Spline")){
             vspNote() = bakeVfxPathToSpline(project, sceneId, effect, pathId, &error) ? "Path '" + pathId + "' was baked to a child Spline it now follows." : error;
         }

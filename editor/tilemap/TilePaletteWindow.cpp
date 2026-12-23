@@ -27,14 +27,18 @@
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetEdit.h"
+#include "util/Responsive.h"
+#include "window/PaneLayout.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <utility>
 
@@ -84,6 +88,12 @@ using namespace jasperengine::editor::tilemap;
         int r = 255, g = 255, b = 255;
         if (hex.size() == 7) std::sscanf(hex.c_str(), "#%02x%02x%02x", &r, &g, &b);
         return IM_COL32(r, g, b, 255);
+    }
+
+    // spaces before a row's text for the colour chip drawn at its start
+    std::string chipRoom() {
+        const float chip = ImGui::GetFontSize() + ImGui::GetStyle().ItemInnerSpacing.x;
+        return std::string(static_cast<size_t>(std::ceil(chip / std::max(1.0f, ImGui::CalcTextSize(" ").x))) + 1, ' ');
     }
 
     // the layers list's keys (R95): row 1 to 9, top first
@@ -327,12 +337,14 @@ void TilePaletteWindow::drawLayers() {
                                                : "Lock against picking and painting");
         ImGui::SameLine();
         const bool active = tools.activeScene() == sceneProject->id && tools.activeLayer() == row.entity;
-        const std::string label = row.name + "##layerRow." + row.name;
+        bool cut = false;
+        const std::string label = textfit::line(row.name, ImGui::GetContentRegionAvail().x, &cut) + "##layerRow." + row.name;
         if (row.hidden) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
         if (ImGui::Selectable(label.c_str(), active)) tools.setActiveLayer(sceneProject->id, row.entity);
         if (row.hidden) ImGui::PopStyleColor();
         if (i < (size_t)tilepalette::kLayerKeys) {
-            ImGui::SetItemTooltip("%s", catalog.tooltip(tilepalette::layerCommandId((int)i + 1), "Make this the active layer").c_str());
+            const std::string tip = catalog.tooltip(tilepalette::layerCommandId((int)i + 1), "Make this the active layer");
+            ImGui::SetItemTooltip("%s", cut ? (row.name + "\n" + tip).c_str() : tip.c_str());
         }
         if (ImGui::BeginDragDropSource()) {
             ImGui::SetDragDropPayload(tilepalette::kLayerRowPayload, &row.entity, sizeof(row.entity));
@@ -352,7 +364,7 @@ void TilePaletteWindow::drawLayers() {
     if (grid != NULL_ENTITY && ImGui::SmallButton(ICON_FA_PLUS " Layer##addLayer")) createLayer(sceneProject, grid);
     // S106 R48, R96: an Object Layer under the Grid, made the active layer (the Objects tab)
     if (grid != NULL_ENTITY) {
-        ImGui::SameLine();
+        textfit::flowNext(textfit::buttonWidth(ICON_FA_CUBES " Object Layer"), ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x);
         if (ImGui::SmallButton(ICON_FA_CUBES " Object Layer##addObjectLayer")) {
             const Entity made = leveledit::createObjectLayer(project, sceneProject->id, grid, false);
             if (made != NULL_ENTITY) {
@@ -364,7 +376,7 @@ void TilePaletteWindow::drawLayers() {
     }
 }
 
-void TilePaletteWindow::drawActiveTilemap() {
+void TilePaletteWindow::drawActiveTilemap(float width) {
     SceneProject* sceneProject = nullptr;
     Entity grid = NULL_ENTITY;
     std::vector<Entity> layers;
@@ -376,10 +388,8 @@ void TilePaletteWindow::drawActiveTilemap() {
         sceneProject->scene->isEntityCreated(tools.activeLayer())) {
         preview = sceneProject->scene->getEntityName(tools.activeLayer());
     }
-    ImGui::TextUnformatted("Active Tilemap");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
-    if (ImGui::BeginCombo("##ActiveTilemap", preview.c_str())) {
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("##ActiveTilemap", textfit::line(preview, width - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
         for (Entity entity : layers) {
             const std::string name = sceneProject->scene->getEntityName(entity);
             ImGui::PushID((int)entity);
@@ -395,52 +405,91 @@ void TilePaletteWindow::drawActiveTilemap() {
         }
         ImGui::EndCombo();
     }
+    ImGui::SetItemTooltip("Active Tilemap: %s. The tools paint on it", preview.c_str());
 }
 
 void TilePaletteWindow::drawToolbar() {
     TilemapTools& tools = TilemapTools::get();
     const CommandCatalog& catalog = CommandCatalog::editor();
-    bool activeInView = tools.isToolActive();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const bool activeInView = tools.isToolActive();
+    // one row for the tools and the tilemap and one for the toggles; in a narrow window the first
+    // keeps the tools alone and the second the tilemap, the rest in its menu
+    const bool wide = ImGui::GetContentRegionAvail().x > responsive::em(38.0f);
+    responsive::OverflowBar first("##tileTools"), second("##tileOptions");
     for (const tilepalette::ToolButton& button : tilepalette::kToolButtons) {
-        ImGui::PushID(button.name);
         const bool selected = activeInView && tools.currentTool() == button.tool;
-        if (selected) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
-        const std::string label = std::string(button.icon) + "###tool_" + button.name;
-        if (ImGui::Button(label.c_str())) tools.activate(button.tool);
-        if (selected) ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("%s", catalog.tooltip(button.command, button.name).c_str());
-        ImGui::PopID();
-        ImGui::SameLine();
+        first.add(textfit::buttonWidth(button.icon), selected ? 110 : 100, [=, &button, &tools, &catalog]() {
+            ImGui::PushID(button.name);
+            if (selected) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+            const std::string label = std::string(button.icon) + "###tool_" + button.name;
+            if (ImGui::Button(label.c_str())) tools.activate(button.tool);
+            if (selected) ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("%s", catalog.tooltip(button.command, button.name).c_str());
+            ImGui::PopID();
+        }, [=, &button, &tools, &catalog]() {
+            if (ImGui::MenuItem((std::string(button.icon) + " " + button.name).c_str(), catalog.menuShortcutText(button.command).c_str(), selected)) tools.activate(button.tool);
+        });
     }
-    ImGui::SameLine(0.0f, Theme::dpi(16.0f));
-    drawActiveTilemap();
+    responsive::OverflowBar& tilemapRow = wide ? first : second;
+    if (wide) {
+        first.add(ImGui::CalcTextSize("Active Tilemap").x, 60, []() {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Active Tilemap");
+        }, {});
+    }
+    const float comboWidth = wide ? Theme::dpi(180.0f)
+                                  : std::min(Theme::dpi(180.0f), ImGui::GetContentRegionAvail().x - textfit::buttonWidth("\xC2\xBB") - style.ItemSpacing.x);
+    tilemapRow.add(comboWidth, 90, [this, comboWidth]() { drawActiveTilemap(comboWidth); }, {});
 
     // rotate and flip of the brush (R64), Random and Keep Terrain
     TileBrushState& brush = tools.brush();
-    ImGui::SameLine(0.0f, Theme::dpi(16.0f));
-    if (ImGui::Button(ICON_FA_ROTATE_LEFT "##rotate_ccw")) tools.rotateBrush(-1);
-    ImGui::SetItemTooltip("%s", catalog.tooltip("tilePalette.rotateCCW", "Rotate Brush Counter-Clockwise").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_ROTATE_RIGHT "##rotate_cw")) tools.rotateBrush(1);
-    ImGui::SetItemTooltip("%s", catalog.tooltip("tilePalette.rotateCW", "Rotate Brush Clockwise").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_LEFT_RIGHT "##flip_x")) tools.flipBrush(false);
-    ImGui::SetItemTooltip("%s", catalog.tooltip("tilePalette.flipX", "Flip Brush Horizontally").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_UP_DOWN "##flip_y")) tools.flipBrush(true);
-    ImGui::SetItemTooltip("%s", catalog.tooltip("tilePalette.flipY", "Flip Brush Vertically").c_str());
-    // the toggles on a row of their own: on one row Focus On fell outside the window's first size
-    ImGui::Checkbox("Random", &brush.randomOn);
-    ImGui::SameLine();
-    ImGui::Checkbox("Keep Terrain", &brush.keepTerrain);
+    const auto turn = [&](const char* icon, const char* id, const char* command, const char* name, std::function<void()> run) {
+        const std::string tip = catalog.tooltip(command, name);
+        tilemapRow.add(textfit::buttonWidth(icon), 50, [=]() {
+            if (ImGui::Button((std::string(icon) + id).c_str())) run();
+            ImGui::SetItemTooltip("%s", tip.c_str());
+        }, [=, &catalog]() {
+            if (ImGui::MenuItem((std::string(icon) + " " + name).c_str(), catalog.menuShortcutText(command).c_str())) run();
+        });
+    };
+    turn(ICON_FA_ROTATE_LEFT, "##rotate_ccw", "tilePalette.rotateCCW", "Rotate Brush Counter-Clockwise", [&tools]() { tools.rotateBrush(-1); });
+    turn(ICON_FA_ROTATE_RIGHT, "##rotate_cw", "tilePalette.rotateCW", "Rotate Brush Clockwise", [&tools]() { tools.rotateBrush(1); });
+    turn(ICON_FA_LEFT_RIGHT, "##flip_x", "tilePalette.flipX", "Flip Brush Horizontally", [&tools]() { tools.flipBrush(false); });
+    turn(ICON_FA_UP_DOWN, "##flip_y", "tilePalette.flipY", "Flip Brush Vertically", [&tools]() { tools.flipBrush(true); });
 
-    ImGui::SameLine(0.0f, Theme::dpi(16.0f));
+    const auto toggle = [&](const char* label, bool& value, int priority, const char* tip) {
+        second.add(ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x, priority, [=, &value]() {
+            ImGui::Checkbox(label, &value);
+            ImGui::SetItemTooltip("%s", tip);
+        }, [=, &value]() {
+            ImGui::MenuItem(label, nullptr, &value);
+            ImGui::SetItemTooltip("%s", tip);
+        });
+    };
+    toggle("Random", brush.randomOn, 30, "Paint a random tile of the Random tab's list");
+    toggle("Keep Terrain", brush.keepTerrain, 20, "A painted tile keeps the terrain under it and locks the cell");
+
     static const char* const focusNames[] = {"None", "Layer", "Grid"};
-    int focus = static_cast<int>(tools.focus());
-    ImGui::TextUnformatted("Focus On");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
-    if (ImGui::Combo("##FocusOn", &focus, focusNames, IM_ARRAYSIZE(focusNames))) tools.setFocus(static_cast<TileFocusMode>(focus));
+    const float focusWidth = Theme::dpi(80.0f);
+    const int focus = static_cast<int>(tools.focus());
+    second.add(ImGui::CalcTextSize("Focus On").x + style.ItemSpacing.x + focusWidth, 25, [=, &tools]() {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Focus On");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(focusWidth);
+        int value = focus;
+        if (ImGui::Combo("##FocusOn", &value, focusNames, IM_ARRAYSIZE(focusNames))) tools.setFocus(static_cast<TileFocusMode>(value));
+        ImGui::SetItemTooltip("Dim what is not the active layer, or not the Grid, in the Scene view");
+    }, [=, &tools]() {
+        if (!ImGui::BeginMenu("Focus On")) return;
+        for (int i = 0; i < IM_ARRAYSIZE(focusNames); i++) {
+            if (ImGui::MenuItem(focusNames[i], nullptr, i == focus)) tools.setFocus(static_cast<TileFocusMode>(i));
+        }
+        ImGui::EndMenu();
+    });
+    first.draw();
+    second.draw();
 }
 
 std::vector<int32_t> TilePaletteWindow::selectedTiles(const TilesetRuntime& tileset) const {
@@ -484,6 +533,7 @@ void TilePaletteWindow::setStampFromSelection(const TilesetRuntime& tileset) {
 
 void TilePaletteWindow::drawTiles(const std::shared_ptr<const TilesetRuntime>& tileset) {
     const TilesetData* data = tileset->data.get();
+    const float pixels = static_cast<float>(zoom) * tileUiScale();
     ImGui::SetNextItemWidth(Theme::dpi(60.0f));
     static const char* const zoomNames[] = {"1x", "2x", "3x", "4x"};
     int zoomIndex = zoom - 1;
@@ -491,14 +541,15 @@ void TilePaletteWindow::drawTiles(const std::shared_ptr<const TilesetRuntime>& t
 
     ImGui::BeginChild("##TilesScroll", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     ImDrawList* list = ImGui::GetWindowDrawList();
-    const float cell = static_cast<float>(std::max(data->tileWidth, 1)) * static_cast<float>(zoom);
-    const float cellH = static_cast<float>(std::max(data->tileHeight, 1)) * static_cast<float>(zoom);
+    const float cell = static_cast<float>(std::max(data->tileWidth, 1)) * pixels;
+    const float cellH = static_cast<float>(std::max(data->tileHeight, 1)) * pixels;
     const float gap = Theme::dpi(1.0f);
     const ImGuiIO& io = ImGui::GetIO();
 
     for (const TilesetSource& source : data->sources) {
         ImGui::PushID(source.id);
-        ImGui::TextDisabled("%s", source.asset.path.c_str());
+        // the view's width, not the sheet's: the path stays readable while a wide sheet scrolls
+        responsive::pathText(source.asset.path.c_str(), ImGui::GetWindowWidth() - ImGui::GetStyle().ScrollbarSize - ImGui::GetStyle().ItemSpacing.x, true);
         std::vector<TileGridCell> cells;
         int columns = 0, rows = 0;
         tileSourceGrid(*tileset, source.id, cells, columns, rows);
@@ -509,7 +560,7 @@ void TilePaletteWindow::drawTiles(const std::shared_ptr<const TilesetRuntime>& t
         list->AddRectFilled(origin, ImVec2(origin.x + size.x, origin.y + size.y), IM_COL32(40, 42, 48, 255));
         for (const TileGridCell& at : cells) {
             const ImVec2 min(origin.x + static_cast<float>(at.col) * (cell + gap), origin.y + static_cast<float>(at.row) * (cellH + gap));
-            drawTileImage(list, min, static_cast<float>(zoom), *tileset, at.id);
+            drawTileImage(list, min, pixels, *tileset, at.id);
         }
         // pointer to a cell of this source's grid
         const auto cellAt = [&](ImVec2 mouse, int& col, int& row) {
@@ -580,7 +631,7 @@ void TilePaletteWindow::drawTerrains(const std::shared_ptr<const TilesetRuntime>
             const int global = data->terrainIndex((int)setIndex, (int)local);
             ImGui::PushID(global);
             const ImVec2 pos = ImGui::GetCursorScreenPos();
-            if (ImGui::Selectable(("    " + set.terrains[local].name).c_str(), brush.terrainOn && brush.terrain == global)) {
+            if (ImGui::Selectable((tilepalette::chipRoom() + set.terrains[local].name).c_str(), brush.terrainOn && brush.terrain == global)) {
                 brush.terrainOn = true;
                 brush.terrain = global;
                 brush.randomOn = false;
@@ -594,6 +645,8 @@ void TilePaletteWindow::drawTerrains(const std::shared_ptr<const TilesetRuntime>
 
 void TilePaletteWindow::drawRandom(const std::shared_ptr<const TilesetRuntime>& tileset) {
     TileBrushState& brush = TilemapTools::get().brush();
+    responsive::Flow row;
+    row.nextButton("Add Selection");
     if (ImGui::Button("Add Selection")) {
         for (int32_t tile : selectedTiles(*tileset)) {
             bool present = false;
@@ -601,13 +654,14 @@ void TilePaletteWindow::drawRandom(const std::shared_ptr<const TilesetRuntime>& 
             if (!present) brush.random.push_back(RandomEntry{tile, -1.0f, 0});
         }
     }
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("The tiles selected in the Tiles tab");
+    row.nextButton("Clear");
     if (ImGui::Button("Clear")) brush.random.clear();
-    ImGui::SameLine();
-    ImGui::TextDisabled("Weights default to each tile's Probability");
+    textfit::wrappedDisabled(brush.random.empty() ? "Select tiles in the Tiles tab, then Add Selection. Weights default to each tile's Probability."
+                                                  : "Weights default to each tile's Probability");
 
     int removeIndex = -1;
-    const float pixelZoom = 2.0f;
+    const float pixelZoom = 2.0f * tileUiScale();
     const TilesetData* data = tileset->data.get();
     for (size_t i = 0; i < brush.random.size(); i++) {
         RandomEntry& entry = brush.random[i];
@@ -618,12 +672,20 @@ void TilePaletteWindow::drawRandom(const std::shared_ptr<const TilesetRuntime>& 
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
         const TileDef* def = data->findTile(entry.tile);
-        ImGui::TextUnformatted(def ? data->tileName(*def).c_str() : "?");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(80.0f));
+        // the name gives way to the weight and the button; without room for both they go under it
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float field = Theme::dpi(80.0f);
+        const float after = field + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Weight").x + textfit::buttonWidth(ICON_FA_XMARK) + style.ItemSpacing.x * 2.0f;
+        const float room = ImGui::GetContentRegionAvail().x;
+        const bool oneRow = room - after > responsive::em(3.0f);
+        ImGui::BeginGroup();
+        textfit::text(def ? data->tileName(*def).c_str() : "?", oneRow ? room - after : room);
+        if (oneRow) ImGui::SameLine();
+        ImGui::SetNextItemWidth(std::min(field, std::max(1.0f, room - (after - field))));
         ImGui::DragFloat("Weight##weight", &entry.weight, 0.05f, -1.0f, 100.0f, entry.weight < 0.0f ? "probability" : "%.2f");
         ImGui::SameLine();
         if (ImGui::Button(ICON_FA_XMARK "##remove")) removeIndex = (int)i;
+        ImGui::EndGroup();
         ImGui::PopID();
     }
     if (removeIndex >= 0) brush.random.erase(brush.random.begin() + removeIndex);
@@ -633,8 +695,9 @@ void TilePaletteWindow::drawStamps(const std::shared_ptr<const TilesetRuntime>& 
     TilemapTools& tools = TilemapTools::get();
     TileBrushState& brush = tools.brush();
     const TilesetData* data = tileset->data.get();
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-    ImGui::InputText("##StampName", stampName, sizeof(stampName));
+    const float saveWidth = textfit::buttonWidth("Save Stamp") + ImGui::GetStyle().ItemSpacing.x;
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - saveWidth, responsive::em(4.0f), Theme::dpi(200.0f)));
+    ImGui::InputTextWithHint("##StampName", "Stamp name", stampName, sizeof(stampName));
     ImGui::SameLine();
     ImGui::BeginDisabled(brush.stamp.empty() || stampName[0] == 0);
     if (ImGui::Button("Save Stamp")) {
@@ -654,6 +717,11 @@ void TilePaletteWindow::drawStamps(const std::shared_ptr<const TilesetRuntime>& 
         writeTileset(next, "Save Stamp");
     }
     ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip(brush.stamp.empty() ? "Select a block of tiles in the Tiles tab, or copy cells in the Scene view, first"
+                                              : stampName[0] == 0 ? "Type a name first" : "Keep the brush's tiles as a stamp of this Tileset");
+    }
+    if (data->stamps.empty()) textfit::wrappedDisabled("No stamps: a stamp is a block of tiles painted at once.");
     int removeIndex = -1;
     for (size_t i = 0; i < data->stamps.size(); i++) {
         const TileStamp& stamp = data->stamps[i];
@@ -698,14 +766,14 @@ bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string&
 void TilePaletteWindow::drawValues(const TileLayerContext& context) {
     TilemapTools& tools = TilemapTools::get();
     TileBrushState& brush = tools.brush();
-    if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
+    if (context.linked) textfit::wrappedColored(Theme::Colors::WarningText, "This Grid is linked to its source map: edit the map, or unlink the Grid to paint here.");
     const TileValueTableRef table = tilemapvalues::tableOf(*context.layer);
     if (!table.known()) {
         const std::string& path = context.layer->tileRules.path;
-        ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TileRulesPool::lastError(TileRulesPool::pathOf(context.layer->tileRules)).c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, (path + ": " + TileRulesPool::lastError(TileRulesPool::pathOf(context.layer->tileRules))).c_str());
         return;
     }
-    if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
+    if (!tools.statusLine().empty()) textfit::wrappedDisabled(tools.statusLine().c_str());
     if (!ImGui::BeginTabBar("##TilePaletteValueTabs")) return;
     if (ImGui::BeginTabItem("Values")) {
         const auto choose = [&](int value) {
@@ -716,7 +784,7 @@ void TilePaletteWindow::drawValues(const TileLayerContext& context) {
         };
         const ImGuiStyle& style = ImGui::GetStyle();
         const float chip = ImGui::GetFontSize();
-        if (ImGui::Selectable("    Erase (0)##valueRow.0", brush.value == TILE_VALUE_EMPTY)) choose(TILE_VALUE_EMPTY);
+        if (ImGui::Selectable((tilepalette::chipRoom() + "Erase (0)##valueRow.0").c_str(), brush.value == TILE_VALUE_EMPTY)) choose(TILE_VALUE_EMPTY);
         ImGui::SetItemTooltip("Paint 0: the brushes erase values");
         {
             const ImVec2 min = ImGui::GetItemRectMin();
@@ -725,7 +793,7 @@ void TilePaletteWindow::drawValues(const TileLayerContext& context) {
         }
         for (const TileValueDef& def : *table.values) {
             ImGui::PushID(def.value);
-            const std::string label = "    " + std::to_string(def.value) + "  " + def.name + "##valueRow." + def.name;
+            const std::string label = tilepalette::chipRoom() + std::to_string(def.value) + "  " + def.name + "##valueRow." + def.name;
             if (ImGui::Selectable(label.c_str(), brush.value == def.value)) choose(def.value);
             const ImVec2 min = ImGui::GetItemRectMin();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(min.x + style.ItemInnerSpacing.x, min.y + 1.0f), ImVec2(min.x + chip, min.y + chip - 1.0f),
@@ -736,11 +804,13 @@ void TilePaletteWindow::drawValues(const TileLayerContext& context) {
             ImGui::SetItemTooltip("%s", tooltip.c_str());
             ImGui::PopID();
         }
-        if (table.values->empty()) ImGui::TextDisabled("The Tile Rules have no values: add them in the Tile Rules window.");
+        if (table.values->empty()) textfit::wrappedDisabled("The Tile Rules have no values: add them in the Tile Rules window.");
         const TileLayerBounds bounds = tilemapvalues::layerBounds(context.scene, context.entity);
         if (bounds.bounded) {
-            ImGui::TextDisabled("Painted only inside its Level: cells (%d, %d) to (%d, %d)", bounds.cells.minX, bounds.cells.minY, bounds.cells.maxX,
-                                bounds.cells.maxY);
+            char inside[160];
+            std::snprintf(inside, sizeof(inside), "Painted only inside its Level: cells (%d, %d) to (%d, %d)", bounds.cells.minX, bounds.cells.minY,
+                          bounds.cells.maxX, bounds.cells.maxY);
+            textfit::wrappedDisabled(inside);
         }
         ImGui::EndTabItem();
     }
@@ -761,17 +831,20 @@ void TilePaletteWindow::drawBody() {
             ImGui::EndTabBar();
         }
     } else if (!context.layer) {
-        textfit::wrappedDisabled("Select a Grid or a Tilemap Layer in the Hierarchy to choose an Active Tilemap.");
+        if (responsive::emptyState(ICON_FA_TABLE_CELLS, "No Active Tilemap", "Select a Grid or a Tilemap Layer in the Hierarchy, or make a new one.", {"Create Tilemap"}) == 0) {
+            const CommandDef* create = CommandCatalog::editor().find("gameobject.create.2DObjectTilemap.rectangular");
+            if (create && create->run) create->run(CommandArgs());
+        }
     } else if (tilemapvalues::isValuesLayer(*context.layer)) {
         drawValues(context);
     } else if (!context.tileset) {
         // a set path that does not load says why, rather than "no Tileset"
         const std::string& path = context.layer->tileset.path;
-        if (path.empty()) ImGui::TextDisabled("This Tilemap Layer has no Tileset: assign one in its Inspector.");
-        else ImGui::TextColored(Theme::Colors::WarningText, "%s: %s", path.c_str(), TilesetPool::lastError(path).c_str());
+        if (path.empty()) textfit::wrappedDisabled("This Tilemap Layer has no Tileset: assign one in its Inspector.");
+        else textfit::wrappedColored(Theme::Colors::WarningText, (path + ": " + TilesetPool::lastError(path)).c_str());
     } else {
-        if (context.linked) ImGui::TextColored(Theme::Colors::WarningText, "locked_linked: the Grid is linked to its source map (unlink it or edit the map)");
-        if (!tools.statusLine().empty()) ImGui::TextDisabled("%s", tools.statusLine().c_str());
+        if (context.linked) textfit::wrappedColored(Theme::Colors::WarningText, "This Grid is linked to its source map: edit the map, or unlink the Grid to paint here.");
+        if (!tools.statusLine().empty()) textfit::wrappedDisabled(tools.statusLine().c_str());
         if (ImGui::BeginTabBar("##TilePaletteTabs")) {
             if (ImGui::BeginTabItem("Tiles")) {
                 drawTiles(context.tileset);
@@ -816,14 +889,18 @@ void TilePaletteWindow::show() {
         syncActiveLayerFromSelection();
         drawToolbar();
         ImGui::Separator();
-        // the layers beside the tabs (R95)
-        ImGui::BeginChild("##TileLayers", ImVec2(Theme::dpi(180.0f), 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
-        drawLayers();
-        ImGui::EndChild();
-        ImGui::SameLine();
-        ImGui::BeginChild("##TilePaletteBody", ImVec2(0.0f, 0.0f));
-        drawBody();
-        ImGui::EndChild();
+        const ImVec2 leastFirst(responsive::em(11.0f), responsive::em(5.0f));
+        const ImVec2 leastSecond(responsive::em(14.0f), responsive::em(11.0f));
+        const bool room = panelayout::beginRoom(leastFirst, leastSecond);
+        // the layers beside the tabs (R95), above them in a narrow window: the tiles keep the room
+        panelayout::Panes& panes = panelayout::of(project, "tile_palette", {0.28f, 1});
+        responsive::Split split("##TilePalettePanes", &panes.share, &panes.tab, "Layers", "Tiles", leastFirst, leastSecond, 0.0f, ImGuiChildFlags_Borders, 0.28f);
+        if (split.beginFirst()) drawLayers();
+        split.endFirst();
+        if (split.beginSecond()) drawBody();
+        split.endSecond();
+        panelayout::endRoom(room);
+        panelayout::store();
     } else {
         focused = false;
     }

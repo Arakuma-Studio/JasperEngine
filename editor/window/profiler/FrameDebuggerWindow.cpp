@@ -3,6 +3,7 @@
 
 #include "FrameDebuggerWindow.h"
 #include "DrawSourceLookup.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "util/UIProbe.h"
 
@@ -11,6 +12,8 @@
 #include "Backend.h"
 #include "Project.h"
 #include "Theme.h"
+#include "external/IconsFontAwesome6.h"
+#include "window/widget/FitTable.h"
 #include "render/RenderUtil.h"
 #include "render/SSAOViews.h"
 #include "render/SystemRender.h"
@@ -18,6 +21,7 @@
 #include "render/RenderCost.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <map>
@@ -113,18 +117,20 @@ void FrameDebuggerWindow::inspectAO(uint32_t sceneId, bool game){
 }
 
 void FrameDebuggerWindow::drawAOControls(){
+    responsive::Flow row;
     ImGui::BeginDisabled(frozen);
+    row.nextCheckbox("Resolved AO");
     if (ImGui::RadioButton("Resolved AO", !ao.raw) && ao.raw){
         ao.raw = false;
         ao.reveal = true;
     }
-    ImGui::SameLine();
+    row.nextCheckbox("Raw AO");
     if (ImGui::RadioButton("Raw AO", ao.raw) && !ao.raw){
         ao.raw = true;
         ao.reveal = true;
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    row.nextText("White is fully open. Black is fully occluded.");
     textfit::text("White is fully open. Black is fully occluded.");
     if (frozen) return;
 
@@ -189,19 +195,21 @@ void FrameDebuggerWindow::show(){
     if (!ao.active) mode = std::clamp(AppSettings::getProfilerSettings().debuggerMode, 0, 5);
 
     // the toolbar
+    responsive::Flow row;
     bool live = enabled;
+    row.nextCheckbox("Enable");
     if (ImGui::Checkbox("Enable", &live))
         setEnabled(live);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Show the frame's passes live (the view redraws every frame)");
-    ImGui::SameLine();
+    row.nextCheckbox("Freeze");
     ImGui::BeginDisabled(!enabled);
     ImGui::Checkbox("Freeze", &frozen);
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Hold the last captured frame");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(enabled ? "Hold the last captured frame" : "Hold the last captured frame (Enable first)");
+    row.next(responsive::em(9.0f));
+    ImGui::SetNextItemWidth(row.fieldWidth(responsive::em(9.0f)));
     if (ImGui::BeginCombo("##View", viewName(viewTag).c_str())){
         std::vector<uint32_t> tags = SystemRender::getRecordedViewTags();
         if (std::find(tags.begin(), tags.end(), SystemRender::FRAME_STATS_FRAME) == tags.end())
@@ -213,8 +221,12 @@ void FrameDebuggerWindow::show(){
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The view whose frame is listed");
+    row.nextCheckbox("Draw list");
     ImGui::Checkbox("Draw list", &drawList);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Each pass's draws, and the GameObjects that made them");
 
     if (enabled){
         // its draw records while shown (a lease each frame: another consumer's go on when it stops)
@@ -232,37 +244,40 @@ void FrameDebuggerWindow::show(){
     ImGui::Separator();
     if (ao.active) drawAOControls();
     if (!enabled && passes.passes.empty()){
-        ImGui::TextDisabled("Enable to list the passes of the %s view's frame.", viewName(viewTag).c_str());
+        const std::string hint = "Enable to list the passes of the " + viewName(viewTag) + " view's frame, each with what it drew and its image.";
+        if (responsive::emptyState(ICON_FA_LAYER_GROUP, "The Frame Debugger is off", hint.c_str(), {"Enable Frame Debugger"}) == 0)
+            setEnabled(true);
         ImGui::End();
         return;
     }
     if (passes.passes.empty()){
-        ImGui::TextDisabled("The %s view drew nothing in the last frames (is it shown?).", viewName(viewTag).c_str());
+        textfit::wrappedDisabled(("The " + viewName(viewTag) + " view drew nothing in the last frames (is it shown?).").c_str());
         ImGui::End();
         return;
     }
-    ImGui::Text("Frame %llu: %zu passes in %zu commit(s)%s", (unsigned long long)passes.frame, passes.passes.size(), passes.commits.size(),
-                passes.gpuFrameValid ? ("  GPU " + std::to_string(passes.gpuFrameMs).substr(0, 6) + " ms").c_str() : "");
+    const std::string summary = "Frame " + std::to_string(passes.frame) + ": " + std::to_string(passes.passes.size()) + " passes in " +
+                                std::to_string(passes.commits.size()) + " commit(s)" +
+                                (passes.gpuFrameValid ? "  GPU " + std::to_string(passes.gpuFrameMs).substr(0, 6) + " ms" : std::string());
+    textfit::text(summary.c_str());
 
-    if (ImGui::BeginTable("##FrameDebugger", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)){
-        ImGui::TableSetupColumn("Passes", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(320.0f));
-        ImGui::TableSetupColumn("Detail", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::BeginChild("##PassTree", ImVec2(0.0f, 0.0f));
+    responsive::Split split("##FrameDebuggerPanes", &treeShare, &shownPane, "Passes", "Selected Pass", ImVec2(responsive::em(12.0f), responsive::em(6.0f)),
+                            ImVec2(responsive::em(18.0f), responsive::em(10.0f)), 0.0f, ImGuiChildFlags_None, 0.36f);
+    const int before = selectedPass;
+    if (split.beginFirst())
         drawPassTree();
-        ImGui::EndChild();
-        ImGui::TableNextColumn();
-        ImGui::BeginChild("##PassDetail", ImVec2(0.0f, 0.0f));
+    split.endFirst();
+    // one pane at a time: a chosen pass shows its own
+    if (split.mode() == responsive::Panes::Tabs && selectedPass != before && selectedPass >= 0)
+        shownPane = 1;
+    if (split.beginSecond()){
         if (selectedPass >= 0 && selectedPass < (int)passes.passes.size())
             drawPassDetail(passes.passes[(size_t)selectedPass]);
         else if (ao.active)
             textfit::wrappedDisabled("No matching AO pass in this frame. Check In Use in the Scene Inspector.");
         else
-            ImGui::TextDisabled("Select a pass.");
-        ImGui::EndChild();
-        ImGui::EndTable();
+            textfit::wrappedDisabled("Select a pass to see its attachments, its counters and the image it drew.");
     }
+    split.endSecond();
     ImGui::End();
 }
 
@@ -299,19 +314,23 @@ void FrameDebuggerWindow::drawPassTree(){
                 flags |= ImGuiTreeNodeFlags_DefaultOpen;
             if ((int)index == selectedPass)
                 flags |= ImGuiTreeNodeFlags_Selected;
-            const bool open = ImGui::TreeNodeEx((void*)(intptr_t)(index + 1), flags, "%s", text);
+            // its time stays in view: the name is what gets cut
+            const std::string timing = !pass.executed ? "(skipped)" : pass.gpuValid ? std::to_string(pass.gpuMs).substr(0, 5) + " ms" : std::string();
+            const float nameRoom = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing() - ImGui::CalcTextSize(timing.c_str()).x -
+                                   ImGui::GetStyle().ItemSpacing.x;
+            bool cut = false;
+            const bool open = ImGui::TreeNodeEx((void*)(intptr_t)(index + 1), flags, "%s", textfit::line(text, nameRoom, &cut).c_str());
+            if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+                ImGui::SetTooltip("%s", text);
             if (ao.reveal && (int)index == selectedPass){
                 ImGui::SetScrollHereY(0.5f);
                 ao.reveal = false;
             }
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
                 selectPass((int)index);
-            if (!pass.executed){
+            if (!timing.empty()){
                 ImGui::SameLine();
-                ImGui::TextDisabled("(skipped)");
-            }else if (pass.gpuValid){
-                ImGui::SameLine();
-                ImGui::TextDisabled("%.3f ms", pass.gpuMs);
+                ImGui::TextDisabled("%s", timing.c_str());
             }
             if (hasDraws && open){
                 for (uint32_t d = 0; d < pass.numDraws && pass.firstDraw + d < passes.draws.size(); d++){
@@ -334,16 +353,19 @@ void FrameDebuggerWindow::drawPassTree(){
                     ImGui::PushID((int)(pass.firstDraw + d));
                     ImGui::Bullet();
                     ImGui::SameLine();
-                    const std::string label = std::string(line) + "##fd-object-" + (source ? source->name : std::string());
-                    if (ImGui::Selectable(label.c_str(), false, source ? 0 : ImGuiSelectableFlags_Disabled) && source)
+                    bool cut = false;
+                    const std::string label = FitTable::label(line, ImGui::GetContentRegionAvail().x, "fd-object-" + (source ? source->name : std::string()), false, &cut);
+                    if (ImGui::Selectable(label.c_str(), false, (source ? 0 : ImGuiSelectableFlags_Disabled) | static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_NoPadWithHalfSpacing)) && source)
                         selectDrawSource(project, draw.scene, draw.entity);
                     if (ImGui::IsItemHovered()){
                         if (draw.batchItems > 0 && draw.batchBreak != 0){
                             // (Unity's Frame Debugger) why its first object was not batched with the draw before it
-                            ImGui::SetTooltip("Why this draw call can't be batched with the previous one: %s",
+                            ImGui::SetTooltip("%s%sWhy this draw call can't be batched with the previous one: %s", cut ? line : "", cut ? "\n" : "",
                                               getBatchBreakName((BatchBreak)draw.batchBreak));
                         }else if (source){
-                            ImGui::SetTooltip("Select %s (%s)", source->name.c_str(), source->sceneName.c_str());
+                            ImGui::SetTooltip("%s%sSelect %s (%s)", cut ? line : "", cut ? "\n" : "", source->name.c_str(), source->sceneName.c_str());
+                        }else if (cut){
+                            ImGui::SetTooltip("%s", line);
                         }
                     }
                     ImGui::PopID();
@@ -359,7 +381,8 @@ void FrameDebuggerWindow::drawPassTree(){
             std::snprintf(text, sizeof(text), "%s %dx%d x%zu", list[i].label, list[i].width, list[i].height, count);
             if (ao.reveal && selectedPass >= (int)i && selectedPass < (int)(i + count))
                 ImGui::SetNextItemOpen(true);
-            if (ImGui::TreeNodeEx((void*)(intptr_t)(100000 + i), ImGuiTreeNodeFlags_SpanAvailWidth, "%s", text)){
+            const float groupRoom = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing();
+            if (ImGui::TreeNodeEx((void*)(intptr_t)(100000 + i), ImGuiTreeNodeFlags_SpanAvailWidth, "%s", textfit::line(text, groupRoom).c_str())){
                 for (size_t k = 0; k < count; k++){
                     std::snprintf(text, sizeof(text), "%u  %s #%zu", list[i + k].index, list[i + k].label, k + 1);
                     passRow(i + k, text);
@@ -372,22 +395,19 @@ void FrameDebuggerWindow::drawPassTree(){
 }
 
 void FrameDebuggerWindow::drawPassDetail(const PassRecord& pass){
-    ImGui::Text("%s", pass.label);
-    ImGui::TextDisabled("Pass %u of the %s view, commit %llu%s", pass.index, viewName(passes.viewTag).c_str(),
-                        (unsigned long long)pass.commit, pass.executed ? "" : " (skipped by sokol)");
-    if (ImGui::BeginTable("##Targets", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)){
-        ImGui::TableSetupColumn("Attachment", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(80.0f));
-        ImGui::TableSetupColumn("Target", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Load / Store", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(150.0f));
-        ImGui::TableHeadersRow();
+    textfit::text(pass.label);
+    textfit::wrappedDisabled(("Pass " + std::to_string(pass.index) + " of the " + viewName(passes.viewTag) + " view, commit " + std::to_string(pass.commit) +
+                              (pass.executed ? "" : " (skipped by sokol)")).c_str());
+    FitTable table("##Targets", {{"Attachment", 5.5f, 20}, {"Target", 9.0f, FitTable::MAIN}, {"Load / Store", 9.0f, 10}});
+    if (table.begin(ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)){
         auto row = [&](const char* slot, const std::string& target, const std::string& actions){
-            ImGui::TableNextRow();
+            table.nextRow([&](int column){ return column == 0 ? std::string(slot) : column == 1 ? target : actions; });
+            if (ImGui::TableNextColumn())
+                ImGui::TextUnformatted(slot);
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(slot);
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(target.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(actions.c_str());
+            table.text(target);
+            if (ImGui::TableNextColumn())
+                table.text(actions);
         };
         if (pass.swapchain)
             row("Swapchain", std::to_string(pass.width) + "x" + std::to_string(pass.height),
@@ -402,15 +422,19 @@ void FrameDebuggerWindow::drawPassDetail(const PassRecord& pass){
         }
         if (pass.depth.used)
             row("Depth", attachmentText(pass.depth), std::string(loadName(pass.depthLoad)) + " / " + storeName(pass.depthStore));
-        ImGui::EndTable();
+        table.end();
     }
-    ImGui::Text("Draws %u   Instances %u   Triangles %llu   Elements %llu", pass.draws, pass.instances,
-                (unsigned long long)pass.triangles, (unsigned long long)pass.elements);
-    ImGui::Text("Pipelines %u   Bindings %u   Uniforms %u bytes", pass.pipelines, pass.bindings, pass.uniformBytes);
-    if (pass.gpuValid)
-        ImGui::Text("CPU %.3f ms   GPU %.4f ms", pass.cpuMs, pass.gpuMs);
-    else
-        ImGui::Text("CPU %.3f ms   GPU %s", pass.cpuMs, pass.gpuPending ? "pending" : "n/a");
+    char cpu[32], gpu[32];
+    std::snprintf(cpu, sizeof(cpu), "CPU %.3f ms", pass.cpuMs);
+    std::snprintf(gpu, sizeof(gpu), pass.gpuValid ? "GPU %.4f ms" : pass.gpuPending ? "GPU pending" : "GPU n/a", pass.gpuMs);
+    responsive::Flow stats;
+    for (const std::string& stat : {"Draws " + std::to_string(pass.draws), "Instances " + std::to_string(pass.instances), "Triangles " + std::to_string(pass.triangles),
+                                    "Elements " + std::to_string(pass.elements), "Pipelines " + std::to_string(pass.pipelines),
+                                    "Bindings " + std::to_string(pass.bindings), "Uniforms " + std::to_string(pass.uniformBytes) + " bytes",
+                                    std::string(cpu), std::string(gpu)}){
+        stats.nextText(stat.c_str());
+        ImGui::TextUnformatted(stat.c_str());
+    }
     ImGui::Separator();
     drawPreview(pass);
 }
@@ -437,7 +461,9 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
         if (attachment == 4 && mode < 2)
             mode = 2;
     }
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    responsive::Flow row;
+    row.next(responsive::em(7.0f));
+    ImGui::SetNextItemWidth(responsive::em(7.0f));
     std::string current;
     for (const auto& choice : choices){
         if (choice.first == attachment)
@@ -454,11 +480,11 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
         ImGui::EndCombo();
     }
     if (ao.active){
-        ImGui::SameLine();
+        row.nextCheckbox("Visibility");
         ImGui::RadioButton("Visibility", true);
     }
     for (int m = 0; m < 6; m++){
-        ImGui::SameLine();
+        row.nextCheckbox(MODES[m]);
         if (ImGui::RadioButton(MODES[m], !ao.active && mode == m)){
             ao = {};
             mode = m;
@@ -468,14 +494,16 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
         }
     }
     if (mode == 2){
+        row.breakRow();
+        row.nextCheckbox("Linear (near/far)");
         ImGui::Checkbox("Linear (near/far)", &linearDepth);
         if (linearDepth){
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+            row.next(row.fieldWidth(responsive::em(12.0f)));
+            ImGui::SetNextItemWidth(row.fieldWidth(responsive::em(12.0f)));
             ImGui::DragFloatRange2("##NearFar", &nearPlane, &farPlane, 0.1f, 0.0001f, 100000.0f, "near %.3f", "far %.1f");
         }else{
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+            row.next(row.fieldWidth(responsive::em(14.0f)));
+            ImGui::SetNextItemWidth(row.fieldWidth(responsive::em(14.0f)) - ImGui::CalcTextSize("Levels").x - ImGui::GetStyle().ItemInnerSpacing.x);
             ImGui::DragFloatRange2("Levels", &depthMin, &depthMax, 0.001f, 0.0f, 1.0f, "%.3f", "%.3f");
         }
     }
@@ -506,11 +534,11 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
     }
     const PassPreviewResult result = SystemRender::getPassPreview();
     if (!result.matches(request, ao.active ? ao.previousSerial : 0)){
-        ImGui::TextDisabled(enabled ? "Preparing the preview..." : "Enable to preview the pass's output.");
+        textfit::wrappedDisabled(enabled ? "Preparing the preview..." : "Enable to preview the pass's output.");
         return;
     }
     if (result.unavailable){
-        ImGui::TextColored(Theme::Colors::WarningText, "Preview unavailable: %s", result.reason.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, ("Preview unavailable: " + result.reason).c_str());
         return;
     }
     TextureRender* texture = SystemRender::getPassPreviewTexture();
@@ -518,8 +546,10 @@ void FrameDebuggerWindow::drawPreview(const PassRecord& pass){
         ImGui::TextDisabled("Preparing the preview...");
         return;
     }
-    ImGui::TextDisabled("%dx%d %s%s, shown at %dx%d (frame %llu)", result.sourceWidth, result.sourceHeight, result.format.c_str(),
-                        result.resolved ? " (resolve image)" : "", result.width, result.height, (unsigned long long)result.frame);
+    char shown[160];
+    std::snprintf(shown, sizeof(shown), "%dx%d %s%s, shown at %dx%d (frame %llu)", result.sourceWidth, result.sourceHeight, result.format.c_str(),
+                  result.resolved ? " (resolve image)" : "", result.width, result.height, (unsigned long long)result.frame);
+    textfit::wrappedDisabled(shown);
     const ImVec2 available = ImGui::GetContentRegionAvail();
     const float scale = std::min(available.x / (float)result.width, std::max(available.y, Theme::dpi(64.0f)) / (float)result.height);
     const ImVec2 size((float)result.width * std::min(scale, 1.0f), (float)result.height * std::min(scale, 1.0f));

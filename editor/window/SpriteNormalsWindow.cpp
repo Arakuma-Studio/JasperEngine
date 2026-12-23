@@ -29,9 +29,12 @@
 #include "util/EntityPath.h"
 #include "util/EntityPayload.h"
 #include "util/ProjectChecks.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/UIUtils.h"
 #include "util/Util.h"
+#include "window/PaneLayout.h"
 #include "window/ProjectWindow.h"
 #include "widget/ColorField.h"
 #include "window/Widgets.h"
@@ -2503,6 +2506,22 @@ namespace {
         ImGui::SameLine(labelWidth());
     }
 
+    // the width of a checkbox or a radio button with its label
+    float checkWidth(const char* label) {
+        return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+    }
+
+    // before a value drawn after its rowLabel: on the next line when `width` does not fit beside it
+    void valueFits(float width) {
+        if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
+    }
+
+    // before a further value of the row: beside the last one, else on the next line
+    void nextValue(float width) {
+        ImGui::SameLine();
+        valueFits(width);
+    }
+
     // the toon preset's tooltip (its values: presetSettings(Preset::Toon))
     constexpr const char* kToonPresetTip = "Cel-shaded pixel art: Toon steps 8 (one tilt ring, flat below 15 deg), light in flat bands (strength 2, detail 0.5, smoothing 2, volume 1.3)";
     // the high-resolution presets' tooltips (their values: presetSettings)
@@ -2705,13 +2724,16 @@ void SpriteNormalsWindow::drawSource() {
 
 void SpriteNormalsWindow::drawBatch() {
     ImGui::SeparatorText("Sources");
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit;
+    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_Hideable |
+                                  ImGuiTableFlags_NoSavedSettings;
     const float rows = std::min<float>(static_cast<float>(items.size()), 8.0f) + 0.5f;
     if (ImGui::BeginTable("##batch", 5, flags, ImVec2(0, ImGui::GetFrameHeightWithSpacing() * rows))) {
         ImGui::TableSetupColumn("##on", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
         ImGui::TableSetupColumn("Size", ImGuiTableColumnFlags_WidthFixed);
+        // a narrow list keeps the names
         ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetColumnEnabled(3, ImGui::GetContentRegionAvail().x > responsive::em(18.0f));
         ImGui::TableSetupColumn("##state", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 1.2f);
         for (size_t i = 0; i < items.size(); i++) {
             Item& item = items[i];
@@ -2982,6 +3004,7 @@ void SpriteNormalsWindow::drawGaps(const sn::Settings& base) {
         ImGui::SameLine();
     }
     bool on = settings.gaps.on();
+    valueFits(checkWidth("Dark Gaps Are Edges"));
     if (ImGui::Checkbox("Dark Gaps Are Edges", &on)) {
         settings.gaps.share = on ? (base.gaps.on() ? base.gaps.share : 0.3f) : 0.0f;
         markChanged();
@@ -3251,11 +3274,13 @@ void SpriteNormalsWindow::drawAdvanced() {
                 "textures), Extend = the border continues (tileset tiles)");
     }
     rowLabel("Outline", nullptr);
+    valueFits(checkWidth("Ignore outline"));
     if (ImGui::Checkbox("Ignore outline##ignoreOutline", &settings.ignoreOutline)) changed = true;
     tooltip("Find the dark outline colour and keep it out of the relief (no trench inside the rim)");
     if (settings.ignoreOutline) {
         if (const std::shared_ptr<sn::SpriteNormalsRun> r = shown()) {
-            ImGui::SameLine();
+            nextValue(r->result().outlineColor ? ImGui::GetFontSize() + ImGui::CalcTextSize("#00000000").x + ImGui::GetStyle().ItemSpacing.x
+                                               : ImGui::CalcTextSize("No outline found").x);
             if (r->result().outlineColor) {
                 const uint32_t c = *r->result().outlineColor;
                 ImGui::ColorButton("##outlineColour", colourOf(c), ImGuiColorEditFlags_NoTooltip, ImVec2(ImGui::GetFontSize(), ImGui::GetFontSize()));
@@ -3445,10 +3470,10 @@ void SpriteNormalsWindow::drawOutput() {
             const bool exists = !out.path.empty() && fs::exists(absoluteOf(project, out.path), ec);
             ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::SubtleText);
             ImGui::Bullet();
-            ImGui::TextUnformatted(out.path.c_str());
+            responsive::pathText(out.path.c_str());
             ImGui::PopStyleColor();
             if (exists) {
-                ImGui::SameLine();
+                nextValue(ImGui::CalcTextSize("(exists)").x);
                 ImGui::TextColored(Theme::Colors::WarningText, "(exists)");
             }
         }
@@ -3458,10 +3483,11 @@ void SpriteNormalsWindow::drawOutput() {
     tooltip("Also write a 16-bit grey height map (for other tools; the engine's 2D lights use the normal map)");
     if (!isBatch() && hasAssignTarget()) {
         bool on = assign;
-        const std::string label = "Assign to \"" + target.name + "\"##assign";
+        // a long name ends in an ellipsis; the tooltip says which GameObject
+        const std::string label = textfit::line("Assign to \"" + target.name + "\"", ImGui::GetContentRegionAvail().x - checkWidth("")) + "###assign";
         if (ImGui::Checkbox(label.c_str(), &on)) setAssign(on);
         UIProbe::item("spriteNormals.assign");
-        tooltip("After saving, set it as this GameObject's Normal Texture (and copy the Base Texture's filter and wrap); for an animation "
+        tooltip("\"" + target.name + "\": after saving, set it as this GameObject's Normal Texture (and copy the Base Texture's filter and wrap); for an animation "
                 "also its texture, frames and Sprite Animation. One scene undo step.");
         if (target.submesh != 0) {
             const SceneProject* sp = project->getScene(target.sceneId);
@@ -3597,6 +3623,7 @@ void SpriteNormalsWindow::drawFooter() {
         if (ImGui::Button(live ? ICON_FA_ROTATE " Regenerate##secondary" : ICON_FA_PLAY " Generate##secondary", ImVec2(half, height))) {
             std::string error;
             if (!regenerate(error)) setStatus(error, true);
+            else showPreviewPane = true;
         }
         ImGui::EndDisabled();
         tooltip(live ? "Run the generation again now (it runs by itself after every change)"
@@ -3712,6 +3739,14 @@ void SpriteNormalsWindow::drawToolbar() {
     // the light (Lit and Split, once there is a result to light)
     if ((view == View::Lit || view == View::Split) && result) {
         ensureLight();
+        // a narrow preview keeps its room for the sprite: the light's fields open from a button
+        const bool folded = ImGui::GetContentRegionAvail().x < responsive::em(30.0f);
+        if (folded) {
+            next(buttonWidth(ICON_FA_LIGHTBULB " Light"));
+            if (ImGui::Button(ICON_FA_LIGHTBULB " Light##lightFields")) ImGui::OpenPopup("##lightPopup");
+            tooltip("The preview light: height, colour, ambient, range and steps (drag it on the sprite to move it)");
+            if (!ImGui::BeginPopup("##lightPopup")) return;
+        }
         const float field = ImGui::GetFontSize() * 5.0f;
         ImGui::AlignTextToFramePadding();
         ImGui::TextDisabled(ICON_FA_LIGHTBULB);
@@ -3760,7 +3795,7 @@ void SpriteNormalsWindow::drawToolbar() {
             litDirty = true;
         }
         tooltip("How far the light reaches, in pixels (the Light 2D's Range)");
-        const float stepsField = ImGui::GetFontSize() * 6.0f;   // "Scene (16)"
+        const float stepsField = ImGui::GetFontSize() * 8.0f;   // "Scene (16)"
         next(stepsField + ImGui::CalcTextSize("Light Steps").x + style.ItemSpacing.x);
         ImGui::TextUnformatted("Light Steps");
         ImGui::SameLine();
@@ -3791,6 +3826,7 @@ void SpriteNormalsWindow::drawToolbar() {
         }
         UIProbe::item("spriteNormals.resetLight");
         tooltip("The light back up-left of the sprite at its default height");
+        if (folded) ImGui::EndPopup();
     }
 }
 
@@ -3841,10 +3877,14 @@ void SpriteNormalsWindow::drawCanvas(const ImVec2& size) {
         const float fit = std::min((area.x - margin) / cw, (area.y - margin) / ch);
         return fit >= 1.0f ? std::floor(fit) : std::max(0.05f, fit);
     };
+    // a fitted view stays fitted when the pane changes size, until a zoom or a pan
+    if (zoom == fittedZoom && pan.x == 0.0f && pan.y == 0.0f && (area.x != fittedArea.x || area.y != fittedArea.y)) fitRequested = true;
     if (fitRequested || zoom <= 0.0f) {
         zoom = fitZoom();
         pan = ImVec2(0, 0);
         fitRequested = false;
+        fittedZoom = zoom;
+        fittedArea = area;
     }
     const ImVec2 imgMin(std::floor(origin.x + (area.x - cw * zoom) * 0.5f + pan.x), std::floor(origin.y + (area.y - ch * zoom) * 0.5f + pan.y));
     const ImVec2 imgMax(imgMin.x + cw * zoom, imgMin.y + ch * zoom);
@@ -4163,11 +4203,15 @@ void SpriteNormalsWindow::drawMetrics() {
 
 void SpriteNormalsWindow::drawPreview() {
     drawToolbar();
-    const float metricsHeight = ImGui::GetTextLineHeightWithSpacing() * 3.2f;
+    // the canvas first: the lines under it keep up to three rows of what is left, and scroll in them
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    avail.y = std::max(avail.y - metricsHeight, Theme::dpi(80.0f));
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const float metricsHeight = std::clamp(avail.y - responsive::em(10.0f), line, line * 3.2f);
+    avail.y = std::max(avail.y - metricsHeight - ImGui::GetStyle().ItemSpacing.y, responsive::em(5.0f));
     drawCanvas(avail);
+    ImGui::BeginChild("##metrics", ImVec2(0, 0), ImGuiChildFlags_None);
     drawMetrics();
+    ImGui::EndChild();
 }
 
 // ====================================================================== paint
@@ -4846,7 +4890,7 @@ void SpriteNormalsWindow::drawPaint() {
         int fill = b.fill == sn::PaintBrush::Fill::Wand ? 1 : 0;
         if (ImGui::RadioButton("Brush##fillBrush", fill == 0)) fill = 0;
         tooltip("Paint where you drag (W toggles)");
-        ImGui::SameLine();
+        nextValue(checkWidth("Wand"));
         if (ImGui::RadioButton("Wand##fillWand", fill == 1)) fill = 1;
         tooltip("A click paints every pixel of the clicked colour (W toggles)");
         if ((fill == 1) != (b.fill == sn::PaintBrush::Fill::Wand)) {
@@ -4858,7 +4902,7 @@ void SpriteNormalsWindow::drawPaint() {
         rowLabel("Shape", nullptr);
         int shape = b.shape == sn::PaintBrush::Shape::Square ? 1 : 0;
         if (ImGui::RadioButton("Round##shapeRound", shape == 0)) shape = 0;
-        ImGui::SameLine();
+        nextValue(checkWidth("Square"));
         if (ImGui::RadioButton("Square##shapeSquare", shape == 1)) shape = 1;
         if ((shape == 1) != (b.shape == sn::PaintBrush::Shape::Square)) {
             b.shape = shape == 1 ? sn::PaintBrush::Shape::Square : sn::PaintBrush::Shape::Round;
@@ -4895,7 +4939,7 @@ void SpriteNormalsWindow::drawPaint() {
         rowLabel("Wand", nullptr);
         if (ImGui::Checkbox("Contiguous##wandContiguous", &b.wandContiguous)) changed = true;
         tooltip("Only the pixels connected to the clicked one");
-        ImGui::SameLine();
+        nextValue(checkWidth("All frames"));
         bool all = b.wandAllFrames;
         if (ImGui::Checkbox("All frames##wandAllFrames", &all)) {
             b.wandAllFrames = all;
@@ -4906,11 +4950,11 @@ void SpriteNormalsWindow::drawPaint() {
     rowLabel("View", nullptr);
     if (ImGui::Checkbox("Mirror X##mirrorX", &b.mirrorX)) changed = true;
     tooltip("Paint the mirrored pixels too, across the middle of the frame; Angle mirrors its direction (X)");
-    ImGui::SameLine();
+    nextValue(checkWidth("Show"));
     bool show = showPaint;
     if (ImGui::Checkbox("Show##showPaint", &show)) setShowPaint(show);
     tooltip("Off: preview the generation alone (Save still writes the paint) (P)");
-    ImGui::SameLine();
+    nextValue(checkWidth("Highlight"));
     ImGui::Checkbox("Highlight##highlightPainted", &highlightPainted);
     UIProbe::item("spriteNormals.highlightPainted");
     tooltip("Outline the painted pixels in magenta in every view (H)");
@@ -5076,15 +5120,26 @@ void SpriteNormalsWindow::show() {
     updatePreviewImages();
     if (focused) handleShortcuts();
 
-    if (ImGui::BeginTable("##layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("settings", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 23.0f);
-        ImGui::TableSetupColumn("preview", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        // the settings scroll; the buttons, progress and status stay in view under them
-        // at least the buttons and one status line
-        const float minimum = ImGui::GetFrameHeight() * 1.4f + ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 3.0f;
-        ImGui::BeginChild("##settings", ImVec2(0, -std::max(footerHeight, minimum)), ImGuiChildFlags_None);
+    // the settings scroll; the buttons, progress and status stay in view: under the settings when the
+    // panes are side by side, else under both (Save is there whichever pane is shown)
+    // at least the buttons and one status line
+    const float minimum = ImGui::GetFrameHeight() * 1.4f + ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 3.0f;
+    const float reserve = std::max(footerHeight, minimum);
+    const ImVec2 leastSettings(responsive::em(17.0f), responsive::em(9.0f)), leastPreview(responsive::em(16.0f), responsive::em(14.0f));
+    const bool beside = responsive::paneMode(ImGui::GetContentRegionAvail(), leastSettings, leastPreview, ImGui::GetStyle().ItemSpacing.x) == responsive::Panes::SideBySide;
+    auto footer = [&]() {
+        const float footerTop = ImGui::GetCursorPosY();
+        drawFooter();
+        footerHeight = ImGui::GetCursorPosY() - footerTop + ImGui::GetStyle().ItemSpacing.y;
+    };
+    const bool room = panelayout::beginRoom(leastSettings, leastPreview, beside ? 0.0f : reserve);
+    panelayout::Panes& panes = panelayout::of(project, "sprite_normals", {0.36f, 0});
+    if (showPreviewPane) panes.tab = 1;
+    showPreviewPane = false;
+    responsive::Split split("##layout", &panes.share, &panes.tab, "Settings", "Preview", leastSettings, leastPreview, beside ? 0.0f : reserve,
+                            ImGuiChildFlags_None, 0.36f);
+    if (split.beginFirst()) {
+        ImGui::BeginChild("##settings", ImVec2(0, beside ? -reserve : 0.0f), ImGuiChildFlags_None);
         {
             // UI tests: the settings' scrolling area
             const ImRect inner = ImGui::GetCurrentWindow()->InnerClipRect;
@@ -5092,15 +5147,14 @@ void SpriteNormalsWindow::show() {
         }
         drawSettings();
         ImGui::EndChild();
-        const float footerTop = ImGui::GetCursorPosY();
-        drawFooter();
-        footerHeight = ImGui::GetCursorPosY() - footerTop + ImGui::GetStyle().ItemSpacing.y;
-        ImGui::TableSetColumnIndex(1);
-        ImGui::BeginChild("##preview", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        drawPreview();
-        ImGui::EndChild();
-        ImGui::EndTable();
+        if (beside) footer();
     }
+    split.endFirst();
+    if (split.beginSecond(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) drawPreview();
+    split.endSecond();
+    if (!beside) footer();
+    panelayout::endRoom(room);
+    panelayout::store();
     ImGui::End();
     if (!windowOpen) setOpen(false);
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ToolchainInstallTask.h"
+#include "window/dialog/DialogFrame.h"
 
 #include "Out.h"
 #include "window/EditorModal.h"
@@ -114,22 +115,23 @@ void ToolchainInstallTask::drawModals() {
     const std::optional<LicenceText> pending = pendingLicence();
     if (!pending) return;
     if (!ImGui::IsPopupOpen(LICENCE_TITLE)) ImGui::OpenPopup(LICENCE_TITLE);
-    ImGui::SetNextWindowSize(ImVec2(720, 560), ImGuiCond_Appearing);
-    if (!EditorModal::begin(LICENCE_TITLE, nullptr, 0)) return;
+    responsive::dialogSize(ImVec2(48.0f, 37.0f), ImVec2(20.0f, 12.0f));
+    if (!EditorModal::begin(LICENCE_TITLE, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) return;
     EditorModal::message("Accept the " + pending->id + " to install the Android SDK packages. Declining installs nothing of the SDK.");
     ImGui::TextWrapped("The Android SDK packages are Google's, under this licence (%s). Read it, then accept it to install them. "
                        "Declining installs nothing of the SDK.", pending->id.c_str());
-    ImGui::BeginChild("##LicenceText", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() * 1.5f), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##LicenceText", ImVec2(0, -responsive::dialogFooterHeight()), ImGuiChildFlags_Borders);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(pending->text.c_str());
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
-    if (EditorModal::button("Accept", "accept")) {
+    // no key accepts a licence
+    const int pressed = dialogui::footer({{"Accept", "accept"}, {"Decline", "decline"}}, {}, false, -1);
+    if (pressed == 0) {
         answerLicence(true);
         ImGui::CloseCurrentPopup();
     }
-    ImGui::SameLine();
-    if (EditorModal::button("Decline", "decline")) {
+    if (pressed == 1) {
         answerLicence(false);
         ImGui::CloseCurrentPopup();
     }

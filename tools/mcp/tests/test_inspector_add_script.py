@@ -180,6 +180,42 @@ async def test_inspector_draws_property_attributes(ed: Editor):
     await fields_shot(ed, "inspector-fields-edited")
 
 
+async def test_component_menu_opens_the_presets(ed: Editor):
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    await ed.call("create_entity", name="Preset", type="empty")
+    await ed.call("select_entities", entities=["Preset"])
+    await ui.focus_window("inspector")
+    await ui.frames(6)
+    ed.check("component.presets.transform" in ed.ui_items(), "the header has room for its Presets button")
+    await ui.click_item("\uf142##component_menu_button", "Inspector")
+    await ui.click_item("Presets...")
+    ed.check(await ui.find("Save Current To..."), "the menu's Presets... opens the same popup as the button")
+    await ui.key("Escape")
+
+
+async def test_search_hides_a_row_with_its_buttons(ed: Editor):
+    ui = ui_input.for_editor(ed)
+    ui.focus()
+    await ed.call("create_entity", name="Car", type="empty", components=["vehicledrivetrain"])
+    await ed.call("select_entities", entities=["Car"])
+    await ui.focus_window("inspector")
+    await ui.frames(6)
+
+    async def drawn(label: str) -> int:
+        return len((await ed.call("find_ui_item", label=label, window="Inspector"))["items"])
+
+    remove = "\uf2ed##remove"
+    ed.check(await drawn(remove) > 2, "each gear has its remove button")
+    await ui.click_item("\uf002##inspector_search", "Inspector")
+    await ui.type("gear 2")
+    await ui.frames(6)
+    ed.check_eq(await drawn("##input_float_gearRatios[1]"), 1, "the found gear is drawn")
+    ed.check_eq(await drawn("##input_float_gearRatios[0]"), 0, "the others are not")
+    ed.check_eq(await drawn(remove), 1, "nor are the buttons that remove them")
+    await ui.click_item("\uf00d##inspector_search_close", "Inspector")
+
+
 # ---- S106 R45, R46, R113, R114 (AC26's gizmo part): the Scene view's field gizmos, a path's point
 # handles with snapping, Pick in Scene. Positions come from the UI probe (the handles, the rings and
 # the error marks name themselves), so the view's zoom and layout do not matter.

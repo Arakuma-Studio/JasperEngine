@@ -6,13 +6,16 @@
 //   row (the asset field with its menu: None, the presets and Looks, the project's .postprofile
 //   files; a .postprofile dropped on it), Used by N, New, Clone and Unlink, each one undo step
 //   (LinkPostProcessingProfileCmd), disabled while playing; the profile's ticked fields with their
-//   values and Add Field; the R3 and R6 warnings; its weight now at the camera;
+//   values and Add Override; the R3 and R6 warnings; its weight now at the camera;
 // - a .postprofile picked in the Project window: name, description, the blendable fields grouped
 //   by effect with an override tick per row and All / None per group, the base-only fields it
 //   ticks with their warning, and who uses it. Every edit is one project undo step (a drag
 //   merged, PostProcessingProfileAssetCmd).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "widget/ColorField.h"
 #include "widget/ColorPickerWindow.h"
@@ -45,6 +48,7 @@
 #include "imgui.h"
 
 #include <algorithm>
+#include <cstring>
 #include <cctype>
 #include <cfloat>
 #include <cstdio>
@@ -86,9 +90,18 @@ namespace {
         bool commit = false;    // the edit is complete (one step)
     };
 
-    // "vignetteIntensity" -> "Vignette Intensity"
+    // "vignetteIntensity" -> "Vignette Intensity"; an acronym in capitals ("crtMask" -> "CRT Mask")
     std::string postFieldLabel(size_t index) {
-        const std::string name = PostFields::name(index);
+        std::string name = PostFields::name(index);
+        for (const char* acronym : {"vhs", "crt", "lut"}) {
+            if (name.compare(0, 3, acronym) != 0 || name.size() == 3 || !std::isupper(static_cast<unsigned char>(name[3]))) continue;
+            std::string first(acronym);
+            std::transform(first.begin(), first.end(), first.begin(), [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+            name = name.substr(3);
+            std::string rest;
+            for (char c : name) rest += std::isupper(static_cast<unsigned char>(c)) ? std::string(" ") + c : std::string(1, c);
+            return first + rest;
+        }
         std::string label;
         for (size_t i = 0; i < name.size(); i++) {
             const char c = name[i];
@@ -168,13 +181,65 @@ namespace {
         if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
     }
 
+    float postFieldNeed(size_t index) {
+        const PostProcessingSettings::Field* field = PostFields::info(index).field;
+        if (!field || field->type != PostProcessingSettings::FieldType::Vector3) return inspectorrow::need(inspectorrow::Field::Number);
+        return inspectorrow::need(postIsColor(index) ? inspectorrow::Field::Color : inspectorrow::Field::Vector3);
+    }
+
+    // Unity's Add Override: a button and its menu of the fields the profile leaves to the scene, by
+    // effect, with a search. The picked fields (every one of an effect from its first entry), or none
+    std::vector<size_t> addOverrideMenu(const char* id, const std::vector<size_t>& unset, bool enabled) {
+        static char search[64] = "";
+        std::vector<size_t> picked;
+        const std::string popup = std::string(id) + "_menu";
+        const std::string label = std::string(ICON_FA_PLUS " Add Override " ICON_FA_CARET_DOWN) + id;
+        ImGui::BeginDisabled(!enabled || unset.empty());
+        if (ImGui::Button(label.c_str(), ImVec2(-FLT_MIN, 0.0f))) {
+            search[0] = '\0';
+            ImGui::OpenPopup(popup.c_str());
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", unset.empty() ? "The profile overrides every field" : "Pick what the profile overrides; every other field stays the scene's");
+        const float width = responsive::em(20.0f);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(width, ImGui::GetMainViewport()->WorkSize.x * 0.9f), 0.0f),
+                                            ImVec2(FLT_MAX, ImGui::GetMainViewport()->WorkSize.y * 0.6f));
+        if (!ImGui::BeginPopup(popup.c_str())) return picked;
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint((std::string(id) + "_search").c_str(), "Search", search, sizeof(search));
+        auto matches = [](const std::string& text) {
+            const std::string wanted = search;
+            return std::search(text.begin(), text.end(), wanted.begin(), wanted.end(), [](char a, char b) {
+                       return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+                   }) != text.end() || wanted.empty();
+        };
+        bool any = false;
+        for (const char* group : PostFields::groups()) {
+            std::vector<size_t> fields;
+            for (size_t i : unset) {
+                if (std::string(PostFields::info(i).group) == group && (matches(group) || matches(postFieldLabel(i)))) fields.push_back(i);
+            }
+            if (fields.empty()) continue;
+            any = true;
+            ImGui::SeparatorText(group);
+            if (fields.size() > 1 && ImGui::MenuItem((std::string("All of ") + group + "##add_all_" + group).c_str())) picked = fields;
+            for (size_t i : fields) {
+                if (ImGui::MenuItem((postFieldLabel(i) + "##add_" + PostFields::name(i)).c_str())) picked = {i};
+                ImGui::SetItemTooltip("%s", postFieldHelp(i));
+            }
+        }
+        if (!any) ImGui::TextDisabled("Nothing matches");
+        ImGui::EndPopup();
+        return picked;
+    }
+
     // the value widget of a blendable field, editing `values` (within the field's range)
     PostValueEdit postValueWidget(size_t index, PostProcessingSettings& values) {
         PostValueEdit edit;
         const PostProcessingSettings::Field* field = PostFields::info(index).field;
         if (!field) return edit;
-        const float width = std::max(ImGui::GetFrameHeight(), std::min(ImGui::CalcItemWidth(), ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("(?)").x -
-                                                                                               ImGui::GetStyle().ItemSpacing.x * 2.0f));
+        const float width = ImGui::CalcItemWidth();
         const std::string id = std::string("##post_profile_value_") + field->name;
         void* ref = field->ref(values);
         const float range = field->maxValue - field->minValue;
@@ -202,7 +267,7 @@ namespace {
             } else {
                 float f[3] = {v.x, v.y, v.z};
                 ImGui::SetNextItemWidth(width);
-                if (ImGui::DragFloat3(id.c_str(), f, step, field->minValue, field->maxValue, "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+                if (inspectorrow::dragVector(id.c_str(), f, 3, step)) {
                     v = Vector3(std::clamp(f[0], field->minValue, field->maxValue), std::clamp(f[1], field->minValue, field->maxValue),
                                 std::clamp(f[2], field->minValue, field->maxValue));
                     edit.changed = true;
@@ -214,9 +279,7 @@ namespace {
     }
 
     void postWarningLine(const std::string& message) {
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", message.c_str());
+        inspectornotes::warning(message);
     }
 
 }
@@ -248,14 +311,11 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
     settingsSize.help = help("size");
     settingsSize.unit = NumericUnit::Meters;
     RowSettings settingsBlend;
-    settingsBlend.secondColSize = 6 * ImGui::GetFontSize();
     settingsBlend.help = help("blendDistance");
     settingsBlend.unit = NumericUnit::Meters;
     RowSettings settingsPriority;
-    settingsPriority.secondColSize = 6 * ImGui::GetFontSize();
     settingsPriority.help = help("priority");
     RowSettings settingsWeight;
-    settingsWeight.secondColSize = 6 * ImGui::GetFontSize();
     settingsWeight.stepSize = 0.01f;
     settingsWeight.help = help("weight");
 
@@ -276,7 +336,7 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
 
     drawPostProcessingProfileRow(cpType, sceneProject, entities);
 
-    // the volume's look is its profile's ticked fields: their values, then Add Field
+    // the volume's look is its profile's ticked fields: their values, then Add Override
     bool same = true;
     for (Entity entity : entities) {
         const AssetRef& other = scene->getComponent<PostProcessingVolumeComponent>(entity).profile;
@@ -305,15 +365,14 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
                 ImGui::EndDisabled();
                 ImGui::SetItemTooltip("Set by the profile. Untick to remove it: the volume stops changing it.");
             };
-            propertyHeader(label);
+            propertyHeader(label, -1, false, false, false, inspectorpost::postFieldNeed(i), inspectorpost::postFieldHelp(i));
             propertyLabelPrefix = nullptr;
             ImGui::BeginDisabled(!editable);
             PostProcessingSettings edited = data.values;
             const inspectorpost::PostValueEdit edit = inspectorpost::postValueWidget(i, edited);
             UIProbe::item(std::string("inspector.postVolume.value.") + PostFields::name(i));
             ImGui::EndDisabled();
-            ImGui::SameLine();
-            helpMarker(inspectorpost::postFieldHelp(i));
+            inspectorrow::help();
             if (edit.begin) ui::ColorPickerWindow::beginEdit(history, label.c_str());
             PostProcessingProfileData after = data;
             if (edit.changed) after.setFrom(edited, i);
@@ -326,30 +385,13 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
             }
         }
         endTable();
-        if (data.set.none()) ImGui::TextDisabled("The profile sets no field: this volume changes nothing yet.");
-        ImGui::BeginDisabled(!editable || unset.empty());
-        if (ImGui::Button(ICON_FA_PLUS " Add Field " ICON_FA_CARET_DOWN "##volume_add_field")) ImGui::OpenPopup("##volume_add_field_menu");
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip("Picks a field for the profile to set; it starts at the scene's Post-processing value.");
-        UIProbe::item("inspector.postVolume.addField");
-        if (ImGui::BeginPopup("##volume_add_field_menu")) {
-            for (const char* group : PostFields::groups()) {
-                bool header = false;
-                for (size_t i : unset) {
-                    if (std::string(PostFields::info(i).group) != group) continue;
-                    if (!header) {
-                        ImGui::SeparatorText(group);
-                        header = true;
-                    }
-                    if (ImGui::MenuItem((inspectorpost::postFieldLabel(i) + "##add_" + PostFields::name(i)).c_str())) {
-                        PostProcessingProfileData after = data;
-                        after.setFrom(scene->getPostProcessing(), i);
-                        if (Command* command = PostProcessingProfileAssetCmd::edit(project, key, data, after)) history->addCommandNoMerge(command);
-                    }
-                    ImGui::SetItemTooltip("%s", inspectorpost::postFieldHelp(i));
-                }
-            }
-            ImGui::EndPopup();
+        if (data.set.none()) inspectornotes::dim("The profile sets no field: this volume changes nothing yet.");
+        const std::vector<size_t> added = inspectorpost::addOverrideMenu("##volume_add_field", unset, editable);
+        if (!added.empty()) {
+            // each starts at the scene's Post-processing value
+            PostProcessingProfileData after = data;
+            for (size_t i : added) after.setFrom(scene->getPostProcessing(), i);
+            if (Command* command = PostProcessingProfileAssetCmd::edit(project, key, data, after)) history->addCommandNoMerge(command);
         }
         // R3 and R6: what the volume holds that cannot show
         for (const std::string& warning : PostProcessingScene::profileWarnings(scene, data)) {
@@ -370,10 +412,17 @@ void editor::InspectorWindow::drawPostProcessingVolumeComponent(ComponentType cp
         char text[96];
         // (### keeps one id while the value changes: find_ui_item finds it scrolled away too)
         std::snprintf(text, sizeof(text), "Weight now %.2f at the %s###volume_weight_now", weight, stopped ? "Scene view camera" : "game camera");
-        ImGui::Selectable(text, false, ImGuiSelectableFlags_Disabled);
+        // (wrapped under a narrow Inspector: the item is as high as its lines)
+        const std::string shownText(text, std::strstr(text, "###"));
+        const float lines = ImGui::CalcTextSize(shownText.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y;
+        const ImVec2 at = ImGui::GetCursorPos();
+        ImGui::Selectable("###volume_weight_now", false, ImGuiSelectableFlags_Disabled, ImVec2(0.0f, lines));
         ImGui::SetItemTooltip("What this volume blends with at the camera drawing %s now (0 outside its blend distance).",
                               stopped ? "the Scene view" : "the game");
         UIProbe::item("inspector.postVolume.weightNow");
+        inspectornotes::answersTo(text);
+        ImGui::SetCursorPos(at);
+        textfit::wrappedDisabled(shownText.c_str());
     }
     (void)state;
 }
@@ -411,7 +460,7 @@ void editor::InspectorWindow::drawPostProcessingProfileRow(ComponentType cpType,
 
     beginTable(cpType, getLabelSize("Blend Distance"), "post_profile");
     recordLayoutRow(RowPropertyType::Asset, cpType, "profile", "Profile", sceneProject, entities);
-    propertyHeader("Profile");
+    propertyHeader("Profile", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
     std::string shown;
     if (mixed) shown = "\xE2\x80\x94";
     else if (!ref.isSet()) shown = "None (no effect)";
@@ -470,7 +519,7 @@ void editor::InspectorWindow::drawPostProcessingProfileRow(ComponentType cpType,
             ImGui::EndMenu();
         }
         ImGui::SeparatorText("Project");
-        if (state.menuProfiles.empty()) ImGui::TextDisabled("No .postprofile in the project yet");
+        if (state.menuProfiles.empty()) inspectornotes::dim("No .postprofile in the project yet");
         for (const postprofiles::ProjectPostProfile& entry : state.menuProfiles) {
             const std::string label = inspectorpost::postDisplayName(entry.data, entry.assetPath) + "##project_" + entry.assetPath;
             if (ImGui::MenuItem(label.c_str(), nullptr, !mixed && key == entry.assetPath)) link(entry.assetPath);
@@ -490,7 +539,7 @@ void editor::InspectorWindow::drawPostProcessingProfileRow(ComponentType cpType,
         std::string error;
         submit(LinkPostProcessingProfileCmd::linkNew(project, sceneProject->id, entities, path, data, error), error);
     }
-    ImGui::SetItemTooltip("A new empty profile for this volume (assets/PostProcessingProfiles), linked. Add Field picks what it sets.");
+    ImGui::SetItemTooltip("A new empty profile for this volume (assets/PostProcessingProfiles), linked. Add Override picks what it sets.");
     inspectorpost::postSameLineIfFits(ICON_FA_CLONE " Clone");
     ImGui::BeginDisabled(!profile || mixed);
     if (ImGui::Button(ICON_FA_CLONE " Clone##post_profile_clone")) {
@@ -560,7 +609,7 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
     const float labelSize = getLabelSize("Chromatic Aberration Intensity");
     const ComponentType tableType = ComponentType::PostProcessingVolumeComponent;
     beginTable(tableType, labelSize, "post_profile_asset_text");
-    propertyHeader("Name");
+    propertyHeader("Name", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text));
     if (refresh || !state.nameActive) std::snprintf(state.nameBuffer, sizeof(state.nameBuffer), "%s", data.name.c_str());
     ImGui::InputText("##post_profile_name", state.nameBuffer, sizeof(state.nameBuffer));
     state.nameActive = ImGui::IsItemActive();
@@ -570,7 +619,7 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
         after.name = state.nameBuffer;
         commitEdit(after, true);
     }
-    propertyHeader("Description");
+    propertyHeader("Description", -1, false, false, false, 12.0f * ImGui::GetFontSize());
     if (refresh || !state.descriptionActive)
         std::snprintf(state.descriptionBuffer, sizeof(state.descriptionBuffer), "%s", data.description.c_str());
     ImGui::InputTextMultiline("##post_profile_description", state.descriptionBuffer, sizeof(state.descriptionBuffer),
@@ -583,22 +632,44 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
     }
     endTable();
 
-    // the blendable fields by effect: ticked ones the profile sets, the others the scene's
+    // what the profile overrides, by effect; the rest is the scene's and comes in with Add Override
+    std::vector<size_t> unset;
+    for (size_t i = 0; i < PostFields::count(); i++) {
+        if (PostFields::isBlendable(i) && !data.isSet(i)) unset.push_back(i);
+    }
+    ImGui::Spacing();
+    if (data.set.none()) textfit::wrappedDisabled("Nothing overridden yet: a volume with this profile changes nothing. Add Override picks what it changes.");
+    const std::vector<size_t> added = inspectorpost::addOverrideMenu("##post_add_override", unset, editable);
+    UIProbe::item("asset.postProfile.addOverride");
+    if (!added.empty()) {
+        PostProcessingProfileData after = data;
+        for (size_t i : added) after.setFrom(data.values, i);
+        commitEdit(after, true);
+    }
     for (const char* group : PostFields::groups()) {
         std::vector<size_t> fields;
+        std::vector<size_t> shown;
         for (size_t i = 0; i < PostFields::count(); i++) {
-            if (PostFields::isBlendable(i) && std::string(PostFields::info(i).group) == group) fields.push_back(i);
+            if (!PostFields::isBlendable(i) || std::string(PostFields::info(i).group) != group) continue;
+            fields.push_back(i);
+            if (data.isSet(i)) shown.push_back(i);
         }
-        if (fields.empty()) continue;
-        ImGui::SeparatorText(group);
+        if (shown.empty()) continue;
         ImGui::PushID(group);
-        // (the group in the id: find_ui_item tells one group's buttons from another's)
-        const bool all = ImGui::SmallButton((std::string("All##post_group_all_") + group).c_str());
-        ImGui::SetItemTooltip("The profile sets every field of %s (at the values it shows).", group);
-        ImGui::SameLine();
-        const bool none = ImGui::SmallButton((std::string("None##post_group_none_") + group).c_str());
-        ImGui::SetItemTooltip("The profile sets no field of %s: the scene's values apply.", group);
+        // the effect, with All and None at the right end of its header
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float buttons = textfit::buttonWidth("All") + gap + textfit::buttonWidth("None") + gap;
+        const bool open = Theme::foldoutHeader((textfit::line(group, ImGui::GetContentRegionAvail().x - buttons - ImGui::GetTreeNodeToLabelSpacing()) +
+                                                "###post_group").c_str(), ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_AllowOverlap);
         ImGui::PopID();
+        ImGui::SameLine(right - buttons);
+        // (the group in the id: find_ui_item tells one group's buttons from another's)
+        const bool all = ImGui::Button((std::string("All##post_group_all_") + group).c_str());
+        ImGui::SetItemTooltip("The profile overrides every field of %s", group);
+        ImGui::SameLine();
+        const bool none = ImGui::Button((std::string("None##post_group_none_") + group).c_str());
+        ImGui::SetItemTooltip("The profile overrides no field of %s: the scene's values apply", group);
         if (all || none) {
             PostProcessingProfileData after = data;
             for (size_t i : fields) {
@@ -607,42 +678,33 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
             }
             commitEdit(after, true);
         }
+        if (!open) continue;
         beginTable(tableType, labelSize, std::string("post_profile_asset_") + group);
-        for (size_t i : fields) {
-            const bool ticked = data.isSet(i);
-            bool toggled = false;
+        for (size_t i : shown) {
+            bool untick = false;
             propertyLabelPrefix = [&]() {
-                bool box = ticked;
-                if (ImGui::Checkbox((std::string("##asset_set_") + PostFields::name(i)).c_str(), &box)) toggled = true;
+                bool box = true;
+                if (ImGui::Checkbox((std::string("##asset_set_") + PostFields::name(i)).c_str(), &box)) untick = true;
                 UIProbe::item(std::string("asset.postProfile.set.") + PostFields::name(i));
-                ImGui::SetItemTooltip("%s", ticked ? "Overridden: every volume using the profile blends towards this value. Untick to leave it to the scene."
-                                                   : "Not overridden: the scene's value applies. Tick to blend towards a value of the profile's.");
+                ImGui::SetItemTooltip("Overridden: every volume using the profile blends towards this value. Untick to leave it to the scene.");
             };
-            propertyHeader(inspectorpost::postFieldLabel(i));
+            propertyHeader(inspectorpost::postFieldLabel(i), -1, false, false, false, inspectorpost::postFieldNeed(i), inspectorpost::postFieldHelp(i));
             propertyLabelPrefix = nullptr;
-            if (ticked) {
-                PostProcessingSettings edited = data.values;
-                const inspectorpost::PostValueEdit edit = inspectorpost::postValueWidget(i, edited);
-                UIProbe::item(std::string("asset.postProfile.value.") + PostFields::name(i));
-                ImGui::SameLine();
-                helpMarker(inspectorpost::postFieldHelp(i));
-                if (edit.begin) ui::ColorPickerWindow::beginEdit(history, PostFields::name(i));
-                if (edit.changed) {
-                    PostProcessingProfileData after = data;
-                    after.setFrom(edited, i);
-                    commitEdit(after, edit.commit);
-                } else if (edit.commit) {
-                    pushFogProfileCommand(history, nullptr, true);
-                }
-            } else {
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextDisabled("not overridden (the scene's value)");
-                ImGui::SetItemTooltip("%s", inspectorpost::postFieldHelp(i));
-            }
-            if (toggled) {
+            PostProcessingSettings edited = data.values;
+            const inspectorpost::PostValueEdit edit = inspectorpost::postValueWidget(i, edited);
+            UIProbe::item(std::string("asset.postProfile.value.") + PostFields::name(i));
+            inspectorrow::help();
+            if (edit.begin) ui::ColorPickerWindow::beginEdit(history, PostFields::name(i));
+            if (edit.changed) {
                 PostProcessingProfileData after = data;
-                if (ticked) after.clear(i);
-                else after.setFrom(data.values, i);
+                after.setFrom(edited, i);
+                commitEdit(after, edit.commit);
+            } else if (edit.commit) {
+                pushFogProfileCommand(history, nullptr, true);
+            }
+            if (untick) {
+                PostProcessingProfileData after = data;
+                after.clear(i);
                 commitEdit(after, true);
             }
         }
@@ -668,7 +730,7 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
         }
     }
     ImGui::EndDisabled();
-    if (!editable) ImGui::TextDisabled("Stop Play to edit the profile.");
+    if (!editable) inspectornotes::dim("Stop Play to edit the profile.");
 
     // Used by: a click selects an open user, or opens a file that uses it
     if (state.usageKey != key || ImGui::GetFrameCount() - state.usageFrame > 30) {
@@ -678,7 +740,7 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
     }
     ImGui::SeparatorText(inspectorpost::postUsageText(state.usage).c_str());
     UIProbe::item("asset.postProfile.usedBy");
-    if (state.usage.count() == 0) ImGui::TextDisabled("No Post-processing Volume uses it.");
+    if (state.usage.count() == 0) inspectornotes::dim("No Post-processing Volume uses it.");
     for (const postprofiles::PostProfileUser& user : state.usage.open) {
         SceneProject* sceneProject = project->getScene(user.sceneId);
         if (!sceneProject || !sceneProject->scene) continue;
@@ -698,5 +760,5 @@ void editor::InspectorWindow::drawPostProcessingProfileAsset(const std::filesyst
         }
         ImGui::SetItemTooltip("Opens it");
     }
-    if (!state.usage.indexReady) ImGui::TextDisabled("Indexing the project: scenes that are not open are not listed yet.");
+    if (!state.usage.indexReady) inspectornotes::dim("Indexing the project: scenes that are not open are not listed yet.");
 }

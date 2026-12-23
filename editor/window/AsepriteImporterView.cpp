@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 #include "AsepriteImporterView.h"
+#include "ImporterFields.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
+#include "widget/FitTable.h"
 
 #include "pixelart/draw/SpriteDocCache.h"
 
@@ -119,19 +124,19 @@ namespace {
         return path == group || (path.size() > group.size() && path.compare(0, group.size(), group) == 0 && path[group.size()] == '/');
     }
 
-    void aseViewLabel(const char* label, const char* tooltip){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (tooltip && ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", tooltip);
-        ImGui::TableSetColumnIndex(1);
+    // a settings table's row (the longest label of the view's tables)
+    bool aseViewTable(const char* id){
+        return inspectorrow::beginTable(id, ImGui::CalcTextSize("Generate Animation Clips").x);
     }
+
+    void aseViewLabel(const char* label, const char* tooltip, float need){
+        inspectorrow::row(label, need, tooltip);
+    }
+
 
     void aseViewProblem(const editor::pixelart::PixelProblem& problem){
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", problem.message.c_str());
+        inspectornotes::colored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", problem.message.c_str());
         ImGui::PopTextWrapPos();
         if (!problem.fix.empty() && ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", problem.fix.c_str());
@@ -307,7 +312,7 @@ void AsepriteImporterView::extractClips(){
 
 bool AsepriteImporterView::comboRow(const char* label, const std::string& pointer, const std::vector<std::string>& names,
                                     const std::vector<std::string>& labels, const char* tooltip){
-    aseViewLabel(label, tooltip);
+    aseViewLabel(label, tooltip, inspectorrow::need(inspectorrow::Field::Text));
     ImGui::SetNextItemWidth(-1);
     const bool isMixed = mixed.count(pointer) > 0;
     const Json value = workingValue(pointer);
@@ -319,7 +324,7 @@ bool AsepriteImporterView::comboRow(const char* label, const std::string& pointe
     const std::string id = "##" + pointer;
     const std::string preview = isMixed ? std::string("\xE2\x80\x94") : index < labels.size() ? labels[index] : shown;
     if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
-    if (ImGui::BeginCombo(id.c_str(), preview.c_str())){
+    if (inspectorrow::beginCombo(id.c_str(), preview)){
         for (size_t i = 0; i < names.size(); i++){
             if (ImGui::Selectable(labels[i].c_str(), i == index && !isMixed)){
                 // the combo lists strings; numbers (Max Size) go back as numbers
@@ -336,7 +341,7 @@ bool AsepriteImporterView::comboRow(const char* label, const std::string& pointe
 }
 
 bool AsepriteImporterView::boolRow(const char* label, const std::string& pointer, const char* tooltip){
-    aseViewLabel(label, tooltip);
+    aseViewLabel(label, tooltip, 0.0f);
     const bool isMixed = mixed.count(pointer) > 0;
     const Json value = workingValue(pointer);
     bool on = value.is_boolean() && value.get<bool>();
@@ -349,7 +354,7 @@ bool AsepriteImporterView::boolRow(const char* label, const std::string& pointer
 }
 
 bool AsepriteImporterView::intRow(const char* label, const std::string& pointer, int lo, int hi, const char* tooltip){
-    aseViewLabel(label, tooltip);
+    aseViewLabel(label, tooltip, inspectorrow::need(inspectorrow::Field::Number));
     ImGui::SetNextItemWidth(-1);
     const bool isMixed = mixed.count(pointer) > 0;
     const Json value = workingValue(pointer);
@@ -363,7 +368,7 @@ bool AsepriteImporterView::intRow(const char* label, const std::string& pointer,
 }
 
 bool AsepriteImporterView::textRow(const char* label, const std::string& pointer, const char* tooltip){
-    aseViewLabel(label, tooltip);
+    aseViewLabel(label, tooltip, inspectorrow::need(inspectorrow::Field::Text));
     ImGui::SetNextItemWidth(-1);
     const bool isMixed = mixed.count(pointer) > 0;
     const Json value = workingValue(pointer);
@@ -376,7 +381,7 @@ bool AsepriteImporterView::textRow(const char* label, const std::string& pointer
 }
 
 bool AsepriteImporterView::listRow(const char* label, const std::string& pointer, const char* hint, const char* tooltip){
-    aseViewLabel(label, tooltip);
+    aseViewLabel(label, tooltip, inspectorrow::need(inspectorrow::Field::Text));
     ImGui::SetNextItemWidth(-1);
     const bool isMixed = mixed.count(pointer) > 0;
     std::string joined;
@@ -406,17 +411,21 @@ void AsepriteImporterView::drawGeneral(){
              "Merge Frames: the visible layers flattened into one sprite sheet. Individual Layers: one sprite per layer.");
 
     // Pixels Per Unit: the project's (S41) or this file's own
-    aseViewLabel("Pixels Per Unit", "How many sprite pixels make one world unit.");
     {
         const bool isMixed = mixed.count("/pixels_per_unit") > 0;
         const Json value = workingValue("/pixels_per_unit");
         bool useProject = value.is_string();
+        const float checkbox = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Project Default").x;
+        const float number = inspectorrow::need(inspectorrow::Field::Number);
+        aseViewLabel("Pixels Per Unit", "How many sprite pixels make one world unit.", checkbox);
+        responsive::Flow line;
+        line.next(checkbox);
         if (isMixed) ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, true);
         if (ImGui::Checkbox("Project Default##ppu", &useProject))
             setWorking("/pixels_per_unit", useProject ? Json("project") : Json(16));
         if (isMixed) ImGui::PopItemFlag();
         if (!useProject && !isMixed){
-            ImGui::SameLine();
+            line.next(number);
             ImGui::SetNextItemWidth(-1);
             int ppu = value.is_number_integer() ? value.get<int>() : 16;
             if (ImGui::InputInt("##ppu_value", &ppu))
@@ -429,21 +438,21 @@ void AsepriteImporterView::drawGeneral(){
              "Where each frame's pivot comes from: a slice's pivot (else the preset), a preset point or a normalized point.");
     const std::string pivotSource = workingValue("/pivot/source").is_string() ? workingValue("/pivot/source").get<std::string>() : std::string();
     if (pivotSource == "slice"){
-        std::vector<std::string> names = {""}, labels = {"Default ('pivot', else the first with a pivot)"};
+        std::vector<std::string> names = {""}, labels = {"Default"};
         if (document)
             for (const ase::Slice& slice : document->slices)
                 if (aseViewHasPivot(slice)){
                     names.push_back(slice.name);
                     labels.push_back(slice.name);
                 }
-        comboRow("Pivot Slice", "/pivot/slice", names, labels, "The slice whose pivot the frames take.");
+        comboRow("Pivot Slice", "/pivot/slice", names, labels, "The slice whose pivot the frames take. Default: the one named 'pivot', else the first that has one.");
     }
     if (pivotSource != "custom"){
         comboRow(pivotSource == "slice" ? "Fallback Preset" : "Preset", "/pivot/preset",
                  {"center", "top_center", "bottom_center", "left_center", "right_center", "top_left", "bottom_left", "top_right", "bottom_right"},
                  {"Center", "Top", "Bottom", "Left", "Right", "Top Left", "Bottom Left", "Top Right", "Bottom Right"}, nullptr);
     }else{
-        aseViewLabel("Custom Pivot", "Normalized: (0, 0) is the bottom left, (1, 1) the top right.");
+        aseViewLabel("Custom Pivot", "Normalized: (0, 0) is the bottom left, (1, 1) the top right.", inspectorrow::need(inspectorrow::Field::Vector2));
         const Json value = workingValue("/pivot/custom");
         float point[2] = {0.5f, 0.0f};
         if (value.is_array() && value.size() == 2){
@@ -495,13 +504,16 @@ void AsepriteImporterView::toggleLayer(const ase::Document& document, int layer,
     }
 }
 
-void AsepriteImporterView::drawLayerRows(const ase::Document& document, int group, const std::set<int>& imported){
+void AsepriteImporterView::drawLayerRows(FitTable& table, const ase::Document& document, int group, const std::set<int>& imported){
     const std::vector<std::string> exclude = aseViewStrings(workingValue("/layers/exclude"));
     for (int layer : document.children(group)){
         const ase::Layer& info = document.layers[(size_t)layer];
         const std::string path = document.layerPath(layer);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
+        const std::string blend = info.isGroup() ? std::string() : aseViewTitle(ase::blendModeName(info.blend));
+        const std::string opacity = std::to_string((int)std::lround(info.opacity * 100.0 / 255.0)) + "%";
+        const std::string name = info.name + (info.visible() ? "" : " (hidden)");
+        table.nextRow([&](int column){ return column == 0 ? name : column == 1 ? blend : opacity; });
+        ImGui::TableNextColumn();
         ImGui::PushID(layer);
         bool on = false;
         if (info.isGroup()){
@@ -524,15 +536,18 @@ void AsepriteImporterView::drawLayerRows(const ase::Document& document, int grou
         const ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen |
                                          (info.isGroup() ? 0 : ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen);
         if (!info.visible()) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        const bool open = ImGui::TreeNodeEx("##layer", flags, "%s%s%s", info.isGroup() ? ICON_FA_FOLDER " " : "", info.name.c_str(),
-                                            info.visible() ? "" : " (hidden)");
+        const std::string icon = info.isGroup() ? ICON_FA_FOLDER " " : "";
+        bool cut = false;
+        const std::string shown = textfit::line(name, ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing() - ImGui::CalcTextSize(icon.c_str()).x, &cut);
+        const bool open = ImGui::TreeNodeEx("##layer", flags, "%s%s", icon.c_str(), shown.c_str());
+        if (cut && !table.anyLeftOut()) ImGui::SetItemTooltip("%s", name.c_str());
         if (!info.visible()) ImGui::PopStyleColor();
-        ImGui::TableSetColumnIndex(1);
-        if (!info.isGroup()) ImGui::TextUnformatted(aseViewTitle(ase::blendModeName(info.blend)).c_str());
-        ImGui::TableSetColumnIndex(2);
-        ImGui::Text("%d%%", (int)std::lround(info.opacity * 100.0 / 255.0));
+        ImGui::TableNextColumn();
+        table.text(blend);
+        ImGui::TableNextColumn();
+        table.text(opacity);
         if (info.isGroup() && open){
-            drawLayerRows(document, layer, imported);
+            drawLayerRows(table, document, layer, imported);
             ImGui::TreePop();
         }
         ImGui::PopID();
@@ -540,68 +555,61 @@ void AsepriteImporterView::drawLayerRows(const ase::Document& document, int grou
 }
 
 void AsepriteImporterView::drawLayers(){
-    if (ImGui::BeginTable("aseprite_layers_settings", 2, ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+    if (aseViewTable("aseprite_layers_settings")){
         boolRow("Include Hidden Layers", "/layers/include_hidden", "Import the layers hidden in Aseprite too.");
         listRow("Ignore Prefixes", "/layers/ignore_prefixes", "_, ref",
                 "Layers (and groups) whose names start with one of these are not imported. Comma separated.");
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     if (files.size() != 1){
-        ImGui::TextDisabled("Select one file to pick its layers.");
+        inspectornotes::dim("Select one file to pick its layers.");
         return;
     }
     if (!structure.document){
-        if (!structure.error.empty()) ImGui::TextDisabled("%s", structure.error.c_str());
+        if (!structure.error.empty()) inspectornotes::dim("%s", structure.error.c_str());
         return;
     }
     const ase::Document& document = *structure.document;
     std::vector<editor::pixelart::PixelProblem> warnings;
     const std::vector<int> selected = ase::selectLayers(document, workingSettings(), warnings);
     const std::set<int> imported(selected.begin(), selected.end());
-    if (ImGui::BeginTable("aseprite_layer_tree", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("Layer", ImGuiTableColumnFlags_WidthStretch, 0.6f);
-        ImGui::TableSetupColumn("Blend", ImGuiTableColumnFlags_WidthStretch, 0.25f);
-        ImGui::TableSetupColumn("Opacity", ImGuiTableColumnFlags_WidthStretch, 0.15f);
-        ImGui::TableHeadersRow();
-        drawLayerRows(document, -1, imported);
-        ImGui::EndTable();
+    FitTable table("aseprite_layer_tree", {{"Layer", 10.0f, FitTable::MAIN}, {"Blend", 5.5f, 2}, {"Opacity", 3.5f, 1}});
+    if (table.begin(ImGuiTableFlags_BordersInnerH)){
+        drawLayerRows(table, document, -1, imported);
+        table.end();
     }
     for (const editor::pixelart::PixelProblem& warning : warnings)
         aseViewProblem(warning);
 }
 
 void AsepriteImporterView::drawAnimation(){
-    if (ImGui::BeginTable("aseprite_animation_settings", 2, ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+    if (aseViewTable("aseprite_animation_settings")){
         boolRow("Generate Animation Clips", "/clips/generate", "One animation clip per tag (the file's frames when it has none).");
         textRow("Events Layer", "/clips/events/layer", "The layer whose cels' user data text becomes animation events (onFootstep(\"left\")).");
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     if (files.size() != 1 || !structure.document)
         return;
     const ase::Document& document = *structure.document;
     if (document.tags.empty()){
-        ImGui::TextDisabled("No tags: one clip of all %d frames.", document.frameCount());
+        inspectornotes::dim("No tags: one clip of all %d frames.", document.frameCount());
         return;
     }
     const std::shared_ptr<const ase::ImportRecord> record = ase::AsepriteImporter::get().record(files[0].assetPath);
     const bool generate = workingValue("/clips/generate").is_boolean() && workingValue("/clips/generate").get<bool>();
     std::vector<std::string> tags = aseViewStrings(workingValue("/clips/tags"));
-    if (ImGui::BeginTable("aseprite_tags", 6, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthFixed);
-        ImGui::TableSetupColumn("Tag");
-        ImGui::TableSetupColumn("Frames");
-        ImGui::TableSetupColumn("Direction");
-        ImGui::TableSetupColumn("Repeat");
-        ImGui::TableSetupColumn("Length");
-        ImGui::TableHeadersRow();
+    // the check box beside the tag's name: the clip it makes
+    FitTable table("aseprite_tags", {{"Tag", 7.0f, FitTable::MAIN}, {"Frames", 4.2f, 4}, {"Direction", 4.5f, 2}, {"Repeat", 3.5f, 1}, {"Length", 3.4f, 3}});
+    if (table.begin(ImGuiTableFlags_BordersInnerH)){
         for (size_t t = 0; t < document.tags.size(); t++){
             const ase::Tag& tag = document.tags[t];
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
+            const ase::ImportRecord::Clip* clip = record ? record->findClip(tag.name) : nullptr;
+            char length[24] = "-";
+            if (clip) std::snprintf(length, sizeof(length), "%.2f s", clip->length);
+            const std::string cells[] = {tag.name, std::to_string(tag.from) + "-" + std::to_string(tag.to) + " (" + std::to_string(tag.to - tag.from + 1) + ")",
+                                         aseViewDirection(tag.direction), tag.repeat == 0 ? std::string("Loop") : std::to_string(tag.repeat), length};
+            table.nextRow([&](int column){ return cells[column]; });
+            ImGui::TableNextColumn();
             ImGui::PushID((int)t);
             bool on = tags.empty() || std::find(tags.begin(), tags.end(), tag.name) != tags.end();
             ImGui::BeginDisabled(!generate);
@@ -617,25 +625,27 @@ void AsepriteImporterView::drawAnimation(){
                 tags = next;
             }
             ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Make this tag's animation clip");
             ImGui::PopID();
-            ImGui::TableSetColumnIndex(1);
-            const editor::pixelart::PixelRgba color = tag.color();
-            ImGui::TextColored(ImVec4(color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, 1.0f), ICON_FA_TAG);
             ImGui::SameLine();
-            ImGui::TextUnformatted(tag.name.c_str());
-            ImGui::TableSetColumnIndex(2);
-            ImGui::Text("%d-%d (%d)", tag.from, tag.to, tag.to - tag.from + 1);
-            ImGui::TableSetColumnIndex(3);
-            ImGui::TextUnformatted(aseViewDirection(tag.direction));
-            ImGui::TableSetColumnIndex(4);
-            if (tag.repeat == 0) ImGui::TextUnformatted("Loop");
-            else ImGui::Text("%u", (unsigned)tag.repeat);
-            ImGui::TableSetColumnIndex(5);
-            const ase::ImportRecord::Clip* clip = record ? record->findClip(tag.name) : nullptr;
-            if (clip) ImGui::Text("%.2f s", clip->length);
-            else ImGui::TextDisabled("-");
+            // the tag's colour in a swatch: on its own a dark one could not be seen on the panel
+            const editor::pixelart::PixelRgba color = tag.color();
+            const float swatch = ImGui::GetTextLineHeight() * 0.7f;
+            const ImVec2 at = ImGui::GetCursorScreenPos();
+            const ImVec2 min(at.x, at.y + (ImGui::GetFrameHeight() - swatch) * 0.5f), max(at.x + swatch, min.y + swatch);
+            ImGui::GetWindowDrawList()->AddRectFilled(min, max, IM_COL32(color[0], color[1], color[2], 255));
+            ImGui::GetWindowDrawList()->AddRect(min, max, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+            ImGui::Dummy(ImVec2(swatch, ImGui::GetFrameHeight()));
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            table.text(tag.name);
+            for (int column = 1; column < 5; column++){
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                table.text(cells[column]);
+            }
         }
-        ImGui::EndTable();
+        table.end();
     }
 }
 
@@ -644,7 +654,7 @@ void AsepriteImporterView::drawSlices(){
         return;
     const ase::Document& document = *structure.document;
     if (document.slices.empty()){
-        ImGui::TextDisabled("No slices.");
+        inspectornotes::dim("No slices.");
         return;
     }
     // what the settings make of each slice (the importer's rules, §6.4)
@@ -662,35 +672,30 @@ void AsepriteImporterView::drawSlices(){
             if (borderSlice.empty() && (settings.borderSlice.empty() ? aseViewNinePatch(slice) : slice.name == settings.borderSlice))
                 borderSlice = slice.name;
     }
-    if (ImGui::BeginTable("aseprite_slices", 3, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("Slice");
-        ImGui::TableSetupColumn("Keys");
-        ImGui::TableSetupColumn("Feeds");
-        ImGui::TableHeadersRow();
+    FitTable table("aseprite_slices", {{"Slice", 7.0f, FitTable::MAIN}, {"Keys", 3.0f, 1}, {"Feeds", 9.0f, 2}});
+    if (table.begin(ImGuiTableFlags_BordersInnerH)){
         for (const ase::Slice& slice : document.slices){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(slice.name.c_str());
-            ImGui::TableSetColumnIndex(1);
-            ImGui::Text("%zu", slice.keys.size());
-            ImGui::TableSetColumnIndex(2);
             std::string feeds;
             if (slice.name == pivotSlice) feeds += "Pivot, ";
             if (slice.name == borderSlice) feeds += "Border, ";
             feeds += aseViewSensor(slice) ? "Collider (sensor)" : "Collider";
-            ImGui::TextUnformatted(feeds.c_str());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("A 2D collider with Slice \"%s\" takes its box on every frame", slice.name.c_str());
+            table.nextRow([&](int column){ return column == 0 ? slice.name : column == 1 ? std::to_string(slice.keys.size()) : feeds; });
+            ImGui::TableNextColumn();
+            table.text(slice.name);
+            ImGui::TableNextColumn();
+            table.text(std::to_string(slice.keys.size()));
+            ImGui::TableNextColumn();
+            table.text(feeds);
+            if (!table.anyLeftOut() && ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s. A 2D collider with Slice \"%s\" takes its box on every frame", feeds.c_str(), slice.name.c_str());
         }
-        ImGui::EndTable();
+        table.end();
     }
 }
 
 void AsepriteImporterView::drawTexture(){
-    if (!ImGui::BeginTable("aseprite_texture_settings", 2, ImGuiTableFlags_SizingStretchProp))
+    if (!aseViewTable("aseprite_texture_settings"))
         return;
-    ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
     comboRow("Layout", "/texture/layout", {"packed", "grid"}, {"Packed", "Grid"},
              "Packed: trimmed frames packed tightly. Grid: every frame in a cell of the canvas size.");
     intRow("Padding", "/texture/padding", 0, 64, "Transparent pixels between frames.");
@@ -699,7 +704,7 @@ void AsepriteImporterView::drawTexture(){
              "The largest page side; more frames go to more pages.");
     comboRow("Compression", "/texture/compression", {"none", "project"}, {"None (Lossless)", "Project Default"},
              "None keeps every pixel exact. Project Default cooks the pages with the project's texture rules.");
-    ImGui::EndTable();
+    inspectorrow::endTable();
 }
 
 void AsepriteImporterView::drawStatus(){
@@ -707,10 +712,9 @@ void AsepriteImporterView::drawStatus(){
     for (const File& file : files){
         const std::shared_ptr<const ase::ImportRecord> record = importer.record(file.assetPath);
         const bool pending = importer.isPending(file.assetPath);
-        if (files.size() > 1) ImGui::TextUnformatted(fs::path(file.assetPath).filename().string().c_str());
-        if (files.size() > 1) ImGui::SameLine();
-        if (pending) ImGui::TextDisabled(ICON_FA_GEAR " Importing...");
-        else if (!record) ImGui::TextDisabled("Not imported yet");
+        if (files.size() > 1) textfit::text(fs::path(file.assetPath).filename().string().c_str());
+        if (pending) inspectornotes::dim(ICON_FA_GEAR " Importing...");
+        else if (!record) inspectornotes::dim("Not imported yet");
         else if (record->ok){
             ImGui::TextWrapped("%s", record->summary.c_str());
             UIProbe::item("asepriteImporter.summary." + file.assetPath);
@@ -720,7 +724,7 @@ void AsepriteImporterView::drawStatus(){
                     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
                     const int64_t seconds = (now - edit->timeMs) / 1000;
                     const std::string ago = seconds < 60 ? std::to_string(seconds) + " s" : std::to_string(seconds / 60) + " min";
-                    ImGui::TextDisabled("Last edited by %s, %s ago", edit->by.c_str(), ago.c_str());
+                    inspectornotes::dim("Last edited by %s, %s ago", edit->by.c_str(), ago.c_str());
                     UIProbe::item("asepriteImporter.lastEdited." + file.assetPath);
                 }
             }
@@ -738,21 +742,24 @@ void AsepriteImporterView::drawButtons(){
     std::vector<std::string> assetPaths;
     for (const File& file : files)
         assetPaths.push_back(file.assetPath);
+    responsive::Flow buttons;
+    buttons.nextButton(ICON_FA_UP_RIGHT_FROM_SQUARE " Open in Aseprite");
     if (ImGui::Button(ICON_FA_UP_RIGHT_FROM_SQUARE " Open in Aseprite"))
         ase::openInAsepriteOrFallback(project, assetPaths, false);
     UIProbe::item("asepriteImporter.openInAseprite");
-    ImGui::SameLine();
+    buttons.nextButton(ICON_FA_EYE " Open Sprite Preview");
     const auto& openPreview = ase::asepriteEditorHooks().openSpritePreview;
     ImGui::BeginDisabled(!openPreview);
     if (ImGui::Button(ICON_FA_EYE " Open Sprite Preview") && openPreview)
         openPreview(files[0].assetPath);
     ImGui::EndDisabled();
     UIProbe::item("asepriteImporter.openSpritePreview");
+    buttons.nextButton(ICON_FA_ARROWS_ROTATE " Reimport");
     if (ImGui::Button(ICON_FA_ARROWS_ROTATE " Reimport"))
         for (const std::string& path : assetPaths)
             ase::AsepriteImporter::get().reimport(path);
     UIProbe::item("asepriteImporter.reimport");
-    ImGui::SameLine();
+    buttons.nextButton(ICON_FA_FILE_EXPORT " Extract Clips...");
     size_t clips = 0;
     for (const File& file : files)
         if (const std::shared_ptr<const ase::ImportRecord> record = ase::AsepriteImporter::get().record(file.assetPath))
@@ -769,33 +776,39 @@ void AsepriteImporterView::drawButtons(){
         ImGui::OpenPopup("Extract Clips##aseprite_extract");
         openExtract = false;
     }
-    if (EditorModal::begin("Extract Clips##aseprite_extract", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
-        ImGui::Text("Writes %zu .anim file(s) next to the selected file(s), one undo step:", clips);
+    responsive::dialogSize(ImVec2(30.0f, 18.0f));
+    if (EditorModal::begin("Extract Clips##aseprite_extract")){
+        ImGui::BeginChild("##clips", ImVec2(0.0f, -responsive::dialogFooterHeight()));
+        ImGui::TextWrapped("Writes %zu .anim file(s) next to the selected file(s), one undo step:", clips);
         std::string listed;
         for (const File& file : files){
             const std::shared_ptr<const ase::ImportRecord> record = ase::AsepriteImporter::get().record(file.assetPath);
             if (!record) continue;
             const std::string stem = FileUtils::pathToUtf8(file.absolute.stem());
             for (const ase::ImportRecord::Clip& clip : record->clips){
-                ImGui::BulletText("%s %s.anim", stem.c_str(), clip.name.c_str());
+                ImGui::Bullet();
+                textfit::text((stem + " " + clip.name + ".anim").c_str());
                 listed += (listed.empty() ? "" : ", ") + stem + " " + clip.name + ".anim";
             }
         }
         textfit::wrappedDisabled("A file that exists already is updated and keeps its GUID.");
         EditorModal::message("Writes " + std::to_string(clips) + " .anim file(s) next to the selected file(s), one undo step: " + listed +
                              ". A file that exists already is updated and keeps its GUID.");
+        ImGui::EndChild();
         ImGui::Separator();
-        if (EditorModal::button("Extract", "ok", ImVec2(Theme::dpi(100.0f), 0))){
+        const float buttonWidth = std::max(responsive::em(6.0f), textfit::buttonWidth("Extract"));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - 2.0f * buttonWidth - ImGui::GetStyle().ItemSpacing.x));
+        if (EditorModal::button("Extract", "ok", ImVec2(buttonWidth, 0))){
             extractClips();
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(Theme::dpi(100.0f), 0)))
+        if (EditorModal::button("Cancel", "cancel", ImVec2(buttonWidth, 0)))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     if (!extractStatus.empty())
-        ImGui::TextDisabled("%s", extractStatus.c_str());
+        inspectornotes::dim("%s", extractStatus.c_str());
 }
 
 bool AsepriteImporterView::draw(const std::vector<fs::path>& selection){
@@ -804,17 +817,17 @@ bool AsepriteImporterView::draw(const std::vector<fs::path>& selection){
         return false;
     readStructure();
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(ICON_FA_IMAGE);
-    ImGui::SameLine();
-    if (files.size() == 1)
-        ImGui::TextUnformatted(fs::path(files[0].assetPath).filename().string().c_str());
-    else
-        ImGui::Text("%zu Aseprite files", files.size());
-    ImGui::TextDisabled("Aseprite Importer");
-    ImGui::Separator();
+    importer::title(ICON_FA_IMAGE, files.size() == 1 ? fs::path(files[0].assetPath).filename().string() : std::to_string(files.size()) + " Aseprite files",
+                    "Aseprite Importer");
+    // why the last Apply did not write, beside the button (the whole of it in the list below)
+    const std::string refused = applyProblems.empty() ? std::string() : applyProblems.front().message;
+    const char* const note = refused.empty() ? nullptr : refused.c_str();
+    importer::beginBody(selectionKey, note);
 
     drawStatus();
+    for (const editor::pixelart::PixelProblem& problem : applyProblems)
+        aseViewProblem(problem);
+    drawButtons();
     ImGui::Separator();
 
     // a meta written by a newer editor is read with the keys this one knows, and is not written
@@ -822,11 +835,11 @@ bool AsepriteImporterView::draw(const std::vector<fs::path>& selection){
     for (const File& file : files)
         if (file.settings.readOnly()) readOnly = true;
     if (readOnly)
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Import settings from a newer editor: read only here.");
+        inspectornotes::colored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Import settings from a newer editor: read only here.");
     ImGui::BeginDisabled(readOnly);
 
     auto section = [&](const char* title, auto&& body){
-        const bool open = ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen);
+        const bool open = Theme::foldoutHeader(title, ImGuiTreeNodeFlags_DefaultOpen);
         UIProbe::item(std::string("asepriteImporter.section.") + title);
         if (!open)
             return;
@@ -835,11 +848,9 @@ bool AsepriteImporterView::draw(const std::vector<fs::path>& selection){
         ImGui::PopID();
     };
     auto settingsTable = [&](const char* id, auto&& rows){
-        if (ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)){
-            ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+        if (aseViewTable(id)){
             rows();
-            ImGui::EndTable();
+            inspectorrow::endTable();
         }
     };
     section("General", [&]{ settingsTable("aseprite_general", [&]{ drawGeneral(); }); });
@@ -848,21 +859,13 @@ bool AsepriteImporterView::draw(const std::vector<fs::path>& selection){
     section("Slices", [&]{ drawSlices(); });
     section("Texture", [&]{ drawTexture(); });
 
-    for (const editor::pixelart::PixelProblem& problem : applyProblems)
-        aseViewProblem(problem);
-    ImGui::Separator();
-    ImGui::BeginDisabled(touched.empty());
-    if (ImGui::Button("Revert"))
-        revert();
-    UIProbe::item("asepriteImporter.revert");
-    ImGui::SameLine();
-    if (ImGui::Button("Apply"))
-        apply();
-    UIProbe::item("asepriteImporter.apply");
     ImGui::EndDisabled();
-    ImGui::EndDisabled();
+    importer::endBody();
 
-    ImGui::Separator();
-    drawButtons();
+    switch (importer::footer(!touched.empty(), !readOnly, note, "asepriteImporter")){
+        case importer::Footer::Revert: revert(); break;
+        case importer::Footer::Apply: apply(); break;
+        case importer::Footer::None: break;
+    }
     return true;
 }

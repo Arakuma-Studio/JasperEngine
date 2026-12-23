@@ -50,11 +50,16 @@ a controller, load the same way (the player's controller moved to an Animator).
 
 ## The Animator window
 
-- **Layers** tab: add, rename, reorder (right-click), delete; select a layer to set its weight,
-  blending (Override, Additive), Avatar Mask and montage slot in the Inspector.
+- **Layers** tab: add, rename, reorder (drag, or right-click), delete; each row shows its weight. Select
+  a layer to set its weight, blending (Override, Additive), Avatar Mask and montage slot in the Inspector.
 - **Parameters** tab: add (Float, Int, Bool, Trigger), rename (Enter; conditions and blend trees
-  follow), default values; in Play and Preview the live values (triggers as buttons).
-- **Graph**: pan with the middle mouse (or Alt + drag), zoom with the wheel, box select or Shift /
+  follow), reorder (drag the type letter), default values; in Play and Preview the live values
+  (triggers as buttons). A list of 8 or more has a search field.
+- The two tabs sit beside the graph, above it in a tall narrow window, or take turns with it in a
+  small one. The columns button in the toolbar hides them.
+- **Graph**: the magnifying glass finds a state of the layer and shows it; the expand button frames
+  every state. A graph you have not panned or zoomed stays framed when the window is resized.
+  Pan with the middle mouse (or Alt + drag), zoom with the wheel, box select or Shift /
   Ctrl click to select several, drag to move (grid snap; several move and Delete removes them as
   one undo step; the Inspector shows the one clicked last, or after a box select the first state;
   Esc while dragging puts them back). Entry is green, Any State cyan, Exit red, the default state orange,
@@ -62,7 +67,8 @@ a controller, load the same way (the player's controller moved to an Animator).
   Right-click: Create State (Empty, From Clip, From New Blend Tree), Create Sub-State Machine,
   Make Transition, Make Transition from Any State, Set as Layer Default State, Delete (Del).
 - **Inspector**: a selected state (motion, speed and multiplier, cycle offset, motion time, loop,
-  tag, additive reference), transition (exit time, fixed duration, duration, offset, interruption
+  tag, additive reference, and its transitions: the checkbox mutes one, a drag reorders them, and the
+  first that can be taken wins), transition (exit time, fixed duration, duration, offset, interruption
   source, ordered interruption, can transition to self, mute, conditions; in Preview a Blend
   slider shows the transition at any point), layer, or blend tree.
 - Every edit is one undo step (Edit > Undo), named after what it did.

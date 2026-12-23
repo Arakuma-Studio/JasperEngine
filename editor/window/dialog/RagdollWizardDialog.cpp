@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "RagdollWizardDialog.h"
+#include "DialogFrame.h"
 #include "util/TextFit.h"
 #include "component/Transform.h"
 
@@ -91,6 +92,7 @@ void editor::RagdollWizardDialog::show(){
                          "GameObject. A bone field takes the name of a GameObject (None: left out).");
     EditorModal::error(error);
 
+    dialogui::beginBody(28.0f);
     ImGui::Text("Ragdoll of \"%s\"", scene->getEntityName(root).c_str());
     editor::textfit::wrappedDisabled("A Rigidbody, collider and joint on each bone, and a Ragdoll on this GameObject");
     ImGui::Separator();
@@ -98,12 +100,9 @@ void editor::RagdollWizardDialog::show(){
     auto nameOf = [scene](Entity e){
         return e == NULL_ENTITY ? std::string("None") : scene->getEntityName(e);
     };
-    if (ImGui::BeginTable("##ragdoll_bones", 2, ImGuiTableFlags_SizingFixedFit)){
+    responsive::Form form(9.0f);
+    {
         for (const auto& [slot, label] : slotLabels()){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(label);
-            ImGui::TableSetColumnIndex(1);
             Entity& bone = bones.slot(slot);
             std::vector<std::string> boneOptions = {"None"};
             for (Entity candidate : candidates) boneOptions.push_back(nameOf(candidate));
@@ -114,7 +113,7 @@ void editor::RagdollWizardDialog::show(){
                     if (nameOf(candidate) == boneName) bone = candidate;
                 }
             }
-            ImGui::SetNextItemWidth(16.0f * ImGui::GetFontSize());
+            form.row(label);
             if (ImGui::BeginCombo((std::string("##bone_") + slot).c_str(), nameOf(bone).c_str())){
                 if (ImGui::Selectable("None", bone == NULL_ENTITY)) bone = NULL_ENTITY;
                 for (Entity candidate : candidates){
@@ -125,43 +124,46 @@ void editor::RagdollWizardDialog::show(){
                 ImGui::EndCombo();
             }
         }
-        ImGui::EndTable();
     }
 
     ImGui::Separator();
-    ImGui::SetNextItemWidth(8.0f * ImGui::GetFontSize());
+    form.row("Total Mass (kg)");
     EditorModal::field("total_mass", settings.totalMass);
-    ImGui::DragFloat("Total Mass (kg)", &settings.totalMass, 0.1f, 0.01f, 100000.0f, "%.2f");
+    ImGui::DragFloat("##Total Mass (kg)", &settings.totalMass, 0.1f, 0.01f, 100000.0f, "%.2f");
     EditorModal::checkbox("Flip Forward", "flip_forward", &settings.flipForward);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The character faces the other way (its knees bend backwards with the default)");
     int start = settings.startSimulated ? 1 : 0;
     if (EditorModal::enumField("start_as", start, {"Animated", "Simulated"})) settings.startSimulated = start == 1;
-    ImGui::SetNextItemWidth(8.0f * ImGui::GetFontSize());
-    if (ImGui::Combo("Start As", &start, "Animated\0Simulated\0")) settings.startSimulated = start == 1;
+    form.row("Start As");
+    if (ImGui::Combo("##Start As", &start, "Animated\0Simulated\0")) settings.startSimulated = start == 1;
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Animated: kinematic parts follow the animated bones until ragdoll.simulated = true");
     EditorModal::checkbox("Self Collision", "self_collision", &settings.selfCollision);
 
     for (const std::string& note : notes){
         ImGui::TextDisabled("%s", note.c_str());
     }
-    for (const char* optional : {"middle_spine", "head", "left_arm", "right_arm", "left_elbow", "right_elbow"}){
-        if (bones.slot(optional) == NULL_ENTITY){
-            ImGui::TextDisabled("%s: none given, left out", optional);
+    // in the words of the fields above
+    std::string leftOut;
+    for (const auto& [slot, label] : slotLabels()){
+        for (const char* optional : {"middle_spine", "head", "left_arm", "right_arm", "left_elbow", "right_elbow"}){
+            if (std::string(slot) == optional && bones.slot(slot) == NULL_ENTITY) leftOut += (leftOut.empty() ? "" : ", ") + std::string(label);
         }
     }
+    if (!leftOut.empty()) editor::textfit::wrappedDisabled(("Left out, no GameObject given: " + leftOut).c_str());
     if (!error.empty()){
         ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f), "%s", error.c_str());
     }
 
-    if (EditorModal::button("Create", "ok", ImVec2(8.0f * ImGui::GetFontSize(), 0))){
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Create", "ok"}, {"Cancel", "cancel"}});
+    if (pressed == 0){
         RagdollBuildResult result;
         if (applyRagdollWizard(project, sceneId, root, bones, settings, result, error)){
             isOpen = false;
             ImGui::CloseCurrentPopup();
         }
     }
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(8.0f * ImGui::GetFontSize(), 0))){
+    if (pressed == 1){
         isOpen = false;
         ImGui::CloseCurrentPopup();
     }

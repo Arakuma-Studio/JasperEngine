@@ -13,7 +13,9 @@
 #include "external/IconsFontAwesome6.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "util/ProjectChecks.h"
+#include "util/Responsive.h"
 #include "util/Util.h"
+#include "window/PaneLayout.h"
 #include "window/ProjectWindow.h"
 #include "window/Widgets.h"
 
@@ -344,6 +346,10 @@ bool TextureSynthesisWindow::paintsMask() const {
     return spec.mode == ts::Mode::Inpaint && spec.maskSource == ts::MaskSource::Painted;
 }
 
+bool TextureSynthesisWindow::untouched() const {
+    return !run && spec.examples.size() <= 1 && (spec.examples.empty() || spec.examples[0].path.empty());
+}
+
 bool TextureSynthesisWindow::isStale() const {
     if (!hasResult()) return false;
     return specKey() != generatedKey || (paintsMask() && maskRevision != generatedMaskRevision);
@@ -671,7 +677,9 @@ void TextureSynthesisWindow::drawExamplesSection() {
             }
             ImGui::TreePop();
         }
-        for (const std::string& message : problemsFor(problems, "examples[" + std::to_string(i) + "]")) errorText(message);
+        // an untouched form is no mistake yet: it says what to do first
+        if (untouched()) subtle("Choose an example image: type its path, drop it here, or pick it with the ... button.");
+        else for (const std::string& message : problemsFor(problems, "examples[" + std::to_string(i) + "]")) errorText(message);
         ImGui::PopID();
     }
     if (removeAt >= 0) {
@@ -701,7 +709,9 @@ void TextureSynthesisWindow::drawCompanionsSection() {
         ImGui::Text("%s", companion.name.c_str());
         ImGui::SameLine();
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::SubtleText);
-        ImGui::TextUnformatted(companion.paths.empty() ? "" : FileUtils::pathToUtf8(editor::FileUtils::pathFromUtf8(companion.paths[0]).filename()).c_str());
+        const std::string file = companion.paths.empty() ? std::string() : FileUtils::pathToUtf8(editor::FileUtils::pathFromUtf8(companion.paths[0]).filename());
+        // up to the button at the end of the line
+        ImGui::TextUnformatted(responsive::middle(file, ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x * 2.0f).c_str());
         ImGui::PopStyleColor();
         if (!companion.paths.empty()) tooltip(companion.paths[0].c_str());
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() + ImGui::GetCursorPosX() - ImGui::GetStyle().ItemSpacing.x);
@@ -770,32 +780,37 @@ void TextureSynthesisWindow::drawModeSpecificSection() {
     if (spec.mode == ts::Mode::Inpaint) {
         ImGui::SeparatorText("Region to Regenerate");
         int source = static_cast<int>(spec.maskSource);
+        responsive::Flow sources;
+        sources.nextCheckbox("Paint");
         if (ImGui::RadioButton("Paint", source == static_cast<int>(ts::MaskSource::Painted))) {
             spec.maskSource = ts::MaskSource::Painted;
             view = View::Example;
         }
         tooltip("Paint the region on the example in the preview (left button)");
-        ImGui::SameLine();
+        sources.nextCheckbox("Mask image");
         if (ImGui::RadioButton("Mask image", source == static_cast<int>(ts::MaskSource::Image))) spec.maskSource = ts::MaskSource::Image;
         tooltip("A mask image of the example's size: white is regenerated");
-        ImGui::SameLine();
+        sources.nextCheckbox("Transparency");
         if (ImGui::RadioButton("Transparency", source == static_cast<int>(ts::MaskSource::Alpha))) spec.maskSource = ts::MaskSource::Alpha;
         tooltip("The example's transparent pixels are regenerated");
         if (spec.maskSource == ts::MaskSource::Painted) {
-            ImGui::SetNextItemWidth(Theme::dpi(140.0f));
-            ImGui::SliderFloat("Brush size", &brushSize, 1.0f, 256.0f, "%.0f px", ImGuiSliderFlags_Logarithmic);
+            responsive::Form form(7.0f);
+            form.row("Brush size", "Radius in example pixels (also the mouse wheel with Ctrl over the preview)");
+            ImGui::SliderFloat("##Brush size", &brushSize, 1.0f, 256.0f, "%.0f px", ImGuiSliderFlags_Logarithmic);
             tooltip("Radius in example pixels (also the mouse wheel with Ctrl over the preview)");
+            responsive::Flow tools;
+            tools.nextCheckbox(ICON_FA_PAINTBRUSH " Paint");
             if (ImGui::RadioButton(ICON_FA_PAINTBRUSH " Paint", !brushErase)) brushErase = false;
-            ImGui::SameLine();
+            tools.nextCheckbox(ICON_FA_ERASER " Erase");
             if (ImGui::RadioButton(ICON_FA_ERASER " Erase", brushErase)) brushErase = true;
             tooltip("Erase also with the right mouse button");
-            ImGui::SameLine();
+            tools.nextButton("Clear");
             if (ImGui::Button("Clear")) {
                 if (maskCanvas) std::fill(maskCanvas->data.begin(), maskCanvas->data.end(), 0);
                 maskDirty = true;
                 maskRevision++;
             }
-            ImGui::SameLine();
+            tools.nextButton("Invert");
             if (ImGui::Button("Invert")) {
                 ensureMaskCanvas();
                 if (maskCanvas) {
@@ -810,12 +825,13 @@ void TextureSynthesisWindow::drawModeSpecificSection() {
             imageSlot("mask", spec.maskPath, "Mask image (white = regenerate)", true);
             const char* channels[] = {"Luma", "Red", "Green", "Blue", "Alpha"};
             int channel = static_cast<int>(spec.maskChannel);
-            ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-            if (ImGui::Combo("Channel", &channel, channels, 5)) spec.maskChannel = static_cast<ts::MaskChannel>(channel);
-            ImGui::SameLine();
+            responsive::Form form(7.0f);
+            form.row("Channel");
+            if (ImGui::Combo("##Channel", &channel, channels, 5)) spec.maskChannel = static_cast<ts::MaskChannel>(channel);
             ImGui::Checkbox("Invert", &spec.maskInvert);
         } else {
-            ImGui::Checkbox("Invert (regenerate the opaque pixels)", &spec.maskInvert);
+            ImGui::Checkbox("Invert", &spec.maskInvert);
+            tooltip("Regenerate the opaque pixels instead");
         }
         for (const std::string& message : problemsFor(problems, "mask")) errorText(message);
     } else if (spec.mode == ts::Mode::MakeTileable) {
@@ -835,6 +851,7 @@ void TextureSynthesisWindow::drawModeSpecificSection() {
 
 void TextureSynthesisWindow::drawOutputSection() {
     ImGui::SeparatorText("Output");
+    responsive::Form form(7.0f);
     // size
     if (ts::keepsExampleSize(spec.mode)) {
         if (!exampleRgba.empty()) subtle("Size: the example's, " + std::to_string(exampleRgba.width) + " x " + std::to_string(exampleRgba.height));
@@ -842,8 +859,8 @@ void TextureSynthesisWindow::drawOutputSection() {
     } else {
         const char* presets[] = {"512 x 512", "1024 x 1024", "2048 x 2048", "4096 x 4096", "Same as example", "Custom"};
         int preset = static_cast<int>(sizePreset);
-        ImGui::SetNextItemWidth(Theme::dpi(150.0f));
-        if (ImGui::Combo("Size", &preset, presets, 6)) {
+        form.row("Size");
+        if (ImGui::Combo("##Size", &preset, presets, 6)) {
             sizePreset = static_cast<SizePreset>(preset);
             switch (sizePreset) {
                 case SizePreset::S512: spec.width = spec.height = 512; break;
@@ -861,9 +878,9 @@ void TextureSynthesisWindow::drawOutputSection() {
         }
         tooltip("About 1 s at 512, 4-5 s at 1024 and 20 s at 2048 on 8 cores (Balanced)");
         if (sizePreset == SizePreset::Custom || sizePreset == SizePreset::SameAsExample) {
-            ImGui::SetNextItemWidth(Theme::dpi(150.0f));
+            form.row("Width, Height");
             int size[2] = {spec.width, spec.height};
-            if (ImGui::InputInt2("W x H", size)) {
+            if (ImGui::InputInt2("##W x H", size)) {
                 spec.width = std::clamp(size[0], 1, 8192);
                 spec.height = std::clamp(size[1], 1, 8192);
                 sizePreset = SizePreset::Custom;
@@ -874,14 +891,13 @@ void TextureSynthesisWindow::drawOutputSection() {
     }
 
     // quality
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Quality");
-    ImGui::SameLine();
+    form.row("Quality");
     const ts::Quality qualities[] = {ts::Quality::Draft, ts::Quality::Balanced, ts::Quality::High};
     const char* qualityNames[] = {"Draft", "Balanced", "High"};
     const char* qualityHelp[] = {"Fast previews (about 2x faster), rougher", "Upstream's defaults: the usual choice", "About 2x slower: fewer seams and repeats"};
+    responsive::Flow choices;
     for (int q = 0; q < 3; q++) {
-        if (q) ImGui::SameLine();
+        choices.nextCheckbox(qualityNames[q]);
         if (ImGui::RadioButton(qualityNames[q], spec.quality == qualities[q])) spec.quality = qualities[q];
         tooltip(qualityHelp[q]);
     }
@@ -893,25 +909,25 @@ void TextureSynthesisWindow::drawOutputSection() {
         int k = p.nearestNeighbors, m = p.randomSampleLocations, stages = p.backtrackStages;
         float cauchy = p.cauchyDispersion, backtrack = p.backtrackPercent, alpha = p.guideAlpha;
         bool decay = p.guideDecay;
-        const float w = Theme::dpi(140.0f);
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::SliderInt("Neighbours (k)", &k, 1, 256)) o.nearestNeighbors = k;
+        responsive::Form form(13.0f);
+        form.row("Neighbours (k)");
+        if (ImGui::SliderInt("##Neighbours (k)", &k, 1, 256)) o.nearestNeighbors = k;
         tooltip("Resolved output pixels each pixel compares: larger keeps more of the global structure, slower");
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::SliderInt("Random candidates (m)", &m, 1, 1024, "%d", ImGuiSliderFlags_Logarithmic)) o.randomSampleLocations = m;
+        form.row("Random candidates (m)");
+        if (ImGui::SliderInt("##Random candidates (m)", &m, 1, 1024, "%d", ImGuiSliderFlags_Logarithmic)) o.randomSampleLocations = m;
         tooltip("Random source locations tried per pixel besides the coherent ones: more variety, slower");
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::SliderFloat("Cauchy dispersion", &cauchy, 0.001f, 1.0f, "%.3f", ImGuiSliderFlags_Logarithmic)) o.cauchyDispersion = cauchy;
+        form.row("Cauchy dispersion");
+        if (ImGui::SliderFloat("##Cauchy dispersion", &cauchy, 0.001f, 1.0f, "%.3f", ImGuiSliderFlags_Logarithmic)) o.cauchyDispersion = cauchy;
         tooltip("Near 0: hard seams between copied patches; 1: smooth blending of the cost");
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::SliderFloat("Backtrack share", &backtrack, 0.0f, 0.95f, "%.2f")) o.backtrackPercent = backtrack;
+        form.row("Backtrack share");
+        if (ImGui::SliderFloat("##Backtrack share", &backtrack, 0.0f, 0.95f, "%.2f")) o.backtrackPercent = backtrack;
         tooltip("Share of the pixels each backtracking stage redoes relative to the next");
-        ImGui::SetNextItemWidth(w);
-        if (ImGui::SliderInt("Backtrack stages", &stages, 0, 10)) o.backtrackStages = stages;
+        form.row("Backtrack stages");
+        if (ImGui::SliderInt("##Backtrack stages", &stages, 0, 10)) o.backtrackStages = stages;
         tooltip("Coarse-to-fine passes: more fixes early mistakes, slower");
         if (spec.mode == ts::Mode::Guided) {
-            ImGui::SetNextItemWidth(w);
-            if (ImGui::SliderFloat("Guide weight", &alpha, 0.0f, 1.0f, "%.2f")) o.guideAlpha = alpha;
+            form.row("Guide weight");
+            if (ImGui::SliderFloat("##Guide weight", &alpha, 0.0f, 1.0f, "%.2f")) o.guideAlpha = alpha;
             tooltip("How strongly the guide steers the layout");
             if (ImGui::Checkbox("Guide decay", &decay)) o.guideDecay = decay;
             tooltip("On: the guide sets the layout early, the example the detail late (default)");
@@ -928,10 +944,7 @@ void TextureSynthesisWindow::drawOutputSection() {
     }
 
     // seed
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Seed");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    form.row("Seed", nullptr, ImGui::GetFrameHeight() * 1.3f + ImGui::GetStyle().ItemSpacing.x);
     ImGui::InputScalar("##seed", ImGuiDataType_U64, &spec.seed);
     tooltip("Same settings and seed: the same texture, bit for bit");
     ImGui::SameLine();
@@ -973,17 +986,19 @@ void TextureSynthesisWindow::drawActions() {
     } else {
         const bool regenerate = !hasResult() && !notices.empty();
         ImGui::BeginDisabled(!problems.empty());
-        const ImVec4 accent = Theme::Colors::Selection;
+        // the accent only when it can be pressed
+        const ImVec4 accent = problems.empty() ? Theme::Colors::Selection : ImGui::GetStyleColorVec4(ImGuiCol_Button);
         ImGui::PushStyleColor(ImGuiCol_Button, accent);
         ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(accent.x * 1.25f, accent.y * 1.25f, accent.z * 1.25f, accent.w));
         ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(accent.x * 0.85f, accent.y * 0.85f, accent.z * 0.85f, accent.w));
         if (ImGui::Button(regenerate ? ICON_FA_ROTATE " Regenerate" : ICON_FA_PLAY " Generate", ImVec2(half, height))) {
             std::string error;
-            generate(error);
+            if (generate(error)) showPreviewPane = true;
         }
         ImGui::PopStyleColor(3);
         ImGui::EndDisabled();
-        if (!problems.empty()) ImGui::SetItemTooltip("Fix the problems listed above first");
+        if (untouched()) ImGui::SetItemTooltip("Choose an example image first");
+        else if (!problems.empty()) ImGui::SetItemTooltip("Fix the problems listed above first");
         else tooltip("Synthesize a preview (nothing is written until Save)");
     }
     ImGui::SameLine();
@@ -996,7 +1011,7 @@ void TextureSynthesisWindow::drawActions() {
     else if (!hasResult()) ImGui::SetItemTooltip("Generate a result first");
     else if (saved) ImGui::SetItemTooltip("This result is saved (change the output path to save a copy)");
     else tooltip("Write the result, its companion maps and their recipes (one undo step)");
-    if (!isRunning() && !problems.empty()) {
+    if (!isRunning() && !problems.empty() && !untouched()) {
         // the reason Generate is disabled, even when its section is scrolled away
         errorText(problems.front().message + (problems.size() > 1 ? " (+" + std::to_string(problems.size() - 1) + " more above)" : std::string()));
     }
@@ -1122,8 +1137,10 @@ void TextureSynthesisWindow::drawCanvas(const ImVec2& size) {
             draw->AddText(ImVec2(resultArea.x + 6, resultArea.y + 4), IM_COL32(220, 220, 220, 200), label);
         } else {
             const char* text = isRunning() ? "Generating..." : "Generate to see the result here";
-            const ImVec2 t = ImGui::CalcTextSize(text);
-            draw->AddText(ImVec2(resultArea.x + (resultSize.x - t.x) * 0.5f, resultArea.y + (resultSize.y - t.y) * 0.5f), IM_COL32(150, 150, 150, 255), text);
+            const float wrap = std::max(1.0f, resultSize.x - Theme::dpi(12.0f));
+            const ImVec2 t = ImGui::CalcTextSize(text, nullptr, false, wrap);
+            draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(resultArea.x + (resultSize.x - t.x) * 0.5f, resultArea.y + (resultSize.y - t.y) * 0.5f),
+                          IM_COL32(150, 150, 150, 255), text, nullptr, wrap);
         }
     }
 
@@ -1222,11 +1239,15 @@ void TextureSynthesisWindow::drawPreview() {
     ImGui::SameLine();
     ImGui::TextUnformatted(zoomText);
 
-    const float metricsHeight = ImGui::GetTextLineHeightWithSpacing() * 3.2f;
+    // the canvas first: the lines under it keep up to three rows of what is left, and scroll in them
     ImVec2 avail = ImGui::GetContentRegionAvail();
-    avail.y = std::max(avail.y - metricsHeight, Theme::dpi(80.0f));
+    const float line = ImGui::GetTextLineHeightWithSpacing();
+    const float metricsHeight = std::clamp(avail.y - responsive::em(10.0f), line, line * 3.2f);
+    avail.y = std::max(avail.y - metricsHeight - style.ItemSpacing.y, responsive::em(5.0f));
     drawCanvas(avail);
+    ImGui::BeginChild("##metrics", ImVec2(0, 0), ImGuiChildFlags_None);
     drawMetrics();
+    ImGui::EndChild();
 }
 
 // ====================================================================== show
@@ -1302,26 +1323,36 @@ void TextureSynthesisWindow::show() {
     refreshProblems(false);
 
     // ---- layout: settings | preview
-    if (ImGui::BeginTable("##layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("settings", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 23.0f);
-        ImGui::TableSetupColumn("preview", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        // the settings scroll; Generate / Save and the progress stay in view below them
-        // (the footer's height as measured last frame: it grows with the progress and messages)
-        const float minimum = ImGui::GetFrameHeight() * 1.4f + ImGui::GetStyle().ItemSpacing.y * 3.0f;
-        ImGui::BeginChild("##settings", ImVec2(0, -std::max(footerHeight, minimum)), ImGuiChildFlags_None);
-        drawSettings();
-        ImGui::EndChild();
+    // the settings scroll; Generate / Save and the progress stay in view: under the settings when the
+    // panes are side by side, else under both (the footer's height as measured last frame: it grows
+    // with the progress and messages)
+    const float minimum = ImGui::GetFrameHeight() * 1.4f + ImGui::GetStyle().ItemSpacing.y * 3.0f;
+    const float reserve = std::max(footerHeight, minimum);
+    const ImVec2 leastSettings(responsive::em(17.0f), responsive::em(9.0f)), leastPreview(responsive::em(16.0f), responsive::em(14.0f));
+    const bool beside = responsive::paneMode(ImGui::GetContentRegionAvail(), leastSettings, leastPreview, ImGui::GetStyle().ItemSpacing.x) == responsive::Panes::SideBySide;
+    auto footer = [&]() {
         const float footerTop = ImGui::GetCursorPosY();
         drawActions();
         footerHeight = ImGui::GetCursorPosY() - footerTop + ImGui::GetStyle().ItemSpacing.y;
-        ImGui::TableSetColumnIndex(1);
-        ImGui::BeginChild("##preview", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-        drawPreview();
+    };
+    const bool room = panelayout::beginRoom(leastSettings, leastPreview, beside ? 0.0f : reserve);
+    panelayout::Panes& panes = panelayout::of(project, "texture_synthesis", {0.36f, 0});
+    if (showPreviewPane) panes.tab = 1;
+    showPreviewPane = false;
+    responsive::Split split("##layout", &panes.share, &panes.tab, "Settings", "Preview", leastSettings, leastPreview, beside ? 0.0f : reserve,
+                            ImGuiChildFlags_None, 0.36f);
+    if (split.beginFirst()) {
+        ImGui::BeginChild("##settings", ImVec2(0, beside ? -reserve : 0.0f), ImGuiChildFlags_None);
+        drawSettings();
         ImGui::EndChild();
-        ImGui::EndTable();
+        if (beside) footer();
     }
+    split.endFirst();
+    if (split.beginSecond(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) drawPreview();
+    split.endSecond();
+    if (!beside) footer();
+    panelayout::endRoom(room);
+    panelayout::store();
     ImGui::End();
     if (!windowOpen) setOpen(false);
 }

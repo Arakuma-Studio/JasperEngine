@@ -7,11 +7,17 @@
 
 #include "settings/SettingsRegistry.h"
 #include "settings/SettingsSearch.h"
+#include "window/dialog/EditorSettingsWindow.h"
+#include "window/dialog/ProjectSettingsWindow.h"
+#include "window/dialog/SettingsCategoryList.h"
+#include "window/EditorModal.h"
+#include "imgui.h"
 
 #include "support/EditorTestSupport.h"
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -205,6 +211,117 @@ TEST(SettingsSearch, FindsTheTwoFingerDragPreference) {
     EXPECT_TRUE(row->set(context, mcp::Json("zoom"), false, error)) << error;
     EXPECT_FALSE(row->set(context, mcp::Json("orbit"), false, error));
     EXPECT_NE(error.find("pan or zoom"), std::string::npos) << error;
+}
+
+
+namespace {
+
+    // The two windows on an ImGui context of their own, without a display or a GPU
+    struct SettingsUi {
+        ImGuiContext* previous = ImGui::GetCurrentContext();
+        ImGuiContext* context = ImGui::CreateContext();
+
+        explicit SettingsUi(ImVec2 screen) {
+            ImGui::SetCurrentContext(context);
+            ImGuiIO& io = ImGui::GetIO();
+            io.IniFilename = nullptr;
+            io.DisplaySize = screen;
+            io.DeltaTime = 1.0f / 60.0f;
+            unsigned char* pixels;
+            int width, height;
+            io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+            EditorModal::reset();
+        }
+        ~SettingsUi() {
+            settingsui::recordRows(nullptr);
+            ImGui::DestroyContext(context);
+            ImGui::SetCurrentContext(previous);
+            EditorModal::reset();
+        }
+        void frame(const std::function<void()>& draw) {
+            ImGui::NewFrame();
+            draw();
+            EditorModal::endFrame();
+            ImGui::EndFrame();
+        }
+        // the keys of the rows drawn while `draw` runs a few frames (a tab shows the frame after it is chosen)
+        std::set<std::string> rows(const std::function<void()>& draw) {
+            std::set<std::string> drawn;
+            settingsui::recordRows(&drawn);
+            for (int i = 0; i < 3; i++) frame(draw);
+            settingsui::recordRows(nullptr);
+            return drawn;
+        }
+    };
+
+}
+
+// Every registered setting is on its page: a search for it, as the Search palette and the windows'
+// field do, never opens a page without it (the Voxels page and six Preferences were empty)
+TEST(SettingsRegistry, EveryRowIsDrawnOnItsPage) {
+    ensureEngine();
+    for (const ImVec2 screen : {ImVec2(1280, 720), ImVec2(420, 640)}) {
+        SettingsUi ui(screen);
+        Project project;
+        ProjectSettingsWindow projectSettings;
+        EditorSettingsWindow preferences;
+        projectSettings.open(&project);
+        preferences.open(&project);
+        std::vector<std::string> missing;
+        for (const SettingRow& row : SettingsRegistry::get().rows()) {
+            const bool preference = row.scope == SettingsScope::Preference;
+            const std::set<std::string> drawn = ui.rows([&]() {
+                if (preference) {
+                    preferences.showPage(row.page, row.key.c_str());
+                    preferences.show();
+                } else {
+                    projectSettings.showPage(row.page, row.key.c_str());
+                    projectSettings.show();
+                }
+            });
+            if (!drawn.count(row.key)) missing.push_back(row.key + " (" + SettingsRegistry::get().location(row) + ")");
+        }
+        std::string list;
+        for (const std::string& row : missing) list += "\n  " + row;
+        EXPECT_TRUE(missing.empty()) << missing.size() << " settings are registered on a page that does not draw them:" << list;
+    }
+}
+
+// The per-platform rows show one platform's tab at a time, and a search looks in all of them
+TEST(SettingsRegistry, PlatformRowsFollowTheirTab) {
+    ensureEngine();
+    SettingsUi ui(ImVec2(1280, 720));
+    Project project;
+    ProjectSettingsWindow window;
+    window.open(&project);
+    auto drawn = [&](const char* page, const char* search) {
+        return ui.rows([&]() {
+            window.showPage(page, search);
+            window.show();
+        });
+    };
+    std::set<std::string> rows = drawn("Mesh", "");
+    int platforms = 0;
+    for (const char* platform : {"desktop", "mobile", "web"}) platforms += (int)rows.count(std::string("mesh.defaults.") + platform + ".optimize_mesh");
+    EXPECT_EQ(platforms, 1);
+    EXPECT_TRUE(rows.count("mesh.cache_size_mb")) << "a row of no platform always shows";
+    rows = drawn("Mesh", "optimize mesh");
+    for (const char* platform : {"desktop", "mobile", "web"})
+        EXPECT_TRUE(rows.count(std::string("mesh.defaults.") + platform + ".optimize_mesh")) << platform;
+    // the Search palette's jump picks the tab
+    settingsui::requestReveal("mesh.defaults.web.optimize_mesh");
+    rows = drawn("Mesh", "");
+    EXPECT_TRUE(rows.count("mesh.defaults.web.optimize_mesh"));
+}
+
+// The page list needs room beside the page and lines under it
+TEST(SettingsRegistry, TheWindowDropsItsPageListWithoutRoom) {
+    using settingsui::Frame;
+    const float em = 15.0f;
+    EXPECT_EQ(settingsui::frameFor(ImVec2(950, 600), em), Frame::List);
+    EXPECT_EQ(settingsui::frameFor(ImVec2(600, 600), em), Frame::Compact) << "half a screen";
+    EXPECT_EQ(settingsui::frameFor(ImVec2(950, 300), em), Frame::Compact) << "a short one";
+    EXPECT_EQ(settingsui::frameFor(ImVec2(1250, 650), em * 2.0f), Frame::Compact) << "1280x720 at 200%";
 }
 
 }  // namespace SettingsRegistryTest_cpp

@@ -8,6 +8,8 @@
 // row that cannot apply on this platform's tier says why.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 
 #include "Catalog.h"
 #include "reflect/Enums.h"
@@ -72,9 +74,10 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
         }
         // S105 R65: a Mixed light's static shadows come from the bake, these are its moving objects'
         const bool baked = lightmode::isMixed(light);
-        propertyHeader(baked ? "Dynamic Shadows" : "Shadow Type");
-        ImGui::SetNextItemWidth(baked ? -(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x) : -1.0f);
-        if (ImGui::BeginCombo("##shadow_type", mixed ? "—" : shadowTypeNames[(int)current])){
+        propertyHeader(baked ? "Dynamic Shadows" : "Shadow Type", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text),
+                       baked ? "Shadow maps of the objects that are not baked (moving ones). Static shadows come from the bake: Soft or Hard "
+                               "and the Source Radius are bake inputs of this Mixed light (needs a bake)." : nullptr);
+        if (inspectorrow::beginCombo("##shadow_type", mixed ? "—" : shadowTypeNames[(int)current])){
             for (int t = 0; t < 3; t++){
                 if (ImGui::Selectable(shadowTypeNames[t], !mixed && (int)current == t)){
                     auto* multi = new MultiPropertyCmd();
@@ -88,11 +91,7 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
             }
             ImGui::EndCombo();
         }
-        if (baked){
-            ImGui::SameLine();
-            helpMarker("Shadow maps of the objects that are not baked (moving ones). Static shadows come from the bake: Soft or Hard "
-                       "and the Source Radius are bake inputs of this Mixed light (needs a bake).");
-        }
+        inspectorrow::help();
     }
 
     if (!light.shadows){
@@ -127,9 +126,10 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
             }
             return std::to_string(value);
         };
-        propertyHeader("Resolution");
-        ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x));
-        if (ImGui::BeginCombo("##shadow_resolution", label(current).c_str())){
+        propertyHeader("Resolution", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text),
+                       "Texels per side of each of the light's shadow maps (a cube face of a point light). Use Quality Settings takes the "
+                       "quality tier's; the tier caps every size, and the shadow memory budget may lower the least important lights' maps.");
+        if (inspectorrow::beginCombo("##shadow_resolution", label(current))){
             for (unsigned int value : resolutionValues){
                 const bool overTier = value > tierSettings.slotResolution;
                 const std::string text = label(value) + (overTier ? " (tier " + tierLabel(tier) + " caps it at " + std::to_string(tierSettings.slotResolution) + ")" : "");
@@ -142,9 +142,7 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        helpMarker("Texels per side of each of the light's shadow maps (a cube face of a point light). Use Quality Settings takes the "
-                   "quality tier's; the tier caps every size, and the shadow memory budget may lower the least important lights' maps.");
+        inspectorrow::help();
     }
 
     RowSettings settingsBias;
@@ -178,7 +176,7 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
                           "requestShadowUpdate() (Lua) or Request Update; moving casters wait for that.";
     propertyRow(RowPropertyType::Enum, cpType, "shadowUpdateMode", "Update Mode", sceneProject, entities, settingsUpdate);
     if (light.shadowUpdateMode == ShadowUpdateMode::ON_DEMAND){
-        propertyHeader("");
+        propertyHeader("", -1, false, false, false, textfit::buttonWidth(ICON_FA_ROTATE " Request Update"));
         if (ImGui::Button(ICON_FA_ROTATE " Request Update")){
             for (Entity entity : entities){
                 if (LightComponent* other = scene->findComponent<LightComponent>(entity))
@@ -205,10 +203,10 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
         {
             const unsigned int current = light.numShadowCascades;
             const std::string qualityLabel = "Use Quality Settings (" + std::to_string(tierSettings.maxCascades) + ")";
-            propertyHeader("Cascade Count");
-            ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x));
+            propertyHeader("Cascade Count", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text),
+                           "How many shadow maps share the shadow distance, finer near the camera. An orthographic camera draws one.");
             const std::string preview = (current == 0) ? qualityLabel : std::to_string(current);
-            if (ImGui::BeginCombo("##shadow_cascades", preview.c_str())){
+            if (inspectorrow::beginCombo("##shadow_cascades", preview)){
                 for (unsigned int value = 0; value <= MAX_SHADOWCASCADES; value++){
                     std::string text = (value == 0) ? qualityLabel : std::to_string(value);
                     if (value > tierSettings.maxCascades)
@@ -222,8 +220,7 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
                 }
                 ImGui::EndCombo();
             }
-            ImGui::SameLine();
-            helpMarker("How many shadow maps share the shadow distance, finer near the camera. An orthographic camera draws one.");
+            inspectorrow::help();
         }
 
         RowSettings settingsSplit;
@@ -251,10 +248,8 @@ void editor::InspectorWindow::drawLightShadows(ComponentType cpType, SceneProjec
     }
 
     if (light.softShadows && (hardOnly || (!pcssTier && light.type != LightType::POINT))){
-        propertyHeader("");
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("%s", pcssNote.c_str());
-        ImGui::PopStyleColor();
+        inspectorrow::noteRow();
+        textfit::wrappedDisabled(pcssNote.c_str());
     }
 
     // contact shadows (S57 R3): the screen-space march towards a directional or spot light
@@ -311,8 +306,9 @@ void editor::InspectorWindow::drawShadowSplitBar(SceneProject* sceneProject, std
     float splitFar[CASCADE_FIT_MAX];
     CascadeFit::computeSplits(input, splitFar);
 
-    propertyHeader("Cascade Splits");
-    const float width = std::max(ImGui::GetContentRegionAvail().x, 40.0f);
+    // the whole width when the column is narrow: four segments and their distances
+    propertyHeader("Cascade Splits", -1, false, false, false, 11.0f * ImGui::GetFontSize());
+    const float width = std::max(ImGui::GetContentRegionAvail().x, Theme::dpi(40.0f));
     const float height = ImGui::GetFrameHeight();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -325,8 +321,8 @@ void editor::InspectorWindow::drawShadowSplitBar(SceneProject* sceneProject, std
         drawList->AddRectFilled(a, b, cascadeColors[c]);
         const std::string text = std::to_string((int)std::round(splitFar[c])) + " m";
         const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-        if (size.x + 4.0f < b.x - a.x)
-            drawList->AddText(ImVec2(b.x - size.x - 3.0f, a.y + (height - size.y) * 0.5f), IM_COL32(15, 15, 15, 255), text.c_str());
+        if (size.x + Theme::dpi(4.0f) < b.x - a.x)
+            drawList->AddText(ImVec2(b.x - size.x - Theme::dpi(3.0f), a.y + (height - size.y) * 0.5f), IM_COL32(15, 15, 15, 255), text.c_str());
         start = end;
     }
     drawList->AddRect(origin, ImVec2(origin.x + width, origin.y + height), ImGui::GetColorU32(ImGuiCol_Border));
@@ -334,9 +330,10 @@ void editor::InspectorWindow::drawShadowSplitBar(SceneProject* sceneProject, std
     if (light.cascadeSplitMode == CascadeSplitMode::MANUAL){
         for (unsigned int c = 0; c + 1 < cascades; c++){
             const float x = origin.x + (splitFar[c] / distance) * width;
-            ImGui::SetCursorScreenPos(ImVec2(x - 4.0f, origin.y));
+            const float grab = Theme::dpi(8.0f);
+            ImGui::SetCursorScreenPos(ImVec2(x - grab * 0.5f, origin.y));
             ImGui::PushID((int)c);
-            ImGui::InvisibleButton("##split_handle", ImVec2(8.0f, height));
+            ImGui::InvisibleButton("##split_handle", ImVec2(grab, height));
             const bool active = ImGui::IsItemActive();
             if (ImGui::IsItemHovered() || active){
                 ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
@@ -371,14 +368,10 @@ void editor::InspectorWindow::drawShadowSplitBar(SceneProject* sceneProject, std
 void editor::InspectorWindow::drawSceneShadows(SceneProject* sceneProject){
     Scene* scene = sceneProject->scene;
     const float labelWidth = std::max(getLabelSize("Effective Tier"), getLabelSize("Capsule Intensity")) + ImGui::GetStyle().CellPadding.x * 2.0f;
-    const ImGuiTableFlags tableFlags = ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("scene_shadow_settings_table", 2, tableFlags))
+    if (!inspectorrow::beginTable("scene_shadow_settings_table", labelWidth))
         return;
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
-    const float comboWidth = ImGui::CalcTextSize("Hard Only").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-    drawScenePropertyRow<ShadowQuality>(sceneProject, "shadows_quality", "Quality", ScenePropertyInputType::Combo, comboWidth, 0.0f, 1.0f,
+    drawScenePropertyRow<ShadowQuality>(sceneProject, "shadows_quality", "Quality", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
         "The shadow quality tier (docs/rendering/shadows.md):\n"
         "- Auto: the project's tier of the platform (Project Settings > Graphics > Shadows)\n"
         "- Hard Only: that tier with every light's shadows hard\n"
@@ -403,15 +396,12 @@ void editor::InspectorWindow::drawSceneShadows(SceneProject* sceneProject){
         "How fast a capsule shadow's penumbra widens per metre along the light: 0 is hard, higher is softer further from the character.");
     ImGui::EndDisabled();
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted("Effective Tier");
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("Effective Tier", inspectorrow::need(inspectorrow::Field::Text));
     const ShadowTier tier = scene->getEffectiveShadowTier();
     std::string tierText = tierLabel(tier) + " on " + std::string(Project::getShadowTierPlatformName(static_cast<int>(Engine::getPlatform())));
     if (scene->getShadowQuality() == ShadowQuality::NONE)
         tierText += ", hard only";
-    ImGui::TextDisabled("%s", tierText.c_str());
+    inspectornotes::dim("%s", tierText.c_str());
 
-    ImGui::EndTable();
+    inspectorrow::endTable();
 }

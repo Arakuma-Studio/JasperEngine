@@ -82,6 +82,13 @@ std::vector<ProjectNavFinding> editor::collectProjectFindings(Project* project, 
     return out;
 }
 
+std::string editor::navFindingText(const nav::NavFinding& finding) {
+    std::string text = finding.message;
+    static const std::string forAgents = " (Bake, or bake_navigation)";
+    if (const size_t at = text.find(forAgents); at != std::string::npos) text.replace(at, forAgents.size(), ". Press Bake.");
+    return text;
+}
+
 void editor::logNavigationPreflight(Project* project) {
     for (const ProjectNavFinding& item : collectProjectFindings(project)) {
         if (item.finding.severity == nav::FindingSeverity::Info)

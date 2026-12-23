@@ -8,7 +8,8 @@
 // and the MCP edit_layout_presets tool all go through here.
 //
 // Presets live in <configDir>/layouts/<slug>.layout.yaml, for every project (Unity). Default is
-// built in (App::buildDefaultLayout) and cannot be renamed or deleted. ImGui's own ini file is
+// built in (App::buildDefaultLayout), as are Unity's 2 by 3, Tall and Wide and a Portrait one: they cannot
+// be renamed or deleted, and a user's preset of the same name takes their place. ImGui's own ini file is
 // off (io.IniFilename = nullptr): the editor keeps the working layout of each project in
 // <project>/.jasperengine/user/layout.yaml, written when ImGui asks to save its settings (at most
 // once a second) and when the project closes, and seeded from the global editor_layout_v2.ini the
@@ -44,8 +45,8 @@ namespace jasperengine::editor {
         struct Host {
             std::function<std::map<std::string, bool>()> panelStates;
             std::function<void(const std::map<std::string, bool>&)> applyPanels;
-            // Default: the panels it opens and buildDockspace(true), in the frame
-            std::function<void()> applyDefault;
+            // Default or another built-in layout: the panels it opens and buildDockspace(true), in the frame
+            std::function<void(const std::string& name)> applyBuiltin;
             // After an ini was loaded, in the frame: false when the dock root is missing; else
             // the central node is recovered, sizes follow uiScale and documents dock (true)
             std::function<bool(float uiScale)> afterIniLoaded;
@@ -113,13 +114,13 @@ namespace jasperengine::editor {
         bool bound = false;
         // the next apply
         bool pending = false;
-        bool pendingDefault = false;
+        bool pendingBuiltin = false;
         LayoutPreset pendingPreset;
         std::string pendingName;
         bool pendingSeed = false;          // the global ini seeding a project's first layout
         bool postSeed = false;
         bool postApply = false;            // inFrame has the post-load steps to do
-        bool postApplyDefault = false;
+        std::string postBuiltin;           // the built-in layout to build, or empty
         LayoutPreset postPreset;
         int snapshotFrames = -1;           // frames left before the dirty snapshot
         std::string snapshot;
@@ -153,7 +154,9 @@ namespace jasperengine::editor {
         std::filesystem::path presetFile(const std::string& name) const;
         std::vector<LayoutPreset> userPresets() const;
         void schedule(const LayoutPreset& preset, const std::string& name);
-        void scheduleDefault();
+        void scheduleBuiltin(const std::string& name);
+        // Default, or a built-in layout no user preset stands in for
+        bool isBuiltin(const std::string& name) const;
         bool writeWorkingLayout(std::string* error = nullptr);
         void writeGlobalIni();
         static std::filesystem::path globalIniFile();

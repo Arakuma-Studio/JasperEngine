@@ -197,6 +197,7 @@ bool AppSettings::undoReviewPlayChanges = true;
 bool AppSettings::htmlUiVerboseDiagnostics = false;
 bool AppSettings::htmlUiPatchReload = true;
 LoggingSettings AppSettings::loggingSettings;
+ConsoleSettings AppSettings::consoleSettings;
 DiagnosticsSettings AppSettings::diagnosticsSettings;
 PixelArtPreferences AppSettings::pixelArtPreferences;
 VersionControlSettings AppSettings::versionControlSettings;
@@ -680,6 +681,18 @@ bool AppSettings::applySettings(const YAML::Node& node) {
             if (loggingNode["show_source"]) loggingSettings.showSource = loggingNode["show_source"].as<bool>();
         }
         applyLoggingSettings();
+        consoleSettings = ConsoleSettings();
+        if (settingsData["console"]) {
+            auto consoleNode = settingsData["console"];
+            if (consoleNode["collapse"]) consoleSettings.collapse = consoleNode["collapse"].as<bool>();
+            if (consoleNode["clear_on_play"]) consoleSettings.clearOnPlay = consoleNode["clear_on_play"].as<bool>();
+            if (consoleNode["error_pause"]) consoleSettings.errorPause = consoleNode["error_pause"].as<bool>();
+            if (consoleNode["show_logs"]) consoleSettings.showLogs = consoleNode["show_logs"].as<bool>();
+            if (consoleNode["show_warnings"]) consoleSettings.showWarnings = consoleNode["show_warnings"].as<bool>();
+            if (consoleNode["show_errors"]) consoleSettings.showErrors = consoleNode["show_errors"].as<bool>();
+            if (consoleNode["details_height"]) consoleSettings.detailsHeight = consoleNode["details_height"].as<float>();
+            if (consoleNode["details_share"]) consoleSettings.detailsShare = consoleNode["details_share"].as<float>();
+        }
         DiagnosticsSettings loaded;
         if (settingsData["diagnostics"]) {
             auto diagnosticsNode = settingsData["diagnostics"];
@@ -994,6 +1007,20 @@ bool AppSettings::saveSettings() {
             loggingNode["backtrace_on_error"] = loggingSettings.backtraceOnError;
             loggingNode["show_source"] = loggingSettings.showSource;
             settingsData["logging"] = loggingNode;
+        }
+        if (consoleSettings == ConsoleSettings()) {
+            if (settingsData["console"]) settingsData.remove("console");
+        } else {
+            YAML::Node consoleNode;
+            consoleNode["collapse"] = consoleSettings.collapse;
+            consoleNode["clear_on_play"] = consoleSettings.clearOnPlay;
+            consoleNode["error_pause"] = consoleSettings.errorPause;
+            consoleNode["show_logs"] = consoleSettings.showLogs;
+            consoleNode["show_warnings"] = consoleSettings.showWarnings;
+            consoleNode["show_errors"] = consoleSettings.showErrors;
+            consoleNode["details_height"] = consoleSettings.detailsHeight;
+            consoleNode["details_share"] = consoleSettings.detailsShare;
+            settingsData["console"] = consoleNode;
         }
         if (pixelArtPreferences == PixelArtPreferences()) {
             if (settingsData["pixel_art"]) settingsData.remove("pixel_art");
@@ -1444,6 +1471,14 @@ LoggingSettings AppSettings::getLoggingSettings() {
 void AppSettings::setLoggingSettings(const LoggingSettings& settings) {
     loggingSettings = settings;
     applyLoggingSettings();
+}
+
+ConsoleSettings AppSettings::getConsoleSettings() {
+    return consoleSettings;
+}
+
+void AppSettings::setConsoleSettings(const ConsoleSettings& settings) {
+    consoleSettings = settings;
 }
 
 void AppSettings::applyLoggingSettings() {

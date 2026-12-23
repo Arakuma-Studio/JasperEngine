@@ -231,6 +231,10 @@ namespace jasperengine::editor {
 
         // drawing (VisualEffectDesignerWindow.cpp)
         void showContents();
+        void drawEmpty();
+        // brings a region into view: its tab in a narrow window, its pane out of its fold else
+        void reveal(Region region);
+        void openBake(vfxedit::VfxBakePanel::Kind kind);
         void drawToolbar();
         void drawRegions(float width, float height);
         void drawNarrowTabs(float width, float height);

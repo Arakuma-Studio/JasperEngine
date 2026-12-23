@@ -135,6 +135,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
 
 # the Palette window and its dialogs (S43 M3, M5)
 list(APPEND JASPERENGINE_EDITOR_SOURCES
+    ${EDITOR_DIR}/window/PaneLayout.cpp
     ${EDITOR_DIR}/window/PaletteWindow.cpp
     ${EDITOR_DIR}/window/ApplyPaletteDialog.cpp
     ${EDITOR_DIR}/widget/PaletteSwatchAdapter.cpp
@@ -147,6 +148,7 @@ list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/pixelart/PixelArtSettings.cpp
     ${EDITOR_DIR}/pixelart/PixelArtCheck.cpp
     ${EDITOR_DIR}/pixelart/PixelArtRules.cpp
+    ${EDITOR_DIR}/pixelart/PixelArtText.cpp
     ${EDITOR_DIR}/pixelart/PixelArtInput.cpp
     ${EDITOR_DIR}/pixelart/PixelArtFix.cpp
     ${EDITOR_DIR}/pixelart/PixelArtMode.cpp

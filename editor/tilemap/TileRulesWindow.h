@@ -24,6 +24,7 @@
 
 #include "imgui.h"
 
+#include <cfloat>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -83,6 +84,8 @@ namespace jasperengine::editor::tilemap {
     private:
         Project* project;
         bool windowOpen = false;
+        int sheetZoom = 2;                // of the tile picker's sheet, times the UI scale
+        bool showRulePane = false;        // a rule was double-clicked, or coverage asked for, when one pane shows at a time
         bool focusRequested = false;
         bool focused = false;
 
@@ -232,7 +235,8 @@ namespace jasperengine::editor::tilemap {
         void drawTerrainModal();
         void drawRemapModal();
         // re-renders `image` from `data` when `key` changed; draws it scaled to `maxWidth`
-        void drawPreviewImage(PreviewImage& image, const TileRulesData& data, int layer, int value, int outer, const std::string& key, float maxWidth);
+        void drawPreviewImage(PreviewImage& image, const TileRulesData& data, int layer, int value, int outer, const std::string& key, float maxWidth,
+                              float maxHeight = FLT_MAX);
         void uploadPreview(PreviewImage& image, const PixelImage& pixels);
     };
 

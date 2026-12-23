@@ -50,8 +50,12 @@ mouse is over it). On macOS, Ctrl is Cmd and Alt is Option. Letters follow your 
 
 ## Window layouts
 
-**Window > Layouts** lists the layout presets: the built-in Default and the ones you saved with
-**Save Layout...** (the docking, the window sizes and which windows are open). Presets are yours,
+**Window > Layouts** lists the layout presets: the built-in ones (Default, 2 by 3, Portrait, Tall and
+Wide) and the ones you saved with **Save Layout...** (the docking, the window sizes and which windows
+are open). Default follows the screen: Unity's arrangement on a usual one, the Scene view on top on a
+portrait one, capped side panels on an ultrawide one, tabs on a small one. A preset of yours named as a
+built-in one takes its place. In a window of another size the panels shrink to leave the Scene view its
+room, and get their sizes back with the room. Presets are yours,
 for every project; **Save Layout to File...** and **Load Layout from File...** share them. Picking
 another layout while the current one has unsaved changes asks whether to save it first. **Reset
 Layout** is Default. Each project also remembers its own working layout
@@ -105,4 +109,7 @@ object again by its id, then by its path in the scene, and shows it as missing o
 
 The search field of **Preferences** and **Project Settings** filters both the page list and the
 rows of each page ("vsync" leaves Quality and General, with only their VSync rows), and
-highlights what matched. Clearing it shows every row again.
+highlights what matched; the number beside a page is how many of its rows do, and a line under the
+list says how many the other window has. Ctrl+F goes to the field. Clearing it shows every row
+again. Quality, Texture, Mesh and Audio's Import Defaults show the values of one platform at a time
+(Desktop, Mobile, Web); a search looks in all of them.

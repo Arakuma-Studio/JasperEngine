@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ProjectSaveDialog.h"
+#include "DialogFrame.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
 #include "util/ShellEnv.h"
@@ -75,17 +76,17 @@ void ProjectSaveDialog::show() {
 
     bool popupOpen = EditorModal::begin("Save Project##SaveProjectModal", nullptr, flags);
 
-    float popupWidth = 300;
-
     if (popupOpen) {
         EditorModal::message("Where to save the project: name and location (an empty folder), then ok; or cancel it and save with an explicit path.");
+        dialogui::beginBody(28.0f);
         ImGui::TextUnformatted("Project Name");
-        ImGui::SetNextItemWidth(popupWidth);
+        ImGui::SetNextItemWidth(-FLT_MIN);
         EditorModal::inputText("##projectName", "name", m_projectNameBuffer, sizeof(m_projectNameBuffer));
+        const bool enter = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 
         ImGui::TextUnformatted("Location");
 
-        Vector2 pathDisplaySize = Vector2(popupWidth - ImGui::CalcTextSize("Browse").x - ImGui::GetStyle().ItemSpacing.x - ImGui::GetStyle().FramePadding.x * 2, ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2);
+        Vector2 pathDisplaySize = Vector2(std::max(1.0f, ImGui::GetContentRegionAvail().x - textfit::buttonWidth("Browse") - ImGui::GetStyle().ItemSpacing.x), ImGui::GetFrameHeight());
         std::string agentLocation = FileUtils::pathToUtf8(m_projectPath);
         if (EditorModal::pathField("location", agentLocation)) m_projectPath = FileUtils::pathFromUtf8(agentLocation);
         Widgets::pathDisplay("##ProjectPath", m_projectPath, pathDisplaySize);
@@ -110,34 +111,25 @@ void ProjectSaveDialog::show() {
         if (!m_projectPath.empty() && std::filesystem::exists(m_projectPath)) {
             if (!std::filesystem::is_empty(m_projectPath)) {
                 canSave = false;
-                ImGui::TextColored(ImVec4(1.0f, 0.0f, 0.0f, 1.0f), 
-                                  "Choose an empty folder for the project.");
+                textfit::wrappedColored(Theme::Colors::ErrorText, "Choose an empty folder for the project.");
                 EditorModal::error("Choose an empty folder for the project.");
             }
         }
 
-        ImGui::Separator();
-
-        // Unity-style button row: right-aligned, primary first
-        float buttonsWidth = 240.0f + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - buttonsWidth));
-
-        ImGui::BeginDisabled(!canSave);
+        const std::string problem = canSave ? std::string()
+                                  : projectName.empty() ? "Type a project name."
+                                  : m_projectPath.empty() ? "Choose a location." : "Choose an empty folder for the project.";
+        dialogui::endBody();
+        const int pressed = dialogui::footer({{"Save", "ok"}, {"Cancel", "cancel"}}, problem, enter);
         bool finished = false;
-        if (EditorModal::button("Save", "ok", ImVec2(120, 0))) {
+        if (pressed == 0) {
             ImGui::CloseCurrentPopup();
             finishSave(projectName, m_projectPath);
             finished = true;
         }
-        ImGui::EndDisabled();
-
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(120, 0)) || m_cancelRequested ||
-            (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
-            if (!finished) {
-                ImGui::CloseCurrentPopup();
-                finishCancel();
-            }
+        if ((pressed == 1 || m_cancelRequested) && !finished) {
+            ImGui::CloseCurrentPopup();
+            finishCancel();
         }
 
         ImGui::EndPopup();

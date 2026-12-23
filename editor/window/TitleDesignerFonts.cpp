@@ -8,6 +8,7 @@
 
 #include "TitleDesignerWindow.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Project.h"
@@ -101,11 +102,14 @@ void TitleDesignerWindow::drawFontRow(const std::vector<std::string>& layers, bo
         request.text = name;
         request.pixelSize = ImGui::GetFontSize() * 1.1f;
         request.color = 0xEEEEEEFFu;
+        // a long name ends at the button's arrow
+        ImGui::PushClipRect(p, ImVec2(p.x + width * 0.6f - 4.0f - textfit::buttonWidth(ICON_FA_CARET_DOWN), p.y + ImGui::GetFrameHeight() * 1.3f), true);
         if (const titlefonts::FontPreviewRaster::Strip* strip = fontStrips->request(request); strip && strip->texture) {
             ImGui::GetWindowDrawList()->AddImage(strip->texture, ImVec2(p.x + 6.0f, p.y + 2.0f), ImVec2(p.x + 6.0f + strip->width, p.y + 2.0f + strip->height));
         } else {
             ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 6.0f, p.y + 4.0f), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
         }
+        ImGui::PopClipRect();
         // the text's code points the font and the Fallback Fonts cannot map (R55)
         titlefonts::FontEntry entry;
         entry.path = resolved.path;
@@ -120,7 +124,7 @@ void TitleDesignerWindow::drawFontRow(const std::vector<std::string>& layers, bo
     } else {
         ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 6.0f, p.y + 4.0f), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
     }
-    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + width * 0.6f - 22.0f, p.y + 4.0f), ImGui::GetColorU32(ImGuiCol_Text), ICON_FA_CARET_DOWN);
+    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + width * 0.6f - 4.0f - ImGui::GetStyle().FramePadding.x - ImGui::CalcTextSize(ICON_FA_CARET_DOWN).x, p.y + 4.0f), ImGui::GetColorU32(ImGuiCol_Text), ICON_FA_CARET_DOWN);
     if (clicked) openFontPicker(layers);
     if (missingCount > 0) {
         ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %zu missing", missingCount);
@@ -240,7 +244,7 @@ void TitleDesignerWindow::drawFontPicker() {
         ImGui::OpenPopup("Font###fontpicker");
         fontPickerOpen = false;
     }
-    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(520, 560)), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(responsive::fitDialog(ImVec2(responsive::em(34.0f), responsive::em(36.0f)), ImGui::GetMainViewport()->WorkSize, responsive::em(0.5f)), ImGuiCond_Appearing);
     if (!ImGui::BeginPopup("Font###fontpicker")) {
         if (!fontHovered.empty()) {
             fontHovered.clear();
@@ -263,12 +267,13 @@ void TitleDesignerWindow::drawFontPicker() {
     ImGui::SetNextItemWidth(-1.0f);
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     if (ImGui::InputTextWithHint("##fontsearch", ICON_FA_MAGNIFYING_GLASS " Search family, style or file", buffer, sizeof(buffer))) fontQuery = buffer;
+    responsive::Flow row;
+    row.nextCheckbox("Covers My Text");
     ImGui::Checkbox("Covers My Text", &fontCoversText);
-    ImGui::SameLine();
     static const titlefonts::FontCategory categories[] = {titlefonts::FontCategory::Any, titlefonts::FontCategory::Sans, titlefonts::FontCategory::Serif, titlefonts::FontCategory::Display, titlefonts::FontCategory::Handwriting,
                                               titlefonts::FontCategory::Monospace};
     for (titlefonts::FontCategory c : categories) {
-        ImGui::SameLine();
+        row.nextCheckbox(fontCategoryLabel(c));
         const bool on = fontCategory == fontCategoryLabel(c) || (fontCategory.empty() && c == titlefonts::FontCategory::Any);
         if (ImGui::RadioButton(fontCategoryLabel(c), on)) fontCategory = c == titlefonts::FontCategory::Any ? std::string() : fontCategoryLabel(c);
     }

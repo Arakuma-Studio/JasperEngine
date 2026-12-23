@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioMixerWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Project.h"
@@ -16,6 +17,7 @@
 #include "window/EditorModal.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <optional>
@@ -236,18 +238,20 @@ void AudioMixerWindow::exposeMenu(const std::string& target, const std::string& 
 
 void AudioMixerWindow::drawToolbar() {
     const std::string shown = project ? FileUtils::pathToGenericUtf8(project->normalizeToAssetsRelative(file)) : "";
+    const std::string title = std::string(ICON_FA_SLIDERS "  ") + shown + (isProjectMixer() ? "  (project mixer)" : "");
+    const float modeWidth = responsive::em(9.0f);
+    responsive::Flow row;
+    row.nextText(title.c_str());
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(ICON_FA_SLIDERS);
-    ImGui::SameLine();
-    ImGui::Text("%s%s", shown.c_str(), isProjectMixer() ? "  (project mixer)" : "");
+    responsive::pathText(title.c_str());
     if (!chosenFile.empty() && !isProjectMixer()) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Show Project Mixer")) open();
+        row.nextButton("Show Project Mixer");
+        if (ImGui::Button("Show Project Mixer")) open();
     }
 
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - ImGui::GetFontSize() * 13.0f));
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
+    // at the right end while it is on the title's row
+    if (row.next(modeWidth)) ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - modeWidth));
+    ImGui::SetNextItemWidth(modeWidth);
     int mode = def.unscaled ? 1 : 0;
     const char* modes[] = {"Scaled time", "Unscaled time"};
     if (ImGui::Combo("##AudioMixerUpdateMode", &mode, modes, 2) && (mode == 1) != def.unscaled) {
@@ -261,8 +265,8 @@ void AudioMixerWindow::drawToolbar() {
 
     if (project && project->isAnyScenePlaying() && isProjectMixer()) {
         const std::string current = AudioMixer::getCurrentSnapshot();
-        ImGui::TextDisabled("Play: edits are heard and saved. Snapshot now: %s%s", current.empty() ? "none" : current.c_str(),
-                            AudioMixer::isTransitioning() ? " (moving)" : "");
+        textfit::wrappedDisabled(("Play: edits are heard and saved. Snapshot now: " + (current.empty() ? std::string("none") : current) +
+                                  (AudioMixer::isTransitioning() ? " (moving)" : "")).c_str());
     }
     if (!error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1.0f));
@@ -304,8 +308,14 @@ void AudioMixerWindow::drawGroupNode(const AudioMixerGroupDef& group) {
         open = !children.empty();
         if (open) ImGui::TreePush(group.id.c_str());
     } else {
-        open = ImGui::TreeNodeEx(group.id.c_str(), flags, "%s", group.name.c_str());
-        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) selectedGroup = group.id;
+        bool cut = false;
+        const float room = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing();
+        open = ImGui::TreeNodeEx(group.id.c_str(), flags, "%s", textfit::line(group.name, room, &cut).c_str());
+        if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", group.name.c_str());
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) {
+            selectedGroup = group.id;
+            scrollToGroup = group.id;
+        }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !group.parentId.empty()) {
             renaming = key;
             renameFocus = true;
@@ -389,16 +399,26 @@ void AudioMixerWindow::drawSnapshots() {
             }
             continue;
         }
-        ImGui::Selectable((std::string(isStart ? ICON_FA_STAR " " : "   ") + snapshot.name + "##snapshot" + snapshot.name).c_str(), false);
+        ImGui::PushID(key.c_str());
+        // its menu's button beside it: a right-click was the only way to it
+        const float menuWidth = textfit::buttonWidth(ICON_FA_ELLIPSIS_VERTICAL) + ImGui::GetStyle().ItemSpacing.x;
+        const std::string mark = isStart ? ICON_FA_STAR " " : "   ";
+        const float nameRoom = std::max(1.0f, ImGui::GetContentRegionAvail().x - menuWidth);
+        ImGui::Selectable((mark + textfit::line(snapshot.name, nameRoom - ImGui::CalcTextSize(mark.c_str()).x) + "##snapshot" + snapshot.name).c_str(), false, 0,
+                          ImVec2(nameRoom, 0.0f));
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("%s%zu values. Right-click: Save Current Values, Set as Start, Rename, Delete.%s",
+            ImGui::SetTooltip("%s\n%s%zu values.%s", snapshot.name.c_str(),
                               isStart ? "Start snapshot. " : "", snapshot.values.size(),
                               project && project->isAnyScenePlaying() && isProjectMixer() ? " Double-click: transition to it now (Play)." : "");
         }
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && project && project->isAnyScenePlaying() && isProjectMixer()) {
             AudioMixer::transitionTo(snapshot.name, 0.5f, true);
         }
-        if (ImGui::BeginPopupContextItem()) {
+        ImGui::OpenPopupOnItemClick("##snapshotMenu", ImGuiPopupFlags_MouseButtonRight);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ICON_FA_ELLIPSIS_VERTICAL)) ImGui::OpenPopup("##snapshotMenu");
+        ImGui::SetItemTooltip("Save Current Values, Set as Start, Rename, Delete");
+        if (ImGui::BeginPopup("##snapshotMenu")) {
             if (ImGui::MenuItem("Save Current Values")) {
                 AudioMixerDef next = def;
                 std::string opError;
@@ -423,6 +443,7 @@ void AudioMixerWindow::drawSnapshots() {
             }
             ImGui::EndPopup();
         }
+        ImGui::PopID();
     }
     if (ImGui::SmallButton(ICON_FA_PLUS " Snapshot")) {
         AudioMixerDef next = def;
@@ -437,8 +458,7 @@ void AudioMixerWindow::drawSnapshots() {
 
 void AudioMixerWindow::drawExposed() {
     if (def.exposed.empty()) {
-        ImGui::TextDisabled("None. Right-click a fader or an");
-        ImGui::TextDisabled("effect value: Expose to Script.");
+        textfit::wrappedDisabled("None. Right-click a fader or an effect value: Expose to Script.");
         return;
     }
     const bool live = project && project->isAnyScenePlaying() && isProjectMixer();
@@ -475,7 +495,7 @@ void AudioMixerWindow::drawExposed() {
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remember: values set by scripts come back on the next launch (UserSettings \"audio.mixer.%s\")", exposed.name.c_str());
         ImGui::SameLine();
-        ImGui::Selectable(exposed.name.c_str(), false);
+        ImGui::Selectable(textfit::line(exposed.name, ImGui::GetContentRegionAvail().x).c_str(), false);
         if (ImGui::IsItemHovered()) {
             float now = 0.0f;
             const bool hasNow = live && AudioMixer::getTarget(exposed.target, now);
@@ -496,8 +516,10 @@ void AudioMixerWindow::drawExposed() {
             }
             ImGui::EndPopup();
         }
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", AudioMixerIO::describeTarget(def, exposed.target).c_str());
+        // what it moves, under its name
+        ImGui::Indent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
+        responsive::pathText(AudioMixerIO::describeTarget(def, exposed.target).c_str(), 0.0f, true);
+        ImGui::Unindent(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x);
         ImGui::PopID();
     }
 }
@@ -553,7 +575,20 @@ void AudioMixerWindow::drawMeter(const std::string& groupId, float height) {
     // 0 dB tick
     const float zero = max.y - dbFraction(0.0f) * height;
     draw->AddLine(ImVec2(min.x - 2, zero), ImVec2(max.x + 2, zero), IM_COL32(200, 200, 200, 120));
-    ImGui::Dummy(ImVec2(width, height));
+    // the scale beside it, where its numbers do not touch
+    const float small = std::floor(ImGui::GetFontSize() * 0.72f);
+    float scale = 0.0f;
+    if (height > ImGui::GetFontSize() * 7.0f) {
+        const ImU32 ink = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+        for (const float mark : {0.0f, -20.0f, -40.0f, -60.0f}) {
+            char text[8];
+            snprintf(text, sizeof(text), "%.0f", mark);
+            const float y = max.y - dbFraction(mark) * height;
+            draw->AddText(ImGui::GetFont(), small, ImVec2(max.x + ImGui::GetFontSize() * 0.3f, y - small * 0.5f), ink, text);
+        }
+        scale = ImGui::GetFontSize() * 0.3f + ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0.0f, "-60").x;
+    }
+    ImGui::Dummy(ImVec2(width + scale, height));
     if (ImGui::IsItemHovered()) ImGui::SetTooltip(live ? "%.1f dB (peak %.1f)" : "Meters show the project mixer while it plays", db, hold.db);
 }
 
@@ -591,7 +626,7 @@ void AudioMixerWindow::drawLoudness(const AudioMixerGroupDef& master) {
     }
     if (!hasLimiter && playing && project && project->getAudioSettings().outputStage == "linear" &&
         AudioMixer::getMeterDb(master.id) >= 0.0f) {
-        ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.2f, 1.0f), "%s", "Master clips: no limiter with the linear output stage");
+        textfit::wrappedColored(ImVec4(0.95f, 0.45f, 0.2f, 1.0f), "Master clips: no limiter with the linear output stage");
     }
 }
 
@@ -610,8 +645,11 @@ void AudioMixerWindow::drawEffect(const AudioMixerGroupDef& group, size_t index,
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("On / bypassed");
     ImGui::SameLine();
-    ImGui::Selectable(unknown ? ("unknown: " + effect.typeName + " (kept)").c_str() : effectLabel(effect), false, 0,
-                      ImVec2(width - ImGui::GetFontSize() * 4.2f, 0));
+    // what the two buttons after it leave
+    const float headerButtons = textfit::buttonWidth(ICON_FA_ARROW_UP) + textfit::buttonWidth(ICON_FA_XMARK) + 2.0f * ImGui::GetStyle().ItemSpacing.x;
+    const float headerRoom = std::max(1.0f, ImGui::GetContentRegionAvail().x - headerButtons);
+    ImGui::Selectable(textfit::line(unknown ? "unknown: " + effect.typeName + " (kept)" : std::string(effectLabel(effect)), headerRoom).c_str(), false, 0,
+                      ImVec2(headerRoom, 0));
     if (!unknown && ImGui::BeginDragDropSource()) {
         const std::string payload = group.id + "/" + std::to_string(index);
         ImGui::SetDragDropPayload(EFFECT_PAYLOAD, payload.c_str(), payload.size() + 1);
@@ -708,7 +746,8 @@ void AudioMixerWindow::drawEffect(const AudioMixerGroupDef& group, size_t index,
     }
     if (effect.type == AudioEffectType::Duck) {
         ImGui::SetNextItemWidth(width);
-        if (ImGui::BeginCombo("##sidechain", effect.sidechainGroup.empty() ? "Side-chain: none" : ("Side-chain: " + effect.sidechainGroup).c_str())) {
+        const std::string sidechain = "Side-chain: " + (effect.sidechainGroup.empty() ? std::string("none") : effect.sidechainGroup);
+        if (ImGui::BeginCombo("##sidechain", textfit::line(sidechain, width - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x).c_str())) {
             for (const AudioMixerGroupDef* other : def.treeOrder()) {
                 if (ImGui::Selectable(other->name.c_str(), other->name == effect.sidechainGroup)) {
                     AudioMixerDef next = def;
@@ -718,7 +757,7 @@ void AudioMixerWindow::drawEffect(const AudioMixerGroupDef& group, size_t index,
             }
             ImGui::EndCombo();
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The group whose sound lowers this one");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The group whose sound lowers this one (%s)", sidechain.c_str());
     }
     ImGui::PopID();
 }
@@ -732,18 +771,24 @@ void AudioMixerWindow::drawStrip(const AudioMixerGroupDef& group) {
 
     // name
     if (selectedGroup == group.id) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_PlotHistogram]);
-    ImGui::TextUnformatted(group.name.c_str());
+    textfit::text(group.name.c_str());
     if (selectedGroup == group.id) ImGui::PopStyleColor();
     if (ImGui::IsItemClicked()) selectedGroup = group.id;
     const AudioMixerGroupDef* parent = def.findGroupById(group.parentId);
     if (parent) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("> %s", parent->name.c_str());
+        // (the group list shows the tree: the parent goes when the name takes the row)
+        const std::string under = "> " + parent->name;
+        if (ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(under.c_str()).x <= inner) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", under.c_str());
+        }
     }
 
     // fader + meter
     const std::string volumeTarget = AudioMixerIO::volumeTarget(group.id);
-    const float faderHeight = ImGui::GetFontSize() * 11.0f;
+    // as high as the panel lets it be with the dB field under it still in view
+    const float faderHeight = std::floor(std::clamp(ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * 2.0f, ImGui::GetFontSize() * 5.0f,
+                                                    ImGui::GetFontSize() * 11.0f));
     float volume = group.volumeDb;
     const std::string exposed = exposedName(volumeTarget);
     if (ImGui::VSliderFloat("##fader", ImVec2(ImGui::GetFontSize() * 2.2f, faderHeight), &volume, AudioMath::minDb, AudioMath::maxDb, "")) {
@@ -782,7 +827,6 @@ void AudioMixerWindow::drawStrip(const AudioMixerGroupDef& group) {
            [](AudioMixerGroupDef& g, bool v) { g.solo = v; });
     toggle("B", group.bypassEffects, ImVec4(0.2f, 0.45f, 0.8f, 1.0f), "Bypass the effects", [](AudioMixerGroupDef& g, bool v) { g.bypassEffects = v; });
     ImGui::EndGroup();
-    if (group.parentId.empty() && isProjectMixer()) drawLoudness(group);
 
     // the dB field
     ImGui::SetNextItemWidth(inner);
@@ -793,6 +837,7 @@ void AudioMixerWindow::drawStrip(const AudioMixerGroupDef& group) {
         preview(next);
     }
     if (ImGui::IsItemDeactivatedAfterEdit()) finishDrag();
+    if (group.parentId.empty() && isProjectMixer()) drawLoudness(group);
     if (project && project->isAnyScenePlaying() && isProjectMixer()) {
         float now = 0.0f;
         if (AudioMixer::getTarget(volumeTarget, now) && std::fabs(now - group.volumeDb) > 0.05f) {
@@ -829,14 +874,17 @@ void AudioMixerWindow::drawStrip(const AudioMixerGroupDef& group) {
 }
 
 void AudioMixerWindow::drawStrips() {
-    ImGui::BeginChild("##strips", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
     bool first = true;
     for (const AudioMixerGroupDef* group : def.treeOrder()) {
         if (!first) ImGui::SameLine();
         first = false;
         drawStrip(*group);
+        // the group chosen in the list comes into view
+        if (scrollToGroup == group->id) {
+            ImGui::SetScrollHereX(0.5f);
+            scrollToGroup.clear();
+        }
     }
-    ImGui::EndChild();
 }
 
 // ---------------------------------------------------------------- popups
@@ -848,9 +896,11 @@ void AudioMixerWindow::drawPopups() {
     }
     if (EditorModal::begin("Expose Parameter##AudioMixer", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         EditorModal::message("Expose " + AudioMixerIO::describeTarget(def, exposeTarget) + " to scripts as:");
+        ImGui::PushTextWrapPos(responsive::em(30.0f));
         ImGui::Text("Expose %s to scripts as:", AudioMixerIO::describeTarget(def, exposeTarget).c_str());
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool enter = EditorModal::inputText("##exposeName", "name", exposeName, sizeof(exposeName), ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::PopTextWrapPos();
         const std::string name = exposeName;
         const bool taken = def.findExposed(name) != nullptr;
         if (taken) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "'%s' is exposed already", name.c_str());
@@ -944,12 +994,11 @@ void AudioMixerWindow::show() {
                     reload(true);
                 }
             }
-            ImGui::SameLine();
-            ImGui::TextDisabled("assets/%s, set as the project's (Project Settings > Audio)", Project::defaultAudioMixerPath);
+            textfit::wrappedDisabled((std::string("assets/") + Project::defaultAudioMixerPath + ", set as the project's (Project Settings > Audio)").c_str());
         } else {
-            ImGui::TextDisabled("%s does not exist.", FileUtils::pathToGenericUtf8(file).c_str());
+            textfit::wrappedDisabled((FileUtils::pathToGenericUtf8(file) + " does not exist.").c_str());
         }
-        if (!error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", error.c_str());
+        if (!error.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), error.c_str());
         ImGui::End();
         return;
     }
@@ -957,12 +1006,13 @@ void AudioMixerWindow::show() {
     drawToolbar();
     ImGui::Separator();
 
-    const float sidebar = ImGui::GetFontSize() * 15.0f;
-    ImGui::BeginChild("##AudioMixerSidebar", ImVec2(sidebar, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
-    drawSidebar();
-    ImGui::EndChild();
-    ImGui::SameLine();
-    drawStrips();
+    // the lists beside the strips, over them, or one at a time in a small panel
+    responsive::Split split("##AudioMixerPanes", &sidebarShare, &shownPane, "Groups", "Mixer", ImVec2(responsive::em(11.0f), responsive::em(7.0f)),
+                            ImVec2(responsive::em(13.0f), responsive::em(11.0f)), 0.0f, ImGuiChildFlags_None, 0.24f);
+    if (split.beginFirst()) drawSidebar();
+    split.endFirst();
+    if (split.beginSecond(ImGuiWindowFlags_HorizontalScrollbar)) drawStrips();
+    split.endSecond();
     drawPopups();
 
     ImGui::End();

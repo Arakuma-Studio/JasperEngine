@@ -4,6 +4,7 @@
 #include "LoadingWindow.h"
 #include "Backend.h"
 #include "Theme.h"
+#include "util/TextFit.h"
 #include "resources/icons/jasperengine-logo_png.h"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -78,15 +79,15 @@ void LoadingWindow::drawProjectOverlay(const std::string& status) {
 
     if (ImGui::Begin("##ProjectLoading", nullptr, flags)) {
         const ImVec2 windowSize = ImGui::GetWindowSize();
-        const float barWidth = std::min(Theme::dpi(360.0f), windowSize.x);
+        const float barWidth = std::min(Theme::dpi(360.0f), windowSize.x * 0.8f);
         const float barHeight = Theme::dpi(6.0f);
 
         TextureRender* logoRender = logo.getRender();
         const float logoWidth = std::min(Theme::dpi(150.0f), windowSize.x);
         const float logoHeight = logo.getWidth() > 0
             ? logoWidth * logo.getHeight() / logo.getWidth() : 0.0f;
-        const char* statusText = status.empty() ? "Loading..." : status.c_str();
-        const ImVec2 statusSize = ImGui::CalcTextSize(statusText);
+        const std::string statusLine = textfit::line(status.empty() ? std::string("Loading...") : status, windowSize.x * 0.9f);
+        const ImVec2 statusSize = ImGui::CalcTextSize(statusLine.c_str());
 
         const float contentHeight = logoHeight + Theme::dpi(12.0f) + statusSize.y + Theme::dpi(18.0f) + barHeight;
         ImGui::SetCursorPos(ImVec2(
@@ -101,7 +102,7 @@ void LoadingWindow::drawProjectOverlay(const std::string& status) {
         ImGui::Dummy(ImVec2(0.0f, Theme::dpi(8.0f)));
         ImGui::SetCursorPosX((windowSize.x - statusSize.x) * 0.5f);
         ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::SubtleText);
-        ImGui::TextUnformatted(statusText);
+        ImGui::TextUnformatted(statusLine.c_str());
         ImGui::PopStyleColor();
 
         ImGui::Dummy(ImVec2(0.0f, Theme::dpi(16.0f)));

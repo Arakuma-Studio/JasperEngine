@@ -167,7 +167,7 @@ void editor::HierarchyWindow::showPrefabRowArrow(const TreeNode& node) {
     }
     const char* icon = ICON_FA_CHEVRON_RIGHT;
     const float buttonWidth = ImGui::CalcTextSize(icon).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    const float buttonPosX = ImGui::GetWindowContentRegionMax().x - buttonWidth;
+    const float buttonPosX = ImGui::GetWindowContentRegionMax().x + ImGui::GetScrollX() - buttonWidth;
     if (buttonPosX > ImGui::GetCursorPosX() + 10.0f) {
         ImGui::SameLine(buttonPosX);
     } else {

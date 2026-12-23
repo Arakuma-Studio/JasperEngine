@@ -15,6 +15,7 @@
 #include "Exporter.h"
 #include "Generator.h"
 #include "imgui.h"
+#include "settings/SettingsRegistry.h"
 
 #include <filesystem>
 #include <string>
@@ -99,6 +100,11 @@ namespace jasperengine::editor {
         void refreshEmsdkStatus();
         void refreshFfmpegStatus();
         void drawSettings();
+        // the chosen page, inside settingsui::drawPages
+        void drawPage();
+        // rows drawn from their registry entry (settingsui::registryRow), and their values until OK
+        SettingsContext rowContext() const;
+        std::map<std::string, mcp::Json> m_rowEdits;
         void drawGeneralSettings();
         void drawCodeEditorSettings();
         void drawAssetPipelineSettings();
@@ -131,8 +137,9 @@ namespace jasperengine::editor {
         // A folder in the file manager, or a file in its default application
         static void openInFileManager(const std::filesystem::path& folder);
         void open(Project* project);
-        // Shows a page by its name ("General", "Logging" ...); false for an unknown one
-        bool showPage(const std::string& name);
+        // Shows a page by its name ("General", "Logging" ...), with a search in its field ("" none);
+        // false for an unknown one
+        bool showPage(const std::string& name, const char* search = "");
         const char* pageName() const;
         void close() { m_isOpen = false; }
         // on the page named `category` (as the category list shows it; unknown: the first)

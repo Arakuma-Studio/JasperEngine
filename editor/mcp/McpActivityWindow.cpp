@@ -3,7 +3,9 @@
 
 #include "McpActivityWindow.h"
 
+#include "util/Responsive.h"
 #include "util/TextFit.h"
+#include "window/widget/FitTable.h"
 #include "McpServer.h"
 
 #include "AppSettings.h"
@@ -75,8 +77,19 @@ void McpActivityWindow::show() {
         settingsLoaded = true;
     }
 
-    drawStatus();
-    ImGui::Separator();
+    // folded in a short window until it is opened there: the calls are what one watches
+    const McpServerStatus status = McpServer::get().status();
+    const std::string state = std::string("Connection: ") + (status.stdio ? (status.stdioOpen ? "stdio connected, " : "stdio disconnected, ") : "") +
+                              (status.httpRunning ? "HTTP on" : !status.httpError.empty() ? "HTTP failed" : "HTTP stopped");
+    const bool tall = ImGui::GetWindowHeight() > responsive::em(26.0f);
+    ImGui::SetNextItemOpen(connectionOpen < 0 ? tall : connectionOpen == 1, ImGuiCond_Always);
+    const float room = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing() - ImGui::GetStyle().FramePadding.x;
+    const bool open = Theme::foldoutHeader((textfit::line(state, room) + "###McpConnection").c_str());
+    if (ImGui::IsItemToggledOpen()) connectionOpen = open ? 1 : 0;
+    if (open) {
+        drawStatus();
+        ImGui::Separator();
+    }
     drawActivity();
 
     ImGui::End();
@@ -104,12 +117,15 @@ void McpActivityWindow::drawStatus() {
     // HTTP
     const std::string token = server.httpToken();
     if (status.httpRunning) {
-        ImGui::Text("HTTP: %s", httpUrl(status.httpPort).c_str());
-        ImGui::SameLine();
+        responsive::Flow row;
+        const std::string url = "HTTP: " + httpUrl(status.httpPort);
+        row.nextText(url.c_str());
+        textfit::text(url.c_str());
+        row.nextSmallButton("Copy URL");
         if (ImGui::SmallButton("Copy URL")) {
             ImGui::SetClipboardText(httpUrl(status.httpPort).c_str());
         }
-        ImGui::SameLine();
+        row.nextSmallButton("Copy connect command");
         if (ImGui::SmallButton("Copy connect command")) {
             ImGui::SetClipboardText(connectCommand(status.httpPort, token).c_str());
         }
@@ -119,10 +135,7 @@ void McpActivityWindow::drawStatus() {
         }
     } else {
         ImGui::TextColored(Theme::Colors::SubtleText, "HTTP: stopped");
-        if (!status.httpError.empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(Theme::Colors::ErrorText, "%s", status.httpError.c_str());
-        }
+        if (!status.httpError.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, status.httpError.c_str());
     }
 
     ImGui::Checkbox("Serve over HTTP", &httpEnabled);
@@ -177,8 +190,8 @@ void McpActivityWindow::drawStatus() {
                           "batch is not available. Clients may need to list the tools again. stdio clients keep every tool.");
     }
     if (!status.httpAllowChanges) {
-        ImGui::SameLine();
-        ImGui::TextColored(Theme::Colors::WarningText, "HTTP clients are read-only");
+        textfit::flowNext(ImGui::CalcTextSize("HTTP clients are read-only").x, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
+        textfit::wrappedColored(Theme::Colors::WarningText, "HTTP clients are read-only");
     }
 
     int httpSessions = 0;
@@ -188,7 +201,7 @@ void McpActivityWindow::drawStatus() {
         ImGui::BulletText("%s", clientLabel(session).c_str());
     }
 
-    ImGui::Text("Waiting calls: %zu   Running jobs: %zu", status.pendingCalls, status.runningJobs);
+    ImGui::TextWrapped("Waiting calls: %zu   Running jobs: %zu", status.pendingCalls, status.runningJobs);
 }
 
 void McpActivityWindow::drawCallLog() {
@@ -211,11 +224,9 @@ void McpActivityWindow::drawCallLog() {
     }
     const std::string failure = server.callLogFailure();
     if (!failure.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(Theme::Colors::ErrorText, "stopped: %s", failure.c_str());
+        textfit::wrappedColored(Theme::Colors::ErrorText, ("stopped: " + failure).c_str());
     } else if (!path.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(Theme::Colors::SubtleText, "%s%s", shown.c_str(), fromEnvironment ? " (JASPER_MCP_LOG)" : "");
+        responsive::pathText((shown + (fromEnvironment ? " (JASPER_MCP_LOG)" : "")).c_str(), 0.0f, true);
     }
 }
 
@@ -233,7 +244,7 @@ void McpActivityWindow::drawToolCounts() {
     for (const McpToolCounts::Row& row : rows) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.tool.c_str());
+        textfit::text(row.tool.c_str());
         ImGui::TableNextColumn();
         ImGui::Text("%llu", static_cast<unsigned long long>(row.calls));
         ImGui::TableNextColumn();
@@ -259,48 +270,44 @@ void McpActivityWindow::drawActivity() {
     ImGui::SameLine();
     ImGui::Checkbox("Auto-scroll", &autoScroll);
 
-    // the session's calls per tool, next to the recent calls; above them in a panel too narrow for
-    // both side by side (docked at the edge of a small window, the calls had no room left)
-    const float em = ImGui::GetFontSize();
-    if (ImGui::GetContentRegionAvail().x >= em * 36.0f) {
-        ImGui::BeginChild("##McpToolCountsPane", ImVec2(em * 15.0f, 0.0f), ImGuiChildFlags_ResizeX);
-        drawToolCounts();
-        ImGui::EndChild();
-        ImGui::SameLine();
-    } else {
-        ImGui::BeginChild("##McpToolCountsPane", ImVec2(0.0f, em * 7.0f), ImGuiChildFlags_ResizeY);
-        drawToolCounts();
-        ImGui::EndChild();
-    }
-    ImGui::BeginChild("##McpCallsPane", ImVec2(0.0f, 0.0f));
-    drawCalls();
-    ImGui::EndChild();
+    // the session's calls per tool beside the recent calls, over them in a narrow panel, or one at a
+    // time in a small one
+    responsive::Split split("##McpPanes", &toolsShare, &shownPane, "Tools", "Calls", ImVec2(responsive::em(14.0f), responsive::em(4.0f)),
+                            ImVec2(responsive::em(20.0f), responsive::em(5.5f)), 0.0f, ImGuiChildFlags_None, 0.35f);
+    if (split.beginFirst()) drawToolCounts();
+    split.endFirst();
+    if (split.beginSecond()) drawCalls();
+    split.endSecond();
 }
 
 void McpActivityWindow::drawCalls() {
     McpServer& server = McpServer::get();
     const std::vector<McpActivityEntry> entries = server.activity();
-    // the columns keep their widths in a narrow panel, which scrolls sideways to the rest, instead
-    // of squeezing Result and ms to a sliver
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable |
-                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_NoSavedSettings;
-    if (!ImGui::BeginTable("##McpCalls", 5, flags)) return;
-    ImGui::TableSetupScrollFreeze(0, 1);
-    const float em = ImGui::GetFontSize();
-    ImGui::TableSetupColumn("Time", ImGuiTableColumnFlags_WidthFixed, em * 4.2f);
-    ImGui::TableSetupColumn("Tool", ImGuiTableColumnFlags_WidthFixed, em * 9.0f);
-    ImGui::TableSetupColumn("Result", ImGuiTableColumnFlags_WidthFixed, em * 3.6f);
-    ImGui::TableSetupColumn("ms", ImGuiTableColumnFlags_WidthFixed, em * 2.6f);
-    ImGui::TableSetupColumn("Arguments / message", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableHeadersRow();
+    FitTable table("##McpCallRows", {{"Time", 4.2f, 30},
+                                     {"Tool", 9.0f, FitTable::MAIN, 0, 1.0f},
+                                     {"Result", 4.2f, 80},
+                                     {"ms", 3.0f, 60},
+                                     {"Arguments / message", 10.0f, 20, ImGuiTableColumnFlags_WidthStretch, 3.0f}});
+    if (!table.begin(ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV |
+                     ImGuiTableFlags_NoSavedSettings)) return;
 
     for (const McpActivityEntry& entry : entries) {
-        ImGui::TableNextRow();
+        const std::string ms = entry.status == "running" ? std::string() : std::to_string(static_cast<long long>(entry.durationMs + 0.5));
+        table.nextRow([&](int column) -> std::string {
+            switch (column) {
+                case 0: return clockTime(entry.time) + (entry.client.empty() ? std::string() : "  " + entry.client);
+                case 2: return entry.status;
+                case 3: return ms;
+                case 4: return entry.args + (entry.message.empty() ? std::string() : (entry.args.empty() ? "" : "\n") + entry.message);
+                default: return entry.tool;
+            }
+        });
+        if (ImGui::TableNextColumn()) {
+            ImGui::TextUnformatted(clockTime(entry.time).c_str());
+            if (ImGui::IsItemHovered() && !entry.client.empty() && !table.anyLeftOut()) ImGui::SetTooltip("%s", entry.client.c_str());
+        }
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(clockTime(entry.time).c_str());
-        if (ImGui::IsItemHovered() && !entry.client.empty()) ImGui::SetTooltip("%s", entry.client.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(entry.tool.c_str());
+        table.text(entry.tool);
         ImGui::TableNextColumn();
         if (entry.status == "error") {
             ImGui::TextColored(Theme::Colors::ErrorText, "error");
@@ -312,9 +319,9 @@ void McpActivityWindow::drawCalls() {
             ImGui::TextUnformatted("ok");
         }
         ImGui::TableNextColumn();
-        if (entry.status != "running") ImGui::Text("%.0f", entry.durationMs);
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(entry.args.c_str());
+        ImGui::TextUnformatted(ms.c_str());
+        if (!ImGui::TableNextColumn()) continue;
+        table.text(entry.args);
         if (ImGui::IsItemHovered() && !entry.message.empty()) {
             ImGui::BeginTooltip();
             ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
@@ -326,7 +333,7 @@ void McpActivityWindow::drawCalls() {
     if (autoScroll && ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 1.0f) {
         ImGui::SetScrollHereY(1.0f);
     }
-    ImGui::EndTable();
+    table.end();
 }
 
 }  // namespace jasperengine::editor::mcp

@@ -9,6 +9,7 @@
 // Shaker's Test strip. Stop, a save, Play or another selection puts the material's value back.
 
 #include "InspectorWindow.h"
+#include "InspectorRows.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -128,7 +129,7 @@ void editor::InspectorWindow::drawSpriteFxPreviewRow(SceneProject* sceneProject,
     }
 
     ImGui::PushID(("spritefx_preview_" + property.member).c_str());
-    propertyHeader("Preview");
+    propertyHeader("Preview", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Slider) + ImGui::GetFrameHeightWithSpacing());
     float shown = mine ? scrub.getValue() : from;
     const float button = ImGui::GetFrameHeight();
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - button - ImGui::GetStyle().ItemSpacing.x);

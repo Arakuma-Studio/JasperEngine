@@ -12,7 +12,9 @@
 #include "external/IconsFontAwesome6.h"
 #include "pose/PoseImage.h"
 #include "subsystem/VfxSystem.h"
+#include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "widget/CurveField.h"
@@ -23,6 +25,7 @@
 #include "vfx/designer/VfxDesignerModel.h"
 #include "vfx/designer/VfxDesignerPrefs.h"
 #include "titleart/library/TitleSfx.h"
+#include "window/ProjectWindow.h"
 
 #include "vfx/VfxDocumentOps.h"
 
@@ -55,14 +58,6 @@ namespace {
         if (on) ImGui::PopStyleColor();
         if (tooltip && *tooltip) ImGui::SetItemTooltip("%s", tooltip);
         return clicked;
-    }
-
-    // the next toolbar button beside the last item when it fits before `right` (screen x), else at
-    // the start of the next row: in a narrow window every button stays reachable
-    void vfxDesignerToolbarSameLine(float right, const char* nextLabel) {
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float width = ImGui::CalcTextSize(nextLabel, nullptr, true).x + style.FramePadding.x * 2.0f;
-        if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
     }
 
 }
@@ -444,10 +439,25 @@ void VisualEffectDesignerWindow::setSearch(const std::string& query) {
 
 void VisualEffectDesignerWindow::setChecksShown(bool shown) {
     checksShown = shown;
-    if (shown && narrow) {
-        narrowTab = Region::Checks;
+    if (shown) reveal(Region::Checks);
+}
+
+void VisualEffectDesignerWindow::reveal(Region region) {
+    if (narrow) {
+        narrowTab = region;
         narrowTabRequested = true;
+        return;
     }
+    bool* collapsed = region == Region::Library ? &libraryCollapsed : region == Region::Properties || region == Region::Checks ? &propertiesCollapsed : nullptr;
+    if (!collapsed || !*collapsed) return;
+    *collapsed = false;
+    savePrefs();
+}
+
+void VisualEffectDesignerWindow::openBake(vfxedit::VfxBakePanel::Kind kind) {
+    if (!bake) return;
+    bake->open(kind);
+    reveal(Region::Properties);
 }
 
 // ---------------------------------------------------------------- In Context (R75)
@@ -653,20 +663,21 @@ void VisualEffectDesignerWindow::showContents() {
         if (stage) stage->setHighlightPath(activePath());
     }
 
-    drawToolbar();
-    ImGui::Separator();
     if (!document) {
-        textfit::wrappedDisabled("Double-click a .vfx in the Project window, or create one with Assets > Create > Visual Effect.");
-        if (!loadMessage.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", loadMessage.c_str());
+        drawEmpty();
     } else {
+        drawToolbar();
+        ImGui::Separator();
         const ImVec2 avail = ImGui::GetContentRegionAvail();
-        const float statusHeight = ImGui::GetFrameHeight();
         const float scale = std::max(1.0f, ImGui::GetFontSize() / 16.0f);
-        narrow = avail.x < 960.0f * scale;
-        const float height = std::max(120.0f, avail.y - statusHeight - ImGui::GetStyle().ItemSpacing.y);
+        // side by side needs height too: the panes above the Timeline would be slits
+        narrow = avail.x < 960.0f * scale || avail.y < 330.0f * scale;
+        // a strip of a window keeps the status line only while it says something
+        const bool status = avail.y > responsive::em(34.0f) || !statusMessage.empty() || isInContext();
+        const float height = std::max(1.0f, avail.y - (status ? ImGui::GetTextLineHeight() + ImGui::GetStyle().ItemSpacing.y : 0.0f));
         if (narrow) drawNarrowTabs(avail.x, height);
         else drawRegions(avail.x, height);
-        drawStatusBar();
+        if (status) drawStatusBar();
     }
     textActive = ImGui::GetIO().WantTextInput;
     // Esc: a viewport stroke or drag in flight (the timeline handles its own drags)
@@ -675,61 +686,102 @@ void VisualEffectDesignerWindow::showContents() {
     if (!stillOpen) setOpen(false);
 }
 
-void VisualEffectDesignerWindow::drawToolbar() {
-    if (!document) {
-        ImGui::TextDisabled(ICON_FA_WAND_MAGIC_SPARKLES " No Visual Effect open");
+void VisualEffectDesignerWindow::drawEmpty() {
+    if (!loadMessage.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, loadMessage.c_str());
+    const int action = responsive::emptyState(ICON_FA_WAND_MAGIC_SPARKLES, "No Visual Effect open", "Double-click a .vfx in the Project window, or start here.",
+                                              {ICON_FA_PLUS " New Visual Effect", "Open..."});
+    if (action < 0 || !project) return;
+    if (action == 0) {
+        if (ProjectWindow* projectWindow = Backend::getApp().getProjectWindow())
+            projectWindow->createAsset(AssetCreateKind::VisualEffect, projectWindow->createTargetDirectory());
         return;
     }
+    const std::string path = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Visual Effects", "vfx");
+    if (!path.empty()) open(FileUtils::pathFromUtf8(path), nullptr);
+}
+
+void VisualEffectDesignerWindow::drawToolbar() {
     const vfx::VfxDocument& doc = document->doc();
-    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    responsive::Flow row;
+    const std::string name = std::string(ICON_FA_WAND_MAGIC_SPARKLES " ") + document->absolutePath().filename().string();
+    const float nameWidth = row.fieldWidth(std::min(ImGui::CalcTextSize(name.c_str()).x + 1.0f, responsive::em(22.0f)));
+    row.next(nameWidth);
     ImGui::AlignTextToFramePadding();
-    ImGui::Text(ICON_FA_WAND_MAGIC_SPARKLES " %s", document->absolutePath().filename().string().c_str());
+    textfit::text(name.c_str(), nameWidth);
     UIProbe::item("vfx_designer.toolbar.name");
     if (!document->editable()) {
-        ImGui::SameLine();
+        row.nextText(ICON_FA_LOCK " Read-only");
         ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_LOCK " Read-only");
         ImGui::SetItemTooltip("%s", document->readOnlyReason().c_str());
     }
     if (!document->loadError().empty()) {
-        ImGui::SameLine();
+        row.nextText(ICON_FA_TRIANGLE_EXCLAMATION);
         ImGui::TextColored(Theme::Colors::ErrorText, ICON_FA_TRIANGLE_EXCLAMATION);
         ImGui::SetItemTooltip("%s", document->loadError().c_str());
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("%zu layers, %.2f s", doc.layers.size(), doc.duration);
-    ImGui::SameLine();
-    ImGui::TextDisabled("|");
-    if (tools) {
-        ImGui::SameLine();
-        tools->drawToolbar(context());
-    }
-    vfxDesignerToolbarSameLine(right, ICON_FA_PLUS " Add Layer");
-    ImGui::BeginDisabled(!document->editable());
+    char about[64];
+    std::snprintf(about, sizeof(about), "%zu layers, %.2f s", doc.layers.size(), doc.duration);
+    row.nextText(about);
+    ImGui::TextDisabled("%s", about);
+    if (tools) tools->drawToolbar(context(), row);
+
+    // what the effect becomes: one group that stays on one row, the rest of it behind its »
+    const bool editable = document->editable();
+    const float barWidth = textfit::buttonWidth(ICON_FA_PLUS " Add Layer") + textfit::buttonWidth("In Context") + textfit::buttonWidth(ICON_FA_LIST_CHECK " Checks") +
+                           textfit::buttonWidth("\xC2\xBB") + 3.0f * ImGui::GetStyle().ItemSpacing.x;
+    row.next(barWidth);
+    ImGui::BeginGroup();
+    ImGui::BeginDisabled(!editable);
     if (ImGui::Button(ICON_FA_PLUS " Add Layer")) ImGui::OpenPopup("##vfx_add_layer");
     UIProbe::item("vfx_designer.add_layer");
     drawAddLayerMenu();
-    vfxDesignerToolbarSameLine(right, "Variations");
-    if (ImGui::Button("Variations") && library) library->openVariations();
-    ImGui::SetItemTooltip("Nine seeded variants of this effect; a click adopts one (one undo step)");
-    vfxDesignerToolbarSameLine(right, ICON_FA_BOOKMARK " Save To Library");
-    if (ImGui::Button(ICON_FA_BOOKMARK " Save To Library") && library) library->openSaveToLibrary();
     ImGui::EndDisabled();
-    vfxDesignerToolbarSameLine(right, ICON_FA_FILM " Bake");
-    if (ImGui::Button(ICON_FA_FILM " Bake") && bake) bake->open(vfxedit::VfxBakePanel::Kind::Bake);
-    ImGui::SetItemTooltip("A sprite sheet, a PNG sequence, a still or the Baked data for low-end devices");
-    vfxDesignerToolbarSameLine(right, ICON_FA_CAMERA " Record");
-    if (ImGui::Button(ICON_FA_CAMERA " Record") && bake) bake->open(vfxedit::VfxBakePanel::Kind::Record);
-    ImGui::SetItemTooltip("A video of the preview (MP4 or MOV, through FFmpeg)");
-    vfxDesignerToolbarSameLine(right, "In Context");
-    const bool inContext = isInContext();
-    if (vfxDesignerToggle("In Context", inContext, "Previews the effect at the selected GameObject in the open scene, with its post-processing (Scene view)")) {
-        std::string error;
-        if (!setInContext(!inContext, &error)) statusMessage = error;
-    }
-    UIProbe::item("vfx_designer.in_context");
-    vfxDesignerToolbarSameLine(right, ICON_FA_LIST_CHECK " Checks");
-    if (vfxDesignerToggle(ICON_FA_LIST_CHECK " Checks", checksShown, "The filmstrip and the checks preview_vfx returns")) setChecksShown(!checksShown);
-    UIProbe::item("vfx_designer.checks_toggle");
+    ImGui::SameLine();
+    responsive::OverflowBar bar("##vfx_actions");
+    auto button = [&bar](const char* label, int priority, const char* tooltip, bool enabled, std::function<void()> act) {
+        bar.add(textfit::buttonWidth(label), priority,
+                [=] {
+                    ImGui::BeginDisabled(!enabled);
+                    if (ImGui::Button(label)) act();
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tooltip);
+                },
+                [=] {
+                    if (ImGui::MenuItem(label, nullptr, false, enabled)) act();
+                    ImGui::SetItemTooltip("%s", tooltip);
+                });
+    };
+    button("Variations", 40, "Nine seeded variants of this effect; a click adopts one (one undo step)", editable, [this] {
+        if (library) library->openVariations();
+        reveal(Region::Library);
+    });
+    button(ICON_FA_BOOKMARK " Save To Library", 20, "Keep this effect, or the selected layers, for other effects", editable, [this] {
+        if (library) library->openSaveToLibrary();
+        reveal(Region::Library);
+    });
+    button(ICON_FA_FILM " Bake", 60, "A sprite sheet, a PNG sequence, a still or the Baked data for low-end devices", true,
+           [this] { openBake(vfxedit::VfxBakePanel::Kind::Bake); });
+    button(ICON_FA_CAMERA " Record", 50, "A video of the preview (MP4 or MOV, through FFmpeg)", true, [this] { openBake(vfxedit::VfxBakePanel::Kind::Record); });
+    auto toggle = [&bar](const char* label, int priority, const char* tooltip, const char* probe, bool on, std::function<void()> act) {
+        bar.add(textfit::buttonWidth(label), priority,
+                [=] {
+                    if (vfxDesignerToggle(label, on, tooltip)) act();
+                    UIProbe::item(probe);
+                },
+                [=] {
+                    if (ImGui::MenuItem(label, nullptr, on)) act();
+                    ImGui::SetItemTooltip("%s", tooltip);
+                });
+    };
+    toggle("In Context", 90, "Previews the effect at the selected GameObject in the open scene, with its post-processing (Scene view)", "vfx_designer.in_context",
+           isInContext(), [this] {
+               std::string error;
+               if (!setInContext(!isInContext(), &error)) statusMessage = error;
+           });
+    toggle(ICON_FA_LIST_CHECK " Checks", 100, "The filmstrip and the checks preview_vfx returns", "vfx_designer.checks_toggle", checksShown,
+           [this] { setChecksShown(!checksShown); });
+    bar.draw();
+    ImGui::EndGroup();
 }
 
 void VisualEffectDesignerWindow::drawRegions(float width, float height) {
@@ -737,7 +789,7 @@ void VisualEffectDesignerWindow::drawRegions(float width, float height) {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float collapsedSize = ImGui::GetFrameHeight();
     const float bottom = timelineCollapsed ? ImGui::GetFrameHeightWithSpacing() : std::clamp(timelineHeight * scale, 100.0f, height * 0.7f);
-    const float top = std::max(80.0f, height - bottom - ImGui::GetStyle().ItemSpacing.y);
+    const float top = std::max(1.0f, height - bottom - ImGui::GetStyle().ItemSpacing.y);
     const float left = libraryCollapsed ? collapsedSize : std::clamp(leftWidth * scale, 140.0f, width * 0.35f);
     const float right = propertiesCollapsed ? collapsedSize : std::clamp(rightWidth * scale, 200.0f, width * 0.45f);
 
@@ -787,20 +839,38 @@ void VisualEffectDesignerWindow::drawNarrowTabs(float width, float height) {
     if (!ImGui::BeginTabBar("##vfx_narrow_tabs")) return;
     const struct {
         Region region;
-        const char* label;
-    } tabs[] = {{Region::Viewport, "Viewport###vfx_tab_viewport"}, {Region::Properties, "Properties###vfx_tab_properties"},
-                {Region::Timeline, "Timeline###vfx_tab_timeline"}, {Region::Library, "Library###vfx_tab_library"},
-                {Region::Checks, "Checks###vfx_tab_checks"}};
+        const char* name;
+        const char* icon;
+        const char* id;
+    } tabs[] = {{Region::Viewport, "Viewport", ICON_FA_CUBE, "###vfx_tab_viewport"}, {Region::Properties, "Properties", ICON_FA_SLIDERS, "###vfx_tab_properties"},
+                {Region::Timeline, "Timeline", ICON_FA_TIMELINE, "###vfx_tab_timeline"}, {Region::Library, "Library", ICON_FA_BOOK, "###vfx_tab_library"},
+                {Region::Checks, "Checks", ICON_FA_LIST_CHECK, "###vfx_tab_checks"}};
+    // every tab stays in reach: without the room for the names, the other tabs are icons
+    float names = 0.0f;
+    for (const auto& tab : tabs) names += ImGui::CalcTextSize(tab.name).x + 2.0f * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemInnerSpacing.x;
+    const bool icons = names > width;
+    const bool requested = narrowTabRequested;
     for (const auto& tab : tabs) {
-        const ImGuiTabItemFlags flags = narrowTabRequested && narrowTab == tab.region ? ImGuiTabItemFlags_SetSelected : 0;
-        if (!ImGui::BeginTabItem(tab.label, nullptr, flags)) continue;
-        narrowTab = tab.region;
-        const float tabHeight = std::max(80.0f, height - ImGui::GetFrameHeightWithSpacing());
+        const ImGuiTabItemFlags flags = requested && narrowTab == tab.region ? ImGuiTabItemFlags_SetSelected : 0;
+        const std::string label = std::string(icons && narrowTab != tab.region ? tab.icon : tab.name) + tab.id;
+        const bool shown = ImGui::BeginTabItem(label.c_str(), nullptr, flags);
+        if (icons && narrowTab != tab.region) ImGui::SetItemTooltip("%s", tab.name);
+        if (!shown) continue;
+        // (the tab asked for is the selected one from the next frame: this one is still the old one)
+        if (!requested) narrowTab = tab.region;
+        const float tabHeight = std::max(1.0f, height - ImGui::GetFrameHeightWithSpacing());
         switch (tab.region) {
-            case Region::Viewport: drawViewport(width, tabHeight); break;
+            case Region::Viewport: {
+                // the effect plays from here too: a window with the height keeps the transport under it
+                const float transport = tabHeight > responsive::em(14.0f) ? ImGui::GetFrameHeightWithSpacing() : 0.0f;
+                drawViewport(width, tabHeight - transport);
+                if (transport > 0.0f) drawTransport();
+                break;
+            }
             case Region::Properties:
                 ImGui::BeginChild("##vfx_narrow_properties", ImVec2(width, tabHeight), true);
-                drawProperties();
+                if (bake && bake->isOpen()) bake->draw(context());
+                else drawProperties();
                 ImGui::EndChild();
                 break;
             case Region::Timeline: drawTimeline(width, tabHeight); break;
@@ -826,29 +896,60 @@ void VisualEffectDesignerWindow::drawViewport(float width, float height) {
     ImGui::BeginChild("##vfx_viewport", ImVec2(width, height), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     if (stage) {
         // the view toggles, backgrounds, Reroll and Reframe
-        if (vfxDesignerToggle("Paths", stage->getShowPaths(), "Draw the effect's paths")) stage->setShowPaths(!stage->getShowPaths());
-        ImGui::SameLine();
-        if (vfxDesignerToggle("Grid", stage->getShowGrid(), "Draw the floor grid")) stage->setShowGrid(!stage->getShowGrid());
-        ImGui::SameLine();
-        if (vfxDesignerToggle("Figure", stage->getShowFigure(), "A 1.75 m figure for scale")) stage->setShowFigure(!stage->getShowFigure());
-        ImGui::SameLine();
-        if (vfxDesignerToggle("Bloom", stage->getBloom(), "Bloom on the preview")) stage->setBloom(!stage->getBloom());
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
-        if (ImGui::BeginCombo("##vfx_background", vfxDesignerBackgroundLabel(stage->getBackground()))) {
+        responsive::OverflowBar bar("##vfx_view");
+        auto toggle = [&bar](const char* label, int priority, const char* tooltip, bool on, std::function<void()> act) {
+            bar.add(textfit::buttonWidth(label), priority,
+                    [=] {
+                        if (vfxDesignerToggle(label, on, tooltip)) act();
+                    },
+                    [=] {
+                        if (ImGui::MenuItem(label, nullptr, on)) act();
+                    });
+        };
+        toggle("Paths", 60, "Draw the effect's paths", stage->getShowPaths(), [this] { stage->setShowPaths(!stage->getShowPaths()); });
+        toggle("Grid", 50, "Draw the floor grid", stage->getShowGrid(), [this] { stage->setShowGrid(!stage->getShowGrid()); });
+        toggle("Figure", 20, "A 1.75 m figure for scale", stage->getShowFigure(), [this] { stage->setShowFigure(!stage->getShowFigure()); });
+        toggle("Bloom", 40, "Bloom on the preview", stage->getBloom(), [this] { stage->setBloom(!stage->getBloom()); });
+        auto backgrounds = [this] {
             for (int i = 0; i <= (int)vfxedit::VfxStageBackground::Plates; i++) {
                 const auto background = (vfxedit::VfxStageBackground)i;
                 if (ImGui::Selectable(vfxDesignerBackgroundLabel(background), stage->getBackground() == background)) stage->setBackground(background);
             }
-            ImGui::EndCombo();
-        }
-        ImGui::SetItemTooltip("Background");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_DICE " Reroll")) stage->reroll();
-        ImGui::SetItemTooltip("A new preview seed; the effect's own seed is unchanged");
-        UIProbe::item("vfx_designer.reroll");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_EXPAND " Reframe")) stage->reframe();
+        };
+        const float comboWidth = responsive::em(7.0f);
+        bar.add(comboWidth, 30,
+                [=, this] {
+                    ImGui::SetNextItemWidth(comboWidth);
+                    if (ImGui::BeginCombo("##vfx_background", vfxDesignerBackgroundLabel(stage->getBackground()))) {
+                        backgrounds();
+                        ImGui::EndCombo();
+                    }
+                    ImGui::SetItemTooltip("Background");
+                },
+                [=] {
+                    if (ImGui::BeginMenu("Background")) {
+                        backgrounds();
+                        ImGui::EndMenu();
+                    }
+                });
+        bar.add(textfit::buttonWidth(ICON_FA_DICE " Reroll"), 80,
+                [this] {
+                    if (ImGui::Button(ICON_FA_DICE " Reroll")) stage->reroll();
+                    ImGui::SetItemTooltip("A new preview seed; the effect's own seed is unchanged");
+                    UIProbe::item("vfx_designer.reroll");
+                },
+                [this] {
+                    if (ImGui::MenuItem(ICON_FA_DICE " Reroll")) stage->reroll();
+                });
+        bar.add(textfit::buttonWidth(ICON_FA_EXPAND " Reframe"), 70,
+                [this] {
+                    if (ImGui::Button(ICON_FA_EXPAND " Reframe")) stage->reframe();
+                    ImGui::SetItemTooltip("The whole effect in view");
+                },
+                [this] {
+                    if (ImGui::MenuItem(ICON_FA_EXPAND " Reframe")) stage->reframe();
+                });
+        bar.draw();
         const ImVec2 size = ImGui::GetContentRegionAvail();
         stage->draw(ImVec2(std::max(16.0f, size.x), std::max(16.0f, size.y)));
         UIProbe::item("vfx_designer.viewport");
@@ -873,7 +974,7 @@ void VisualEffectDesignerWindow::drawRightColumn(float width, float height) {
         return;
     }
     // Properties above, the Filmstrip and Checks below
-    const float half = std::max(80.0f, height * 0.5f);
+    const float half = height * 0.5f;
     ImGui::BeginChild("##vfx_properties_half", ImVec2(0.0f, half), false);
     drawProperties();
     ImGui::EndChild();
@@ -884,18 +985,15 @@ void VisualEffectDesignerWindow::drawRightColumn(float width, float height) {
 }
 
 void VisualEffectDesignerWindow::drawStatusBar() {
-    if (stage) {
-        ImGui::TextDisabled("%s", stage->statsLine().c_str());
-        if (!stage->waitingFor().empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(waiting for %s)", stage->waitingFor().c_str());
-        }
+    // (the particle and draw counts are over the viewport)
+    if (stage && !stage->waitingFor().empty()) {
+        ImGui::TextDisabled("Waiting for %s", stage->waitingFor().c_str());
         ImGui::SameLine();
     }
     if (isInContext()) {
         ImGui::TextColored(Theme::Colors::WarningText, "In Context: shown in the Scene view");
         ImGui::SameLine();
     }
-    ImGui::TextUnformatted(statusMessage.c_str());
+    textfit::text(statusMessage.c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x));
     UIProbe::item("vfx_designer.status");
 }

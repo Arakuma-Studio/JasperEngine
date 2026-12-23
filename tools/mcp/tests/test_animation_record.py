@@ -175,6 +175,28 @@ async def test_record_undo_from_the_scene_view(ed: Editor):
     ed.check_eq(clip_keys(ed), S["recorded"], "Ctrl+Y redid it")
 
 
+async def test_a_pasted_value_records(ed: Editor):
+    """The Inspector's Paste on a label is recorded like a typed value: a key at the playhead, no scene step."""
+    ui = ui_input.for_editor(ed)
+
+    async def label_menu(entry: str) -> None:
+        await focus_x(ed, "inspector")
+        row, panel = (await ui.reveal("##input_x_position", "Inspector"))["rect"], await ed.ui_rect("inspector")
+        await ui.click(ui.at((panel[0] + 25, row["y"] + row["height"] / 2)), button="3")
+        await ui.click_item(entry)
+        await ui.frames(4)
+
+    await label_menu("Copy")
+    copied = await transform(ed, "Hero")
+    await ed.call("preview_animation", animation="Hero", action="seek", time=10 / 30)
+    await label_menu("Paste")
+    pasted = [k[1] for k in clip_track(ed)["keys"] if abs(k[0] - 10 / 30) < 1e-4]
+    ed.check(len(pasted) == 1 and close(pasted[0], copied), f"frame 10 is keyed with the pasted {copied}: {clip_track(ed)['keys']}")
+    ed.check(not await modified(ed), "no scene step")
+    await ed.call("undo", scope="project")
+    ed.check_eq(clip_keys(ed), S["recorded"], "one undo step")
+
+
 async def test_leaving_record_restores_the_scene(ed: Editor):
     await focus_x(ed, "animation")
     await key(ed, "r")

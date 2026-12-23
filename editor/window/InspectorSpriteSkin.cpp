@@ -7,6 +7,8 @@
 // pose, bound) and Reset Bind Pose (the bone GameObjects back to the rest pose, one undo step).
 
 #include "InspectorWindow.h"
+#include "util/Responsive.h"
+#include "InspectorNotes.h"
 #include "SkinningEditorWindow.h"
 
 #include "Out.h"
@@ -35,31 +37,35 @@ void editor::InspectorWindow::drawSpriteSkinComponent(ComponentType cpType, Scen
     sprite::SkinTarget target;
     std::string error;
     if (!sprite::resolveSkinTarget(project, sceneProject->id, entity, target, error)) {
-        ImGui::TextWrapped("%s", error.c_str());
+        const SpriteComponent* sprite = scene->findComponent<SpriteComponent>(entity);
+        if (sprite && sprite->sheet.empty()) inspectornotes::warning("This Sprite has no sprite sheet: set its Sprite to a sliced texture or an .aseprite file, then add the skin.");
+        else inspectornotes::warning(error);
         return;
     }
     const SpriteFrame& frame = target.frameData();
     if (!frame.skin || frame.skin->bones.empty()) {
-        ImGui::TextDisabled("Frame '%s' has no skin: Edit Skin to add bones, geometry and weights.", frame.name.c_str());
+        inspectornotes::dim("Frame '%s' has no skin: Edit Skin to add bones, geometry and weights.", frame.name.c_str());
     } else {
-        ImGui::TextDisabled("Frame '%s': %zu bones, %zu vertices%s", frame.name.c_str(), frame.skin->bones.size(), frame.skin->vertices.size(),
+        inspectornotes::dim("Frame '%s': %zu bones, %zu vertices%s", frame.name.c_str(), frame.skin->bones.size(), frame.skin->vertices.size(),
                             component.builtSkinned ? ", drawn skinned" : "");
         if (component.bones.size() != frame.skin->bones.size()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Bones lists %zu GameObjects for %zu bones: Create Bones binds them.",
+            inspectornotes::colored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Bones lists %zu GameObjects for %zu bones: Create Bones binds them.",
                                component.bones.size(), frame.skin->bones.size());
         }
     }
 
+    responsive::Flow tools;
+    tools.nextButton(ICON_FA_BONE " Edit Skin");
     if (ImGui::Button(ICON_FA_BONE " Edit Skin")) SkinningEditorWindow::requestOpen(sceneProject->id, entity);
     ImGui::SetItemTooltip("Open the Skinning Editor on this Sprite");
     UIProbe::item("spriteskin.edit_skin");
-    ImGui::SameLine();
+    tools.nextButton("Create Bones");
     ImGui::BeginDisabled(!frame.skin || frame.skin->bones.empty());
     if (ImGui::Button("Create Bones")) {
         if (!sprite::applySkinEdit(target, *frame.skin, {}, true, error)) Out::warning("Create Bones: %s", error.c_str());
     }
     ImGui::SetItemTooltip("A GameObject per bone under this Sprite at the rest pose, bound to the Sprite Skin");
-    ImGui::SameLine();
+    tools.nextButton("Reset Bind Pose");
     if (ImGui::Button("Reset Bind Pose")) {
         // every bound bone GameObject back where its bone rests
         auto* multi = new MultiPropertyCmd();

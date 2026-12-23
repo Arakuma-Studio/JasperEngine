@@ -7,6 +7,7 @@
 #include "component/MeshComponent.h"
 #include "App.h"
 #include "Project.h"
+#include "Theme.h"
 #include "command/CommandHandle.h"
 #include "command/type/PropertyCmd.h"
 #include "command/type/TreeEditCmd.h"
@@ -21,10 +22,14 @@
 #include "terrain/FoliageRules.h"
 #include "terrain/FoliageScatter.h"
 #include "terrainworld/TerrainWorldTrees.h"
+#include "util/FileDialogs.h"
 #include "util/ImpostorBaker.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/Util.h"
 #include "widget/ColorField.h"
 #include "widget/ColorPickerWindow.h"
+#include "widget/PanelRows.h"
 #include "window/EditorModal.h"
 #include "window/ProjectWindow.h"
 
@@ -147,16 +152,6 @@ namespace {
 
     const char* const FOLIAGE_TIER_NAMES[] = {"Desktop", "Mobile", "Web"};
 
-    void foliageRowLabel(const char* label, const char* tooltip = nullptr) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-FLT_MIN);
-    }
-
     double foliageSeconds() {
         return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     }
@@ -260,10 +255,12 @@ void editor::TerrainFoliagePanel::removePrototype(SceneProject* sceneProject, En
 void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
     const float cell = ImGui::GetFrameHeight() * 3.0f;
     const float available = ImGui::GetContentRegionAvail().x;
-    const int columns = std::max(1, static_cast<int>(available / (cell + ImGui::GetStyle().ItemSpacing.x)));
+    const float tile = cell + ImGui::GetStyle().FramePadding.x * 2.0f;
+    const int columns = std::max(1, static_cast<int>((available + ImGui::GetStyle().ItemSpacing.x) / (tile + ImGui::GetStyle().ItemSpacing.x)));
     FoliageSystem* foliage = sceneProject->scene->getSystem<FoliageSystem>().get();
 
     static int removeIndex = -1;
+    ImGui::BeginGroup();
     ImGui::PushID("tree_prototypes");
     for (int i = 0; i < static_cast<int>(terrain.treePrototypes.size()); i++) {
         ImGui::PushID(i);
@@ -278,7 +275,7 @@ void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, 
         if (thumbnail) {
             clicked = ImGui::ImageButton("##thumb", thumbnail, ImVec2(cell, cell));
         } else {
-            clicked = ImGui::Button(name.c_str(), ImVec2(cell, cell));
+            clicked = textfit::button((name + "##thumb").c_str(), ImVec2(cell + ImGui::GetStyle().FramePadding.x * 2.0f, cell + ImGui::GetStyle().FramePadding.y * 2.0f));
         }
         if (selected) ImGui::PopStyleColor();
         if (clicked) prototype = i;
@@ -328,7 +325,7 @@ void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, 
     }
     if (EditorModal::begin("Remove Tree Prototype", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         EditorModal::message("Remove this prototype's trees on the Terrain with it?");
-        ImGui::TextUnformatted("Remove this prototype's trees on the Terrain with it?");
+        ImGui::TextWrapped("Remove this prototype's trees on the Terrain with it?");
         if (EditorModal::button("Remove", "ok")) {
             removePrototype(sceneProject, entity, terrain, removeIndex);
             removeIndex = -1;
@@ -342,43 +339,66 @@ void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, 
         ImGui::EndPopup();
     }
 
-    if (ImGui::Button("Add##tree_prototype")) ImGui::OpenPopup("##tree_add");
-    if (ImGui::BeginPopup("##tree_add")) {
-        static char path[512] = "";
-        ImGui::InputText("Model", path, sizeof(path));
-        if (ImGui::Button("Add") && path[0]) {
-            addPrototype(sceneProject, entity, terrain, path);
-            path[0] = 0;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+    const bool full = terrain.treePrototypes.size() >= static_cast<size_t>(terraincore::FOLIAGE_MAX_PROTOTYPES);
+    ImGui::BeginDisabled(full);
+    if (ImGui::Button("Add##tree_prototype")) {
+        const std::string path = FileDialogs::openFileDialog(project->getAssetsPath().string(), FILE_DIALOG_MODEL);
+        if (!path.empty()) addDropped(sceneProject, entity, terrain, {path});
     }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", full ? "A Terrain has no room for another tree: remove one first" : "Choose a model of the project as a tree");
     ImGui::SameLine();
-    ImGui::TextDisabled("Drop a model here");
+    textfit::text(terrain.treePrototypes.empty() ? "or drop models here" : "or drop models on the trees");
+    if (!addError.empty()) textfit::wrappedColored(Theme::Colors::WarningText, addError.c_str());
+    ImGui::EndGroup();
+    // the whole grid takes a drop, every model of it
     if (ImGui::BeginDragDropTarget()) {
-        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")) {
-            const std::string dropped(static_cast<const char*>(payload->Data), static_cast<size_t>(payload->DataSize));
-            addPrototype(sceneProject, entity, terrain, project->normalizeToAssetsRelative(dropped).generic_string());
-        }
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")) addDropped(sceneProject, entity, terrain, Util::getStringsFromPayload(payload));
         ImGui::EndDragDropTarget();
     }
 }
 
+std::vector<std::string> editor::TerrainFoliagePanel::modelsOf(const std::vector<std::string>& files) {
+    std::vector<std::string> models;
+    std::copy_if(files.begin(), files.end(), std::back_inserter(models), [](const std::string& file) { return Util::isModelFile(file); });
+    return models;
+}
+
+void editor::TerrainFoliagePanel::addDropped(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, const std::vector<std::string>& files) {
+    addError.clear();
+    const std::vector<std::string> models = modelsOf(files);
+    if (models.empty()) {
+        addError = "A tree is a model: drop a .gltf, .glb, .obj or .fbx file.";
+        return;
+    }
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    const size_t start = history->mark();
+    for (const std::string& model : models) {
+        if (!project->isInsideAssetsPath(model)) {
+            addError = "A tree's model must be inside the project: import it first.";
+            continue;
+        }
+        addPrototype(sceneProject, entity, terrain, project->normalizeToAssetsRelative(model).generic_string());
+    }
+    history->groupSince(start, "Add Tree Prototypes");
+}
+
 void editor::TerrainFoliagePanel::drawImpostor(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, TerrainTreePrototype& authored) {
-    foliageRowLabel("Impostor", "The last LOD: one quad per instance, lit through baked normals. Baked per mesh, one view per frame.");
+    ui::panelRow("Impostor", "The last LOD: one quad per instance, lit through baked normals. Baked per mesh, one view per frame.");
     const ImpostorState state = ImpostorBaker::stateOf(project, authored.meshPath.str(), authored.impostorViews, authored.impostorSourceHash);
     ImGui::TextUnformatted(state == ImpostorState::None ? "None" : state == ImpostorState::Baked ? "Baked" : "Out of Date");
 
-    foliageRowLabel("Views");
+    ui::panelRow("Views");
     int viewChoice = bakeViews == 4 ? 0 : bakeViews == 16 ? 2 : 1;
     const char* const viewNames[] = {"4", "8", "16"};
     if (ImGui::Combo("##impostor_views", &viewChoice, viewNames, 3)) bakeViews = viewChoice == 0 ? 4 : viewChoice == 2 ? 16 : 8;
-    foliageRowLabel("Resolution");
+    ui::panelRow("Resolution");
     int resolutionChoice = bakeResolution == 128 ? 0 : bakeResolution == 512 ? 2 : 1;
     const char* const resolutionNames[] = {"128", "256", "512"};
     if (ImGui::Combo("##impostor_resolution", &resolutionChoice, resolutionNames, 3)) bakeResolution = resolutionChoice == 0 ? 128 : resolutionChoice == 2 ? 512 : 256;
 
-    foliageRowLabel("Bake");
+    ui::panelRow("Bake");
     const bool baking = ImpostorBaker::isRunning();
     ImGui::BeginDisabled(baking);
     const auto startBake = [&](std::vector<int> prototypes) {
@@ -400,8 +420,10 @@ void editor::TerrainFoliagePanel::drawImpostor(SceneProject* sceneProject, Entit
         bakeStatus = started ? std::string() : error;
         if (!started) bakeShare = -1.0;
     };
+    responsive::Flow bakeRow;
+    bakeRow.nextButton("Bake Impostor");
     if (ImGui::Button("Bake Impostor")) startBake({prototype});
-    ImGui::SameLine();
+    bakeRow.nextButton("Bake All");
     if (ImGui::Button("Bake All")) {
         std::vector<int> all;
         for (int i = 0; i < static_cast<int>(terrain.treePrototypes.size()); i++) all.push_back(i);
@@ -418,7 +440,7 @@ void editor::TerrainFoliagePanel::drawImpostor(SceneProject* sceneProject, Entit
         int width = 0, height = 0;
         ImTextureID atlas = Backend::getApp().getProjectWindow()->getAssetThumbnail(authored.impostorAlbedo.getPath(0), width, height);
         if (atlas) {
-            foliageRowLabel("Atlas");
+            ui::panelRow("Atlas");
             ImGui::Image(atlas, ImVec2(ImGui::GetFrameHeight() * 6.0f, ImGui::GetFrameHeight() * 3.0f));
         }
     }
@@ -426,26 +448,26 @@ void editor::TerrainFoliagePanel::drawImpostor(SceneProject* sceneProject, Entit
 
 void editor::TerrainFoliagePanel::drawPrototypeFoldout(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
     if (!isReady(terrain)) return;
-    if (!ImGui::CollapsingHeader("Selected Prototype", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Selected Prototype", ImGuiTreeNodeFlags_DefaultOpen)) return;
 
     TerrainTreePrototype authored = terrain.treePrototypes[prototype];
     bool changed = false;
-    if (!ImGui::BeginTable("##prototype_rows", 2, ImGuiTableFlags_SizingStretchProp)) return;
+    if (!ui::beginPanelRows("##prototype_rows", "LOD 1 Distance")) return;
 
-    foliageRowLabel("LODs", "Explicit LOD meshes and where they start; none: the generated levels of the mesh.");
+    ui::panelRow("LODs", "Explicit LOD meshes and where they start; none: the generated levels of the mesh.");
     ImGui::TextUnformatted(authored.lodMeshes.empty() ? "Generated" : "Explicit");
     for (size_t l = 0; l < authored.lodMeshes.size(); l++) {
-        foliageRowLabel(("LOD " + std::to_string(l + 1)).c_str());
-        ImGui::TextUnformatted(authored.lodMeshes[l].str().c_str());
+        ui::panelRow(("LOD " + std::to_string(l + 1)).c_str());
+        responsive::pathText(authored.lodMeshes[l].str().c_str());
         if (l < authored.lodDistances.size()) {
-            foliageRowLabel(("LOD " + std::to_string(l + 1) + " Distance").c_str());
+            ui::panelRow(("LOD " + std::to_string(l + 1) + " Distance").c_str());
             changed |= ImGui::DragFloat(("##lod_distance" + std::to_string(l)).c_str(), &authored.lodDistances[l], 1.0f, 0.0f, 5000.0f, "%.0f");
         }
     }
 
-    foliageRowLabel("Bend Factor", "How far the wind moves the whole tree, height squared; 0 draws the variant without wind.");
+    ui::panelRow("Bend Factor", "How far the wind moves the whole tree, height squared; 0 draws the variant without wind.");
     changed |= ImGui::SliderFloat("##bend_factor", &authored.bendFactor, 0.0f, 1.0f, "%.2f");
-    foliageRowLabel("Wind Mask", "What masks the leaves' flutter.");
+    ui::panelRow("Wind Mask", "What masks the leaves' flutter.");
     int windMask = static_cast<int>(authored.windMask);
     const char* const maskNames[] = {"Height", "Vertex Color"};
     if (ImGui::Combo("##wind_mask", &windMask, maskNames, 2)) {
@@ -453,9 +475,10 @@ void editor::TerrainFoliagePanel::drawPrototypeFoldout(SceneProject* sceneProjec
         changed = true;
     }
 
-    foliageRowLabel("Shadows", "Which bands cast: each mesh LOD, and the impostor.");
+    ui::panelRow("Shadows", "Which bands cast: each mesh LOD, and the impostor.");
+    responsive::Flow shadows;
     for (int l = 0; l < 4; l++) {
-        if (l > 0) ImGui::SameLine();
+        shadows.nextCheckbox("");
         bool on = (authored.shadowLodMask & (1u << l)) != 0;
         if (ImGui::Checkbox(("##shadow_lod" + std::to_string(l)).c_str(), &on)) {
             authored.shadowLodMask = static_cast<uint8_t>(on ? authored.shadowLodMask | (1u << l) : authored.shadowLodMask & ~(1u << l));
@@ -463,7 +486,7 @@ void editor::TerrainFoliagePanel::drawPrototypeFoldout(SceneProject* sceneProjec
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("LOD %d casts", l);
     }
-    ImGui::SameLine();
+    shadows.nextCheckbox("");
     bool impostorCasts = (authored.shadowLodMask & 0x80u) != 0;
     if (ImGui::Checkbox("##shadow_impostor", &impostorCasts)) {
         authored.shadowLodMask = static_cast<uint8_t>(impostorCasts ? authored.shadowLodMask | 0x80u : authored.shadowLodMask & 0x7Fu);
@@ -471,7 +494,7 @@ void editor::TerrainFoliagePanel::drawPrototypeFoldout(SceneProject* sceneProjec
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The impostor casts");
 
-    foliageRowLabel("Collision", "A static capsule per tree, while the scene simulates.");
+    ui::panelRow("Collision", "A static capsule per tree, while the scene simulates.");
     int collision = static_cast<int>(authored.collision);
     const char* const collisionNames[] = {"None", "Capsule"};
     if (ImGui::Combo("##collision", &collision, collisionNames, 2)) {
@@ -479,11 +502,11 @@ void editor::TerrainFoliagePanel::drawPrototypeFoldout(SceneProject* sceneProjec
         changed = true;
     }
     if (authored.collision == TerrainTreeCollision::Capsule) {
-        foliageRowLabel("Radius");
+        ui::panelRow("Radius");
         changed |= ImGui::DragFloat("##collision_radius", &authored.collisionRadius, 0.01f, 0.01f, 50.0f, "%.2f");
-        foliageRowLabel("Height");
+        ui::panelRow("Height");
         changed |= ImGui::DragFloat("##collision_height", &authored.collisionHeight, 0.05f, 0.01f, 500.0f, "%.2f");
-        foliageRowLabel("Fit");
+        ui::panelRow("Fit");
         if (ImGui::Button("Fit from Mesh")) {
             FoliageSystem* foliage = sceneProject->scene->getSystem<FoliageSystem>().get();
             const Entity meshEntity = foliage->getPrototypeEntity(entity, prototype);
@@ -499,7 +522,7 @@ void editor::TerrainFoliagePanel::drawPrototypeFoldout(SceneProject* sceneProjec
         }
     }
 
-    foliageRowLabel("Nav Obstacle", "Baked navmeshes go around these trees.");
+    ui::panelRow("Nav Obstacle", "Baked navmeshes go around these trees.");
     changed |= ImGui::Checkbox("##nav_obstacle", &authored.navObstacle);
 
     if (changed) {
@@ -637,7 +660,7 @@ editor::TerrainFoliagePanel::Estimate editor::TerrainFoliagePanel::estimateFor(i
 }
 
 void editor::TerrainFoliagePanel::drawStats(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
-    if (!ImGui::CollapsingHeader("Stats")) return;
+    if (!Theme::foldoutHeader("Stats")) return;
     FoliageSystem* foliage = sceneProject->scene->getSystem<FoliageSystem>().get();
     const FoliageStats& stats = foliage->getStats(entity);
 
@@ -652,56 +675,58 @@ void editor::TerrainFoliagePanel::drawStats(SceneProject* sceneProject, Entity e
         shown = estimateFor(estimateTier, terrain, stats.detailVisible, stats.treesVisible, stats.treesTotal, stats.draws);
     }
 
-    ImGui::Combo("Estimate For", &estimateTier, FOLIAGE_TIER_NAMES, 3);
-    ImGui::Text("Instances: %llu total, %llu resident, %llu visible", static_cast<unsigned long long>(shownTotal), static_cast<unsigned long long>(shownResident), static_cast<unsigned long long>(shownVisible));
-    ImGui::Text("Cells: %u, pending %u", shownCells, shownPending);
-    const ImVec4 warning = ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram);
-    const ImVec4 normal = ImGui::GetStyleColorVec4(ImGuiCol_Text);
-    ImGui::TextColored(shown.over ? warning : normal, "%s: %llu details, %llu trees (%llu mesh), %u draws", FOLIAGE_TIER_NAMES[estimateTier],
+    responsive::Form form(8.0f, 6.0f);
+    form.row("Estimate For", "Which device the numbers below are for");
+    ImGui::Combo("##Estimate For", &estimateTier, FOLIAGE_TIER_NAMES, 3);
+    ImGui::TextWrapped("Instances: %llu total, %llu resident, %llu visible", static_cast<unsigned long long>(shownTotal), static_cast<unsigned long long>(shownResident), static_cast<unsigned long long>(shownVisible));
+    ImGui::TextWrapped("Cells: %u, pending %u", shownCells, shownPending);
+    ImGui::PushStyleColor(ImGuiCol_Text, shown.over ? Theme::Colors::WarningText : ImGui::GetStyleColorVec4(ImGuiCol_Text));
+    ImGui::TextWrapped("%s: %llu details, %llu trees (%llu mesh), %u draws", FOLIAGE_TIER_NAMES[estimateTier],
                        static_cast<unsigned long long>(shown.detailVisible), static_cast<unsigned long long>(shown.treesVisible),
                        static_cast<unsigned long long>(shown.meshTrees), shown.draws);
-    ImGui::Text("Estimated memory: CPU %.1f MB, GPU %.1f MB", static_cast<double>(shown.cpuBytes) / (1024.0 * 1024.0), static_cast<double>(shown.gpuBytes) / (1024.0 * 1024.0));
+    ImGui::PopStyleColor();
+    ImGui::TextWrapped("Estimated memory: CPU %.1f MB, GPU %.1f MB", static_cast<double>(shown.cpuBytes) / (1024.0 * 1024.0), static_cast<double>(shown.gpuBytes) / (1024.0 * 1024.0));
 }
 
 void editor::TerrainFoliagePanel::drawTerrainSettings(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
-    if (!ImGui::CollapsingHeader("Terrain Settings: Foliage")) return;
+    if (!Theme::foldoutHeader("Terrain Settings: Foliage")) return;
     const auto setFloat = [&](const char* field, float value) {
         CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<float>(project, sceneProject->id, entity, ComponentType::TerrainComponent, field, value));
     };
-    if (!ImGui::BeginTable("##foliage_settings", 2, ImGuiTableFlags_SizingStretchProp)) return;
+    if (!ui::beginPanelRows("##foliage_settings", "Max Mesh Trees")) return;
     float value = terrain.detailDistance;
-    foliageRowLabel("Detail Distance", "A Terrain-wide limit on every layer's Draw Distance; 0: none.");
+    ui::panelRow("Detail Distance", "A Terrain-wide limit on every layer's Draw Distance; 0: none.");
     if (ImGui::DragFloat("##detail_distance", &value, 1.0f, 0.0f, 5000.0f, "%.0f")) setFloat("detailDistance", value);
     value = terrain.detailDensity;
-    foliageRowLabel("Detail Density");
+    ui::panelRow("Detail Density");
     if (ImGui::SliderFloat("##detail_density", &value, 0.0f, 1.0f, "%.2f")) setFloat("detailDensity", value);
     value = terrain.treeDistance;
-    foliageRowLabel("Tree Distance");
+    ui::panelRow("Tree Distance");
     if (ImGui::DragFloat("##tree_distance", &value, 1.0f, 0.0f, 20000.0f, "%.0f")) setFloat("treeDistance", value);
     value = terrain.billboardStart;
-    foliageRowLabel("Billboard Start", "Where meshes hand over to impostors.");
+    ui::panelRow("Billboard Start", "Where meshes hand over to impostors.");
     if (ImGui::DragFloat("##billboard_start", &value, 1.0f, 0.0f, 20000.0f, "%.0f")) setFloat("billboardStart", value);
     value = terrain.fadeLength;
-    foliageRowLabel("Fade Length", "Dither between mesh and impostor.");
+    ui::panelRow("Fade Length", "Dither between mesh and impostor.");
     if (ImGui::DragFloat("##fade_length", &value, 0.1f, 0.0f, 200.0f, "%.1f")) setFloat("fadeLength", value);
     int meshTrees = terrain.maxMeshTrees;
-    foliageRowLabel("Max Mesh Trees", "Past this, by distance, a cell draws impostors only.");
+    ui::panelRow("Max Mesh Trees", "Past this, by distance, a cell draws impostors only.");
     if (ImGui::DragInt("##max_mesh_trees", &meshTrees, 1.0f, 0, 100000)) {
         CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<int>(project, sceneProject->id, entity, ComponentType::TerrainComponent, "maxMeshTrees", meshTrees));
     }
     Vector3 direction = terrain.windDirection;
-    foliageRowLabel("Wind Direction");
+    ui::panelRow("Wind Direction");
     if (ImGui::DragFloat3("##wind_direction", &direction.x, 0.01f, -1.0f, 1.0f, "%.2f")) {
         CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<Vector3>(project, sceneProject->id, entity, ComponentType::TerrainComponent, "windDirection", direction));
     }
     value = terrain.windSpeed;
-    foliageRowLabel("Wind Speed");
+    ui::panelRow("Wind Speed");
     if (ImGui::DragFloat("##wind_speed", &value, 0.01f, 0.0f, 20.0f, "%.2f")) setFloat("windSpeed", value);
     value = terrain.windSize;
-    foliageRowLabel("Wind Size", "World units between waves.");
+    ui::panelRow("Wind Size", "World units between waves.");
     if (ImGui::DragFloat("##wind_size", &value, 0.1f, 0.01f, 500.0f, "%.1f")) setFloat("windSize", value);
     value = terrain.windBending;
-    foliageRowLabel("Wind Bending");
+    ui::panelRow("Wind Bending");
     if (ImGui::SliderFloat("##wind_bending", &value, 0.0f, 2.0f, "%.2f")) setFloat("windBending", value);
     ImGui::EndTable();
 }
@@ -709,29 +734,33 @@ void editor::TerrainFoliagePanel::drawTerrainSettings(SceneProject* sceneProject
 void editor::TerrainFoliagePanel::drawWarnings(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
     FoliageSystem* foliage = sceneProject->scene->getSystem<FoliageSystem>().get();
     const FoliageStats& stats = foliage->getStats(entity);
-    const ImVec4 warning = ImGui::GetStyleColorVec4(ImGuiCol_PlotHistogram);
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
 
     for (int i = 0; i < static_cast<int>(terrain.treePrototypes.size()); i++) {
         const TerrainTreePrototype& authored = terrain.treePrototypes[i];
-        if (authored.impostorViews == 0 && terrain.treeDistance > terrain.billboardStart) {
-            ImGui::TextColored(warning, "%s has no impostor but draws past Billboard Start: it pays a draw per cell all the way.", prototypeName(authored).c_str());
+        // (a slot with no model draws nothing)
+        if (!authored.meshPath.empty() && authored.impostorViews == 0 && terrain.treeDistance > terrain.billboardStart) {
+            ImGui::TextWrapped("%s has no impostor, so far trees draw as meshes and cost more. Bake Impostor makes one.", prototypeName(authored).c_str());
         }
         const Entity meshEntity = foliage->getPrototypeEntity(entity, i);
         if (const MeshComponent* mesh = meshEntity != NULL_ENTITY ? sceneProject->scene->findComponent<MeshComponent>(meshEntity) : nullptr) {
             if (mesh->loaded && mesh->numSubmeshes == 0) {
-                ImGui::TextColored(warning, "%s has no geometry on its root and cannot be instanced.", prototypeName(authored).c_str());
+                ImGui::TextWrapped("%s has no geometry on its root and cannot be instanced.", prototypeName(authored).c_str());
             }
         }
     }
     const terraincore::FoliageTierLimits low = terraincore::foliageTierLimits(terraincore::FoliageTier::Low);
     if (stats.treesTotal > low.maxVisibleTrees) {
-        ImGui::TextColored(warning, "%llu trees: past the Mobile budget of %u visible.", static_cast<unsigned long long>(stats.treesTotal), low.maxVisibleTrees);
+        ImGui::TextWrapped("%llu trees: past the Mobile budget of %u visible.", static_cast<unsigned long long>(stats.treesTotal), low.maxVisibleTrees);
     }
     std::string refusal;
     if (foliage->isTreeStoreRefused(entity, &refusal)) {
-        ImGui::TextColored(warning, "The tree file was refused (%s). It draws no trees and will not be overwritten.", refusal.c_str());
+        ImGui::TextWrapped("The tree file was refused (%s). It draws no trees and will not be overwritten.", refusal.c_str());
+        ImGui::PopStyleColor();
         if (ImGui::Button("Overwrite on Next Save")) foliage->allowOverwriteRefusedStore(entity);
+        return;
     }
+    ImGui::PopStyleColor();
 }
 
 void editor::TerrainFoliagePanel::drawConvert(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
@@ -745,7 +774,7 @@ void editor::TerrainFoliagePanel::drawConvert(SceneProject* sceneProject, Entity
         bool hasPrototype = false;
         for (const terraincore::FoliageOpHost::Prototype& prototypeEntry : host.prototypes) hasPrototype = hasPrototype || prototypeEntry.id == placed.prototypeId;
         ImGui::BeginDisabled(!hasPrototype || terrain.treePrototypes.empty());
-        if (ImGui::Button(label.c_str())) {
+        if (textfit::button(label.c_str(), ImVec2(std::min(textfit::buttonWidth(label.c_str()), ImGui::GetContentRegionAvail().x), 0.0f))) {
             FoliageOpRunner::Request request;
             request.sceneId = sceneProject->id;
             request.terrain = entity;
@@ -770,35 +799,35 @@ bool editor::TerrainFoliagePanel::drawTrees(SceneProject* sceneProject, Entity e
     update();
     drawPrototypeGrid(sceneProject, entity, terrain);
 
-    if (ImGui::BeginTable("##tree_rows", 2, ImGuiTableFlags_SizingStretchProp)) {
-        foliageRowLabel("Place As", "Tree: stored in the Terrain's tree data, with LODs, impostors and capsules. GameObject: a child of the Terrain, with its components.");
+    if (ui::beginPanelRows("##tree_rows", "Random Tree Rotation")) {
+        ui::panelRow("Place As", "Tree: stored in the Terrain's tree data, with LODs, impostors and capsules. GameObject: a child of the Terrain, with its components.");
         int placeAs = placeAsTree ? 0 : 1;
         const char* const placeNames[] = {"Tree", "GameObject"};
         if (ImGui::Combo("##place_as", &placeAs, placeNames, 2)) placeAsTree = placeAs == 0;
         if (placeAsTree) {
-            foliageRowLabel("Brush Size");
+            ui::panelRow("Brush Size");
             ImGui::DragFloat("##tree_brush_size", &brushSize, 0.1f, 0.1f, 500.0f, "%.1f");
-            foliageRowLabel("Tree Density", "Trees per square world unit under the brush.");
+            ui::panelRow("Tree Density", "Trees per square world unit under the brush.");
             ImGui::DragFloat("##tree_density", &treeDensity, 0.01f, 0.001f, 10.0f, "%.3f");
-            foliageRowLabel("Tree Height", "Scale of the mesh's height, with a random range.");
+            ui::panelRow("Tree Height", "Scale of the mesh's height, with a random range.");
             ImGui::DragFloat("##tree_height", &treeHeight, 0.01f, 0.05f, 20.0f, "%.2f");
-            foliageRowLabel("Height Random");
+            ui::panelRow("Height Random");
             ImGui::SliderFloat("##tree_height_random", &treeHeightRandom, 0.0f, 1.0f, "%.2f");
-            foliageRowLabel("Lock Width to Height");
+            ui::panelRow("Lock Width to Height");
             ImGui::Checkbox("##tree_lock_width", &lockWidthToHeight);
             ImGui::BeginDisabled(lockWidthToHeight);
-            foliageRowLabel("Tree Width");
+            ui::panelRow("Tree Width");
             ImGui::DragFloat("##tree_width", &treeWidth, 0.01f, 0.05f, 20.0f, "%.2f");
-            foliageRowLabel("Width Random");
+            ui::panelRow("Width Random");
             ImGui::SliderFloat("##tree_width_random", &treeWidthRandom, 0.0f, 1.0f, "%.2f");
             ImGui::EndDisabled();
-            foliageRowLabel("Random Tree Rotation");
+            ui::panelRow("Random Tree Rotation");
             ImGui::Checkbox("##tree_rotation", &randomRotation);
-            foliageRowLabel("Color Variation");
+            ui::panelRow("Color Variation");
             ImGui::SliderFloat("##tree_color", &colorVariation, 0.0f, 1.0f, "%.2f");
-            foliageRowLabel("Normal Alignment");
+            ui::panelRow("Normal Alignment");
             ImGui::SliderFloat("##tree_align", &normalAlignment, 0.0f, 1.0f, "%.2f");
-            foliageRowLabel("Spacing", "Closest two trees of a stroke may get, world units.");
+            ui::panelRow("Spacing", "Closest two trees of a stroke may get, world units.");
             ImGui::DragFloat("##tree_spacing", &spacing, 0.05f, 0.0f, 100.0f, "%.2f");
         }
         ImGui::EndTable();
@@ -837,23 +866,23 @@ void editor::TerrainFoliagePanel::drawDetails(SceneProject* sceneProject, Entity
                 CommandHandle::get(sceneProject->id)->addCommand(new PropertyCmd<Vector4>(project, sceneProject->id, entity, ComponentType::TerrainComponent, prefix + field, value));
             }
         };
-        if (ImGui::BeginTable("##detail_rows", 2, ImGuiTableFlags_SizingStretchProp)) {
-            foliageRowLabel("Min/Max Height", "Random height over the width scale.");
+        if (ui::beginPanelRows("##detail_rows", "Density Falloff Start")) {
+            ui::panelRow("Min/Max Height", "Random height over the width scale.");
             if (ImGui::DragFloatRange2("##detail_ratio", &layer.minHeightRatio, &layer.maxHeightRatio, 0.01f, 0.01f, 1.99f, "%.2f", "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
                 set("minHeightRatio", layer.minHeightRatio);
                 set("maxHeightRatio", layer.maxHeightRatio);
             }
-            foliageRowLabel("Healthy Color");
+            ui::panelRow("Healthy Color");
             colorRow("##detail_healthy", "Healthy Color", "healthyColor", layer.healthyColor);
-            foliageRowLabel("Dry Color");
+            ui::panelRow("Dry Color");
             colorRow("##detail_dry", "Dry Color", "dryColor", layer.dryColor);
-            foliageRowLabel("Noise Spread", "Noise cells per world unit between Dry and Healthy; 0 picks per instance.");
+            ui::panelRow("Noise Spread", "Noise cells per world unit between Dry and Healthy; 0 picks per instance.");
             if (ImGui::DragFloat("##detail_noise", &layer.noiseSpread, 0.005f, 0.0f, 10.0f, "%.3f")) set("noiseSpread", layer.noiseSpread);
-            foliageRowLabel("Bend Factor", "How far the wind moves it; 0 draws the variant without wind.");
+            ui::panelRow("Bend Factor", "How far the wind moves it; 0 draws the variant without wind.");
             if (ImGui::SliderFloat("##detail_bend", &layer.windBend, 0.0f, 1.0f, "%.2f")) set("windBend", layer.windBend);
-            foliageRowLabel("Density Falloff Start", "Share of the draw distance where it starts to thin.");
+            ui::panelRow("Density Falloff Start", "Share of the draw distance where it starts to thin.");
             if (ImGui::SliderFloat("##detail_falloff", &layer.densityFalloffStart, 0.0f, 1.0f, "%.2f")) set("densityFalloffStart", layer.densityFalloffStart);
-            foliageRowLabel("Far Density", "What it thins to at the draw distance.");
+            ui::panelRow("Far Density", "What it thins to at the draw distance.");
             if (ImGui::SliderFloat("##detail_far", &layer.farDensity, 0.0f, 1.0f, "%.2f")) set("farDensity", layer.farDensity);
             ImGui::EndTable();
         }

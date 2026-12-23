@@ -3969,6 +3969,11 @@ void ImGui::RenderTextWrapped(ImVec2 pos, const char* text, const char* text_end
 // FIXME-OPT: Since we have or calculate text_size we could coarse clip whole block immediately, especially for text above draw_list->DrawList.
 // Effectively as this is called from widget doing their own coarse clipping it's not very valuable presently. Next time function will take
 // better advantage of the render function taking size into account for coarse clipping.
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+// [JasperEngine patch] a text cut to its box on the CPU leaves no trace in the draw list: the layout audit hears of it here
+extern void ImGuiTestEngineHook_TextCut(ImGuiContext* ctx, const char* text, const char* text_end, const ImRect& box);
+#endif
+
 void ImGui::RenderTextClippedEx(ImDrawList* draw_list, const ImVec2& pos_min, const ImVec2& pos_max, const char* text, const char* text_display_end, const ImVec2* text_size_if_known, const ImVec2& align, const ImRect* clip_rect)
 {
     // Perform CPU side clipping for single clipped element to avoid using scissor state
@@ -3980,6 +3985,12 @@ void ImGui::RenderTextClippedEx(ImDrawList* draw_list, const ImVec2& pos_min, co
     bool need_clipping = (pos.x + text_size.x >= clip_max->x) || (pos.y + text_size.y >= clip_max->y);
     if (clip_rect) // If we had no explicit clipping rectangle then pos==clip_min
         need_clipping |= (pos.x < clip_min->x) || (pos.y < clip_min->y);
+
+#ifdef IMGUI_ENABLE_TEST_ENGINE
+    // [JasperEngine patch] measured again: a text RenderTextEllipsis shortened comes with its whole size
+    if (need_clipping && GImGui->TestEngineHookItems && CalcTextSize(text, text_display_end, false, 0.0f).x > clip_max->x - clip_min->x + 1.0f)
+        ImGuiTestEngineHook_TextCut(GImGui, text, text_display_end, ImRect(*clip_min, *clip_max));
+#endif
 
     // Align whole block. We should defer that to the better rendering function when we'll have support for individual line alignment.
     if (align.x > 0.0f) pos.x = ImMax(pos.x, pos.x + (pos_max.x - pos.x - text_size.x) * align.x);
@@ -12823,7 +12834,10 @@ void ImGui::SetTooltipV(const char* fmt, va_list args)
 {
     if (!BeginTooltipEx(ImGuiTooltipFlags_OverridePrevious, ImGuiWindowFlags_None))
         return;
+    // [JasperEngine patch] a long tooltip wraps at a readable measure, within the screen, instead of running off it
+    PushTextWrapPos(ImMin(GetFontSize() * 36.0f, GetMainViewport()->WorkSize.x - GetFontSize() * 2.0f));
     TextV(fmt, args);
+    PopTextWrapPos();
     EndTooltip();
 }
 

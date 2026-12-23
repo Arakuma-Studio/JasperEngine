@@ -162,4 +162,52 @@ TEST(UiLayoutAudit, ALabelWiderThanItsButtonIsFound) {
     EXPECT_EQ(labels[0].window, "Audit");
 }
 
+TEST(UiLayoutAudit, TextPastThePanelsEdgeIsFound) {
+    // a window's content is wider than it whether or not it can scroll there: only a horizontal
+    // scrollbar makes the rest reachable
+    AuditContext ui;
+    auto wide = [] { ImGui::TextUnformatted("WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"); };
+    EXPECT_EQ(ofKind(ui.frame(wide), "clipped").size(), 1u);
+    const auto scrolled = ui.frame([&wide] {
+        ImGui::BeginChild("##wide", ImVec2(300, 100), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+        wide();
+        ImGui::EndChild();
+    });
+    EXPECT_TRUE(ofKind(scrolled, "clipped").empty()) << describe(scrolled);
+}
+
+TEST(UiLayoutAudit, AValueCutByItsBoxIsFound) {
+    AuditContext ui;
+    UiLayoutAudit::setRecording(true);
+    const auto found = ui.frame([] {
+        ImGui::SetNextItemWidth(60);
+        if (ImGui::BeginCombo("##mode", "Screen Space - Overlay")) ImGui::EndCombo();
+        static float gravity = -9.8066f;
+        ImGui::SetNextItemWidth(20);
+        ImGui::DragFloat("##gravity", &gravity, 0.1f, 0.0f, 0.0f, "%.3f");
+        ImGui::SetNextItemWidth(200);
+        ImGui::DragFloat("##fits", &gravity);
+    });
+    const auto cut = ofKind(found, "cut");
+    ASSERT_EQ(cut.size(), 2u) << describe(found);
+    EXPECT_EQ(cut[0].text, "Screen Space - Overlay");
+    EXPECT_EQ(cut[1].text, "-9.807");
+}
+
+TEST(UiLayoutAudit, AWidgetPastThePanelsEdgeIsFound) {
+    AuditContext ui;
+    UiLayoutAudit::setRecording(true);
+    const auto found = ui.frame([] {
+        ImGui::Button("First", ImVec2(580, 0));
+        ImGui::SameLine();
+        ImGui::Button("Lost");
+        ImGui::BeginChild("##scrolls", ImVec2(200, 60), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+        ImGui::Button("Reachable", ImVec2(400, 0));
+        ImGui::EndChild();
+    });
+    const auto outside = ofKind(found, "outside");
+    ASSERT_EQ(outside.size(), 1u) << describe(found);
+    EXPECT_GT(outside[0].x0, 580.0f);
+}
+
 }

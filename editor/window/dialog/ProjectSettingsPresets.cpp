@@ -7,6 +7,7 @@
 // project history (PresetManagerCmd).
 
 #include "ProjectSettingsWindow.h"
+#include "settings/SettingsSearch.h"
 
 #include "Project.h"
 #include "Theme.h"
@@ -43,6 +44,11 @@ namespace {
 
 void ProjectSettingsWindow::drawPresetManagerSettings() {
     Project* project = m_project;
+    if (!ImGui::BeginChild("##PresetManagerPanel", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) {
+        ImGui::EndChild();
+        return;
+    }
+    settingsui::beginRow("editor.preset_manager");
     ImGui::TextWrapped("Default presets: Add Component (the Inspector and add_component) applies the first row of the component's type "
                        "whose filter matches the GameObject's name. Save presets from a component's Presets button.");
     ImGui::Spacing();
@@ -129,4 +135,5 @@ void ProjectSettingsWindow::drawPresetManagerSettings() {
     }
     ImGui::EndDisabled();
     if (playing) ImGui::TextDisabled("Stop Play to change the defaults.");
+    ImGui::EndChild();
 }

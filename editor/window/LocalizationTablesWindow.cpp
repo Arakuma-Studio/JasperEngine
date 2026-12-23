@@ -3,11 +3,13 @@
 
 #include "LocalizationTablesWindow.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Out.h"
 #include "Project.h"
 #include "command/CommandHistory.h"
+#include "external/IconsFontAwesome6.h"
 #include "localization/Localization.h"
 #include "localization/MessageFormat.h"
 #include "localization/StringTableCook.h"
@@ -28,6 +30,7 @@
 #include <optional>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -110,33 +113,81 @@ void LocalizationTablesWindow::drawTableList() {
         const l10n::StringTableSet& set = tables[i];
         std::string label = set.table.ns + "##table" + std::to_string(i);
         if (ImGui::Selectable(label.c_str(), selected == static_cast<int>(i))) selected = static_cast<int>(i);
-        if (ImGui::IsItemHovered()) {
-            std::string coverage;
-            for (const std::string& code : set.languages()) {
-                coverage += code + " " + std::to_string(static_cast<int>(set.coverage(code) * 100.0 + 0.5)) + "%  ";
-            }
-            ImGui::SetTooltip("%s\n%s", set.ownerRelative.c_str(), coverage.c_str());
-        }
+        tableTooltip(set);
     }
-    for (const std::string& error : errors) ImGui::TextColored(kMissing, "%s", error.c_str());
-    if (tables.empty()) textfit::wrappedDisabled("No String Tables: Create > Localization > String Table.");
+    for (const std::string& error : errors) textfit::wrappedColored(kMissing, error.c_str());
+}
+
+void LocalizationTablesWindow::tableTooltip(const l10n::StringTableSet& set) const {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) return;
+    std::string coverage;
+    for (const std::string& code : set.languages()) {
+        coverage += code + " " + std::to_string(static_cast<int>(set.coverage(code) * 100.0 + 0.5)) + "%  ";
+    }
+    ImGui::SetTooltip("%s\nTranslated: %s", set.ownerRelative.c_str(), coverage.c_str());
+}
+
+// The table list as one row, for a panel without room for it beside the grid
+void LocalizationTablesWindow::drawTablePicker() {
+    ImGui::SetNextItemWidth(-1.0f);
+    const bool open = ImGui::BeginCombo("##table", tables[selected].table.ns.c_str());
+    if (!open) tableTooltip(tables[selected]);
+    if (open) {
+        for (size_t i = 0; i < tables.size(); i++) {
+            if (ImGui::Selectable((tables[i].table.ns + "##table" + std::to_string(i)).c_str(), selected == static_cast<int>(i))) selected = static_cast<int>(i);
+            tableTooltip(tables[i]);
+        }
+        ImGui::EndCombo();
+    }
+    for (const std::string& error : errors) textfit::wrappedColored(kMissing, error.c_str());
+}
+
+void LocalizationTablesWindow::createTable() {
+    // beside the other tables of the project's assets, named and with the source language as the
+    // Project window's Create > Localization > String Table does
+    const fs::path directory = project->getAssetsPath();
+    fs::path owner = directory / "New String Table.stringtable";
+    for (int n = 1; fs::exists(owner); n++) owner = directory / ("New String Table " + std::to_string(n) + ".stringtable");
+    l10n::StringTableSet set;
+    std::string error;
+    std::string ns = l10n::namespaceFromStem(owner.stem().string());
+    for (int n = 2; !l10n::namespaceOwner(project->getProjectPath(), ns).empty(); n++) ns = l10n::namespaceFromStem(owner.stem().string()) + "_" + std::to_string(n);
+    if (!l10n::createTable(project->getProjectPath(), owner, ns, project->getLocalizationSettings().effectiveDefault(), set, error) ||
+        !l10n::commitSet(project, nullptr, set, "Create String Table " + set.table.ns, &error)) {
+        report("Create String Table", {error});
+        return;
+    }
+    open(owner);
 }
 
 void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
     drawToolbar(set);
     // Add Entry, Add Language, search and filters
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    responsive::Flow add;
+    // a name and its button stay together
+    const auto fieldAndButton = [&](float width, const char* button) {
+        const float room = add.fieldWidth(width + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(button));
+        add.next(room);
+        ImGui::SetNextItemWidth(std::max(responsive::em(3.0f), room - ImGui::GetStyle().ItemSpacing.x - textfit::buttonWidth(button)));
+    };
+    fieldAndButton(Theme::dpi(160.0f), "Add Entry");
     ImGui::InputTextWithHint("##newKey", "menu.play", newKey, sizeof(newKey));
+    ImGui::SetItemTooltip("The new entry's key: lower-case words joined with dots");
     ImGui::SameLine();
-    ImGui::BeginDisabled(!l10n::isValidKey(newKey) || set.table.find(newKey));
+    const bool keyTaken = set.table.find(newKey) != nullptr;
+    ImGui::BeginDisabled(!l10n::isValidKey(newKey) || keyTaken);
     if (ImGui::Button("Add Entry")) {
         apply(l10n::Json::array({{{"op", "set"}, {"key", newKey}, {"text", ""}}}), "Add Entry " + std::string(newKey));
         newKey[0] = '\0';
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", keyTaken ? "The table has this key already" : l10n::isValidKey(newKey) ? "Add this key to the table"
+                                : "Type a key first: a-z, 0-9, dots, dashes and underscores");
+    }
+    fieldAndButton(Theme::dpi(80.0f), "Add Language");
     ImGui::InputTextWithHint("##newLanguage", "de", newLanguage, sizeof(newLanguage));
+    ImGui::SetItemTooltip("A language code: de, fr, pt-BR");
     ImGui::SameLine();
     ImGui::BeginDisabled(!TitleArtLanguage::isValid(newLanguage));
     if (ImGui::Button("Add Language")) {
@@ -144,29 +195,60 @@ void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
         newLanguage[0] = '\0';
     }
     ImGui::EndDisabled();
-    ImGui::SetNextItemWidth(Theme::dpi(200.0f));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled) && !TitleArtLanguage::isValid(newLanguage)) {
+        ImGui::SetTooltip("Type a language code first: de, fr, pt-BR");
+    }
+    responsive::Flow filters;
+    const float searchWidth = filters.fieldWidth(Theme::dpi(200.0f));
+    filters.next(searchWidth);
+    ImGui::SetNextItemWidth(searchWidth);
     ImGui::InputTextWithHint("##search", "Search keys and texts", search, sizeof(search));
-    ImGui::SameLine();
+    filters.nextCheckbox("Missing");
     ImGui::Checkbox("Missing", &filterMissing);
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Only entries a language has no text for");
+    filters.nextCheckbox("Needs Review");
     ImGui::Checkbox("Needs Review", &filterReview);
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Only entries whose source text changed since a translation was written");
+    filters.nextCheckbox("Over Length");
     ImGui::Checkbox("Over Length", &filterOverLength);
+    ImGui::SetItemTooltip("Only entries with a text longer than their Max");
 
     const std::vector<std::string> languages = set.languages();
-    const int columns = 3 + static_cast<int>(languages.size()) + (pseudoPreview ? 1 : 0) + 1;
-    std::string removeKey;
-    if (ImGui::BeginTable("##grid", columns, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
-                                             ImGuiTableFlags_ScrollY | ImGuiTableFlags_Hideable)) {
-        ImGui::TableSetupScrollFreeze(1, 1);
-        ImGui::TableSetupColumn("Key");
-        ImGui::TableSetupColumn("Context");
-        ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(40.0f));
-        for (const std::string& code : languages) {
-            ImGui::TableSetupColumn((code == set.table.sourceLanguage ? code + " (source)" : code).c_str());
+    // a narrow panel shows one language at a time, with the source text over a translation
+    const bool narrow = ImGui::GetContentRegionAvail().x < responsive::em(34.0f);
+    if (std::find(languages.begin(), languages.end(), shownLanguage) == languages.end()) shownLanguage = set.table.sourceLanguage;
+    if (narrow) {
+        const auto name = [&](const std::string& code) { return code == set.table.sourceLanguage ? code + " (source)" : code; };
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool open = ImGui::BeginCombo("##language", ("Language: " + name(shownLanguage)).c_str());
+        if (!open) ImGui::SetItemTooltip("The language shown below; a wider panel shows them side by side");
+        if (open) {
+            for (const std::string& code : languages) {
+                if (ImGui::Selectable(name(code).c_str(), code == shownLanguage)) shownLanguage = code;
+            }
+            ImGui::EndCombo();
         }
-        if (pseudoPreview) ImGui::TableSetupColumn("en-XA (Pseudo)");
-        ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(60.0f));
+    }
+    const std::vector<std::string> shown = narrow ? std::vector<std::string>{shownLanguage} : languages;
+    const int columns = narrow ? 2 + (pseudoPreview ? 1 : 0) : 4 + static_cast<int>(languages.size()) + (pseudoPreview ? 1 : 0);
+    std::string removeKey;
+    const float languageEms = 10.5f;
+    // past the room its columns need, the grid scrolls sideways and the key stays in view
+    const float inner = narrow ? 0.0f : responsive::tableInnerWidth(responsive::em(8.0f + 6.0f + 3.0f + 4.0f + languageEms * static_cast<float>(shown.size() + (pseudoPreview ? 1 : 0))));
+    if (ImGui::BeginTable(narrow ? "##gridNarrow" : "##grid", columns, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable |
+                                             ImGuiTableFlags_ScrollY | ImGuiTableFlags_Hideable | (inner > 0.0f ? ImGuiTableFlags_ScrollX : 0),
+                          ImVec2(0.0f, std::max(responsive::em(8.0f), ImGui::GetContentRegionAvail().y)), inner)) {
+        ImGui::TableSetupScrollFreeze(narrow ? 0 : 1, 1);
+        ImGui::TableSetupColumn("Key", ImGuiTableColumnFlags_WidthStretch, narrow ? 6.0f : 8.0f);
+        if (!narrow) {
+            ImGui::TableSetupColumn("Context", ImGuiTableColumnFlags_WidthStretch, 6.0f);
+            ImGui::TableSetupColumn("Max", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(40.0f));
+        }
+        for (const std::string& code : shown) {
+            ImGui::TableSetupColumn((code == set.table.sourceLanguage ? code + " (source)" : code).c_str(), ImGuiTableColumnFlags_WidthStretch, languageEms);
+        }
+        if (pseudoPreview) ImGui::TableSetupColumn("en-XA (Pseudo)", ImGuiTableColumnFlags_WidthStretch, languageEms);
+        if (!narrow) ImGui::TableSetupColumn("##actions", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth("Remove"));
         ImGui::TableHeadersRow();
         for (const l10n::TableEntry& entry : set.table.entries) {
             bool match = containsText(entry.key, search) || containsText(entry.text, search);
@@ -185,90 +267,124 @@ void LocalizationTablesWindow::drawGrid(l10n::StringTableSet& set) {
             ImGui::PushID(entry.key.c_str());
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (ImGui::Selectable(entry.key.c_str(), selectedKey == entry.key)) selectedKey = entry.key;
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(entry.context.c_str());
-            ImGui::TableNextColumn();
-            if (entry.maxChars > 0) ImGui::Text("%d", entry.maxChars);
-            for (const std::string& code : languages) {
+            const std::string keyShown = textfit::line(entry.key, ImGui::GetContentRegionAvail().x) + "##key";
+            if (ImGui::Selectable(keyShown.c_str(), selectedKey == entry.key)) selectedKey = entry.key;
+            ImGui::SetItemTooltip("%s%s%s", entry.key.c_str(), entry.context.empty() ? "" : "\n", entry.context.c_str());
+            if (ImGui::BeginPopupContextItem("##keyMenu")) {
+                selectedKey = entry.key;
+                if (ImGui::MenuItem("Copy Key")) ImGui::SetClipboardText((set.table.ns + "." + entry.key).c_str());
+                if (ImGui::MenuItem("Remove")) removeKey = entry.key;
+                ImGui::EndPopup();
+            }
+            if (!narrow) {
+                ImGui::TableNextColumn();
+                ImGui::TextWrapped("%s", entry.context.c_str());
+                ImGui::TableNextColumn();
+                if (entry.maxChars > 0) ImGui::Text("%d", entry.maxChars);
+            }
+            for (const std::string& code : shown) {
                 ImGui::TableNextColumn();
                 ImGui::PushID(code.c_str());
-                const bool source = code == set.table.sourceLanguage;
-                std::string text = entry.text;
-                bool missing = false, review = false;
-                if (!source) {
-                    const auto& doc = set.translations.at(code);
-                    const auto found = doc.entries.find(entry.key);
-                    missing = found == doc.entries.end() || found->second.text.empty();
-                    if (!missing) {
-                        text = found->second.text;
-                        review = found->second.status == "needs_review" || found->second.sourceHash != l10n::sourceHash(entry.text);
-                    } else {
-                        text.clear();
-                    }
-                }
-                if (missing) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(kMissing.x, kMissing.y, kMissing.z, 0.35f)));
-                else if (review) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(kReview.x, kReview.y, kReview.z, 0.35f)));
-                const bool editing = editKey == entry.key && editLanguage == code;
-                char cell[4096];
-                std::snprintf(cell, sizeof(cell), "%s", (editing ? editBuffer : text).c_str());
-                ImGui::SetNextItemWidth(-1.0f);
-                const bool changed = ImGui::InputTextMultiline("##cell", cell, sizeof(cell), ImVec2(-1.0f, ImGui::GetTextLineHeight() * 2.2f));
-                const std::string buffer = cell;
-                if (ImGui::IsItemActivated()) {
-                    editKey = entry.key;
-                    editLanguage = code;
-                    editBuffer = text;
-                    editSession++;
-                }
-                if (changed && editKey == entry.key && editLanguage == code) {
-                    editBuffer = buffer;
-                    jasperengine::l10n::MessageError problem;
-                    editProblem = jasperengine::l10n::MessageFormat::validate(buffer, &problem)
-                                      ? std::string()
-                                      : "column " + std::to_string(jasperengine::l10n::MessageFormat::column(buffer, problem.offset)) + ": " + problem.message;
-                    // a valid text is written as typed, one undo step per typing session
-                    if (editProblem.empty()) {
-                        l10n::Json op = {{"op", "set"}, {"key", entry.key}, {"text", buffer}};
-                        if (!source) op["language"] = code;
-                        apply(l10n::Json::array({op}), "Edit " + set.table.ns + "." + entry.key + " (" + code + ")",
-                              "cell:" + set.ownerRelative + ":" + entry.key + ":" + code + ":" + std::to_string(editSession));
-                    }
-                }
-                if (ImGui::IsItemDeactivated() && editKey == entry.key && editLanguage == code) {
-                    editKey.clear();
-                    editLanguage.clear();
-                    editProblem.clear();
-                }
-                if (entry.maxChars > 0 && codePointCount(text) > static_cast<size_t>(entry.maxChars)) {
-                    ImGui::TextColored(kMissing, "%zu/%d", codePointCount(text), entry.maxChars);
-                }
-                if (editing && !editProblem.empty()) ImGui::TextColored(kMissing, "%s", editProblem.c_str());
-                if (ImGui::SmallButton("Insert Plural")) {
-                    l10n::Json op = {{"op", "set"}, {"key", entry.key}, {"text", l10n::pluralSkeleton(code)}};
-                    if (!source) op["language"] = code;
-                    apply(l10n::Json::array({op}), "Insert Plural " + set.table.ns + "." + entry.key + " (" + code + ")");
-                }
-                if (review) {
-                    ImGui::SameLine();
-                    if (ImGui::SmallButton("Mark Reviewed")) {
-                        apply(l10n::Json::array({{{"op", "mark_reviewed"}, {"key", entry.key}, {"language", code}}}),
-                              "Mark Reviewed " + set.table.ns + "." + entry.key + " (" + code + ")");
-                    }
-                }
+                if (narrow && code != set.table.sourceLanguage) textfit::wrappedDisabled(entry.text.c_str());
+                drawCell(set, entry, code, !narrow);
                 ImGui::PopID();
             }
             if (pseudoPreview) {
                 ImGui::TableNextColumn();
                 ImGui::TextWrapped("%s", Localization::pseudoLocalize(entry.text, "en-XA", set.table.sourceLanguage).c_str());
             }
-            ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Remove")) removeKey = entry.key;
+            if (!narrow) {
+                ImGui::TableNextColumn();
+                if (ImGui::SmallButton("Remove")) removeKey = entry.key;
+            }
             ImGui::PopID();
         }
         ImGui::EndTable();
     }
+    // after the rows: an edit replaces the table they are drawn from
+    for (const PendingEdit& edit : std::exchange(pendingEdits, {})) apply(edit.ops, edit.label, edit.mergeKey);
     if (!removeKey.empty()) apply(l10n::Json::array({{{"op", "remove"}, {"key", removeKey}}}), "Remove " + set.table.ns + "." + removeKey);
+}
+
+// One language's text of an entry; roomy: Insert Plural shows on every row
+void LocalizationTablesWindow::drawCell(const l10n::StringTableSet& set, const l10n::TableEntry& entry, const std::string& code, bool roomy) {
+    const bool source = code == set.table.sourceLanguage;
+    std::string text = entry.text;
+    bool missing = false, review = false, pluralPicked = false;
+    if (!source) {
+        const auto& doc = set.translations.at(code);
+        const auto found = doc.entries.find(entry.key);
+        missing = found == doc.entries.end() || found->second.text.empty();
+        if (!missing) {
+            text = found->second.text;
+            review = found->second.status == "needs_review" || found->second.sourceHash != l10n::sourceHash(entry.text);
+        } else {
+            text.clear();
+        }
+    }
+    if (missing) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(kMissing.x, kMissing.y, kMissing.z, 0.35f)));
+    else if (review) ImGui::TableSetBgColor(ImGuiTableBgTarget_CellBg, ImGui::GetColorU32(ImVec4(kReview.x, kReview.y, kReview.z, 0.35f)));
+    const bool editing = editKey == entry.key && editLanguage == code;
+    char cell[4096];
+    std::snprintf(cell, sizeof(cell), "%s", (editing ? editBuffer : text).c_str());
+    ImGui::SetNextItemWidth(-1.0f);
+    const bool changed = ImGui::InputTextMultiline("##cell", cell, sizeof(cell), ImVec2(-1.0f, ImGui::GetTextLineHeight() * 2.0f + ImGui::GetStyle().FramePadding.y * 2.0f),
+                                                      ImGuiInputTextFlags_WordWrap);
+    const std::string buffer = cell;
+    if (ImGui::IsItemActivated()) {
+        editKey = entry.key;
+        editLanguage = code;
+        editBuffer = text;
+        selectedKey = entry.key;
+        editSession++;
+    }
+    if (changed && editKey == entry.key && editLanguage == code) {
+        editBuffer = buffer;
+        jasperengine::l10n::MessageError problem;
+        editProblem = jasperengine::l10n::MessageFormat::validate(buffer, &problem)
+                          ? std::string()
+                          : "column " + std::to_string(jasperengine::l10n::MessageFormat::column(buffer, problem.offset)) + ": " + problem.message;
+        // a valid text is written as typed, one undo step per typing session
+        if (editProblem.empty()) {
+            l10n::Json op = {{"op", "set"}, {"key", entry.key}, {"text", buffer}};
+            if (!source) op["language"] = code;
+            pendingEdits.push_back({l10n::Json::array({op}), "Edit " + set.table.ns + "." + entry.key + " (" + code + ")",
+                  "cell:" + set.ownerRelative + ":" + entry.key + ":" + code + ":" + std::to_string(editSession)});
+        }
+    }
+    if (ImGui::IsItemDeactivated() && editKey == entry.key && editLanguage == code) {
+        editKey.clear();
+        editLanguage.clear();
+        editProblem.clear();
+    }
+    if (ImGui::BeginPopupContextItem("##cellMenu")) {
+        if (ImGui::MenuItem("Insert Plural")) pluralPicked = true;
+        ImGui::EndPopup();
+    }
+    if (entry.maxChars > 0 && codePointCount(text) > static_cast<size_t>(entry.maxChars)) {
+        ImGui::TextColored(kMissing, "%zu/%d", codePointCount(text), entry.maxChars);
+    }
+    if (editing && !editProblem.empty()) textfit::wrappedColored(kMissing, editProblem.c_str());
+    responsive::Flow buttons;
+    bool plural = false;
+    // where there is room for it on every row, else on the row being edited and in the cell's menu
+    if ((roomy && ImGui::GetContentRegionAvail().x >= textfit::buttonWidth("Insert Plural")) || selectedKey == entry.key) {
+        buttons.nextSmallButton("Insert Plural");
+        plural = ImGui::SmallButton("Insert Plural");
+        ImGui::SetItemTooltip("Replace the text with this language's plural forms (one, other...)");
+    }
+    if (review) {
+        buttons.nextSmallButton("Mark Reviewed");
+        if (ImGui::SmallButton("Mark Reviewed")) {
+            pendingEdits.push_back({l10n::Json::array({{{"op", "mark_reviewed"}, {"key", entry.key}, {"language", code}}}),
+                                    "Mark Reviewed " + set.table.ns + "." + entry.key + " (" + code + ")", {}});
+        }
+    }
+    if (plural || pluralPicked) {
+        l10n::Json op = {{"op", "set"}, {"key", entry.key}, {"text", l10n::pluralSkeleton(code)}};
+        if (!source) op["language"] = code;
+        pendingEdits.push_back({l10n::Json::array({op}), "Insert Plural " + set.table.ns + "." + entry.key + " (" + code + ")", {}});
+    }
 }
 
 void LocalizationTablesWindow::openMisses() {
@@ -284,13 +400,44 @@ void LocalizationTablesWindow::report(const std::string& title, std::vector<std:
 
 void LocalizationTablesWindow::drawToolbar(l10n::StringTableSet& set) {
     const std::string global = selectedKey.empty() ? std::string() : set.table.ns + "." + selectedKey;
-    ImGui::BeginDisabled(selectedKey.empty() || !set.table.find(selectedKey));
-    if (ImGui::Button("Rename Key...")) {
+    const bool hasKey = !selectedKey.empty() && set.table.find(selectedKey);
+    // one row: what does not fit goes into its menu. The popups open below, in this window's id
+    bool rename = false, find = false, import = false, exportTable = false;
+    responsive::OverflowBar bar("##l10nToolbar");
+    const auto button = [&](const char* label, int priority, bool enabled, const char* why, bool* pressed) {
+        bar.add(textfit::buttonWidth(label), priority,
+                [=]() {
+                    ImGui::BeginDisabled(!enabled);
+                    if (ImGui::Button(label)) *pressed = true;
+                    ImGui::EndDisabled();
+                    if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why);
+                },
+                [=]() {
+                    if (ImGui::MenuItem(label, nullptr, false, enabled)) *pressed = true;
+                    if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why);
+                });
+    };
+    const char* needsKey = "Click a key in the table first";
+    button("Rename Key...", 1, hasKey, needsKey, &rename);
+    button("Find References", 1, hasKey, needsKey, &find);
+    button("Import...", 3, true, "", &import);
+    button("Export...", 3, true, "", &exportTable);
+    const char* pseudoTooltip = "A test column: the source text accented, 40% longer and in brackets, to see what a longer language does to the layout.";
+    bar.add(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Pseudo Preview").x, 2,
+            [&]() {
+                ImGui::Checkbox("Pseudo Preview", &pseudoPreview);
+                ImGui::SetItemTooltip("%s", pseudoTooltip);
+            },
+            [&]() {
+                ImGui::MenuItem("Pseudo Preview", nullptr, &pseudoPreview);
+                ImGui::SetItemTooltip("%s", pseudoTooltip);
+            });
+    bar.draw();
+    if (rename) {
         std::snprintf(renameTo, sizeof(renameTo), "%s", selectedKey.c_str());
         ImGui::OpenPopup("Rename Key##l10n");
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Find References")) {
+    if (find) {
         std::vector<std::string> lines;
         for (const l10n::KeyReference& reference : l10n::findReferences(project->getProjectPath(), global)) {
             lines.push_back(reference.file + ":" + std::to_string(reference.line) + " (" + reference.kind + ")");
@@ -298,18 +445,12 @@ void LocalizationTablesWindow::drawToolbar(l10n::StringTableSet& set) {
         if (lines.empty()) lines.push_back("No HTML, scene or script names " + global + ".");
         report("References to " + global, lines);
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Import...")) ImGui::OpenPopup("Import##l10n");
-    ImGui::SameLine();
-    if (ImGui::Button("Export...")) {
+    if (import) ImGui::OpenPopup("Import##l10n");
+    if (exportTable) {
         exportLanguages.clear();
         for (const auto& entry : set.translations) exportLanguages.push_back(entry.first);
         ImGui::OpenPopup("Export##l10n");
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Pseudo Preview", &pseudoPreview);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("An en-XA column: the source accented, 40%% longer and bracketed, as the pseudo-locale shows it.");
 
     // Rename Key: the table and its translations, one undo step; the references it leaves are listed
     if (ImGui::BeginPopup("Rename Key##l10n")) {
@@ -334,7 +475,7 @@ void LocalizationTablesWindow::drawToolbar(l10n::StringTableSet& set) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::EndDisabled();
-        if (!valid && renameTo[0]) ImGui::TextDisabled("a new key of [a-z0-9_.-], not in the table");
+        if (!valid && renameTo[0]) textfit::wrappedDisabled("Use a-z, 0-9, dots, dashes and underscores, and a key the table does not have yet.");
         ImGui::EndPopup();
     }
 
@@ -414,10 +555,25 @@ void LocalizationTablesWindow::drawDialogs(l10n::StringTableSet&) {
         ImGui::OpenPopup("Localization##l10nReport");
         openDialog = false;
     }
+    // as wide as its lines, up to a readable width; a long list scrolls inside the screen
+    const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
     if (ImGui::BeginPopup("Localization##l10nReport")) {
         ImGui::TextUnformatted(dialogTitle.c_str());
         ImGui::Separator();
-        for (const std::string& line : dialogLines) ImGui::TextUnformatted(line.c_str());
+        const float widest = std::min(responsive::em(40.0f), screen.x * 0.8f);
+        float width = 0.0f;
+        float height = 0.0f;
+        for (const std::string& line : dialogLines) {
+            const ImVec2 size = ImGui::CalcTextSize(line.c_str(), nullptr, false, widest);
+            width = std::max(width, size.x);
+            height += size.y + ImGui::GetStyle().ItemSpacing.y;
+        }
+        if (ImGui::BeginChild("##lines", ImVec2(width + ImGui::GetStyle().ScrollbarSize, std::min(height, screen.y * 0.6f)))) {
+            ImGui::PushTextWrapPos(width + 1.0f);
+            for (const std::string& line : dialogLines) ImGui::TextUnformatted(line.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::EndChild();
         if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -474,8 +630,9 @@ void LocalizationTablesWindow::drawMisses() {
                         report("Extract to Table", {key.empty() ? "Not extracted: " + error : "Added " + key + " and data-l10n-id on " + where + " in " + document->filename + "."});
                         dirty = true;
                     }
-                    ImGui::SameLine();
-                    ImGui::Text("%s  %s: \"%s\"", document->filename.c_str(), where.c_str(), text.c_str());
+                    const std::string line = document->filename + "  " + where + ": \"" + text + "\"";
+                    if (ImGui::GetContentRegionAvail().x > ImGui::GetItemRectSize().x + responsive::em(16.0f)) ImGui::SameLine();
+                    ImGui::TextWrapped("%s", line.c_str());
                     ImGui::PopID();
                 }
             }
@@ -484,10 +641,13 @@ void LocalizationTablesWindow::drawMisses() {
     }
     const std::vector<Localization::Miss> misses = Localization::getMisses();
     if (misses.empty()) {
-        textfit::wrappedDisabled("No misses this Play (untranslated, unknown or stale keys appear here while playing).");
+        responsive::emptyState(nullptr, "Nothing missing", "Texts without a translation, unknown keys and outdated translations are listed here while the game plays.");
         return;
     }
-    if (ImGui::BeginTable("##misses", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+    const float inner = responsive::tableInnerWidth(responsive::em(36.0f));
+    if (ImGui::BeginTable("##misses", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | (inner > 0.0f ? ImGuiTableFlags_ScrollX : 0),
+                          ImVec2(0.0f, 0.0f), inner)) {
+        ImGui::TableSetupScrollFreeze(1, 1);
         ImGui::TableSetupColumn("Key");
         ImGui::TableSetupColumn("Language");
         ImGui::TableSetupColumn("Kind");
@@ -524,8 +684,19 @@ void LocalizationTablesWindow::show() {
     if (dirty) reload();
     if (ImGui::BeginTabBar("##localizationTabs")) {
         if (ImGui::BeginTabItem("Tables")) {
-            if (ImGui::BeginTable("##layout", 2, ImGuiTableFlags_Resizable)) {
-                ImGui::TableSetupColumn("##list", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(160.0f));
+            const bool hasTable = selected >= 0 && selected < static_cast<int>(tables.size());
+            if (!hasTable) {
+                for (const std::string& error : errors) textfit::wrappedColored(kMissing, error.c_str());
+                if (responsive::emptyState(ICON_FA_LANGUAGE, "No String Tables", "A String Table holds the game's texts by key, with a column for every language.",
+                                           {"Create String Table"}) == 0) createTable();
+                l10n::StringTableSet none;
+                drawDialogs(none);
+            } else if (ImGui::GetContentRegionAvail().x < responsive::em(50.0f)) {
+                if (tables.size() > 1 || !errors.empty()) drawTablePicker();
+                drawGrid(tables[selected]);
+                drawDialogs(tables[selected]);
+            } else if (ImGui::BeginTable("##layout", 2, ImGuiTableFlags_Resizable)) {
+                ImGui::TableSetupColumn("##list", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(130.0f));
                 ImGui::TableSetupColumn("##grid");
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();

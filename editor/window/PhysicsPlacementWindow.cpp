@@ -15,8 +15,10 @@
 #include "util/Angle.h"
 #include "util/TextFit.h"
 #include "util/UIUtils.h"
+#include "widget/PanelRows.h"
 #include "window/MainToolbar.h"
 #include "window/TerrainEditWindow.h"
+#include "window/ViewOverlays.h"
 
 #include "imgui_internal.h"
 
@@ -92,15 +94,7 @@ namespace {
     void propertyRow(const char* label, const char* tooltip, bool dim = false){
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        if (dim){
-            ImGui::TextDisabled("%s", label);
-        }else{
-            ImGui::TextUnformatted(label);
-        }
-        if (tooltip){
-            ImGui::SetItemTooltip("%s", tooltip);
-        }
+        editor::ui::panelLabel(label, tooltip, dim);
         ImGui::TableSetColumnIndex(1);
         ImGui::SetNextItemWidth(-1.0f);
     }
@@ -574,7 +568,7 @@ void editor::PhysicsPlacementWindow::drawSceneBadge(uint32_t sceneId) const{
                           "Hold Space to drop, Shift-drag a selected object to snap, Esc to cancel.");
 }
 
-void editor::PhysicsPlacementWindow::drawSceneHud(uint32_t sceneId, ImDrawList* drawList, const ImVec2& canvasMin, const ImVec2& canvasMax,
+void editor::PhysicsPlacementWindow::drawSceneHud(uint32_t sceneId, ImDrawList* drawList, ViewOverlays& overlays,
                                                   const std::function<bool(const Vector3&, ImVec2&)>& projectPoint) const{
     if (!isShownInScene(sceneId)){
         return;
@@ -635,29 +629,32 @@ void editor::PhysicsPlacementWindow::drawSceneHud(uint32_t sceneId, ImDrawList* 
     // as wide as the longest line, but within the canvas: a longer line (a status with a note,
     // "… · too many contacts: place fewer objects at once") wraps instead of being cut off
     const ImVec2 pad = Theme::dpi(ImVec2(10.0f, 8.0f));
-    const float margin = Theme::dpi(8.0f);
-    const float maxTextWidth = std::max(Theme::dpi(80.0f), (canvasMax.x - canvasMin.x) - margin * 2.0f - pad.x * 2.0f);
-    float textWidth = 0.0f;
-    for (const auto& line : lines) textWidth = std::max(textWidth, ImGui::CalcTextSize(line.first.c_str()).x);
-    textWidth = std::min(textWidth, maxTextWidth);
+    const float maxTextWidth = std::max(Theme::dpi(80.0f), overlays.maxWidth() - pad.x * 2.0f);
     const float lineSpacing = ImGui::GetStyle().ItemSpacing.y;
-    std::vector<float> lineHeights;
-    float textHeight = 0.0f;
-    for (const auto& line : lines){
-        lineHeights.push_back(ImGui::CalcTextSize(line.first.c_str(), nullptr, false, textWidth).y);
-        textHeight += lineHeights.back();
-    }
-    textHeight += lineSpacing * (float)(lines.size() - 1);
-    const ImVec2 boxSize(textWidth + pad.x * 2.0f, textHeight + pad.y * 2.0f);
-    const ImVec2 boxMin(canvasMin.x + margin, canvasMin.y + margin);
-
-    drawList->PushClipRect(canvasMin, canvasMax, true);
-    drawList->AddRectFilled(boxMin, ImVec2(boxMin.x + boxSize.x, boxMin.y + boxSize.y), HUD_BACKGROUND, Theme::dpi(3.0f));
-    float y = boxMin.y + pad.y;
-    for (size_t i = 0; i < lines.size(); i++){
-        drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(boxMin.x + pad.x, y), lines[i].second,
-                          lines[i].first.c_str(), nullptr, textWidth);
-        y += lineHeights[i] + lineSpacing;
+    drawList->PushClipRect(overlays.min(), overlays.max(), true);
+    // a view without room for them all keeps what the tool is and what it does now
+    for (const size_t count : {lines.size(), size_t(2)}){
+        float textWidth = 0.0f;
+        for (size_t i = 0; i < count; i++) textWidth = std::max(textWidth, ImGui::CalcTextSize(lines[i].first.c_str()).x);
+        textWidth = std::min(textWidth, maxTextWidth);
+        std::vector<float> lineHeights;
+        float textHeight = 0.0f;
+        for (size_t i = 0; i < count; i++){
+            lineHeights.push_back(ImGui::CalcTextSize(lines[i].first.c_str(), nullptr, false, textWidth).y);
+            textHeight += lineHeights.back();
+        }
+        textHeight += lineSpacing * (float)(count - 1);
+        const ImVec2 boxSize(textWidth + pad.x * 2.0f, textHeight + pad.y * 2.0f);
+        const std::optional<ImVec2> boxMin = overlays.place(OverlayAnchor::TopLeft, boxSize);
+        if (!boxMin) continue;
+        drawList->AddRectFilled(*boxMin, ImVec2(boxMin->x + boxSize.x, boxMin->y + boxSize.y), HUD_BACKGROUND, Theme::dpi(3.0f));
+        float y = boxMin->y + pad.y;
+        for (size_t i = 0; i < count; i++){
+            drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(boxMin->x + pad.x, y), lines[i].second,
+                              lines[i].first.c_str(), nullptr, textWidth);
+            y += lineHeights[i] + lineSpacing;
+        }
+        break;
     }
 
     // labels at their world points: why an object can't move, how far the surroundings are
@@ -800,13 +797,16 @@ void editor::PhysicsPlacementWindow::drawCacheRow(){
     }
     const char* clearLabel = "Clear##physics_cache_clear";
     const float clearWidth = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    // Clear at the cell's right edge, after the text
+    // Clear at the cell's right edge, after the text, or under it where both do not fit
     const float cellStart = ImGui::GetCursorPosX();
     const float cellWidth = ImGui::GetContentRegionAvail().x;
+    const bool clearFits = ImGui::CalcTextSize(text.c_str()).x + ImGui::GetStyle().ItemSpacing.x + clearWidth <= cellWidth;
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(text.c_str());
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), cellStart + cellWidth - clearWidth));
+    ImGui::TextWrapped("%s", text.c_str());
+    if (clearFits){
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(cellStart + cellWidth - clearWidth);
+    }
     ImGui::BeginDisabled(entries == 0 && pending == 0);
     if (ImGui::Button(clearLabel)){
         Project* owner = project;
@@ -848,17 +848,24 @@ void editor::PhysicsPlacementWindow::drawPanel(){
         }
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Physics (G): Move, Rotate and Scale simulate in 3D scenes");
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
+        std::string text = "Press G in the Scene view";
         if (shown){
             const SceneSession* sceneSession = findSession(sceneId);
-            ImGui::TextUnformatted(sceneSession ? sceneSession->session->getHud().status.c_str() : "Ready");
+            text = sceneSession ? sceneSession->session->getHud().status : std::string("Ready");
         }else if (project->isAnyScenePlaying()){
-            ImGui::TextDisabled("Not in Play mode");
+            text = "Not in Play mode";
         }else if (sceneProject && sceneProject->sceneType != SceneType::SCENE_3D){
-            ImGui::TextDisabled("3D scenes only");
+            text = "3D scenes only";
+        }
+        // beside the button, or under it in a narrow panel
+        if (ImGui::GetItemRectSize().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(text.c_str()).x <= ImGui::GetContentRegionAvail().x){
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+        }
+        if (shown){
+            ImGui::TextWrapped("%s", text.c_str());
         }else{
-            ImGui::TextDisabled("Press G in the Scene view");
+            editor::textfit::wrappedDisabled(text.c_str());
         }
     }
     ImGui::Spacing();
@@ -879,12 +886,12 @@ void editor::PhysicsPlacementWindow::drawPanel(){
         changed |= ImGui::Checkbox("##settle_on_release", &s.settleOnRelease);
         propertyRow("Keep formation", "A multi-selection keeps its layout while it moves.");
         changed |= ImGui::Checkbox("##keep_formation", &s.keepFormation);
-        propertyRow("Push neighbours", "Small unselected objects near the selection can be knocked about (and are committed with it).");
+        propertyRow("Push neighbors", "Small unselected objects near the selection can be knocked about (and are committed with it).");
         changed |= ImGui::Checkbox("##push_neighbours", &s.pushNeighbours);
-        propertyRow("Rotate about", "Rotate (E): the selection turns rigidly about its centre, or each object about its own.");
+        propertyRow("Rotate about", "Rotate (E): the selection turns rigidly about its center, or each object about its own.");
         {
             int pivot = (int)s.rotatePivot;
-            const char* labels[] = {"Group centre", "Each object"};
+            const char* labels[] = {"Group center", "Each object"};
             if (segmentedButtons("rotate_pivot", pivot, labels, nullptr, 2)){
                 s.rotatePivot = (PlacementRotatePivot)pivot;
                 changed = true;
@@ -894,14 +901,17 @@ void editor::PhysicsPlacementWindow::drawPanel(){
         // Gravity: the vector, a Down shortcut and its strength
         propertyRow("Gravity", "Drop (hold Space) and settling pull this way, in m/s\xC2\xB2.");
         {
+            // Down beside the vector while its three numbers can be read there, else under it
             const float downWidth = ImGui::CalcTextSize("Down").x + ImGui::GetStyle().FramePadding.x * 2.0f;
-            ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - downWidth - ImGui::GetStyle().ItemSpacing.x));
+            const float beside = ImGui::GetContentRegionAvail().x - downWidth - ImGui::GetStyle().ItemSpacing.x;
+            const bool downFits = beside >= ImGui::CalcTextSize("-00.00").x * 3.0f + ImGui::GetStyle().FramePadding.x * 6.0f + ImGui::GetStyle().ItemInnerSpacing.x * 2.0f;
+            ImGui::SetNextItemWidth(downFits ? beside : -1.0f);
             float gravity[3] = {s.gravity.x, s.gravity.y, s.gravity.z};
             if (ImGui::DragFloat3("##gravity", gravity, 0.05f, Limits::gravityComponent.min, Limits::gravityComponent.max, "%.2f", ImGuiSliderFlags_AlwaysClamp)){
                 s.gravity = Vector3(gravity[0], gravity[1], gravity[2]);
                 changed = true;
             }
-            ImGui::SameLine();
+            if (downFits) ImGui::SameLine();
             if (ImGui::Button("Down##gravity_down")){
                 s.gravity = Vector3(0.0f, -std::max(s.gravity.length(), 0.0f), 0.0f);
                 if (s.gravity.y == 0.0f){
@@ -981,7 +991,7 @@ void editor::PhysicsPlacementWindow::drawPanel(){
                 if (pending > 0){
                     summary += " \xC2\xB7 baking " + std::to_string(pending);
                 }
-                ImGui::TextColored(Theme::Colors::SubtleText, "%s", summary.c_str());
+                editor::textfit::wrappedColored(Theme::Colors::SubtleText, summary.c_str());
                 if (!bakeNotes.empty()){
                     const std::string header = std::to_string(bakeNotes.size()) + (bakeNotes.size() == 1 ? " note" : " notes") + "##bake_notes";
                     if (ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_SpanAvailWidth)){
@@ -1003,7 +1013,7 @@ void editor::PhysicsPlacementWindow::drawPanel(){
         changed |= ImGui::DragFloat("##snap_offset", &s.snapOffset, 0.005f, Limits::snapOffset.min, Limits::snapOffset.max, "%.3f m", ImGuiSliderFlags_AlwaysClamp);
 
         // Gather / Distribute: one gesture each, then a settle
-        propertyRow("Gather/Spread", "Pull the selection to its centre, or space it evenly along an axis (keeping its order); each is one undo step.");
+        propertyRow("Gather/Spread", "Pull the selection to its center, or space it evenly along an axis (keeping its order); each is one undo step.");
         {
             PlacementSession* session = shown ? sessionFor(sceneId) : nullptr;
             const bool canRun = session && !session->isBusy() && selection.size() >= 2;
@@ -1021,7 +1031,7 @@ void editor::PhysicsPlacementWindow::drawPanel(){
                 session->gather(selection);
                 findSession(sceneId)->input = GestureInput::None;
             }
-            ImGui::SetItemTooltip("%s", canRun ? "Toward the selection's centre; they stop where they touch" : disabledTip);
+            ImGui::SetItemTooltip("%s", canRun ? "Toward the selection's center; they stop where they touch" : disabledTip);
             const char* axes[] = {"X##distribute_x", "Y##distribute_y", "Z##distribute_z"};
             for (int axis = 0; axis < 3; axis++){
                 if (axis > 0 || equal > 0.0f) ImGui::SameLine();

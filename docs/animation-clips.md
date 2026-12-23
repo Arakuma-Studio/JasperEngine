@@ -94,7 +94,9 @@ AI agents edit the same files through the MCP tools `edit_animation`, `get_anima
    `getAnimationPlayer()` and `play`, `crossFade`, `queue`... (see [Lua](#lua)).
 
 The toolbar also has the playhead field with a **Frames** / **Seconds** choice, **Samples** (the
-clip's frame rate, 1 to 240), **Snap keys to frames**, **Add Key**, **Add Event** and zoom. Samples
+clip's frame rate, 1 to 240), **Snap keys to frames**, **Add Key**, **Add Event**, zoom and a button that
+frames every key. It wraps in a narrow window; in a short one, what does not fit is in its **»** menu. The
+search field beside **Add Property** shows only the properties with those letters. Samples
 only sets the grid: keys are stored in seconds, and changing it moves no key. **Snap keys to
 frames** moves keys onto the grid. If two keys snap to the same frame, they merge: the nearer one
 stays, and a warning tells you.
@@ -151,7 +153,8 @@ tangents of imported clips. Rotations are shown as continuous Euler angles.
   curves or click a property name to frame the ones you work on. The axis shows `°` while only
   rotations are visible. Dense keys are drawn thinned; every key still selects and drags.
 
-The window remembers the label column width and the Dopesheet/Curves choice in the editor layout.
+In a narrow window the label column drops the value fields before the names. The window remembers the
+label column width and the Dopesheet/Curves choice in the editor layout.
 
 ## The Animation Player in the Inspector
 
@@ -961,6 +964,8 @@ Shortcuts lists them ([docs/editor/keyboard-shortcuts.md](editor/keyboard-shortc
 | , / . | previous / next frame | F | frame the selection (Curves: values too) |
 | Alt+, / Alt+. | previous / next key | A | frame all |
 | R | Record on / off | Ctrl/Cmd+Z, Ctrl/Cmd+Y | undo / redo (clip edits: project history, see [Undo](#undo)) |
+
+F and A also frame the selected block and the whole timeline of an Animation GameObject.
 
 On macOS the `Ctrl` shortcuts are `Cmd` (as everywhere in the editor); `Control` with a key is not a
 window shortcut there.

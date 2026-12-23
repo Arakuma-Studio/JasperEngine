@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SpriteAtlasInspector.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Backend.h"
@@ -16,6 +17,9 @@
 #include "util/UIProbe.h"
 #include "util/Util.h"
 #include "window/ImporterFields.h"
+#include "window/InspectorNotes.h"
+#include "window/InspectorRows.h"
+#include "window/widget/FitTable.h"
 #include "window/ProjectWindow.h"
 
 #include "jobs/JobSystem.h"
@@ -65,8 +69,8 @@ namespace {
 
     void atlasProblemLine(const editor::pixelart::PixelProblem& p) {
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", p.message.c_str());
-        if (!p.fix.empty()) ImGui::TextDisabled("%s", p.fix.c_str());
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", p.message.c_str());
+        if (!p.fix.empty()) inspectornotes::dim("%s", p.fix.c_str());
         ImGui::PopTextWrapPos();
     }
 
@@ -200,21 +204,17 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     select(selection[0]);
     sprite::SpriteAtlasBuilder& builder = sprite::SpriteAtlasBuilder::get();
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(ICON_FA_TABLE_CELLS);
-    ImGui::SameLine();
-    ImGui::TextUnformatted(absolute.filename().string().c_str());
-    ImGui::TextDisabled("Sprite Atlas");
-    ImGui::Separator();
+    importer::title(ICON_FA_TABLE_CELLS, absolute.filename().string(), "Sprite Atlas");
     if (!stored) {
         atlasProblemLine(readError);
         return true;
     }
+    importer::beginBody(atlasPath);
     // the state: building, failed, built
     std::shared_ptr<const sprite::AtlasBuildResult> built = builder.result(atlasPath);
     std::shared_ptr<const sprite::AtlasBuildResult> attempt = builder.lastAttempt(atlasPath);
     if (builder.isBuilding(atlasPath)) {
-        ImGui::TextDisabled(ICON_FA_SPINNER " %s", builder.statusText().empty() ? "Building..." : builder.statusText().c_str());
+        inspectornotes::dim(ICON_FA_SPINNER " %s", builder.statusText().empty() ? "Building..." : builder.statusText().c_str());
     } else if (attempt && !attempt->ok && attempt->error.kind != "cancelled") {
         atlasProblemLine(attempt->error);
     } else if (builder.mode() == sprite::AtlasMode::Disabled) {
@@ -230,8 +230,8 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     }
     if (!previewInMemory) preview = built;
 
-    if (ImGui::CollapsingHeader("Objects for Packing", ImGuiTreeNodeFlags_DefaultOpen)) drawMembers();
-    if (ImGui::CollapsingHeader("Packing", ImGuiTreeNodeFlags_DefaultOpen)) drawSettings();
+    if (Theme::foldoutHeader("Objects for Packing", ImGuiTreeNodeFlags_DefaultOpen)) drawMembers();
+    if (Theme::foldoutHeader("Packing", ImGuiTreeNodeFlags_DefaultOpen)) drawSettings();
 
     ImGui::Separator();
     ImGui::BeginDisabled(packing.has_value());
@@ -239,22 +239,21 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     UIProbe::item("spriteAtlas.packPreview");
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Packs the settings below in memory (nothing written) for the selected platform tab");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!dirty);
-    if (ImGui::Button("Revert")) revert();
-    UIProbe::item("spriteAtlas.revert");
-    ImGui::SameLine();
-    if (ImGui::Button("Apply")) apply();
-    UIProbe::item("spriteAtlas.apply");
-    ImGui::EndDisabled();
 
     drawWarnings(preview.get());
     if (preview && preview->ok) {
         drawStats(*preview);
-        if (ImGui::CollapsingHeader("Pages", ImGuiTreeNodeFlags_DefaultOpen)) drawPreview(*preview);
-        if (ImGui::CollapsingHeader("Frames", ImGuiTreeNodeFlags_DefaultOpen)) drawFrameList(*preview);
+        if (Theme::foldoutHeader("Pages", ImGuiTreeNodeFlags_DefaultOpen)) drawPreview(*preview);
+        if (Theme::foldoutHeader("Frames", ImGuiTreeNodeFlags_DefaultOpen)) drawFrameList(*preview);
     } else if (!preview) {
-        ImGui::TextDisabled("Not built yet.");
+        inspectornotes::dim("Not built yet.");
+    }
+    importer::endBody();
+
+    switch (importer::footer(dirty, true, nullptr, "spriteAtlas")) {
+        case importer::Footer::Revert: revert(); break;
+        case importer::Footer::Apply: apply(); break;
+        case importer::Footer::None: break;
     }
     return true;
 }
@@ -266,17 +265,19 @@ void SpriteAtlasInspector::drawMembers() {
     int removeIndex = -1;
     if (ImGui::BeginTable("atlas_members", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("member", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        ImGui::TableSetupColumn("remove", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth(ICON_FA_MINUS));
         for (size_t i = 0; i < working.members.size(); i++) {
             const sprite::SpriteAtlasMember& m = working.members[i];
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
-            if (m.isFolder()) ImGui::Text(ICON_FA_FOLDER " %s/", m.folder.c_str());
-            else ImGui::Text("%s %s", SpriteSheetPool::isAsepritePath(m.path) ? ICON_FA_PEN_TO_SQUARE : ICON_FA_IMAGE, m.path.c_str());
+            ImGui::TextUnformatted(m.isFolder() ? ICON_FA_FOLDER : SpriteSheetPool::isAsepritePath(m.path) ? ICON_FA_PEN_TO_SQUARE : ICON_FA_IMAGE);
+            ImGui::SameLine();
+            responsive::pathText(m.isFolder() ? (m.folder + "/").c_str() : m.path.c_str());
             ImGui::TableSetColumnIndex(1);
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::SmallButton(ICON_FA_MINUS)) removeIndex = static_cast<int>(i);
+            ImGui::SetItemTooltip("Remove from the atlas");
             ImGui::PopID();
         }
         ImGui::EndTable();
@@ -286,7 +287,9 @@ void SpriteAtlasInspector::drawMembers() {
         dirty = true;
     }
     // drop files and folders from the Project window
-    ImGui::Button(ICON_FA_PLUS " Add (drop textures, .aseprite files or folders here)", ImVec2(-FLT_MIN, 0));
+    if (working.members.empty()) inspectornotes::dim("Nothing to pack yet: drop textures, .aseprite files or folders on Add.");
+    ImGui::Button(ICON_FA_PLUS " Add", ImVec2(-FLT_MIN, 0));
+    ImGui::SetItemTooltip("Drop textures, .aseprite files or folders here. A click adds what is selected in the Project window.");
     UIProbe::item("spriteAtlas.addMembers");
     auto addPath = [&](const fs::path& dropped) {
         const fs::path file = dropped.is_absolute() ? dropped : project->getProjectPath() / dropped;
@@ -324,7 +327,7 @@ void SpriteAtlasInspector::drawMembers() {
             ImGui::PushID(static_cast<int>(i));
             if (ImGui::SmallButton(ICON_FA_MINUS)) removeExclude = static_cast<int>(i);
             ImGui::SameLine();
-            ImGui::TextUnformatted(working.exclude[i].c_str());
+            responsive::pathText(working.exclude[i].c_str());
             ImGui::PopID();
         }
         if (removeExclude >= 0) {
@@ -332,7 +335,7 @@ void SpriteAtlasInspector::drawMembers() {
             dirty = true;
         }
         static char excludeBuffer[256] = "";
-        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetNextItemWidth(-textfit::buttonWidth(ICON_FA_PLUS) - ImGui::GetStyle().ItemSpacing.x);
         ImGui::InputTextWithHint("##exclude", "ui/icons/old", excludeBuffer, sizeof(excludeBuffer));
         ImGui::SameLine();
         if (ImGui::SmallButton(ICON_FA_PLUS "##add_exclude") && excludeBuffer[0]) {
@@ -349,7 +352,17 @@ void SpriteAtlasInspector::drawSettings() {
     sprite::SpriteAtlasSettings& s = working.settings;
     ImGui::PushID("settings");
     // Max Texture Size per platform tab
-    if (ImGui::BeginTabBar("platforms")) {
+    // (a dropdown when the tabs do not fit side by side)
+    const ImGuiStyle& style = ImGui::GetStyle();
+    float tabs = 0.0f;
+    for (const char* label : kPlatformLabels) tabs += ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x + style.ItemInnerSpacing.x;
+    if (tabs > ImGui::GetContentRegionAvail().x) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Platform");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        textfit::combo("##platform", &platformTab, kPlatformLabels, IM_ARRAYSIZE(kPlatformLabels));
+    } else if (ImGui::BeginTabBar("platforms")) {
         for (int i = 0; i < 5; i++) {
             if (ImGui::BeginTabItem(kPlatformLabels[i])) {
                 platformTab = i;
@@ -368,18 +381,11 @@ void SpriteAtlasInspector::drawSettings() {
         maxSize = &o.maxSize;
         overridden = o.override;
     }
-    auto row = [](const char* label) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-FLT_MIN);
-    };
-    if (ImGui::BeginTable("packing", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
-        row("Max Texture Size");
+    const float number = inspectorrow::need(inspectorrow::Field::Number);
+    const float slider = inspectorrow::need(inspectorrow::Field::Slider);
+    const float choice = inspectorrow::need(inspectorrow::Field::Text);
+    if (inspectorrow::beginTable("packing", ImGui::CalcTextSize("Keep Members Together").x)) {
+        inspectorrow::row("Max Texture Size", number);
         ImGui::BeginDisabled(!overridden);
         const std::string current = std::to_string(*maxSize);
         if (ImGui::BeginCombo("##max_size", current.c_str())) {
@@ -392,43 +398,43 @@ void SpriteAtlasInspector::drawSettings() {
             ImGui::EndCombo();
         }
         ImGui::EndDisabled();
-        row("Padding");
+        inspectorrow::row("Padding", slider);
         if (ImGui::SliderInt("##padding", &s.padding, 0, 16)) dirty = true;
-        row("Extrude Edges");
+        inspectorrow::row("Extrude Edges", slider);
         if (ImGui::SliderInt("##extrude", &s.extrude, 0, 4)) dirty = true;
-        row("Trim");
+        inspectorrow::row("Trim", 0.0f);
         if (ImGui::Checkbox("##trim", &s.trim)) dirty = true;
-        row("Keep Members Together");
+        inspectorrow::row("Keep Members Together", 0.0f);
         if (ImGui::Checkbox("##together", &s.keepMembersTogether)) dirty = true;
-        row("Power of Two");
+        inspectorrow::row("Power of Two", 0.0f);
         if (ImGui::Checkbox("##pot", &s.powerOfTwo)) dirty = true;
-        row("Square");
+        inspectorrow::row("Square", 0.0f);
         if (ImGui::Checkbox("##square", &s.square)) dirty = true;
-        row("Compression");
+        inspectorrow::row("Compression", choice);
         {
             const char* names[] = {"Auto", "Lossless", "Platform Default"};
             const char* tokens[] = {"auto", "lossless", "platform_default"};
             int index = 0;
             for (int i = 0; i < 3; i++) if (s.compression == tokens[i]) index = i;
-            if (ImGui::Combo("##compression", &index, names, 3)) {
+            if (textfit::combo("##compression", &index, names, 3)) {
                 s.compression = tokens[index];
                 dirty = true;
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Auto: lossless (RGBA8) when a member is an .aseprite file, a lossless or sliced texture; else each platform's sprite format");
         }
-        row("Filter");
+        inspectorrow::row("Filter", choice);
         {
             const char* names[] = {"Auto from members", "Point", "Bilinear"};
             const char* tokens[] = {"auto", "point", "bilinear"};
             int index = 0;
             for (int i = 0; i < 3; i++) if (s.filter == tokens[i]) index = i;
-            if (ImGui::Combo("##filter", &index, names, 3)) {
+            if (textfit::combo("##filter", &index, names, 3)) {
                 s.filter = tokens[index];
                 dirty = true;
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Bilinear needs extruded edges: the build extrudes at least 2 pixels for it");
         }
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     ImGui::PopID();
 }
@@ -446,7 +452,6 @@ void SpriteAtlasInspector::drawWarnings(const sprite::AtlasBuildResult* result) 
             bool member = false;
             for (const sprite::SpriteAtlasMember& m : working.members) member = member || (!m.isFolder() && m.path == p.field) || (m.isFolder() && m.folder == p.field);
             if (member || p.kind == "double_packed") {
-                ImGui::SameLine();
                 if (ImGui::SmallButton("Fix: remove it")) {
                     const size_t before = working.members.size();
                     working.members.erase(std::remove_if(working.members.begin(), working.members.end(), [&](const sprite::SpriteAtlasMember& m) {
@@ -457,7 +462,6 @@ void SpriteAtlasInspector::drawWarnings(const sprite::AtlasBuildResult* result) 
                 }
             }
         } else if (p.kind == "frame_too_large" && working.settings.maxSize < 8192) {
-            ImGui::SameLine();
             if (ImGui::SmallButton("Fix: raise Max Size")) {
                 working.settings.maxSize = std::min(8192, working.settings.maxSize * 2);
                 dirty = true;
@@ -477,13 +481,13 @@ void SpriteAtlasInspector::drawStats(const sprite::AtlasBuildResult& r) {
     if (ImGui::TreeNode("Waste")) {
         for (size_t p = 0; p < r.pages.size(); p++) {
             const long long area = static_cast<long long>(r.pages[p].width) * r.pages[p].height;
-            ImGui::Text("Page %zu: %d x %d, %d frames, %lld wasted pixels (%d %% used)", p, r.pages[p].width, r.pages[p].height, r.pages[p].frames,
+            ImGui::TextWrapped("Page %zu: %d x %d, %d frames, %lld wasted pixels (%d %% used)", p, r.pages[p].width, r.pages[p].height, r.pages[p].frames,
                         area - static_cast<long long>(std::llround(r.pages[p].used * static_cast<double>(area))), static_cast<int>(std::lround(r.pages[p].used * 100.0)));
         }
         ImGui::Separator();
-        ImGui::TextDisabled("Most transparent area before trim:");
+        inspectornotes::dim("Most transparent area before trim:");
         for (size_t i = 0; i < r.worstMembers.size() && i < 5; i++) {
-            ImGui::Text("%s: %d px", r.worstMembers[i].first.c_str(), r.worstMembers[i].second);
+            ImGui::TextWrapped("%s: %d px", r.worstMembers[i].first.c_str(), r.worstMembers[i].second);
         }
         ImGui::TreePop();
     }
@@ -513,18 +517,22 @@ void SpriteAtlasInspector::drawPreview(const sprite::AtlasBuildResult& r) {
     const int zoomValues[] = {0, 1, 2, 4, 8, 16};
     int zoomIndex = 0;
     for (int i = 0; i < 6; i++) if (zoomValues[i] == zoom) zoomIndex = i;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Zoom");
+    ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
-    if (ImGui::Combo("Zoom", &zoomIndex, zooms, 6)) zoom = zoomValues[zoomIndex];
+    if (ImGui::Combo("##zoom", &zoomIndex, zooms, 6)) zoom = zoomValues[zoomIndex];
+    inspectornotes::answersTo("Zoom");
     SheetPreviewTextures::Image* image = pageImage(r, page);
     if (!image) {
-        ImGui::TextDisabled("The page does not load.");
+        inspectornotes::dim("The page does not load.");
         return;
     }
     const float avail = ImGui::GetContentRegionAvail().x;
     float scale = zoom > 0 ? static_cast<float>(zoom) : std::max(1.0f, std::floor(avail / static_cast<float>(image->width)));
     if (zoom == 0 && avail < static_cast<float>(image->width)) scale = avail / static_cast<float>(image->width);
     const ImVec2 size(static_cast<float>(image->width) * scale, static_cast<float>(image->height) * scale);
-    ImGui::BeginChild("page_view", ImVec2(0, std::min(size.y + 16.0f, ImGui::GetFontSize() * 30.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
+    ImGui::BeginChild("page_view", ImVec2(0, std::min(size.y + 2.0f * ImGui::GetStyle().WindowPadding.y + ImGui::GetStyle().ScrollbarSize, ImGui::GetFontSize() * 30.0f)), true, ImGuiWindowFlags_HorizontalScrollbar);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     checkerboard(draw, origin, ImVec2(origin.x + size.x, origin.y + size.y), std::max(4.0f, 8.0f * scale / 2.0f));
@@ -552,7 +560,7 @@ void SpriteAtlasInspector::drawPreview(const sprite::AtlasBuildResult& r) {
         const sprite::AtlasFrameRow& f = r.frames[static_cast<size_t>(hoveredFrame)];
         ImGui::BeginTooltip();
         ImGui::Text("%s", f.name.c_str());
-        ImGui::TextDisabled("%s", f.member.c_str());
+        inspectornotes::dim("%s", f.member.c_str());
         ImGui::Text("%d x %d, trimmed from %d x %d at (%d, %d)", f.rect.w, f.rect.h, f.sourceSize.w, f.sourceSize.h, f.offset.x, f.offset.y);
         ImGui::Text("Page %d [%d, %d, %d, %d]", f.page, f.rect.x, f.rect.y, f.rect.w, f.rect.h);
         ImGui::EndTooltip();
@@ -566,13 +574,21 @@ void SpriteAtlasInspector::drawPreview(const sprite::AtlasBuildResult& r) {
 }
 
 void SpriteAtlasInspector::drawFrameList(const sprite::AtlasBuildResult& r) {
-    ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 9.0f);
-    ImGui::InputTextWithHint("##frame_search", "Search: name, member:<path>, page:<n>", search, sizeof(search));
+    // the sorting beside the search, on a line of its own when the search would be too short
+    responsive::Flow tools;
+    const float sortWidth = ImGui::GetFontSize() * 6.0f;
+    const float room = ImGui::GetContentRegionAvail().x - sortWidth - ImGui::GetStyle().ItemSpacing.x;
+    const float searchWidth = room >= ImGui::GetFontSize() * 9.0f ? room : tools.fieldWidth(ImGui::GetContentRegionAvail().x);
+    tools.next(searchWidth);
+    ImGui::SetNextItemWidth(searchWidth);
+    ImGui::InputTextWithHint("##frame_search", "Search frames", search, sizeof(search));
     UIProbe::item("spriteAtlas.frameSearch");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("A name, member:<path> or page:<n>");
+    tools.next(sortWidth);
     const char* sorts[] = {"Name", "Size", "Page", "Waste"};
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::Combo("##frame_sort", &sortBy, sorts, 4);
+    ImGui::SetItemTooltip("Sort by");
     const nlohmann::json rows = r.toJson(search, 0, -1, true)["frames"];
     std::vector<int> order;
     for (const nlohmann::json& row : rows) order.push_back(row["index"].get<int>());
@@ -586,43 +602,53 @@ void SpriteAtlasInspector::drawFrameList(const sprite::AtlasBuildResult& r) {
             default: return fa.name < fb.name;
         }
     });
-    ImGui::TextDisabled("%zu of %zu frames", order.size(), r.frames.size());
+    inspectornotes::dim("%zu of %zu frames", order.size(), r.frames.size());
     const float thumb = ImGui::GetFontSize() * 2.0f;
-    if (ImGui::BeginTable("atlas_frames", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp,
-                          ImVec2(0, ImGui::GetFontSize() * 18.0f))) {
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, thumb);
-        ImGui::TableSetupColumn("Frame");
-        ImGui::TableSetupColumn("Member");
-        ImGui::TableSetupColumn("Page / Size / Waste");
-        ImGui::TableHeadersRow();
+    FitTable table("atlas_frames", {{"Frame", 10.0f, FitTable::MAIN}, {"Member", 8.0f, 1}, {"Page", 2.5f, 2}, {"Size", 5.0f, 4}, {"Waste", 4.0f, 3}});
+    if (table.begin(ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetFontSize() * 18.0f))) {
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(order.size()), thumb + ImGui::GetStyle().CellPadding.y * 2.0f);
         while (clipper.Step()) {
             for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
                 const int index = order[static_cast<size_t>(row)];
                 const sprite::AtlasFrameRow& f = r.frames[static_cast<size_t>(index)];
-                ImGui::TableNextRow(0, thumb);
-                ImGui::TableSetColumnIndex(0);
-                if (SheetPreviewTextures::Image* image = pageImage(r, f.page); image && f.rect.w > 0 && f.rect.h > 0) {
-                    const float w = static_cast<float>(image->width), h = static_cast<float>(image->height);
-                    const float k = thumb / static_cast<float>(std::max(f.rect.w, f.rect.h));
-                    ImGui::Image(Backend::getImGuiTexture(image->texture.getRender()), ImVec2(f.rect.w * k, f.rect.h * k),
-                                 ImVec2(f.rect.x / w, f.rect.y / h), ImVec2((f.rect.x + f.rect.w) / w, (f.rect.y + f.rect.h) / h));
-                }
-                ImGui::TableSetColumnIndex(1);
+                char size[32];
+                std::snprintf(size, sizeof(size), "%dx%d", f.rect.w, f.rect.h);
+                const std::string cells[] = {f.name, f.member, std::to_string(f.page), size, std::to_string(f.waste)};
+                table.nextRow([&](int column) { return cells[column]; });
+                ImGui::TableNextColumn();
                 ImGui::PushID(index);
-                if (ImGui::Selectable(f.name.c_str(), index == selectedFrame, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                // over the row, the frame's image at its left
+                const float left = thumb + ImGui::GetStyle().ItemInnerSpacing.x;
+                bool cut = false;
+                const std::string name = textfit::line(f.name, ImGui::GetContentRegionAvail().x - left, &cut);
+                if (ImGui::Selectable("##frame", index == selectedFrame, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick, ImVec2(0.0f, thumb))) {
                     selectedFrame = index;
                     page = f.page;
                     openMember(f.member, ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left));
                 }
+                inspectornotes::answersTo(f.name.c_str());
+                if (cut && !table.anyLeftOut()) ImGui::SetItemTooltip("%s", f.name.c_str());
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                if (SheetPreviewTextures::Image* image = pageImage(r, f.page); image && f.rect.w > 0 && f.rect.h > 0) {
+                    const float w = static_cast<float>(image->width), h = static_cast<float>(image->height);
+                    const float k = thumb / static_cast<float>(std::max(f.rect.w, f.rect.h));
+                    draw->AddImage(Backend::getImGuiTexture(image->texture.getRender()), at, ImVec2(at.x + f.rect.w * k, at.y + f.rect.h * k),
+                                   ImVec2(f.rect.x / w, f.rect.y / h), ImVec2((f.rect.x + f.rect.w) / w, (f.rect.y + f.rect.h) / h));
+                }
+                const float lower = (thumb - ImGui::GetTextLineHeight()) * 0.5f;
+                draw->AddText(ImVec2(at.x + left, at.y + lower), ImGui::GetColorU32(ImGuiCol_Text), name.c_str());
                 ImGui::PopID();
-                ImGui::TableSetColumnIndex(2);
-                ImGui::TextDisabled("%s", f.member.c_str());
-                ImGui::TableSetColumnIndex(3);
-                ImGui::Text("%d \xC2\xB7 %dx%d \xC2\xB7 %d", f.page, f.rect.w, f.rect.h, f.waste);
+                for (int column = 1; column < 5; column++) {
+                    if (!ImGui::TableNextColumn()) continue;
+                    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + lower);
+                    if (column == 1) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+                    table.text(cells[column], column == 1);
+                    if (column == 1) ImGui::PopStyleColor();
+                }
             }
         }
-        ImGui::EndTable();
+        table.end();
     }
 }

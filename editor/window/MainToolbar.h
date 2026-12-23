@@ -35,14 +35,14 @@ namespace jasperengine::editor {
         bool physicsSupported(const SceneProject& sceneProject) const;
         void applyTool(SceneProject& sceneProject, Tool tool) const;
 
-        void drawTools(float rowHeight);
-        void drawPlayControls(float rowHeight);
-        void drawLayoutMenu(float rowHeight);
+        // The Layout button: the current layout's name (label: cut to the room), its menu
+        void drawLayoutMenu(const char* label, const std::string& name, float rowHeight);
         // Record Input (input-recorder-and-input-scripts R36): the button and its menu
         void drawRecordInput(float rowHeight);
-        // The "Tools" strip: toolbar buttons project editor scripts declare (---@toolbar)
-        float toolsStripWidth(float rowHeight) const;
-        void drawToolsStrip(float rowHeight);
+        float recordInputWidth() const;
+        void recordInputItems();
+        // A button project editor scripts declare (---@toolbar), on the selection
+        void runScriptTool(const std::string& id);
 
     public:
         MainToolbar(Project* project);

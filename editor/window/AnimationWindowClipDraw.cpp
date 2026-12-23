@@ -8,8 +8,12 @@
 // the bottom left), the menus and popups (keys, rows, Add Property, Rebind) and the shortcuts.
 
 #include "AnimationWindowClip.h"
+#include "AnimationToolbar.h"
 #include "component/Transform.h"
+#include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "AnimationWindowClipUtil.h"
 #include "widget/CanvasNavigation.h"
 #include "animation/PropertyBindings.h"
@@ -117,6 +121,7 @@ void AnimationWindowClip::draw(SceneProject* sceneProject, bool focused){
     resolveSelectedEvent();
     drawToolbar(sceneProject);
     if (!document()){
+        if (!notice.empty()) textfit::wrappedColored(noticeWarning ? Theme::Colors::WarningText : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), notice.c_str());
         drawEmptyState(sceneProject);
     }else{
         drawBanners(sceneProject);
@@ -126,7 +131,7 @@ void AnimationWindowClip::draw(SceneProject* sceneProject, bool focused){
         drawAddPropertyPopup();
         drawRebindPopup();
         // the catalog's animation.* commands frame the keys over the sheet's width (S25)
-        sheetWidth = std::max(1.0f, ImGui::GetWindowWidth() - scaledLabelWidth());
+        sheetWidth = std::max(1.0f, ImGui::GetWindowWidth() - shownLabelWidth);
     }
     ImGui::PopID();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
@@ -143,263 +148,355 @@ void AnimationWindowClip::drawToolbar(SceneProject* sceneProject){
     const bool stopped = sceneProject && sceneProject->playState == ScenePlayState::STOPPED;
     const std::string blocker = previewBlocker(sceneProject);
 
-    // Preview: the clip at the playhead in the Scene view (blue timeline), restored on stop
-    {
-        const bool on = c.isPreviewing();
-        ImGui::BeginDisabled(!on && !blocker.empty());
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
-        if (ImGui::Button("Preview##clip_preview")) togglePreview(sceneProject);
-        // UI tests: the toggle and whether it is on (its highlight)
-        UIProbe::item(on ? "clip.preview.on" : "clip.preview.off");
-        if (on) ImGui::PopStyleColor();
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
-            ImGui::SetTooltip("%s", on ? "Stop previewing: the scene goes back to how it was before"
-                                       : !blocker.empty() ? blocker.c_str()
-                                       : "Preview the clip at the playhead in the Scene view (the scene is not changed)");
-        }
-    }
-    // Record: edits of the bound hierarchy (Scene view gizmo, Inspector rows, lattice points) key
-    // the clip at the playhead (red timeline); leaving it restores the scene
-    ImGui::SameLine();
-    {
-        const bool on = c.isRecording();
-        const bool editableClip = doc && !doc->isReadOnly();
-        // a humanoid clip keys the rig's joint rotations: only on a humanoid character (anim-retarget 9)
-        const std::string recordBlocker = !blocker.empty() ? blocker
-            : (doc && doc->data().isHumanoid() && c.getRoot() != NULL_ENTITY && !c.boundHumanoid()) ? std::string("Bind a humanoid character to record this humanoid clip")
-            : std::string();
-        ImGui::BeginDisabled(!on && (!editableClip || !recordBlocker.empty() || !stopped));
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, clipui::mix(Theme::Colors::ErrorText, ImVec4(0, 0, 0, 1), 0.45f));
-        ImGui::PushStyleColor(ImGuiCol_Text, on ? ImVec4(1, 1, 1, 1) : Theme::Colors::ErrorText);
-        if (ImGui::Button(ICON_FA_CIRCLE "##clip_record")){
-            std::string error;
-            if (!setRecording(sceneProject, !on, &error)) setNotice(error, true);
-        }
-        UIProbe::item(on ? "clip.record.on" : "clip.record.off");
-        ImGui::PopStyleColor(on ? 2 : 1);
-        ImGui::EndDisabled();
-        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
-            ImGui::SetTooltip("%s", on ? (previewBeforeRecord ? "Stop recording (R): the preview stays on"
-                                                              : "Stop recording (R): the preview stops and the scene goes back to how it was before")
-                                    : !doc ? "Record: open a clip first"
-                                    : doc->isReadOnly() ? "Record: the clip is read-only (extract it to edit it)"
-                                    : !recordBlocker.empty() ? recordBlocker.c_str()
-                                    : "Record (R): moving the bound GameObject or its children (Scene view, Inspector) keys the clip at the playhead");
-        }
-    }
-    ImGui::SameLine();
-    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-    ImGui::SameLine();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = style.ItemSpacing.x;
+    auto button = [](const char* label){ return textfit::buttonWidth(label); };
+    const bool readOnly = doc && doc->isReadOnly();
+    AnimationToolbar bar;
 
-    if (doc){
-        // transport
-        if (ImGui::Button(ICON_FA_BACKWARD_FAST "##clip_first")) seek(0.0f);
-        ImGui::SetItemTooltip("First frame");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_BACKWARD_STEP "##clip_prev_key")) stepKey(-1);
-        ImGui::SetItemTooltip("Previous key (Alt+,)");
-        ImGui::SameLine();
-        if (c.isPlaying()){
-            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
-            if (ImGui::Button(ICON_FA_PAUSE "##clip_play")) togglePlay(sceneProject);
-            ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("Pause (Space)");
-        }else{
-            ImGui::BeginDisabled(!stopped || (!c.isPreviewing() && !blocker.empty()));
-            if (ImGui::Button(ICON_FA_PLAY "##clip_play")) togglePlay(sceneProject);
+    bar.add(button("Preview") + gap + button(ICON_FA_CIRCLE), 90, [&](){
+        // Preview: the clip at the playhead in the Scene view (blue timeline), restored on stop
+        {
+            const bool on = c.isPreviewing();
+            ImGui::BeginDisabled(!on && !blocker.empty());
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+            if (ImGui::Button("Preview##clip_preview")) togglePreview(sceneProject);
+            // UI tests: the toggle and whether it is on (its highlight)
+            UIProbe::item(on ? "clip.preview.on" : "clip.preview.off");
+            if (on) ImGui::PopStyleColor();
             ImGui::EndDisabled();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
-                ImGui::SetTooltip("%s", !c.isPreviewing() && !blocker.empty() ? blocker.c_str() : "Play the preview (Space)");
+                ImGui::SetTooltip("%s", on ? "Stop previewing: the scene goes back to how it was before"
+                                           : !blocker.empty() ? blocker.c_str()
+                                           : "Preview the clip at the playhead in the Scene view (the scene is not changed)");
             }
         }
+        // Record: edits of the bound hierarchy (Scene view gizmo, Inspector rows, lattice points) key
+        // the clip at the playhead (red timeline); leaving it restores the scene
         ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_FORWARD_STEP "##clip_next_key")) stepKey(1);
-        ImGui::SetItemTooltip("Next key (Alt+.)");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_FORWARD_FAST "##clip_last")) seek(snapToFrame(doc->data().effectiveLength()));
-        ImGui::SetItemTooltip("Last frame");
-        ImGui::SameLine();
+        {
+            const bool on = c.isRecording();
+            const bool editableClip = doc && !doc->isReadOnly();
+            // a humanoid clip keys the rig's joint rotations: only on a humanoid character (anim-retarget 9)
+            const std::string recordBlocker = !blocker.empty() ? blocker
+                : (doc && doc->data().isHumanoid() && c.getRoot() != NULL_ENTITY && !c.boundHumanoid()) ? std::string("Bind a humanoid character to record this humanoid clip")
+                : std::string();
+            ImGui::BeginDisabled(!on && (!editableClip || !recordBlocker.empty() || !stopped));
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, clipui::mix(Theme::Colors::ErrorText, ImVec4(0, 0, 0, 1), 0.45f));
+            ImGui::PushStyleColor(ImGuiCol_Text, on ? ImVec4(1, 1, 1, 1) : Theme::Colors::ErrorText);
+            if (ImGui::Button(ICON_FA_CIRCLE "##clip_record")){
+                std::string error;
+                if (!setRecording(sceneProject, !on, &error)) setNotice(error, true);
+            }
+            UIProbe::item(on ? "clip.record.on" : "clip.record.off");
+            ImGui::PopStyleColor(on ? 2 : 1);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+                ImGui::SetTooltip("%s", on ? (previewBeforeRecord ? "Stop recording (R): the preview stays on"
+                                                                  : "Stop recording (R): the preview stops and the scene goes back to how it was before")
+                                        : !doc ? "Record: open a clip first"
+                                        : doc->isReadOnly() ? "Record: the clip is read-only (extract it to edit it)"
+                                        : !recordBlocker.empty() ? recordBlocker.c_str()
+                                        : "Record (R): moving the bound GameObject or its children (Scene view, Inspector) keys the clip at the playhead");
+            }
+        }
+    }, [&](){
+        if (ImGui::MenuItem("Preview", nullptr, c.isPreviewing(), c.isPreviewing() || blocker.empty())) togglePreview(sceneProject);
+        if (ImGui::MenuItem("Record", shortcutText("animation.record"), c.isRecording(), c.isRecording() || (doc && !readOnly && stopped && blocker.empty()))){
+            std::string error;
+            if (!setRecording(sceneProject, !c.isRecording(), &error)) setNotice(error, true);
+        }
+    });
 
-        // the playhead in frames or seconds (a typed time lands on a frame)
-        const float fps = frameRate();
-        if (showFrames){
-            int frame = (int)std::lround(c.getTime() * fps);
-            ImGui::SetNextItemWidth(Theme::dpi(56.0f));
-            if (ImGui::DragInt("##clip_frame", &frame, 0.2f, 0, (int)(clipui::kMaxTime * fps))) seek((float)std::max(0, frame) / fps);
-        }else{
-            float seconds = c.getTime();
-            ImGui::SetNextItemWidth(Theme::dpi(64.0f));
-            if (ImGui::DragFloat("##clip_seconds", &seconds, 1.0f / fps, 0.0f, clipui::kMaxTime, "%.3fs")) seek(snapToFrame(seconds));
-        }
-        ImGui::SetItemTooltip("%s", clipui::formatBoth(c.getTime(), fps, showFrames).c_str());
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(78.0f));
-        if (ImGui::BeginCombo("##clip_units", showFrames ? "Frames" : "Seconds")){
-            if (ImGui::Selectable("Frames", showFrames)) showFrames = true;
-            if (ImGui::Selectable("Seconds", !showFrames)) showFrames = false;
-            ImGui::EndCombo();
-        }
-        ImGui::SetItemTooltip("Times in frames or in seconds");
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-        ImGui::SameLine();
+    if (doc){
+        const float transport = button(ICON_FA_BACKWARD_FAST) + button(ICON_FA_BACKWARD_STEP) + button(ICON_FA_PLAY) + button(ICON_FA_FORWARD_STEP) +
+                                button(ICON_FA_FORWARD_FAST) + 4.0f * gap;
+        bar.add(transport, 100, [&](){
+            // transport
+            if (ImGui::Button(ICON_FA_BACKWARD_FAST "##clip_first")) seek(0.0f);
+            ImGui::SetItemTooltip("First frame");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_BACKWARD_STEP "##clip_prev_key")) stepKey(-1);
+            ImGui::SetItemTooltip("Previous key (Alt+,)");
+            ImGui::SameLine();
+            if (c.isPlaying()){
+                ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+                if (ImGui::Button(ICON_FA_PAUSE "##clip_play")) togglePlay(sceneProject);
+                ImGui::PopStyleColor();
+                ImGui::SetItemTooltip("Pause (Space)");
+            }else{
+                ImGui::BeginDisabled(!stopped || (!c.isPreviewing() && !blocker.empty()));
+                if (ImGui::Button(ICON_FA_PLAY "##clip_play")) togglePlay(sceneProject);
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
+                    ImGui::SetTooltip("%s", !c.isPreviewing() && !blocker.empty() ? blocker.c_str() : "Play the preview (Space)");
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_FORWARD_STEP "##clip_next_key")) stepKey(1);
+            ImGui::SetItemTooltip("Next key (Alt+.)");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_FORWARD_FAST "##clip_last")) seek(snapToFrame(doc->data().effectiveLength()));
+            ImGui::SetItemTooltip("Last frame");
+        }, [&](){
+            if (ImGui::MenuItem(c.isPlaying() ? "Pause" : "Play", shortcutText("animation.playPause"), false, stopped && (c.isPreviewing() || blocker.empty()))) togglePlay(sceneProject);
+            if (ImGui::MenuItem("First Frame")) seek(0.0f);
+            if (ImGui::MenuItem("Previous Key", shortcutText("animation.previousKey"))) stepKey(-1);
+            if (ImGui::MenuItem("Next Key", shortcutText("animation.nextKey"))) stepKey(1);
+            if (ImGui::MenuItem("Last Frame")) seek(snapToFrame(doc->data().effectiveLength()));
+        });
+
+        bar.add(Theme::dpi(showFrames ? 56.0f : 64.0f) + gap + Theme::dpi(78.0f), 70, [&](){
+            // the playhead in frames or seconds (a typed time lands on a frame)
+            const float fps = frameRate();
+            if (showFrames){
+                int frame = (int)std::lround(c.getTime() * fps);
+                ImGui::SetNextItemWidth(Theme::dpi(56.0f));
+                if (ImGui::DragInt("##clip_frame", &frame, 0.2f, 0, (int)(clipui::kMaxTime * fps))) seek((float)std::max(0, frame) / fps);
+            }else{
+                float seconds = c.getTime();
+                ImGui::SetNextItemWidth(Theme::dpi(64.0f));
+                if (ImGui::DragFloat("##clip_seconds", &seconds, 1.0f / fps, 0.0f, clipui::kMaxTime, "%.3fs")) seek(snapToFrame(seconds));
+            }
+            ImGui::SetItemTooltip("%s", clipui::formatBoth(c.getTime(), fps, showFrames).c_str());
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(Theme::dpi(78.0f));
+            if (ImGui::BeginCombo("##clip_units", showFrames ? "Frames" : "Seconds")){
+                if (ImGui::Selectable("Frames", showFrames)) showFrames = true;
+                if (ImGui::Selectable("Seconds", !showFrames)) showFrames = false;
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("Times in frames or in seconds");
+        }, [&](){
+            if (ImGui::MenuItem("Times in Frames", nullptr, showFrames)) showFrames = true;
+            if (ImGui::MenuItem("Times in Seconds", nullptr, !showFrames)) showFrames = false;
+        });
     }
 
-    drawClipCombo(sceneProject);
+    const float comboWidth = std::min(clipComboWidth(), std::max(Theme::dpi(120.0f), std::min(ImGui::GetContentRegionAvail().x, Theme::dpi(300.0f))));
+    bar.add(comboWidth, 95, [&](){ drawClipCombo(sceneProject, comboWidth); }, [&](){
+        if (!ImGui::BeginMenu((clipTitle() + "###clip_menu").c_str())) return;
+        drawClipChoices(sceneProject);
+        ImGui::EndMenu();
+    });
 
     // Preview over (anim layers spec 9): for a state above the base layer, a base state under it
     if (c.getStateLayer() > 0){
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Preview over");
-        ImGui::SameLine();
         const std::string over = c.getPreviewOver();
-        ImGui::SetNextItemWidth(std::max(Theme::dpi(90.0f), ImGui::CalcTextSize(over.c_str()).x + ImGui::GetFrameHeight() * 2.0f));
-        if (ImGui::BeginCombo("##clip_preview_over", over.empty() ? "None" : over.c_str())){
-            if (ImGui::Selectable("None", over.empty())) c.setPreviewOver("");
-            for (const std::string& state : c.previewOverChoices()){
-                if (ImGui::Selectable((state + "##over").c_str(), state == over)) c.setPreviewOver(state);
+        const float overWidth = std::min(Theme::dpi(200.0f), std::max(Theme::dpi(90.0f), ImGui::CalcTextSize(over.c_str()).x + ImGui::GetFrameHeight() * 2.0f));
+        bar.add(ImGui::CalcTextSize("Preview over").x + gap + overWidth, 40, [&, over, overWidth](){
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Preview over");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(overWidth);
+            if (ImGui::BeginCombo("##clip_preview_over", over.empty() ? "None" : over.c_str())){
+                if (ImGui::Selectable("None", over.empty())) c.setPreviewOver("");
+                for (const std::string& state : c.previewOverChoices()){
+                    if (ImGui::Selectable((state + "##over").c_str(), state == over)) c.setPreviewOver(state);
+                }
+                ImGui::EndCombo();
             }
-            ImGui::EndCombo();
-        }
-        UIProbe::item("clip.previewOver");
-        ImGui::SetItemTooltip("Preview this clip on its layer (with its mask) over a base layer state at the playhead, as in the game");
+            UIProbe::item("clip.previewOver");
+            ImGui::SetItemTooltip("Preview this clip on its layer (with its mask) over a base layer state at the playhead, as in the game");
+        }, [&, over](){
+            if (!ImGui::BeginMenu("Preview over")) return;
+            if (ImGui::MenuItem("None", nullptr, over.empty())) c.setPreviewOver("");
+            for (const std::string& state : c.previewOverChoices()){
+                if (ImGui::MenuItem((state + "##over").c_str(), nullptr, state == over)) c.setPreviewOver(state);
+            }
+            ImGui::EndMenu();
+        });
     }
 
     if (doc){
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-        ImGui::SameLine();
-        ImGui::BeginDisabled(doc->isReadOnly());
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Samples");
-        ImGui::SameLine();
-        int samples = (int)std::lround(frameRate());
-        ImGui::SetNextItemWidth(Theme::dpi(44.0f));
-        ImGui::InputInt("##clip_samples", &samples, 0, 0);
-        if (ImGui::IsItemDeactivatedAfterEdit()){
+        bar.add(button(ICON_FA_MAGNET) + button(ICON_FA_DIAMOND "+") + button(ICON_FA_FLAG "+") + 2.0f * gap, 60, [&](){
+            ImGui::BeginDisabled(readOnly);
+            if (ImGui::Button(ICON_FA_MAGNET "##clip_snap")){
+                std::string error;
+                if (!snapKeysToFrames(&error)) setNotice(error, true);
+            }
+            ImGui::SetItemTooltip("Snap keys to frames (keys closer than half a frame merge, with a warning)");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_DIAMOND "+##clip_key_all")){
+                std::string error;
+                if (!keyAt(false, &error)) setNotice(error, true);
+            }
+            ImGui::SetItemTooltip("Add Key: key every property at the playhead with its current value (K)");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_FLAG "+##clip_add_event")){
+                std::string error;
+                if (!addEvent(snapToFrame(c.getTime()), "", {}, &error)) setNotice(error, true);
+                else openEventEditor = true;
+            }
+            ImGui::SetItemTooltip("Add Event at the playhead");
+            ImGui::EndDisabled();
+        }, [&](){
             std::string error;
-            if (!setFrameRate((float)samples, &error)) setNotice(error, true);
-        }
-        ImGui::SetItemTooltip("Samples: the clip's frame rate, 1 to 240 (the grid keys snap to)");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_MAGNET "##clip_snap")){
-            std::string error;
-            if (!snapKeysToFrames(&error)) setNotice(error, true);
-        }
-        ImGui::SetItemTooltip("Snap keys to frames (keys closer than half a frame merge, with a warning)");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_DIAMOND "+##clip_key_all")){
-            std::string error;
-            if (!keyAt(false, &error)) setNotice(error, true);
-        }
-        ImGui::SetItemTooltip("Add Key: key every property at the playhead with its current value (K)");
-        ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_FLAG "+##clip_add_event")){
-            std::string error;
-            if (!addEvent(snapToFrame(c.getTime()), "", {}, &error)) setNotice(error, true);
-            else openEventEditor = true;
-        }
-        ImGui::SetItemTooltip("Add Event at the playhead");
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(ICON_FA_MAGNIFYING_GLASS);
-        ImGui::SameLine();
-        float zoom = pixelsPerSecond / 160.0f;
-        ImGui::SetNextItemWidth(Theme::dpi(80.0f));
-        if (ImGui::SliderFloat("##clip_zoom", &zoom, 0.0625f, 25.0f, "%.2fx", ImGuiSliderFlags_Logarithmic)){
-            pixelsPerSecond = std::clamp(zoom * 160.0f, 10.0f, 4000.0f);
-        }
-        ImGui::SetItemTooltip("Zoom. The wheel over the ruler or the events lane, or Ctrl+wheel anywhere, zooms at the mouse;\n"
-                              "Shift+wheel and the middle mouse button pan; F frames the selected keys, A all");
+            if (ImGui::MenuItem("Add Key", shortcutText("animation.addKey"), false, !readOnly) && !keyAt(false, &error)) setNotice(error, true);
+            if (ImGui::MenuItem("Add Event", nullptr, false, !readOnly)){
+                if (!addEvent(snapToFrame(c.getTime()), "", {}, &error)) setNotice(error, true);
+                else openEventEditor = true;
+            }
+            if (ImGui::MenuItem("Snap Keys to Frames", nullptr, false, !readOnly) && !snapKeysToFrames(&error)) setNotice(error, true);
+        });
+
+        bar.add(ImGui::CalcTextSize("Samples").x + gap + Theme::dpi(44.0f), 30, [&](){
+            ImGui::BeginDisabled(readOnly);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Samples");
+            ImGui::SameLine();
+            int samples = (int)std::lround(frameRate());
+            ImGui::SetNextItemWidth(Theme::dpi(44.0f));
+            ImGui::InputInt("##clip_samples", &samples, 0, 0);
+            if (ImGui::IsItemDeactivatedAfterEdit()){
+                std::string error;
+                if (!setFrameRate((float)samples, &error)) setNotice(error, true);
+            }
+            ImGui::SetItemTooltip("Samples: the clip's frame rate, 1 to 240 (the grid keys snap to)");
+            ImGui::EndDisabled();
+        }, [&](){
+            if (!ImGui::BeginMenu("Samples", !readOnly)) return;
+            for (int rate : {12, 15, 24, 25, 30, 50, 60}){
+                std::string error;
+                if (ImGui::MenuItem(std::to_string(rate).c_str(), nullptr, (int)std::lround(frameRate()) == rate) && !setFrameRate((float)rate, &error)) setNotice(error, true);
+            }
+            ImGui::EndMenu();
+        });
+
+        bar.add(ImGui::CalcTextSize(ICON_FA_MAGNIFYING_GLASS).x + Theme::dpi(80.0f) + button(ICON_FA_EXPAND) + 2.0f * gap, 20, [&](){
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(ICON_FA_MAGNIFYING_GLASS);
+            ImGui::SameLine();
+            float zoom = pixelsPerSecond / 160.0f;
+            ImGui::SetNextItemWidth(Theme::dpi(80.0f));
+            if (ImGui::SliderFloat("##clip_zoom", &zoom, 0.0625f, 25.0f, "%.2fx", ImGuiSliderFlags_Logarithmic)){
+                pixelsPerSecond = std::clamp(zoom * 160.0f, 10.0f, 4000.0f);
+            }
+            ImGui::SetItemTooltip("Zoom. The wheel over the ruler or the events lane, or Ctrl+wheel anywhere, zooms at the mouse;\n"
+                                  "Shift+wheel and the middle mouse button pan; F frames the selected keys, A all");
+            ImGui::SameLine();
+            if (ImGui::Button(ICON_FA_EXPAND "##clip_fit")) frameKeys(false, sheetWidth);
+            ImGui::SetItemTooltip("Frame every key (%s)", shortcutText("animation.frameAll"));
+        }, [&](){
+            if (ImGui::MenuItem("Frame Selected Keys", shortcutText("animation.frameSelected"))) runKeyCommand("animation.frameSelected");
+            if (ImGui::MenuItem("Frame All Keys", shortcutText("animation.frameAll"))) runKeyCommand("animation.frameAll");
+        });
     }
+    // the header, two rows and the scrollbar of the sheet stay in view under it
+    const clipui::SheetMetrics metrics = clipui::sheetMetrics();
+    bar.draw(doc ? metrics.rulerHeight + metrics.eventsHeight + 6.0f * metrics.rowHeight : responsive::em(8.0f));
     ImGui::Separator();
 }
 
-void AnimationWindowClip::drawClipCombo(SceneProject* sceneProject){
-    AnimationClipController& c = controller();
+std::string AnimationWindowClip::clipTitle() const{
     std::shared_ptr<AnimationClipDocument> doc = document();
-    // a player with layers: its states grouped by layer ("Holding ▸ Hold", anim layers spec 9)
-    const std::vector<std::pair<std::string, std::vector<std::string>>> groups = c.getStatesByLayer();
-    const bool layered = groups.size() > 1;
-    std::string current = !c.getStateName().empty() ? c.getStateName()
+    const std::string state = controller().getStateName();
+    std::string title = !state.empty() ? state
                         : doc ? FileUtils::pathToUtf8(FileUtils::pathFromUtf8(doc->path()).filename()) : std::string("(No Clip)");
-    if (doc && doc->isReadOnly()) current = ICON_FA_LOCK " " + current;
-    const float width = std::max(Theme::dpi(150.0f), ImGui::CalcTextSize(current.c_str()).x + ImGui::GetFrameHeight() * 2.0f);
+    if (doc && doc->isReadOnly()) title = ICON_FA_LOCK " " + title;
+    return title;
+}
+
+float AnimationWindowClip::clipComboWidth() const{
+    return std::max(Theme::dpi(150.0f), ImGui::CalcTextSize(clipTitle().c_str()).x + ImGui::GetFrameHeight() * 2.0f);
+}
+
+void AnimationWindowClip::drawClipCombo(SceneProject* sceneProject, float width){
+    std::shared_ptr<AnimationClipDocument> doc = document();
     ImGui::SetNextItemWidth(width);
+    const std::string current = responsive::middle(clipTitle(), width - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x);
     if (ImGui::BeginCombo("##clip_combo", current.c_str())){
-        int id = 0;
-        for (const auto& group : groups){
-            if (layered){
-                ImGui::SeparatorText(group.first.c_str());
-            }
-            for (const std::string& state : group.second){
-                ImGui::PushID(id++);
-                const std::string label = layered ? group.first + " \xe2\x96\xb8 " + state : state;
-                if (ImGui::Selectable(label.c_str(), state == c.getStateName())){
-                    std::string error;
-                    if (!openState(state, &error)) setNotice(error, true);
-                }
-                ImGui::PopID();
-            }
-        }
-        SceneProject* bound = boundScene();
-        const Entity root = c.getRoot();
-        // the clips of the root's Animator controller (S21 R27): opened on the same root
-        if (bound && root != NULL_ENTITY && bound->scene->isEntityCreated(root)){
-            if (const AnimatorComponent* animator = bound->scene->findComponent<AnimatorComponent>(root);
-                    animator && !animator->controller.path.empty()){
-                std::shared_ptr<const anim::CompiledController> compiled = AnimatorAssetPool::controller(animator->controller.path);
-                if (compiled && !compiled->clips.empty()){
-                    ImGui::Separator();
-                    ImGui::TextDisabled("Animator: %s", FileUtils::pathToUtf8(FileUtils::pathFromUtf8(animator->controller.path).filename()).c_str());
-                    for (size_t i = 0; i < compiled->clips.size(); i++){
-                        const std::string& clip = compiled->clips[i].path;
-                        anim::SubClipReference subClip;
-                        const std::string name = anim::parseSubClipReference(clip, subClip) ? subClip.clip
-                                               : FileUtils::pathToUtf8(FileUtils::pathFromUtf8(clip).stem());
-                        const bool currentClip = doc && c.getStateName().empty() && doc->path() == clip;
-                        if (ImGui::Selectable((name + "##animator_clip" + std::to_string(i)).c_str(), currentClip)){
-                            std::string error;
-                            if (!open(bound->id, root, clip, &error)) setNotice(error, true);
-                        }
-                        ImGui::SetItemTooltip("%s", clip.c_str());
-                    }
-                }
-            }
-        }
-        // the entity Animations targeting the root stay reachable (R31)
-        if (bound && root != NULL_ENTITY && bound->scene->isEntityCreated(root)){
-            Scene* scene = bound->scene;
-            auto animations = scene->getComponentArray<AnimationComponent>();
-            bool first = true;
-            for (size_t i = 0; i < animations->size(); i++){
-                const Entity animation = animations->getEntity(i);
-                const ActionComponent* action = scene->findComponent<ActionComponent>(animation);
-                if (!action || action->target != root) continue;
-                if (first) ImGui::Separator();
-                first = false;
-                std::string label = scene->getEntityName(animation);
-                if (label.empty()) label = "Animation";
-                label += " (entity Animation)##anim" + std::to_string(animation);
-                if (ImGui::Selectable(label.c_str(), false)){
-                    entityAnimationRequested = true;
-                    requestedScene = bound->id;
-                    requestedAnimation = animation;
-                }
-            }
-        }
-        ImGui::Separator();
-        const bool canCreate = sceneProject && root != NULL_ENTITY && c.getSceneId() == sceneProject->id &&
-                               sceneProject->playState == ScenePlayState::STOPPED;
-        if (ImGui::Selectable("Create New Clip...", false, canCreate ? 0 : ImGuiSelectableFlags_Disabled)) askCreateNewClip(sceneProject);
+        drawClipChoices(sceneProject);
         ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("%s", doc ? doc->path().c_str() : "The clip to edit");
+}
+
+void AnimationWindowClip::drawClipChoices(SceneProject* sceneProject){
+    AnimationClipController& c = controller();
+    std::shared_ptr<AnimationClipDocument> doc = document();
+    // a player with layers: its states grouped by layer ("Holding > Hold", anim layers spec 9)
+    const std::vector<std::pair<std::string, std::vector<std::string>>> groups = c.getStatesByLayer();
+    const bool layered = groups.size() > 1;
+    int id = 0;
+    size_t states = 0;
+    for (const auto& group : groups) states += group.second.size();
+    // a character with dozens of clips: a search field over them
+    std::string filter;
+    if (states >= 12){
+        if (ImGui::IsWindowAppearing()){
+            clipSearch[0] = 0;
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##clip_search", ICON_FA_MAGNIFYING_GLASS " Search", clipSearch, sizeof(clipSearch));
+        filter = clipui::lower(clipSearch);
+    }
+    for (const auto& group : groups){
+        if (layered){
+            ImGui::SeparatorText(group.first.c_str());
+        }
+        for (const std::string& state : group.second){
+            if (!filter.empty() && clipui::lower(state).find(filter) == std::string::npos) continue;
+            ImGui::PushID(id++);
+            const std::string label = layered ? group.first + " \xe2\x96\xb8 " + state : state;
+            if (ImGui::Selectable(label.c_str(), state == c.getStateName())){
+                std::string error;
+                if (!openState(state, &error)) setNotice(error, true);
+            }
+            ImGui::PopID();
+        }
+    }
+    SceneProject* bound = boundScene();
+    const Entity root = c.getRoot();
+    // the clips of the root's Animator controller (S21 R27): opened on the same root
+    if (bound && root != NULL_ENTITY && bound->scene->isEntityCreated(root)){
+        if (const AnimatorComponent* animator = bound->scene->findComponent<AnimatorComponent>(root);
+                animator && !animator->controller.path.empty()){
+            std::shared_ptr<const anim::CompiledController> compiled = AnimatorAssetPool::controller(animator->controller.path);
+            if (compiled && !compiled->clips.empty()){
+                ImGui::Separator();
+                ImGui::TextDisabled("Animator: %s", FileUtils::pathToUtf8(FileUtils::pathFromUtf8(animator->controller.path).filename()).c_str());
+                for (size_t i = 0; i < compiled->clips.size(); i++){
+                    const std::string& clip = compiled->clips[i].path;
+                    anim::SubClipReference subClip;
+                    const std::string name = anim::parseSubClipReference(clip, subClip) ? subClip.clip
+                                           : FileUtils::pathToUtf8(FileUtils::pathFromUtf8(clip).stem());
+                    const bool currentClip = doc && c.getStateName().empty() && doc->path() == clip;
+                    if (ImGui::Selectable((name + "##animator_clip" + std::to_string(i)).c_str(), currentClip)){
+                        std::string error;
+                        if (!open(bound->id, root, clip, &error)) setNotice(error, true);
+                    }
+                    ImGui::SetItemTooltip("%s", clip.c_str());
+                }
+            }
+        }
+    }
+    // the entity Animations targeting the root stay reachable (R31)
+    if (bound && root != NULL_ENTITY && bound->scene->isEntityCreated(root)){
+        Scene* scene = bound->scene;
+        auto animations = scene->getComponentArray<AnimationComponent>();
+        bool first = true;
+        for (size_t i = 0; i < animations->size(); i++){
+            const Entity animation = animations->getEntity(i);
+            const ActionComponent* action = scene->findComponent<ActionComponent>(animation);
+            if (!action || action->target != root) continue;
+            if (first) ImGui::Separator();
+            first = false;
+            std::string label = scene->getEntityName(animation);
+            if (label.empty()) label = "Animation";
+            label += " (entity Animation)##anim" + std::to_string(animation);
+            if (ImGui::Selectable(label.c_str(), false)){
+                entityAnimationRequested = true;
+                requestedScene = bound->id;
+                requestedAnimation = animation;
+            }
+        }
+    }
+    ImGui::Separator();
+    const bool canCreate = sceneProject && root != NULL_ENTITY && c.getSceneId() == sceneProject->id &&
+                           sceneProject->playState == ScenePlayState::STOPPED;
+    if (ImGui::Selectable("Create New Clip...", false, canCreate ? 0 : ImGuiSelectableFlags_Disabled)) askCreateNewClip(sceneProject);
 }
 
 std::vector<std::string> AnimationWindowClip::entityModeEntries(SceneProject* sceneProject, Entity selected) const{
@@ -464,37 +561,33 @@ void AnimationWindowClip::drawEmptyState(SceneProject* sceneProject){
     AnimationClipController& c = controller();
     SceneProject* bound = boundScene();
     const Entity root = c.getRoot();
-    const ImVec2 avail = ImGui::GetContentRegionAvail();
-    ImGui::Dummy(ImVec2(0.0f, std::max(0.0f, avail.y * 0.18f)));
-    auto centered = [&](const std::string& text, const ImVec4* textColor, float scale){
-        ImGui::SetWindowFontScale(scale);
-        const float w = ImGui::CalcTextSize(text.c_str()).x;
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (avail.x - w) * 0.5f));
-        if (textColor) ImGui::PushStyleColor(ImGuiCol_Text, *textColor);
-        ImGui::TextUnformatted(text.c_str());
-        if (textColor) ImGui::PopStyleColor();
-        ImGui::SetWindowFontScale(1.0f);
-    };
-    centered(ICON_FA_FILM, &Theme::Colors::SubtleText, 2.5f);
     if (!bound || root == NULL_ENTITY || !bound->scene->isEntityCreated(root)){
-        centered("Select a GameObject to animate it, or open an Animation Clip from the Project window.", &Theme::Colors::SubtleText, 1.0f);
+        if (responsive::emptyState(ICON_FA_FILM, "Nothing to animate yet", "Select a GameObject to animate it, or open an Animation Clip.", {"Open Clip..."}) == 0){
+            openClipDialog(sceneProject);
+        }
         return;
     }
     const std::string name = bound->scene->getEntityName(root);
-    if (!c.getStateName().empty()){
-        // a state whose clip file can't be opened
-        centered("The clip of state '" + c.getStateName() + "' can't be opened (missing or not a clip).", &Theme::Colors::WarningText, 1.0f);
-    }
-    centered("To begin animating " + name + ", create an Animation Clip.", nullptr, 1.0f);
-    const char* button = "Create...";
-    const float bw = ImGui::CalcTextSize(button).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (avail.x - bw) * 0.5f));
+    // a state whose clip file can't be opened
+    const std::string broken = c.getStateName().empty() ? std::string() : "The clip of state '" + c.getStateName() + "' can't be opened (missing or not a clip).";
+    const std::string title = "To begin animating " + name + ", create an Animation Clip.";
     const bool canCreate = sceneProject && sceneProject->id == bound->id && sceneProject->playState == ScenePlayState::STOPPED;
-    ImGui::BeginDisabled(!canCreate);
-    if (ImGui::Button(button)) askCreateNewClip(sceneProject);
+    if (!canCreate){
+        responsive::emptyState(ICON_FA_FILM, title.c_str(), sceneProject && sceneProject->id == bound->id ? "Stop the scene to create one." : "It is in another scene: select that scene's tab.");
+        return;
+    }
+    const char* hint = broken.empty() ? "It gets an Animation Player when it has none, and a new clip file." : broken.c_str();
+    const int pressed = responsive::emptyState(ICON_FA_FILM, title.c_str(), hint, {"Create..."});
     UIProbe::item("clip.emptyState.create");
-    ImGui::EndDisabled();
     ImGui::SetItemTooltip("Adds an Animation Player to %s (when it has none) and a new clip file (one undo step)", name.c_str());
+    if (pressed == 0) askCreateNewClip(sceneProject);
+}
+
+bool AnimationWindowClip::openClipDialog(SceneProject* sceneProject){
+    const std::string path = FileDialogs::openFileDialog(project->getAssetsPath().string(), FILE_DIALOG_ANIMATION_CLIP);
+    std::string error;
+    if (!path.empty() && !dropClips(sceneProject, NULL_ENTITY, {path}, &error)) setNotice(error, true);
+    return document() != nullptr;
 }
 
 void AnimationWindowClip::drawBanners(SceneProject* sceneProject){
@@ -507,45 +600,42 @@ void AnimationWindowClip::drawBanners(SceneProject* sceneProject){
     const bool missing = report.root != NULL_ENTITY && report.total > report.resolved;
     if (!doc->isReadOnly() && doc->exists() && !otherScene && !targetless && !missing) return;
     // everything on one line: icon + short text + action, the explanation in the tooltips
-    bool first = true;
-    auto next = [&](){
-        if (!first){
-            ImGui::SameLine();
-            ImGui::TextDisabled("|");
-            ImGui::SameLine();
-        }
-        first = false;
+    // (on further ones when the panel is narrow)
+    responsive::Flow row;
+    auto text = [&](const ImVec4& tint, const std::string& words){
+        const float width = row.fieldWidth(ImGui::CalcTextSize(words.c_str()).x + 1.0f);
+        row.next(width);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, tint);
+        ImGui::TextUnformatted(textfit::line(words, width).c_str());
+        ImGui::PopStyleColor();
     };
-    ImGui::AlignTextToFramePadding();
     if (doc->isReadOnly()){
-        next();
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_LOCK " Read-Only");
+        text(Theme::Colors::WarningText, ICON_FA_LOCK " Read-Only");
         ImGui::SetItemTooltip("%s is an animation of a model: extract it to an .anim file to edit it", doc->path().c_str());
-        ImGui::SameLine();
+        row.nextSmallButton(ICON_FA_FILE_EXPORT " Extract to .anim...");
         if (ImGui::SmallButton(ICON_FA_FILE_EXPORT " Extract to .anim...")) askExtract(sceneProject);
         ImGui::SetItemTooltip(c.getStateName().empty() ? "Writes the animation to a new .anim file (one project undo step) and opens it"
                                                        : "Writes the animation to a new .anim file and switches the Animation Player's state to it (one undo step)");
     }
     if (!doc->exists()){
-        next();
-        ImGui::TextColored(Theme::Colors::ErrorText, ICON_FA_TRIANGLE_EXCLAMATION " Deleted");
+        text(Theme::Colors::ErrorText, ICON_FA_TRIANGLE_EXCLAMATION " Deleted");
         ImGui::SetItemTooltip("%s was deleted", doc->path().c_str());
     }
     if (otherScene){
-        next();
-        ImGui::TextColored(Theme::Colors::WarningText, "Bound to %s in %s", bound->scene->getEntityName(c.getRoot()).c_str(), bound->name.c_str());
+        text(Theme::Colors::WarningText, "Bound to " + bound->scene->getEntityName(c.getRoot()) + " in " + bound->name);
         ImGui::SetItemTooltip("The clip is bound to a GameObject of another scene: select its scene tab to preview it, or select a GameObject here");
     }
     if (targetless){
         // the file is edited; the preview runs on an instance of the preview model
-        next();
-        ImGui::TextColored(Theme::Colors::SubtleText, "Preview Model");
-        ImGui::SameLine();
+        text(Theme::Colors::SubtleText, "Preview Model");
+        const float modelWidth = row.fieldWidth(Theme::dpi(220.0f));
+        row.next(modelWidth);
         static char buffer[512];
         const std::string model = doc->isReadOnly() ? previewOverride : doc->data().previewModel;
         const ImGuiID fieldId = ImGui::GetID("##clip_preview_model");
         if (ImGui::GetActiveID() != fieldId) std::snprintf(buffer, sizeof(buffer), "%s", model.c_str());
-        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+        ImGui::SetNextItemWidth(modelWidth);
         const std::string hint = previewModelOf().empty() ? std::string("a model or prefab (drop one here)") : previewModelOf();
         ImGui::InputTextWithHint("##clip_preview_model", hint.c_str(), buffer, sizeof(buffer));
         if (ImGui::IsItemDeactivatedAfterEdit()){
@@ -569,11 +659,10 @@ void AnimationWindowClip::drawBanners(SceneProject* sceneProject){
             : "The model or prefab the clip previews on when no GameObject is selected (an instance in the open scene)");
     }
     if (missing){
-        next();
         if (report.legacyModelLayout){
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Legacy model layout");
+            text(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Legacy model layout");
             ImGui::SetItemTooltip("The model is loaded without its node hierarchy, so its bones can't be animated by the clip");
-            ImGui::SameLine();
+            row.nextSmallButton("Reload Models in Node Hierarchy");
             const bool canFix = sceneProject && sceneProject->id == c.getSceneId() && sceneProject->playState == ScenePlayState::STOPPED;
             ImGui::BeginDisabled(!canFix);
             if (ImGui::SmallButton("Reload Models in Node Hierarchy")){
@@ -589,7 +678,7 @@ void AnimationWindowClip::drawBanners(SceneProject* sceneProject){
             }
             ImGui::EndDisabled();
         }else{
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %zu of %zu missing", report.total - report.resolved, report.total);
+            text(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " " + std::to_string(report.total - report.resolved) + " of " + std::to_string(report.total) + " missing");
             ImGui::SetItemTooltip("Bindings that don't resolve on %s: right-click a yellow row to Rebind or Remove it",
                                   report.root != NULL_ENTITY && valueScene() ? valueScene()->getEntityName(report.root).c_str() : "the root");
         }
@@ -641,18 +730,40 @@ void AnimationWindowClip::drawRuler(ImDrawList* drawList, ImVec2 origin, float w
                       clipui::color(Theme::Colors::ToolbarBorder));
 }
 
+std::string AnimationWindowClip::rowText(const Row& row, float room) const{
+    // what tells the rows apart goes last: first a rig's "mixamorig:" prefix, then the channel's
+    // letters, then the middle of the name
+    const std::string icon = row.missing ? std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") : std::string();
+    std::string suffix = " : " + row.channelText;
+    std::string name = row.leaf.size() > suffix.size() ? row.leaf.substr(0, row.leaf.size() - suffix.size()) : row.leaf;
+    auto fits = [&](const std::string& end){ return ImGui::CalcTextSize((icon + name + end).c_str()).x <= room; };
+    const std::string missing = row.missing ? " (Missing!)" : "";
+    if (fits(suffix + missing)) return icon + name + suffix + missing;
+    const size_t colon = name.rfind(':');
+    if (colon != std::string::npos && colon + 1 < name.size()) name = name.substr(colon + 1);
+    if (fits(suffix + missing)) return icon + name + suffix + missing;
+    if (fits(suffix)) return icon + name + suffix;
+    if (row.channelText == "Position") suffix = " : Pos";
+    else if (row.channelText == "Rotation") suffix = " : Rot";
+    else if (row.channelText == "Scale") suffix = " : Scl";
+    if (fits(suffix)) return icon + name + suffix;
+    const float nameRoom = room - ImGui::CalcTextSize((icon + suffix).c_str()).x;
+    if (nameRoom >= responsive::em(3.0f)) return icon + elideMiddle(name, nameRoom) + suffix;
+    return icon + elideMiddle(name, room - ImGui::CalcTextSize(icon.c_str()).x);
+}
+
 void AnimationWindowClip::drawRowLabel(const Row& row, size_t index, ImVec2 pos, float width, float height){
     const clipui::SheetMetrics m = clipui::sheetMetrics();
     std::shared_ptr<AnimationClipDocument> doc = document();
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const float textY = pos.y + (height - ImGui::GetTextLineHeight()) * 0.5f;
+    const float valueColumn = shownValueWidth;
     // labels end 8 px before the value column (no run-in)
-    const float labelEnd = pos.x + width - m.valueWidth - 8.0f * m.s;
+    const float labelEnd = pos.x + width - valueColumn - 8.0f * m.s;
     if (row.kind == Row::Kind::Summary){
         const std::string clip = doc ? FileUtils::pathToUtf8(FileUtils::pathFromUtf8(doc->path()).filename()) : std::string();
-        drawList->PushClipRect(pos, ImVec2(labelEnd, pos.y + height), true);
-        drawList->AddText(ImVec2(pos.x + m.indent * 0.5f, textY), clipui::color(Theme::Colors::SubtleText), clip.c_str());
-        drawList->PopClipRect();
+        drawList->AddText(ImVec2(pos.x + m.indent * 0.5f, textY), clipui::color(Theme::Colors::SubtleText),
+                          responsive::middle(clip, std::max(1.0f, pos.x + width - 4.0f * m.s - (pos.x + m.indent * 0.5f))).c_str());
         return;
     }
     const ClipTrackData& track = doc->data().tracks[(size_t)row.track];
@@ -690,16 +801,12 @@ void AnimationWindowClip::drawRowLabel(const Row& row, size_t index, ImVec2 pos,
         else if (!row.masked.empty()) ImGui::SetItemTooltip("%s\n%s", row.label.c_str(), row.masked.c_str());
         else ImGui::SetItemTooltip("%s", row.label.c_str());
         ImGui::PopID();
-        // the leaf name, elided in its middle; " : Channel" and the missing mark always show
-        const std::string icon = row.missing ? std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") : std::string();
-        const std::string suffix = std::string(" : ") + row.channelText + (row.missing ? " (Missing!)" : "");
-        const std::string name = row.leaf.substr(0, row.leaf.size() - (std::string(" : ") + row.channelText).size());
         const float x = pos.x + m.indent + 4.0f * m.s;
-        const float room = labelEnd - x - ImGui::CalcTextSize((icon + suffix).c_str()).x;
-        const std::string shown = icon + elideMiddle(name, std::max(room, ImGui::CalcTextSize("...").x)) + suffix;
+        const std::string shown = rowText(row, labelEnd - x);
         drawList->PushClipRect(pos, ImVec2(labelEnd, pos.y + height), true);
         // a track the layer's mask hides is dimmed (anim layers spec 9)
-        drawList->AddText(ImVec2(x, textY), row.missing ? clipui::color(Theme::Colors::WarningText) :
+        const bool pending = shownValueWidth <= 0.0f && controller().hasPendingValue((size_t)row.track);
+        drawList->AddText(ImVec2(x, textY), pending ? clipui::color(clipui::pendingTextColor()) : row.missing ? clipui::color(Theme::Colors::WarningText) :
                           !row.masked.empty() ? ImGui::GetColorU32(ImGuiCol_TextDisabled) : ImGui::GetColorU32(ImGuiCol_Text), shown.c_str());
         drawList->PopClipRect();
         return;
@@ -713,7 +820,9 @@ void AnimationWindowClip::drawRowLabel(const Row& row, size_t index, ImVec2 pos,
 }
 
 void AnimationWindowClip::drawValueField(const Row& row, ImVec2 pos, float width, float height){
-    if (row.kind == Row::Kind::Summary || row.track < 0) return;
+    // (a narrow property column has names only: K, the Inspector and the gizmos still key)
+    const float valueColumn = shownValueWidth;
+    if (row.kind == Row::Kind::Summary || row.track < 0 || valueColumn <= 0.0f) return;
     AnimationClipController& c = controller();
     std::shared_ptr<AnimationClipDocument> doc = document();
     const clipui::SheetMetrics m = clipui::sheetMetrics();
@@ -754,13 +863,13 @@ void AnimationWindowClip::drawValueField(const Row& row, ImVec2 pos, float width
         }
         // right-aligned in the value column
         const float w = ImGui::CalcTextSize(text).x;
-        ImGui::GetWindowDrawList()->AddText(ImVec2(std::max(pos.x + width - m.valueWidth, right - w), pos.y + (height - ImGui::GetTextLineHeight()) * 0.5f),
+        ImGui::GetWindowDrawList()->AddText(ImVec2(std::max(pos.x + width - valueColumn, right - w), pos.y + (height - ImGui::GetTextLineHeight()) * 0.5f),
                                             clipui::color(pending ? clipui::pendingTextColor() : Theme::Colors::SubtleText), text);
         ImGui::PopID();
         return;
     }
     // an editable component: unkeyed edits preview in pink until K keys them
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + width - m.valueWidth, pos.y + (height - ImGui::GetFrameHeight()) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + width - valueColumn, pos.y + (height - ImGui::GetFrameHeight()) * 0.5f));
     float v = 0.0f;
     const bool editingEuler = clipui::isAngleTrack(track) && eulerEditTrack == row.track;
     if (clipui::isAngleTrack(track)){
@@ -770,7 +879,7 @@ void AnimationWindowClip::drawValueField(const Row& row, ImVec2 pos, float width
         v = value[(size_t)row.component];
     }
     if (pending) ImGui::PushStyleColor(ImGuiCol_FrameBg, clipui::pendingFieldColor());
-    ImGui::SetNextItemWidth(m.valueWidth - 4.0f * m.s);
+    ImGui::SetNextItemWidth(valueColumn - 4.0f * m.s);
     ImGui::BeginDisabled(doc->isReadOnly() || row.missing);
     const float speed = clipui::isAngleTrack(track) ? 0.5f : 0.01f;
     const bool changed = ImGui::DragFloat("##value", &v, speed, 0.0f, 0.0f, "%.3f");
@@ -798,6 +907,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
     AnimationClipController& c = controller();
     std::shared_ptr<AnimationClipDocument> doc = document();
     const clipui::SheetMetrics m = clipui::sheetMetrics();
+    const float valueColumn = shownValueWidth;
     const ClipTrackData& track = doc->data().tracks[(size_t)row.track];
     if (!track.known) return;
     // what the Scene view shows while previewing (incl. a pink value), else the clip's value;
@@ -823,7 +933,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
     const bool readOnly = doc->isReadOnly() || row.missing;
     const PropertyKind kind = track.kind;
     ImGui::PushID(row.track * 64 + row.component + 1);
-    ImGui::SetCursorScreenPos(ImVec2(pos.x + width - m.valueWidth, pos.y + (height - ImGui::GetFrameHeight()) * 0.5f));
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + width - valueColumn, pos.y + (height - ImGui::GetFrameHeight()) * 0.5f));
     if (pending) ImGui::PushStyleColor(ImGuiCol_FrameBg, clipui::pendingFieldColor());
     ImGui::BeginDisabled(readOnly);
     std::string error;
@@ -831,7 +941,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
     if (row.kind == Row::Kind::Component){
         // one component of a colour or vector
         float v = (size_t)row.component < value.size() ? value[(size_t)row.component] : 0.0f;
-        ImGui::SetNextItemWidth(m.valueWidth - 4.0f * m.s);
+        ImGui::SetNextItemWidth(valueColumn - 4.0f * m.s);
         const bool changed = ImGui::DragFloat("##value", &v, 0.01f, 0.0f, 0.0f, "%.3f");
         if (ImGui::IsItemActivated()) valueMergeKey.clear();
         if (changed && !setComponentValue((size_t)row.track, row.component, v, ImGui::IsItemActivated(), &error)) setNotice(error, true);
@@ -843,7 +953,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
         }
     }else if (kind == PropertyKind::Int || kind == PropertyKind::Frame){
         int v = (int)std::lround(value[0]);
-        ImGui::SetNextItemWidth(m.valueWidth - 4.0f * m.s);
+        ImGui::SetNextItemWidth(valueColumn - 4.0f * m.s);
         const bool changed = ImGui::DragInt("##value", &v, 0.1f);
         if (ImGui::IsItemActivated()) valueMergeKey.clear();
         if (changed && !setPropertyValue((size_t)row.track, {(float)v}, ImGui::IsItemActivated(), &error)) setNotice(error, true);
@@ -854,7 +964,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
         options.alpha = kind == PropertyKind::Color4;
         options.linearStorage = false;
         options.label = "Key Color";
-        options.width = m.valueWidth - 4.0f * m.s;
+        options.width = valueColumn - 4.0f * m.s;
         const ui::EditPhase phase = ui::colorField("##value", rgba, options);
         // the Color window's session is one merged value edit (a cancel puts the original back)
         if (phase == ui::EditPhase::Begin) valueMergeKey.clear();
@@ -865,7 +975,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
         }
     }else if (value.size() == 1){
         float v = value[0];
-        ImGui::SetNextItemWidth(m.valueWidth - 4.0f * m.s);
+        ImGui::SetNextItemWidth(valueColumn - 4.0f * m.s);
         const bool changed = ImGui::DragFloat("##value", &v, 0.01f, 0.0f, 0.0f, "%.3f");
         if (ImGui::IsItemActivated()) valueMergeKey.clear();
         if (changed && !setPropertyValue((size_t)row.track, {v}, ImGui::IsItemActivated(), &error)) setNotice(error, true);
@@ -879,7 +989,7 @@ void AnimationWindowClip::drawPropertyValueField(const Row& row, ImVec2 pos, flo
         }
         const float right = pos.x + width - 4.0f * m.s;
         const float w = ImGui::CalcTextSize(text.c_str()).x;
-        ImGui::GetWindowDrawList()->AddText(ImVec2(std::max(pos.x + width - m.valueWidth, right - w), pos.y + (height - ImGui::GetTextLineHeight()) * 0.5f),
+        ImGui::GetWindowDrawList()->AddText(ImVec2(std::max(pos.x + width - valueColumn, right - w), pos.y + (height - ImGui::GetTextLineHeight()) * 0.5f),
                                             clipui::color(pending ? clipui::pendingTextColor() : Theme::Colors::SubtleText), text.c_str());
     }
     ImGui::EndDisabled();
@@ -905,13 +1015,23 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
     const bool readOnly = doc->isReadOnly();
 
     const ImVec2 avail = ImGui::GetContentRegionAvail();
-    const float labelW = std::clamp(scaledLabelWidth(), 160.0f * m.s, std::max(160.0f * m.s, avail.x - 120.0f * m.s));
+    // the keys keep at least two fifths of the panel; the width the user chose comes back with the room
+    const float leastLabel = MIN_LABEL_WIDTH * m.s;
+    const float labelW = std::clamp(scaledLabelWidth(), leastLabel, std::max(leastLabel, std::min(avail.x * 0.6f, avail.x - 120.0f * m.s)));
+    shownLabelWidth = labelW;
+    // names first: the values show once both fit
+    shownValueWidth = labelW >= 230.0f * m.s ? m.valueWidth : 0.0f;
     const float bottomHeight = std::max(ImGui::GetStyle().ScrollbarSize, ImGui::GetFrameHeight());
     // the Audio lane under the events lane (S40 R9): a row per cue kind in use
     const float audioHeight = audioLaneHeight(data);
     const float headerHeight = m.rulerHeight + m.eventsHeight + audioHeight;
-    // at least the header and four rows
-    const float sheetHeight = std::max(headerHeight + 4.0f * m.rowHeight, avail.y - bottomHeight - ImGui::GetStyle().ItemSpacing.y);
+    // a notice that has no room beside the view buttons gets a line of its own
+    const std::string status = !notice.empty() ? notice : recordStatus(false);
+    const float buttonsWidth = 2.0f * m.s + textfit::buttonWidth("Dopesheet") + 2.0f * m.s + textfit::buttonWidth("Curves");
+    const bool statusLine = !status.empty() && labelW - buttonsWidth < responsive::em(8.0f);
+    const float statusHeight = statusLine ? ImGui::GetTextLineHeightWithSpacing() : 0.0f;
+    // at least the header and two rows (a short panel scrolls the rows, not the whole window)
+    const float sheetHeight = std::max(headerHeight + 2.0f * m.rowHeight, avail.y - bottomHeight - statusHeight - ImGui::GetStyle().ItemSpacing.y);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const float keyAreaX = origin.x + labelW;
     const float keyAreaWidth = std::max(1.0f, avail.x - labelW);
@@ -941,10 +1061,29 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
     }
     ImGui::SetCursorScreenPos(ImVec2(origin.x + 4.0f * m.s, origin.y + (m.rulerHeight - ImGui::GetFrameHeight()) * 0.5f + 1.0f * m.s));
     ImGui::BeginDisabled(readOnly);
-    if (ImGui::SmallButton(ICON_FA_PLUS " Add Property")) openAddProperty = true;
+    // (its icon alone where the search field needs the room)
+    const float searchLeast = responsive::em(5.0f);
+    const bool shortAdd = textfit::buttonWidth(ICON_FA_PLUS " Add Property") + searchLeast + 14.0f * m.s > labelW;
+    if (ImGui::SmallButton(shortAdd ? ICON_FA_PLUS "##add_property" : ICON_FA_PLUS " Add Property")) openAddProperty = true;
+    UIProbe::item("clip.addProperty");
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)){
         ImGui::SetTooltip("%s", readOnly ? "Read-only clip: extract it to edit it" : "Animate a property of the bound GameObject or one under it");
+    }
+    // the property search: the rows whose GameObject or property has these letters
+    {
+        ImGui::SameLine();
+        const float room = keyAreaX - 6.0f * m.s - ImGui::GetCursorScreenPos().x;
+        if (room >= responsive::em(3.0f)){
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
+            ImGui::SetNextItemWidth(room);
+            if (ImGui::InputTextWithHint("##row_search", ICON_FA_MAGNIFYING_GLASS " Search", rowSearch, sizeof(rowSearch))) rowFilter = clipui::lower(rowSearch);
+            ImGui::PopStyleVar();
+            ImGui::SetItemTooltip("Show only the properties whose name has these letters");
+            if (rowFilter.empty() && rowSearch[0]) rowFilter = clipui::lower(rowSearch);   // the field is back
+        } else {
+            rowFilter.clear();   // no field to see or clear it in: every row shows
+        }
     }
     drawList->AddText(ImVec2(origin.x + 8.0f * m.s, origin.y + m.rulerHeight + (m.eventsHeight - ImGui::GetTextLineHeight()) * 0.5f),
                       clipui::color(Theme::Colors::SubtleText), "Events");
@@ -957,9 +1096,10 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
         ImGui::SetCursorScreenPos(ImVec2(keyAreaX - 4.0f * m.s, y));
         ImGui::InvisibleButton(id, ImVec2(8.0f * m.s, std::max(1.0f, height)));
         if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-        if (ImGui::IsItemActivated()) dragStartLabelWidth = labelWidth;
+        // from where it is drawn: a width held back by a narrow panel leaves no dead travel
+        if (ImGui::IsItemActivated()) dragStartLabelWidth = labelW / m.s;
         if (ImGui::IsItemActive()){
-            labelWidth = std::clamp(dragStartLabelWidth + ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x / m.s, 160.0f, 900.0f);
+            labelWidth = std::clamp(dragStartLabelWidth + ImGui::GetMouseDragDelta(ImGuiMouseButton_Left).x / m.s, MIN_LABEL_WIDTH, 900.0f);
         }
         // the width is kept with the editor layout
         if (ImGui::IsItemDeactivated()) saveSettings();
@@ -1040,7 +1180,12 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
         struct Visible{ float time; size_t track; size_t key; };
 
         int hoveredRow = -1;
+        float hoveredDistance = 1e9f;       // the nearest key takes the mouse where their reaches overlap
         hoveredKeyIds.clear();
+        if (rows.size() <= 1 && !rowFilter.empty()){
+            rowsList->AddText(ImVec2(top.x + 8.0f * m.s, top.y + m.rowHeight + 4.0f * m.s), clipui::color(Theme::Colors::SubtleText),
+                              textfit::line("No property matches", labelW - 12.0f * m.s).c_str());
+        }
         const ImVec4 selectedColor = clipui::selectedKeyColor();
         const float keyAlpha = readOnly ? 0.5f : 1.0f;
         for (size_t r = 0; r < rows.size(); r++){
@@ -1149,7 +1294,9 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
                 if (row.kind == Row::Kind::Track && UIProbe::enabled() && x >= keyAreaX && x <= keyAreaX + keyAreaWidth){
                     UIProbe::rect("clip.key." + std::to_string(keys[i].track) + "." + std::to_string(keys[i].key), x - radius, cy - radius, x + radius, cy + radius);
                 }
-                if (rowHovered && std::fabs(io.MousePos.x - x) <= m.keyHit){
+                const float distance = std::fabs(io.MousePos.x - x);
+                if (rowHovered && distance <= m.keyHit && distance <= hoveredDistance){
+                    hoveredDistance = distance;
                     hoveredRow = (int)r;
                     hoveredTime = t;
                     hoveredKeyIds.clear();
@@ -1304,22 +1451,25 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
     ImGui::PopStyleColor();
     ImGui::SetItemTooltip("The curves of the properties: drag key points in time and value; the wheel zooms the values,\n"
                           "right-click a key or a curve for its interpolation; F frames the selected keys, A all");
-    ImGui::SameLine();
     // the notice, else what Record does now (short; the sentence in the tooltip)
-    const std::string recording = notice.empty() ? recordStatus(false) : std::string();
-    if (!notice.empty() || !recording.empty()){
-        const std::string& text = notice.empty() ? recording : notice;
-        const float room = keyAreaX - ImGui::GetCursorScreenPos().x - 6.0f * m.s;
-        const std::string shown = elideMiddle(text, std::max(10.0f, room));
+    auto drawStatus = [&](float room){
+        const std::string shown = elideMiddle(status, std::max(10.0f, room));
         const ImVec4 colour = !notice.empty() ? (noticeWarning ? Theme::Colors::WarningText : Theme::Colors::SubtleText) : Theme::Colors::ErrorText;
         ImGui::TextColored(colour, "%s", shown.c_str());
         if (notice.empty()) UIProbe::item("clip.recordStatus");
         const std::string tip = notice.empty() ? recordStatus(true) : notice;
-        if (shown != text || notice.empty()) ImGui::SetItemTooltip("%s", tip.c_str());
+        if (shown != status || notice.empty()) ImGui::SetItemTooltip("%s", tip.c_str());
+    };
+    if (!status.empty() && !statusLine){
+        ImGui::SameLine();
+        drawStatus(keyAreaX - ImGui::GetCursorScreenPos().x - 6.0f * m.s);
     }
+    // the bar starts after the buttons when the property column is narrower than they are
+    const float barX = std::max(keyAreaX, origin.x + buttonsWidth + 6.0f * m.s);
+    const float barWidth = std::max(1.0f, keyAreaX + keyAreaWidth - barX);
     const float contentWidth = std::max(keyAreaWidth, (std::max(viewLength(), c.getTime()) + 1.0f) * pixelsPerSecond);
     const float barY = bottom.y + (bottomHeight - ImGui::GetStyle().ScrollbarSize) * 0.5f;
-    ImRect barRect(ImVec2(keyAreaX, barY), ImVec2(keyAreaX + keyAreaWidth, barY + ImGui::GetStyle().ScrollbarSize));
+    ImRect barRect(ImVec2(barX, barY), ImVec2(barX + barWidth, barY + ImGui::GetStyle().ScrollbarSize));
     ImS64 scrollValue = (ImS64)std::llround(scrollX);
     const ImS64 visibleValue = std::max<ImS64>(1, (ImS64)std::llround(keyAreaWidth));
     const ImS64 contentValue = std::max(visibleValue, (ImS64)std::llround(std::max(contentWidth, scrollX + keyAreaWidth)));
@@ -1327,6 +1477,7 @@ void AnimationWindowClip::drawSheet(SceneProject* sceneProject, bool focused){
     scrollX = std::max(0.0f, (float)scrollValue);
     ImGui::SetCursorScreenPos(bottom);
     ImGui::Dummy(ImVec2(avail.x, bottomHeight));
+    if (statusLine) drawStatus(avail.x);
 }
 
 // ---- menus and popups ----
@@ -1461,7 +1612,6 @@ void AnimationWindowClip::drawAddPropertyPopup(){
         addPropertySearch[0] = '\0';
         ImGui::OpenPopup("Add Property##clip");
     }
-    ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(300.0f), Theme::dpi(120.0f)), ImVec2(Theme::dpi(520.0f), Theme::dpi(520.0f)));
     if (!ImGui::BeginPopup("Add Property##clip")) return;
     Scene* scene = valueScene();
     const Entity root = valueRoot();
@@ -1472,7 +1622,7 @@ void AnimationWindowClip::drawAddPropertyPopup(){
         return;
     }
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(-1.0f);
+    ImGui::SetNextItemWidth(clipui::popupList(380.0f, 320.0f).x);
     ImGui::InputTextWithHint("##search", ICON_FA_MAGNIFYING_GLASS " Search", addPropertySearch, sizeof(addPropertySearch));
     const std::string needle = clipui::lower(addPropertySearch);
     const ClipData& data = doc->data();
@@ -1491,7 +1641,7 @@ void AnimationWindowClip::drawAddPropertyPopup(){
             const bool exists = data.findTrack(path, channel) >= 0;
             std::string label = std::string(clipui::channelLabel(channel)) + (exists ? "  (animated)" : "");
             ImGui::PushID((int)channel);
-            if (ImGui::Selectable(label.c_str(), false, exists ? ImGuiSelectableFlags_Disabled : 0)){
+            if (ImGui::Selectable(label.c_str(), false, exists ? ImGuiSelectableFlags_Disabled : 0, clipui::rowSize())){
                 // the key lands on the Samples grid (I3)
                 AnimationClipController& c = controller();
                 c.setTime(snapToFrame(c.getTime()));
@@ -1518,7 +1668,7 @@ void AnimationWindowClip::drawAddPropertyPopup(){
             const bool exists = data.findPropertyTrack(path, component, property) >= 0;
             const std::string text = label + (exists ? "  (animated)" : "");
             ImGui::PushID(property.c_str());
-            if (ImGui::Selectable(text.c_str(), false, exists ? ImGuiSelectableFlags_Disabled : 0)){
+            if (ImGui::Selectable(text.c_str(), false, exists ? ImGuiSelectableFlags_Disabled : 0, clipui::rowSize())){
                 AnimationClipController& c = controller();
                 c.setTime(snapToFrame(c.getTime()));
                 size_t track = 0;
@@ -1562,7 +1712,7 @@ void AnimationWindowClip::drawAddPropertyPopup(){
             ImGui::PopID();
         }
     };
-    ImGui::BeginChild("##tree", ImVec2(Theme::dpi(380.0f), Theme::dpi(320.0f)), ImGuiChildFlags_None);
+    ImGui::BeginChild("##tree", clipui::popupList(380.0f, 320.0f), ImGuiChildFlags_None);
     // audio cues first (S40 R10): Audio Cue, Snapshot Cue; a GameObject's Source Cue under it
     if (drawAddCueItems(needle)) done = true;
     addPropertyCueKind = -1;
@@ -1631,7 +1781,7 @@ void AnimationWindowClip::drawAddPropertyPopup(){
                 const bool available = anim::readHumanoidValue(scene, *humanoid->target, channel, bone, value);
                 ImGui::PushID(bone + (channel == ClipChannel::HumanoidPosition ? 1000 : 0));
                 const std::string text = label + (exists ? "  (animated)" : available ? "" : "  (not on this rig)");
-                if (ImGui::Selectable(text.c_str(), false, exists || !available ? ImGuiSelectableFlags_Disabled : 0)){
+                if (ImGui::Selectable(text.c_str(), false, exists || !available ? ImGuiSelectableFlags_Disabled : 0, clipui::rowSize())){
                     AnimationClipController& c = controller();
                     c.setTime(snapToFrame(c.getTime()));
                     size_t track = 0;
@@ -1707,21 +1857,29 @@ void AnimationWindowClip::drawRebindPopup(){
     }
     const ClipTrackData& track = doc->data().tracks[(size_t)rebindTrack];
     const size_t users = rebindSceneUsers + rebindPrefabUsers;
-    ImGui::Text("%s %s", rebindMissing ? "Rebind" : "Retarget", ClipValidation::trackLabel(track).c_str());
+    const ImVec2 listSize = clipui::popupList(380.0f, 260.0f);
+    const std::string rebindTitle = std::string(rebindMissing ? "Rebind " : "Retarget ") + ClipValidation::trackLabel(track);
+    responsive::pathText(rebindTitle.c_str(), listSize.x);
     UIProbe::item("clip.rebind.title");
-    ImGui::TextColored(Theme::Colors::WarningText, "This rewrites the path in the clip: it changes the clip for %zu Animation %s (%zu in open scenes, %zu in prefabs).",
-                       users, users == 1 ? "Player" : "Players", rebindSceneUsers, rebindPrefabUsers);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + listSize.x);
+    ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+    ImGui::Text("This rewrites the path in the clip: it changes the clip for %zu Animation %s (%zu in open scenes, %zu in prefabs).",
+                users, users == 1 ? "Player" : "Players", rebindSceneUsers, rebindPrefabUsers);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
     if (rebindCandidates.empty()){
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + listSize.x);
         ImGui::TextColored(Theme::Colors::SubtleText, "Bind a GameObject (or preview on the clip's model) to pick the new path.");
+        ImGui::PopTextWrapPos();
         if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         return;
     }
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(Theme::dpi(380.0f));
+    ImGui::SetNextItemWidth(listSize.x);
     ImGui::InputTextWithHint("##search", ICON_FA_MAGNIFYING_GLASS " Search", rebindSearch, sizeof(rebindSearch));
     const std::string needle = clipui::lower(rebindSearch);
-    ImGui::BeginChild("##paths", ImVec2(Theme::dpi(380.0f), Theme::dpi(260.0f)), ImGuiChildFlags_Borders);
+    ImGui::BeginChild("##paths", listSize, ImGuiChildFlags_Borders);
     std::string error;
     for (size_t i = 0; i < rebindCandidates.size(); i++){
         const std::string& path = rebindCandidates[i];
@@ -1731,7 +1889,7 @@ void AnimationWindowClip::drawRebindPopup(){
         std::string label = (path.empty() ? std::string("(root)") : path) + (i < rebindNearest ? "  (nearest)" : "");
         if (!reason.empty()) label += "  (" + reason + ")";
         ImGui::PushID((int)i);
-        if (ImGui::Selectable(label.c_str(), false, reason.empty() ? 0 : ImGuiSelectableFlags_Disabled)){
+        if (ImGui::Selectable(responsive::middle(label, ImGui::GetContentRegionAvail().x).c_str(), false, reason.empty() ? 0 : ImGuiSelectableFlags_Disabled, clipui::rowSize())){
             if (!controller().retargetTrack((size_t)rebindTrack, path, &error)){
                 setNotice(error, true);
             }else{
@@ -1741,6 +1899,7 @@ void AnimationWindowClip::drawRebindPopup(){
             reportRevision = ~uint64_t(0);
             ImGui::CloseCurrentPopup();
         }
+        ImGui::SetItemTooltip("%s", label.c_str());
         ImGui::PopID();
     }
     ImGui::EndChild();
@@ -1803,9 +1962,10 @@ void AnimationWindowClip::bindCommands(CommandCatalog& catalog, std::function<An
         CommandDef def = existing;
         const std::string id = def.id;
         // what the entity mode runs too (S40 R22): the Align commands on a selected audio block,
-        // the Add ... action commands; in clip mode the clip window runs them
+        // the Add ... action commands, F and A; in clip mode the clip window runs them
         const bool shared = id.rfind("animation.alignCue", 0) == 0 || id == "animation.addAudioAction" ||
-                            id == "animation.addSoundEventAction" || id == "animation.addSnapshotAction";
+                            id == "animation.addSoundEventAction" || id == "animation.addSnapshotAction" ||
+                            id == "animation.frameSelected" || id == "animation.frameAll";
         def.run = [target, id, shared](const CommandArgs&){
             AnimationWindowClip* clip = target();
             if (!clip) return;

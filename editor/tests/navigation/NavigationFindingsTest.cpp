@@ -109,4 +109,13 @@ TEST(NavigationFindings, ProjectWrapper){
     nav::setSettings(nav::NavigationSettings::defaults());
 }
 
+// The Navigation window's rows say what to click; the tool names stay in the message agents read
+TEST(NavigationFindings, TheWindowsTextNamesTheButtonNotTheTool) {
+    nav::NavFinding finding;
+    finding.message = "NavMesh Surface 'Floor' is out of date: 3 tile(s) changed since its bake (Bake, or bake_navigation)";
+    EXPECT_EQ(navFindingText(finding), "NavMesh Surface 'Floor' is out of date: 3 tile(s) changed since its bake. Press Bake.");
+    finding.message = "NavMesh Link 'Ladder' has an end on no polygon";
+    EXPECT_EQ(navFindingText(finding), finding.message);
+}
+
 }  // namespace NavigationFindingsTest_cpp

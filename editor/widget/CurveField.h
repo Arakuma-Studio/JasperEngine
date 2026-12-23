@@ -105,6 +105,7 @@ namespace jasperengine::editor::ui {
         bool windowFocused = false;
         int lastSeenFrame = -1;
         CurveEditor editor;
+        float controlsHeight = 0.0f;   // what is under the graph, as drawn last frame
         CommandHistory* history = nullptr;
         std::string stepName;
         // a gesture's value waiting for the field, and the session to commit after it

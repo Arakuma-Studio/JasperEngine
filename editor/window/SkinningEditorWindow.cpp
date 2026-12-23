@@ -8,7 +8,11 @@
 #include "Out.h"
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
+#include "window/PaneLayout.h"
+#include "Theme.h"
 
 #include "component/SpriteComponent.h"
 #include "math/Matrix4.h"
@@ -262,51 +266,72 @@ void SkinningEditorWindow::show() {
         return;
     }
     if (!hasTarget) {
-        ImGui::TextDisabled("%s", entity == NULL_ENTITY ? "Select a Sprite to edit its skin." : targetError.c_str());
+        responsive::emptyState(ICON_FA_BONE, entity == NULL_ENTITY ? "No Sprite selected" : "This Sprite has no skin to edit",
+                               entity == NULL_ENTITY ? "Select a Sprite in the Hierarchy to give it bones and weights." : targetError.c_str());
         ImGui::End();
         return;
     }
     drawToolbar();
     ImGui::Separator();
-    if (ImGui::BeginTable("##skinningLayout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("panel", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 15.0f);
-        ImGui::TableSetupColumn("view", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        drawSidePanel();
-        ImGui::TableSetColumnIndex(1);
-        drawCanvas();
-        ImGui::EndTable();
-    }
+    const ImVec2 leastPanel(responsive::em(13.0f), responsive::em(8.0f)), leastCanvas(responsive::em(12.0f), responsive::em(10.0f));
+    const bool room = panelayout::beginRoom(leastPanel, leastCanvas);
+    panelayout::Panes& panes = panelayout::of(project, "skinning_editor", {0.27f, 1});
+    if (showCanvasPane) panes.tab = 1;
+    showCanvasPane = false;
+    responsive::Split split("##skinningLayout", &panes.share, &panes.tab, "Skin", "Canvas", leastPanel, leastCanvas, 0.0f, ImGuiChildFlags_None, 0.27f);
+    if (split.beginFirst()) drawSidePanel();
+    split.endFirst();
+    if (split.beginSecond(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) drawCanvas();
+    split.endSecond();
+    panelayout::endRoom(room);
+    panelayout::store();
     ImGui::End();
     if (!windowOpen) setOpen(false);
 }
 
 void SkinningEditorWindow::drawToolbar() {
-    auto toolButton = [this](Tool which, const char* label, const char* tip, const char* probe) {
-        const bool active = tool == which;
-        if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-        if (ImGui::Button(label)) {
-            tool = which;
+    // the tools' names go before the tools do: icons only in a narrow window
+    struct ToolEntry {
+        Tool tool;
+        const char* icon;
+        const char* name;
+        const char* tip;
+        const char* probe;
+    };
+    static const ToolEntry kTools[] = {
+        {Tool::CreateBone, ICON_FA_BONE, "Create Bone", "Drag from the head to the tail; the selected bone is its parent", "skinning.create_bone"},
+        {Tool::Geometry, ICON_FA_DRAW_POLYGON, "Geometry", "Auto Geometry: a triangle grid over the opaque pixels", "skinning.geometry"},
+        {Tool::WeightBrush, ICON_FA_PAINTBRUSH, "Weight Brush", "Paint the selected bone's weights", "skinning.weight_brush"},
+        {Tool::PreviewPose, ICON_FA_PERSON_RUNNING, "Preview Pose", "Drag a bone to turn it here (nothing is written)", "skinning.preview_pose"},
+    };
+    float named = ImGui::GetStyle().ItemSpacing.x * 3.0f;
+    for (const ToolEntry& entry : kTools) named += textfit::buttonWidth((std::string(entry.icon) + " " + entry.name).c_str());
+    const bool names = named <= ImGui::GetContentRegionAvail().x;
+    responsive::Flow row;
+    for (const ToolEntry& entry : kTools) {
+        const std::string label = (names ? std::string(entry.icon) + " " + entry.name : std::string(entry.icon)) + "###" + entry.name;
+        row.nextButton(label.c_str());
+        const bool active = tool == entry.tool;
+        if (active) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+        if (ImGui::Button(label.c_str())) {
+            tool = entry.tool;
             stroking = false;
             draggingBone = false;
+            // the tools work on the picture
+            showCanvasPane = true;
         }
         if (active) ImGui::PopStyleColor();
-        ImGui::SetItemTooltip("%s", tip);
-        UIProbe::item(probe);
-        ImGui::SameLine();
-    };
-    toolButton(Tool::CreateBone, ICON_FA_BONE " Create Bone", "Drag from the head to the tail; the selected bone is its parent", "skinning.create_bone");
-    toolButton(Tool::Geometry, ICON_FA_DRAW_POLYGON " Geometry", "Auto Geometry: a triangle grid over the opaque pixels", "skinning.geometry");
-    toolButton(Tool::WeightBrush, ICON_FA_PAINTBRUSH " Weight Brush", "Paint the selected bone's weights", "skinning.weight_brush");
-    toolButton(Tool::PreviewPose, ICON_FA_PERSON_RUNNING " Preview Pose", "Drag a bone to turn it here (nothing is written)", "skinning.preview_pose");
+        ImGui::SetItemTooltip("%s: %s", entry.name, entry.tip);
+        UIProbe::item(entry.probe);
+    }
+    row.nextCheckbox("Lock");
     ImGui::Checkbox("Lock", &locked);
     ImGui::SetItemTooltip("Keep this Sprite when the selection changes");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s / %s", target.source.c_str(), target.frameData().name.c_str());
-    if (!statusMessage.empty()) {
-        ImGui::TextColored(statusIsError ? ImVec4(1.0f, 0.45f, 0.4f, 1.0f) : ImVec4(0.6f, 0.85f, 0.6f, 1.0f), "%s", statusMessage.c_str());
-    }
+    const std::string shown = target.source + " / " + target.frameData().name;
+    row.next(std::min(ImGui::CalcTextSize(shown.c_str()).x, responsive::em(12.0f)));
+    ImGui::AlignTextToFramePadding();
+    responsive::pathText(shown.c_str(), 0.0f, true);
+    if (!statusMessage.empty()) textfit::wrappedColored(statusIsError ? Theme::Colors::ErrorText : ImVec4(0.6f, 0.85f, 0.6f, 1.0f), statusMessage.c_str());
 }
 
 void SkinningEditorWindow::drawSidePanel() {
@@ -319,10 +344,15 @@ void SkinningEditorWindow::drawSidePanel() {
         ImGui::SameLine();
         std::string label = bone.name;
         if (bone.parent >= 0) label += "  (" + skin.bones[static_cast<size_t>(bone.parent)].name + ")";
-        if (ImGui::Selectable(label.c_str(), selectedBone == static_cast<int>(b))) selectedBone = selectedBone == static_cast<int>(b) ? -1 : static_cast<int>(b);
+        bool cut = false;
+        const std::string shown = textfit::line(label, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x, &cut) + "###" + label;
+        // (a row reaches half a gap past its text: kept inside the pane)
+        const ImVec2 rowSize(std::max(1.0f, ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x), 0.0f);
+        if (ImGui::Selectable(shown.c_str(), selectedBone == static_cast<int>(b), 0, rowSize)) selectedBone = selectedBone == static_cast<int>(b) ? -1 : static_cast<int>(b);
+        if (cut) ImGui::SetItemTooltip("%s", label.c_str());
         ImGui::PopID();
     }
-    if (skin.bones.empty()) ImGui::TextDisabled("No bones: Create Bone, then drag on the frame.");
+    if (skin.bones.empty()) textfit::wrappedDisabled("No bones: Create Bone, then drag on the frame.");
     ImGui::BeginDisabled(selectedBone < 0);
     if (ImGui::Button(ICON_FA_TRASH " Delete Bone")) {
         SpriteSkinGeometry edited = skin;
@@ -363,7 +393,7 @@ void SkinningEditorWindow::drawSidePanel() {
         }
     }
     UIProbe::item("skinning.auto_geometry");
-    ImGui::SameLine();
+    textfit::flowNext(textfit::buttonWidth("Clear"), ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
     if (ImGui::Button("Clear")) {
         SpriteSkinGeometry edited = skin;
         edited.vertices.clear();
@@ -394,8 +424,10 @@ void SkinningEditorWindow::drawSidePanel() {
     ImGui::Checkbox("Show Mesh", &showMesh);
 
     ImGui::SeparatorText("Pose");
+    responsive::Flow pose;
+    pose.nextButton("Reset Pose");
     if (ImGui::Button("Reset Pose")) std::fill(previewAngles.begin(), previewAngles.end(), 0.0f);
-    ImGui::SameLine();
+    pose.nextButton("Bind GameObjects");
     if (ImGui::Button("Bind GameObjects")) commit(skin, {}, "Bind Sprite Skin");
     ImGui::SetItemTooltip("Bone GameObjects under the Sprite at the rest pose and its Sprite Skin bound to them");
 }
@@ -405,10 +437,14 @@ void SkinningEditorWindow::drawCanvas() {
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const ImVec2 size(std::max(avail.x, 64.0f), std::max(avail.y, 64.0f));
     const float w = std::max(1.0f, frame.sourceSize.x), h = std::max(1.0f, frame.sourceSize.y);
+    // a fitted view stays fitted when the pane changes size, until a zoom or a pan
+    if (zoom == fittedZoom && pan.x == 0.0f && pan.y == 0.0f && (size.x != fittedSize.x || size.y != fittedSize.y)) fitRequested = true;
     if (fitRequested) {
         zoom = std::max(1.0f, std::floor(std::min(size.x / w, size.y / h) * 0.9f));
         pan = ImVec2(0.0f, 0.0f);
         fitRequested = false;
+        fittedZoom = zoom;
+        fittedSize = size;
     }
     const ImVec2 corner = ImGui::GetCursorScreenPos();
     ImGui::InvisibleButton("##skinningCanvas", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
@@ -476,22 +512,22 @@ void SkinningEditorWindow::drawCanvas() {
                 g += c.y * weights.weights[k];
                 b += c.z * weights.weights[k];
             }
-            draw->AddCircleFilled(toScreen(posed[v]), 3.0f, ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, 1.0f)));
+            draw->AddCircleFilled(toScreen(posed[v]), Theme::dpi(3.0f), ImGui::ColorConvertFloat4ToU32(ImVec4(r, g, b, 1.0f)));
         }
     }
     for (size_t bi = 0; bi < skin.bones.size(); bi++) {
         Vector2 head, tail;
         posedBone(static_cast<int>(bi), head, tail);
         const ImU32 color = skinningBoneColor(static_cast<int>(bi), static_cast<int>(bi) == selectedBone ? 255 : 200);
-        draw->AddLine(toScreen(head), toScreen(tail), color, static_cast<int>(bi) == selectedBone ? 4.0f : 2.5f);
-        draw->AddCircleFilled(toScreen(head), 5.0f, color);
-        draw->AddCircle(toScreen(tail), 3.5f, color);
+        draw->AddLine(toScreen(head), toScreen(tail), color, Theme::dpi(static_cast<int>(bi) == selectedBone ? 4.0f : 2.5f));
+        draw->AddCircleFilled(toScreen(head), Theme::dpi(5.0f), color);
+        draw->AddCircle(toScreen(tail), Theme::dpi(3.5f), color);
     }
 
     // a bone under the mouse: its segment within a few screen pixels
     auto boneAt = [&](Vector2 p) {
         int best = -1;
-        float bestDistance = 6.0f / zoom;
+        float bestDistance = Theme::dpi(6.0f) / zoom;
         for (size_t bi = 0; bi < skin.bones.size(); bi++) {
             Vector2 head, tail;
             posedBone(static_cast<int>(bi), head, tail);

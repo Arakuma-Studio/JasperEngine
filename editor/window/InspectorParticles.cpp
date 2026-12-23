@@ -11,6 +11,10 @@
 // effect's edit changes that GameObject only; a multi-selection takes the same change.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "ParticleModuleRows.h"
 #include "widget/ColorField.h"
 #include "widget/CurveField.h"
@@ -147,26 +151,49 @@ namespace {
         return ImGui::GetStyle().IndentSpacing * 0.6f;
     }
 
-    // The label cell of a new row, then the value cell (full width)
-    void labelCell(const std::string& label, const char* tooltip, int indent) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
+    // The label of a new row, then its value (full width), under the label when the panel leaves it
+    // less than `need`
+    void labelCell(const std::string& label, const char* tooltip, int indent, float need = 0.0f) {
+        editor::inspectorrow::beginRow(need, tooltip);
         if (indent > 0) ImGui::Indent(indentWidth() * indent);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label.c_str());
-        if (tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tooltip);
+        editor::inspectorrow::label(label.c_str());
         if (indent > 0) ImGui::Unindent(indentWidth() * indent);
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        editor::inspectorrow::beginValue();
+    }
+
+    // the room a field's value needs, by its kind
+    float fieldNeed(const particles::FieldDesc& f) {
+        using editor::inspectorrow::Field;
+        switch (f.type) {
+            case particles::FieldType::Bool:
+            case particles::FieldType::Struct: return 0.0f;
+            case particles::FieldType::Vector2: return editor::inspectorrow::need(Field::Vector2);
+            case particles::FieldType::Vector3: return editor::inspectorrow::need(Field::Vector3);
+            case particles::FieldType::Vector4: return editor::inspectorrow::need(Field::Vector4);
+            case particles::FieldType::Float:
+            case particles::FieldType::Int:
+            case particles::FieldType::UInt: return editor::inspectorrow::need(Field::Number);
+            case particles::FieldType::Enum: {
+                std::vector<const char*> names;
+                for (uint8_t i = 0; i < f.optionCount; i++) names.push_back(f.options[i].label);
+                return editor::inspectorrow::needCombo(names);
+            }
+            case particles::FieldType::Array:
+            case particles::FieldType::IntArray:
+            case particles::FieldType::StringArray: return editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add", false);
+            default: return editor::inspectorrow::need(Field::Text);
+        }
     }
 
     // A field's label cell: marked when the value is not its default (Unity's override bar), with
     // Reset on a right-click
-    void effectFieldLabel(FieldUi& ui, const particles::FieldDesc& f, const std::string& path, int indent) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        if (indent > 0) ImGui::Indent(indentWidth() * indent);
+    // (`need`: for a field whose room follows its value; below 0, by its kind)
+    void effectFieldLabel(FieldUi& ui, const particles::FieldDesc& f, const std::string& path, int indent, float need = -1.0f) {
         const bool marked = ui.nonDefault.count(path) > 0;
+        std::string help = f.tooltip ? f.tooltip : "";
+        if (marked) help += help.empty() ? "Changed from the default: right-click to reset" : "\n(changed from the default: right-click to reset)";
+        editor::inspectorrow::beginRow(need < 0.0f ? fieldNeed(f) : need, help.c_str());
+        if (indent > 0) ImGui::Indent(indentWidth() * indent);
         // the bar inside the cell (the table clips what is left of it), the label after it
         const float bar = editor::Theme::dpi(2.0f);
         if (marked) {
@@ -174,20 +201,13 @@ namespace {
             ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + bar, at.y + ImGui::GetFrameHeight()), ImGui::GetColorU32(ImGuiCol_CheckMark));
         }
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + bar * 3.0f);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(f.label);
-        if (ImGui::IsItemHovered()) {
-            if (f.tooltip && marked) ImGui::SetTooltip("%s\n(changed from the default: right-click to reset)", f.tooltip);
-            else if (f.tooltip) ImGui::SetTooltip("%s", f.tooltip);
-            else if (marked) ImGui::SetTooltip("Changed from the default: right-click to reset");
-        }
+        editor::inspectorrow::label(f.label);
         if (marked && ImGui::BeginPopupContextItem("##field_menu")) {
             if (ImGui::MenuItem("Reset")) ui.resets.push_back(path);
             ImGui::EndPopup();
         }
         if (indent > 0) ImGui::Unindent(indentWidth() * indent);
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        editor::inspectorrow::beginValue();
     }
 
     bool ranged(const particles::FieldDesc& f) {
@@ -217,7 +237,7 @@ namespace {
             if (options[i].value == value) preview = options[i].label;
         }
         bool picked = false;
-        if (ImGui::BeginCombo(id, preview)) {
+        if (editor::inspectorrow::beginCombo(id, preview)) {
             for (uint8_t i = 0; i < count; i++) {
                 if (ImGui::Selectable(options[i].label, options[i].value == value)) {
                     picked = options[i].value != value;
@@ -283,14 +303,9 @@ namespace {
     // ---------------------------------------------------------------- pixel particles (S49)
 
     void noteRow(const std::string& text, bool warning) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
-        ImGui::PushTextWrapPos(0.0f);
-        if (warning) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.30f, 1.0f));
-        if (warning) ImGui::TextUnformatted((std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + text).c_str());
-        else ImGui::TextDisabled("%s", text.c_str());
-        if (warning) ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
+        editor::inspectorrow::noteRow();
+        if (warning) editor::inspectornotes::warning(text);
+        else editor::textfit::wrappedDisabled(text.c_str());
     }
 
     bool pixelActive(const particles::ParticleEffectDocument& d) {
@@ -306,9 +321,9 @@ namespace {
             noteRow("Ramp Offset: neither Start Color nor Color over Lifetime is a Palette Ramp, so the Secondary colour is drawn", false);
         const int ppu = ui.project ? std::max(ui.project->getPixelsPerUnit(), 1) : 1;
         if (edited.designPixelsPerUnit > 0.0f && (int)edited.designPixelsPerUnit != ppu) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
-            if (ImGui::Button(("Rescale to Pixels Per Unit " + std::to_string(ppu)).c_str())) {
+            editor::inspectorrow::noteRow();
+            const std::string rescale = "Rescale to Pixels Per Unit " + std::to_string(ppu);
+            if (editor::textfit::button(rescale.c_str(), ImVec2(std::min(editor::textfit::buttonWidth(rescale.c_str()), ImGui::GetContentRegionAvail().x), 0.0f))) {
                 editor::pixelart::scaleParticleMotion(edited, edited.designPixelsPerUnit / (float)ppu);
                 edited.designPixelsPerUnit = (float)ppu;
                 ui.track(true, true);
@@ -321,8 +336,7 @@ namespace {
     // R9, R13: what pixel art ignores, and a texture that cannot keep its colours exact
     void drawRendererPixelNotes(FieldUi& ui, particles::ParticleEffectDocument& edited) {
         if (ui.entity != NULL_ENTITY) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::noteRow();
             // the Particle Effect window's Record (S91 R12): its Pixel Grid for pixel art, and an Aseprite JSON beside
             if (ImGui::Button("Bake to Sprite Sheet...")) editor::getEditorHost().openParticleEffectSubtree(ui.sceneId, ui.entity);
             ImGui::SetItemTooltip("Opens the Particle Effect window: its Record writes a sprite sheet (turn on Pixel Grid for pixel art, and Aseprite JSON for a texture's Sprite Mode)");
@@ -337,8 +351,7 @@ namespace {
         check.subject = "Pixel particles";
         if (!check.lossy()) return;
         noteRow(check.message(), true);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
+        editor::inspectorrow::noteRow();
         if (ImGui::Button("Fix##particle_texture_lossless")) {
             Material material;
             material.baseColorTexture = Texture(edited.renderer.texture);
@@ -373,7 +386,10 @@ namespace {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.95f, 0.75f, 0.30f, 1.0f));
             ImGui::TextWrapped(ICON_FA_TRIANGLE_EXCLAMATION " Analytic computes %zu setting(s) of this effect: disable them or use Simulated.", diagnostics.size());
             ImGui::PopStyleColor();
-            for (const std::string& line : others) ImGui::BulletText("%s", line.c_str());
+            for (const std::string& line : others) {
+                ImGui::Bullet();
+                ImGui::TextWrapped("%s", line.c_str());
+            }
             bool any = false;
             for (const std::string& key : ui.analyticBlocked) {
                 const particles::ModuleDesc* m = particles::ParticleModules::find(key);
@@ -393,14 +409,17 @@ namespace {
         if (edited.looping && edited.emission.present && edited.emission.enabled && edited.emission.rateOverTime.isConstant()) {
             const float rate = edited.emission.rateOverTime.constant;
             const float exact = particles::AnalyticParticles::loopRate(rate, edited.duration);
-            if (rate > 0.0f) ImGui::TextDisabled("Rate %g -> %.1f/s for a seamless loop of %g s", (double)rate, (double)exact, (double)edited.duration);
+            if (rate > 0.0f) editor::inspectornotes::dim("Rate %g -> %.1f/s for a seamless loop of %g s", (double)rate, (double)exact, (double)edited.duration);
         }
     }
 
     // R20: Replace with Preset and Match Project Palette
     void drawPresetRow(FieldUi& ui, particles::ParticleEffectDocument& edited) {
         if (!ui.project) return;
-        ImGui::SetNextItemWidth(editor::Theme::dpi(170.0f));
+        editor::responsive::Flow presetTools;
+        const float comboWidth = ImGui::CalcTextSize("Replace with Preset").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+        presetTools.next(comboWidth);
+        ImGui::SetNextItemWidth(presetTools.fieldWidth(comboWidth));
         if (ImGui::BeginCombo("##replace_preset", "Replace with Preset")) {
             for (const std::string& name : editor::pixelart::pixelParticlePresetNames()) {
                 if (!ImGui::Selectable(("Pixel " + editor::pixelart::pixelParticlePresetLabel(name)).c_str())) continue;
@@ -424,7 +443,7 @@ namespace {
         }
         const std::string palettePath = editor::pixelart::defaultPalettePath(*ui.project);
         if (palettePath.empty()) return;
-        ImGui::SameLine();
+        presetTools.nextButton("Match Project Palette");
         if (ImGui::Button("Match Project Palette")) {
             const editor::pixelart::ResolvedPalette palette = editor::pixelart::resolvePaletteName(*ui.project, palettePath);
             if (palette.ok && editor::pixelart::matchPaletteRamps(edited, palette.palette)) ui.track(true, true);
@@ -448,7 +467,7 @@ namespace {
     // What a curve or gradient is evaluated at, and how values outside its range wrap
     template<class V>
     void drawDriver(FieldUi& ui, V& value, int indent) {
-        labelCell("Driven By", "what the curve's time axis follows", indent);
+        labelCell("Driven By", "what the curve's time axis follows", indent, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
         uint8_t driver = (uint8_t)value.driver;
         const std::vector<particles::EnumOption>& drivers = particles::ParticleModules::curveDrivers();
         if (enumCombo("##driver", drivers.data(), (uint8_t)drivers.size(), driver)) {
@@ -456,7 +475,7 @@ namespace {
             ui.track(true, true);
         }
         if (value.driver == particles::CurveDriver::NormalizedAge || value.driver == particles::CurveDriver::Random) return;
-        labelCell("Driver Range", "the driver values at the curve's 0 and 1", indent);
+        labelCell("Driver Range", "the driver values at the curve's 0 and 1", indent, editor::inspectorrow::need(editor::inspectorrow::Field::Vector2));
         float range[2] = {value.driverMin, value.driverMax};
         const bool edited = ImGui::DragFloat2("##range", range, 0.05f);
         ui.track(edited);
@@ -464,7 +483,7 @@ namespace {
             value.driverMin = range[0];
             value.driverMax = range[1];
         }
-        labelCell("Wrap", nullptr, indent);
+        labelCell("Wrap", nullptr, indent, editor::inspectorrow::need(editor::inspectorrow::Field::Number));
         uint8_t wrap = (uint8_t)value.wrap;
         const std::vector<particles::EnumOption>& wraps = particles::ParticleModules::curveWraps();
         if (enumCombo("##wrap", wraps.data(), (uint8_t)wraps.size(), wrap)) {
@@ -492,7 +511,9 @@ namespace {
     }
 
     void drawMinMaxCurve(FieldUi& ui, const particles::FieldDesc& f, particles::MinMaxCurve& value, const std::string& id, int indent) {
-        effectFieldLabel(ui, f, id, indent);
+        // a constant is a number and the mode's button
+        const float constant = editor::inspectorrow::need(editor::inspectorrow::Field::Number) + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+        effectFieldLabel(ui, f, id, indent, value.mode == particles::CurveMode::Constant ? constant : -1.0f);
         editor::ui::CurveFieldOptions options;
         options.range = particleRange(value.curve, value.mode == particles::CurveMode::TwoCurves ? &value.curveMax : nullptr);
         options.label = f.label;
@@ -553,7 +574,7 @@ namespace {
             }
             if (count > 1) summary = "Mixed...";
         }
-        if (ImGui::Button((summary + " " ICON_FA_CARET_DOWN "##mask").c_str(), ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##mask_popup");
+        if (editor::textfit::button((summary + " " ICON_FA_CARET_DOWN "##mask").c_str(), ImVec2(-FLT_MIN, 0))) ImGui::OpenPopup("##mask_popup");
         if (ImGui::BeginPopup("##mask_popup")) {
             if (ImGui::MenuItem("Nothing", nullptr, mask == 0)) {
                 mask = 0;
@@ -659,17 +680,17 @@ namespace {
             }
             case particles::FieldType::Vector2: {
                 effectFieldLabel(ui, f, id, indent);
-                ui.track(ImGui::DragFloat2("##v", &static_cast<Vector2*>(p)->x, dragSpeed(f), 0.0f, 0.0f, floatFormat(f)));
+                ui.track(editor::inspectorrow::dragVector("##v", &static_cast<Vector2*>(p)->x, 2, dragSpeed(f), floatFormat(f)));
                 break;
             }
             case particles::FieldType::Vector3: {
                 effectFieldLabel(ui, f, id, indent);
-                ui.track(ImGui::DragFloat3("##v", &static_cast<Vector3*>(p)->x, dragSpeed(f), 0.0f, 0.0f, floatFormat(f)));
+                ui.track(editor::inspectorrow::dragVector("##v", &static_cast<Vector3*>(p)->x, 3, dragSpeed(f), floatFormat(f)));
                 break;
             }
             case particles::FieldType::Vector4: {
                 effectFieldLabel(ui, f, id, indent);
-                ui.track(ImGui::DragFloat4("##v", &static_cast<Vector4*>(p)->x, dragSpeed(f), 0.0f, 0.0f, floatFormat(f)));
+                ui.track(editor::inspectorrow::dragVector("##v", &static_cast<Vector4*>(p)->x, 4, dragSpeed(f), floatFormat(f)));
                 break;
             }
             case particles::FieldType::Color: {
@@ -763,7 +784,7 @@ namespace {
                 ImGui::EndDisabled();
                 for (size_t i = 0; i < v.size(); i++) {
                     ImGui::PushID((int)i);
-                    labelCell("#" + std::to_string(i), nullptr, indent + 1);
+                    labelCell("#" + std::to_string(i), nullptr, indent + 1, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
                     ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - trashWidth()));
                     ui.track(ImGui::InputInt("##v", &v[i]));
                     ImGui::SameLine();
@@ -791,7 +812,7 @@ namespace {
                 ImGui::EndDisabled();
                 for (size_t i = 0; i < v.size(); i++) {
                     ImGui::PushID((int)i);
-                    labelCell("#" + std::to_string(i), nullptr, indent + 1);
+                    labelCell("#" + std::to_string(i), nullptr, indent + 1, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
                     ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - trashWidth()));
                     char buffer[256];
                     std::snprintf(buffer, sizeof(buffer), "%s", v[i].c_str());
@@ -899,18 +920,13 @@ namespace {
         }
     }
 
-    // A two-column table of rows, like the Inspector's (labels at a fixed width)
+    // A two-column table of rows, the Inspector's
     void beginRows(const std::string& id, float labelWidth) {
-        labelWidth = std::max(labelWidth, std::min(ImGui::GetContentRegionAvail().x * 0.4f, editor::Theme::dpi(180.0f)));
-        ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, editor::Theme::dpi(1.0f)));
-        ImGui::BeginTable(("table_" + id).c_str(), 2, ImGuiTableFlags_Resizable);
-        ImGui::PopStyleVar();
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelWidth);
-        ImGui::TableSetupColumn("Value");
+        editor::inspectorrow::beginTable(("table_" + id).c_str(), labelWidth);
     }
 
     void endRows() {
-        ImGui::EndTable();
+        editor::inspectorrow::endTable();
     }
 
     // the module's section of the docs, in the browser
@@ -999,7 +1015,9 @@ namespace {
             }
             const float rightEdge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
             // "##module_<key>": what find_ui_item and the UI tests name a module's header by
+            editor::Theme::pushFoldoutHeaderColors();
             const bool open = ImGui::TreeNodeEx((std::string("##module_") + module.key).c_str(), flags, "%s", "");
+            editor::Theme::popFoldoutHeaderColors();
             if (module.tooltip && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", module.tooltip);
             bool remove = moduleMenu(ui, edited, module, "##module_menu");
             ImGui::SameLine(ImGui::GetTreeNodeToLabelSpacing());
@@ -1013,13 +1031,17 @@ namespace {
                 ImGui::PopStyleVar();
                 ImGui::SameLine();
             }
+            // the name ends before the header's buttons
+            const float buttons = trashWidth() * (module.alwaysPresent ? 1.0f : 2.0f);
+            const std::string title = editor::textfit::line(module.label, rightEdge - buttons - ImGui::GetCursorPosX() -
+                                                            (blocked ? ImGui::CalcTextSize(" " ICON_FA_TRIANGLE_EXCLAMATION).x : 0.0f));
             if (blocked) {
-                ImGui::TextDisabled("%s " ICON_FA_TRIANGLE_EXCLAMATION, module.label);
+                ImGui::TextDisabled("%s " ICON_FA_TRIANGLE_EXCLAMATION, title.c_str());
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("Not computed in Analytic mode: disable it or use Simulated");
             } else {
-                ImGui::TextUnformatted(module.label);
+                ImGui::TextUnformatted(title.c_str());
             }
-            ImGui::SameLine(std::max(0.0f, rightEdge - trashWidth() * (module.alwaysPresent ? 1.0f : 2.0f)));
+            ImGui::SameLine(std::max(0.0f, rightEdge - buttons));
             helpButton(module);
             if (!module.alwaysPresent) {
                 ImGui::SameLine(std::max(0.0f, rightEdge - trashWidth()));
@@ -1164,7 +1186,6 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
     RowSettings settingsSeed;
     settingsSeed.help = "0: a new random seed every time the system plays (Unity's Auto Random Seed)";
     RowSettings settingsSpeed;
-    settingsSpeed.secondColSize = 6 * ImGui::GetFontSize();
 
     beginTable(cpType, getLabelSize("Playback Speed"), "particle_component");
     propertyRow(RowPropertyType::Asset, cpType, "effect", "Effect", sceneProject, entities);
@@ -1188,16 +1209,14 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
         if (inUI) {
             // (an asset's own Unscaled Time is not read here: its effect is not the GameObject's)
             const bool unscaled = first->useUnscaledTime || (first->effect.empty() && first->inlineEffect.useUnscaledTime);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextDisabled("%s", unscaled ? "UI particles: drawn between their siblings, clipped by panels, sizes in UI units."
+            editor::inspectorrow::noteRow();
+            inspectornotes::dim("%s", unscaled ? "UI particles: drawn between their siblings, clipped by panels, sizes in UI units."
                                                : "UI particles: turn on Unscaled Time so they play in a paused game (menus).");
-            ImGui::PopTextWrapPos();
         }
     }
     endTable();
 
+    responsive::Flow effectTools;
     bool anyAsset = false;
     bool anyInline = false;
     for (Entity entity : entities) {
@@ -1207,14 +1226,16 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
     }
 
     if (anyAsset) {
-        ImGui::TextDisabled("%s", entities.size() == 1 ? "Edits change the effect asset and every Particle System using it."
+        inspectornotes::dim("%s", entities.size() == 1 ? "Edits change the effect asset and every Particle System using it."
                                                         : "Edits change the effect assets and every Particle System using them.");
+        effectTools.nextButton(ICON_FA_LINK_SLASH " Make Inline");
         if (ImGui::Button(ICON_FA_LINK_SLASH " Make Inline")) {
             pushParticleCommand(CommandHandle::get(sceneProject->id), ParticleEffectEdit::buildMakeInline(project, sceneProject->id, entities), true);
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies the asset's effect into this GameObject and drops the reference");
     }
     if (anyInline && !anyAsset) {
+        effectTools.nextButton(ICON_FA_FLOPPY_DISK " Save as Asset");
         if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save as Asset")) {
             const std::string path = ParticleEffectEdit::freeAssetPath(project, "", scene->getEntityName(entities[0]));
             pushParticleCommand(CommandHandle::get(sceneProject->id), ParticleEffectEdit::buildSaveAsAsset(project, sceneProject->id, entities, path), true);
@@ -1223,7 +1244,7 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
     }
 
     if (entities.size() == 1) {
-        if (anyAsset || anyInline) ImGui::SameLine();
+        effectTools.nextButton(ICON_FA_FIRE " Open in Particle Effect");
         if (ImGui::Button(ICON_FA_FIRE " Open in Particle Effect")) getEditorHost().openParticleEffectSubtree(sceneProject->id, entities[0]);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("This GameObject's Particle Systems, and those below it, as one effect: outline, timing, preview");
     }
@@ -1357,7 +1378,8 @@ void editor::InspectorWindow::drawParticleExposedValues(ComponentType cpType, Sc
     Vector4 newValue;
     for (const particles::ExposedParameter& parameter : document.exposed) {
         ImGui::PushID(parameter.name.c_str());
-        labelCell(parameter.name, parameter.path.c_str(), 0);
+        labelCell(parameter.name, parameter.path.c_str(), 0,
+                  inspectorrow::need(parameter.type == particles::ExposedType::Vector3 ? inspectorrow::Field::Vector3 : inspectorrow::Field::Number) + ImGui::GetFrameHeightWithSpacing());
         auto it = std::find_if(first.exposedValues.begin(), first.exposedValues.end(), [&](const ParticleExposedValue& v) { return v.name == parameter.name; });
         bool has = it != first.exposedValues.end();
         Vector4 value;
@@ -1376,7 +1398,7 @@ void editor::InspectorWindow::drawParticleExposedValues(ComponentType cpType, Sc
         bool edited = false;
         switch (parameter.type) {
             case particles::ExposedType::Float: edited = ImGui::DragFloat("##value", &value.x, 0.01f); break;
-            case particles::ExposedType::Vector3: edited = ImGui::DragFloat3("##value", &value.x, 0.01f); break;
+            case particles::ExposedType::Vector3: edited = inspectorrow::dragVector("##value", &value.x, 3, 0.01f); break;
             case particles::ExposedType::Color: {
                 editor::ui::ColorFieldOptions options;
                 options.linearStorage = false;
@@ -1433,11 +1455,11 @@ void editor::InspectorWindow::drawParticleCollisionPlanes(ComponentType cpType, 
     beginTable(cpType, getLabelSize("Simulation Speed X"), "particle_planes");
     for (size_t i = 0; i < planes.size(); i++) {
         ImGui::PushID((int)i);
-        labelCell("Plane " + std::to_string(i), nullptr, 0);
+        labelCell("Plane " + std::to_string(i), nullptr, 0, inspectorrow::need(inspectorrow::Field::Text));
         const std::string name = scene->isEntityCreated(planes[i]) ? scene->getEntityName(planes[i]) : std::string("(missing)");
         const float rightEdge = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(name.c_str());
+        textfit::text(name.c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x - trashWidth()));
         ImGui::SameLine(std::max(0.0f, rightEdge - trashWidth()));
         bool removed = false;
         trashButton("plane_delete", removed);
@@ -1448,8 +1470,8 @@ void editor::InspectorWindow::drawParticleCollisionPlanes(ComponentType cpType, 
         ImGui::PopID();
         if (removed) break;
     }
-    labelCell("Add", "drop a GameObject from the Hierarchy", 0);
-    ImGui::Button("Drop a GameObject here", ImVec2(-FLT_MIN, 0));
+    labelCell("Add", "drop a GameObject from the Hierarchy", 0, textfit::buttonWidth("Drop a GameObject here"));
+    textfit::button("Drop a GameObject here", ImVec2(-FLT_MIN, 0));
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("entity")) {
             const EntityPayload* entityPayload = reinterpret_cast<const EntityPayload*>(payload->Data);
@@ -1483,7 +1505,6 @@ void editor::InspectorWindow::drawForceFieldComponent(ComponentType cpType, Scen
     settingsKind.help = "Directional: wind along the direction. Radial: towards the centre (negative: away). Vortex: around the axis. "
                         "Turbulence: curl noise. Drag: slows particles down.";
     RowSettings settingsFloat;
-    settingsFloat.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsSize;
     settingsSize.help = "Sphere: x is the radius. Box: the half extents. Cylinder: x the radius, y the half height (along Y).";
     RowSettings settingsLayers;
@@ -1565,9 +1586,9 @@ void editor::InspectorWindow::drawParticleAssetInspector() {
     const std::string& path = inspectedParticleAsset;
     particleAssetFrame = ImGui::GetFrameCount();
     ImGui::AlignTextToFramePadding();
-    ImGui::Text(ICON_FA_FIRE " %s", std::filesystem::path(path).filename().string().c_str());
+    textfit::text((ICON_FA_FIRE " " + std::filesystem::path(path).filename().string()).c_str());
     UIProbe::item("asset.particles.header");
-    ImGui::TextDisabled("%s", path.c_str());
+    responsive::pathText(path.c_str(), 0.0f, true);
 
     const float size = std::min(ImGui::GetContentRegionAvail().x, Theme::dpi(256.0f));
     particleAssetPreview.build(path, (unsigned int)std::max(64.0f, size));

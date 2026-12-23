@@ -54,6 +54,7 @@ TIMEOUT = 1800
 GOLDEN_DIR = harness.REPO / "tools" / "mcp" / "tests" / "golden" / "post_fx"
 UPDATE_GOLDEN = os.environ.get("JASPER_POST_FX_UPDATE_GOLDEN") == "1"
 GOLDEN_SIZE = (640, 360)
+GOLDEN_CANVAS = "1377x775"      # what the maximized Game view had when the goldens were taken
 CHANNEL_TOLERANCE = 24
 MAX_FRACTION = 0.01
 TIME = 1.25     # the uber effects' pinned time, seconds
@@ -132,8 +133,9 @@ def compare_golden(ed: Editor, name: str, image, tolerance: int = CHANNEL_TOLERA
 async def start(ed: Editor, *, count_passes: bool = False) -> int:
     ed.require_tools("play", "wait", "screenshot", "configure_game_view", "set_scene_settings")
     # Bloom uses a fixed number of levels. Only the pass-count case can use a smaller
-    # framebuffer. Setting the project aspect clears a previous fixed resolution.
-    view = {"resolution": "320x180"} if count_passes else {"aspect": "project"}
+    # framebuffer. The goldens' is the size they were taken at (GOLDEN_CANVAS), whatever
+    # the bars of the editor's window leave the maximized view.
+    view = {"resolution": "320x180" if count_passes else GOLDEN_CANVAS}
     await ed.call("configure_game_view", scale=1, maximize_on_play=True, **view)
     played = await ed.call("play", action="start", fixed_fps=60)
     sid = played.get("scene", {}).get("id") if isinstance(played.get("scene"), dict) else None

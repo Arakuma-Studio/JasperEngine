@@ -66,7 +66,7 @@ const char* editor::voxelOverlayLabel(VoxelOverlay overlay) {
     switch (overlay) {
         case VoxelOverlay::None: return "None";
         case VoxelOverlay::Wireframe: return "Wireframe";
-        case VoxelOverlay::LodColours: return "LOD Colours";
+        case VoxelOverlay::LodColours: return "LOD Colors";
         case VoxelOverlay::Blocks: return "Blocks";
         case VoxelOverlay::Collision: return "Collision";
         case VoxelOverlay::Holes: return "Holes";

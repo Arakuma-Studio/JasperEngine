@@ -4,12 +4,14 @@
 #include "tilemap/TilePageTextures.h"
 
 #include "Backend.h"
+#include "Theme.h"
 #include "asset/ImportedAssets.h"
 #include "io/FileData.h"
 #include "texture/TextureData.h"
 #include "tilemap/TilesetEdit.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -146,6 +148,10 @@ void tileSourceGrid(const TilesetRuntime& tileset, int sourceId, std::vector<Til
         rows = std::max(rows, row + 1);
         index++;
     }
+}
+
+float tileUiScale() {
+    return std::max(1.0f, std::round(Theme::dpi(1.0f)));
 }
 
 void showTileTooltip(const TilesetRuntime& tileset, int32_t tile, int zoom) {

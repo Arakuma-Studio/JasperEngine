@@ -19,11 +19,16 @@ window to open it.
 - **Select and move.** Click, Shift / Ctrl click, or drag a box. Drag nodes to move them; a press
   on a group's title moves its nodes. **F** frames the selection (all nodes when none is
   selected). Middle drag or Alt + drag pans; the wheel zooms. Zoomed out, ports and their labels
-  fade while node images stay.
+  fade while node images stay, and a node too small to read shows its name and error under the mouse.
+  The corner shows the zoom; **Fit** beside it brings the whole graph into view.
 - **Esc** during any drag (nodes, a box, a wire) puts everything back and adds no undo step.
 - **Arrange** lays every node out left to right by what feeds what, as one undo step. Nodes a
   file gives no position (an agent's, written without one) are always drawn laid out, and keep
   no position until you move them or Arrange.
+
+- **The preview** of a kind that has one (Procedural Material, Dialogue) is beside the canvas, under it
+  in a tall narrow window, and behind a **Graph | Preview** switch in a small one. Drag the gap to
+  resize them; a double click on it puts it back.
 
 ## Parameters
 

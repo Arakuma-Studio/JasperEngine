@@ -5,6 +5,7 @@
 // profile, as render/IesProfile.h reads it for the renderer.
 
 #include "InspectorWindow.h"
+#include "InspectorRows.h"
 
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
@@ -80,10 +81,8 @@ namespace {
     }
 
     void iesRow(const char* label, const std::string& value){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextDisabled("%s", label);
-        ImGui::TableSetColumnIndex(1);
+        editor::inspectorrow::row(label, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
+        ImGui::AlignTextToFramePadding();
         ImGui::TextWrapped("%s", value.empty() ? "-" : value.c_str());
     }
 }
@@ -121,7 +120,7 @@ void editor::InspectorWindow::drawIesProfileAsset(const fs::path& asset){
     ImGui::TextWrapped("Candela by vertical angle (0 down the light's forward axis), relative to the peak: C0-C180 orange, C90-C270 blue.");
     ImGui::PopStyleColor();
 
-    if (ImGui::BeginTable("##ies_metadata", 2, ImGuiTableFlags_SizingStretchProp)){
+    if (inspectorrow::beginTable("##ies_metadata", getLabelSize("Manufacturer"))){
         char number[64];
         iesRow("Format", profile.format);
         iesRow("Manufacturer", profile.manufacturer);
@@ -136,7 +135,7 @@ void editor::InspectorWindow::drawIesProfileAsset(const fs::path& asset){
         iesRow("Symmetry", IesProfile::symmetryName(profile.symmetry));
         std::snprintf(number, sizeof(number), "%zu vertical x %zu horizontal", profile.verticalAngles.size(), profile.horizontalAngles.size());
         iesRow("Angles", number);
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("A Spot or Point Light's IES Profile shapes it; its Intensity stays the peak.");

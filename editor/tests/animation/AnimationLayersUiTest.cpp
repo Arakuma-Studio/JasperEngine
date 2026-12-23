@@ -570,4 +570,31 @@ TEST_F(AnimationLayersUi, PreviewOverComposesTheLayerOverABaseState) {
     EXPECT_NEAR(s.transform(s.arm).position.y, 0.0f, 1e-4f);
 }
 
+// what the Inspector shows in place of the file's keys in a controller's problems
+TEST(AnimationControllerNames, ProblemsAreNamedByLayerAndState){
+    anim::ControllerDef def;
+    def.parameters.resize(1);
+    def.parameters[0].name = "Speed";
+    def.layers.resize(2);
+    def.layers[0].name = "Base Layer";
+    def.layers[1].name = "Upper Body";
+    anim::StateMachineDef& machine = def.layers[1].machine;
+    machine.states.resize(1);
+    machine.states[0].name = "Aim";
+    machine.subMachines.resize(1);
+    machine.subMachines[0].name = "Combat";
+    machine.subMachines[0].states.resize(2);
+    machine.subMachines[0].states[1].name = "Slash";
+
+    EXPECT_EQ(animlayersui::controllerPlace(def, "layers[1].state_machine.states[0].motion.clip"), "Upper Body > Aim");
+    EXPECT_EQ(animlayersui::controllerPlace(def, "layers[1].state_machine.sub_state_machines[0].states[1]"), "Upper Body > Combat > Slash");
+    EXPECT_EQ(animlayersui::controllerPlace(def, "layers[0].mask"), "Base Layer");
+    EXPECT_EQ(animlayersui::controllerPlace(def, "layers[0].state_machine.any_state[2]"), "Base Layer");
+    EXPECT_EQ(animlayersui::controllerPlace(def, "parameters[0]"), "Speed");
+    // nothing it can name: the path as it is
+    EXPECT_EQ(animlayersui::controllerPlace(def, "layers[7].weight"), "layers[7].weight");
+    EXPECT_EQ(animlayersui::controllerPlace(def, "version"), "version");
+    EXPECT_EQ(animlayersui::controllerPlace(def, ""), "");
+}
+
 }  // namespace AnimationLayersUiTest_cpp

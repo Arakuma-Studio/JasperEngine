@@ -74,15 +74,10 @@ std::string formatDistance(float distance){
     return std::string(buffer);
 }
 
-std::string formatSpeedFactor(float factor){
+// the Scene Camera's Camera Speed, as its popup shows it
+std::string formatSpeed(float speed){
     char buffer[32];
-    if (factor >= 10.0f){
-        snprintf(buffer, sizeof(buffer), "%.0fx speed", factor);
-    }else if (factor >= 1.0f){
-        snprintf(buffer, sizeof(buffer), "%.1fx speed", factor);
-    }else{
-        snprintf(buffer, sizeof(buffer), "%.2fx speed", factor);
-    }
+    snprintf(buffer, sizeof(buffer), speed >= 10.0f ? "Speed %.0f" : speed >= 1.0f ? "Speed %.1f" : "Speed %.2f", speed);
     return std::string(buffer);
 }
 
@@ -136,9 +131,9 @@ editor::UILayer::UILayer(bool enable3DOverlays){
     gaugeOpacity = GAUGE_IDLE_OPACITY;
 
     speedGaugeActive = false;
-    speedFactor = 1.0f;
-    speedMinFactor = 0.0f;
-    speedMaxFactor = 0.0f;
+    speed = 1.0f;
+    speedMin = 0.0f;
+    speedMax = 0.0f;
 
     if (enable3DOverlays){
         gaugeBar = new Progressbar(scene);
@@ -286,7 +281,7 @@ void editor::UILayer::updateGauge(float value, float minValue, float maxValue){
             placeAtLeftCenter(gaugeLabel, GAUGE_LABEL_X * overlayScale, markerY);
         }
 
-        std::string label = speedGaugeActive ? formatSpeedFactor(value) : formatDistance(value);
+        std::string label = speedGaugeActive ? formatSpeed(value) : formatDistance(value);
         if (label != gaugeLabelText){
             gaugeLabelText = label;
             gaugeLabel->setText(label);
@@ -319,7 +314,7 @@ void editor::UILayer::updateCameraGauge(float distance, float minDistance, float
     }
 
     if (speedGaugeActive){
-        updateGauge(speedFactor, speedMinFactor, speedMaxFactor);
+        updateGauge(speed, speedMin, speedMax);
         return;
     }
 
@@ -335,8 +330,8 @@ bool editor::UILayer::isCameraGaugeAnimating() const{
         && (gaugeHighlightTime > 0.0f || gaugeOpacity > GAUGE_IDLE_OPACITY);
 }
 
-void editor::UILayer::showSpeedGauge(float factor, float minFactor, float maxFactor){
-    if (!gaugeBar || minFactor <= 0.0f || maxFactor <= minFactor){
+void editor::UILayer::showSpeedGauge(float newSpeed, float minSpeed, float maxSpeed){
+    if (!gaugeBar || minSpeed <= 0.0f || maxSpeed <= minSpeed){
         return;
     }
 
@@ -346,9 +341,9 @@ void editor::UILayer::showSpeedGauge(float factor, float minFactor, float maxFac
         gaugeHighlightTime = GAUGE_HIGHLIGHT_HOLD;
         applyGaugeOpacity(gaugeOpacity);
     }
-    speedFactor = factor;
-    speedMinFactor = minFactor;
-    speedMaxFactor = maxFactor;
+    speed = newSpeed;
+    speedMin = minSpeed;
+    speedMax = maxSpeed;
 }
 
 void editor::UILayer::hideSpeedGauge(){

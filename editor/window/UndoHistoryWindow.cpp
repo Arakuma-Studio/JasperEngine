@@ -8,6 +8,9 @@
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "external/IconsFontAwesome6.h"
+#include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "imgui.h"
 #include "window/EditorModal.h"
@@ -89,14 +92,17 @@ void UndoHistoryWindow::show() {
     drawToolbar(sceneId);
 
     const float footerHeight = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
-    if (ImGui::BeginChild("##UndoHistoryRows", ImVec2(0, -footerHeight), ImGuiChildFlags_Borders)) {
+    // a narrow panel puts Clear History under the memory line
+    const bool footerWraps = ImGui::CalcTextSize(memoryText().c_str()).x + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth("Clear History...") >
+                             ImGui::GetContentRegionAvail().x;
+    if (ImGui::BeginChild("##UndoHistoryRows", ImVec2(0, -footerHeight - (footerWraps ? ImGui::GetFrameHeightWithSpacing() : 0.0f)), ImGuiChildFlags_Borders)) {
         drawRows(sceneId);
         if (showOtherScenes) {
             drawOtherScenes(sceneId);
         }
     }
     ImGui::EndChild();
-    drawFooter(sceneId);
+    drawFooter(sceneId, footerWraps);
 
     ImGui::End();
 }
@@ -135,14 +141,33 @@ void UndoHistoryWindow::drawToolbar(uint32_t sceneId) {
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", UndoTimeline::redoLabel(sceneId).c_str());
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x * 0.4f));
-    ImGui::InputTextWithHint("##UndoHistoryFilter", "Filter", filter, sizeof(filter));
-    ImGui::SameLine();
-    ImGui::Checkbox("Show Selection Changes", &showSelection);
-    ImGui::SameLine();
-    ImGui::Checkbox("Show other scenes", &showOtherScenes);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    auto checkboxWidth = [&style](const char* label) { return ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x + style.ItemSpacing.x; };
+    const float room = ImGui::GetContentRegionAvail().x;
+    const float optionsWidth = checkboxWidth("Show Selection Changes") + checkboxWidth("Show other scenes");
+    if (room - optionsWidth >= responsive::em(8.0f)) {
+        ImGui::SetNextItemWidth(std::min(room - optionsWidth, std::max(responsive::em(8.0f), room * 0.4f)));
+        ImGui::InputTextWithHint("##UndoHistoryFilter", "Filter", filter, sizeof(filter));
+        ImGui::SameLine();
+        ImGui::Checkbox("Show Selection Changes", &showSelection);
+        ImGui::SameLine();
+        ImGui::Checkbox("Show other scenes", &showOtherScenes);
+    } else {
+        // no room for the options: in a menu at the end of the row
+        const float menuWidth = textfit::buttonWidth(ICON_FA_ELLIPSIS_VERTICAL);
+        ImGui::SetNextItemWidth(std::max(1.0f, room - menuWidth - style.ItemSpacing.x));
+        ImGui::InputTextWithHint("##UndoHistoryFilter", "Filter", filter, sizeof(filter));
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_ELLIPSIS_VERTICAL "##UndoHistoryOptions")) ImGui::OpenPopup("##UndoHistoryOptionsMenu");
+        ImGui::SetItemTooltip("What is listed");
+        if (ImGui::BeginPopup("##UndoHistoryOptionsMenu")) {
+            ImGui::MenuItem("Show Selection Changes", nullptr, &showSelection);
+            ImGui::MenuItem("Show other scenes", nullptr, &showOtherScenes);
+            ImGui::EndPopup();
+        }
+    }
     if (!status.empty()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "%s", status.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, status.c_str());
     }
 }
 
@@ -204,13 +229,16 @@ void UndoHistoryWindow::drawRows(uint32_t sceneId) {
             ImGui::BeginDisabled(!view.editable);
             const bool dim = !view.applied || !refusalOf(view).empty();
             if (dim) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-            const std::string label = std::string(rowIcon(view)) + "  " + view.entry->name();
+            const std::string when = relativeTime(view.entry->info.time);
+            const float whenWidth = ImGui::CalcTextSize(when.c_str()).x;
+            // the name ends before the time (whole in the row's tooltip)
+            const std::string label = textfit::line(std::string(rowIcon(view)) + "  " + view.entry->name(),
+                                                    std::max(responsive::em(4.0f), ImGui::GetContentRegionAvail().x - whenWidth - ImGui::GetStyle().ItemSpacing.x * 2.0f));
             if (ImGui::Selectable(label.c_str(), view.entry->info.id == currentId, ImGuiSelectableFlags_AllowOverlap)) {
                 jump(sceneId, view.entry->info.id);
             }
             const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
-            const std::string when = relativeTime(view.entry->info.time);
-            ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(when.c_str()).x));
+            ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - whenWidth));
             ImGui::TextDisabled("%s", when.c_str());
             if (dim) ImGui::PopStyleColor();
             ImGui::EndDisabled();
@@ -239,13 +267,19 @@ void UndoHistoryWindow::drawOtherScenes(uint32_t sceneId) {
     }
 }
 
-void UndoHistoryWindow::drawFooter(uint32_t sceneId) {
+std::string UndoHistoryWindow::memoryText() {
     const size_t limit = CommandHistory::memoryLimit;
-    ImGui::Text("Memory: %s / %s", formatMegabytes(CommandHistory::totalBytes()).c_str(),
-                limit == 0 ? "unlimited" : formatMegabytes(limit).c_str());
+    return "Memory: " + formatMegabytes(CommandHistory::totalBytes()) + " / " + (limit == 0 ? std::string("unlimited") : formatMegabytes(limit));
+}
+
+void UndoHistoryWindow::drawFooter(uint32_t sceneId, bool wraps) {
+    ImGui::AlignTextToFramePadding();
+    textfit::text(memoryText().c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("An estimate of what every undo history holds");
-    ImGui::SameLine();
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - ImGui::CalcTextSize("Clear History...").x - ImGui::GetStyle().FramePadding.x * 2));
+    if (!wraps) {
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - textfit::buttonWidth("Clear History...")));
+    }
     // the play floor is the history's: not while the scene plays
     CommandHistory* sceneHistory = UndoTimeline::sceneHistory(sceneId);
     ImGui::BeginDisabled(sceneHistory && sceneHistory->isInPlaySession());

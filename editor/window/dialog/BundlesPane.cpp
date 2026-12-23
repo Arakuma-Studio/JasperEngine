@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "BundlesPane.h"
+#include "DialogFrame.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -57,18 +58,16 @@ namespace {
     }
 
     bool bundlesPaneTable(const char* id) {
-        if (!ImGui::BeginTable(id, 2, ImGuiTableFlags_SizingStretchProp)) return false;
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(130.0f));
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+        if (!settingsui::beginRowTable(id)) return false;
         return true;
     }
 
     void bundlesPaneRow(const char* label) {
         ImGui::TableNextRow(ImGuiTableRowFlags_None, ImGui::GetFrameHeight());
         ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableNextColumn();
+        if (!settingsui::rowsStacked()) ImGui::AlignTextToFramePadding();
+        textfit::text(label, ImGui::GetContentRegionAvail().x);
+        settingsui::valueColumn();
     }
 
     const BundlePanelInfo* bundlesPaneInfo(const std::vector<BundlePanelInfo>& infos, const std::string& name) {
@@ -244,7 +243,7 @@ void BundlesPane::refresh(Project* project, BuildPlatform platform) {
 bool BundlesPane::section(const char* label, const char* field) {
     bool& open = state->sections.try_emplace(field, true).first->second;
     if (EditorModal::field(field, open)) ImGui::SetNextItemOpen(open);
-    open = ImGui::CollapsingHeader(label, ImGuiTreeNodeFlags_DefaultOpen);
+    open = Theme::foldoutHeader(label, ImGuiTreeNodeFlags_DefaultOpen);
     return open;
 }
 
@@ -524,7 +523,7 @@ void BundlesPane::drawDefinition(Project* project) {
     const std::vector<std::string> keys = {"project", "own"};
     ImGui::BeginDisabled(base);
     bool keyChanged = !base && EditorModal::enumField("bundle_key", key, keys);
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(160.0f)));
     if (ImGui::BeginCombo("##bundle_key_combo", key == "own" ? "Own" : "Project")) {
         if (ImGui::Selectable("Project", key == "project")) {
             key = "project";
@@ -599,12 +598,12 @@ void BundlesPane::drawContents(Project* project, const BundlePanelInfo* info) {
     ImGui::TextUnformatted(bundlespane::contentsSummary(*info).c_str());
     ImGui::SetItemTooltip("The source files' sizes: the export cooks them for the platform and compresses them, so the .jbundle differs "
                           "(its report gives the download and unpacked sizes). A file another bundle holds too is in both.");
-    ImGui::SameLine();
+    settingsui::sameLineForButton("Show Files");
     EditorModal::field("bundle_show_files", s.showFiles);
     if (ImGui::SmallButton(s.showFiles ? "Hide Files" : "Show Files")) s.showFiles = !s.showFiles;
     if (!s.showFiles) return;
 
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(260.0f)));
     EditorModal::inputTextWithHint("##bundle_files_filter", "bundle_files_filter", "Filter by path, reason or bundle", s.filter, sizeof(s.filter));
     if (s.filteredName != info->name || s.filteredFor != s.filter || s.filteredKey != s.computedKey) {
         s.filtered = bundlespane::filterFiles(*info, s.filter);
@@ -612,7 +611,7 @@ void BundlesPane::drawContents(Project* project, const BundlePanelInfo* info) {
         s.filteredFor = s.filter;
         s.filteredKey = s.computedKey;
     }
-    ImGui::SameLine();
+    settingsui::sameLineFor(ImGui::CalcTextSize("0000 of 0000").x);
     ImGui::TextDisabled("%zu of %zu", s.filtered.size(), info->files.size());
     const float height = std::clamp(ImGui::GetTextLineHeightWithSpacing() * (static_cast<float>(s.filtered.size()) + 1.5f), Theme::dpi(60.0f), Theme::dpi(260.0f));
     const ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable;
@@ -623,6 +622,8 @@ void BundlesPane::drawContents(Project* project, const BundlePanelInfo* info) {
     ImGui::TableSetupColumn("Why", ImGuiTableColumnFlags_WidthStretch, 3.0f);
     ImGui::TableSetupColumn("Also In", ImGuiTableColumnFlags_WidthStretch, 1.0f);
     ImGui::TableHeadersRow();
+    // rows of one height for the clipper: long texts are cut, whole in their tooltip
+    ImGui::PushTextWrapPos(-1.0f);
     ImGuiListClipper clipper;
     clipper.Begin(static_cast<int>(s.filtered.size()));
     while (clipper.Step()) {
@@ -630,18 +631,18 @@ void BundlesPane::drawContents(Project* project, const BundlePanelInfo* info) {
             const BundlePanelFile& file = info->files[s.filtered[static_cast<size_t>(row)]];
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(file.path.c_str());
+            responsive::pathText(file.path.c_str(), ImGui::GetContentRegionAvail().x);
             ImGui::TableNextColumn();
             ImGui::TextUnformatted(BuildReport::formatBytes(file.bytes).c_str());
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(file.reason.c_str());
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", file.reason.c_str());
+            textfit::text(file.reason.c_str(), ImGui::GetContentRegionAvail().x);
             ImGui::TableNextColumn();
             std::string also;
             for (const std::string& other : file.alsoIn) also += (also.empty() ? "" : ", ") + other;
-            ImGui::TextDisabled("%s", also.c_str());
+            if (!also.empty()) textfit::text(also.c_str(), ImGui::GetContentRegionAvail().x);
         }
     }
+    ImGui::PopTextWrapPos();
     ImGui::EndTable();
 }
 
@@ -830,10 +831,10 @@ void BundlesPane::drawSigning(Project* project) {
 void BundlesPane::drawCreateKeyDialog(Project* project) {
     State& s = *state;
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(Theme::dpi(ImVec2(520.0f, 0.0f)), ImVec2(Theme::dpi(520.0f), FLT_MAX));
     if (!EditorModal::begin(kCreateKeyPopup, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_Modal)) return;
     EditorModal::message(std::string("Create a bundle signing key: the secret key file is saved at secret_key_file, outside the project. ") + kLostKeyWarning);
 
+    dialogui::beginBody(34.0f);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextColored(kBundleWarningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s", kLostKeyWarning);
     ImGui::Spacing();
@@ -877,10 +878,9 @@ void BundlesPane::drawCreateKeyDialog(Project* project) {
     }
 
     ImGui::Spacing();
-    const float actionWidth = Theme::dpi(120.0f);
-    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - actionWidth * 2.0f - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::BeginDisabled(!refusal.empty());
-    if (EditorModal::button("Create Key", "ok", ImVec2(actionWidth, 0))) {
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Create Key", "ok"}, {"Cancel", "cancel"}}, refusal);
+    if (pressed == 0) {
         std::string error;
         if (bundlepanel::createKey(*project, file, error, s.keyActivate || !rotation, s.keyContent)) {
             s.signingRead = false;
@@ -889,11 +889,7 @@ void BundlesPane::drawCreateKeyDialog(Project* project) {
             s.keyError = "Create Key failed: " + error + ".";
         }
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(actionWidth, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false)))
-        ImGui::CloseCurrentPopup();
+    if (pressed == 1) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 

@@ -22,6 +22,7 @@
 #include "AppSettings.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
+#include "util/Responsive.h"
 #include "util/Util.h"
 #include "widget/ColorField.h"
 #include "widget/ColorMath.h"
@@ -115,6 +116,11 @@ namespace {
         while (!name.empty() && (name.back() == ' ' || name.back() == '.')) name.pop_back();
         while (!name.empty() && name.front() == ' ') name.erase(name.begin());
         return name.empty() ? std::string(fallback) : name;
+    }
+
+    // a list's entry against what was typed in its filter (any case; nothing typed: every entry)
+    bool matches(const std::string& name, const char* filter) {
+        return !filter[0] || ImStristr(name.c_str(), nullptr, filter, nullptr) != nullptr;
     }
 
     std::string hexOf(pxc::Rgba8 color) {
@@ -947,7 +953,7 @@ void editor::PaletteWindow::show() {
             focusRequested = false;
         }
         bool keepOpen = true;
-        if (ImGui::Begin(WINDOW_NAME, &keepOpen, ImGuiWindowFlags_HorizontalScrollbar)) {
+        if (ImGui::Begin(WINDOW_NAME, &keepOpen)) {
             focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
             drawToolbar();
             if (!notice.empty()) {
@@ -969,7 +975,10 @@ void editor::PaletteWindow::show() {
                     ImGui::TextWrapped("%s", loadError.c_str());
                     ImGui::PopStyleColor();
                 } else {
-                    ImGui::TextWrapped("No palette. Choose one above, make a New one, or Import one (a file, Lospec, a texture).");
+                    const int pressed = responsive::emptyState(ICON_FA_PALETTE, "No palette", "Choose one above, make a new one, or import one (a file, Lospec, a texture).",
+                                                               {"New Palette", "Import File..."});
+                    if (pressed == 0) createNew(palettesFolder());
+                    else if (pressed == 1) importPicked();
                 }
             } else {
                 if (palette.readOnly) {
@@ -977,7 +986,7 @@ void editor::PaletteWindow::show() {
                     ImGui::TextWrapped("This palette was written by a newer version of the editor: it is read-only here.");
                     ImGui::PopStyleColor();
                 }
-                for (const std::string& warning : loadWarnings) ImGui::TextDisabled("%s", warning.c_str());
+                for (const std::string& warning : loadWarnings) textfit::wrappedDisabled(warning.c_str());
                 updateUsage();
                 drawGrid();
                 drawRamps();
@@ -1003,12 +1012,19 @@ void editor::PaletteWindow::show() {
 
 // ---------------------------------------------------------------------------------- toolbar
 
-void editor::PaletteWindow::drawSelector() {
+void editor::PaletteWindow::drawSelector(float width) {
     std::string preview = "(no palette)";
     if (loaded) preview = palette.name.empty() ? FileUtils::pathToUtf8(file.stem()) : palette.name;
     else if (!file.empty()) preview = FileUtils::pathToUtf8(file.stem());
-    ImGui::SetNextItemWidth(Theme::dpi(170.0f));
-    if (ImGui::BeginCombo("##palette_select", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+    ImGui::SetNextItemWidth(width);
+    if (ImGui::BeginCombo("##palette_select", textfit::line(preview, width - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str(),
+                          ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing()) {
+            listFilter[0] = 0;
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##palette_filter", ICON_FA_MAGNIFYING_GLASS " Filter palettes", listFilter, sizeof(listFilter));
         if (ImGui::IsWindowAppearing() || !palettesListed) listPalettes();
         ImGui::TextDisabled("Project");
         if (projectPalettes.empty()) ImGui::TextDisabled("  (none yet)");
@@ -1017,12 +1033,14 @@ void editor::PaletteWindow::drawSelector() {
             const fs::path path = project->getProjectPath() / FileUtils::pathFromUtf8(entry.path);
             const std::string stem = FileUtils::pathToUtf8(path.stem());
             const std::string name = entry.palette.name.empty() || entry.palette.name == stem ? stem : entry.palette.name + " (" + stem + ")";
+            if (!pwh::matches(name, listFilter)) continue;
             if (ImGui::Selectable((name + "##project_palette_" + std::to_string(i)).c_str(), path.lexically_normal() == file)) open(path);
             ImGui::SetItemTooltip("%s, %d colours", entry.path.c_str(), entry.palette.count());
         }
         ImGui::Separator();
         ImGui::TextDisabled("Built-in");
         for (const pixelart::BuiltinPalette& builtin : pixelart::builtinPalettes()) {
+            if (!pwh::matches(builtin.palette.name, listFilter)) continue;
             if (ImGui::Selectable((builtin.palette.name + "##builtin_palette_" + builtin.id).c_str(), false)) useBuiltin(builtin.id);
             ImGui::SetItemTooltip("builtin:%s, %d colours. Using it copies it into the project (Assets/Palettes) once.", builtin.id.c_str(),
                                   builtin.palette.count());
@@ -1032,11 +1050,13 @@ void editor::PaletteWindow::drawSelector() {
     ImGui::SetItemTooltip("The palette shown: the project's, or a built-in one (copied into the project when used)");
 }
 
+void editor::PaletteWindow::importPicked() {
+    const std::string chosen = FileDialogs::openFileDialog(project ? FileUtils::pathToUtf8(project->getAssetsPath()) : std::string());
+    if (!chosen.empty()) importFile(FileUtils::pathFromUtf8(chosen));
+}
+
 void editor::PaletteWindow::drawImportMenu() {
-    if (ImGui::MenuItem("File...")) {
-        const std::string chosen = FileDialogs::openFileDialog(project ? FileUtils::pathToUtf8(project->getAssetsPath()) : std::string());
-        if (!chosen.empty()) importFile(FileUtils::pathFromUtf8(chosen));
-    }
+    if (ImGui::MenuItem("File...")) importPicked();
     ImGui::SetItemTooltip("GIMP .gpl, Lospec .hex, JASC and RIFF .pal, Paint.NET .txt, Adobe .ase, an image, or a .colors swatch library");
     if (ImGui::MenuItem("From Lospec...")) openLospec();
     if (ImGui::MenuItem("From Texture...")) {
@@ -1078,62 +1098,85 @@ void editor::PaletteWindow::drawSortMenu() {
 }
 
 void editor::PaletteWindow::drawToolbar() {
-    drawSelector();
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_PLUS " New")) createNew(file.empty() ? palettesFolder() : file.parent_path());
-    ImGui::SetItemTooltip("A new palette (black and white) beside this one");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FILE_IMPORT " Import")) ImGui::OpenPopup("##palette_import_menu");
-    if (ImGui::BeginPopup("##palette_import_menu")) {
-        drawImportMenu();
-        ImGui::EndPopup();
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!loaded);
-    if (ImGui::Button(ICON_FA_FILE_EXPORT " Export")) ImGui::OpenPopup("##palette_export_menu");
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##palette_export_menu")) {
-        drawExportMenu();
-        ImGui::EndPopup();
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!loaded);
-    if (ImGui::Button(ICON_FA_ARROW_DOWN_WIDE_SHORT " Sort")) ImGui::OpenPopup("##palette_sort_menu");
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##palette_sort_menu")) {
-        drawSortMenu();
-        ImGui::EndPopup();
-    }
+    // three rows whatever the width: what does not fit a row is in its menu
+    responsive::OverflowBar files("##palette_files");
+    const float selectorWidth = std::min(Theme::dpi(170.0f), ImGui::GetContentRegionAvail().x * 0.6f);
+    files.add(selectorWidth, 100, [this, selectorWidth]() { drawSelector(selectorWidth); }, {});
+    const auto createBeside = [this]() { createNew(file.empty() ? palettesFolder() : file.parent_path()); };
+    files.add(textfit::buttonWidth(ICON_FA_PLUS " New"), 50, [createBeside]() {
+        if (ImGui::Button(ICON_FA_PLUS " New")) createBeside();
+        ImGui::SetItemTooltip("A new palette (black and white) beside this one");
+    }, [createBeside]() {
+        if (ImGui::MenuItem(ICON_FA_PLUS " New")) createBeside();
+        ImGui::SetItemTooltip("A new palette (black and white) beside this one");
+    });
+    // a button with a menu of its own, a submenu in the row's menu
+    const auto menuButton = [&files](const char* label, const char* popup, int priority, bool enabled, std::function<void()> entries) {
+        files.add(textfit::buttonWidth(label), priority, [=]() {
+            ImGui::BeginDisabled(!enabled);
+            if (ImGui::Button(label)) ImGui::OpenPopup(popup);
+            ImGui::EndDisabled();
+            if (!enabled && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Open a palette first");
+            if (ImGui::BeginPopup(popup)) {
+                entries();
+                ImGui::EndPopup();
+            }
+        }, [=]() {
+            if (!ImGui::BeginMenu(label, enabled)) return;
+            entries();
+            ImGui::EndMenu();
+        });
+    };
+    menuButton(ICON_FA_FILE_IMPORT " Import", "##palette_import_menu", 40, true, [this]() { drawImportMenu(); });
+    menuButton(ICON_FA_FILE_EXPORT " Export", "##palette_export_menu", 30, loaded, [this]() { drawExportMenu(); });
+    menuButton(ICON_FA_ARROW_DOWN_WIDE_SHORT " Sort", "##palette_sort_menu", 20, loaded, [this]() { drawSortMenu(); });
+    files.draw();
 
-    ImGui::BeginDisabled(!editable());
-    if (ImGui::Button(ICON_FA_WAND_MAGIC_SPARKLES " Generate Ramp...")) openRampDialog();
-    ImGui::SetItemTooltip("Grow a shading ramp from a base colour (Hue Shift or OKLCh)");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_CLONE " Create Variant")) {
+    responsive::OverflowBar make("##palette_make");
+    const auto action = [&make](const char* label, bool enabled, const char* tip, std::function<void()> run) {
+        make.add(textfit::buttonWidth(label), 0, [=]() {
+            ImGui::BeginDisabled(!enabled);
+            if (ImGui::Button(label)) run();
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("%s", tip);
+        }, [=]() {
+            if (ImGui::MenuItem(label, nullptr, false, enabled)) run();
+            ImGui::SetItemTooltip("%s", tip);
+        });
+    };
+    action(ICON_FA_WAND_MAGIC_SPARKLES " Generate Ramp...", editable(), "Grow a shading ramp from a base colour (Hue Shift or OKLCh)", [this]() { openRampDialog(); });
+    action(ICON_FA_CLONE " Create Variant", editable(), "A recolouring of this palette (team colours, a hurt flash): each index its own colour, or the base one", [this]() {
         const pxc::Palette& p = base();
         const std::string name = pwh::uniqueName("Variant", [&p](const std::string& n) { return p.findVariant(n) >= 0; });
         editOps(nlohmann::json::array({{{"op", "add_variant"}, {"name", name}}}), "Create Variant");
-    }
-    ImGui::SetItemTooltip("A recolouring of this palette (team colours, a hurt flash): each index its own colour, or the base one");
-    ImGui::EndDisabled();
+    });
+    make.draw();
 
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-    ImGui::SliderFloat("Size##swatch_size", &swatchSize, 12.0f, 48.0f, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::SameLine();
-    ImGui::Checkbox("Always Show Indices", &alwaysShowIndices);
+    const float inner = ImGui::GetStyle().ItemInnerSpacing.x;
+    responsive::OverflowBar view("##palette_view");
+    const auto sizeSlider = [this]() {
+        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        ImGui::SliderFloat("Size##swatch_size", &swatchSize, 12.0f, 48.0f, "%.0f px", ImGuiSliderFlags_AlwaysClamp);
+    };
+    view.add(Theme::dpi(110.0f) + inner + ImGui::CalcTextSize("Size").x, 30, sizeSlider, sizeSlider);
+    view.add(ImGui::GetFrameHeight() + inner + ImGui::CalcTextSize("Always Show Indices").x, 10, [this]() { ImGui::Checkbox("Always Show Indices", &alwaysShowIndices); },
+             [this]() { ImGui::MenuItem("Always Show Indices", nullptr, &alwaysShowIndices); });
     if (loaded) {
-        ImGui::SameLine();
-        int columns = std::clamp(base().columns, 1, pxc::Palette::kMaxColumns);
-        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
-        ImGui::BeginDisabled(!editable());
-        if (ImGui::DragInt("Columns##palette_columns", &columns, 0.1f, 1, pxc::Palette::kMaxColumns, "%d", ImGuiSliderFlags_AlwaysClamp) &&
-            columns != base().columns) {
-            editOps(nlohmann::json::array({{{"op", "set_info"}, {"columns", columns}}}), "Change Columns", mergeKeyFor("columns", dragSerial));
-        }
-        if (ImGui::IsItemDeactivated()) dragSerial++;
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip("How many swatches a row shows (stored with the palette)");
+        const auto columnsField = [this]() {
+            int columns = std::clamp(base().columns, 1, pxc::Palette::kMaxColumns);
+            ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+            ImGui::BeginDisabled(!editable());
+            if (ImGui::DragInt("Columns##palette_columns", &columns, 0.1f, 1, pxc::Palette::kMaxColumns, "%d", ImGuiSliderFlags_AlwaysClamp) &&
+                columns != base().columns) {
+                editOps(nlohmann::json::array({{{"op", "set_info"}, {"columns", columns}}}), "Change Columns", mergeKeyFor("columns", dragSerial));
+            }
+            if (ImGui::IsItemDeactivated()) dragSerial++;
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("How many swatches a row shows (stored with the palette)");
+        };
+        view.add(Theme::dpi(70.0f) + inner + ImGui::CalcTextSize("Columns").x, 20, columnsField, columnsField);
     }
+    view.draw();
     ImGui::Separator();
 }
 
@@ -1145,6 +1188,16 @@ void editor::PaletteWindow::drawGrid() {
     const int columns = std::clamp(p.columns, 1, pxc::Palette::kMaxColumns);
     const float size = Theme::dpi(swatchSize);
     const float spacing = Theme::dpi(2.0f);
+    // a row keeps its count (it is stored with the palette): one wider than the window scrolls sideways
+    // by itself, so nothing else has to
+    const int cells = count + (editable() ? 1 : 0);
+    const int rows = std::max(1, (cells + columns - 1) / columns);
+    const float rowWidth = static_cast<float>(std::min(columns, std::max(cells, 1))) * (size + spacing);
+    const bool scrolls = rowWidth > ImGui::GetContentRegionAvail().x;
+    if (scrolls) {
+        ImGui::BeginChild("##palette_grid", ImVec2(0.0f, static_cast<float>(rows) * (size + ImGui::GetStyle().ItemSpacing.y) + ImGui::GetStyle().ScrollbarSize),
+                          ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+    }
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImGuiIO& io = ImGui::GetIO();
     const bool counted = usage && usageShownKey == usageKey && usage->error.empty() && (int)usage->report.counts.size() == count;
@@ -1191,7 +1244,8 @@ void editor::PaletteWindow::drawGrid() {
             pwh::smallText(drawList, ImVec2(min.x + (size - textSize.x) * 0.5f, min.y + (size - textSize.y) * 0.5f), pwh::contrastOn(color),
                            number.c_str());
         }
-        if (counted) {
+        // the count on the swatches the texture uses; 0 only on the one pointed at, so the colours show
+        if (counted && (usage->report.counts[i] > 0 || hovered)) {
             const std::string badge = pwh::compactCount(usage->report.counts[i]);
             const ImVec2 textSize = pwh::smallTextSize(badge.c_str());
             const ImVec2 at(max.x - textSize.x - 2.0f, max.y - textSize.y - 1.0f);
@@ -1271,6 +1325,7 @@ void editor::PaletteWindow::drawGrid() {
             }
         }
     }
+    if (scrolls) ImGui::EndChild();
 }
 
 void editor::PaletteWindow::drawSwatchMenu(int index) {
@@ -1379,11 +1434,11 @@ void editor::PaletteWindow::drawRenamePopup() {
 // ---------------------------------------------------------------------------------- ramps (R11)
 
 void editor::PaletteWindow::drawRamps() {
-    if (!ImGui::CollapsingHeader("Ramps", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Ramps", ImGuiTreeNodeFlags_DefaultOpen)) return;
     const pxc::Palette& p = palette;
     const bool canEdit = editable();
     const float size = Theme::dpi(std::max(14.0f, swatchSize * 0.75f));
-    const float nameWidth = Theme::dpi(110.0f);
+    const float nameWidth = std::min(Theme::dpi(110.0f), ImGui::GetContentRegionAvail().x * 0.4f);
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImGuiIO& io = ImGui::GetIO();
     const ImU32 accent = ImGui::GetColorU32(ImGuiCol_NavCursor);
@@ -1396,7 +1451,7 @@ void editor::PaletteWindow::drawRamps() {
         editOps(nlohmann::json::array({{{"op", "set_ramp"}, {"name", current.ramps[ramp].name}, {"colors", colors}}}), "Add to Ramp");
     };
 
-    if (p.ramps.empty()) ImGui::TextDisabled("No ramps: drag swatches onto New Ramp, or use Generate Ramp...");
+    if (p.ramps.empty()) textfit::wrappedDisabled("No ramps: drag swatches onto New Ramp, or use Generate Ramp...");
     for (int r = 0; r < (int)p.ramps.size(); r++) {
         const pxc::PaletteRamp& ramp = p.ramps[r];
         ImGui::PushID(r);
@@ -1406,7 +1461,7 @@ void editor::PaletteWindow::drawRamps() {
             std::snprintf(speed, sizeof(speed), "  %.3g/s", ramp.cycle);
             title += speed;
         }
-        if (ImGui::Selectable((title + "###palette_ramp_" + std::to_string(r)).c_str(), selectedRamp == r, 0, ImVec2(nameWidth, size))) {
+        if (ImGui::Selectable((textfit::line(title, nameWidth) + "###palette_ramp_" + std::to_string(r)).c_str(), selectedRamp == r, 0, ImVec2(nameWidth, size))) {
             selectedRamp = selectedRamp == r ? -1 : r;
         }
         ImGui::SetItemTooltip("%s: %d steps%s. Click to highlight its swatches; drop swatches here to append them; drag it onto a "
@@ -1457,8 +1512,15 @@ void editor::PaletteWindow::drawRamps() {
             ImGui::EndPopup();
         }
 
+        // the steps go on to further lines under themselves when the window ends
+        const float stripX = ImGui::GetItemRectMax().x + Theme::dpi(6.0f);
+        const float stripRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        const auto nextStep = [&](float gap) {
+            if (ImGui::GetItemRectMax().x + gap + size <= stripRight) ImGui::SameLine(0.0f, gap);
+            else ImGui::SetCursorScreenPos(ImVec2(stripX, ImGui::GetCursorScreenPos().y));
+        };
         for (int k = 0; k < (int)ramp.colors.size(); k++) {
-            ImGui::SameLine(0.0f, k == 0 ? Theme::dpi(6.0f) : 1.0f);
+            nextStep(k == 0 ? Theme::dpi(6.0f) : 1.0f);
             ImGui::PushID(k);
             const int index = ramp.colors[k];
             const pxc::Rgba8 color = p.validIndex(index) ? p.colors[index] : pxc::Rgba8{0, 0, 0, 0};
@@ -1518,7 +1580,7 @@ void editor::PaletteWindow::drawRamps() {
 
         // the end of the strip: swatches dropped here are appended
         if (canEdit) {
-            ImGui::SameLine(0.0f, Theme::dpi(4.0f));
+            nextStep(Theme::dpi(4.0f));
             const ImVec2 min = ImGui::GetCursorScreenPos();
             const ImVec2 max(min.x + size, min.y + size);
             ImGui::InvisibleButton(("###palette_ramp_" + std::to_string(r) + "_drop").c_str(), ImVec2(size, size));
@@ -1558,7 +1620,7 @@ void editor::PaletteWindow::drawRamps() {
 // ---------------------------------------------------------------------------------- variants
 
 void editor::PaletteWindow::drawVariants() {
-    if (!ImGui::CollapsingHeader("Variants", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Variants", ImGuiTreeNodeFlags_DefaultOpen)) return;
     const pxc::Palette& p = palette;
     if (p.variants.empty()) {
         textfit::wrappedDisabled("No variants: Create Variant adds one (each index its own colour, or the base colour).");
@@ -1650,7 +1712,7 @@ void editor::PaletteWindow::drawVariants() {
 // ---------------------------------------------------------------------------------- info
 
 void editor::PaletteWindow::drawInfo() {
-    if (!ImGui::CollapsingHeader("Info")) return;
+    if (!Theme::foldoutHeader("Info")) return;
     // the fields follow the file while none of them is being typed in
     if (infoSyncedText != fileText && !infoActive) {
         std::snprintf(infoName, sizeof(infoName), "%s", palette.name.c_str());
@@ -1662,6 +1724,7 @@ void editor::PaletteWindow::drawInfo() {
     ImGui::BeginDisabled(!canEdit);
     bool active = false;
     auto field = [&](const char* label, const char* key, char* buffer, size_t size, bool multiline) {
+        if (!multiline) ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Author").x + ImGui::GetStyle().ItemInnerSpacing.x));
         if (multiline) ImGui::InputTextMultiline(label, buffer, size, ImVec2(-1.0f, ImGui::GetTextLineHeight() * 3.5f));
         else ImGui::InputText(label, buffer, size);
         active = active || ImGui::IsItemActive();
@@ -1681,10 +1744,11 @@ void editor::PaletteWindow::drawInfo() {
         if (!source.id.empty()) from += " " + source.id;
         if (!source.file.empty()) from += " (" + source.file + ")";
         if (!source.fetched.empty()) from += ", fetched " + source.fetched;
-        ImGui::TextDisabled("Source: %s", from.c_str());
-        if (!source.url.empty()) ImGui::TextDisabled("%s", source.url.c_str());
+        textfit::wrappedDisabled(("Source: " + from).c_str());
+        if (!source.url.empty()) responsive::pathText(source.url.c_str(), 0.0f, true);
     }
-    ImGui::TextDisabled("%d colours, %d ramps, %d variants", palette.count(), (int)palette.ramps.size(), (int)palette.variants.size());
+    textfit::wrappedDisabled((std::to_string(palette.count()) + " colours, " + std::to_string(palette.ramps.size()) + " ramps, " +
+                              std::to_string(palette.variants.size()) + " variants").c_str());
 }
 
 // ---------------------------------------------------------------------------------- drops
@@ -1725,60 +1789,75 @@ void editor::PaletteWindow::openRampDialog() {
 void editor::PaletteWindow::drawRampDialog() {
     if (!rampDialogOpen) return;
     ImGui::SetNextWindowSize(ImVec2(Theme::dpi(380.0f), 0.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(responsive::em(14.0f), responsive::em(8.0f)), ImVec2(FLT_MAX, FLT_MAX));
     if (rampDialogFocus) {
         ImGui::SetNextWindowFocus();
         rampDialogFocus = false;
     }
     bool keepOpen = true;
-    if (ImGui::Begin("Generate Ramp###PaletteGenerateRamp", &keepOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Base Color");
-        ImGui::SameLine();
+    if (ImGui::Begin("Generate Ramp###PaletteGenerateRamp", &keepOpen, ImGuiWindowFlags_NoCollapse)) {
+        responsive::Form form(9.0f);
+        form.row("Base Color");
         ui::ColorFieldOptions options;
         options.alpha = false;
         options.linearStorage = false;
         options.label = "Ramp Base Color";
-        options.width = Theme::dpi(110.0f);
+        options.width = std::min(Theme::dpi(110.0f), ImGui::GetContentRegionAvail().x);
         Vector3 rgb(colormath::fromByte(recipe.base.r), colormath::fromByte(recipe.base.g), colormath::fromByte(recipe.base.b));
         const ui::EditPhase phase = ui::colorField("##ramp_base", rgb, options);
         if (phase == ui::EditPhase::Changing || phase == ui::EditPhase::Cancelled || phase == ui::EditPhase::Applied) {
             recipe.base = pxc::Rgba8{colormath::toByte(rgb.x), colormath::toByte(rgb.y), colormath::toByte(rgb.z), recipe.base.a};
         }
-        ImGui::SameLine();
+        textfit::flowNext(textfit::buttonWidth("Use Selected Swatch"), ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
         const bool haveSwatch = loaded && !selection.empty() && palette.validIndex(selection.front());
         ImGui::BeginDisabled(!haveSwatch);
         if (ImGui::Button("Use Selected Swatch")) recipe.base = palette.colors[selection.front()];
         ImGui::EndDisabled();
 
-        ImGui::SliderInt("Darker", &recipe.darker, 0, pixelart::RampRecipe::kMaxSteps, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SliderInt("Lighter", &recipe.lighter, 0, pixelart::RampRecipe::kMaxSteps, "%d", ImGuiSliderFlags_AlwaysClamp);
+        form.row("Darker");
+        ImGui::SliderInt("##Darker", &recipe.darker, 0, pixelart::RampRecipe::kMaxSteps, "%d", ImGuiSliderFlags_AlwaysClamp);
+        form.row("Lighter");
+        ImGui::SliderInt("##Lighter", &recipe.lighter, 0, pixelart::RampRecipe::kMaxSteps, "%d", ImGuiSliderFlags_AlwaysClamp);
         int mode = recipe.mode == pixelart::RampMode::HueShift ? 0 : 1;
-        if (ImGui::Combo("Mode", &mode, "Hue Shift\0OKLCh\0")) recipe.mode = mode == 0 ? pixelart::RampMode::HueShift : pixelart::RampMode::Oklch;
+        form.row("Mode");
+        if (ImGui::Combo("##Mode", &mode, "Hue Shift\0OKLCh\0")) recipe.mode = mode == 0 ? pixelart::RampMode::HueShift : pixelart::RampMode::Oklch;
         if (recipe.mode == pixelart::RampMode::HueShift) {
-            ImGui::DragFloat("Hue (\xC2\xB0)", &recipe.hue, 0.5f, 0.0f, 180.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("Saturation (%)", &recipe.saturation, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("Value (%)", &recipe.value, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Hue (\xC2\xB0)");
+            ImGui::DragFloat("##Hue (\xC2\xB0)", &recipe.hue, 0.5f, 0.0f, 180.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Saturation (%)");
+            ImGui::DragFloat("##Saturation (%)", &recipe.saturation, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Value (%)");
+            ImGui::DragFloat("##Value (%)", &recipe.value, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::TreeNode("Advanced")) {
-                ImGui::DragFloat("Lighten Hue Limit (\xC2\xB0)", &recipe.hueLightenLimit, 1.0f, 0.0f, 360.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-                ImGui::DragFloat("Darken Hue Limit (\xC2\xB0)", &recipe.hueDarkenLimit, 1.0f, 0.0f, 360.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
-                ImGui::DragFloat("Saturation Floor (%)", &recipe.saturationFloor, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
-                ImGui::DragFloat("Value Floor (%)", &recipe.valueFloor, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                form.row("Lighten Hue Limit (\xC2\xB0)");
+                ImGui::DragFloat("##Lighten Hue Limit (\xC2\xB0)", &recipe.hueLightenLimit, 1.0f, 0.0f, 360.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+                form.row("Darken Hue Limit (\xC2\xB0)");
+                ImGui::DragFloat("##Darken Hue Limit (\xC2\xB0)", &recipe.hueDarkenLimit, 1.0f, 0.0f, 360.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp);
+                form.row("Saturation Floor (%)");
+                ImGui::DragFloat("##Saturation Floor (%)", &recipe.saturationFloor, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                form.row("Value Floor (%)");
+                ImGui::DragFloat("##Value Floor (%)", &recipe.valueFloor, 0.5f, 0.0f, 100.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
                 ImGui::TreePop();
             }
         } else {
-            ImGui::SliderFloat("Darkest L", &recipe.darkestL, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Lightest L", &recipe.lightestL, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::SliderFloat("Chroma Peak", &recipe.chromaPeak, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-            ImGui::DragFloat("Hue (\xC2\xB0)", &recipe.hue, 0.5f, 0.0f, 180.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Darkest L");
+            ImGui::SliderFloat("##Darkest L", &recipe.darkestL, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Lightest L");
+            ImGui::SliderFloat("##Lightest L", &recipe.lightestL, 0.0f, 1.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Chroma Peak");
+            ImGui::SliderFloat("##Chroma Peak", &recipe.chromaPeak, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Hue (\xC2\xB0)");
+            ImGui::DragFloat("##Hue (\xC2\xB0)", &recipe.hue, 0.5f, 0.0f, 180.0f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
         }
-        ImGui::InputText("Ramp Name", rampName, sizeof(rampName));
+        form.row("Ramp Name");
+        ImGui::InputText("##Ramp Name", rampName, sizeof(rampName));
 
         // the preview strip, live
         const std::vector<pxc::Rgba8> colors = pixelart::generateRamp(recipe);
         const float cell = Theme::dpi(18.0f);
         ImDrawList* drawList = ImGui::GetWindowDrawList();
         for (size_t i = 0; i < colors.size(); i++) {
-            if (i > 0) ImGui::SameLine(0.0f, 1.0f);
+            if (i > 0 && ImGui::GetItemRectMax().x + 1.0f + cell <= ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x) ImGui::SameLine(0.0f, 1.0f);
             const ImVec2 min = ImGui::GetCursorScreenPos();
             ImGui::PushID((int)i);
             ImGui::InvisibleButton("##ramp_preview", ImVec2(cell, cell));
@@ -1822,7 +1901,7 @@ void editor::PaletteWindow::drawRampDialog() {
         }
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Append the colours (an exact duplicate reuses its index) and a ramp of them");
-        ImGui::SameLine();
+        textfit::flowNext(textfit::buttonWidth("Replace Ramp"), ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
         const bool haveRamp = loaded && selectedRamp >= 0 && selectedRamp < (int)palette.ramps.size();
         ImGui::BeginDisabled(!canEdit || !haveRamp);
         if (ImGui::Button("Replace Ramp##generate_ramp_replace") && haveRamp) {
@@ -1890,6 +1969,7 @@ void editor::PaletteWindow::pollLospec() {
 void editor::PaletteWindow::drawLospecDialog() {
     if (!lospecOpen) return;
     ImGui::SetNextWindowSize(ImVec2(Theme::dpi(420.0f), 0.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(responsive::em(14.0f), responsive::em(6.0f)), ImVec2(FLT_MAX, FLT_MAX));
     if (lospecFocus) {
         ImGui::SetNextWindowFocus();
         lospecFocus = false;
@@ -1906,11 +1986,11 @@ void editor::PaletteWindow::drawLospecDialog() {
                 const std::string chosen = FileDialogs::openFileDialog(project ? FileUtils::pathToUtf8(project->getAssetsPath()) : std::string());
                 if (!chosen.empty()) importFile(FileUtils::pathFromUtf8(chosen));
             }
-            ImGui::SameLine();
+            textfit::flowNext(textfit::buttonWidth("Check Again"), ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
             if (ImGui::Button("Check Again##lospec_retry")) lospecOffline = paletteNetworkOffline();
         } else {
             ImGui::BeginDisabled(running);
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - Theme::dpi(80.0f));
+            ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - Theme::dpi(80.0f), Theme::dpi(60.0f)));
             const bool entered = ImGui::InputTextWithHint("##lospec_slug", "endesga-32, its lospec.com address or a lospec-palette:// link",
                                                           lospecInput, sizeof(lospecInput), ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::EndDisabled();
@@ -1925,7 +2005,7 @@ void editor::PaletteWindow::drawLospecDialog() {
             }
             if (running) {
                 const char* spinner = "|/-\\";
-                ImGui::Text("%c Fetching %s from lospec.com...", spinner[(int)(ImGui::GetTime() * 8.0) % 4], lospecSlug.c_str());
+                ImGui::TextWrapped("%c Fetching %s from lospec.com...", spinner[(int)(ImGui::GetTime() * 8.0) % 4], lospecSlug.c_str());
             }
             if (!lospecError.kind.empty()) {
                 ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
@@ -1988,6 +2068,7 @@ void editor::PaletteWindow::openTextureImport(const fs::path& texture, bool redu
 void editor::PaletteWindow::drawTextureImportDialog() {
     if (!textureImportOpen) return;
     ImGui::SetNextWindowSize(ImVec2(Theme::dpi(420.0f), 0.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(responsive::em(14.0f), responsive::em(6.0f)), ImVec2(FLT_MAX, FLT_MAX));
     if (textureImportFocus) {
         ImGui::SetNextWindowFocus();
         textureImportFocus = false;
@@ -2015,9 +2096,11 @@ void editor::PaletteWindow::drawTextureImportDialog() {
         }
         if (ImGui::RadioButton("Unique Colours", !textureImportReduce)) textureImportReduce = false;
         ImGui::SetItemTooltip("Every colour of the image in reading order (up to 256), or one per square of a swatch strip");
-        ImGui::SameLine();
+        textfit::flowNext(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Reduce Colours").x,
+                          ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
         if (ImGui::RadioButton("Reduce Colours", textureImportReduce)) textureImportReduce = true;
         ImGui::SetItemTooltip("The best N colours for the image: median cut in OKLab, then k-means (deterministic)");
+        if (textureImportReduce) ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("Colours").x + ImGui::GetStyle().ItemInnerSpacing.x));
         if (textureImportReduce) ImGui::SliderInt("Colours##from_texture_colors", &textureImportColors, 2, pxc::Palette::kMaxColors, "%d",
                                                   ImGuiSliderFlags_AlwaysClamp);
         ImGui::EndDisabled();
@@ -2179,15 +2262,23 @@ void editor::PaletteWindow::drawUsage() {
         ImGui::SetScrollHereY(1.0f);
         usageFocus = false;
     }
-    if (!ImGui::CollapsingHeader("Usage", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Usage", ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Texture");
     ImGui::SameLine();
     std::string preview = pinnedTexture.empty() ? (usageTexture.empty() ? std::string("Follow the Project Window")
                                                                          : FileUtils::pathToUtf8(usageTexture.filename()) + " (Project Window)")
                                                 : FileUtils::pathToUtf8(pinnedTexture.filename());
-    ImGui::SetNextItemWidth(Theme::dpi(240.0f));
-    if (ImGui::BeginCombo("##usage_texture", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+    const float usageWidth = std::min(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x);
+    ImGui::SetNextItemWidth(usageWidth);
+    if (ImGui::BeginCombo("##usage_texture", textfit::line(preview, usageWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str(),
+                          ImGuiComboFlags_HeightLarge)) {
+        if (ImGui::IsWindowAppearing()) {
+            listFilter[0] = 0;
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##usage_filter", ICON_FA_MAGNIFYING_GLASS " Filter textures", listFilter, sizeof(listFilter));
         if (ImGui::IsWindowAppearing() && project) {
             textureChoices.clear();
             std::error_code ec;
@@ -2206,6 +2297,7 @@ void editor::PaletteWindow::drawUsage() {
         if (ImGui::Selectable("Follow the Project Window##usage_follow", pinnedTexture.empty())) pinnedTexture.clear();
         for (size_t i = 0; i < textureChoices.size(); i++) {
             const std::string name = FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(textureChoices[i]));
+            if (!pwh::matches(name, listFilter)) continue;
             if (ImGui::Selectable((name + "##usage_texture_" + std::to_string(i)).c_str(), pinnedTexture == textureChoices[i])) {
                 pinnedTexture = textureChoices[i];
             }
@@ -2222,7 +2314,7 @@ void editor::PaletteWindow::drawUsage() {
     ImGui::SetItemTooltip("The texture counted: the Project window's selected one, or one pinned here (drop a texture on it)");
 
     if (usageTexture.empty()) {
-        ImGui::TextDisabled("Select a texture in the Project window, or pick one here.");
+        textfit::wrappedDisabled("Select a texture in the Project window, or pick one here.");
         return;
     }
     const bool current = usage && usageShownKey == usageKey;
@@ -2242,12 +2334,12 @@ void editor::PaletteWindow::drawUsage() {
             used += count > 0 ? 1 : 0;
             onPalette += count;
         }
-        ImGui::Text("%lld pixels on the palette, %d of its %d colours used", (long long)onPalette, used, palette.count());
+        ImGui::TextWrapped("%lld pixels on the palette, %d of its %d colours used", (long long)onPalette, used, palette.count());
         if (report.offPalettePixels == 0) {
             ImGui::TextUnformatted("Every visible pixel is a palette colour.");
         } else {
             ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
-            ImGui::Text("Off-palette: %lld pixels in %lld colours", (long long)report.offPalettePixels, (long long)report.offColorCount);
+            ImGui::TextWrapped("Off-palette: %lld pixels in %lld colours", (long long)report.offPalettePixels, (long long)report.offColorCount);
             ImGui::PopStyleColor();
             const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
             const float listHeight = std::min((float)report.offColors.size(), 8.0f) * rowHeight + Theme::dpi(6.0f);
@@ -2267,7 +2359,11 @@ void editor::PaletteWindow::drawUsage() {
                     } else {
                         std::snprintf(row, sizeof(row), "%s  %lld px##usage_off_%d", pwh::hexOf(off.color).c_str(), (long long)off.count, i);
                     }
-                    ImGui::Selectable(row, hoveredOffColor == i);
+                    const std::string whole(row, std::strstr(row, "##"));
+                    bool cut = false;
+                    const std::string shownRow = textfit::line(whole, ImGui::GetContentRegionAvail().x, &cut) + "##usage_off_" + std::to_string(i);
+                    ImGui::Selectable(shownRow.c_str(), hoveredOffColor == i);
+                    if (cut) ImGui::SetItemTooltip("%s", whole.c_str());
                     if (ImGui::IsItemHovered()) hoveredOffColor = i;
                     else if (hoveredOffColor == i) hoveredOffColor = -1;
                     if (off.nearest >= 0 && ImGui::IsItemClicked()) {

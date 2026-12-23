@@ -8,12 +8,14 @@
 #include "Theme.h"
 #include "animation/AnimationClip.h"
 #include "animation/ClipConverters.h"
+#include "animation/ClipEditorUtil.h"
 #include "animation/KeyframeSampling.h"
 #include "animation/ModelSubClips.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
 #include "external/IconsFontAwesome6.h"
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "pool/AnimationClipPool.h"
 #include "pose/ModelRig.h"
 #include "pose/PoseRigProvider.h"
@@ -23,6 +25,8 @@
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/Util.h"
 #include "window/EditorModal.h"
 
@@ -46,8 +50,17 @@ namespace {
                    const std::vector<std::string>& bones, const std::string& filter, std::optional<std::string>& out){
         const std::string preview = value ? (value->empty() ? std::string("None") : *value)
                                           : (resolved.empty() ? std::string("Auto (not found)") : "Auto: " + resolved);
+        // cut to the box from what says least: "Auto: ", then the rig's "mixamorig:", then the middle
+        const float room = ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x;
+        std::string shown = preview;
+        const auto fits = [&]() { return ImGui::CalcTextSize(shown.c_str()).x <= room; };
+        if (!fits() && (value ? !value->empty() : !resolved.empty())) shown = value ? *value : resolved;
+        if (const size_t colon = shown.rfind(':'); !fits() && colon != std::string::npos && colon + 1 < shown.size()) shown = shown.substr(colon + 1);
+        shown = responsive::middle(shown, room);
         bool changed = false;
-        if (ImGui::BeginCombo(id, preview.c_str(), ImGuiComboFlags_HeightLarge)){
+        const bool open = ImGui::BeginCombo(id, shown.c_str(), ImGuiComboFlags_HeightLarge);
+        if (!open && shown != preview) ImGui::SetItemTooltip("%s", preview.c_str());
+        if (open){
             if (ImGui::Selectable("Auto", !value.has_value())){
                 out.reset();
                 changed = true;
@@ -596,8 +609,8 @@ void editor::AvatarWindow::show(){
     bool open = true;
     if (ImGui::Begin(WINDOW_NAME, &open)){
         if (!scene() || model.empty()){
-            ImGui::TextWrapped("Select a skinned model and use its Inspector's Configure Avatar... (Model > Rig).");
             if (previewing) stopPreview();
+            drawEmptyState();
         }else{
             drawHeader();
             if (ImGui::BeginTabBar("##AvatarTabs")){
@@ -632,11 +645,35 @@ void editor::AvatarWindow::show(){
     if (previewing) updatePreview();
 }
 
+void editor::AvatarWindow::drawEmptyState(){
+    // the skinned model selected in the Hierarchy, one click away
+    SceneProject* sceneProject = project->getSelectedScene();
+    const std::vector<Entity> selected = sceneProject && sceneProject->scene ? project->getSelectedEntities(sceneProject->id) : std::vector<Entity>();
+    const bool usable = selected.size() == 1 && sceneProject->scene->isEntityCreated(selected[0]) && sceneProject->scene->findComponent<ModelComponent>(selected[0]);
+    if (!usable){
+        responsive::emptyState(ICON_FA_PERSON, "No model to configure", "Select a skinned model in the Hierarchy to map its bones to a humanoid.");
+        return;
+    }
+    if (!emptyError.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, emptyError.c_str());
+    const std::string title = "Configure " + sceneProject->scene->getEntityName(selected[0]) + "'s Avatar";
+    if (responsive::emptyState(ICON_FA_PERSON, title.c_str(), "Its bones mapped to a humanoid: clips of other characters play on it.", {"Use Selection"}) == 0){
+        emptyError.clear();
+        openModel(sceneProject->id, selected[0], &emptyError);
+    }
+}
+
 void editor::AvatarWindow::drawHeader(){
-    ImGui::TextUnformatted(FileUtils::pathToUtf8(FileUtils::pathFromUtf8(model).filename()).c_str());
-    ImGui::SameLine();
+    const std::string file = FileUtils::pathToUtf8(FileUtils::pathFromUtf8(model).filename());
+    responsive::Flow title;
+    const float fileWidth = title.fieldWidth(std::min(ImGui::CalcTextSize(file.c_str()).x + 1.0f, Theme::dpi(260.0f)));
+    title.next(fileWidth);
+    ImGui::AlignTextToFramePadding();
+    responsive::pathText(file.c_str(), fileWidth);
     const bool humanoid = edited.isHumanoid();
-    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    const float typeLabel = ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Animation Type").x;
+    const float typeWidth = std::max(Theme::dpi(80.0f), title.fieldWidth(Theme::dpi(130.0f) + typeLabel) - typeLabel);
+    title.next(typeWidth + typeLabel);
+    ImGui::SetNextItemWidth(typeWidth);
     if (ImGui::BeginCombo("Animation Type", humanoid ? "Humanoid" : "Generic")){
         if (ImGui::Selectable("Generic", !humanoid)) setAnimationType(pose::AnimationType::Generic);
         ImGui::SetItemTooltip("Its clips play as they are (absolute bone rotations), on characters of this rig");
@@ -650,13 +687,15 @@ void editor::AvatarWindow::drawHeader(){
         const int fingers = current.extra.mappedCount(0, pose::HUMAN_FINGER_BONE_COUNT);
         const int eyes = current.extra.mappedCount(pose::extraIndex(pose::HumanExtraBone::LeftEye), 2);
         const bool jaw = !current.extra.bones[(size_t)pose::extraIndex(pose::HumanExtraBone::Jaw)].empty();
-        ImGui::TextColored(Theme::Colors::SubtleText, ICON_FA_BONE " Humanoid %d/22 · fingers %d/30 · eyes %d%s · human scale %.3f",
-                           slots, fingers, eyes, jaw ? " · jaw" : "", current.rig->humanScale());
+        char line[160];
+        std::snprintf(line, sizeof(line), ICON_FA_BONE " Humanoid %d/22 · fingers %d/30 · eyes %d%s · human scale %.3f",
+                      slots, fingers, eyes, jaw ? " · jaw" : "", current.rig->humanScale());
+        textfit::wrappedColored(Theme::Colors::SubtleText, line);
     }else{
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Not a humanoid: %s", current.error.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, (std::string(ICON_FA_TRIANGLE_EXCLAMATION " Not a humanoid: ") + current.error).c_str());
     }
     if (!current.extraError.empty()){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Hands & Head: %s", current.extraError.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, (std::string(ICON_FA_TRIANGLE_EXCLAMATION " Hands & Head: ") + current.extraError).c_str());
         ImGui::SetItemTooltip("These overrides do not validate: auto-detect is used, and Apply refuses them");
     }
     ImGui::BeginDisabled(!isDirty() || !sidecarProblem.empty());
@@ -669,23 +708,30 @@ void editor::AvatarWindow::drawHeader(){
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Back to the sidecar as saved");
     if (!status.empty()){
-        ImGui::SameLine();
-        ImGui::TextColored(statusError ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, "%s", status.c_str());
+        textfit::flowNext(ImGui::CalcTextSize(status.c_str()).x, ImGui::GetCurrentWindow()->WorkRect.Max.x);
+        textfit::wrappedColored(statusError ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, status.c_str());
     }
     ImGui::Separator();
 }
 
 void editor::AvatarWindow::drawMapping(){
+    responsive::Flow tools;
+    tools.nextButton("Auto Map All");
     if (ImGui::Button("Auto Map All")) autoMapAll();
     ImGui::SetItemTooltip("Every body and hand bone back to the name-based detection");
-    ImGui::SameLine();
+    tools.nextButton("Clear Overrides");
     if (ImGui::Button("Clear Overrides")) clearOverrides();
     ImGui::SetItemTooltip("The mapping back to auto-detect and no twist corrections (the Animation Type stays)");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    const float filterWidth = tools.fieldWidth(Theme::dpi(180.0f));
+    tools.next(filterWidth);
+    ImGui::SetNextItemWidth(filterWidth);
     ImGui::InputTextWithHint("##AvatarFilter", ICON_FA_MAGNIFYING_GLASS " filter bones", boneFilter, sizeof(boneFilter));
     const std::string filter = lower(boneFilter);
 
+    // a narrow window has no state column: the slot's colour says it, and its tooltip
+    const float room = ImGui::GetContentRegionAvail().x;
+    const bool showState = room >= Theme::dpi(420.0f);
+    const float slotWidth = std::min(Theme::dpi(170.0f), room * 0.42f);
     auto row = [&](const char* name, bool required, const std::optional<std::string>& value, const std::string& resolved,
                    std::optional<std::string>& out){
         ImGui::TableNextRow();
@@ -694,20 +740,26 @@ void editor::AvatarWindow::drawMapping(){
         const bool mapped = !resolved.empty() && !(value && value->empty());
         const bool missing = required && !mapped;
         const ImVec4 colour = missing ? Theme::Colors::ErrorText : value ? ImGui::GetStyle().Colors[ImGuiCol_Text] : Theme::Colors::SubtleText;
-        ImGui::TextColored(colour, "%s%s", name, required ? " *" : "");
+        // Unity's form of the slot; the file and scripts keep "left_upper_arm"
+        ImGui::PushStyleColor(ImGuiCol_Text, colour);
+        textfit::text((clipui::titleCase(name) + (required ? " *" : "")).c_str(), ImGui::GetColumnWidth());
+        ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("%s%s: %s", name, required ? " (required)" : "", rowState(value.has_value(), mapped, required));
         ImGui::TableSetColumnIndex(1);
         ImGui::SetNextItemWidth(-1.0f);
         const bool changed = boneCombo("##bone", value, resolved, bones, filter, out);
-        ImGui::TableSetColumnIndex(2);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(colour, "%s", rowState(value.has_value(), mapped, required));
+        if (showState){
+            ImGui::TableSetColumnIndex(2);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(colour, "%s", rowState(value.has_value(), mapped, required));
+        }
         return changed;
     };
-    const float height = ImGui::GetContentRegionAvail().y;
-    if (ImGui::BeginTable("##AvatarMapping", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH, ImVec2(0, height))){
-        ImGui::TableSetupColumn("Bone", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(170.0f));
+    const float height = std::max(ImGui::GetContentRegionAvail().y, 5.0f * ImGui::GetFrameHeightWithSpacing());
+    if (ImGui::BeginTable("##AvatarMapping", showState ? 3 : 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH, ImVec2(0, height))){
+        ImGui::TableSetupColumn("Bone", ImGuiTableColumnFlags_WidthFixed, slotWidth);
         ImGui::TableSetupColumn("Skeleton bone", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(70.0f));
+        if (showState) ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(70.0f));
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         ImGui::TableNextRow();
@@ -740,12 +792,12 @@ void editor::AvatarWindow::drawMapping(){
 
 void editor::AvatarWindow::drawPose(){
     bool preview = previewing;
-    if (ImGui::Checkbox("Show the neutral pose in the Scene view", &preview)) setPreview(preview);
+    if (ImGui::Checkbox("Neutral pose in the Scene view", &preview)) setPreview(preview);
     ImGui::SetItemTooltip("The rig's computed neutral standing pose: every humanoid clip is relative to it");
-    ImGui::TextColored(Theme::Colors::SubtleText, "Twist corrections turn a bone's neutral pose about its direction: they apply to every "
-                       "humanoid clip and pose animation on this model.");
+    textfit::wrappedColored(Theme::Colors::SubtleText, "Twist corrections turn a bone's neutral pose about its direction: they apply to every "
+                                                      "humanoid clip and pose animation on this model.");
     // the test clip
-    ImGui::SetNextItemWidth(Theme::dpi(300.0f));
+    ImGui::SetNextItemWidth(std::min(Theme::dpi(300.0f), ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemInnerSpacing.x - ImGui::CalcTextSize("Test clip").x));
     if (ImGui::InputTextWithHint("Test clip", "models/hero.gltf#Walk or anim/walk.anim", testClipText, sizeof(testClipText),
                                  ImGuiInputTextFlags_EnterReturnsTrue)){
         setTestClip(testClipText);
@@ -761,26 +813,29 @@ void editor::AvatarWindow::drawPose(){
         }
         ImGui::EndDragDropTarget();
     }
-    if (!testError.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", testError.c_str());
+    if (!testError.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, testError.c_str());
     const std::shared_ptr<const AnimationClip> playing = testLoaded ? testLoaded : testBase;
     if (playing){
+        responsive::Flow transport;
+        transport.nextButton(ICON_FA_PAUSE);
         if (ImGui::Button(testPlaying ? ICON_FA_PAUSE : ICON_FA_PLAY)) testPlaying = !testPlaying;
-        ImGui::SameLine();
         float time = testTime;
-        ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+        const float timeWidth = std::min(Theme::dpi(220.0f), transport.fieldWidth(Theme::dpi(220.0f)) - textfit::buttonWidth(ICON_FA_PAUSE) - ImGui::GetStyle().ItemSpacing.x);
+        transport.next(timeWidth);
+        ImGui::SetNextItemWidth(timeWidth);
         if (ImGui::SliderFloat("##TestTime", &time, 0.0f, std::max(0.01f, playing->getLength()), "%.2f s")) setTestTime(time);
         if (testPlaying){
             testTime += ImGui::GetIO().DeltaTime;
             if (testTime > playing->getLength()) testTime = 0.0f;
         }
-        ImGui::SameLine();
+        transport.nextCheckbox("Mirror");
         ImGui::Checkbox("Mirror", &mirror);
-        ImGui::SameLine();
+        transport.nextCheckbox("Foot IK");
         ImGui::Checkbox("Foot IK", &footIK);
     }
     ImGui::Separator();
     if (!current.rig){
-        ImGui::TextColored(Theme::Colors::WarningText, "Map the bones first (Mapping tab): %s", current.error.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, ("Map the bones first (Mapping tab): " + current.error).c_str());
         return;
     }
     // #114: the neutral palms from the fingers: a rig modelled with the palms forward or backward
@@ -790,10 +845,10 @@ void editor::AvatarWindow::drawPose(){
         const float right = pose::neutralPalmTwist(*current.rig, current.extra, pose::BodySide::Right);
         if (std::isfinite(left) || std::isfinite(right)){
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("Palms: left %s, right %s from facing the body",
+            ImGui::TextWrapped("Palms: left %s, right %s from facing the body",
                         std::isfinite(left) ? (std::to_string((int)std::lround(left)) + " deg").c_str() : "?",
                         std::isfinite(right) ? (std::to_string((int)std::lround(right)) + " deg").c_str() : "?");
-            ImGui::SameLine();
+            textfit::flowNext(textfit::buttonWidth("Turn Palms to the Body"), ImGui::GetCurrentWindow()->WorkRect.Max.x);
             const bool off = (std::isfinite(left) && std::fabs(left) >= 1.0f) || (std::isfinite(right) && std::fabs(right) >= 1.0f);
             ImGui::BeginDisabled(!off);
             if (ImGui::Button("Turn Palms to the Body")){
@@ -805,8 +860,8 @@ void editor::AvatarWindow::drawPose(){
                                   "the index finger in front (measured from the finger bones). Apply to keep it.");
         }
     }
-    if (ImGui::BeginTable("##AvatarTwist", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, ImGui::GetContentRegionAvail().y))){
-        ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(170.0f));
+    if (ImGui::BeginTable("##AvatarTwist", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, ImVec2(0, std::max(ImGui::GetContentRegionAvail().y, 5.0f * ImGui::GetFrameHeightWithSpacing())))){
+        ImGui::TableSetupColumn("Slot", ImGuiTableColumnFlags_WidthFixed, std::min(Theme::dpi(170.0f), ImGui::GetContentRegionAvail().x * 0.42f));
         ImGui::TableSetupColumn("Twist", ImGuiTableColumnFlags_WidthStretch);
         for (int b = 0; b < pose::HUMAN_BONE_COUNT; b++){
             const pose::HumanBone slot = pose::boneAt(b);
@@ -815,7 +870,7 @@ void editor::AvatarWindow::drawPose(){
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(pose::humanBoneName(slot));
+            textfit::text(clipui::titleCase(pose::humanBoneName(slot)).c_str(), ImGui::GetColumnWidth());
             ImGui::TableSetColumnIndex(1);
             float degrees = edited.twist[(size_t)b].value_or(0.0f);
             ImGui::SetNextItemWidth(-Theme::dpi(30.0f));
@@ -832,9 +887,12 @@ void editor::AvatarWindow::drawPose(){
 }
 
 void editor::AvatarWindow::drawNotes(){
-    if (!current.error.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", current.error.c_str());
+    if (!current.error.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, current.error.c_str());
     if (current.notes.empty()) ImGui::TextColored(Theme::Colors::SubtleText, "Every bone was found by its name.");
-    for (const std::string& note : current.notes) ImGui::BulletText("%s", note.c_str());
+    for (const std::string& note : current.notes){
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s", note.c_str());
+    }
 }
 
 void editor::AvatarWindow::drawClosePrompt(){
@@ -862,7 +920,7 @@ void editor::AvatarWindow::drawClosePrompt(){
             }
         };
         // a failed Apply keeps the prompt (and the pending open) with its reason; Discard or Cancel
-        if (statusError && !status.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", status.c_str());
+        if (statusError && !status.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, status.c_str());
         if (EditorModal::button("Apply", "yes")){
             std::string error;
             if (apply(&error)){

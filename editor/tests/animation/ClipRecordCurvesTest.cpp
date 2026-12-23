@@ -9,6 +9,8 @@
 // in AnimationClipControllerTest.
 
 #include <gtest/gtest.h>
+
+#include "window/AnimationUiSettings.h"
 #include "animation/AnimationClip.h"
 #include "animation/PropertyBindings.h"
 #include "component/Transform.h"
@@ -874,13 +876,18 @@ TEST(ClipWindowSettings, AnIniSavedWithoutTheWindowKeepsItsSettings) {
     ImGui::GetIO().IniFilename = nullptr;
     AnimationWindowClip::registerSettingsHandler();
     AnimationWindowClip::registerSettingsHandler();     // once per context
-    const char* ini = "[JasperAnimationWindow][Clip]\nLabelWidth=412.0\nView=1\n\n";
+    const char* ini = "[JasperAnimationWindow][Clip]\nLabelWidth=412.0\nView=1\nSequenceLabelWidth=180.0\nAnimatorShare=0.3000\nAnimatorPane=0\n\n";
     ImGui::LoadIniSettingsFromMemory(ini);
     size_t size = 0;
     const std::string saved = ImGui::SaveIniSettingsToMemory(&size);
     EXPECT_NE(saved.find("[JasperAnimationWindow][Clip]"), std::string::npos) << saved;
     EXPECT_NE(saved.find("LabelWidth=412.0"), std::string::npos) << saved;
     EXPECT_NE(saved.find("View=1"), std::string::npos) << saved;
+    // the entity mode's column and the Animator window's pane, in the same section
+    EXPECT_NE(saved.find("SequenceLabelWidth=180.0"), std::string::npos) << saved;
+    EXPECT_NE(saved.find("AnimatorShare=0.3000"), std::string::npos) << saved;
+    EXPECT_NE(saved.find("AnimatorPane=0"), std::string::npos) << saved;
+    AnimationUiSettings::get() = AnimationUiSettings();
     ImGui::DestroyContext(context);
     ImGui::SetCurrentContext(previous);
 }

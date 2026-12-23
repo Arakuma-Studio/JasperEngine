@@ -10,6 +10,9 @@
 // (PropertyCmd), so undo, multi-selection and prefab overrides work as on any component.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Theme.h"
@@ -92,12 +95,6 @@ namespace {
         return label;
     }
 
-    void warningLine(const char* text) {
-        ImGui::TextColored(editor::Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", text);
-    }
-
     const char* bakeStateName(NavBakeState state) {
         switch (state) {
             case NavBakeState::NOT_BAKED: return "Not baked";
@@ -130,9 +127,8 @@ void editor::InspectorWindow::navAreaMaskRow(ComponentType cpType, const std::st
         }
         finishProperty = true;
     };
-    if (propertyHeader(label, -1, defChanged)) apply(nav::ALL_AREAS);
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::BeginCombo(("##navmask_" + id).c_str(), mixed ? "-" : maskLabel(mask).c_str())) {
+    if (propertyHeader(label, -1, defChanged, false, false, inspectorrow::need(inspectorrow::Field::Text), help)) apply(nav::ALL_AREAS);
+    if (inspectorrow::beginCombo(("##navmask_" + id).c_str(), mixed ? "\xE2\x80\x94" : maskLabel(mask))) {
         if (ImGui::Selectable("Nothing", false, ImGuiSelectableFlags_DontClosePopups)) apply(0);
         if (ImGui::Selectable("Everything", false, ImGuiSelectableFlags_DontClosePopups)) apply(nav::ALL_AREAS);
         ImGui::Separator();
@@ -144,7 +140,7 @@ void editor::InspectorWindow::navAreaMaskRow(ComponentType cpType, const std::st
         }
         ImGui::EndCombo();
     }
-    if (help && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", help);
+    inspectorrow::help();
 }
 
 void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
@@ -174,9 +170,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
     RowSettings settingsData;
     settingsData.help = "The baked .navmesh asset";
     RowSettings settingsVolume;
-    settingsVolume.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsAdvanced;
-    settingsAdvanced.secondColSize = 6 * ImGui::GetFontSize();
 
     const NavMeshSurfaceComponent& surface = scene->getComponent<NavMeshSurfaceComponent>(entities[0]);
 
@@ -243,12 +237,12 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
         endTable();
         const float cellSize = surface.overrideCellSize ? surface.cellSize : agent.radius / 3.0f;
         const int tileSize = surface.overrideTileSize ? surface.tileSize : 64;
-        ImGui::TextDisabled("%.3f m voxels, tiles of %.1f m; %d voxels per agent radius", cellSize, cellSize * (float)tileSize,
+        editor::inspectornotes::dim("%.3f m voxels, tiles of %.1f m; %d voxels per agent radius", cellSize, cellSize * (float)tileSize,
                             (int)std::ceil(agent.radius / std::max(cellSize, 1e-4f)));
         // a 2D surface works in points: the same sizes at the scene's points per metre
         if (surface.plane == nav::NavPlane::XY) {
             const float points = nav::NavBakeCollector::unitScaleOf(scene, surface);
-            ImGui::TextDisabled("2D: %.1f point voxels, tiles of %.0f points", cellSize * points, cellSize * (float)tileSize * points);
+            editor::inspectornotes::dim("2D: %.1f point voxels, tiles of %.0f points", cellSize * points, cellSize * (float)tileSize * points);
         }
         endFoldout();
     }
@@ -258,7 +252,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
     NavigationSystem* system = NavigationEditor::systemOf(*sceneProject);
     if (!system) return;
     if (!nav::isNavMeshAvailable()) {
-        warningLine("This editor was built without Recast/Detour (JASPERENGINE_NAVIGATION=OFF): navmeshes cannot be baked.");
+        editor::inspectornotes::warning("This editor was built without Recast/Detour (JASPERENGINE_NAVIGATION=OFF): navmeshes cannot be baked.");
         return;
     }
 
@@ -298,7 +292,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
                 high = (int64_t)report->tilesHigh * report->tileSize;
             } else if (!report->error.empty()) {
                 const std::string text = "A bake would fail: " + report->error + " (" + nav::bakeErrorName(report->errorCode) + ")";
-                warningLine(text.c_str());
+                editor::inspectornotes::warning(text);
                 infoRow("estimateError", text);
             }
         }
@@ -308,33 +302,33 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
             char estimate[160];
             std::snprintf(estimate, sizeof(estimate), "Voxels %lld \xC3\x97 %lld, %lld tiles (%.1f voxels per agent radius)", (long long)wide,
                           (long long)high, (long long)tiles, perRadius);
-            ImGui::TextDisabled("%s", estimate);
+            editor::inspectornotes::dim("%s", estimate);
             ImGui::SetItemTooltip("What a bake builds: the voxel grid of the collected bounds, its tiles, and how finely the agent's "
                                   "radius is voxelized");
             infoRow("estimate", estimate);
             if (perRadius < 2.0f) {
                 const std::string text = "Fewer than 2 voxels per agent radius: corners and narrow passages get lost. Lower the Voxel Size "
                                          "(Advanced) to radius / 3.";
-                warningLine(text.c_str());
+                editor::inspectornotes::warning(text);
                 infoRow("estimateVoxels", text);
             }
             if (tiles > 512) {
                 const std::string text = std::to_string(tiles) + " tiles is above the mobile/web budget (512): raise the Tile Size or the "
                                          "Voxel Size, or bake a Volume.";
-                warningLine(text.c_str());
+                editor::inspectornotes::warning(text);
                 infoRow("estimateTiles", text);
             }
             const std::string limit = nav::checkPolyRefBits(tiles, config.maxPolysPerTile);
             if (!limit.empty()) {
                 const std::string text = "The bake would be refused: " + limit;
-                warningLine(text.c_str());
+                editor::inspectornotes::warning(text);
                 infoRow("estimateLimit", text);
             }
         }
     }
     if (baking) {
         const std::string overlay = "Baking " + std::to_string((int)std::round(status.progress * 100.0f)) + "%";
-        ImGui::ProgressBar(status.progress, ImVec2(-6.0f * ImGui::GetFontSize(), 0.0f), overlay.c_str());
+        ImGui::ProgressBar(status.progress, ImVec2(-(textfit::buttonWidth("Cancel") + ImGui::GetStyle().ItemSpacing.x), 0.0f), overlay.c_str());
         ImGui::SameLine();
         if (ImGui::Button("Cancel##navbake", ImVec2(-1, 0))) navEditor.cancel(project, sceneProject->id, entity);
         return;
@@ -345,6 +339,8 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
     // (a refused start is logged by NavigationEditor; a Shift-click starts only the full bake
     // below, so it is logged once)
     std::string error;
+    responsive::Flow bakeTools;
+    bakeTools.nextButton(ICON_FA_HAMMER " Bake");
     if (ImGui::Button(ICON_FA_HAMMER " Bake") && !ImGui::GetIO().KeyShift) {
         // a stale bake rebuilds the changed tiles; nothing baked: every tile
         navEditor.bake(project, sceneProject->id, entity, NavBakeMode::DIRTY, error);
@@ -355,7 +351,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
         navEditor.cancel(project, sceneProject->id, entity);
         navEditor.bake(project, sceneProject->id, entity, NavBakeMode::FULL, error);
     }
-    ImGui::SameLine();
+    bakeTools.nextButton(ICON_FA_TRASH_CAN " Clear");
     ImGui::BeginDisabled(status.state == NavBakeState::NOT_BAKED && surface.navMeshData.empty());
     if (ImGui::Button(ICON_FA_TRASH_CAN " Clear")) navEditor.clear(project, sceneProject->id, entity, error);
     ImGui::EndDisabled();
@@ -377,17 +373,17 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
     // the state line, then the stale-bake warning (R32)
     if (status.state == NavBakeState::NOT_BAKED) {
         if (!status.loadError.empty()) {
-            warningLine(("Not baked: " + status.loadError).c_str());
+            editor::inspectornotes::warning(("Not baked: " + status.loadError).c_str());
         } else {
-            ImGui::TextDisabled("Not baked");
+            editor::inspectornotes::dim("Not baked");
         }
     } else {
-        ImGui::TextDisabled("%s: %d tiles, %d polys, %.1f KB%s", bakeStateName(status.state), status.tiles, status.polys,
+        editor::inspectornotes::dim("%s: %d tiles, %d polys, %.1f KB%s", bakeStateName(status.state), status.tiles, status.polys,
                             (double)status.bytes / 1024.0, status.carving ? ", carving" : "");
         if (!playing) {
             const int dirty = navEditor.dirtyTiles(project, sceneProject->id, entity);
             if (dirty > 0) {
-                warningLine(("The baked navmesh is out of date: " + std::to_string(dirty) +
+                editor::inspectornotes::warning(("The baked navmesh is out of date: " + std::to_string(dirty) +
                              " tile(s) changed since the bake. Bake to update them.").c_str());
             }
         }
@@ -398,14 +394,14 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
         if (last->ok) {
             std::snprintf(line, sizeof(line), "Last bake: %.0f ms, %d of %d tiles built, %d polys", last->milliseconds, last->tilesBuilt,
                           last->tilesTotal, last->polys);
-            ImGui::TextDisabled("%s", line);
+            editor::inspectornotes::dim("%s", line);
         } else {
             std::snprintf(line, sizeof(line), "Last bake %s: %s", last->cancelled ? "cancelled" : "failed",
                           last->error.empty() ? nav::bakeErrorName(last->errorCode) : last->error.c_str());
             ImGui::PushTextWrapPos(0.0f);
             // (the same failure is the "Bake failed" line above already: only its hint here)
-            if (!(failureShown && editorBake->error == last->error)) ImGui::TextColored(Theme::Colors::ErrorText, "%s", line);
-            if (!last->hint.empty()) ImGui::TextDisabled("%s", last->hint.c_str());
+            if (!(failureShown && editorBake->error == last->error)) editor::inspectornotes::colored(Theme::Colors::ErrorText, "%s", line);
+            if (!last->hint.empty()) editor::inspectornotes::dim("%s", last->hint.c_str());
             ImGui::PopTextWrapPos();
         }
         infoRow("lastBake", line);
@@ -415,7 +411,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
             infoRow("lastBakeWarnings", label.substr(0, label.find("##")));
             if (ImGui::TreeNode(label.c_str())) {
                 ImGui::PushTextWrapPos(0.0f);
-                for (const std::string& warning : last->warnings) ImGui::TextColored(Theme::Colors::WarningText, "%s", warning.c_str());
+                for (const std::string& warning : last->warnings) editor::inspectornotes::colored(Theme::Colors::WarningText, "%s", warning.c_str());
                 ImGui::PopTextWrapPos();
                 ImGui::TreePop();
             }
@@ -426,20 +422,19 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
         char line[160];
         std::snprintf(line, sizeof(line), "Walkable: %.1f m\xC2\xB2, %d island%s (largest %.1f m\xC2\xB2)", coverage.walkableArea,
                       coverage.islandCount, coverage.islandCount == 1 ? "" : "s", coverage.largestIslandArea);
-        ImGui::TextDisabled("%s", line);
+        editor::inspectornotes::dim("%s", line);
         ImGui::SetItemTooltip("The navmesh's area and its connected parts (links join them); Scene view > AI Navigation > Color By "
                               "Islands shows them");
         infoRow("walkable", line);
     }
     if (playing && status.crowdCapacity > 0)
-        ImGui::TextDisabled("Crowd: %d / %d agents", status.crowdAgents, status.crowdCapacity);
+        editor::inspectornotes::dim("Crowd: %d / %d agents", status.crowdAgents, status.crowdCapacity);
 }
 
 void editor::InspectorWindow::drawNavMeshAgentComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
     Scene* scene = sceneProject->scene;
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsAgent;
     settingsAgent.enumEntries = &agentTypeEntries().entries;
     settingsAgent.help = "The agent type (Window > AI > Navigation > Agents): it walks the surfaces baked for it";
@@ -525,22 +520,22 @@ void editor::InspectorWindow::drawNavMeshAgentComponent(ComponentType cpType, Sc
     if (sceneProject->playState != ScenePlayState::STOPPED && entities.size() == 1) {
         const NavMeshAgentComponent& agent = scene->getComponent<NavMeshAgentComponent>(entities[0]);
         ImGui::SeparatorText("Runtime");
-        ImGui::TextDisabled("Path Status: %s%s", nav::pathStatusName(agent.pathStatus), agent.pathPending ? " (pending)" : "");
-        ImGui::TextDisabled("Remaining Distance: %.2f", agent.remainingDistance);
-        ImGui::TextDisabled("Is On NavMesh: %s", agent.isOnNavMesh ? "yes" : "no");
-        ImGui::TextDisabled("Velocity: %.2f, %.2f, %.2f", agent.velocity.x, agent.velocity.y, agent.velocity.z);
-        ImGui::TextDisabled("Destination: %.2f, %.2f, %.2f", agent.destination.x, agent.destination.y, agent.destination.z);
+        editor::inspectornotes::dim("Path Status: %s%s", nav::pathStatusName(agent.pathStatus), agent.pathPending ? " (pending)" : "");
+        editor::inspectornotes::dim("Remaining Distance: %.2f", agent.remainingDistance);
+        editor::inspectornotes::dim("Is On NavMesh: %s", agent.isOnNavMesh ? "yes" : "no");
+        editor::inspectornotes::dim("Velocity: %.2f, %.2f, %.2f", agent.velocity.x, agent.velocity.y, agent.velocity.z);
+        editor::inspectornotes::dim("Destination: %.2f, %.2f, %.2f", agent.destination.x, agent.destination.y, agent.destination.z);
         // ---- S76 agents (R26, R27, R21, R9)
         if (agent.stuckDetection)
-            ImGui::TextDisabled("Stuck Time: %.2f s", agent.stuckTime);
-        ImGui::TextDisabled("Last Path Failure: %s", nav::pathFailureName(agent.lastPathFailure));
+            editor::inspectornotes::dim("Stuck Time: %.2f s", agent.stuckTime);
+        editor::inspectornotes::dim("Last Path Failure: %s", nav::pathFailureName(agent.lastPathFailure));
         if (NavigationSystem* system = scene->getSystem<NavigationSystem>().get()) {
-            ImGui::TextDisabled("Path Stale: %s", system->isAgentPathStale(entities[0]) ? "yes" : "no");
+            editor::inspectornotes::dim("Path Stale: %s", system->isAgentPathStale(entities[0]) ? "yes" : "no");
             const nav::NavigationSettings& navSettings = nav::getSettings();
             for (int area = 0; area < nav::AREA_COUNT; area++) {
                 const float cost = system->getAgentAreaCost(entities[0], area);
                 if (cost != navSettings.areas[(size_t)area].cost)
-                    ImGui::TextDisabled("Area Cost: %s %.2f", navSettings.areas[(size_t)area].name.c_str(), cost);
+                    editor::inspectornotes::dim("Area Cost: %s %.2f", navSettings.areas[(size_t)area].name.c_str(), cost);
             }
         }
     }
@@ -551,7 +546,6 @@ void editor::InspectorWindow::drawNavMeshObstacleComponent(ComponentType cpType,
     const NavMeshObstacleComponent& obstacle = scene->getComponent<NavMeshObstacleComponent>(entities[0]);
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsShape;
     settingsShape.enumEntries = enumEntries(reflect::enums::kNavObstacleShape);
     RowSettings settingsCarve;
@@ -588,7 +582,6 @@ void editor::InspectorWindow::drawNavMeshLinkComponent(ComponentType cpType, Sce
     Scene* scene = sceneProject->scene;
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsAgent;
     settingsAgent.enumEntries = &agentTypeEntries().entries;
     RowSettings settingsPoint = settings;
@@ -621,7 +614,7 @@ void editor::InspectorWindow::drawNavMeshLinkComponent(ComponentType cpType, Sce
     // ---- S76 areas: in play, whether an agent is crossing it (R17)
     NavigationSystem* system = NavigationEditor::systemOf(*sceneProject);
     if (entities.size() == 1 && system && sceneProject->playState != ScenePlayState::STOPPED)
-        ImGui::TextDisabled("Occupied: %s", system->isLinkOccupied(entities[0]) ? "yes" : "no");
+        editor::inspectornotes::dim("Occupied: %s", system->isLinkOccupied(entities[0]) ? "yes" : "no");
 
     if (entities.size() == 1) {
         const NavMeshLinkComponent& link = scene->getComponent<NavMeshLinkComponent>(entities[0]);
@@ -643,7 +636,6 @@ void editor::InspectorWindow::drawNavMeshModifierComponent(ComponentType cpType,
     const NavMeshModifierComponent& modifier = scene->getComponent<NavMeshModifierComponent>(entities[0]);
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsInclusion;
     settingsInclusion.enumEntries = enumEntries(reflect::enums::kNavModifierInclusion);
     settingsInclusion.help = "Surface Policy: collected as the surface decides (moving bodies, agents and obstacles are left out); "
@@ -682,7 +674,7 @@ void editor::InspectorWindow::drawNavMeshModifierComponent(ComponentType cpType,
     // ---- S76 areas: in play, the polygons the runtime volume holds now
     NavigationSystem* system = NavigationEditor::systemOf(*sceneProject);
     if (entities.size() == 1 && runtimeVolume && system && sceneProject->playState != ScenePlayState::STOPPED)
-        ImGui::TextDisabled("Applied Polygons: %d", system->getModifierAppliedPolygons(entities[0]));
+        editor::inspectornotes::dim("Applied Polygons: %d", system->getModifierAppliedPolygons(entities[0]));
 }
 
 void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities) {
@@ -690,7 +682,6 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
     const NavGridComponent& grid = scene->getComponent<NavGridComponent>(entities[0]);
 
     RowSettings settings;
-    settings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsLayout;
     settingsLayout.enumEntries = enumEntries(reflect::enums::kNavGridLayout);
     settingsLayout.help = "Square cells, or hex cells (pointy-top, odd rows shifted right by half a cell)";
@@ -772,7 +763,7 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
             }
         }
         if (!tilemap && !tileLayer) {
-            warningLine("No Tilemap on the source object.");
+            editor::inspectornotes::warning("No Tilemap on the source object.");
         } else if (ImGui::BeginTable("##navtileareas", 2, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("Tile Rect");
             ImGui::TableSetupColumn("Area");
@@ -787,11 +778,12 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
                 }
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextUnformatted(rectName.c_str());
+                ImGui::AlignTextToFramePadding();
+                textfit::text(rectName.c_str());
                 ImGui::TableNextColumn();
                 ImGui::SetNextItemWidth(-1);
                 const int clamped = std::clamp(area, 0, nav::AREA_COUNT - 1);
-                if (ImGui::BeginCombo(("##tilearea" + std::to_string(r)).c_str(), areas.names[(size_t)clamped].c_str())) {
+                if (inspectorrow::beginCombo(("##tilearea" + std::to_string(r)).c_str(), areas.names[(size_t)clamped])) {
                     for (int a = 0; a < nav::AREA_COUNT; a++) {
                         if (ImGui::Selectable(areas.names[(size_t)a].c_str(), a == clamped) && a != area) {
                             std::vector<NavGridTileArea> table = grid.tileAreas;
@@ -819,23 +811,27 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
     NavigationSystem* system = NavigationEditor::systemOf(*sceneProject);
     nav::NavGridMap* map = system ? system->getGridMap(entity) : nullptr;
     if (!map) return;
+    responsive::Flow gridTools;
+    gridTools.nextButton(ICON_FA_ROTATE " Rebuild");
     ImGui::BeginDisabled(grid.source == NavGridSource::NONE);
     if (ImGui::Button(ICON_FA_ROTATE " Rebuild")) {
         NavigationEditor::get().rebuildGrid(project, sceneProject->id, entity);
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Takes the cells from the source again; brush-painted cells are kept (overrides)");
-    ImGui::SameLine();
+        ImGui::SetTooltip("%s", grid.source == NavGridSource::NONE ? "Pick a Source to take the cells from"
+                                                                   : "Takes the cells from the source again; brush-painted cells are kept (overrides)");
     const int overrides = map->countOverrides();
+    gridTools.nextButton("Reset Overrides");
     ImGui::BeginDisabled(overrides == 0);
     if (ImGui::Button("Reset Overrides")) {
         NavigationEditor::get().resetGridOverrides(project, sceneProject->id, entity);
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("%s", overrides == 0 ? "No painted cell" : "Forgets the painted cells: the source's come back");
     NavigationEditor& navEditor = NavigationEditor::get();
     const bool brushHere = navEditor.isBrushActive(sceneProject->id) && navEditor.getBrushGrid() == entity;
+    gridTools.nextButton(brushHere ? ICON_FA_STOP " Stop Painting" : ICON_FA_PAINTBRUSH " Paint");
     if (!brushHere) {
         ImGui::BeginDisabled(sceneProject->playState != ScenePlayState::STOPPED);
         if (ImGui::Button(ICON_FA_PAINTBRUSH " Paint")) navEditor.setBrushGrid(sceneProject->id, entity);
@@ -847,17 +843,20 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
         NavigationEditor::Brush& brush = navEditor.getBrush();
         ImGui::SeparatorText("Nav-Grid Brush");
         int mode = (int)brush.mode;
+        responsive::Flow modes;
+        modes.nextCheckbox("Paint Area");
         ImGui::RadioButton("Paint Area", &mode, (int)NavigationEditor::BrushMode::Paint);
-        ImGui::SameLine();
+        modes.nextCheckbox("Erase");
         ImGui::RadioButton("Erase", &mode, (int)NavigationEditor::BrushMode::Erase);
-        ImGui::SameLine();
+        modes.nextCheckbox("Fill");
         ImGui::RadioButton("Fill", &mode, (int)NavigationEditor::BrushMode::Fill);
         brush.mode = (NavigationEditor::BrushMode)mode;
+        beginTable(cpType, getLabelSize("Size (cells)"), "brush");
         if (brush.mode == NavigationEditor::BrushMode::Paint || brush.mode == NavigationEditor::BrushMode::Fill) {
             DynamicEntries& areas = areaEntries();
             const int current = std::clamp(brush.area, 0, nav::AREA_COUNT - 1);
-            ImGui::SetNextItemWidth(12 * ImGui::GetFontSize());
-            if (ImGui::BeginCombo("Area##navbrush", areas.names[(size_t)current].c_str())) {
+            inspectorrow::row("Area", inspectorrow::need(inspectorrow::Field::Text));
+            if (inspectorrow::beginCombo("##navbrush_area", areas.names[(size_t)current])) {
                 for (int a = 0; a < nav::AREA_COUNT; a++) {
                     if (ImGui::Selectable(areas.names[(size_t)a].c_str(), a == current)) brush.area = a;
                 }
@@ -866,17 +865,23 @@ void editor::InspectorWindow::drawNavGridComponent(ComponentType cpType, ScenePr
         }
         if (brush.mode != NavigationEditor::BrushMode::Fill) {
             int shape = (int)brush.shape;
+            inspectorrow::row("Shape", 10.0f * ImGui::GetFontSize());
+            responsive::Flow shapes;
+            shapes.nextCheckbox("Circle");
             ImGui::RadioButton("Circle", &shape, (int)NavigationEditor::BrushShape::Circle);
-            ImGui::SameLine();
+            shapes.nextCheckbox("Square");
             ImGui::RadioButton("Square", &shape, (int)NavigationEditor::BrushShape::Square);
             brush.shape = (NavigationEditor::BrushShape)shape;
-            ImGui::SetNextItemWidth(12 * ImGui::GetFontSize());
-            ImGui::SliderInt("Size (cells)##navbrush", &brush.size, 1, 64);
+            inspectorrow::row("Size (cells)", inspectorrow::need(inspectorrow::Field::Slider), "[ and ] change it while painting");
+            ImGui::SliderInt("##navbrush_size", &brush.size, 1, 64);
+            editor::inspectornotes::answersTo("Size (cells)");
             // the size in the name: a UI test reads what [ and ] did
             UIProbe::item("inspector.navBrushSize." + std::to_string(brush.size));
+            inspectorrow::help();
         }
+        endTable();
         editor::textfit::wrappedDisabled("Left-drag in the Scene view paints; one stroke is one undo step.");
     }
-    ImGui::TextDisabled("%d x %d cells, %d painted override(s), %.1f KB", map->getWidth(), map->getHeight(), overrides,
+    editor::inspectornotes::dim("%d x %d cells, %d painted override(s), %.1f KB", map->getWidth(), map->getHeight(), overrides,
                         (double)map->memoryBytes() / 1024.0);
 }

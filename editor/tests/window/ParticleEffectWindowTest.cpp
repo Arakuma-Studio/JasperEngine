@@ -26,9 +26,11 @@
 #include "window/ParticleEffectWindow.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include "support/PosixCompat.h"
 
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -519,7 +521,7 @@ TEST(ParticleEffectWindow, SeedPerLoopIsAVisiblePreviewOnlyOption) {
     d.duration = 1.0f;
     d.main.startLifetime = MinMaxCurve(0.5f);
     const std::string path = writeEffect("fx/seed_per_loop.particles", d);
-    EXPECT_STREQ(ParticleEffectWindow::perLoopSeedLabel(), "Seed per loop: preview only; the game keeps one seed");
+    EXPECT_STREQ(ParticleEffectWindow::perLoopSeedLabel(), "Seed Per Loop (preview only)");
 
     // off by default: across its loops the preview is the game's run, on one seed
     ParticleEffectWindow window(particleEffectWindowProject());
@@ -554,6 +556,35 @@ TEST(ParticleEffectWindow, SeedPerLoopIsAVisiblePreviewOnlyOption) {
         last = window.getTime();
     }
     EXPECT_GE(seeds.size(), 3u);
+}
+
+// the left pane kept the width of the first window it was drawn in, so a narrower window had no inspector
+TEST(ParticleEffectWindow, TheInspectorStaysInANarrowerWindow) {
+    ASSERT_TRUE(particleEffectWindowHeadless().ready);
+    const std::string path = writeEffect("fx/narrow.particles", fountain());
+    ParticleEffectWindow window(particleEffectWindowProject());
+    window.openEffect(path);
+    window.setOpen(true);
+    ParticleEffectWindowFrames frames;
+    for (const ImVec2 size : {ImVec2(1400, 900), ImVec2(560, 420), ImVec2(300, 700), ImVec2(260, 420)}) {
+        // (the window takes its own first size, so it is there before it is given one)
+        frames.frame(window);
+        ImGui::SetWindowPos(ImGui::FindWindowByName(ParticleEffectWindow::WINDOW_NAME), ImVec2(0.0f, 0.0f));
+        ImGui::SetWindowSize(ImGui::FindWindowByName(ParticleEffectWindow::WINDOW_NAME), size);
+        for (int i = 0; i < 3; i++) frames.frame(window);
+        int panes = 0;
+        for (ImGuiWindow* child : ImGui::GetCurrentContext()->Windows) {
+            const bool first = std::strstr(child->Name, "##first") != nullptr, second = std::strstr(child->Name, "##second") != nullptr;
+            // (the panes themselves, not what they hold)
+            if (!child->Active || (!first && !second) || child->ParentWindow != child->RootWindow) continue;
+            panes++;
+            EXPECT_GE(child->Size.x, 200.0f) << child->Name << " at " << size.x;
+            EXPECT_LE(child->Pos.x + child->Size.x, size.x) << child->Name << " at " << size.x;
+            EXPECT_LE(child->Pos.y + child->Size.y, size.y) << child->Name << " at " << size.x;
+        }
+        // side by side, stacked, or one at a time where neither fits
+        EXPECT_EQ(panes, size.y > 420.0f || size.x > 500.0f ? 2 : 1) << size.x << "x" << size.y;
+    }
 }
 
 TEST(ParticleEffectWindow, ClosingTheWindowReleasesTheStage) {

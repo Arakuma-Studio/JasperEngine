@@ -301,11 +301,14 @@ async def test_profile_asset_inspector(ed: Editor):
     path = created[0]
     ed.check_eq(profile_fields(ed, path), {}, "it sets no field yet")
     await ui.focus_window("inspector")
-    ed.check(await ui.find("##asset_set_exposure", "Inspector"), "the Inspector lists every blendable field with a tick")
-
-    await ui.click_item("##asset_set_exposure", "Inspector")
+    # it lists what the profile overrides, nothing yet: Add Override picks a field from its menu, as Unity's
+    ed.check(await ui.find("##post_add_override", "Inspector"), "the Inspector offers Add Override")
+    ed.check(not await ui.find("##asset_set_exposure", "Inspector", frames=4), "a field left to the scene has no row")
+    await ui.click_item("##post_add_override", "Inspector")
+    await ui.click_item("Exposure")
     await ui_input.frames(ed, 4)
-    ed.check_in("exposure", profile_fields(ed, path), "a tick overrides the field")
+    ed.check_in("exposure", profile_fields(ed, path), "Add Override sets the field")
+    ed.check(await ui.find("##asset_set_exposure", "Inspector"), "and its row shows")
     # the Color Grading group's All, then its None
     await ui.click_item("##post_group_all_Color Grading", "Inspector")
     await ui_input.frames(ed, 4)

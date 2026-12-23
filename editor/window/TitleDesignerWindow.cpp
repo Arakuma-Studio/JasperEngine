@@ -3,6 +3,7 @@
 
 #include "TitleDesignerWindow.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "titleart/anim/TitleAnimationPanel.h"
 
 #include "App.h"
@@ -422,10 +423,12 @@ void TitleDesignerWindow::setSearch(const std::string& query) {
 
 bool TitleDesignerWindow::setPanel(const std::string& panel, std::string* error) {
     if (panel == "layers" || panel == "history") {
+        narrowPanelsOpen = true;
         sideTab = panel;
         settings.layersCollapsed = false;
         narrowTabRequest = panel;
     } else if (panel == "properties") {
+        narrowPanelsOpen = true;
         settings.propertiesCollapsed = false;
         narrowTabRequest = panel;
     } else if (panel == "library") {
@@ -1188,6 +1191,13 @@ void TitleDesignerWindow::showContents() {
     tick();
 
     libraryShown = false;
+    {
+        // what the window has room for (R3)
+        const ImVec2 window = ImGui::GetContentRegionAvail();
+        compact = window.x < responsive::em(46.0f) || window.y < responsive::em(24.0f);
+        // (under the default layout's window, 33 ems at 1600x900: there the panels open as they always did)
+        shortWindow = window.y < responsive::em(30.0f);
+    }
     // R76: Tab (Shift+Tab back) moves between the regions while no field takes the text; the key
     // is the window's, so ImGui's own tabbing between widgets does not run too
     if (focused && !ImGui::GetIO().WantTextInput && !textEditing()) {
@@ -1200,28 +1210,40 @@ void TitleDesignerWindow::showContents() {
     drawReadOnlyBanner();
     drawCjkFontNotice();
     const ImVec2 avail = ImGui::GetContentRegionAvail();
+    // (what the toolbar's rows left; its View menu, there when compact, has what a strip hides)
+    strip = compact && avail.y < responsive::em(16.0f);
     const float width = avail.x;
-    const float statusHeight = ImGui::GetFrameHeight() + 2.0f;
+    const float statusHeight = ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().ItemSpacing.y + 1.0f;
     const bool hasLibrary = library() != nullptr && doc.isOpen() && !newerVersion();
     const float scale = ImGui::GetFontSize() / 16.0f;
     // R3: narrow windows
     const bool narrow = width < 960.0f * std::max(1.0f, scale);
     const bool tiny = width < 480.0f * std::max(1.0f, scale);
+    tinyLayout = tiny;
     // R3: narrow, the Library is its header bar until a click opens it
     const bool libraryFolded = settings.libraryCollapsed || (narrow && !libraryNarrowOpen);
-    const float libraryHeight = !hasLibrary ? 0.0f : libraryFolded ? ImGui::GetFrameHeightWithSpacing() * 1.2f : settings.libraryHeight * scale;
+    // the canvas keeps the most of a short window, whatever the panels were given in a tall one; the library
+    // one whole row of tiles, as a cut one scrolls under the pointer
+    const float most = std::max(0.0f, avail.y - statusHeight - std::max(responsive::em(strip ? 5.0f : 8.0f), avail.y * 0.38f));
+    const float libraryHeader = strip ? 0.0f : ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().WindowPadding.y;
+    const float libraryHeight = !hasLibrary ? 0.0f : libraryFolded ? libraryHeader :
+                                std::floor(std::min(settings.libraryHeight * scale, std::max(most * 0.6f, std::min(libraryRowHeight, most * 0.75f))));
     // an open Library adds its splitter and one more item gap above it
     const float librarySplitter = hasLibrary && !libraryFolded ? 2.0f * ImGui::GetStyle().ItemSpacing.y : 0.0f;
     // registered bottom panels (S85's Animation strip): an open one reserves its height, a closed
     // one its header
     const float panelHeader = ImGui::GetFrameHeightWithSpacing();
-    float panelsHeight = 0.0f;
+    float panelsHeight = 0.0f, headers = 0.0f;
     for (const titledesigner::PanelDef& panel : titledesigner::panels()) {
         if (panel.region != titledesigner::PanelDef::Region::Bottom) continue;
-        panelsHeight += panelOpen(panel) ? std::max(180.0f * scale, avail.y * 0.45f) : panelHeader;
+        const bool open = panelOpen(panel);
+        if (open || !strip) headers += panelHeader;
+        panelsHeight += open ? std::max(180.0f * scale, avail.y * 0.45f) : strip ? 0.0f : panelHeader;
     }
-    if (panelsHeight > 0.0f) panelsHeight = std::min(panelsHeight, avail.y * 0.55f) + ImGui::GetStyle().ItemSpacing.y;
-    const float mainHeight = std::max(120.0f, avail.y - libraryHeight - statusHeight - librarySplitter - panelsHeight);
+    if (panelsHeight > 0.0f) panelsHeight = std::max(headers, std::min(panelsHeight, std::min(avail.y * 0.55f, most - libraryHeight))) + ImGui::GetStyle().ItemSpacing.y;
+    const float statsHeight = settings.stats && canvas ? std::min(responsive::em(10.0f), avail.y * 0.3f) : 0.0f;
+    const float gaps = ImGui::GetStyle().ItemSpacing.y * ((libraryHeight > 0.0f ? 1.0f : 0.0f) + (statsHeight > 0.0f ? 1.0f : 0.0f) + 1.0f);
+    const float mainHeight = std::max(1.0f, avail.y - libraryHeight - statusHeight - librarySplitter - panelsHeight - statsHeight - gaps);
     regionAvailable[RegionLayers] = !tiny && (narrow || !settings.layersCollapsed);
     regionAvailable[RegionProperties] = !tiny && (narrow || !settings.propertiesCollapsed);
     regionAvailable[RegionCanvas] = true;
@@ -1311,13 +1333,18 @@ void TitleDesignerWindow::showContents() {
             if (ImGui::IsItemActive()) settings.libraryHeight = std::clamp(settings.libraryHeight - ImGui::GetIO().MouseDelta.y / scale, 80.0f, 900.0f);
             if (ImGui::IsItemDeactivated()) settings.save();
         }
-        drawLibrary(width, libraryHeight);
+        if (libraryHeight > 0.0f) drawLibrary(width, libraryHeight);
     }
     // the region with the keyboard focus this frame (the window itself: the toolbar)
     focusedRegion = focusedRegionNow >= 0 ? focusedRegionNow : (focused ? (int)RegionToolbar : -1);
     focusedRegionNow = -1;
     if (keyboardRegion >= 0 && focusedRegion != keyboardRegion) keyboardRegion = -1;
     drawPanels(panelsHeight);
+    if (statsHeight > 0.0f) {
+        ImGui::BeginChild("##statspane", ImVec2(width, statsHeight), false, ImGuiWindowFlags_HorizontalScrollbar);
+        drawStats();
+        ImGui::EndChild();
+    }
     drawStatusBar();
     drawAddPalette();
     drawFontPicker();
@@ -1331,6 +1358,8 @@ void TitleDesignerWindow::showContents() {
 bool TitleDesignerWindow::panelOpen(const titledesigner::PanelDef& panel) const {
     const auto found = panelOpenStates.find(panel.id);
     if (found != panelOpenStates.end()) return found->second;
+    // a short window opens none by itself: the canvas would be a slit
+    if (shortWindow) return false;
     return panel.visibleByDefault ? panel.visibleByDefault(doc) : true;
 }
 
@@ -1341,8 +1370,9 @@ void TitleDesignerWindow::drawPanels(float height) {
     for (const titledesigner::PanelDef& panel : titledesigner::panels()) {
         if (panel.region != titledesigner::PanelDef::Region::Bottom || !panel.draw) continue;
         const bool wasOpen = panelOpen(panel);
+        if (strip && !wasOpen) continue;
         ImGui::SetNextItemOpen(wasOpen, ImGuiCond_Always);
-        const bool open = ImGui::CollapsingHeader((panel.title + "###panel_" + panel.id).c_str());
+        const bool open = Theme::foldoutHeader((panel.title + "###panel_" + panel.id).c_str());
         // only a click pins it: until then it follows visibleByDefault (a document's first animation opens it)
         if (open != wasOpen) panelOpenStates[panel.id] = open;
         if (open) panel.draw(doc);
@@ -1370,7 +1400,7 @@ void TitleDesignerWindow::drawSideColumn(float width, float height) {
         tab("Layers###n_layers", "layers", [&] { drawLayers(); });
         tab("History###n_history", "history", [&] { drawHistory(); });
         if (!hasSelection) tab("Properties###n_props", "properties", [&] { drawProperties(); });
-        if (narrowPanelsOpen && ImGui::TabItemButton(ICON_FA_XMARK "##closepanels", ImGuiTabItemFlags_Trailing)) narrowPanelsOpen = false;
+        if (tinyLayout && ImGui::TabItemButton(ICON_FA_XMARK "##closepanels", ImGuiTabItemFlags_Trailing)) narrowPanelsOpen = false;
         ImGui::EndTabBar();
         narrowTabRequest.clear();
     }
@@ -1381,8 +1411,8 @@ void TitleDesignerWindow::drawReadOnlyBanner() {
     JE_PROFILE_SCOPE("TD drawReadOnlyBanner");
     if (!doc.isOpen() || doc.editable()) return;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.45f, 0.30f, 0.05f, 0.6f));
-    ImGui::BeginChild("##readonly", ImVec2(0, ImGui::GetFrameHeightWithSpacing()), false);
-    ImGui::Text(ICON_FA_LOCK " Read-only: %s", doc.readOnlyReason().c_str());
+    ImGui::BeginChild("##readonly", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY);
+    ImGui::TextWrapped(ICON_FA_LOCK " Read-only: %s", doc.readOnlyReason().c_str());
     ImGui::EndChild();
     ImGui::PopStyleColor();
 }

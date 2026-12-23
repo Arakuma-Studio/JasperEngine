@@ -28,6 +28,8 @@ namespace {
         bool currentRevealed = false;
         std::string profile;          // the active Build Profile overriding profileKeys
         std::set<std::string> profileKeys;
+        std::string platform;         // the platform tab's ("" all)
+        std::set<std::string>* record = nullptr;
     };
 
     State& state() {
@@ -35,11 +37,24 @@ namespace {
         return instance;
     }
 
+    // "Desktop" of "Optimize Mesh (Desktop)", "" for a row of every platform. Android's own cook is one
+    // of Mobile's
+    std::string platformOf(const std::string& label) {
+        for (const char* name : {"Desktop", "Mobile", "Web"}) {
+            if (label.ends_with(std::string(" (") + name + ")")) return name;
+        }
+        return label.ends_with(" (Android ETC2)") ? "Mobile" : "";
+    }
+
     bool rowVisible(const char* key) {
         State& s = state();
         const SettingRow* row = SettingsRegistry::get().find(key);
         // every drawn row is registered (R30): a new row needs its registry entry
         assert(row && "a settings row is drawn that SettingsRegistry does not have");
+        if (s.query.empty() && !s.platform.empty() && row) {
+            const std::string platform = platformOf(row->label);
+            if (!platform.empty() && platform != s.platform) return false;
+        }
         if (s.query.empty() || s.pageMatchesItself) return true;
         return row && SettingsRegistry::rowMatches(*row, s.query);
     }
@@ -47,6 +62,7 @@ namespace {
     void noteRow(const char* key) {
         State& s = state();
         s.currentKey = key;
+        if (s.record) s.record->insert(key);
         s.currentRevealed = s.revealKey == key;
         if (s.currentRevealed && s.revealPending) {
             s.revealPending = false;
@@ -71,6 +87,26 @@ void settingsui::beginPage(const std::string& page, const char* search) {
     }
 }
 
+void settingsui::setPlatform(const std::string& platform) {
+    state().platform = platform;
+}
+
+std::string settingsui::pendingRevealPlatform() {
+    State& s = state();
+    const SettingRow* row = s.revealPending ? SettingsRegistry::get().find(s.revealKey) : nullptr;
+    return row ? platformOf(row->label) : std::string();
+}
+
+bool settingsui::revealingSection(const char* section) {
+    State& s = state();
+    const SettingRow* row = s.revealPending ? SettingsRegistry::get().find(s.revealKey) : nullptr;
+    return row && row->page == s.page && row->section == section;
+}
+
+void settingsui::recordRows(std::set<std::string>* into) {
+    state().record = into;
+}
+
 void settingsui::setBuildProfileOverrides(const std::string& profile, std::set<std::string> keys) {
     State& s = state();
     s.profile = profile;
@@ -81,6 +117,7 @@ void settingsui::endPage() {
     State& s = state();
     s.profile.clear();
     s.profileKeys.clear();
+    s.platform.clear();
     s.page.clear();
     s.currentKey.clear();
     s.currentRevealed = false;
@@ -88,6 +125,10 @@ void settingsui::endPage() {
 
 bool settingsui::searching() {
     return !state().query.empty();
+}
+
+bool settingsui::rowShown(const char* key) {
+    return rowVisible(key);
 }
 
 bool settingsui::beginRow(const char* key) {
@@ -99,7 +140,9 @@ bool settingsui::beginRow(const char* key) {
 bool settingsui::beginRow(std::initializer_list<const char*> keys) {
     const char* shown = nullptr;
     for (const char* key : keys) {
-        if (rowVisible(key) && !shown) shown = key;
+        if (!rowVisible(key)) continue;
+        if (!shown) shown = key;
+        if (state().record) state().record->insert(key);
     }
     if (!shown) return false;
     // a reveal of any of them lands on the row
@@ -134,7 +177,7 @@ void settingsui::highlightedText(const char* text) {
     ImGui::TextUnformatted(text);
 }
 
-void settingsui::rowLabel(const char* label) {
+void settingsui::rowLabel(const char* label, float reserve) {
     State& s = state();
     // every row is a registry row: drawn after its beginRow (R30)
     assert(!s.currentKey.empty() && "a settings row is drawn without settingsui::beginRow");
@@ -149,14 +192,16 @@ void settingsui::rowLabel(const char* label) {
     // the label column is as wide as the page allows: a longer label ends with an ellipsis, the
     // whole of it in a tooltip, instead of running under the value beside it. Room is kept for
     // the row's reset arrow and Build Profile mark.
+    std::string text = label;
+    if (s.query.empty() && !s.platform.empty() && text.ends_with(" (" + s.platform + ")")) text.resize(text.size() - s.platform.size() - 3);
     const bool profiled = !s.profileKeys.empty() && s.profileKeys.count(s.currentKey);
     const ImGuiStyle& style = ImGui::GetStyle();
-    float room = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x - 6.0f - style.ItemSpacing.x;
+    float room = ImGui::GetContentRegionAvail().x - reserve;
     if (profiled) room -= ImGui::CalcTextSize("(P)").x + style.ItemSpacing.x;
     bool cut = false;
-    const std::string shown = textfit::line(label, std::max(room, ImGui::GetFontSize()), &cut);
+    const std::string shown = textfit::line(text, std::max(room, ImGui::GetFontSize()), &cut);
     highlightedText(shown.c_str());
-    if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", label);
+    if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", text.c_str());
     if (profiled) {
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.95f, 0.70f, 0.25f, 1.0f), "%s", "(P)");

@@ -757,6 +757,53 @@ namespace {
 
 }
 
+// A narrow dock: the graph has the window to itself (the pane is the other tab), wholly in view, and
+// a click on a state there selects it
+TEST(AnimatorWindow, ANarrowWindowShowsTheWholeGraph) {
+    ASSERT_TRUE(animatorWindowHeadless().ready);
+    AnimatorWindow window(animatorWindowProject(), nullptr);
+    std::shared_ptr<AnimatorAssetDocument> doc = freshController(window, "narrow");
+    ASSERT_TRUE(doc);
+    ASSERT_TRUE(window.addState("A", ImVec2(300, 100), anim::MotionDef()));
+    ASSERT_TRUE(window.addState("B", ImVec2(600, 260), anim::MotionDef()));
+    AnimatorWindowFrames frames;
+    for (const ImVec2 size : {ImVec2(300, 300), ImVec2(260, 700), ImVec2(1400, 900)}) {
+        ImGui::GetIO().DisplaySize = size;
+        window.setOpen(true);
+        for (int i = 0; i < 3; i++) frames.frame(window);
+        for (const char* name : {"A", "B"}) {
+            const Vector2 at = statePosition(doc, name);
+            const ImVec2 min = window.getCanvas().toScreen(ImVec2(at.x, at.y));
+            const ImVec2 max = window.getCanvas().toScreen(ImVec2(at.x + 180, at.y + 46));
+            EXPECT_TRUE(min.x >= 0 && min.y >= 0 && max.x <= size.x && max.y <= size.y) << name << " in a " << size.x << " x " << size.y << " window";
+            EXPECT_GE(max.x - min.x, 30.0f) << name << " is large enough to click in a " << size.x << " x " << size.y << " window";
+        }
+    }
+}
+
+// A parameter dragged onto another takes its place, as one undo step
+TEST(AnimatorWindow, AMovedParameterIsOneStep) {
+    ASSERT_TRUE(animatorWindowHeadless().ready);
+    AnimatorWindow window(animatorWindowProject(), nullptr);
+    std::shared_ptr<AnimatorAssetDocument> doc = freshController(window, "parameters");
+    ASSERT_TRUE(doc);
+    for (const char* name : {"One", "Two", "Three"}) ASSERT_TRUE(window.addParameter(name, AnimatorParameterType::Float));
+    auto names = [&]() {
+        std::vector<std::string> out;
+        for (const anim::ParameterDef& p : doc->controller().parameters) out.push_back(p.name);
+        return out;
+    };
+    const std::vector<std::string> before = names();
+    ASSERT_EQ(before.size(), 3u);
+    const size_t position = animatorWindowHistory()->position();
+    ASSERT_TRUE(window.moveParameter(2, 0));
+    EXPECT_EQ(names(), (std::vector<std::string>{"Three", "One", "Two"}));
+    EXPECT_EQ(animatorWindowHistory()->position(), position + 1);
+    EXPECT_FALSE(window.moveParameter(0, 9));
+    ASSERT_TRUE(animatorWindowHistory()->undo());
+    EXPECT_EQ(names(), before);
+}
+
 // BF23 F18: the canvas' box select reaches the window's selection, whose Delete and drag then
 // act on every state in it as one undo step
 TEST(AnimatorWindow, BoxSelectedStatesDragAndDeleteAsOneStep) {

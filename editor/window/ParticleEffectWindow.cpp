@@ -19,7 +19,9 @@
 #include "particles/ParticleEffectLibrary.h"
 #include "particles/ParticleModules.h"
 #include "util/ParticleEffectEdit.h"
+#include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
 #include "util/UIProbe.h"
 #include "vfx/VisualEffectDocument.h"
 #include "widget/ColorField.h"
@@ -481,7 +483,7 @@ void ParticleEffectWindow::wrapLoop() {
 
 const char* ParticleEffectWindow::perLoopSeedLabel() {
     // it makes the preview differ from the game on purpose: the label says so where it is switched
-    return "Seed per loop: preview only; the game keeps one seed";
+    return "Seed Per Loop (preview only)";
 }
 
 void ParticleEffectWindow::play() {
@@ -782,14 +784,22 @@ void ParticleEffectWindow::show() {
     }
     focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
     if (effectPath.empty() && subtreeRoot == NULL_ENTITY && vfxPath.empty()) {
-        textfit::wrappedDisabled("Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems");
-        ImGui::TextDisabled("and choose Open in Particle Effect.");
+        const int action = responsive::emptyState(ICON_FA_FIRE, "No particle effect open",
+                                                  "Double-click a .particles file in the Project window, or right-click a GameObject with Particle Systems and choose "
+                                                  "Open in Particle Effect.",
+                                                  {"Open..."});
+        if (action == 0) {
+            const std::string file = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Particle effects", "particles");
+            std::error_code ec;
+            const std::filesystem::path relative = std::filesystem::relative(FileUtils::pathFromUtf8(file), project->getProjectPath(), ec);
+            if (!file.empty() && !ec && !relative.empty() && *relative.begin() != "..") openEffect(FileUtils::pathToGenericUtf8(relative));
+        }
         ImGui::End();
         return;
     }
     update(ImGui::GetIO().DeltaTime);
     if (nodes.empty()) {
-        ImGui::TextDisabled("%s", effectPath.empty() ? "No Particle System at or below this GameObject." : "The effect cannot be read:");
+        textfit::wrappedDisabled(effectPath.empty() ? "No Particle System at or below this GameObject." : "The effect cannot be read:");
         if (!effectPath.empty()) {
             const particles::EffectAsset& asset = particles::ParticleEffectLibrary::get(effectPath);
             particlerows::drawDiagnostics(asset.diagnostics);
@@ -812,80 +822,93 @@ void ParticleEffectWindow::show() {
 
     drawToolbar();
     ImGui::Separator();
-    const float inspectorWidth = std::max(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x * 0.36f);
-    const float leftWidth = std::max(Theme::dpi(200.0f), ImGui::GetContentRegionAvail().x - inspectorWidth - ImGui::GetStyle().ItemSpacing.x);
-    if (ImGui::BeginChild("##particle_effect_left", ImVec2(leftWidth, 0.0f), ImGuiChildFlags_ResizeX)) {
-        const float stageHeight = std::max(Theme::dpi(160.0f), ImGui::GetContentRegionAvail().y * 0.58f);
-        drawStage(ImGui::GetContentRegionAvail().x, stageHeight);
+    responsive::Split panes("##particle_effect_panes", &stageShare, &narrowTab, "Preview", "Inspector", ImVec2(responsive::em(15.0f), responsive::em(12.0f)),
+                            ImVec2(responsive::em(18.0f), responsive::em(9.0f)), 0.0f, ImGuiChildFlags_None, DEFAULT_STAGE_SHARE);
+    if (panes.beginFirst()) {
+        // the outline takes what its rows need, at most 42 % of the height; the stage has the rest
+        const ImVec2 room = ImGui::GetContentRegionAvail();
+        const float outline = std::min(room.y * 0.42f, (float)(nodes.size() + 1) * ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y);
+        drawStage(room.x, std::max(16.0f, room.y - outline - ImGui::GetStyle().ItemSpacing.y));
         drawOutline();
     }
-    ImGui::EndChild();
-    ImGui::SameLine();
-    if (ImGui::BeginChild("##particle_effect_right", ImVec2(0.0f, 0.0f))) {
+    panes.endFirst();
+    if (panes.beginSecond()) {
         drawInspector();
         drawExposed();
         // Filmstrip and Checks (R24): preview_particle_effect's run and rows on this effect
         if (!vfxPath.empty()) {
             // the Visual Effect Designer's Checks run the whole effect
             textfit::wrappedDisabled("An emitter of a Visual Effect: its filmstrip and checks are the Visual Effect Designer's.");
-        } else if (ImGui::CollapsingHeader("Filmstrip and Checks", ImGuiTreeNodeFlags_DefaultOpen)) {
+        } else if (Theme::foldoutHeader("Filmstrip and Checks", ImGuiTreeNodeFlags_DefaultOpen)) {
             getChecksPanel().draw(project);
         }
     }
-    ImGui::EndChild();
+    panes.endSecond();
     ImGui::End();
 }
 
 void ParticleEffectWindow::drawToolbar() {
     const bool wasPlaying = playing;
+    responsive::Flow row;
+    row.nextButton(ICON_FA_PLAY);
     if (ImGui::Button(wasPlaying ? ICON_FA_PAUSE "##pe_play" : ICON_FA_PLAY "##pe_play")) togglePlay();
     UIProbe::item("particle_effect.play");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", wasPlaying ? "Pause" : "Play");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_FORWARD_STEP);
     if (ImGui::Button(ICON_FA_FORWARD_STEP "##pe_step")) stepFrame();
     UIProbe::item("particle_effect.step");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Step: one tick, paused");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_ROTATE_RIGHT);
     if (ImGui::Button(ICON_FA_ROTATE_RIGHT "##pe_restart")) restart();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Restart: back to the start, the same seed");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+    const float speedWidth = responsive::em(4.5f);
+    row.next(speedWidth);
+    ImGui::SetNextItemWidth(speedWidth);
     float speedValue = speed;
     if (ImGui::DragFloat("##pe_speed", &speedValue, 0.01f, 0.0f, 10.0f, "x%.2f", ImGuiSliderFlags_AlwaysClamp)) setSpeed(speedValue);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Playback Speed");
-    ImGui::SameLine();
+    // (the room of a longer time, so what follows holds still while it plays)
+    row.nextText("000.00 s");
+    const float timeStart = ImGui::GetCursorPosX();
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%.2f s", clock);
     UIProbe::item("particle_effect.time");
+    ImGui::SameLine(timeStart, ImGui::CalcTextSize("000.00 s").x);
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
 
-    ImGui::SameLine();
+    const float seedWidth = responsive::em(5.5f);
+    row.next(ImGui::CalcTextSize("Seed").x + ImGui::GetStyle().ItemSpacing.x + seedWidth);
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Seed");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+    ImGui::SetNextItemWidth(seedWidth);
     uint32_t seedValue = seed;
     const uint32_t one = 1, most = 0xffffffffu;
     if (ImGui::DragScalar("##pe_seed", ImGuiDataType_U32, &seedValue, 0.5f, &one, &most, "%u") && seedValue != seed) setSeed(seedValue);
     UIProbe::item("particle_effect.seed");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_DICE);
     if (ImGui::Button(ICON_FA_DICE "##pe_reroll")) reroll();
     UIProbe::item("particle_effect.reroll");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reroll: a new seed, the same time");
-    ImGui::SameLine();
+    row.nextCheckbox(perLoopSeedLabel());
     ImGui::Checkbox(perLoopSeedLabel(), &perLoopSeed);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A new seed each time the preview's clock loops, to see the variation; off, the preview is the game's run");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("A new seed each time the preview's clock loops, to see the variation; the game keeps one seed, and with this off the preview is the game's run");
 
     bool range = loopRange;
+    row.nextCheckbox("Loop Range");
     if (ImGui::Checkbox("Loop Range", &range)) setLoopRange(range, loopStart, loopRange ? loopEnd : timelineSpan());
     if (loopRange) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+        const float rangeWidth = responsive::em(10.0f);
+        row.next(rangeWidth);
+        ImGui::SetNextItemWidth(rangeWidth);
         float start = loopStart, end = loopEnd;
         if (ImGui::DragFloatRange2("##pe_loop", &start, &end, 0.01f, 0.0f, 600.0f, "%.2f s", "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
             setLoopRange(true, start, end);
         }
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    const float backgroundWidth = responsive::em(7.0f);
+    row.next(backgroundWidth);
+    ImGui::SetNextItemWidth(backgroundWidth);
     if (ImGui::BeginCombo("##pe_background", backgroundLabel(background))) {
         for (Background option : {Background::Dark, Background::Light, Background::Checker, Background::SceneSky}) {
             if (ImGui::Selectable(backgroundLabel(option), option == background)) setBackground(option);
@@ -893,11 +916,11 @@ void ParticleEffectWindow::drawToolbar() {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Background (Scene Sky: the open scene's)");
-    ImGui::SameLine();
+    row.nextCheckbox("Moving Emitter");
     bool movingValue = moving;
     if (ImGui::Checkbox("Moving Emitter", &movingValue)) setMovingEmitter(movingValue);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("The emitter circles the stage's centre (trails, rate over distance, inherited velocity)");
-    ImGui::SameLine();
+    row.nextCheckbox("Overdraw");
     bool overdrawValue = overdraw;
     if (ImGui::Checkbox("Overdraw", &overdrawValue)) setOverdraw(overdrawValue);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Every particle adds the same heat: bright is where many layers cover a pixel");
@@ -960,6 +983,8 @@ void ParticleEffectWindow::drawStage(float width, float height) {
     const ParticlePreviewRender::StageStats stats = stage.stats();
     char line[192];
     std::snprintf(line, sizeof(line), "Particles %u / %u   Simulate %.2f ms   Render %.2f ms", stats.live, stats.capacity, stats.simulateMs, stats.renderMs);
+    // a narrow stage keeps the count: the times are for tuning, with room
+    if (ImGui::CalcTextSize(line).x > width - Theme::dpi(12.0f)) std::snprintf(line, sizeof(line), "Particles %u / %u", stats.live, stats.capacity);
     const ImVec2 pad(Theme::dpi(6.0f), Theme::dpi(4.0f));
     drawList->AddText(ImVec2(min.x + pad.x + 1.0f, min.y + pad.y + 1.0f), IM_COL32(0, 0, 0, 200), line);
     drawList->AddText(ImVec2(min.x + pad.x, min.y + pad.y), IM_COL32(235, 235, 235, 255), line);
@@ -1053,8 +1078,9 @@ void ParticleEffectWindow::drawOutline() {
     // the eye's whole button: the UI probe lists only what is drawn whole
     ImGui::TableSetupColumn("##eye", ImGuiTableColumnFlags_WidthFixed,
                             ImGui::CalcTextSize(ICON_FA_EYE_SLASH).x + ImGui::GetStyle().FramePadding.x * 2.0f + Theme::dpi(4.0f));
-    ImGui::TableSetupColumn("Outline", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(170.0f));
-    ImGui::TableSetupColumn("Timing", ImGuiTableColumnFlags_WidthStretch);
+    // (a share, not a width: the timing keeps its half in a narrow window)
+    ImGui::TableSetupColumn("Outline", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn("Timing", ImGuiTableColumnFlags_WidthStretch, 1.8f);
     // the header row: the ruler with the playhead over the timing column
     ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
     ImGui::TableNextColumn();
@@ -1082,11 +1108,11 @@ void ParticleEffectWindow::drawOutline() {
         ImGui::Indent(Theme::dpi(12.0f) * (float)n.depth);
         std::string label = n.depth == 0 ? std::string(ICON_FA_FIRE " ") + n.name : std::string(ICON_FA_ARROW_TURN_UP " ") + n.name;
         if (n.depth > 0) label += " (" + rows[i].trigger + ")";
-        if (ImGui::Selectable((label + "##node").c_str(), selected == (int)i)) select((int)i);
+        if (ImGui::Selectable((textfit::line(label, std::max(1.0f, ImGui::GetContentRegionAvail().x)) + "###node").c_str(), selected == (int)i)) select((int)i);
         UIProbe::item("particle_effect.node." + std::to_string(i));
         if (ImGui::IsItemHovered()) {
             const ParticleTimingRow& row = rows[i];
-            ImGui::SetTooltip("%s\nstart %.2f s, emits to %s, lifetime %.2f-%.2f s%s", n.effect.empty() ? "inline effect" : n.effect.c_str(), row.start,
+            ImGui::SetTooltip("%s\n%s\nstart %.2f s, emits to %s, lifetime %.2f-%.2f s%s", n.name.c_str(), n.effect.empty() ? "inline effect" : n.effect.c_str(), row.start,
                               std::isinf(row.emitEnd) ? "the end (looping)" : (std::to_string(row.emitEnd).substr(0, 5) + " s").c_str(),
                               row.lifetimeMin, row.lifetimeMax, row.eventDriven ? "\nemits on events: the times are a bound" : "");
         }
@@ -1112,10 +1138,11 @@ void ParticleEffectWindow::drawInspector() {
     if (selected < 0 || selected >= (int)nodes.size()) return;
     const Node& n = nodes[(size_t)selected];
     ImGui::AlignTextToFramePadding();
-    ImGui::Text(ICON_FA_FIRE " %s", n.name.c_str());
+    textfit::text((ICON_FA_FIRE " " + n.name).c_str());
     UIProbe::item("particle_effect.inspector.header");
-    if (n.effect.empty() && !vfxPath.empty()) ImGui::TextDisabled("inline emitter of %s (its edits are undo steps of that effect)", vfxPath.c_str());
-    else ImGui::TextDisabled("%s", n.effect.empty() ? "inline effect (this GameObject only)" : n.effect.c_str());
+    if (n.effect.empty() && !vfxPath.empty()) textfit::wrappedDisabled(("Inline emitter of " + vfxPath + " (its edits are undo steps of that effect)").c_str());
+    else if (n.effect.empty()) textfit::wrappedDisabled("Inline effect (this GameObject only)");
+    else responsive::pathText(n.effect.c_str(), 0.0f, true);
     if (n.missing) {
         ImGui::TextDisabled("The file does not read.");
         return;
@@ -1150,18 +1177,16 @@ void ParticleEffectWindow::drawInspector() {
 void ParticleEffectWindow::drawExposed() {
     const std::vector<ExposedRow> exposed = exposedRows();
     const std::vector<std::string> triggers = triggerNames();
-    if (!ImGui::CollapsingHeader("Exposed Parameters", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Exposed Parameters", ImGuiTreeNodeFlags_DefaultOpen)) return;
     textfit::wrappedDisabled("Drive the preview only; the effect keeps its values.");
     if (exposed.empty() && triggers.empty()) {
         textfit::wrappedDisabled("The effect exposes no parameter and answers no trigger.");
         return;
     }
+    responsive::Form form(9.0f, 8.0f);
     for (const ExposedRow& row : exposed) {
         ImGui::PushID(row.name.c_str());
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(row.name.c_str());
-        ImGui::SameLine(Theme::dpi(130.0f));
-        ImGui::SetNextItemWidth(-FLT_MIN);
+        form.row(row.name.c_str());
         Vector4 value = row.value;
         bool edited = false;
         switch (row.type) {
@@ -1181,11 +1206,14 @@ void ParticleEffectWindow::drawExposed() {
         ImGui::PopID();
     }
     if (!triggers.empty()) {
+        responsive::Flow row;
+        row.nextText("Triggers");
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Triggers");
         for (const std::string& name : triggers) {
-            ImGui::SameLine();
-            if (ImGui::Button((ICON_FA_BOLT " " + name).c_str())) fireTrigger(name);
+            const std::string label = ICON_FA_BOLT " " + name;
+            row.nextButton(label.c_str());
+            if (ImGui::Button(label.c_str())) fireTrigger(name);
             UIProbe::item("particle_effect.trigger." + name);
         }
     }

@@ -5,6 +5,8 @@
 // animations, animations and keyframe tracks (key lists kept aligned with their tangents).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 #include "component/MeshComponent.h"
 #include "window/AnimationWindow.h"
@@ -296,7 +298,9 @@ void editor::InspectorWindow::drawActionComponent(ComponentType cpType, ScenePro
     // Time display (fixed width so it doesn't jump around)
     ImGui::AlignTextToFramePadding();
     ImGui::Text("%.2fs", actionComp->timecount);
+    // the strip beside it, or on a line of its own where only a stub of it would fit
     ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < 5.0f * ImGui::GetFontSize()) ImGui::NewLine();
 
     // Timeline progress strip
     float duration = scene->getSystem<ActionSystem>()->getDuration(entity);
@@ -305,7 +309,7 @@ void editor::InspectorWindow::drawActionComponent(ComponentType cpType, ScenePro
 
     float timelineWidth = std::max(ImGui::GetContentRegionAvail().x, 1.0f);
     float frameHeight = ImGui::GetFrameHeight();
-    float timelineHeight = 6.0f;
+    float timelineHeight = Theme::dpi(6.0f);
     float rounding = timelineHeight * 0.5f;
     ImVec2 timelinePos = ImGui::GetCursorScreenPos();
 
@@ -810,11 +814,13 @@ void editor::InspectorWindow::drawSpriteAnimationComponent(ComponentType cpType,
     separatorText("Animation Frames");
 
     beginTable(cpType, getLabelSize("Animation Frames"), "sprite_animation_frames_header");
-    propertyHeader("Animation Frames", -1, false, false);
+    propertyHeader("Animation Frames", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Frame"));
     ImGui::Text("%u", visibleFrameCount);
     if (!countsMatch) {
+        ImGui::SetItemTooltip("The lists of frames and intervals have different lengths");
         ImGui::SameLine();
-        ImGui::TextDisabled("(frames/intervals mismatch)");
+        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
+        ImGui::SetItemTooltip("The lists of frames and intervals have different lengths");
     }
     float spriteAnimArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Frame##sprite_animation_add", spriteAnimArrowWidth, canAddFrame,
@@ -895,7 +901,7 @@ void editor::InspectorWindow::drawSpriteAnimationComponent(ComponentType cpType,
         separatorText(frameLabel.c_str());
 
         beginTable(cpType, getLabelSize("Interval (ms)"), frameGroupStr);
-        propertyHeader("Frame", -1, false, false);
+        propertyHeader("Frame", -1, false, false, false, 7.0f * ImGui::GetFontSize());
 
         float previewSize = ImGui::GetFrameHeight() * 2.2f;
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
@@ -921,7 +927,7 @@ void editor::InspectorWindow::drawSpriteAnimationComponent(ComponentType cpType,
                 ImGui::BeginTooltip();
                 ImGui::Text("Sprite frame %d", frameId);
                 if (spriteComp && !spriteComp->framesRect[frameId].name.empty()) {
-                    ImGui::TextDisabled("%s", spriteComp->framesRect[frameId].name.c_str());
+                    editor::inspectornotes::dim("%s", spriteComp->framesRect[frameId].name.c_str());
                 }
 
                 float tooltipMaxSize = Theme::dpi(200.0f);
@@ -999,41 +1005,23 @@ void editor::InspectorWindow::drawSpriteAnimationComponent(ComponentType cpType,
             propertyRow(RowPropertyType::Int, cpType, intervalPropId, "Interval (ms)", sceneProject, entities, settingsInterval);
 
             if (previewEntity == NULL_ENTITY) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Preview");
-                ImGui::TableSetColumnIndex(1);
+                editor::inspectorrow::row("Preview", 11.0f * ImGui::GetFontSize());
                 editor::textfit::wrappedDisabled("Assign Action target to preview animation frames");
             } else if (!spriteComp) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Preview");
-                ImGui::TableSetColumnIndex(1);
+                editor::inspectorrow::row("Preview", 11.0f * ImGui::GetFontSize());
                 editor::textfit::wrappedDisabled("Target GameObject needs a Sprite Renderer to preview animation frames");
             } else if (!meshComp || meshComp->numSubmeshes == 0 || previewTexture.empty()) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Preview");
-                ImGui::TableSetColumnIndex(1);
+                editor::inspectorrow::row("Preview", 11.0f * ImGui::GetFontSize());
                 editor::textfit::wrappedDisabled("Target GameObject needs a Mesh Renderer with a valid texture for previews");
             } else if (!hasFrameValue) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Preview");
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextDisabled("Missing frame entry for this slot");
+                editor::inspectorrow::row("Preview", 11.0f * ImGui::GetFontSize());
+                editor::inspectornotes::dim("Missing frame entry for this slot");
             } else if (frameId < 0 || (unsigned int)frameId >= spriteComp->numFramesRect) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Preview");
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextDisabled("Frame %d is outside SpriteComponent frame range", frameId);
+                editor::inspectorrow::row("Preview", 11.0f * ImGui::GetFontSize());
+                editor::inspectornotes::dim("Frame %d is not one of the Sprite Renderer's frames", frameId);
             } else if (!hasIntervalValue) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::TextDisabled("Interval");
-                ImGui::TableSetColumnIndex(1);
-                ImGui::TextDisabled("Missing interval entry for this slot");
+                editor::inspectorrow::row("Interval", 11.0f * ImGui::GetFontSize());
+                editor::inspectornotes::dim("Missing interval entry for this slot");
             }
         }
 
@@ -1061,7 +1049,7 @@ void editor::InspectorWindow::drawAnimationComponent(ComponentType cpType, Scene
 
     beginTable(cpType, getLabelSize("Actions"), "animation_actions_header");
     prefabRowProperty = "actions";
-    propertyHeader("Actions", -1, false, false);
+    propertyHeader("Actions", -1, false, false, false, editor::inspectornotes::summaryNeed("Add Action", false));
     ImGui::Text("%zu", anim.actions.size());
     if (drawSummaryAddButton("Add Action##animation_actions_add")) {
         MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
@@ -1122,10 +1110,7 @@ void editor::InspectorWindow::drawAnimationComponent(ComponentType cpType, Scene
         for (size_t i = 0; i < anim.actions.size(); i++) {
             ImGui::PushID((int)i);
 
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("Action %zu", i);
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::row(("Action " + std::to_string(i)).c_str());
 
             if (ImGui::Button(ICON_FA_TRASH_CAN "##remove_action")) {
                 MultiPropertyCmd* multiCmd = new MultiPropertyCmd();
@@ -1176,7 +1161,7 @@ void editor::InspectorWindow::drawAnimationComponent(ComponentType cpType, Scene
             bool durDefChanged = durDef ? (newDurValue != *durDef) : false;
 
             prefabRowProperty = durationId;
-            if (propertyHeader("Duration", -1, durDefChanged, false)){
+            if (propertyHeader("Duration", -1, durDefChanged, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Number) + ImGui::GetFrameHeightWithSpacing())){
                 for (Entity& entity : entities){
                     cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, durationId, *durDef,
                         [sceneProject]() { sceneProject->isModified = true; });
@@ -1212,7 +1197,7 @@ void editor::InspectorWindow::drawAnimationComponent(ComponentType cpType, Scene
 
             if (isAuto) {
                 float resolved = actionSystem->getFrameDuration(anim.actions[i]);
-                ImGui::TextDisabled("%.2fs (auto)", resolved);
+                editor::inspectornotes::dim("%.2fs (auto)", resolved);
             } else {
                 ImGui::SetNextItemWidth(-1);
                 if (durDif)
@@ -1309,10 +1294,7 @@ void editor::InspectorWindow::drawKeyframeTracksComponent(ComponentType cpType, 
     // Missing entries mean linear, so the list cannot grow past the segment count.
     beginTable(cpType, getLabelSize("Ease 00 - 00"), "keyframe_easings_table");
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted("Easing");
-    ImGui::TableSetColumnIndex(1);
+    editor::inspectorrow::row("Easing", editor::inspectornotes::summaryNeed("Add Ease"));
 
     size_t easingCount = comp.easings.size();
     size_t maxEasingCount = easingCount;
@@ -1376,10 +1358,8 @@ void editor::InspectorWindow::drawKeyframeTracksComponent(ComponentType cpType, 
 
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
         float clearButtonWidth = ImGui::CalcTextSize(ICON_FA_TRASH_CAN).x;
-        ImVec2 inputSize = ImVec2(ImGui::GetContentRegionAvail().x - clearButtonWidth - ImGui::GetStyle().ItemSpacing.x - clearButtonFramePadding * 2, 0);
-        if (inputSize.x < 100.0f){
-            inputSize.x = 100.0f;
-        }
+        // the room of the remove button after each field
+        const float removeWidth = clearButtonWidth + ImGui::GetStyle().ItemSpacing.x + clearButtonFramePadding * 2;
 
         for (size_t i = 0; i < maxEasingCount; i++){
             ImGui::PushID((int)i);
@@ -1431,7 +1411,7 @@ void editor::InspectorWindow::drawKeyframeTracksComponent(ComponentType cpType, 
             };
 
             std::string label = "Ease " + std::to_string(i) + " - " + std::to_string(i + 1);
-            if (propertyHeader(label, inputSize.x, defChanged, false)){
+            if (propertyHeader(label, -removeWidth, defChanged, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Text))){
                 applyEasing(EaseType::LINEAR);
             }
 
@@ -1449,7 +1429,7 @@ void editor::InspectorWindow::drawKeyframeTracksComponent(ComponentType cpType, 
             if (easingValuesDiffer){
                 ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
             }
-            bool easingChanged = ImGui::Combo("##keyframe_ease", &itemCurrent, easeNames.data(), (int)easeNames.size());
+            bool easingChanged = editor::textfit::combo("##keyframe_ease", &itemCurrent, easeNames.data(), (int)easeNames.size());
             if (easingValuesDiffer){
                 ImGui::PopStyleColor();
             }
@@ -1518,10 +1498,7 @@ void editor::InspectorWindow::drawMorphTracksComponent(ComponentType cpType, Sce
     float firstColSize = getLabelSize("Value 000");
     beginTable(cpType, firstColSize, "morph_values_header");
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted("Values");
-    ImGui::TableSetColumnIndex(1);
+    editor::inspectorrow::row("Values", editor::inspectornotes::summaryNeed("Add Value"));
 
     ImGui::Text("%zu", comp.values.size());
     float morphValuesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
@@ -1556,10 +1533,8 @@ void editor::InspectorWindow::drawMorphTracksComponent(ComponentType cpType, Sce
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
 
         for (size_t i = 0; i < comp.values.size(); i++){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("Value %zu", i);
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::row(("Value " + std::to_string(i)).c_str(), 8.0f * ImGui::GetFontSize());
+            ImGui::AlignTextToFramePadding();
 
             ImGui::Text("%zu weights", comp.values[i].size());
 
@@ -1598,10 +1573,7 @@ void editor::InspectorWindow::drawMorphTracksComponent(ComponentType cpType, Sce
             }
 
             for (size_t j = 0; j < comp.values[i].size(); j++){
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::Text("  Weight %zu", j);
-                ImGui::TableSetColumnIndex(1);
+                editor::inspectorrow::row(("  Weight " + std::to_string(j)).c_str(), editor::inspectorrow::need(editor::inspectorrow::Field::Number));
 
                 float val = comp.values[i][j];
                 std::string weightId = "##morph_w_" + std::to_string(i) + "_" + std::to_string(j);
@@ -1645,9 +1617,9 @@ void editor::InspectorWindow::drawLatticeTracksComponent(ComponentType cpType, S
     beginTable(cpType, firstColSize, "lattice_tracks_header");
 
     prefabRowProperty = "points";
-    propertyHeader("Points", -1, false, false);
+    propertyHeader("Points", -1, false, false, false, editor::inspectorrow::need(editor::inspectorrow::Field::Text));
     if (comp.points.empty()){
-        ImGui::TextDisabled("none");
+        editor::inspectornotes::dim("none");
     }else{
         std::string list;
         for (size_t p = 0; p < comp.points.size() && list.size() < 64; p++){
@@ -1656,13 +1628,10 @@ void editor::InspectorWindow::drawLatticeTracksComponent(ComponentType cpType, S
         if (list.size() >= 64) list += ", ...";
         ImGui::Text("%zu", comp.points.size());
         ImGui::SameLine();
-        ImGui::TextDisabled("(%s)", list.c_str());
+        editor::inspectornotes::dim("(%s)", list.c_str());
     }
 
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted("Keys");
-    ImGui::TableSetColumnIndex(1);
+    editor::inspectorrow::row("Keys", editor::inspectornotes::summaryNeed("Add Key"));
 
     ImGui::Text("%zu", comp.values.size());
     float keysArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
@@ -1695,10 +1664,8 @@ void editor::InspectorWindow::drawLatticeTracksComponent(ComponentType cpType, S
         float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
 
         for (size_t i = 0; i < comp.values.size(); i++){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("Key %zu", i);
-            ImGui::TableSetColumnIndex(1);
+            editor::inspectorrow::row(("Key " + std::to_string(i)).c_str(), 11.0f * ImGui::GetFontSize());
+            ImGui::AlignTextToFramePadding();
 
             size_t moved = 0;
             for (const Vector3& offset : comp.values[i]){

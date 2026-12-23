@@ -20,15 +20,19 @@
 #include "subsystem/AudioSystem.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "soloud.h"
 #include "soloud_wav.h"
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -41,8 +45,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    constexpr float CARD_WIDTH = 220.0f;
-    constexpr float CARD_HEIGHT = 96.0f;
+    // in font sizes: the least width of a card (they share the row's width) and its height
+    constexpr float CARD_WIDTH = 14.0f;
+    constexpr float CARD_HEIGHT = 6.4f;
     constexpr double MATCHED_LUFS = -20.0;
     constexpr int WAVE_COLUMNS = 96;
 
@@ -348,53 +353,47 @@ void SoundBrowserWindow::updatePreview() {
 void SoundBrowserWindow::drawToolbar() {
     static const std::pair<const char*, SoundSearch::Scope> scopes[] = {
         {"Project", SoundSearch::Scope::Project}, {"Essentials", SoundSearch::Scope::Essentials}, {"Library", SoundSearch::Scope::Library}};
+    responsive::Flow row;
     for (const auto& [name, value] : scopes) {
-        if (ImGui::RadioButton(name, scope == value)) {
-            scope = value;
-            indexStale = true;
-            indexEntries.clear();
-            results.clear();
-            cursor = -1;
-            selection.clear();
-        }
+        row.nextCheckbox(name);
+        if (ImGui::RadioButton(name, scope == value)) setScope(value);
         UIProbe::item((std::string("soundBrowser.source.") + name).c_str());
-        ImGui::SameLine();
     }
     if (searchFocusRequested) {
         ImGui::SetKeyboardFocusHere();
         searchFocusRequested = false;
     }
-    ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 240.0f));
+    const char* similarLabel = "Similar to Selected";
+    const float similarWidth = textfit::buttonWidth(similarLabel) + ImGui::GetStyle().ItemSpacing.x;
+    row.next(responsive::em(8.0f));
+    // the rest of the row, less the button after it while that fits too
+    const float searchRoom = ImGui::GetContentRegionAvail().x;
+    ImGui::SetNextItemWidth(searchRoom - similarWidth >= responsive::em(8.0f) ? searchRoom - similarWidth : searchRoom);
     if (ImGui::InputTextWithHint("##sound_search", "Search sounds", searchText, sizeof(searchText))) resultsStale = true;
     UIProbe::item("soundBrowser.search");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!selectedEntry() || !selectedEntry()->analysed);
-    if (ImGui::Button("Similar to Selected")) {
-        similarTo = selectedEntry()->path;
-        resultsStale = true;
-    }
-    ImGui::EndDisabled();
-    if (!similarTo.empty()) {
-        ImGui::SameLine();
-        if (ImGui::SmallButton(ICON_FA_XMARK "##similar")) {
+    row.nextButton(similarLabel);
+    if (similarTo.empty()) {
+        const SoundSearch::Entry* chosen = selectedEntry();
+        ImGui::BeginDisabled(!chosen || !chosen->analysed);
+        if (ImGui::Button(similarLabel)) {
+            similarTo = chosen->path;
+            resultsStale = true;
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("%s", !chosen ? "Select a sound first" : !chosen->analysed ? "This sound could not be analysed" : "List the sounds that sound most like the selected one");
+        }
+    } else {
+        if (ImGui::Button(ICON_FA_XMARK " Similar##similar")) {
             similarTo.clear();
             resultsStale = true;
         }
+        ImGui::SetItemTooltip("Listed by likeness to %s. Click to list every sound again", similarTo.c_str());
     }
 
-    // the type chips and the character filters
-    auto chip = [&](const char* label, std::string& value, const char* wanted) {
-        const bool on = value == wanted;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-        if (ImGui::SmallButton(label)) {
-            value = on ? std::string() : std::string(wanted);
-            resultsStale = true;
-        }
-        if (on) ImGui::PopStyleColor();
-        ImGui::SameLine();
-    };
-    ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-    if (ImGui::BeginCombo("##sound_type", typeFilter.empty() ? "Any type" : typeFilter.c_str())) {
+    // the type and the character filters on one row; the ones without room are in its "»" menu
+    const std::string typeLabel = typeFilter.empty() ? "Any type" : typeFilter;
+    auto typeItems = [&]() {
         if (ImGui::Selectable("Any type", typeFilter.empty())) {
             typeFilter.clear();
             resultsStale = true;
@@ -405,51 +404,107 @@ void SoundBrowserWindow::drawToolbar() {
                 resultsStale = true;
             }
         }
-        ImGui::EndCombo();
-    }
-    ImGui::SameLine();
-    chip("Dark", filters.brightness, "dark");
-    chip("Neutral", filters.brightness, "neutral");
-    chip("Bright", filters.brightness, "bright");
-    chip("Sharp", filters.attack, "sharp");
-    chip("Soft", filters.attack, "soft");
-    chip("Clip", filters.kind, "clip");
-    chip("Event", filters.kind, "event");
-    auto tri = [&](const char* label, int& value) {
-        const bool on = value == 1;
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
-        if (ImGui::SmallButton(label)) {
-            value = on ? -1 : 1;
+    };
+    float maxSeconds = filters.maxMs < 0.0 ? 0.0f : (float)(filters.maxMs / 1000.0);
+    auto lengthField = [&]() {
+        ImGui::SetNextItemWidth(responsive::em(6.0f));
+        if (ImGui::DragFloat("##max_seconds", &maxSeconds, 0.05f, 0.0f, 600.0f, maxSeconds <= 0.0f ? "Any length" : "< %.1f s")) {
+            filters.maxMs = maxSeconds <= 0.0f ? -1.0 : maxSeconds * 1000.0;
             resultsStale = true;
         }
-        if (on) ImGui::PopStyleColor();
-        ImGui::SameLine();
+        ImGui::SetItemTooltip("The longest sound listed: drag, or double-click to type the seconds");
     };
-    tri("Tonal", filters.tonal);
-    tri("Loop", filters.loop);
-    ImGui::SetNextItemWidth(Theme::dpi(70.0f));
-    float maxSeconds = filters.maxMs < 0.0 ? 0.0f : (float)(filters.maxMs / 1000.0);
-    if (ImGui::DragFloat("##max_seconds", &maxSeconds, 0.05f, 0.0f, 600.0f, maxSeconds <= 0.0f ? "Any length" : "< %.1f s")) {
-        filters.maxMs = maxSeconds <= 0.0f ? -1.0 : maxSeconds * 1000.0;
-        resultsStale = true;
+    struct Chip {
+        const char* label;
+        std::function<bool()> on;
+        std::function<void()> flip;
+    };
+    auto word = [this](const char* label, std::string& value, const char* wanted) {
+        return Chip{label, [&value, wanted]() { return value == wanted; },
+                    [this, &value, wanted]() {
+                        value = value == wanted ? std::string() : std::string(wanted);
+                        resultsStale = true;
+                    }};
+    };
+    auto tri = [this](const char* label, int& value) {
+        return Chip{label, [&value]() { return value == 1; },
+                    [this, &value]() {
+                        value = value == 1 ? -1 : 1;
+                        resultsStale = true;
+                    }};
+    };
+    const std::vector<Chip> chips = {word("Dark", filters.brightness, "dark"), word("Neutral", filters.brightness, "neutral"), word("Bright", filters.brightness, "bright"),
+                                     word("Sharp", filters.attack, "sharp"), word("Soft", filters.attack, "soft"), word("Clip", filters.kind, "clip"),
+                                     word("Event", filters.kind, "event"), tri("Tonal", filters.tonal), tri("Loop", filters.loop)};
+    responsive::OverflowBar bar("##SoundFilters");
+    if (!typeFilter.empty() || filters.any() || !filters.kind.empty()) {
+        // first, and never in the menu: a filter out of sight must not look like missing sounds
+        const char* clear = ICON_FA_FILTER_CIRCLE_XMARK "##clear_filters";
+        bar.add(textfit::buttonWidth(clear), 100, [&, clear]() {
+            if (ImGui::Button(clear)) {
+                filters = SoundSearch::Filters();
+                typeFilter.clear();
+                resultsStale = true;
+            }
+            ImGui::SetItemTooltip("Clear Filters");
+        }, nullptr);
     }
+    bar.add(responsive::em(8.0f), 90, [&]() {
+        ImGui::SetNextItemWidth(responsive::em(8.0f));
+        if (ImGui::BeginCombo("##sound_type", typeLabel.c_str())) {
+            typeItems();
+            ImGui::EndCombo();
+        }
+    }, [&]() {
+        if (ImGui::BeginMenu("Type")) {
+            typeItems();
+            ImGui::EndMenu();
+        }
+    });
+    for (const Chip& chip : chips) {
+        bar.add(textfit::buttonWidth(chip.label), chip.on() ? 80 : 50, [&chip]() {
+            const bool on = chip.on();
+            if (on) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+            if (ImGui::Button(chip.label)) chip.flip();
+            if (on) ImGui::PopStyleColor();
+        }, [&chip]() {
+            if (ImGui::MenuItem(chip.label, nullptr, chip.on())) chip.flip();
+        });
+    }
+    bar.add(responsive::em(6.0f), maxSeconds > 0.0f ? 80 : 40, lengthField, lengthField);
+    bar.draw();
+
     // a row of their own: the filters fill the default window's width
+    responsive::Flow play;
     if (previewHandle != 0) {
-        if (ImGui::SmallButton(ICON_FA_STOP "##preview_stop")) stopPreview();
+        play.nextButton(ICON_FA_STOP);
+        if (ImGui::Button(ICON_FA_STOP "##preview_stop")) stopPreview();
         UIProbe::item("soundBrowser.previewPlaying");
-        ImGui::SameLine();
+        ImGui::SetItemTooltip("Stop");
     }
+    play.nextCheckbox("Auto-play");
     bool autoplay = AppSettings::getSoundBrowserAutoplay();
     if (ImGui::Checkbox("Auto-play", &autoplay)) {
         AppSettings::setSoundBrowserAutoplay(autoplay);
         AppSettings::saveSettings();
     }
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Play a sound as it is selected");
+    play.nextCheckbox("Match loudness");
     bool matched = AppSettings::getSoundBrowserMatchLoudness();
     if (ImGui::Checkbox("Match loudness", &matched)) {
         AppSettings::setSoundBrowserMatchLoudness(matched);
         AppSettings::saveSettings();
     }
+    ImGui::SetItemTooltip("Play every sound equally loud, to compare their character");
+}
+
+void SoundBrowserWindow::setScope(SoundSearch::Scope next) {
+    scope = next;
+    indexStale = true;
+    indexEntries.clear();
+    results.clear();
+    cursor = -1;
+    selection.clear();
 }
 
 void SoundBrowserWindow::drawMiniWave(const SoundSearch::Entry& entry, float x, float y, float width, float height) {
@@ -511,62 +566,92 @@ void SoundBrowserWindow::beginCardDrag(int index) {
 void SoundBrowserWindow::drawCard(int index, float width, float height) {
     const SoundSearch::Entry& entry = results[index];
     ImGui::PushID(index);
+    ImGui::BeginGroup();
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const bool selected = selection.count(index) > 0;
-    if (ImGui::Selectable("##card", selected, ImGuiSelectableFlags_AllowDoubleClick, ImVec2(width, height))) {
+    // (no half spacing around it: it would widen the group, and push the next card along)
+    const ImGuiSelectableFlags cardFlags = ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap |
+                                           static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_NoPadWithHalfSpacing);
+    if (ImGui::Selectable("##card", selected, cardFlags, ImVec2(width, height))) {
         select(index, ImGui::GetIO().KeyCtrl);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) useSelected();
     }
-    // the card, not the Selectable's item rect: that one reaches half a spacing past it, out of the child's clip
+    const bool hovered = ImGui::IsItemHovered();
+    const bool showTip = ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip);
     UIProbe::rect("soundBrowser.card." + entry.name, origin.x, origin.y, origin.x + width, origin.y + height);
     beginCardDrag(index);
-    if (scrollToCursor && index == cursor) {
-        ImGui::SetScrollHereY();
-        scrollToCursor = false;
-    }
-    const float pad = 6.0f;
+    const float pad = std::floor(Theme::dpi(6.0f));
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRect(origin, ImVec2(origin.x + width, origin.y + height), ImGui::GetColorU32(ImGuiCol_Border));
     drawMiniWave(entry, origin.x + pad, origin.y + pad + ImGui::GetFontSize() + 2.0f, width - 2.0f * pad, height - 2.0f * ImGui::GetFontSize() - 2.0f * pad - 4.0f);
+    // play or stop it, on the card under the pointer: its name makes room
+    const bool playing = previewPath == entry.path && (previewHandle != 0 || previewJob);
+    const float playWidth = hovered || playing ? textfit::buttonWidth(ICON_FA_PLAY) + pad : 0.0f;
+    // (the card holds the hover while the button is over it: AllowOverlap)
+    if (playWidth > 0.0f) {
+        ImGui::SetCursorScreenPos(ImVec2(origin.x + width - playWidth, origin.y + pad * 0.5f));
+        if (ImGui::SmallButton(playing ? ICON_FA_STOP "##card_play" : ICON_FA_PLAY "##card_play")) {
+            if (playing) {
+                stopPreview();
+            } else {
+                select(index, false);
+                if (!AppSettings::getSoundBrowserAutoplay()) playOrStop(false);
+            }
+        }
+        // the group ends where the card does
+        ImGui::SetCursorScreenPos(origin);
+        ImGui::Dummy(ImVec2(width, height));
+    }
 
     const ImU32 text = ImGui::GetColorU32(ImGuiCol_Text);
     const ImU32 faint = ImGui::GetColorU32(ImGuiCol_TextDisabled);
     std::string title = (entry.kind == "event" ? std::string(ICON_FA_LAYER_GROUP " ") : std::string()) + entry.name;
-    ImGui::PushClipRect(origin, ImVec2(origin.x + width - pad, origin.y + height), true);
-    draw->AddText(ImVec2(origin.x + pad, origin.y + pad), previewPath == entry.path ? ImGui::GetColorU32(ImGuiCol_PlotHistogram) : text, title.c_str());
+    draw->AddText(ImVec2(origin.x + pad, origin.y + pad), previewPath == entry.path ? ImGui::GetColorU32(ImGuiCol_PlotHistogram) : text,
+                  textfit::line(title, width - 2.0f * pad - playWidth).c_str());
     char facts[96];
     std::snprintf(facts, sizeof(facts), "%.2f s  %s", entry.durationMs / 1000.0, std::isfinite(entry.lufs) ? (std::to_string((int)std::lround(entry.lufs)) + " LUFS").c_str() : "silent");
     const float bottom = origin.y + height - pad - ImGui::GetFontSize();
     draw->AddText(ImVec2(origin.x + pad, bottom), faint, facts);
     std::string badges = entry.type;
     if (!entry.licence.is_null() && entry.licence.contains("id")) badges += (badges.empty() ? "" : "  ") + entry.licence["id"].get<std::string>();
-    if (!badges.empty()) {
-        const float size = ImGui::CalcTextSize(badges.c_str()).x;
+    const float size = ImGui::CalcTextSize(badges.c_str()).x;
+    // (the tooltip has them where the card has no room beside the facts)
+    if (!badges.empty() && size + ImGui::CalcTextSize(facts).x + 3.0f * pad <= width) {
         draw->AddText(ImVec2(origin.x + width - pad - size, bottom), faint, badges.c_str());
     }
-    ImGui::PopClipRect();
+    if (showTip && !ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+        ImGui::SetTooltip("%s\n%s%s%s%s%s", entry.name.c_str(), facts, badges.empty() ? "" : "  ", badges.c_str(), entry.description.empty() ? "" : "\n",
+                          entry.description.c_str());
+    }
+    ImGui::EndGroup();
     ImGui::PopID();
 }
 
 void SoundBrowserWindow::drawCards() {
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float available = ImGui::GetContentRegionAvail().x;
-    const int columns = std::max(1, (int)((available + spacing) / (CARD_WIDTH + spacing)));
+    const int columns = std::max(1, (int)((available + spacing) / (responsive::em(CARD_WIDTH) + spacing)));
+    const float width = std::floor((available - 1.0f - spacing * (float)(columns - 1)) / (float)columns);
+    const float height = responsive::em(CARD_HEIGHT);
+    const float rowHeight = height + ImGui::GetStyle().ItemSpacing.y;
     const int rows = ((int)results.size() + columns - 1) / columns;
     if (scrollToCursor && cursor >= 0) {
-        // the row the clipper may not draw
-        ImGui::SetScrollY((float)(cursor / columns) * (CARD_HEIGHT + ImGui::GetStyle().ItemSpacing.y));
+        // the row the clipper may not draw, brought in only when it is out of view
+        const float top = (float)(cursor / columns) * rowHeight;
+        const float view = ImGui::GetWindowHeight();
+        if (top < ImGui::GetScrollY()) ImGui::SetScrollY(top);
+        else if (top + rowHeight > ImGui::GetScrollY() + view) ImGui::SetScrollY(top + rowHeight - view);
         scrollToCursor = false;
     }
     ImGuiListClipper clipper;
-    clipper.Begin(rows, CARD_HEIGHT + ImGui::GetStyle().ItemSpacing.y);
+    clipper.Begin(rows, rowHeight);
     while (clipper.Step()) {
         for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++) {
             for (int column = 0; column < columns; column++) {
                 const int index = row * columns + column;
                 if (index >= (int)results.size()) break;
                 if (column > 0) ImGui::SameLine();
-                drawCard(index, CARD_WIDTH, CARD_HEIGHT);
+                drawCard(index, width, height);
             }
         }
     }
@@ -586,7 +671,7 @@ void SoundBrowserWindow::show() {
     ImGui::SetNextWindowSize(Theme::dpi(ImVec2(760.0f, 520.0f)), ImGuiCond_FirstUseEver);
     // clear of the Hierarchy and the Inspector, the windows a card is dragged to
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.2f, viewport->WorkPos.y + 60.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.2f, viewport->WorkPos.y + Theme::dpi(60.0f)), ImGuiCond_FirstUseEver);
     // the window's keys are commands: ImGui's own Space on the clicked card would also select that card
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen, ImGuiWindowFlags_NoNavInputs)) {
         focused = false;
@@ -619,32 +704,51 @@ void SoundBrowserWindow::show() {
     } else if (indexJob) {
         ImGui::TextDisabled("Reading sounds...");
     } else if (!searchError.empty()) {
-        ImGui::TextColored(Theme::Colors::WarningText, "%s", searchError.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, searchError.c_str());
     } else if (results.empty()) {
-        ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextDisabled("%s", hint.text.empty() ? "No sounds here." : hint.text.c_str());
-        ImGui::PopTextWrapPos();
-        for (const std::string& suggestion : hint.queries) {
-            if (ImGui::SmallButton(suggestion.c_str())) {
-                std::snprintf(searchText, sizeof(searchText), "%s", suggestion.c_str());
-                resultsStale = true;
+        if (scope == SoundSearch::Scope::Project && indexEntries.empty()) {
+            const int pressed = responsive::emptyState(ICON_FA_VOLUME_HIGH, "This project has no sounds yet",
+                                                       "Drop audio files on the Project window, or take one of the sounds that come with the editor.",
+                                                       {"Show Essentials", "Show Library"});
+            if (pressed == 0) setScope(SoundSearch::Scope::Essentials);
+            else if (pressed == 1) setScope(SoundSearch::Scope::Library);
+        } else {
+            textfit::wrappedDisabled(hint.text.empty() ? "No sounds here." : hint.text.c_str());
+            responsive::Flow suggestions;
+            for (const std::string& suggestion : hint.queries) {
+                suggestions.nextButton(suggestion.c_str());
+                if (ImGui::Button(suggestion.c_str())) {
+                    std::snprintf(searchText, sizeof(searchText), "%s", suggestion.c_str());
+                    resultsStale = true;
+                }
             }
-            ImGui::SameLine();
         }
     } else {
         ImGui::TextDisabled("%zu sound(s)", totalResults);
         // a project sound's detail is the Inspector's, which follows the selection; a built-in clip has no file yet
         const SoundSearch::Entry* shown = selectedEntry();
         const bool detail = shown && shown->source != "project";
-        ImGui::BeginChild("##sound_cards", ImVec2(0.0f, detail ? -2.2f * ImGui::GetTextLineHeightWithSpacing() : 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoNavInputs);
+        // what it is and its two actions under the cards, as high as they need
+        const std::string about = detail ? textfit::wrapped(shown->description.empty() ? shown->name : shown->description, ImGui::GetContentRegionAvail().x, 2) : std::string();
+        const float detailHeight = detail ? ImGui::CalcTextSize(about.c_str()).y + ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y * 2.0f + 1.0f : 0.0f;
+        ImGui::BeginChild("##sound_cards", ImVec2(0.0f, std::max(ImGui::GetContentRegionAvail().y - detailHeight, responsive::em(CARD_HEIGHT * 0.6f))), ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoNavInputs);
         drawCards();
         ImGui::EndChild();
         if (detail) {
             ImGui::Separator();
-            ImGui::PushTextWrapPos(0.0f);
-            ImGui::TextUnformatted(shown->description.empty() ? shown->name.c_str() : shown->description.c_str());
-            if (!shown->licence.is_null()) ImGui::TextDisabled("Licence: %s  Enter imports it", shown->licence.value("id", "").c_str());
-            ImGui::PopTextWrapPos();
+            ImGui::TextUnformatted(about.c_str());
+            responsive::Flow actions;
+            const char* import = shown->inProject ? "Show in Project" : "Import";
+            actions.nextButton(import);
+            if (ImGui::Button(import)) useSelected();
+            ImGui::SetItemTooltip(shown->inProject ? "It is in the project already (Enter)" : "Copy it into the project (Enter, or drag its card)");
+            if (!shown->licence.is_null()) {
+                const std::string licence = "Licence: " + shown->licence.value("id", "");
+                actions.nextText(licence.c_str());
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("%s", licence.c_str());
+            }
         }
     }
     ImGui::End();

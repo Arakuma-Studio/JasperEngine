@@ -5,6 +5,8 @@
 // sub-selection, frame lists, particle modules).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 #include "component/InstancedMeshComponent.h"
 #include "reflect/Reflect.h"
@@ -105,7 +107,6 @@ using namespace jasperengine;
 
 void editor::InspectorWindow::drawPointsComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     RowSettings settingsInt;
-    settingsInt.secondColSize = 6 * ImGui::GetFontSize();
 
     beginTable(cpType, getLabelSize("Transparent"));
     propertyRow(RowPropertyType::Texture, cpType, "texture", "Texture", sceneProject, entities);
@@ -122,7 +123,7 @@ void editor::InspectorWindow::drawPointsComponent(ComponentType cpType, ScenePro
 
     if (entities.size() != 1) {
         separatorText("Points");
-        ImGui::TextDisabled("Select a single GameObject to edit points");
+        editor::inspectornotes::dim("Select a single GameObject to edit points");
         return;
     }
 
@@ -132,7 +133,7 @@ void editor::InspectorWindow::drawPointsComponent(ComponentType cpType, ScenePro
     separatorText("Points");
 
     beginTable(cpType, getLabelSize("Points"), "points_header");
-    propertyHeader("Points", -1, false, false);
+    propertyHeader("Points", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Point"));
     ImGui::Text("%zu", pts.points.size());
     float pointsArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Point##points_add", pointsArrowWidth)) {
@@ -166,7 +167,7 @@ void editor::InspectorWindow::drawPointsComponent(ComponentType cpType, ScenePro
     const size_t drawnPoints = std::min(pts.points.size(), maxDrawnPoints);
 
     if (drawnPoints < pts.points.size()) {
-        ImGui::TextDisabled("Showing first %zu of %zu points", drawnPoints, pts.points.size());
+        editor::inspectornotes::dim("Showing first %zu of %zu points", drawnPoints, pts.points.size());
     }
 
     for (size_t i = 0; i < drawnPoints; i++) {
@@ -242,7 +243,6 @@ void editor::InspectorWindow::drawPointsComponent(ComponentType cpType, ScenePro
 // InspectorLinesTrails.cpp, draws the rest)
 void editor::InspectorWindow::drawLineSegmentsList(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     RowSettings settingsInt;
-    settingsInt.secondColSize = 6 * ImGui::GetFontSize();
 
     beginTable(cpType, getLabelSize("Max Lines"));
     propertyRow(RowPropertyType::UInt, cpType, "maxLines", "Max Lines", sceneProject, entities, settingsInt);
@@ -250,7 +250,7 @@ void editor::InspectorWindow::drawLineSegmentsList(ComponentType cpType, ScenePr
 
     if (entities.size() != 1) {
         separatorText("Lines");
-        ImGui::TextDisabled("Select a single GameObject to edit lines");
+        editor::inspectornotes::dim("Select a single GameObject to edit lines");
         return;
     }
 
@@ -260,7 +260,7 @@ void editor::InspectorWindow::drawLineSegmentsList(ComponentType cpType, ScenePr
     separatorText("Lines");
 
     beginTable(cpType, getLabelSize("Lines"), "lines_header");
-    propertyHeader("Lines", -1, false, false);
+    propertyHeader("Lines", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Line"));
     ImGui::Text("%zu", lines.lines.size());
     float linesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Line##lines_add", linesArrowWidth)) {
@@ -390,7 +390,7 @@ void editor::InspectorWindow::drawPolygonComponent(ComponentType cpType, ScenePr
     separatorText("Vertices");
 
     beginTable(cpType, getLabelSize("Vertices"), "polygon_points_header");
-    propertyHeader("Vertices", -1, false, false);
+    propertyHeader("Vertices", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Vertex"));
     ImGui::Text("%zu", polygon.points.size());
     float polygonArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Vertex##polygon_add", polygonArrowWidth)) {
@@ -530,7 +530,7 @@ void editor::InspectorWindow::drawMeshPolygonComponent(ComponentType cpType, Sce
     separatorText("Vertices");
 
     beginTable(cpType, getLabelSize("Vertices"), "mesh_polygon_points_header");
-    propertyHeader("Vertices", -1, false, false);
+    propertyHeader("Vertices", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Vertex"));
     ImGui::Text("%zu", polygon.points.size());
     float polygonArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Vertex##mesh_polygon_add", polygonArrowWidth)) {
@@ -644,7 +644,6 @@ void editor::InspectorWindow::drawMeshPolygonComponent(ComponentType cpType, Sce
 
 void editor::InspectorWindow::drawInstancedMeshComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     RowSettings settingsUInt;
-    settingsUInt.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings fadeSettings;
     fadeSettings.help = "Instances shrink toward their base between Fade Start and Fade End, using horizontal distance in the mesh's local space, instead of popping out. Fade End must be greater than Fade Start.";
@@ -681,7 +680,7 @@ void editor::InspectorWindow::drawInstancedMeshComponent(ComponentType cpType, S
 
     if (entities.size() != 1) {
         separatorText("Instances");
-        ImGui::TextDisabled("Select a single GameObject to edit instances");
+        editor::inspectornotes::dim("Select a single GameObject to edit instances");
         return;
     }
 
@@ -702,7 +701,7 @@ void editor::InspectorWindow::drawInstancedMeshComponent(ComponentType cpType, S
 
     beginTable(cpType, getLabelSize("Instances"), "instanced_mesh_instances_header");
     prefabRowProperty = "instances";
-    propertyHeader("Instances", -1, false, false);
+    propertyHeader("Instances", -1, false, false, false, editor::inspectornotes::summaryNeed(ICON_FA_PLUS " Add Instance"));
     ImGui::Text("%zu", instmesh.instances.size());
     float instancesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
     if (drawSummaryAddButton(ICON_FA_PLUS " Add Instance##instanced_mesh_add", instancesArrowWidth)) {
@@ -871,7 +870,7 @@ void editor::InspectorWindow::drawPropertyOverridesRows(ComponentType cpType, Sc
         properties = {base, emission};
         textureSlots.push_back({"baseColorTexture", "Base Map"});
     }else{
-        ImGui::TextDisabled("%s has no manifest: set overrides by name (set_shader_uniform override, Lua MaterialPropertyBlock)", shader.c_str());
+        editor::inspectornotes::dim("%s has no manifest, so its properties are not known here: scripts set them by name (MaterialPropertyBlock)", shader.c_str());
     }
 
     auto setValues = [&](const ShaderUniformValues& changed, bool continuous){
@@ -891,7 +890,12 @@ void editor::InspectorWindow::drawPropertyOverridesRows(ComponentType cpType, Sc
     for (const ShaderManifestProperty& property : properties){
         ImGui::PushID(("override_" + property.member).c_str());
         const bool overridden = ShaderUniforms::has(values, property.member);
-        propertyHeader(property.label.empty() ? property.member : property.label);
+        using inspectorrow::Field;
+        const bool isColor = property.kind == ShaderPropertyKind::COLOR || property.kind == ShaderPropertyKind::HDRCOLOR;
+        const Field field = isColor ? Field::Color : property.kind == ShaderPropertyKind::VECTOR2 ? Field::Vector2
+                          : property.kind == ShaderPropertyKind::VECTOR3 ? Field::Vector3 : property.kind == ShaderPropertyKind::VECTOR4 ? Field::Vector4 : Field::Slider;
+        const float overrideBox = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
+        propertyHeader(property.label.empty() ? property.member : property.label, -1, false, false, false, inspectorrow::need(field) + overrideBox);
         bool on = overridden;
         if (ImGui::Checkbox("##override", &on)){
             // on: the material's (or the shader's default) value to start from
@@ -933,7 +937,7 @@ void editor::InspectorWindow::drawPropertyOverridesRows(ComponentType cpType, Sc
             if (texture.first == uniform)
                 current = &texture.second;
         }
-        propertyHeader(slotLabel);
+        propertyHeader(slotLabel, -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         bool on = current != nullptr;
         if (ImGui::Checkbox("##override", &on) && !on){
             OverrideTextures changed = textures;

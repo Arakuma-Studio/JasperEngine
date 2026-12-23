@@ -10,8 +10,13 @@
 
 #include "VisualEffectDesignerWindow.h"
 
+#include "Project.h"
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/FileDialogs.h"
+#include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vfx/VfxLibrary.h"
 #include "vfx/VfxOps.h"
@@ -107,6 +112,32 @@ namespace {
             }
         }
         return false;
+    }
+
+    // a click on an Asset row: a file of the field's kind, project-relative; "" when cancelled
+    std::string vfxPropsPickAsset(Project* project, vfx::AssetKind kind, std::string& error) {
+        if (!project) return std::string();
+        const char* name = "Assets";
+        const char* spec = "*";
+        switch (kind) {
+            case vfx::AssetKind::Texture: name = "Textures", spec = "png,jpg,jpeg,bmp,tga,webp,hdr,psd,svg"; break;
+            case vfx::AssetKind::Video: name = "Videos", spec = "mp4,m4v,mov,webm,mkv"; break;
+            case vfx::AssetKind::TextureOrVideo: name = "Textures and videos", spec = "png,jpg,jpeg,bmp,tga,webp,hdr,psd,svg,mp4,m4v,mov,webm,mkv"; break;
+            case vfx::AssetKind::TitleArt: name = "Title Art", spec = "titleart"; break;
+            case vfx::AssetKind::Shake: name = "Shake presets", spec = "shake"; break;
+            case vfx::AssetKind::Particles: name = "Particle effects", spec = "particles"; break;
+            case vfx::AssetKind::SoundEvent: name = "Sound events", spec = "soundevent"; break;
+            case vfx::AssetKind::None: break;
+        }
+        const std::string file = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), name, spec);
+        if (file.empty()) return file;
+        std::error_code ec;
+        const std::filesystem::path relative = std::filesystem::relative(FileUtils::pathFromUtf8(file), project->getProjectPath(), ec);
+        if (ec || relative.empty() || *relative.begin() == "..") {
+            error = "\"" + file + "\" is outside the project: drop it into the Project window first.";
+            return std::string();
+        }
+        return FileUtils::pathToGenericUtf8(relative);
     }
 
     // a template chip, pressed while the path is that template
@@ -304,13 +335,13 @@ void VisualEffectDesignerWindow::drawLayerProperties() {
     if (primary->type == vfx::LayerType::Particles && selection.layers.size() == 1) drawParticlesSection(primaryId);
 
     const std::vector<VfxPropertyRow> rows = vfxedit::vfxPropertyRows(doc, selection.layers, search);
-    if (rows.empty()) ImGui::TextDisabled("No field matches \"%s\".", search.c_str());
+    if (rows.empty()) textfit::wrappedDisabled(("No field matches \"" + search + "\".").c_str());
     std::string group;
     bool open = true;
     for (const VfxPropertyRow& row : rows) {
         if (row.group != group) {
             group = row.group;
-            open = ImGui::CollapsingHeader((group + "###vfx_group_" + group).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+            open = Theme::foldoutHeader((group + "###vfx_group_" + group).c_str(), ImGuiTreeNodeFlags_DefaultOpen);
             UIProbe::item("vfx_designer.properties.group." + group);
             drawGroupMenu(group);
         }
@@ -405,8 +436,12 @@ void VisualEffectDesignerWindow::drawPropertyRow(const VfxPropertyRow& row) {
                 // R66: the marker the start follows, attach and detach
                 const vfx::Layer& now = *document->doc().layers.find(primaryId);
                 if (now.start.attached()) {
-                    ImGui::TextDisabled(ICON_FA_LINK " on %s %+.3f s", now.start.marker.c_str(), now.start.offset);
-                    ImGui::SameLine();
+                    char on[96];
+                    std::snprintf(on, sizeof(on), ICON_FA_LINK " on %s %+.3f s", now.start.marker.c_str(), now.start.offset);
+                    responsive::Flow row;
+                    row.nextText(on);
+                    ImGui::TextDisabled("%s", on);
+                    row.nextSmallButton("Detach");
                     if (ImGui::SmallButton("Detach##vfx_detach")) {
                         vfx::VfxDocument next = document->doc();
                         for (const std::string& layer : selection.layers) vfxedit::detachFromMarker(next, layer);
@@ -562,8 +597,16 @@ void VisualEffectDesignerWindow::drawPropertyRow(const VfxPropertyRow& row) {
             std::string path = shown.is_string() ? shown.get<std::string>() : std::string();
             const ui::DocRowResult r = ui::docRowCustom(id.c_str(), options, [&](float width) {
                 ui::DocRowResult out;
-                ImGui::Button(((path.empty() ? std::string("None") : path) + "##asset").c_str(), ImVec2(width, 0.0f));
-                ImGui::SetItemTooltip("Drop a file from the Project window here; right-click to clear");
+                const float room = width - 2.0f * ImGui::GetStyle().FramePadding.x;
+                if (ImGui::Button((responsive::middle(path.empty() ? std::string("None") : path, room) + "##asset").c_str(), ImVec2(width, 0.0f))) {
+                    const std::string picked = vfxPropsPickAsset(project, field.assetKind, statusMessage);
+                    if (!picked.empty()) {
+                        path = picked;
+                        out.phase = ui::EditPhase::Applied;
+                        out.kind = ui::DocRowResult::Kind::Set;
+                    }
+                }
+                ImGui::SetItemTooltip("%s%sClick to pick a file, or drop one from the Project window; right-click to clear", path.c_str(), path.empty() ? "" : "\n");
                 if (vfxPropsDroppedPath(path)) {
                     out.phase = ui::EditPhase::Applied;
                     out.kind = ui::DocRowResult::Kind::Set;
@@ -685,8 +728,8 @@ void VisualEffectDesignerWindow::drawParticlesSection(const std::string& layerId
     const vfx::Layer* layer = document->doc().layers.find(layerId);
     if (!layer) return;
     ImGui::SeparatorText("Emitter");
-    if (!layer->effect.empty()) ImGui::TextDisabled("%s", layer->effect.c_str());
-    else if (layer->inlineEmitter.is_object()) ImGui::TextDisabled("Inline emitter (saved in this effect)");
+    if (!layer->effect.empty()) responsive::pathText(layer->effect.c_str(), 0.0f, true);
+    else if (layer->inlineEmitter.is_object()) textfit::wrappedDisabled("Inline emitter (saved in this effect)");
     else ImGui::TextColored(Theme::Colors::WarningText, "No emitter");
     if (ImGui::Button(ICON_FA_FIRE " Open in Particle Effect")) {
         std::string error;
@@ -699,7 +742,7 @@ void VisualEffectDesignerWindow::drawParticlesSection(const std::string& layerId
 void VisualEffectDesignerWindow::drawDocumentProperties() {
     const vfx::VfxDocument& doc = document->doc();
     // ---- the effect
-    if (ImGui::CollapsingHeader("Effect###vfx_doc_effect", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Effect###vfx_doc_effect", ImGuiTreeNodeFlags_DefaultOpen)) {
         ui::DocRowOptions options;
         options.label = "Duration";
         options.uiMin = 0.1;
@@ -736,8 +779,9 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
         }
         UIProbe::item("vfx_designer.properties.row.loop");
         int seed = (int)document->doc().seed;
-        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-        if (ImGui::InputInt("Seed##vfx_doc_seed", &seed, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue) && seed >= 0) {
+        responsive::Form form(8.0f, 6.0f);
+        form.row("Seed");
+        if (ImGui::InputInt("##vfx_doc_seed", &seed, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue) && seed >= 0) {
             vfx::VfxDocument next = document->doc();
             next.seed = (uint32_t)seed;
             commit(next, "Set Visual Effect Seed");
@@ -758,12 +802,15 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
     };
 
     // ---- markers (R3, R66)
-    if (ImGui::CollapsingHeader("Markers###vfx_doc_markers", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Markers###vfx_doc_markers", ImGuiTreeNodeFlags_DefaultOpen)) {
         for (const auto& marker : document->doc().markers) {
             ImGui::PushID(marker.id.c_str());
             char name[64];
             std::snprintf(name, sizeof(name), "%s", marker.id.c_str());
-            ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+            // name, time and the bin share the row whatever its width
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
+            const float fields = std::min(ImGui::GetContentRegionAvail().x - textfit::buttonWidth(ICON_FA_TRASH_CAN) - 2.0f * gap, responsive::em(20.0f));
+            ImGui::SetNextItemWidth(std::floor(fields * 0.55f));
             if (ImGui::InputText("##name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue) && name[0] && marker.id != name) {
                 timelinebars::Edit rename;
                 rename.phase = ui::EditPhase::Applied;
@@ -777,7 +824,7 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
             }
             ImGui::SameLine();
             float time = marker.value.time;
-            ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+            ImGui::SetNextItemWidth(std::floor(fields * 0.45f));
             if (ImGui::DragFloat("##time", &time, 0.005f, 0.0f, document->doc().duration, "%.3f s")) {
                 vfxedit::setMarkerTime(edit("Move Marker " + marker.id, "marker." + marker.id), marker.id, time);
             }
@@ -796,16 +843,18 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
     }
 
     // ---- gradient roles (R6)
-    if (ImGui::CollapsingHeader("Gradient Roles###vfx_doc_roles", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Gradient Roles###vfx_doc_roles", ImGuiTreeNodeFlags_DefaultOpen)) {
         for (const auto& role : document->doc().gradients) {
             ImGui::PushID(role.id.c_str());
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(role.id.c_str());
-            ImGui::SameLine(Theme::dpi(90.0f));
+            const float start = ImGui::GetCursorPosX();
+            const float label = std::min(responsive::em(6.0f), std::floor(ImGui::GetContentRegionAvail().x * 0.35f));
+            textfit::text(role.id.c_str(), label);
+            ImGui::SameLine(start + label + ImGui::GetStyle().ItemInnerSpacing.x);
             Gradient gradient = role.value;
             ui::GradientFieldOptions options;
             options.label = role.id.c_str();
-            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - Theme::dpi(28.0f));
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - textfit::buttonWidth(ICON_FA_TRASH_CAN) - ImGui::GetStyle().ItemSpacing.x);
             const ui::EditPhase phase = ui::gradientField("##ramp", gradient, options);
             if (phase == ui::EditPhase::Begin) {
                 ui::beginFieldEdit(nullptr, role.id.c_str());
@@ -827,12 +876,13 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
     }
 
     // ---- exposed parameters (R8)
-    if (ImGui::CollapsingHeader("Exposed Parameters###vfx_doc_exposed")) {
+    if (Theme::foldoutHeader("Exposed Parameters###vfx_doc_exposed")) {
         for (const auto& entry : document->doc().exposed) {
             ImGui::PushID(entry.id.c_str());
             const vfx::Exposed& exposed = entry.value;
             ImGui::AlignTextToFramePadding();
-            ImGui::Text("%s (%s)", entry.id.c_str(), exposed.unknownType.empty() ? vfx::exposedTypeKey(exposed.type) : exposed.unknownType.c_str());
+            const std::string about = entry.id + " (" + (exposed.unknownType.empty() ? std::string(vfx::exposedTypeKey(exposed.type)) : exposed.unknownType) + ")";
+            textfit::text(about.c_str(), ImGui::GetContentRegionAvail().x - textfit::buttonWidth(ICON_FA_TRASH_CAN) - ImGui::GetStyle().ItemSpacing.x);
             ImGui::SameLine();
             if (ImGui::SmallButton(ICON_FA_TRASH_CAN)) edit("Remove Exposed Parameter " + entry.id, std::string()).exposed.erase(entry.id);
             if (exposed.type == vfx::ExposedType::Float && exposed.unknownType.empty()) {
@@ -861,6 +911,7 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
                 }
                 ImGui::PopID();
             }
+            if (exposed.type != vfx::ExposedType::Gradient) ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, responsive::em(20.0f)));
             if (exposed.type != vfx::ExposedType::Gradient && ImGui::BeginCombo("##add_target", "Add Target...")) {
                 for (const auto& layer : document->doc().layers) {
                     if (!layer.value.known()) continue;
@@ -880,6 +931,7 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
             ImGui::PopID();
         }
         static const char* const types[] = {"Float", "Color", "Gradient"};
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, responsive::em(20.0f)));
         if (ImGui::BeginCombo("##vfx_add_exposed", ICON_FA_PLUS " Add Parameter")) {
             for (int i = 0; i < 3; i++) {
                 if (!ImGui::Selectable(types[i])) continue;
@@ -900,12 +952,12 @@ void VisualEffectDesignerWindow::drawDocumentProperties() {
     }
 
     // ---- paths: a click shows a path's rows
-    if (ImGui::CollapsingHeader("Paths###vfx_doc_paths", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Paths###vfx_doc_paths", ImGuiTreeNodeFlags_DefaultOpen)) {
         for (const auto& path : document->doc().paths) {
             if (ImGui::Selectable((path.id + "##vfx_path").c_str(), false)) selection.selectPath(path.id);
             UIProbe::item("vfx_designer.properties.path." + path.id);
         }
-        if (document->doc().paths.empty()) ImGui::TextDisabled("No path yet: Draw Path in the viewport, or pick a template.");
+        if (document->doc().paths.empty()) textfit::wrappedDisabled("No path yet: Draw Path in the viewport, or pick a template.");
     }
 
     if (pending) commit(*pending, pendingStep, pendingKey);
@@ -924,9 +976,11 @@ void VisualEffectDesignerWindow::drawPathProperties() {
     ImGui::SameLine();
     ImGui::Text("Path %s", id.c_str());
     // R73: templates are one click
+    responsive::Flow row;
+    row.nextText("Template:");
     ImGui::TextDisabled("Template:");
     for (const vfx::PathTemplateDesc& desc : vfx::pathTemplates()) {
-        ImGui::SameLine();
+        row.nextSmallButton(desc.label);
         if (vfxDesignerTemplateButton(desc.label, path->templateKey == desc.key)) {
             const nlohmann::ordered_json ops = nlohmann::ordered_json::array({{{"op", "set_path"}, {"id", id}, {"template", desc.key}}});
             std::string error;
@@ -935,11 +989,12 @@ void VisualEffectDesignerWindow::drawPathProperties() {
         }
     }
     if (const vfx::PathTemplateDesc* desc = path->isTemplate() ? vfx::findPathTemplate(path->templateKey) : nullptr) {
+        responsive::Form form(8.0f, 6.0f);
         for (const vfx::PathParamDesc& param : desc->params) {
             float value = vfx::pathParam(*path, param.key);
-            ImGui::SetNextItemWidth(-Theme::dpi(110.0f));
+            form.row(param.label);
             const float speed = std::max(0.001f, (param.maxValue - param.minValue) / 200.0f);
-            if (ImGui::DragFloat(param.label, &value, speed, param.minValue, param.maxValue, param.whole ? "%.0f" : "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+            if (ImGui::DragFloat((std::string("##") + param.label).c_str(), &value, speed, param.minValue, param.maxValue, param.whole ? "%.0f" : "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
                 vfx::VfxDocument next = doc;
                 vfx::setPathParam(*next.paths.find(id), param.key, value);
                 commit(next, std::string("Change Path ") + param.label, "path." + id + "." + param.key);
@@ -970,6 +1025,7 @@ void VisualEffectDesignerWindow::drawPathProperties() {
             return;
         }
     }
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, responsive::em(20.0f)));
     if (ImGui::BeginCombo("##vfx_attach_layer", "Attach a layer...")) {
         for (const auto& layer : doc.layers) {
             if (!layer.value.known() || !vfx::layerTakesPlacement(layer.value.type)) continue;

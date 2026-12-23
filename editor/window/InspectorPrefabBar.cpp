@@ -7,6 +7,9 @@
 // overridden values in bold with a blue bar in the margin, added components with a "+"
 // badge, removed ones as "(Removed)" entries, and the Apply / Revert context menus.
 
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "InspectorWindow.h"
 #include "util/TextFit.h"
 #include "component/PrefabComponent.h"
@@ -294,32 +297,36 @@ void editor::InspectorWindow::drawPrefabPropertyLabel(const std::string& label){
     if (overridden){
         ImGui::PushFont(App::getBoldFont(), 0.0f);
     }
-    // the label column can be narrower than the label (beginTable caps it): an ellipsis, the whole
-    // label in a tooltip, and room kept for the reset arrow beside it
-    editor::textfit::text(label.c_str(), std::max(ImGui::GetFontSize(), ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(ICON_FA_ROTATE_LEFT).x - 6.0f));
+    inspectorrow::label(label.c_str());
     if (overridden){
         ImGui::PopFont();
         drawPrefabOverrideBar(cellMin.y, cellMax.y);
     }
-    // S29: differs from the version control baseline (its own menu unless the prefab's is shown)
-    const bool vcsChanged = !property.empty() && drawVcsPropertyMarker(property, cellMin, cellMax, !overridden);
-    if (!overridden){
+    const bool hasRow = prefabRow.sceneProject && !property.empty();
+    // S29: differs from the version control baseline
+    const bool vcsChanged = hasRow && drawVcsPropertyMarker(property, cellMin, cellMax, false);
+    if (!hasRow){
         return;
     }
-    // Unity: a right click on an overridden value offers Apply and Revert
+    // a right click on the label: the value's Copy and Paste, and what Unity offers on an
+    // overridden one (Apply and Revert)
     const std::string popupId = "##prefab_property_menu_" + property;
     if (ImGui::IsMouseHoveringRect(cellMin, cellMax) && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
         ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem)){
         ImGui::OpenPopup(popupId.c_str());
     }
-    if (ImGui::IsMouseHoveringRect(cellMin, cellMax) && !ImGui::IsPopupOpen(popupId.c_str())){
+    if (overridden && ImGui::IsMouseHoveringRect(cellMin, cellMax) && !ImGui::IsPopupOpen(popupId.c_str())){
         ImGui::SetItemTooltip("Overridden in this Prefab instance. Right click to apply or revert.");
     }
     // the menu stays usable on a running scene's selection (Revert only, Apply waits for Stop)
     ImGui::BeginDisabled(false);
     if (ImGui::BeginPopup(popupId.c_str())){
         ImGui::TextDisabled("%s", label.c_str());
-        drawPrefabApplyRevertItems(prefabRow.sceneProject, prefabRow.entities, prefabRow.type, property, 0, prefabRow.readOnly);
+        ImGui::Separator();
+        drawRowValueItems(property);
+        if (overridden){
+            drawPrefabApplyRevertItems(prefabRow.sceneProject, prefabRow.entities, prefabRow.type, property, 0, prefabRow.readOnly);
+        }
         const vcs::scene::ObjectDiff* vcsObject = nullptr;
         const vcs::scene::ComponentDiff* vcsComponent = nullptr;
         if (const vcs::scene::PropertyDiff* vcsProperty = vcsChanged ?
@@ -434,8 +441,7 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
                 missing ? missing->path.c_str() : "", missing && !missing->guid.empty() ? missing->guid.c_str() : "none");
         }
         if (missing && !missing->path.empty()) {
-            ImGui::SameLine(0.0f, gap);
-            ImGui::TextDisabled("%s", missing->path.c_str());
+            responsive::pathText(missing->path.c_str(), 0.0f, true);
         }
         return;
     }
@@ -489,7 +495,12 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
     const bool showOverrides = oneInstance && !mixedAsset;
     const float buttonsWidth = ImGui::CalcTextSize(openLabel).x + ImGui::CalcTextSize(selectLabel).x + ImGui::CalcTextSize(overridesLabel).x +
         style.FramePadding.x * 6.0f + style.ItemInnerSpacing.x * 2.0f;
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX() + gap, ImGui::GetWindowContentRegionMax().x - buttonsWidth));
+    // at the right end of the title's line, or on one of their own when both do not fit
+    const float left = ImGui::GetCursorScreenPos().x;
+    const float right = left + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + gap + buttonsWidth <= right) {
+        ImGui::SameLine(0.0f, right - buttonsWidth - ImGui::GetItemRectMax().x);
+    }
 
     // Open: Prefab Mode on the asset, in the context of this instance (Unity's Open on an
     // instance); several instances of one prefab open it in isolation
@@ -550,8 +561,9 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
         ImGui::SetItemTooltip("Base Prefab: %s\nClick to select it in the Project window", basePath.generic_string().c_str());
         const std::filesystem::path deeper = project->getPrefabFileBase(basePath);
         if (!deeper.empty()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(a variant of %s)", deeper.stem().string().c_str());
+            const std::string deeperText = "(a variant of " + deeper.stem().string() + ")";
+            textfit::flowNext(ImGui::CalcTextSize(deeperText.c_str()).x, right);
+            textfit::wrappedDisabled(deeperText.c_str());
         }
     }
 }

@@ -11,6 +11,7 @@
 #include "animation/ClipReport.h"
 #include "animation/ClipStatistics.h"
 #include "pool/AnimationClipPool.h"
+#include "window/AnimationStatisticsWindow.h"
 
 #include <cmath>
 #include <filesystem>
@@ -507,6 +508,18 @@ TEST(ClipStatistics, RowsPrintTheReportAndTheRecord){
     EXPECT_EQ(totals.loadedBytes, first.report.runtimeBytes);
     EXPECT_EQ(totals.unusedClips, 1u);
     EXPECT_EQ(totals.unusedBytes, second.report.runtimeBytes);
+
+    // a click on a header of Animation Statistics: by that column, either way
+    using Statistics = jasperengine::editor::AnimationStatisticsWindow;
+    first.name = "Run";
+    second.name = "Attack";
+    std::vector<anim::ClipStatRow> rows = {first, second};
+    Statistics::sortRows(rows, Statistics::Column::Clip, false);
+    EXPECT_EQ(rows[0].name, "Attack");
+    Statistics::sortRows(rows, Statistics::Column::Users, true);
+    EXPECT_EQ(rows[0].name, "Run") << "the most used first";
+    Statistics::sortRows(rows, Statistics::Column::Loaded, false);
+    EXPECT_EQ(rows[0].name, "Attack");
     std::filesystem::remove_all(root);
 }
 

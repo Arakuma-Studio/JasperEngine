@@ -24,6 +24,14 @@ namespace jasperengine::editor {
     class Project;
 }
 
+namespace jasperengine::editor::responsive {
+    class Flow;
+}
+
+namespace jasperengine::vfx {
+    struct PathTemplateDesc;
+}
+
 namespace jasperengine::editor::vfxedit {
 
     class VisualEffectDocument;
@@ -69,8 +77,8 @@ namespace jasperengine::editor::vfxedit {
         Tool tool() const;
         void setPlane(Plane plane);
         Plane plane() const;
-        // the tool and plane buttons, drawn by the window in its toolbar row
-        void drawToolbar(const VfxDesignerContext& context);
+        // the tool and plane buttons and the path templates, on the window's toolbar row
+        void drawToolbar(const VfxDesignerContext& context, responsive::Flow& row);
         // Called right after VfxPreviewStage::draw, over the stage image: draws handles and the
         // gizmo, runs the active gesture, commits on release. True while it owns the pointer (the
         // window then disables the stage's navigation).
@@ -92,6 +100,8 @@ namespace jasperengine::editor::vfxedit {
         const Stroke& lastStroke() const;
 
     private:
+        void addTemplate(const VfxDesignerContext& context, const vfx::PathTemplateDesc& desc);
+
         struct Impl;
         std::unique_ptr<Impl> impl;
     };

@@ -20,6 +20,8 @@
 #include "render/TextureRender.h"
 #include "texture/TextureData.h"
 #include "util/QaChecks.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vfx/VfxLibrary.h"
 #include "vfx/VfxOps.h"
@@ -373,10 +375,13 @@ bool VisualEffectDesignerWindow::applyFix(int index, std::string* error) {
 
 void VisualEffectDesignerWindow::drawChecks() {
     if (!document) return;
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    responsive::Flow row;
+    const float framesWidth = responsive::em(6.0f);
+    row.next(framesWidth + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Frames").x);
+    ImGui::SetNextItemWidth(framesWidth);
     ImGui::SliderInt("Frames##vfx_checks_frames", &checksFrames, 0, vfxedit::VfxPreviewRequest::MAX_FRAMES);
     ImGui::SetItemTooltip("0: the report alone, from the document (the checks that need pixels SKIP)");
-    ImGui::SameLine();
+    row.nextButton(ICON_FA_LIST_CHECK " Run Checks");
     ImGui::BeginDisabled(checksPending);
     if (ImGui::Button(ICON_FA_LIST_CHECK " Run Checks")) {
         std::string error;
@@ -385,19 +390,18 @@ void VisualEffectDesignerWindow::drawChecks() {
     ImGui::EndDisabled();
     UIProbe::item("vfx_designer.checks.run");
     if (checksPending) {
-        ImGui::SameLine();
+        row.nextText("Rendering...");
         ImGui::TextDisabled("Rendering...");
     }
-    if (!checksError.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", checksError.c_str());
+    if (!checksError.empty()) textfit::wrappedColored(Theme::Colors::ErrorText, checksError.c_str());
     if (!checksReport.is_object()) {
-        ImGui::TextDisabled("Run the checks: the same filmstrip and rows as preview_vfx.");
+        textfit::wrappedDisabled("Renders a filmstrip of the effect and measures it: brightness, coverage, timing and cost, each with its fix when there is one.");
         return;
     }
     const std::string verdict = checksReport.value("verdict", "");
     ImGui::TextColored(vfxDesignerStatusColor(verdict), "%s", verdict.c_str());
-    ImGui::SameLine();
-    ImGui::TextDisabled("seed %s, state_hash %s", checksReport.value("seed", Json(0)).dump().c_str(), checksReport.value("state_hash", "").c_str());
-    if (checksRev != document->rev()) ImGui::TextColored(Theme::Colors::WarningText, "The effect changed since this run: run the checks again.");
+    ImGui::SetItemTooltip("Seed %s, state hash %s", checksReport.value("seed", Json(0)).dump().c_str(), checksReport.value("state_hash", "").c_str());
+    if (checksRev != document->rev()) textfit::wrappedColored(Theme::Colors::WarningText, "The effect changed since this run: run the checks again.");
     if (!filmstrip.empty() && filmstripPixels) {
         if (TextureRender* render = filmstrip.getRender()) {
             const float available = ImGui::GetContentRegionAvail().x;
@@ -407,31 +411,48 @@ void VisualEffectDesignerWindow::drawChecks() {
         }
     }
     const std::vector<ParticleChecksPanel::Row> rows = ParticleChecksPanel::rowsOf(checksReport);
-    if (rows.empty() || !ImGui::BeginTable("##vfx_checks_rows", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) return;
-    ImGui::TableSetupColumn("Check");
-    ImGui::TableSetupColumn("Status");
-    ImGui::TableSetupColumn("Measured / Why");
-    ImGui::TableSetupColumn("##fix", ImGuiTableColumnFlags_WidthFixed);
-    ImGui::TableHeadersRow();
     int fixClicked = -1;
-    for (const ParticleChecksPanel::Row& row : rows) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.id.c_str());
-        UIProbe::item("vfx_designer.checks.row." + row.id);
-        ImGui::TableNextColumn();
-        ImGui::TextColored(vfxDesignerStatusColor(row.status), "%s", row.status.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextWrapped("%s%s%s", row.measured.c_str(), row.detail.empty() ? "" : " - ", row.detail.c_str());
-        ImGui::TableNextColumn();
-        if (row.fix >= 0) {
-            ImGui::PushID(row.id.c_str());
-            if (ImGui::SmallButton("Fix")) fixClicked = row.fix;
-            ImGui::PopID();
-            UIProbe::item("vfx_designer.checks.fix." + row.id);
+    auto fixButton = [&fixClicked](const ParticleChecksPanel::Row& check) {
+        ImGui::PushID(check.id.c_str());
+        if (ImGui::SmallButton("Fix")) fixClicked = check.fix;
+        ImGui::PopID();
+        UIProbe::item("vfx_designer.checks.fix." + check.id);
+    };
+    auto why = [](const ParticleChecksPanel::Row& check) { return check.measured + (check.detail.empty() || check.measured.empty() ? "" : " - ") + check.detail; };
+    if (ImGui::GetContentRegionAvail().x < responsive::em(30.0f)) {
+        // no room for columns: a line for the check, its reason under it
+        for (const ParticleChecksPanel::Row& check : rows) {
+            ImGui::TextColored(vfxDesignerStatusColor(check.status), "%s", check.status.c_str());
+            ImGui::SameLine();
+            const float fix = check.fix >= 0 ? textfit::buttonWidth("Fix") + ImGui::GetStyle().ItemSpacing.x : 0.0f;
+            textfit::text(check.id.c_str(), std::max(1.0f, ImGui::GetContentRegionAvail().x - fix));
+            UIProbe::item("vfx_designer.checks.row." + check.id);
+            if (check.fix >= 0) {
+                ImGui::SameLine();
+                fixButton(check);
+            }
+            if (const std::string text = why(check); !text.empty()) textfit::wrappedDisabled(text.c_str());
         }
+    } else if (!rows.empty() && ImGui::BeginTable("##vfx_checks_rows", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Check");
+        ImGui::TableSetupColumn("Status");
+        ImGui::TableSetupColumn("Measured / Why", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("##fix");
+        ImGui::TableHeadersRow();
+        for (const ParticleChecksPanel::Row& check : rows) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(check.id.c_str());
+            UIProbe::item("vfx_designer.checks.row." + check.id);
+            ImGui::TableNextColumn();
+            ImGui::TextColored(vfxDesignerStatusColor(check.status), "%s", check.status.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextWrapped("%s", why(check).c_str());
+            ImGui::TableNextColumn();
+            if (check.fix >= 0) fixButton(check);
+        }
+        ImGui::EndTable();
     }
-    ImGui::EndTable();
     if (fixClicked >= 0) {
         std::string error;
         if (!applyFix(fixClicked, &error)) statusMessage = error;

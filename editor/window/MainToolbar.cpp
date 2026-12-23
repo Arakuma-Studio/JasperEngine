@@ -18,9 +18,12 @@
 #include "recorder/RecordInput.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "window/dialog/EditorSettingsWindow.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace jasperengine;
 
@@ -29,7 +32,17 @@ namespace {
     // Unity's play mode tint for the Play/Pause buttons
     const ImVec4 PLAY_ACTIVE = ImVec4(0.24f, 0.45f, 0.70f, 1.00f);
     const ImVec4 PLAY_ACTIVE_HOVERED = ImVec4(0.30f, 0.52f, 0.78f, 1.00f);
-    constexpr const char* LAYOUT_BUTTON_LABEL = "Layout " ICON_FA_CARET_DOWN "##MainLayout";
+
+    // What stays in a narrow window, the highest longest: Play, Pause and Step always
+    constexpr int PIN = 1000;
+    constexpr int TOOL = 400;
+    constexpr int RECORD = 300;
+    constexpr int SPACE = 200;
+    constexpr int PHYSICS = 180;
+    constexpr int BADGE = 150;
+    constexpr int LAYOUT = 100;
+    constexpr int SEARCH = 60;
+    constexpr int SCRIPT = 50;
 
     bool isRunningState(editor::ScenePlayState state) {
         return state == editor::ScenePlayState::PLAYING || state == editor::ScenePlayState::PAUSED;
@@ -52,36 +65,11 @@ namespace {
 editor::MainToolbar::MainToolbar(Project* project): project(project), scriptBadge(project) {
 }
 
-float editor::MainToolbar::toolsStripWidth(float rowHeight) const {
-    const auto items = EditorScripts::get().itemsFor("toolbar");
-    if (items.empty()) return 0.0f;
-    const ImGuiStyle& style = ImGui::GetStyle();
-    float width = 0.0f;
-    for (const EditorMenuItem* item : items) {
-        width += (item->iconGlyph ? rowHeight : ImGui::CalcTextSize(item->path.c_str()).x + style.FramePadding.x * 2.0f) + style.ItemSpacing.x;
-    }
-    return width + style.ItemSpacing.x;
-}
-
-void editor::MainToolbar::drawToolsStrip(float rowHeight) {
-    const auto items = EditorScripts::get().itemsFor("toolbar");
-    if (items.empty()) return;
-    for (const EditorMenuItem* item : items) {
-        ImGui::SameLine();
-        ImGui::PushID(item->id.c_str());
-        // a Font Awesome icon by name (icon=magnet), else the label
-        const char* glyph = item->iconGlyph;
-        const bool pressed = glyph ? ImGui::Button(glyph, ImVec2(rowHeight, rowHeight)) : ImGui::Button(item->path.c_str(), ImVec2(0.0f, rowHeight));
-        const std::string tooltip = item->tooltip.empty() ? item->path : item->tooltip;
-        ImGui::SetItemTooltip("%s", tooltip.c_str());
-        if (pressed) {
-            EditorMenuRunContext context;
-            context.sceneId = project->getSelectedSceneId();
-            for (Entity entity : project->getSelectedEntities(context.sceneId)) context.selection.push_back(entity);
-            EditorScripts::get().runFromMenu(item->id, context);
-        }
-        ImGui::PopID();
-    }
+void editor::MainToolbar::runScriptTool(const std::string& id) {
+    EditorMenuRunContext context;
+    context.sceneId = project->getSelectedSceneId();
+    for (Entity entity : project->getSelectedEntities(context.sceneId)) context.selection.push_back(entity);
+    EditorScripts::get().runFromMenu(id, context);
 }
 
 //=== Play mode ===
@@ -332,165 +320,74 @@ void editor::MainToolbar::drawRecordInput(float rowHeight) {
             case Button::Disabled: ImGui::SetTooltip("Record Input starts with Play: stop, turn it on, press Play"); break;
         }
     }
-    ImGui::SameLine();
+    ImGui::SameLine(0.0f, Theme::dpi(1.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
     if (ImGui::Button(ICON_FA_CARET_DOWN "##Record Input Menu", ImVec2(Theme::dpi(16.0f), rowHeight))) ImGui::OpenPopup("RecordInputMenu");
     ImGui::PopStyleVar();
     ImGui::SetItemTooltip("Record Input menu");
     if (ImGui::BeginPopup("RecordInputMenu")) {
-        const bool playing = isInPlayMode();
-        if (ImGui::MenuItem("Replay Input...", nullptr, false, !playing && canTogglePlay())) replayInput();
-        if (ImGui::MenuItem("Capture Screenshots...", nullptr, false, !playing)) recordinput::CaptureScreenshotsDialog::get().open("");
-        if (ImGui::MenuItem("Open Recordings Folder")) {
-            const std::filesystem::path folder = recordinput::recordingsFolder(project->getProjectPath());
-            std::error_code ec;
-            std::filesystem::create_directories(folder, ec);
-            EditorSettingsWindow::openInFileManager(folder);
-        }
-        if (input.writePendingFailed() && ImGui::MenuItem("Retry Saving Recording")) input.retryWrite();
-        ImGui::Separator();
-        if (ImGui::MenuItem("Record Input Settings...")) Backend::getApp().getEditorSettingsWindow().open(project, "Play Mode");
+        recordInputItems();
         ImGui::EndPopup();
     }
+}
+
+float editor::MainToolbar::recordInputWidth() const {
+    const recordinput::RecordInput& input = recordinput::RecordInput::get();
+    // recording, the button says how long and how much
+    const float button = input.buttonState() == recordinput::RecordInput::Button::Recording
+        ? textfit::buttonWidth((std::string(ICON_FA_CIRCLE_DOT " ") + input.recordingLabel()).c_str()) : Theme::dpi(34.0f);
+    return button + Theme::dpi(17.0f);
+}
+
+void editor::MainToolbar::recordInputItems() {
+    recordinput::RecordInput& input = recordinput::RecordInput::get();
+    const bool playing = isInPlayMode();
+    if (ImGui::MenuItem("Replay Input...", nullptr, false, !playing && canTogglePlay())) replayInput();
+    if (ImGui::MenuItem("Capture Screenshots...", nullptr, false, !playing)) recordinput::CaptureScreenshotsDialog::get().open("");
+    if (ImGui::MenuItem("Open Recordings Folder")) {
+        const std::filesystem::path folder = recordinput::recordingsFolder(project->getProjectPath());
+        std::error_code ec;
+        std::filesystem::create_directories(folder, ec);
+        EditorSettingsWindow::openInFileManager(folder);
+    }
+    if (input.writePendingFailed() && ImGui::MenuItem("Retry Saving Recording")) input.retryWrite();
+    ImGui::Separator();
+    if (ImGui::MenuItem("Record Input Settings...")) Backend::getApp().getEditorSettingsWindow().open(project, "Play Mode");
 }
 
 //=== Drawing ===
 
-void editor::MainToolbar::drawTools(float rowHeight) {
-    const ImVec2 buttonSize(Theme::dpi(30.0f), rowHeight);
-    const Tool current = getTool();
+namespace {
 
-    struct ToolButton {
-        Tool tool;
-        const char* icon;
-        const char* command;    // its catalog command: the tooltip's name and shortcut
+    // One tool of the bar: drawn in it, or an entry of the "»" menu when the window has no room
+    struct BarItem {
+        float width = 0.0f;
+        int priority = 0;
+        float gap = 0.0f;                   // before it
+        std::function<void()> draw;
+        std::function<void()> menu;
     };
-    const ToolButton buttons[] = {
-        { Tool::Hand, ICON_FA_HAND "##ToolHand", "tools.hand" },
-        { Tool::Move, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT "##ToolMove", "tools.move" },
-        { Tool::Rotate, ICON_FA_ROTATE "##ToolRotate", "tools.rotate" },
-        { Tool::Scale, ICON_FA_UP_RIGHT_AND_DOWN_LEFT_FROM_CENTER "##ToolScale", "tools.scale" },
-        { Tool::Rect, ICON_FA_VECTOR_SQUARE "##ToolRect", "tools.rect" },
-    };
-    const CommandCatalog& catalog = CommandCatalog::editor();
-    auto commandTooltip = [&catalog](const char* id) {
-        const CommandDef* def = catalog.find(id);
+
+    std::string commandTooltip(const char* id) {
+        const editor::CommandCatalog& catalog = editor::CommandCatalog::editor();
+        const editor::CommandDef* def = catalog.find(id);
         if (!def) return std::string(id);
         std::string text = catalog.tooltip(id, def->name);
         if (!def->description.empty()) text += "\n" + def->description;
         return text;
-    };
-
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Theme::dpi(1.0f), 0.0f));
-    for (size_t i = 0; i < IM_ARRAYSIZE(buttons); i++) {
-        if (i > 0) ImGui::SameLine();
-        const ToolButton& button = buttons[i];
-        ImGui::BeginDisabled(!canUseTool(button.tool));
-        if (toolbarButton(button.icon, current == button.tool, buttonSize)) {
-            setTool(button.tool);
-        }
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip("%s", commandTooltip(button.command).c_str());
     }
-    ImGui::PopStyleVar();
 
-    // Physics (G), a modifier on the transform tools, and its panel
-    ImGui::SameLine(0, Theme::dpi(6.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Theme::dpi(1.0f), 0.0f));
-    // where physics can't work (2D, camera preview, Play) it can still be turned off
-    ImGui::BeginDisabled(!physicsMode && !canUsePhysics());
-    if (toolbarButton(ICON_FA_MAGNET "##ToolPhysics", physicsMode, buttonSize, &Theme::Colors::PhysicsAccent, &Theme::Colors::PhysicsAccentHovered)) {
-        togglePhysicsMode();
+    // why a greyed-out tool does nothing now, under its tooltip
+    std::string withReason(std::string text, bool disabled, const char* reason) {
+        if (disabled && reason && *reason) text += std::string("\n") + reason;
+        return text;
     }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Physics (G)\nMove, Rotate and Scale push the selection through a physics\n"
-                          "simulation: it slides along and stops at what it touches, then settles.\n"
-                          "Hold Space to drop, Shift-drag a selected object to snap, Esc to cancel.\n"
-                          "3D scenes, not in Play mode.");
-    ImGui::SameLine();
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
-    if (ImGui::Button(ICON_FA_CARET_DOWN "##PhysicsPanel", ImVec2(Theme::dpi(16.0f), rowHeight))) {
-        Backend::getApp().getPhysicsPlacementWindow()->open();
+
+    void commandItem(const char* label, const char* id, bool checked, bool enabled, const std::function<void()>& run) {
+        const std::string shortcut = editor::CommandCatalog::editor().menuShortcutText(id);
+        if (ImGui::MenuItem(label, shortcut.empty() ? nullptr : shortcut.c_str(), checked, enabled)) run();
     }
-    ImGui::PopStyleVar();
-    ImGui::SetItemTooltip("Physics Placement settings");
-    ImGui::PopStyleVar();
 
-    // Global/Local handle orientation (Unity: X)
-    ImGui::SameLine(0, Theme::dpi(10.0f));
-    const SceneProject* sceneProject = project->getSelectedScene();
-    const bool rectTool = current == Tool::Rect;
-    const bool multiple = sceneProject && sceneProject->sceneRender && sceneProject->sceneRender->isMultipleEntitesSelected();
-    const bool global = isGlobalTransform();
-    const char* label = global ? ICON_FA_GLOBE " Global##ToolSpace" : ICON_FA_CUBE " Local##ToolSpace";
-    ImGui::BeginDisabled(!sceneProject || rectTool || multiple || !canUseTool(Tool::Hand));
-    if (ImGui::Button(label, ImVec2(Theme::dpi(78.0f), rowHeight))) {
-        toggleGlobalTransform();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", commandTooltip("tools.toggleGlobalLocal").c_str());
-}
-
-void editor::MainToolbar::drawPlayControls(float rowHeight) {
-    const ImVec2 buttonSize(Theme::dpi(34.0f), rowHeight);
-    const bool inPlayMode = isInPlayMode();
-    const bool paused = isPaused();
-
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(Theme::dpi(1.0f), 0.0f));
-
-    ImGui::BeginDisabled(!canTogglePlay());
-    if (toolbarButton(ICON_FA_PLAY "##MainPlay", inPlayMode, buttonSize, &PLAY_ACTIVE, &PLAY_ACTIVE_HOVERED)) {
-        togglePlay();
-    }
-    ImGui::EndDisabled();
-    const CommandCatalog& catalog = CommandCatalog::editor();
-    ImGui::SetItemTooltip("%s", catalog.tooltip("edit.play", inPlayMode ? "Stop" : "Play").c_str());
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!canPause());
-    if (toolbarButton(ICON_FA_PAUSE "##MainPause", paused, buttonSize, &PLAY_ACTIVE, &PLAY_ACTIVE_HOVERED)) {
-        togglePause();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", catalog.tooltip("edit.pause", paused ? "Resume" : "Pause").c_str());
-
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!canStep());
-    if (toolbarButton(ICON_FA_FORWARD_STEP "##MainStep", false, buttonSize)) {
-        step();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", catalog.tooltip("edit.step", "Step one frame").c_str());
-
-    // the Recorder's record button (S27 R26): starts Play when needed, F10 too
-    ImGui::SameLine();
-    const bool recording = Backend::getApp().isRecording();
-    static const ImVec4 RECORD_ACTIVE(0.75f, 0.12f, 0.12f, 1.0f);
-    static const ImVec4 RECORD_ACTIVE_HOVERED(0.85f, 0.2f, 0.2f, 1.0f);
-    if (toolbarButton(ICON_FA_CIRCLE "##MainRecord", recording, buttonSize, &RECORD_ACTIVE, &RECORD_ACTIVE_HOVERED)) {
-        Backend::getApp().toggleRecording();
-    }
-    ImGui::SetItemTooltip("%s", catalog.tooltip("recorder.toggle", recording ? "Stop Recording" : "Start Recording").c_str());
-
-    // Record Input: the game's input into a .input.json (input-recorder-and-input-scripts R36)
-    ImGui::SameLine(0.0f, Theme::dpi(6.0f));
-    drawRecordInput(rowHeight);
-
-    ImGui::PopStyleVar();
-}
-
-void editor::MainToolbar::drawLayoutMenu(float rowHeight) {
-    if (ImGui::Button(LAYOUT_BUTTON_LABEL, ImVec2(0.0f, rowHeight))) {
-        ImGui::OpenPopup("MainLayoutPopup");
-    }
-    ImGui::SetItemTooltip("Window layout");
-
-    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
-    if (ImGui::BeginPopup("MainLayoutPopup")) {
-        // the same items as Window > Layouts: the presets, then Save / Rename / Delete / files / Reset
-        Backend::getApp().drawLayoutsMenu();
-        ImGui::EndPopup();
-    }
 }
 
 void editor::MainToolbar::show() {
@@ -511,35 +408,280 @@ void editor::MainToolbar::show() {
     const bool open = ImGui::BeginViewportSideBar("##MainToolbar", viewport, ImGuiDir_Up, barHeight, flags);
     ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
+    if (!open) {
+        ImGui::End();
+        return;
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, Theme::dpi(3.0f));
 
-    if (open) {
-        const float startY = ImGui::GetCursorPosY();
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, Theme::dpi(3.0f));
+    const float one = Theme::dpi(1.0f);
+    const float group = Theme::dpi(6.0f);
+    const float arrow = Theme::dpi(16.0f);
+    const CommandCatalog& catalog = CommandCatalog::editor();
+    const SceneProject* sceneProject = project->getSelectedScene();
+    const Tool current = getTool();
+    const bool inPlayMode = isInPlayMode();
+    const bool paused = isPaused();
+    std::vector<BarItem> items;
 
-        drawTools(rowHeight);
+    // Left: the transform tools
+    struct ToolButton {
+        Tool tool;
+        const char* icon;
+        const char* name;
+        const char* command;    // its catalog command: the tooltip's name and shortcut
+        const char* reason;     // why this scene does not take it
+    };
+    static const ToolButton buttons[] = {
+        { Tool::Hand, ICON_FA_HAND "##ToolHand", "Hand", "tools.hand", "" },
+        { Tool::Move, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT "##ToolMove", "Move", "tools.move", "Not in a UI scene: use the Rect tool" },
+        { Tool::Rotate, ICON_FA_ROTATE "##ToolRotate", "Rotate", "tools.rotate", "Not in a UI scene" },
+        { Tool::Scale, ICON_FA_UP_RIGHT_AND_DOWN_LEFT_FROM_CENTER "##ToolScale", "Scale", "tools.scale", "Not in a UI scene" },
+        { Tool::Rect, ICON_FA_VECTOR_SQUARE "##ToolRect", "Rect", "tools.rect", "For 2D and UI scenes" },
+    };
+    const ImVec2 toolSize(Theme::dpi(30.0f), rowHeight);
+    for (const ToolButton& button : buttons) {
+        const bool enabled = canUseTool(button.tool);
+        const char* reason = sceneProject && !toolSupported(*sceneProject, button.tool) ? button.reason : sceneProject ? "Not while looking through a camera" : "Open a scene first";
+        items.push_back({toolSize.x, TOOL, one,
+            [this, &button, enabled, current, toolSize, reason]() {
+                ImGui::BeginDisabled(!enabled);
+                if (toolbarButton(button.icon, current == button.tool, toolSize)) setTool(button.tool);
+                ImGui::EndDisabled();
+                ImGui::SetItemTooltip("%s", withReason(commandTooltip(button.command), !enabled, reason).c_str());
+            },
+            [this, &button, enabled, current]() { commandItem(button.name, button.command, current == button.tool, enabled, [&]() { setTool(button.tool); }); }});
+    }
+    // Physics (G), a modifier on the transform tools, and its panel
+    // where physics can't work (2D, camera preview, Play) it can still be turned off
+    const bool physicsEnabled = physicsMode || canUsePhysics();
+    items.push_back({toolSize.x + one + arrow, PHYSICS, group,
+        [this, toolSize, arrow, physicsEnabled, rowHeight]() {
+            ImGui::BeginDisabled(!physicsEnabled);
+            if (toolbarButton(ICON_FA_MAGNET "##ToolPhysics", physicsMode, toolSize, &Theme::Colors::PhysicsAccent, &Theme::Colors::PhysicsAccentHovered)) {
+                togglePhysicsMode();
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Physics (G)\nMove, Rotate and Scale push the selection through a physics\n"
+                                  "simulation: it slides along and stops at what it touches, then settles.\n"
+                                  "Hold Space to drop, Shift-drag a selected object to snap, Esc to cancel.\n"
+                                  "3D scenes, not in Play mode.");
+            ImGui::SameLine(0.0f, Theme::dpi(1.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, ImGui::GetStyle().FramePadding.y));
+            if (ImGui::Button(ICON_FA_CARET_DOWN "##PhysicsPanel", ImVec2(arrow, rowHeight))) {
+                Backend::getApp().getPhysicsPlacementWindow()->open();
+            }
+            ImGui::PopStyleVar();
+            ImGui::SetItemTooltip("Physics Placement settings");
+        },
+        [this, physicsEnabled]() {
+            if (ImGui::MenuItem("Physics", "G", physicsMode, physicsEnabled)) togglePhysicsMode();
+            if (ImGui::MenuItem("Physics Placement Settings...")) Backend::getApp().getPhysicsPlacementWindow()->open();
+        }});
+    // Global/Local handle orientation (Unity: X)
+    const bool multiple = sceneProject && sceneProject->sceneRender && sceneProject->sceneRender->isMultipleEntitesSelected();
+    const bool global = isGlobalTransform();
+    const bool spaceEnabled = sceneProject && current != Tool::Rect && !multiple && canUseTool(Tool::Hand);
+    const size_t spaceItem = items.size();
+    auto spaceButton = [this, rowHeight, global, spaceEnabled, multiple](const char* label, float width) {
+        ImGui::BeginDisabled(!spaceEnabled);
+        if (ImGui::Button(label, ImVec2(width, rowHeight))) toggleGlobalTransform();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", withReason(commandTooltip("tools.toggleGlobalLocal") + (global ? "\nNow: Global" : "\nNow: Local"), !spaceEnabled,
+                                               multiple ? "Several GameObjects are selected: always Global" : "").c_str());
+    };
+    items.push_back({Theme::dpi(78.0f), SPACE, Theme::dpi(10.0f),
+        [spaceButton, global]() { spaceButton(global ? ICON_FA_GLOBE " Global###ToolSpace" : ICON_FA_CUBE " Local###ToolSpace", Theme::dpi(78.0f)); },
+        [this, global, spaceEnabled]() { commandItem("Global Handles", "tools.toggleGlobalLocal", global, spaceEnabled, [this]() { toggleGlobalTransform(); }); }});
 
-        // Centre: Play / Pause / Step
-        const ImGuiStyle& style = ImGui::GetStyle();
-        const float playWidth = Theme::dpi(34.0f) * 3.0f + Theme::dpi(1.0f) * 2.0f;
-        const float centreX = (ImGui::GetWindowWidth() - playWidth) * 0.5f;
-        ImGui::SameLine();
-        ImGui::SetCursorPos(ImVec2(std::max(centreX, ImGui::GetCursorPosX() + style.ItemSpacing.x), startY));
-        drawPlayControls(rowHeight);
+    // Centre: Play / Pause / Step, then the recorders and the scripts' state
+    const size_t firstCentre = items.size();
+    const ImVec2 playSize(Theme::dpi(34.0f), rowHeight);
+    items.push_back({playSize.x, PIN, 0.0f, [this, inPlayMode, playSize, &catalog]() {
+        ImGui::BeginDisabled(!canTogglePlay());
+        if (toolbarButton(ICON_FA_PLAY "##MainPlay", inPlayMode, playSize, &PLAY_ACTIVE, &PLAY_ACTIVE_HOVERED)) togglePlay();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", catalog.tooltip("edit.play", inPlayMode ? "Stop" : "Play").c_str());
+    }, nullptr});
+    items.push_back({playSize.x, PIN, one, [this, paused, playSize, &catalog]() {
+        const bool enabled = canPause();
+        ImGui::BeginDisabled(!enabled);
+        if (toolbarButton(ICON_FA_PAUSE "##MainPause", paused, playSize, &PLAY_ACTIVE, &PLAY_ACTIVE_HOVERED)) togglePause();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", withReason(catalog.tooltip("edit.pause", paused ? "Resume" : "Pause"), !enabled, "Only while playing").c_str());
+    }, nullptr});
+    items.push_back({playSize.x, PIN, one, [this, playSize, &catalog]() {
+        const bool enabled = canStep();
+        ImGui::BeginDisabled(!enabled);
+        if (toolbarButton(ICON_FA_FORWARD_STEP "##MainStep", false, playSize)) step();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("%s", withReason(catalog.tooltip("edit.step", "Step one frame"), !enabled, "Only while playing").c_str());
+    }, nullptr});
+    // the Recorder's record button (S27 R26): starts Play when needed, F10 too
+    const bool recording = Backend::getApp().isRecording();
+    items.push_back({playSize.x, recording ? PIN : RECORD, one, [recording, playSize, &catalog]() {
+        static const ImVec4 RECORD_ACTIVE(0.75f, 0.12f, 0.12f, 1.0f);
+        static const ImVec4 RECORD_ACTIVE_HOVERED(0.85f, 0.2f, 0.2f, 1.0f);
+        if (toolbarButton(ICON_FA_CIRCLE "##MainRecord", recording, playSize, &RECORD_ACTIVE, &RECORD_ACTIVE_HOVERED)) Backend::getApp().toggleRecording();
+        ImGui::SetItemTooltip("%s", catalog.tooltip("recorder.toggle", recording ? "Stop Recording" : "Start Recording").c_str());
+    }, [recording]() {
+        commandItem(recording ? "Stop Recording" : "Start Recording", "recorder.toggle", recording, true, []() { Backend::getApp().toggleRecording(); });
+    }});
+    // Record Input: the game's input into a .input.json (input-recorder-and-input-scripts R36)
+    const recordinput::RecordInput::Button inputState = recordinput::RecordInput::get().buttonState();
+    items.push_back({recordInputWidth(), inputState == recordinput::RecordInput::Button::Recording ? PIN : RECORD - 1, group,
+        [this, rowHeight]() { drawRecordInput(rowHeight); },
+        [this, inputState]() {
+            using Button = recordinput::RecordInput::Button;
+            if (ImGui::MenuItem("Record Input", nullptr, inputState == Button::Armed || inputState == Button::Recording, inputState != Button::Disabled)) {
+                recordinput::RecordInput::get().toggle();
+            }
+            if (ImGui::BeginMenu("Record Input Options")) {
+                recordInputItems();
+                ImGui::EndMenu();
+            }
+        }});
+    // the scripts' compile and reload state (S23 R40)
+    items.push_back({scriptBadge.width(rowHeight), BADGE, Theme::dpi(12.0f), [this, rowHeight]() { scriptBadge.draw(rowHeight); },
+        [this, rowHeight]() {
+            // the badge itself: its state and its popover
+            scriptBadge.draw(rowHeight);
+            ImGui::SameLine(0.0f, Theme::dpi(6.0f));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Scripts");
+        }});
 
-        // the scripts' compile and reload state, right of the play controls (S23 R40)
-        ImGui::SameLine(0.0f, Theme::dpi(12.0f));
-        ImGui::SetCursorPosY(startY);
-        scriptBadge.draw(rowHeight);
+    // Right: Search, Layout, then the buttons project editor scripts declare (---@toolbar)
+    const size_t firstRight = items.size();
+    items.push_back({toolSize.x, SEARCH, 0.0f, [toolSize]() {
+        if (ImGui::Button(ICON_FA_MAGNIFYING_GLASS "##MainSearch", toolSize)) Backend::getApp().openSearch();
+        ImGui::SetItemTooltip("%s", commandTooltip("edit.searchAll").c_str());
+    }, []() { commandItem("Search All...", "edit.searchAll", false, true, []() { Backend::getApp().openSearch(); }); }});
+    const std::string& active = Backend::getApp().getLayouts().activePreset();
+    const std::string layoutName = active.empty() ? std::string("Layout") : active;
+    const size_t layoutItem = items.size();
+    // the caret keeps its place: a long name is cut before it
+    auto layoutLabel = [](const std::string& name) { return name + " " ICON_FA_CARET_DOWN "###MainLayout"; };
+    const std::string shownLayout = layoutLabel(textfit::line(layoutName, responsive::em(9.0f)));
+    auto layoutWidth = [](const std::string& label) { return ImGui::CalcTextSize(label.c_str(), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f; };
+    items.push_back({layoutWidth(shownLayout), LAYOUT, Theme::dpi(6.0f), [this, shownLayout, layoutName, rowHeight]() { drawLayoutMenu(shownLayout.c_str(), layoutName, rowHeight); },
+        []() {
+            if (ImGui::BeginMenu("Layout")) {
+                Backend::getApp().drawLayoutsMenu();
+                ImGui::EndMenu();
+            }
+        }});
+    for (const EditorMenuItem* script : EditorScripts::get().itemsFor("toolbar")) {
+        // a Font Awesome icon by name (icon=magnet), else the label
+        const std::string id = script->id;
+        const std::string label = script->iconGlyph ? std::string(script->iconGlyph) : script->path;
+        const std::string name = script->path;
+        const std::string tooltip = script->tooltip.empty() ? script->path : script->tooltip;
+        const float width = script->iconGlyph ? rowHeight : textfit::buttonWidth(label.c_str());
+        items.push_back({width, SCRIPT, Theme::dpi(8.0f),
+            [this, id, label, tooltip, width, rowHeight]() {
+                ImGui::PushID(id.c_str());
+                if (ImGui::Button(label.c_str(), ImVec2(width, rowHeight))) runScriptTool(id);
+                ImGui::SetItemTooltip("%s", tooltip.c_str());
+                ImGui::PopID();
+            },
+            [this, id, name, tooltip]() {
+                ImGui::PushID(id.c_str());
+                if (ImGui::MenuItem(name.c_str())) runScriptTool(id);
+                if (tooltip != name) ImGui::SetItemTooltip("%s", tooltip.c_str());
+                ImGui::PopID();
+            }});
+    }
 
-        // Right: Layout, then the editor scripts' Tools strip
-        const float layoutWidth = ImGui::CalcTextSize(LAYOUT_BUTTON_LABEL, nullptr, true).x + style.FramePadding.x * 2.0f;
-        const float rightX = ImGui::GetWindowContentRegionMax().x - layoutWidth - toolsStripWidth(rowHeight);
-        ImGui::SameLine();
-        ImGui::SetCursorPos(ImVec2(std::max(rightX, ImGui::GetCursorPosX() + style.ItemSpacing.x), startY));
-        drawLayoutMenu(rowHeight);
-        drawToolsStrip(rowHeight);
+    // Names give way to icons first, then the least needed tools go into the menu
+    const float left = ImGui::GetCursorPosX();
+    const float right = ImGui::GetWindowContentRegionMax().x;
+    const float between = Theme::dpi(12.0f);
+    const float moreWidth = textfit::buttonWidth("\xC2\xBB");
+    const float roomForAll = right - left - between * 2.0f;
+    std::vector<int> priorities;
+    for (const BarItem& item : items) priorities.push_back(item.priority);
+    auto fit = [&]() {
+        std::vector<float> widths;
+        for (const BarItem& item : items) widths.push_back(item.width + item.gap);
+        return responsive::fitItems(widths, priorities, 0.0f, roomForAll, moreWidth + between);
+    };
+    std::vector<bool> shown = fit();
+    if (std::find(shown.begin(), shown.end(), false) != shown.end()) {
+        items[spaceItem].width = toolSize.x;
+        items[spaceItem].draw = [spaceButton, global, toolSize]() { spaceButton(global ? ICON_FA_GLOBE "###ToolSpace" : ICON_FA_CUBE "###ToolSpace", toolSize.x); };
+        const std::string shorter = layoutLabel(textfit::line(layoutName, responsive::em(4.0f)));
+        items[layoutItem].width = layoutWidth(shorter);
+        items[layoutItem].draw = [this, shorter, layoutName, rowHeight]() { drawLayoutMenu(shorter.c_str(), layoutName, rowHeight); };
+        shown = fit();
+    }
 
-        ImGui::PopStyleVar();
+    const float y = ImGui::GetCursorPosY();
+    auto extent = [&](size_t from, size_t to) {
+        float width = 0.0f;
+        for (size_t i = from; i < to; i++) {
+            if (shown[i]) width += (width > 0.0f ? items[i].gap : 0.0f) + items[i].width;
+        }
+        return width;
+    };
+    auto drawRange = [&](size_t from, size_t to, float x) {
+        bool first = true;
+        for (size_t i = from; i < to; i++) {
+            if (!shown[i]) continue;
+            if (!first) x += items[i].gap;
+            first = false;
+            ImGui::SetCursorPos(ImVec2(x, y));
+            items[i].draw();
+            x += items[i].width;
+        }
+        return x;
+    };
+    const bool hidden = std::find(shown.begin(), shown.end(), false) != shown.end();
+    const float leftEnd = drawRange(0, firstCentre, left);
+    const float rightWidth = extent(firstRight, items.size());
+    const float rightStart = right - rightWidth - (hidden ? moreWidth + (rightWidth > 0.0f ? group : 0.0f) : 0.0f);
+    // Play stays in the middle of the window while both sides leave it there, then slides (Unity)
+    const float playWidth = playSize.x * 3.0f + one * 2.0f;
+    const float centred = std::floor((ImGui::GetWindowWidth() - playWidth) * 0.5f);
+    const float latest = rightStart - between - extent(firstCentre, firstRight);
+    drawRange(firstCentre, firstRight, std::max(leftEnd + (leftEnd > left ? between : 0.0f), std::min(centred, latest)));
+    drawRange(firstRight, items.size(), rightStart);
+
+    if (hidden) {
+        ImGui::SetCursorPos(ImVec2(right - moreWidth, y));
+        if (ImGui::Button("\xC2\xBB##MainMore", ImVec2(moreWidth, rowHeight))) ImGui::OpenPopup("##MainMoreMenu");
+        ImGui::SetItemTooltip("More tools: the window is too narrow for all of them");
+    }
+    ImGui::PopStyleVar();
+    if (hidden && ImGui::BeginPopup("##MainMoreMenu")) {
+        for (size_t i = 0; i < items.size(); i++) {
+            if (shown[i] || !items[i].menu) continue;
+            // the groups of the bar, apart
+            if ((i == firstCentre || i == firstRight) || (i > firstCentre && i < firstRight && shown[firstCentre] && items[i].priority == BADGE)) ImGui::Separator();
+            items[i].menu();
+        }
+        ImGui::EndPopup();
+    }
+    // Play mode at a glance, whatever panel is in front
+    if (inPlayMode) {
+        const ImVec2 at = ImGui::GetWindowPos();
+        const float bottom = at.y + ImGui::GetWindowHeight();
+        ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, bottom - Theme::dpi(2.0f)), ImVec2(at.x + ImGui::GetWindowWidth(), bottom),
+                                                  ImGui::GetColorU32(paused ? Theme::Colors::WarningText : PLAY_ACTIVE_HOVERED));
     }
     ImGui::End();
+}
+
+void editor::MainToolbar::drawLayoutMenu(const char* label, const std::string& name, float rowHeight) {
+    if (ImGui::Button(label, ImVec2(0.0f, rowHeight))) {
+        ImGui::OpenPopup("MainLayoutPopup");
+    }
+    ImGui::SetItemTooltip("Window layout: %s", name.c_str());
+
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetItemRectMax().x, ImGui::GetItemRectMax().y), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    if (ImGui::BeginPopup("MainLayoutPopup")) {
+        // the same items as Window > Layouts: the presets, then Save / Rename / Delete / files / Reset
+        Backend::getApp().drawLayoutsMenu();
+        ImGui::EndPopup();
+    }
 }

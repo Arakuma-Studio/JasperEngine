@@ -6,6 +6,7 @@
 // what each one acted on in the last step. The rows themselves are the reflected ones.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
 
 #include "Theme.h"
 #include "command/CommandHandle.h"
@@ -38,13 +39,6 @@ namespace {
                type == ComponentType::SurfaceEffector2DComponent;
     }
 
-    void volumeWarning(const char* text){
-        ImGui::TextColored(editor::Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", text);
-    }
-
-
 }
 
 void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities){
@@ -59,8 +53,8 @@ void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, Scene
         const Rigidbody2DComponent* body2D = is3D ? nullptr : scene->findComponent<Rigidbody2DComponent>(entity);
         const bool hasColliders = body3D ? !body3D->colliders.empty() : (body2D && !body2D->colliders.empty());
         if (!hasColliders){
-            volumeWarning(is3D ? "It acts through its GameObject's colliders: add a Rigidbody with a trigger or solid collider (edit_colliders)."
-                               : "It acts through its GameObject's colliders: add a Rigidbody 2D with a sensor or solid collider (edit_colliders).");
+            inspectornotes::warning(is3D ? "It acts through its GameObject's colliders: add a Rigidbody with a trigger or solid collider."
+                               : "It acts through its GameObject's colliders: add a Rigidbody 2D with a sensor or solid collider.");
             break;
         }
     }
@@ -78,10 +72,10 @@ void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, Scene
         }
         const char* unit = is3D ? "m/s" : "points/s";
         if (is3D){
-            ImGui::TextDisabled("Throw from here: (%.2f, %.2f, %.2f) %s, %.2f s to (%.2f, %.2f, %.2f)", solution.velocity.x, solution.velocity.y,
+            inspectornotes::dim("Throw from here: (%.2f, %.2f, %.2f) %s, %.2f s to (%.2f, %.2f, %.2f)", solution.velocity.x, solution.velocity.y,
                                 solution.velocity.z, unit, solution.flightTime, target.x, target.y, target.z);
         }else{
-            ImGui::TextDisabled("Throw from here: (%.1f, %.1f) %s, %.2f s to (%.1f, %.1f)", solution.velocity.x, solution.velocity.y, unit,
+            inspectornotes::dim("Throw from here: (%.1f, %.1f) %s, %.2f s to (%.1f, %.1f)", solution.velocity.x, solution.velocity.y, unit,
                                 solution.flightTime, target.x, target.y);
         }
         if (!solution.reachable){
@@ -89,7 +83,7 @@ void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, Scene
             const float fixed = std::ceil(solution.minSpeed * 10.0f) / 10.0f;
             char text[160];
             std::snprintf(text, sizeof(text), "Can't reach the target at this speed: needs at least %.1f %s.", fixed, unit);
-            volumeWarning(text);
+            inspectornotes::warning(text);
             if (ImGui::Button(ICON_FA_WRENCH " Fix: Speed")){
                 auto* cmd = new editor::PropertyCmd<float>(project, sceneProject->id, entity, cpType, "speed", fixed);
                 cmd->setNoMerge();
@@ -100,7 +94,7 @@ void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, Scene
             const LaunchPadRuntime& runtime = is3D ? scene->getComponent<LaunchPadComponent>(entity).runtime
                                                    : scene->getComponent<LaunchPad2DComponent>(entity).runtime;
             ImGui::SeparatorText("Runtime");
-            ImGui::TextDisabled("Launches: %u   Last: %s", runtime.launches,
+            inspectornotes::dim("Launches: %u   Last: %s", runtime.launches,
                                 runtime.lastLaunched != NULL_ENTITY && scene->isEntityCreated(runtime.lastLaunched)
                                     ? scene->getEntityName(runtime.lastLaunched).c_str() : "none");
         }
@@ -123,7 +117,7 @@ void editor::InspectorWindow::drawPhysicsVolumeNotes(ComponentType cpType, Scene
     }
     ImGui::SeparatorText("Runtime");
     if (runtime->bodies.empty()){
-        ImGui::TextDisabled("Acting on nothing in the last step");
+        inspectornotes::dim("Acting on nothing in the last step");
         return;
     }
     std::string names;
