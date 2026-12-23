@@ -34,6 +34,7 @@ namespace jasperengine{
 namespace jasperengine::editor{
 
     struct TerrainOverlayLegendStop;
+    class ViewOverlays;
 
     constexpr int SCENE_DRAW_MODE_COUNT = 20;
     constexpr int VERTEX_COLOR_CHANNEL_COUNT = 5;
@@ -91,21 +92,23 @@ namespace jasperengine::editor{
     };
 
     // the LOD Level legend in a view's corner: LOD 0..3 in their colours
-    void drawLodLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax);
+    // (these all take their place in the view's overlays: a legend without room shows its name, the
+    // rest in a tooltip)
+    void drawLodLegend(ImDrawList* drawList, ViewOverlays& overlays);
     // the colours of the Mipmaps and Validate Albedo modes (scene-rendering-controls R30), empty
     // for another mode; minLuminance and maxLuminance the range (0-255) Validate Albedo uses
     std::vector<TerrainOverlayLegendStop> materialDrawModeLegend(ViewDrawMode mode, float minLuminance, float maxLuminance);
     // that legend in a view's top left corner, under the toolbar's Draw Mode
-    void drawMaterialDrawModeLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, ViewDrawMode mode, float minLuminance, float maxLuminance);
-    // the Render Cost legend in the same corner: the metric, its ramp from 0 to the frame's most
-    void drawRenderCostLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, RenderCostMetric metric, double most);
-    // T1 R65: the terrain overlay's colour stops, a column in the view's lower left corner, above
-    // the LOD legend when that shows
-    void drawTerrainOverlayLegend(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, const std::string& title,
-                                  const std::vector<TerrainOverlayLegendStop>& stops, bool aboveLodLegend);
-    // a Stats box in the top right corner of an image
-    // returns where the first line's text starts (the rows follow at GetTextLineHeightWithSpacing)
-    ImVec2 drawStatsBox(ImDrawList* drawList, ImVec2 imageMin, ImVec2 imageMax, const std::vector<std::string>& lines);
+    void drawMaterialDrawModeLegend(ImDrawList* drawList, ViewOverlays& overlays, ViewDrawMode mode, float minLuminance, float maxLuminance);
+    // the Render Cost legend in the lower left corner: the metric, its ramp from 0 to the frame's most
+    void drawRenderCostLegend(ImDrawList* drawList, ViewOverlays& overlays, RenderCostMetric metric, double most);
+    // T1 R65: the terrain overlay's colour stops, a column in the view's lower left corner
+    void drawTerrainOverlayLegend(ImDrawList* drawList, ViewOverlays& overlays, const std::string& title,
+                                  const std::vector<TerrainOverlayLegendStop>& stops);
+    // a Stats box in the top right corner of a view, its lines wrapped to it; a view without room for
+    // them all shows the first `summary` and how many more there are, all of them in a tooltip.
+    // Returns where each shown line starts, in order (empty: no room even for those)
+    std::vector<ImVec2> drawStatsBox(ImDrawList* drawList, ViewOverlays& overlays, const std::vector<std::string>& lines, size_t summary);
     // "Verts: ...", "LOD 0: 120, 1: 40, 2: 8, 3: 2", "Fading: 3  Culled by size: 2", "Mesh memory: 86.0 MB"
     // (the LOD lines only while the scene's Mesh LOD is on)
     void appendMeshStatsLines(std::vector<std::string>& lines, uint64_t vertices, const LodFrameStats& lod, bool lodEnabled);

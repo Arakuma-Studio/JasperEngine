@@ -67,12 +67,12 @@ async def test_contact_sheet_button_needs_a_selection(ed: Editor):
     await ui_of(ed).frames(4)
 
     ui = ui_of(ed)
-    button = await ui.find("Contact Sheet...##GameContactSheet", "Game")
-    ed.check(button is not None, "the Game view's toolbar draws Contact Sheet...")
+    # (an icon on the toolbar, or an entry of its menu when the view is too narrow for it)
+    button = await ui.toolbar_item("##GameContactSheet", "Game")
     ed.check(button.get("enabled") is False, f"greyed without a selection: {button}")
     await ed.call("select_entities", scene=STATE["scene"], entities=[STATE["hero"]])
     for _ in range(60):
-        button = await ui.find("Contact Sheet...##GameContactSheet", "Game", frames=4)
+        button = await ui.find("##GameContactSheet", frames=4)
         if button and button.get("enabled", True):
             break
     ed.check(button and button.get("enabled", True), f"enabled with one GameObject selected: {button}")
@@ -112,7 +112,8 @@ async def save_sheet(ed: Editor, name: str) -> Path:
 
 async def test_contact_sheet_capture_and_save(ed: Editor):
     ui = ui_of(ed)
-    await ui.click_item("Contact Sheet...##GameContactSheet", "Game")
+    button = await ui.find("##GameContactSheet", frames=8) or await ui.toolbar_item("##GameContactSheet", "Game")
+    await ui.click(ui.centre(button["rect"]))
     capture = await ui.find("Capture##cs_capture", "Contact Sheet")
     ed.check(capture is not None, "the Contact Sheet window opens with its Capture button")
     for name in ("Frames##cs_frames", "Duration##cs_duration", "Scale##cs_scale", "Lints##cs_lints", "Scene Mode##cs_scene"):

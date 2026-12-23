@@ -27,6 +27,7 @@ namespace jasperengine {
 namespace jasperengine::editor {
 
     struct SceneProject;
+    class ViewOverlays;
 
     class NavPathTester {
     public:
@@ -104,9 +105,9 @@ namespace jasperengine::editor {
         // the equivalent query_navigation arguments, as JSON ("Copy Query")
         std::string queryJson() const;
 
-        // ---- ImGui, from the Scene view (SceneWindow): the panel at the view's top right (below
-        // `top`), and Locate's reasons in a popup at the point. Screen coordinates.
-        void drawPanel(SceneProject& sceneProject, float viewMinX, float viewWidth, float top,
+        // ---- ImGui, from the Scene view (SceneWindow): the panel among the view's overlays (the
+        // top right), and Locate's reasons in a popup at the point. Screen coordinates.
+        void drawPanel(SceneProject& sceneProject, ViewOverlays& overlays,
                        const std::function<bool(const Vector3& world, float& x, float& y)>& toScreen);
 
     private:
@@ -121,6 +122,8 @@ namespace jasperengine::editor {
         Result result;
         // Locate's reasons show beside the point (a click or the end of a drag opens them)
         bool popupOpen = false;
+        // the panel's height last frame: its place is taken before it is drawn
+        float panelHeight = 0.0f;
         // what the last answer was computed against (refresh)
         uint64_t answeredKey = 0;
 

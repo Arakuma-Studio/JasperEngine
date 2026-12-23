@@ -12,7 +12,12 @@
 #include "device/Device.h"
 
 #include <memory>
+#include <string>
 #include <set>
+
+namespace jasperengine {
+    class UIDocumentSystem;
+}
 
 namespace jasperengine::editor {
 
@@ -22,6 +27,8 @@ namespace jasperengine::editor {
     // or focused. When stopped it shows the selected scene through its game camera
     // (a secondary view of the Scene view's frame, see App::engineRender).
     class ContactSheetWindow;
+    class ViewOverlays;
+    namespace responsive { class OverflowBar; }
 
     class GameWindow {
     private:
@@ -29,7 +36,8 @@ namespace jasperengine::editor {
         float playedFrameRate = 0.0f;
         std::string inputBlockedReason;
         // the Play Data menu (project-test-runner R21, R41): profiles, Save Snapshot..., Open Data Folder
-        void drawPlayDataMenu();
+        void drawPlayDataItems();
+        void drawSnapshotPopup();
         bool snapshotPopupRequested = false;
         char snapshotName[65] = {};
         std::string snapshotError;
@@ -126,22 +134,32 @@ namespace jasperengine::editor {
         ScreenOrientation renderOrientation() const;
         // the safe rectangle drawn over an image of w x h: Screen's in Play, the device's stopped
         Rect safeAreaInImage(float w, float h) const;
-        void drawDeviceMenu();
-        // Device: Auto | Low | Medium | High | Ultra, its platform family and thermal state (S56)
-        void drawDeviceTierMenu();
+        void drawDeviceItems();
+        // the Device menu's Custom..., Tilt... and language popups
+        void drawDevicePopups();
+        // Tier: Auto | Low | Medium | High | Ultra, its platform family and thermal state (S56)
+        void drawDeviceTierItems();
+        std::string aspectName(int index) const;
+        void drawAspectItems();
+        void drawScaleSlider(const char* label, bool pixelPerfect);
         void drawToolbar();
+        float addTools(responsive::OverflowBar& bar, bool named, UIDocumentSystem* playedDocuments, uint32_t playedSceneId, float room);
         // Transition ▾ (S48 R40): plays a screen transition over the view, edit mode or Play
-        void drawTransitionMenu();
+        void drawTransitionItems();
         void drawContent(uint32_t sceneId);
-        void drawStats(ImVec2 imageMin, ImVec2 imageMax, const SceneProject* sceneProject);
+        void createMainCamera(const SceneProject& sceneProject);
+        void drawStats(ViewOverlays& overlays, const SceneProject* sceneProject);
         // the replay bar while a recording replays (replay-transport-and-benchmark.md R25): Pause, Step,
-        // Speed, Run To Frame, Pause At Divergence, along the bottom of the game area
-        void drawReplayBar(ImVec2 areaMin, ImVec2 areaSize);
+        // Speed, Run To Frame, Pause At Divergence, along the bottom of the view, on as many rows as
+        // its width needs. reserveReplayBar keeps its place from the overlays and returns its top
+        float reserveReplayBar(ViewOverlays& overlays) const;
+        void drawReplayBar(float top);
+        float replayBarHeight = 0.0f;   // of the last frame
         char replayRunTo[72] = {};
         std::string replayBarMessage;
         // docs/specs/physics-gameplay-volumes.md R26: with the physics lines coloured by material,
         // their legend, and the readout of the collider under a Ctrl+click (true: the click was it)
-        bool drawPhysicsMaterialOverlay(SceneProject* sceneProject, ImVec2 imageMin, ImVec2 imageMax, ImVec2 inputScale, bool hovered);
+        bool drawPhysicsMaterialOverlay(SceneProject* sceneProject, ViewOverlays& overlays, ImVec2 imageMin, ImVec2 imageMax, ImVec2 inputScale, bool hovered);
         std::string physicsReadout;
         ImVec2 physicsReadoutAt;
         // the physics query totals at the last Stats draw: their difference is the frame's
@@ -151,8 +169,15 @@ namespace jasperengine::editor {
         uint32_t getTargetSceneId() const;
         // S41: the shown scene's main camera draws through a Pixel Perfect Camera (its request)
         bool shownPixelPerfect(PixelPerfectViewRequest& request) const;
-        // the toolbar's Pixel Scale (Auto, 1x .. 8x; scales that do not fit are disabled) and readout
-        void drawPixelScale(const PixelPerfectViewRequest& request);
+        // the toolbar's Pixel Scale (Auto, 1x .. 8x; scales that do not fit are disabled)
+        void drawPixelScaleItems(const PixelPerfectViewRequest& request);
+        // where the zoomed image is, off the view's centre: the wheel zooms at the pointer and a drag
+        // moves it, never past its edges
+        ImVec2 zoomPan = ImVec2(0.0f, 0.0f);
+        // a wheel zoom not written yet (one write when the wheel rests)
+        double saveScaleAt = 0.0;
+        bool draggingImage = false;
+        void navigateImage(ImVec2 areaMin, ImVec2 areaSize, bool pixelPerfect, bool gameTakesInput);
 
     public:
         static constexpr const char* WINDOW_NAME = "Game";
@@ -166,6 +191,9 @@ namespace jasperengine::editor {
         bool isOpen() const;
         // Brings the Game tab to front, opening it if needed (play start)
         void requestFocus();
+        // the Contact Sheet window, on the shown scene's one selected GameObject (none: it asks for a
+        // target), in front of the others
+        void openContactSheet();
 
         // sceneId is the running game: it renders into this view's framebuffer at
         // getRenderWidth() x getRenderHeight(), whether the view is shown or not
@@ -219,6 +247,10 @@ namespace jasperengine::editor {
         // The Stats box's frame rate: the editor's while the game runs or nothing plays; paused, the
         // rate the game last ran at (`played` keeps it), not the editor redrawing the frozen frame
         static float statsFrameRate(bool playing, bool paused, float editorFps, float& played);
+        // the zoomed image's offset once `from` became `to` with the pointer (from the view's centre) over
+        // the same point of it, and an offset kept from showing past the image's edges
+        static ImVec2 zoomedPan(const ImVec2& pan, const ImVec2& pointer, float from, float to);
+        static ImVec2 limitedPan(const ImVec2& pan, const ImVec2& areaSize, float scale);
         // the simulated device's safe rectangle in a game image of w x h pixels (MCP screenshot
         // safe_area_in_image); false without a device
         bool getSafeAreaInImage(float w, float h, Rect& rect) const;

@@ -9,6 +9,7 @@
 #include "sceneview/FrameChecks.h"
 #include "sceneview/SceneViewController.h"
 #include "window/ParticleEffectOverlay.h"
+#include "window/ViewOverlays.h"
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -106,8 +107,9 @@ namespace jasperengine::editor {
         void cancelPrefabDrag();
         Vector3 getPrefabDropPosition(SceneProject* sceneProject, float x, float y, bool& keepZ, SceneSurfaceHit* surface = nullptr);
         bool handleViewportGizmoClick(SceneProject* sceneProject, float canvasX, float canvasY, int canvasWidth);
+        void reserveViewWidgets(SceneProject& sceneProject, ViewOverlays& overlays) const;
         // the LOD Level legend and the Stats box over the Scene view (spec S54 R11, R12)
-        void drawDrawModeOverlays(SceneProject& sceneProject, ImVec2 imageMin, ImVec2 imageMax);
+        void drawDrawModeOverlays(SceneProject& sceneProject, ViewOverlays& overlays);
         // Frame Checks (S99 R9): the view's findings at its bottom-right corner, recomputed at most
         // every OVERLAY_REFRESH_SECONDS while the overlay is on (off: nothing runs)
         struct FrameChecksOverlay {
@@ -115,7 +117,7 @@ namespace jasperengine::editor {
             std::vector<framechecks::Finding> findings;
         };
         std::map<uint32_t, FrameChecksOverlay> frameChecksOverlay;
-        void drawFrameChecks(SceneProject& sceneProject, ImVec2 viewMin, ImVec2 viewSize);
+        void drawFrameChecks(SceneProject& sceneProject, ViewOverlays& overlays);
         // the Paint Dye brush's circle (splatRadius) over the image, under the pointer
         void drawFluidBrushCursor(SceneProject* sceneProject);
         // UI tests (UIProbe): the view's rectangle and the selected fluid's Sprite on it
@@ -124,12 +126,19 @@ namespace jasperengine::editor {
         bool viewHovered = false;
         void focusSceneWindow(const SceneProject& sceneProject) const;
         void requestOpenParentScene(uint32_t childSceneId, uint32_t parentSceneId);
-        void drawParentSceneButton(const SceneProject& sceneProject);
+        // the view's toolbar row; isCameraPreview goes false when its exit button is pressed
+        void drawViewToolbar(SceneProject& sceneProject, bool isStage, bool& isCameraPreview, Entity previewCameraEntity);
+        void addParentSceneTool(const SceneProject& sceneProject, responsive::OverflowBar& bar);
+        void drawDrawModeItems(SceneProject& sceneProject);
+        void drawDrawModeOptionItems(SceneProject& sceneProject);
         void drawGizmosMenu(SceneProject& sceneProject);
+        char gizmosSearch[64] = {};
         // S41 R21: a 2D scene whose main camera has a Pixel Perfect Camera, with Pixel Zoom on
         bool pixelZoomActive(const SceneProject* sceneProject) const;
-        // the toolbar's Pixel Zoom toggle, its readout and list, 1x and Game
-        void drawPixelZoomToolbar(SceneProject& sceneProject);
+        // the toolbar's Pixel Zoom toggle with its options, and its readout with the list (1x, Game first)
+        void addPixelZoomTools(SceneProject& sceneProject, responsive::OverflowBar& bar);
+        void drawPixelOptionItems(SceneProject& sceneProject);
+        void drawPixelZoomItems(SceneProject& sceneProject);
     public:
         // the Scene view at k view pixels per base pixel, anchored at the view's centre (the
         // 1x and Game buttons, sceneView.pixelZoom1x / pixelZoomGame)
@@ -148,7 +157,7 @@ namespace jasperengine::editor {
         // took the left button
         bool pathTesterInput(SceneProject& sceneProject, float x, float y, bool hovered);
         // the AI Navigation overlay's tile labels and the Path Tester's panel over the canvas
-        void drawNavigationHud(SceneProject& sceneProject, ImVec2 canvasMin, ImVec2 canvasSize);
+        void drawNavigationHud(SceneProject& sceneProject, ViewOverlays& overlays, ImVec2 canvasMin, ImVec2 canvasSize);
         // the camera moves to show bounds whole (focusOnEntities' framing)
         void focusOnBounds(SceneProject* sceneProject, const AABB& bounds);
         std::string getWindowTitle(const SceneProject& sceneProject) const;
@@ -160,8 +169,8 @@ namespace jasperengine::editor {
         float canvasDpi(uint32_t sceneId) const;
         void toEngineCanvas(uint32_t sceneId, float& x, float& y) const;
         // S50 R66: the active tool's overlay and status pill over the canvas, its badge on the toolbar
-        void drawSceneToolOverlay(SceneProject& sceneProject, const ImVec2& canvasMin, const ImVec2& canvasAvail);
-        void drawSceneToolBadge(SceneProject& sceneProject);
+        void drawSceneToolOverlay(SceneProject& sceneProject, ViewOverlays& overlays, const ImVec2& canvasMin);
+        void drawSceneToolBadge(SceneProject& sceneProject, const std::string& shown);
 
 
     public:

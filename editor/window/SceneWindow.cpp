@@ -42,6 +42,7 @@
 #include "util/EditorScripts.h"
 #include "DocumentFile.h"
 #include "util/PhysicsMaterialAssets.h"
+#include "util/StringUtils.h"
 #include "component/Joint2DComponent.h"
 #include "pose/PoseViewport.h"
 #include "animation/AnimatorDebug.h"
@@ -62,6 +63,9 @@
 #include "util/Util.h"
 #include "asset/MeshAssetFiles.h"
 #include "util/EntityPayload.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
+#include "window/PlayModeChangesWindow.h"
 #include "command/CommandHandle.h"
 #include "command/type/PropertyCmd.h"
 #include "command/type/MultiPropertyCmd.h"
@@ -104,6 +108,8 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <optional>
 
 using namespace jasperengine;
 
@@ -524,49 +530,44 @@ void editor::SceneWindow::requestOpenParentScene(uint32_t childSceneId, uint32_t
     });
 }
 
-void editor::SceneWindow::drawParentSceneButton(const SceneProject& sceneProject) {
-    std::vector<const SceneProject*> parentScenes;
+void editor::SceneWindow::addParentSceneTool(const SceneProject& sceneProject, responsive::OverflowBar& bar) {
+    std::vector<uint32_t> parents;
     for (const SceneProject& possibleParent : project->getScenes()) {
-        if (project->hasChildScene(possibleParent.id, sceneProject.id)) {
-            parentScenes.push_back(&possibleParent);
-        }
+        if (project->hasChildScene(possibleParent.id, sceneProject.id)) parents.push_back(possibleParent.id);
     }
+    if (parents.empty()) return;
 
-    if (parentScenes.empty()) {
-        return;
-    }
-
-    const std::string popupId = "ParentScenePopup##" + std::to_string(sceneProject.id);
-    const std::string buttonId = std::string(ICON_FA_ARROW_TURN_UP) + " Parent##ParentScene" + std::to_string(sceneProject.id);
-
-    ImGui::SameLine(0, Theme::dpi(10.0f));
-    ImGui::BeginDisabled(project->isAnyScenePlaying());
-    if (ImGui::Button(buttonId.c_str())) {
-        if (parentScenes.size() == 1) {
-            requestOpenParentScene(sceneProject.id, parentScenes.front()->id);
-        } else {
-            ImGui::OpenPopup(popupId.c_str());
-        }
-    }
-
-    if (parentScenes.size() == 1) {
-        const std::string parentName = BidiText::toVisual(parentScenes.front()->name);
-        ImGui::SetItemTooltip("Return to parent scene '%s'", parentName.c_str());
-    } else {
-        ImGui::SetItemTooltip("Choose a parent scene");
-    }
-
-    if (ImGui::BeginPopup(popupId.c_str())) {
-        for (const SceneProject* parentScene : parentScenes) {
-            const std::string label = BidiText::toVisual(parentScene->name)
-                + "##ParentScene" + std::to_string(parentScene->id);
-            if (ImGui::MenuItem(label.c_str())) {
-                requestOpenParentScene(sceneProject.id, parentScene->id);
+    const uint32_t childId = sceneProject.id;
+    auto parentItems = [this, parents, childId]{
+        for (const uint32_t id : parents) {
+            const SceneProject* parentScene = project->getScene(id);
+            if (parentScene && ImGui::MenuItem((BidiText::toVisual(parentScene->name) + "##ParentScene" + std::to_string(id)).c_str())) {
+                requestOpenParentScene(childId, id);
             }
         }
-        ImGui::EndPopup();
-    }
-    ImGui::EndDisabled();
+    };
+    const std::string label = std::string(ICON_FA_ARROW_TURN_UP) + " Parent##ParentScene" + std::to_string(childId);
+    bar.add(textfit::buttonWidth(label.c_str()), 59, [this, parents, childId, label, parentItems]{
+        const std::string popupId = "ParentScenePopup##" + std::to_string(childId);
+        ImGui::BeginDisabled(project->isAnyScenePlaying());
+        if (ImGui::Button(label.c_str())) {
+            if (parents.size() == 1) requestOpenParentScene(childId, parents.front());
+            else ImGui::OpenPopup(popupId.c_str());
+        }
+        const SceneProject* parentScene = parents.size() == 1 ? project->getScene(parents.front()) : nullptr;
+        if (parentScene) ImGui::SetItemTooltip("Return to parent scene '%s'", BidiText::toVisual(parentScene->name).c_str());
+        else ImGui::SetItemTooltip("Choose a parent scene");
+        if (ImGui::BeginPopup(popupId.c_str())) {
+            parentItems();
+            ImGui::EndPopup();
+        }
+        ImGui::EndDisabled();
+    }, [this, parentItems]{
+        if (ImGui::BeginMenu("Parent Scene", !project->isAnyScenePlaying())) {
+            parentItems();
+            ImGui::EndMenu();
+        }
+    });
 }
 
 std::string editor::SceneWindow::getWindowTitle(const SceneProject& sceneProject) const {
@@ -2542,10 +2543,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                     viewController->stepFlySpeed(*sceneProject, mouseWheel);
                 }
                 const SceneCameraSettings& cameraSettings = sceneProject->viewState.camera;
-                sceneRender3D->getUILayer()->showSpeedGauge(
-                    cameraSettings.speed / DEFAULT_EDITOR_WALK_SPEED,
-                    cameraSettings.speedMin / DEFAULT_EDITOR_WALK_SPEED,
-                    cameraSettings.speedMax / DEFAULT_EDITOR_WALK_SPEED);
+                sceneRender3D->getUILayer()->showSpeedGauge(cameraSettings.speed, cameraSettings.speedMin, cameraSettings.speedMax);
 
                 const bool flying = ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_A) ||
                                     ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_E) || ImGui::IsKeyDown(ImGuiKey_Q);
@@ -2951,7 +2949,7 @@ bool editor::SceneWindow::pathTesterInput(SceneProject& sceneProject, float x, f
     return used;
 }
 
-void editor::SceneWindow::drawNavigationHud(SceneProject& sceneProject, ImVec2 canvasMin, ImVec2 canvasSize) {
+void editor::SceneWindow::drawNavigationHud(SceneProject& sceneProject, ViewOverlays& overlays, ImVec2 canvasMin, ImVec2 canvasSize) {
     SceneRender* sceneRender = sceneProject.sceneRender;
     if (!sceneRender) return;
     const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
@@ -3002,9 +3000,7 @@ void editor::SceneWindow::drawNavigationHud(SceneProject& sceneProject, ImVec2 c
     }
 
     // the Path Tester's panel at the top right, under the view gizmo
-    float top = canvasMin.y + Theme::dpi(8.0f);
-    if (sceneProject.sceneType == SceneType::SCENE_3D) top += VIEWPORT_GIZMO_SIZE * getOverlayScale(sceneProject.id) / engineScale.y;
-    NavPathTester::get().drawPanel(sceneProject, canvasMin.x, canvasSize.x, top, toScreen);
+    NavPathTester::get().drawPanel(sceneProject, overlays, toScreen);
 }
 
 void editor::SceneWindow::frameBounds(uint32_t sceneId, const AABB& worldBounds) {
@@ -3117,308 +3113,244 @@ bool editor::SceneWindow::handleViewportGizmoClick(SceneProject* sceneProject, f
 }
 
 void editor::SceneWindow::drawGizmosMenu(SceneProject& sceneProject) {
-    // same table id in every section keeps the columns aligned
-    auto beginSection = [](const char* title) {
-        ImGui::SeparatorText(title);
-        if (!ImGui::BeginTable("scene_settings_table", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) {
-            return false;
-        }
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(175.0f));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(80.0f));
-        return true;
+    // every option as a row with a name to search by, then drawn by section
+    enum Section { GridSnapping, Overlays, Rendering, Animation, Navigation, Terrain, Physics, SECTION_COUNT };
+    static const char* const sectionNames[SECTION_COUNT] = {"Grid & Snapping", "Overlays", "Rendering", "Animation", "AI Navigation", "Terrain", "Physics Placement"};
+    struct Row {
+        Section section;
+        std::string name;
+        std::function<void()> draw;
+    };
+    std::vector<Row> rows;
+    SceneDisplaySettings& display = sceneProject.displaySettings;
+    const bool is3D = sceneProject.sceneType == SceneType::SCENE_3D;
+
+    auto changed = [this, &sceneProject] {
+        sceneProject.needUpdateRender = true;
+        project->saveWorkspaceFile();
+    };
+    // the name is part of the checkbox: a click on it counts. `hides`: the stored flag says what is
+    // hidden, the row what is shown
+    auto check = [&rows, changed](Section section, const char* icon, const char* name, bool& value, const char* tooltip = nullptr, bool hides = false,
+                                  bool enabled = true) {
+        rows.push_back({section, name, [icon, name, &value, tooltip, hides, enabled, changed] {
+            bool shown = value != hides;
+            ImGui::BeginDisabled(!enabled);
+            if (ImGui::Checkbox((std::string(icon) + (icon[0] ? "  " : "") + name).c_str(), &shown)) {
+                value = shown != hides;
+                changed();
+            }
+            ImGui::EndDisabled();
+            if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
+        }});
+    };
+    // a value beside its name (above it in a narrow menu)
+    auto field = [&rows](Section section, const char* name, const char* tooltip, bool enabled, std::function<void()> draw) {
+        rows.push_back({section, name, [name, tooltip, enabled, draw] {
+            ImGui::BeginDisabled(!enabled);
+            responsive::Form(10.0f, 6.0f).row(name, tooltip);
+            draw();
+            ImGui::EndDisabled();
+        }});
     };
 
-    auto drawSettingRow = [&](const char* name, bool& value, bool disabled = false) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        if (disabled) ImGui::BeginDisabled();
-        ImGui::Text("%s", name);
-        ImGui::TableSetColumnIndex(1);
-        if (ImGui::Checkbox((std::string("##") + name).c_str(), &value)) {
-            sceneProject.needUpdateRender = true;
-            project->saveWorkspaceFile();
-        }
-        if (disabled) ImGui::EndDisabled();
-    };
+    // ---- the grid and snapping: what is changed most
+    check(GridSnapping, ICON_FA_TABLE_CELLS, "Grid", is3D ? display.showGrid3D : display.showGrid2D);
+    field(GridSnapping, "Grid Spacing", "World units between two lines", is3D ? display.showGrid3D : display.showGrid2D, [this, &sceneProject, &display, is3D] {
+        const bool now = is3D ? ImGui::DragFloat("##GridSpacing3D", &display.gridSpacing3D, 0.1f, 0.1f, 1000.0f, "%.1f")
+                              : ImGui::DragFloat("##GridSpacing2D", &display.gridSpacing2D, 1.0f, 1.0f, 10000.0f, "%.0f");
+        if (now) sceneProject.needUpdateRender = true;
+        if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
+    });
+    check(GridSnapping, ICON_FA_MAGNET, "Snap to Grid", display.snapToGrid);
+    if (!is3D) check(GridSnapping, ICON_FA_BORDER_ALL, "Snap Tile", display.snapTile);
+    check(GridSnapping, ICON_FA_ROTATE, "Snap Rotation", display.snapRotation);
+    field(GridSnapping, "Rotation Step", display.snapRotation ? "Degrees" : "Degrees; turn on Snap Rotation to use it", display.snapRotation, [this, &display] {
+        ImGui::DragFloat("##RotationSnapDegrees", &display.rotationSnapDegrees, 1.0f, 0.1f, 180.0f, "%.1f\xC2\xB0");
+        if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
+    });
 
-    if (beginSection("Overlays")) {
-        drawSettingRow(ICON_FA_LINK " Show all joints", sceneProject.displaySettings.showAllJoints);
-        drawSettingRow(ICON_FA_BONE " Show all bones", sceneProject.displaySettings.showAllBones);
-        drawSettingRow(ICON_FA_CUBES " Show all rigidbodies", sceneProject.displaySettings.showAllBodies);
-        drawSettingRow(ICON_FA_BORDER_NONE " Show all lattices", sceneProject.displaySettings.showAllLattices);
+    // ---- overlays
+    check(Overlays, ICON_FA_OBJECT_GROUP, "Selection Outline", display.hideSelectionOutline, nullptr, true);
+    check(Overlays, ICON_FA_CAMERA, "Camera View", display.hideCameraView, "The frame a camera shows", true);
+    if (is3D) check(Overlays, ICON_FA_LIGHTBULB, "Light Icons", display.hideLightIcons, nullptr, true);
+    check(Overlays, ICON_FA_VOLUME_HIGH, "Audio Source Icons", display.hideSoundIcons, nullptr, true);
+    if (!is3D) {
+        check(Overlays, ICON_FA_SQUARE, "Container Guides", display.hideContainerGuides, nullptr, true);
+        check(Overlays, ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT, "Origin Axis", display.showOrigin);
+    }
+    check(Overlays, ICON_FA_LINK, "All Joints", display.showAllJoints, "Every joint, not only the selected GameObjects'");
+    check(Overlays, ICON_FA_BONE, "All Bones", display.showAllBones, "Every skeleton, not only the selected GameObjects'");
+    check(Overlays, ICON_FA_CUBES, "All Rigidbodies", display.showAllBodies, "Every collider, not only the selected GameObjects'");
+    check(Overlays, ICON_FA_BORDER_NONE, "All Lattices", display.showAllLattices, "Every lattice, not only the selected GameObjects'");
+    check(Overlays, ICON_FA_TRIANGLE_EXCLAMATION, "Frame Checks", display.frameChecks,
+          "Lists what looks wrong in this view at its corner: exposure, nothing in view, the selection "
+          "out of frame or too small, missing textures, z-fighting");
+    // S106 R113: every GameObject's script-field gizmos (the selected ones' are always drawn)
+    check(Overlays, ICON_FA_DRAW_POLYGON, "Field Gizmos", display.fieldGizmos,
+          "Draw the gizmo hints of every GameObject's script properties (radius, area, points, path, "
+          "loop, link, label, tint) and their error marks, not only the selected ones'");
+    // S106 R104: every Values layer's values (the active one's show while a tile tool is up)
+    check(Overlays, ICON_FA_TABLE_CELLS_LARGE, "Show Values", display.showValues, "Draw the cells of every Values layer in their value colours over the art");
 
-        drawSettingRow(ICON_FA_CAMERA " Hide camera view", sceneProject.displaySettings.hideCameraView);
-        drawSettingRow(ICON_FA_LIGHTBULB " Hide light icons", sceneProject.displaySettings.hideLightIcons, sceneProject.sceneType != SceneType::SCENE_3D);
-        drawSettingRow(ICON_FA_VOLUME_HIGH " Hide Audio Source icons", sceneProject.displaySettings.hideSoundIcons);
-
-        drawSettingRow(ICON_FA_SQUARE " Hide container guides", sceneProject.displaySettings.hideContainerGuides, sceneProject.sceneType == SceneType::SCENE_3D);
-
-        if (sceneProject.sceneType != SceneType::SCENE_3D) {
-            drawSettingRow(ICON_FA_ARROWS_UP_DOWN_LEFT_RIGHT " Show origin axis", sceneProject.displaySettings.showOrigin);
-        }
-
-        drawSettingRow(ICON_FA_OBJECT_GROUP " Hide selection outline", sceneProject.displaySettings.hideSelectionOutline);
-
-        drawSettingRow(ICON_FA_TRIANGLE_EXCLAMATION " Frame Checks", sceneProject.displaySettings.frameChecks);
-        ImGui::SetItemTooltip("Lists what looks wrong in this view at its corner: exposure, nothing in view, the selection "
-                              "out of frame or too small, missing textures, z-fighting");
-
-        // S106 R113: every GameObject's script-field gizmos (the selected ones' are always drawn)
-        drawSettingRow(ICON_FA_DRAW_POLYGON " Field Gizmos", sceneProject.displaySettings.fieldGizmos);
-        ImGui::SetItemTooltip("Draw the gizmo hints of every GameObject's script properties (radius, area, points, path, "
-                              "loop, link, label, tint) and their error marks, not only the selected ones'");
-
-        // S106 R104: every Values layer's values (the active one's show while a tile tool is up)
-        drawSettingRow(ICON_FA_TABLE_CELLS_LARGE " Show Values", sceneProject.displaySettings.showValues);
-        ImGui::SetItemTooltip("Draw the cells of every Values layer in their value colours over the art");
-
-        ImGui::EndTable();
+    // ---- rendering
+    if (sceneProject.sceneType != SceneType::SCENE_UI) check(Rendering, ICON_FA_WAND_MAGIC_SPARKLES, "Post-processing", display.showPostProcessing);
+    check(Rendering, ICON_FA_SMOG, "Fog", display.disableFog, nullptr, true);
+    check(Rendering, ICON_FA_CLOUD, "Clouds", display.disableClouds, nullptr, true);
+    if (is3D) check(Rendering, ICON_FA_CLONE, "Face Culling", display.disableFaceCulling, "Off: both sides of every surface show", true);
+    // (stored as animateWater: the key old settings files carry)
+    check(Rendering, ICON_FA_ROTATE, "Always Refresh", display.animateWater,
+          "Water, animated tiles and shaders on the scene clock move while the scene is stopped (Play always animates them)");
+    if (is3D) {
+        // the shadow debug views (editor only, not saved; MCP shadows_debug_view)
+        field(Rendering, "Shadow Debug", "What the shadow maps do, in place of the shading", true, [&sceneProject] {
+            static const char* const debugViews[] = {"None", "Cascades", "Shadow Factor", "Texel Density", "Cache", "Atlas"};
+            int view = static_cast<int>(sceneProject.scene->getShadowDebugView());
+            if (textfit::combo("##ShadowDebugView", &view, debugViews, IM_ARRAYSIZE(debugViews))) {
+                sceneProject.scene->setShadowDebugView(static_cast<ShadowDebugView>(view));
+                sceneProject.needUpdateRender = true;
+            }
+        });
     }
 
     // every Animator's live IK, root motion and feet (S77 R49), the selected one's torso direction
     // (mesh-space-rotation R30): view state, saved with the workspace
-    if (sceneProject.sceneType == SceneType::SCENE_3D && beginSection("Animation")) {
-        drawSettingRow(ICON_FA_ROUTE " Root Motion", sceneProject.displaySettings.showRootMotion);
-        ImGui::SetItemTooltip("Each Animator's root: its last %.0f s in red, where its speed and turn lead in green", anim::kAnimatorTrailSeconds);
-        drawSettingRow(ICON_FA_CROSSHAIRS " IK", sceneProject.displaySettings.showIK);
-        ImGui::SetItemTooltip("Targets (green reached, red not), chains, poles, Foot IK rays and hits, locked feet");
-        drawSettingRow(ICON_FA_SHOE_PRINTS " Foot Trails", sceneProject.displaySettings.showFootTrails);
-        ImGui::SetItemTooltip("Foot IK and Foot Lock feet, %.0f s: green planted, yellow to red sliding", anim::kAnimatorTrailSeconds);
-        drawSettingRow(ICON_FA_COMPASS " Torso Direction", sceneProject.displaySettings.showTorsoDirection);
-        ImGui::SetItemTooltip("The selected Animator's Mesh Space Rotation bones: where they face in green, where they would face without it in red");
-        drawSettingRow(ICON_FA_WIND " Spring Bones", sceneProject.displaySettings.showSpringBones);
-        ImGui::SetItemTooltip("The selected Spring Bones' chains, each bone's Angle Limit cone and the colliders");
-        ImGui::EndTable();
+    if (is3D) {
+        static const std::string rootMotionHelp = "Each Animator's root: its last " + std::to_string((int)std::lround(anim::kAnimatorTrailSeconds)) +
+                                                  " s in red, where its speed and turn lead in green";
+        static const std::string footTrailHelp = "Foot IK and Foot Lock feet, " + std::to_string((int)std::lround(anim::kAnimatorTrailSeconds)) +
+                                                 " s: green planted, yellow to red sliding";
+        check(Animation, ICON_FA_ROUTE, "Root Motion", display.showRootMotion, rootMotionHelp.c_str());
+        check(Animation, ICON_FA_CROSSHAIRS, "IK", display.showIK, "Targets (green reached, red not), chains, poles, Foot IK rays and hits, locked feet");
+        check(Animation, ICON_FA_SHOE_PRINTS, "Foot Trails", display.showFootTrails, footTrailHelp.c_str());
+        check(Animation, ICON_FA_COMPASS, "Torso Direction", display.showTorsoDirection,
+              "The selected Animator's Mesh Space Rotation bones: where they face in green, where they would face without it in red");
+        check(Animation, ICON_FA_WIND, "Spring Bones", display.showSpringBones,
+              "The selected Spring Bones' chains, each bone's Angle Limit cone and the colliders");
     }
 
     // the AI Navigation overlay (S19): saved with the workspace, per scene
-    if (beginSection("AI Navigation")) {
-        NavOverlaySettings& nav = sceneProject.displaySettings.navigation;
-        drawSettingRow(ICON_FA_ROUTE " AI Navigation overlay", nav.enabled);
-        drawSettingRow("    Show NavMesh", nav.showNavMesh, !nav.enabled);
-        drawSettingRow("    Show Tile Bounds", nav.showTileBounds, !nav.enabled);
-        drawSettingRow("    Show HeightMesh", nav.showHeightMesh, !nav.enabled);
-        drawSettingRow("    Show NavGrid", nav.showGrid, !nav.enabled);
-        drawSettingRow("    Show Links", nav.showLinks, !nav.enabled);
-        drawSettingRow("    Show Obstacles", nav.showObstacles, !nav.enabled);
-        drawSettingRow("    Show Area Overrides", nav.showAreaOverrides, !nav.enabled);
-        drawSettingRow("    Show Avoidance", nav.showAvoidance, !nav.enabled);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::BeginDisabled(!nav.enabled);
-        ImGui::TextUnformatted("    Show Agent Paths");
-        ImGui::TableSetColumnIndex(1);
-        int paths = (int)nav.showPaths;
-        const char* names[] = {"None", "Selected", "All"};
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##navpaths", &paths, names, 3)) {
-            nav.showPaths = (NavOverlaySettings::Paths)paths;
-            sceneProject.needUpdateRender = true;
-            project->saveWorkspaceFile();
-        }
+    {
+        NavOverlaySettings& nav = display.navigation;
+        const bool on = nav.enabled;
+        const char* off = on ? nullptr : "Turn on AI Navigation Overlay to use it";
+        check(Navigation, ICON_FA_ROUTE, "AI Navigation Overlay", nav.enabled);
+        check(Navigation, "", "NavMesh", nav.showNavMesh, off, false, on);
+        check(Navigation, "", "Tile Bounds", nav.showTileBounds, off, false, on);
+        check(Navigation, "", "HeightMesh", nav.showHeightMesh, off, false, on);
+        check(Navigation, "", "NavGrid", nav.showGrid, off, false, on);
+        check(Navigation, "", "Links", nav.showLinks, off, false, on);
+        check(Navigation, "", "Obstacles", nav.showObstacles, off, false, on);
+        check(Navigation, "", "Area Overrides", nav.showAreaOverrides, off, false, on);
+        check(Navigation, "", "Avoidance", nav.showAvoidance, off, false, on);
+        field(Navigation, "Agent Paths", off, on, [&nav, changed] {
+            int paths = (int)nav.showPaths;
+            const char* names[] = {"None", "Selected", "All"};
+            if (textfit::combo("##navpaths", &paths, names, 3)) {
+                nav.showPaths = (NavOverlaySettings::Paths)paths;
+                changed();
+            }
+        });
         // S75 diagnostics: what tints the navmesh, the steep collected ground, the tiles' builds
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted("    Color By");
-        ImGui::SetItemTooltip("Areas: the area colours; Islands: each connected part (grey: what the Path Tester's start "
-                              "cannot reach); Tiles: each navmesh tile");
-        ImGui::TableSetColumnIndex(1);
-        int colorBy = (int)nav.colorBy;
-        const char* colorNames[] = {"Areas", "Islands", "Tiles"};
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::Combo("##navcolorby", &colorBy, colorNames, 3)) {
-            nav.colorBy = (NavOverlaySettings::ColorBy)colorBy;
-            sceneProject.needUpdateRender = true;
-            project->saveWorkspaceFile();
-        }
-        ImGui::EndDisabled();
-        drawSettingRow("    Show Steep Slopes", nav.showSteepSlopes, !nav.enabled);
-        ImGui::SetItemTooltip("Tint the collected ground steeper than the agent type's Max Slope (red)");
-        drawSettingRow("    Show Tile Labels", nav.showTileLabels, !nav.enabled);
-        ImGui::SetItemTooltip("Each visible tile's last build: time, polygons, size; tiles changed since the bake are orange");
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(ICON_FA_ROUTE " Path Tester");
-        ImGui::SetItemTooltip("Query paths in the Scene view: Shift+click sets the start, click the end (Esc ends it)");
-        ImGui::TableSetColumnIndex(1);
-        NavPathTester& tester = NavPathTester::get();
-        const bool testing = tester.isActive(sceneProject.id);
-        if (ImGui::Button(testing ? "Stop##navtester" : "Start##navtester", ImVec2(-1, 0))) tester.toggle(sceneProject);
-        ImGui::EndTable();
+        field(Navigation, "Color By", "Areas: the area colours; Islands: each connected part (grey: what the Path Tester's start "
+                                      "cannot reach); Tiles: each navmesh tile", on, [&nav, changed] {
+            int colorBy = (int)nav.colorBy;
+            const char* colorNames[] = {"Areas", "Islands", "Tiles"};
+            if (textfit::combo("##navcolorby", &colorBy, colorNames, 3)) {
+                nav.colorBy = (NavOverlaySettings::ColorBy)colorBy;
+                changed();
+            }
+        });
+        check(Navigation, "", "Steep Slopes", nav.showSteepSlopes, "Tint the collected ground steeper than the agent type's Max Slope (red)", false, on);
+        check(Navigation, "", "Tile Labels", nav.showTileLabels,
+              "Each visible tile's last build: time, polygons, size; tiles changed since the bake are orange", false, on);
+        field(Navigation, "Path Tester", "Query paths in the Scene view: Shift+click sets the start, click the end (Esc ends it)", true, [&sceneProject] {
+            NavPathTester& tester = NavPathTester::get();
+            if (textfit::button(tester.isActive(sceneProject.id) ? "Stop##navtester" : "Start##navtester", ImVec2(ImGui::CalcItemWidth(), 0))) tester.toggle(sceneProject);
+        });
     }
 
     // T1 R65: the terrain overlays, saved with the workspace per scene
-    if (sceneProject.sceneType == SceneType::SCENE_3D && beginSection("Terrain")) {
-        TerrainOverlaySettings& overlay = sceneProject.displaySettings.terrainOverlay;
-        const std::vector<std::string> sources = TerrainOverlay::sourceNames();
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted(ICON_FA_MOUNTAIN " Overlay");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
+    if (is3D) {
+        TerrainOverlaySettings& overlay = display.terrainOverlay;
+        field(Terrain, "Terrain Overlay", "Tints the terrain by what it is measured to be: height, slope, a layer...", true, [&overlay, changed] {
 #if JASPERENGINE_TERRAIN_WORLD
-        const std::string worldLabel = terrainWorldOverlayLabel(overlay.source);
+            const std::string worldLabel = terrainWorldOverlayLabel(overlay.source);
 #else
-        const std::string worldLabel;
+            const std::string worldLabel;
 #endif
-        const char* preview = overlay.source.empty() ? "None" : (!worldLabel.empty() ? worldLabel.c_str() : overlay.source.c_str());
-        if (ImGui::BeginCombo("##terrainoverlay", preview)) {
-            if (ImGui::Selectable("None", overlay.source.empty())) {
-                overlay.source.clear();
-                sceneProject.needUpdateRender = true;
-                project->saveWorkspaceFile();
-            }
-            for (const std::string& name : sources) {
-                if (ImGui::Selectable(name.c_str(), overlay.source == name)) {
-                    overlay.source = name;
-                    sceneProject.needUpdateRender = true;
-                    project->saveWorkspaceFile();
-                }
-            }
+            const std::string shown = overlay.source.empty() ? "None" : (!worldLabel.empty() ? worldLabel : overlay.source);
+            if (ImGui::BeginCombo("##terrainoverlay", textfit::line(shown, ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f).c_str())) {
+                auto source = [&overlay, changed](const char* label, const std::string& name) {
+                    if (ImGui::Selectable(label, overlay.source == name)) {
+                        overlay.source = name;
+                        changed();
+                    }
+                };
+                source("None", std::string());
+                for (const std::string& name : TerrainOverlay::sourceNames()) source(name.c_str(), name);
 #if JASPERENGINE_TERRAIN_WORLD
-            // T4 R42: a Terrain World's own overlay, in Play too
-            ImGui::SeparatorText("Terrain World");
-            for (const std::string& name : terrainWorldOverlaySources()) {
-                if (ImGui::Selectable(terrainWorldOverlayLabel(name), overlay.source == name)) {
-                    overlay.source = name;
-                    sceneProject.needUpdateRender = true;
-                    project->saveWorkspaceFile();
-                }
-            }
+                // T4 R42: a Terrain World's own overlay, in Play too
+                ImGui::SeparatorText("Terrain World");
+                for (const std::string& name : terrainWorldOverlaySources()) source(terrainWorldOverlayLabel(name), name);
 #endif
-            ImGui::EndCombo();
-        }
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::BeginDisabled(overlay.source.empty());
-        ImGui::TextUnformatted("    Opacity");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::SliderFloat("##terrainoverlayopacity", &overlay.opacity, 0.0f, 1.0f, "%.2f")) sceneProject.needUpdateRender = true;
-        if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::TextUnformatted("    Contour Interval");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
-        if (ImGui::DragFloat("##terrainoverlaycontour", &overlay.contourInterval, 0.5f, 0.0f, 10000.0f, overlay.contourInterval > 0.0f ? "%.1f m" : "Auto")) {
-            overlay.contourInterval = std::max(0.0f, overlay.contourInterval);
-            sceneProject.needUpdateRender = true;
-        }
-        if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
-        ImGui::EndDisabled();
-        ImGui::EndTable();
+                ImGui::EndCombo();
+            }
+        });
+        const bool on = !overlay.source.empty();
+        field(Terrain, "Opacity", on ? nullptr : "Pick a Terrain Overlay first", on, [this, &sceneProject, &overlay] {
+            if (ImGui::SliderFloat("##terrainoverlayopacity", &overlay.opacity, 0.0f, 1.0f, "%.2f")) sceneProject.needUpdateRender = true;
+            if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
+        });
+        field(Terrain, "Contour Interval", on ? nullptr : "Pick a Terrain Overlay first", on, [this, &sceneProject, &overlay] {
+            if (ImGui::DragFloat("##terrainoverlaycontour", &overlay.contourInterval, 0.5f, 0.0f, 10000.0f, overlay.contourInterval > 0.0f ? "%.1f m" : "Auto")) {
+                overlay.contourInterval = std::max(0.0f, overlay.contourInterval);
+                sceneProject.needUpdateRender = true;
+            }
+            if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
+        });
     }
 
     // Physics Placement's own gizmos: per user, like its panel (every 3D Scene view)
-    if (sceneProject.sceneType == SceneType::SCENE_3D && beginSection("Physics Placement")) {
-        PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow();
-        PhysicsPlacementSettings settings = physics->getSettings();
-        auto drawPhysicsRow = [&](const char* name, bool& value, const char* tooltip) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("%s", name);
-            ImGui::SetItemTooltip("%s", tooltip);
-            ImGui::TableSetColumnIndex(1);
-            if (ImGui::Checkbox((std::string("##") + name).c_str(), &value)) {
-                physics->setSettings(settings);
-            }
+    PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow();
+    PhysicsPlacementSettings physicsSettings = physics->getSettings();
+    if (is3D) {
+        auto physicsRow = [&rows, physics, &physicsSettings](const char* icon, const char* name, bool& value, const char* tooltip) {
+            rows.push_back({Physics, name, [icon, name, tooltip, &value, physics, &physicsSettings] {
+                if (ImGui::Checkbox((std::string(icon) + "  " + name).c_str(), &value)) physics->setSettings(physicsSettings);
+                ImGui::SetItemTooltip("%s", tooltip);
+            }});
         };
-        drawPhysicsRow(ICON_FA_RULER " Physics distance indicators", settings.showDistanceIndicators,
-                       "With Physics (G) on: rays from the selection to its surroundings along each axis, with their lengths");
-        drawPhysicsRow(ICON_FA_DRAW_POLYGON " Physics proxies", settings.showProxies,
-                       "With Physics (G) on: wireframes of the colliders the simulation builds");
-        ImGui::EndTable();
+        physicsRow(ICON_FA_RULER, "Distance Indicators", physicsSettings.showDistanceIndicators,
+                   "With Physics (G) on: rays from the selection to its surroundings along each axis, with their lengths");
+        physicsRow(ICON_FA_DRAW_POLYGON, "Physics Proxies", physicsSettings.showProxies, "With Physics (G) on: wireframes of the colliders the simulation builds");
     }
 
-    if (beginSection("Rendering")) {
-        if (sceneProject.sceneType == SceneType::SCENE_3D) {
-            drawSettingRow(ICON_FA_CLONE " Disable face culling", sceneProject.displaySettings.disableFaceCulling);
+    // ---- drawn: a search that opens what it finds, else the sections, the rare ones folded
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    if (ImGui::IsWindowAppearing()) gizmosSearch[0] = '\0';
+    ImGui::InputTextWithHint("##gizmosSearch", ICON_FA_MAGNIFYING_GLASS " Search", gizmosSearch, sizeof(gizmosSearch));
+    const std::string wanted = StringUtils::toLowerAscii(gizmosSearch);
+    bool found = false;
+    for (int section = 0; section < SECTION_COUNT; section++) {
+        const bool sectionMatches = StringUtils::toLowerAscii(sectionNames[section]).find(wanted) != std::string::npos;
+        std::vector<const Row*> shown;
+        for (const Row& row : rows) {
+            if (row.section == section && (sectionMatches || StringUtils::toLowerAscii(row.name).find(wanted) != std::string::npos)) shown.push_back(&row);
         }
-        if (sceneProject.sceneType == SceneType::SCENE_3D) {
-            // the shadow debug views (editor only, not saved; MCP shadows_debug_view)
-            static const char* const debugViews[] = {"None", "Cascades", "Shadow Factor", "Texel Density", "Cache", "Atlas"};
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("%s", ICON_FA_CIRCLE_HALF_STROKE " Shadow debug");
-            ImGui::TableSetColumnIndex(1);
-            int view = static_cast<int>(sceneProject.scene->getShadowDebugView());
-            ImGui::SetNextItemWidth(-1);
-            if (ImGui::Combo("##ShadowDebugView", &view, debugViews, IM_ARRAYSIZE(debugViews))) {
-                sceneProject.scene->setShadowDebugView(static_cast<ShadowDebugView>(view));
-                sceneProject.needUpdateRender = true;
-            }
-        }
-        drawSettingRow(ICON_FA_SMOG " Disable fog", sceneProject.displaySettings.disableFog);
-        drawSettingRow(ICON_FA_CLOUD " Disable clouds", sceneProject.displaySettings.disableClouds);
-        if (sceneProject.sceneType != SceneType::SCENE_UI) {
-            drawSettingRow(ICON_FA_WAND_MAGIC_SPARKLES " Show post-processing", sceneProject.displaySettings.showPostProcessing);
-        }
-        // (stored as animateWater: the key old settings files carry)
-        drawSettingRow(ICON_FA_ROTATE " Always Refresh", sceneProject.displaySettings.animateWater);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Water, animated tiles and shaders on the scene clock move while the scene is stopped (Play always animates them)");
-
-        ImGui::EndTable();
+        if (shown.empty()) continue;
+        found = true;
+        if (!wanted.empty()) ImGui::SeparatorText(sectionNames[section]);
+        else if (!Theme::foldoutHeader(sectionNames[section], section <= Overlays ? ImGuiTreeNodeFlags_DefaultOpen : 0)) continue;
+        ImGui::PushID(section);
+        for (const Row* row : shown) row->draw();
+        ImGui::PopID();
     }
+    if (!found) textfit::wrappedDisabled("No option has that name.");
 
-    if (beginSection("Grid & snapping")) {
-        if (sceneProject.sceneType == SceneType::SCENE_3D) {
-            drawSettingRow(ICON_FA_TABLE_CELLS " Show grid", sceneProject.displaySettings.showGrid3D);
-
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Text("%s", ICON_FA_TABLE_CELLS " Grid spacing");
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(-1);
-            if (ImGui::DragFloat("##GridSpacing3D", &sceneProject.displaySettings.gridSpacing3D, 0.1f, 0.1f, 1000.0f, "%.1f")) {
-                sceneProject.needUpdateRender = true;
-            }
-            if (ImGui::IsItemDeactivatedAfterEdit()) {
-                project->saveWorkspaceFile();
-            }
-        } else {
-            drawSettingRow(ICON_FA_TABLE_CELLS " Show grid", sceneProject.displaySettings.showGrid2D);
-            if (sceneProject.displaySettings.showGrid2D) {
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::Text("%s", ICON_FA_TABLE_CELLS " Grid spacing");
-                ImGui::TableSetColumnIndex(1);
-                ImGui::SetNextItemWidth(-1);
-                if (ImGui::DragFloat("##GridSpacing2D", &sceneProject.displaySettings.gridSpacing2D, 1.0f, 1.0f, 10000.0f, "%.0f")) {
-                    sceneProject.needUpdateRender = true;
-                }
-                if (ImGui::IsItemDeactivatedAfterEdit()) {
-                    project->saveWorkspaceFile();
-                }
-            }
-        }
-
-        drawSettingRow(ICON_FA_MAGNET " Snap to grid", sceneProject.displaySettings.snapToGrid);
-        if (sceneProject.sceneType != SceneType::SCENE_3D) {
-            drawSettingRow(ICON_FA_BORDER_ALL " Snap tile", sceneProject.displaySettings.snapTile);
-        }
-
-        drawSettingRow(ICON_FA_ROTATE " Snap rotation", sceneProject.displaySettings.snapRotation);
-
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::Text("%s", ICON_FA_ROTATE " Rotation step");
-        ImGui::TableSetColumnIndex(1);
-        if (!sceneProject.displaySettings.snapRotation) ImGui::BeginDisabled();
-        ImGui::SetNextItemWidth(-1);
-        ImGui::DragFloat("##RotationSnapDegrees", &sceneProject.displaySettings.rotationSnapDegrees, 1.0f, 0.1f, 180.0f, "%.1f");
-        if (ImGui::IsItemDeactivatedAfterEdit()) {
-            project->saveWorkspaceFile();
-        }
-        if (!sceneProject.displaySettings.snapRotation) ImGui::EndDisabled();
-
-        ImGui::EndTable();
-    }
-
-    if (sceneProject.sceneType == SceneType::SCENE_3D && sceneProject.sceneRender) {
+    if (is3D && sceneProject.sceneRender) {
         // near, far, field of view and speed are the Scene Camera settings (the toolbar's camera)
-        ImGui::SeparatorText("Editor camera");
+        ImGui::Separator();
         if (ImGui::Button(ICON_FA_CAMERA " Camera\xE2\x80\xA6")) {
             viewController->openCameraSettings(sceneProject.id);
             ImGui::CloseCurrentPopup();
@@ -3446,6 +3378,236 @@ void editor::SceneWindow::drawLatticeContextMenu(SceneProject& sceneProject) {
         }
         ImGui::EndPopup();
     }
+}
+
+void editor::SceneWindow::drawDrawModeItems(SceneProject& sceneProject){
+    ViewDrawMode& drawMode = sceneProject.displaySettings.drawMode;
+    // (each mode's group and help come with its row of the table, whatever the order)
+    const char* group = nullptr;
+    for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
+        const ViewDrawMode item = (ViewDrawMode)mode;
+        const char* itemGroup = drawModeGroup(item);
+        if (itemGroup && (!group || std::strcmp(group, itemGroup) != 0))
+            ImGui::SeparatorText(itemGroup);
+        group = itemGroup;
+        if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
+            drawMode = item;
+            sceneProject.needUpdateRender = true;
+            project->saveWorkspaceFile();
+        }
+        ImGui::SetItemTooltip("%s", drawModeHelp(item));
+    }
+}
+
+// what the draw mode shows, for the two that have a choice
+void editor::SceneWindow::drawDrawModeOptionItems(SceneProject& sceneProject){
+    if (sceneProject.displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR) {
+        // the channel the Vertex Color mode shows (V1 R102)
+        ViewVertexColorChannel& channel = sceneProject.displaySettings.vertexColorChannel;
+        static const char* const channelHelp[VERTEX_COLOR_CHANNEL_COUNT] = {
+            "The vertex colours",
+            "The red channel as grey",
+            "The green channel as grey",
+            "The blue channel as grey",
+            "The alpha channel as grey, over a checker where it is low",
+        };
+        for (int c = 0; c < VERTEX_COLOR_CHANNEL_COUNT; c++) {
+            const ViewVertexColorChannel item = (ViewVertexColorChannel)c;
+            if (ImGui::Selectable(vertexColorChannelLabel(item), item == channel)) {
+                channel = item;
+                sceneProject.needUpdateRender = true;
+                project->saveWorkspaceFile();
+            }
+            ImGui::SetItemTooltip("%s", channelHelp[c]);
+        }
+    } else if (sceneProject.displaySettings.drawMode == ViewDrawMode::RENDER_COST) {
+        // what the Render Cost mode measures (docs/specs/profiler-attribution.md R21)
+        RenderCostMetric& metric = sceneProject.displaySettings.renderCostMetric;
+        for (RenderCostMetric item : {RenderCostMetric::Draws, RenderCostMetric::Triangles, RenderCostMetric::ShadowDraws}) {
+            if (ImGui::Selectable(renderCostMetricLabel(item), item == metric)) {
+                metric = item;
+                sceneProject.needUpdateRender = true;
+                project->saveWorkspaceFile();
+            }
+        }
+    }
+}
+
+// Scene view toolbar (Unity style): view-specific controls only, on one row. Gizmos keeps the right
+// end; of the rest, what does not fit is in the bar's menu, what is in use staying longest
+void editor::SceneWindow::drawViewToolbar(SceneProject& sceneProject, bool isStage, bool& isCameraPreview, Entity previewCameraEntity){
+    const std::string sid = std::to_string(sceneProject.id);
+    const bool is3D = sceneProject.sceneType == SceneType::SCENE_3D;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float room = ImGui::GetContentRegionAvail().x;
+    responsive::OverflowBar bar("SceneToolbar");
+
+    const char* sceneKindLabel = is3D ? "3D" : (sceneProject.sceneType == SceneType::SCENE_UI ? "UI" : "2D");
+    // (never hidden: the badges after it join the line it starts)
+    bar.add(ImGui::CalcTextSize(sceneKindLabel).x, 99, [sceneKindLabel]{
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("%s", sceneKindLabel);
+        ImGui::SetItemTooltip("%s scene", sceneKindLabel);
+    }, nullptr);
+
+    // Play changes nothing for good: said where people edit
+    if (project->isPlaySessionActive()) {
+        const std::string label = std::string(ICON_FA_PLAY "  Playing") + "##ScenePlaying" + sid;
+        bar.add(textfit::buttonWidth(label.c_str()), 94, [label]{
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+            if (ImGui::Button(label.c_str())) Backend::getApp().getPlayModeChangesWindow()->setOpen(true);
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("Changes made while playing are lost when Play stops, unless you keep them: click to see them");
+        }, []{
+            if (ImGui::MenuItem("Play Mode Changes\xE2\x80\xA6")) Backend::getApp().getPlayModeChangesWindow()->setOpen(true);
+        });
+    }
+
+    // the Draw Mode and the Stats overlay (spec S54 R11, R12): editor only, saved with
+    // the workspace; a game always draws Shaded
+    if (is3D) {
+        const ViewDrawMode drawMode = sceneProject.displaySettings.drawMode;
+        const float modeWidth = room > Theme::dpi(560.0f) ? Theme::dpi(140.0f) : std::min(Theme::dpi(140.0f), ImGui::CalcTextSize(drawModeLabel(drawMode)).x +
+            ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f);
+        bar.add(modeWidth, drawMode == ViewDrawMode::SHADED ? 58 : 91, [this, &sceneProject, modeWidth, sid]{
+            const std::string shown = textfit::line(drawModeLabel(sceneProject.displaySettings.drawMode), modeWidth - ImGui::GetFrameHeight() - ImGui::GetStyle().FramePadding.x * 2.0f);
+            ImGui::SetNextItemWidth(modeWidth);
+            if (ImGui::BeginCombo(("##DrawMode" + sid).c_str(), shown.c_str(), ImGuiComboFlags_HeightLarge)) {
+                drawDrawModeItems(sceneProject);
+                ImGui::EndCombo();
+            }
+            ImGui::SetItemTooltip("Draw Mode of this Scene view: %s (editor only)", drawModeLabel(sceneProject.displaySettings.drawMode));
+        }, [this, &sceneProject]{
+            if (ImGui::BeginMenu("Draw Mode")) {
+                drawDrawModeItems(sceneProject);
+                ImGui::EndMenu();
+            }
+        });
+        if (drawMode == ViewDrawMode::VERTEX_COLOR || drawMode == ViewDrawMode::RENDER_COST) {
+            const bool channel = drawMode == ViewDrawMode::VERTEX_COLOR;
+            const float width = Theme::dpi(channel ? 56.0f : 110.0f);
+            bar.add(width, 57, [this, &sceneProject, channel, width, sid]{
+                ImGui::SetNextItemWidth(width);
+                if (ImGui::BeginCombo(((channel ? "##VertexColorChannel" : "##RenderCostMetric") + sid).c_str(),
+                                      channel ? vertexColorChannelLabel(sceneProject.displaySettings.vertexColorChannel)
+                                              : renderCostMetricLabel(sceneProject.displaySettings.renderCostMetric))) {
+                    drawDrawModeOptionItems(sceneProject);
+                    ImGui::EndCombo();
+                }
+                ImGui::SetItemTooltip(channel ? "The channel the Vertex Color Draw Mode shows" : "Metric: what the Render Cost Draw Mode tints by");
+            }, [this, &sceneProject, channel]{
+                if (ImGui::BeginMenu(channel ? "Vertex Color Channel" : "Render Cost Metric")) {
+                    drawDrawModeOptionItems(sceneProject);
+                    ImGui::EndMenu();
+                }
+            });
+        }
+        const std::string statsLabel = std::string(ICON_FA_CHART_SIMPLE) + "##SceneStats" + sid;
+        const char* statsHelp = "Stats: draw calls, triangles, vertices, detail levels and mesh memory of this view";
+        bar.add(textfit::buttonWidth(statsLabel.c_str()), 47, [this, &sceneProject, statsLabel, statsHelp]{
+            bool& showStats = sceneProject.displaySettings.showStats;
+            ImGui::PushStyleColor(ImGuiCol_Button, showStats ? Theme::Colors::ButtonActivated : ImGui::GetStyle().Colors[ImGuiCol_Button]);
+            if (ImGui::Button(statsLabel.c_str())) {
+                showStats = !showStats;
+                project->saveWorkspaceFile();
+            }
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip("%s", statsHelp);
+        }, [this, &sceneProject, statsHelp]{
+            if (ImGui::MenuItem("Stats", nullptr, &sceneProject.displaySettings.showStats)) project->saveWorkspaceFile();
+            ImGui::SetItemTooltip("%s", statsHelp);
+        });
+    }
+
+    // Physics (G) on: the orange badge
+    PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow();
+    if (physics && physics->isShownInScene(sceneProject.id)) {
+        bar.add(ImGui::CalcTextSize("PHYSICS").x + Theme::dpi(12.0f) + std::max(0.0f, Theme::dpi(8.0f) - spacing), 95,
+                [physics, &sceneProject]{ physics->drawSceneBadge(sceneProject.id); }, nullptr);
+    }
+
+    if (isCameraPreview) {
+        std::string cameraName = sceneProject.scene->getEntityName(previewCameraEntity);
+        if (cameraName.empty()) cameraName = "Camera";
+        const std::string stopLabel = std::string(ICON_FA_XMARK) + "##StopCameraPreview" + sid;
+        const float stopWidth = textfit::buttonWidth(stopLabel.c_str()) + spacing;
+        const std::string shown = textfit::line(ICON_FA_VIDEO " " + cameraName, std::max(responsive::em(3.0f), room * 0.4f - stopWidth));
+        bar.add(ImGui::CalcTextSize(shown.c_str()).x + stopWidth, 97, [this, &sceneProject, &isCameraPreview, shown, cameraName, stopLabel]{
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(shown.c_str());
+            ImGui::SetItemTooltip("Viewing through %s", cameraName.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button(stopLabel.c_str())) {
+                stopViewingCamera(sceneProject.id);
+                isCameraPreview = false;
+            }
+            ImGui::SetItemTooltip("Exit camera preview (Esc)");
+        }, nullptr);
+    }
+
+    // S50 R66: the active tool, with its exit button
+    if (SceneTool* tool = SceneTools::active(sceneProject.id)) {
+        const float exitWidth = textfit::buttonWidth(ICON_FA_XMARK) + spacing;
+        const std::string shown = textfit::line(tool->label(), std::max(responsive::em(3.0f), room * 0.4f - exitWidth));
+        bar.add(ImGui::CalcTextSize(shown.c_str()).x + exitWidth, 96, [this, &sceneProject, shown]{ drawSceneToolBadge(sceneProject, shown); }, nullptr);
+    }
+    if (!isStage) addParentSceneTool(sceneProject, bar);
+    // S41 R21: Pixel Zoom (2D scenes drawn through a Pixel Perfect Camera)
+    addPixelZoomTools(sceneProject, bar);
+
+    // S26 (R32): bookmarks, layout, projection, layers, measure, rulers, exact pick,
+    // align to surface, Scene Camera
+    if (!isCameraPreview) {
+        viewController->addTools(sceneProject, bar);
+        // T3 R42: the terrain's preview, for scenes with a terrain
+        if (sceneProject.scene && sceneProject.scene->getComponentArray<TerrainComponent>()->size() > 0) {
+            const std::string popup = "##SceneTerrain" + sid;
+            // (the previewed tier, or "View", stands beside the button)
+            terraincore::TerrainQuality tier = terraincore::TerrainQuality::HIGH;
+            const bool previewing = terraincore::TerrainQualitySettings::getEditorPreview(tier);
+            const bool marked = previewing || terraincore::TerrainQualitySettings::getDebugView() != terraincore::TerrainDebugView::SHADED;
+            const float terrainWidth = textfit::buttonWidth("Terrain") +
+                                       (marked ? spacing + ImGui::CalcTextSize(previewing ? terraincore::terrainQualityName(tier) : "View").x : 0.0f);
+            bar.add(terrainWidth, marked ? 90 : 40, [popup]{ drawTerrainPreviewDropdown(popup); }, [popup]{ drawTerrainPreviewDropdown(popup); });
+        }
+    }
+    // the post-processing toggle (not in UI scenes: never post-processed)
+    if (sceneProject.sceneType != SceneType::SCENE_UI) {
+        const std::string postLabel = std::string(ICON_FA_WAND_MAGIC_SPARKLES) + "##ScenePost" + sid;
+        bar.add(textfit::buttonWidth(postLabel.c_str()), 48, [this, &sceneProject, postLabel]{
+            bool& show = sceneProject.displaySettings.showPostProcessing;
+            ImGui::PushStyleColor(ImGuiCol_Button, show ? Theme::Colors::ButtonActivated : ImGui::GetStyle().Colors[ImGuiCol_Button]);
+            if (ImGui::Button(postLabel.c_str())) {
+                show = !show;
+                sceneProject.needUpdateRender = true;
+                project->saveWorkspaceFile();
+            }
+            ImGui::PopStyleColor();
+            ImGui::SetItemTooltip(show ? "Post-processing shown in this Scene view (click to hide; the Game view always shows it)"
+                                       : "Show the scene's post-processing in this Scene view (the Game view always shows it)");
+        }, [this, &sceneProject]{
+            if (ImGui::MenuItem("Post-processing", nullptr, &sceneProject.displaySettings.showPostProcessing)) {
+                sceneProject.needUpdateRender = true;
+                project->saveWorkspaceFile();
+            }
+        });
+    }
+
+    // Gizmos: the way to the grid, snapping and the overlays, so it never leaves
+    const std::string gizmosPopupId = "GizmosPopup" + sid;
+    const std::string gizmosLabel = std::string("Gizmos ") + ICON_FA_CARET_DOWN + "##Gizmos" + sid;
+    const float gizmosWidth = textfit::buttonWidth(gizmosLabel.c_str());
+    const float rightX = ImGui::GetCursorPosX() + room - gizmosWidth;
+    if (bar.draw(gizmosWidth + spacing) > 0.0f) ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), rightX));
+    if (ImGui::Button(gizmosLabel.c_str())) ImGui::OpenPopup(gizmosPopupId.c_str());
+    ImGui::SetItemTooltip("Overlays, grid and snapping for this Scene view");
+    popupUnder(ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y), responsive::em(20.0f));
+    if (ImGui::BeginPopup(gizmosPopupId.c_str())) {
+        drawGizmosMenu(sceneProject);
+        ImGui::EndPopup();
+    }
+    viewController->drawToolPopups(sceneProject);
 }
 
 void editor::SceneWindow::show() {
@@ -3555,174 +3717,13 @@ void editor::SceneWindow::show() {
             float toolbarRowY = ImGui::GetCursorPosY();
             ImGui::SetCursorPosY(toolbarRowY - (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
 
-            const char* sceneKindLabel = sceneProject.sceneType == SceneType::SCENE_3D ? "3D"
-                : (sceneProject.sceneType == SceneType::SCENE_UI ? "UI" : "2D");
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled("%s", sceneKindLabel);
-            ImGui::SetItemTooltip("%s scene", sceneKindLabel);
-
-            // the Draw Mode and the Stats overlay (spec S54 R11, R12): editor only, saved with
-            // the workspace; a game always draws Shaded
-            if (sceneProject.sceneType == SceneType::SCENE_3D) {
-                ImGui::SameLine();
-                ViewDrawMode& drawMode = sceneProject.displaySettings.drawMode;
-                ImGui::SetNextItemWidth(Theme::dpi(140.0f));
-                if (ImGui::BeginCombo(("##DrawMode" + std::to_string(sceneProject.id)).c_str(), drawModeLabel(drawMode))) {
-                    // (each mode's group and help come with its row of the table, whatever the order)
-                    const char* group = nullptr;
-                    for (int mode = 0; mode < SCENE_DRAW_MODE_COUNT; mode++) {
-                        const ViewDrawMode item = (ViewDrawMode)mode;
-                        const char* itemGroup = drawModeGroup(item);
-                        if (itemGroup && (!group || std::strcmp(group, itemGroup) != 0))
-                            ImGui::SeparatorText(itemGroup);
-                        group = itemGroup;
-                        if (ImGui::Selectable(drawModeLabel(item), item == drawMode)) {
-                            drawMode = item;
-                            sceneProject.needUpdateRender = true;
-                            project->saveWorkspaceFile();
-                        }
-                        ImGui::SetItemTooltip("%s", drawModeHelp(item));
-                    }
-                    ImGui::EndCombo();
-                }
-                ImGui::SetItemTooltip("Draw Mode of this Scene view (editor only)");
-                // the channel the Vertex Color mode shows (V1 R102)
-                if (drawMode == ViewDrawMode::VERTEX_COLOR) {
-                    ImGui::SameLine();
-                    ViewVertexColorChannel& channel = sceneProject.displaySettings.vertexColorChannel;
-                    ImGui::SetNextItemWidth(Theme::dpi(56.0f));
-                    if (ImGui::BeginCombo(("##VertexColorChannel" + std::to_string(sceneProject.id)).c_str(), vertexColorChannelLabel(channel))) {
-                        static const char* const channelHelp[VERTEX_COLOR_CHANNEL_COUNT] = {
-                            "The vertex colours",
-                            "The red channel as grey",
-                            "The green channel as grey",
-                            "The blue channel as grey",
-                            "The alpha channel as grey, over a checker where it is low",
-                        };
-                        for (int c = 0; c < VERTEX_COLOR_CHANNEL_COUNT; c++) {
-                            const ViewVertexColorChannel item = (ViewVertexColorChannel)c;
-                            if (ImGui::Selectable(vertexColorChannelLabel(item), item == channel)) {
-                                channel = item;
-                                sceneProject.needUpdateRender = true;
-                                project->saveWorkspaceFile();
-                            }
-                            ImGui::SetItemTooltip("%s", channelHelp[c]);
-                        }
-                        ImGui::EndCombo();
-                    }
-                    ImGui::SetItemTooltip("The channel the Vertex Color Draw Mode shows");
-                }
-                // what the Render Cost mode measures (docs/specs/profiler-attribution.md R21)
-                if (drawMode == ViewDrawMode::RENDER_COST) {
-                    ImGui::SameLine();
-                    RenderCostMetric& metric = sceneProject.displaySettings.renderCostMetric;
-                    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-                    if (ImGui::BeginCombo(("##RenderCostMetric" + std::to_string(sceneProject.id)).c_str(), renderCostMetricLabel(metric))) {
-                        for (RenderCostMetric item : {RenderCostMetric::Draws, RenderCostMetric::Triangles, RenderCostMetric::ShadowDraws}) {
-                            if (ImGui::Selectable(renderCostMetricLabel(item), item == metric)) {
-                                metric = item;
-                                sceneProject.needUpdateRender = true;
-                                project->saveWorkspaceFile();
-                            }
-                        }
-                        ImGui::EndCombo();
-                    }
-                    ImGui::SetItemTooltip("Metric: what the Render Cost Draw Mode tints by");
-                }
-                ImGui::SameLine();
-                bool& showStats = sceneProject.displaySettings.showStats;
-                ImGui::PushStyleColor(ImGuiCol_Button, showStats ? Theme::Colors::ButtonActivated : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-                if (ImGui::Button((std::string(ICON_FA_CHART_SIMPLE) + "##SceneStats" + std::to_string(sceneProject.id)).c_str())) {
-                    showStats = !showStats;
-                    project->saveWorkspaceFile();
-                }
-                ImGui::PopStyleColor();
-                ImGui::SetItemTooltip("Stats: draw calls, triangles, vertices, detail levels and mesh memory of this view");
-            }
-
-            // Physics (G) on: the orange badge
-            if (PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow()) {
-                physics->drawSceneBadge(sceneProject.id);
-            }
-
-            if (isCameraPreview) {
-                ImGui::SameLine(0, Theme::dpi(10.0f));
-
-                std::string cameraName = sceneProject.scene->getEntityName(previewCameraEntity);
-                if (cameraName.empty()) {
-                    cameraName = "Camera";
-                }
-
-                ImGui::Text("%s %s", ICON_FA_VIDEO, cameraName.c_str());
-                ImGui::SetItemTooltip("Viewing through this camera");
-                ImGui::SameLine();
-                std::string stopPreviewButtonId = std::string(ICON_FA_XMARK) + "##StopCameraPreview" + std::to_string(sceneProject.id);
-                if (ImGui::Button(stopPreviewButtonId.c_str())) {
-                    stopViewingCamera(sceneProject.id);
-                    isCameraPreview = false;
-                }
-                ImGui::SetItemTooltip("Exit camera preview (Esc)");
-            }
-
-            if (!isStage) {
-                drawParentSceneButton(sceneProject);
-            }
-
-            {
-                const std::string gizmosPopupId = "GizmosPopup" + std::to_string(sceneProject.id);
-                const std::string gizmosLabel = std::string("Gizmos ") + ICON_FA_CARET_DOWN + "##Gizmos" + std::to_string(sceneProject.id);
-                const float gizmosWidth = ImGui::CalcTextSize(gizmosLabel.c_str(), nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2.0f;
-                // the post-processing toggle left of Gizmos (not in UI scenes: never post-processed)
-                const bool postToggle = sceneProject.sceneType != SceneType::SCENE_UI;
-                const std::string postLabel = std::string(ICON_FA_WAND_MAGIC_SPARKLES) + "##ScenePost" + std::to_string(sceneProject.id);
-                const float postWidth = postToggle ? ImGui::CalcTextSize(postLabel.c_str(), nullptr, true).x +
-                                                     ImGui::GetStyle().FramePadding.x * 2.0f + ImGui::GetStyle().ItemSpacing.x : 0.0f;
-                const float rightX = ImGui::GetWindowContentRegionMax().x - gizmosWidth - postWidth;
-                // S26 (R32): bookmarks, layout, projection, layers, measure, rulers, exact pick,
-                // align to surface, Scene Camera
-                if (!isCameraPreview) {
-                    viewController->drawToolbar(sceneProject, rightX);
-                    // T3 R42: the terrain's preview, for scenes with a terrain
-                    if (sceneProject.scene && sceneProject.scene->getComponentArray<TerrainComponent>()->size() > 0) {
-                        ImGui::SameLine();
-                        drawTerrainPreviewDropdown("##SceneTerrain" + std::to_string(sceneProject.id));
-                    }
-                }
-                // S41 R21: Pixel Zoom (2D scenes drawn through a Pixel Perfect Camera)
-                drawPixelZoomToolbar(sceneProject);
-                // S50 R66: the active tool, with its exit button
-                drawSceneToolBadge(sceneProject);
-                ImGui::SameLine();
-                if (rightX > ImGui::GetCursorPosX()) {
-                    ImGui::SetCursorPosX(rightX);
-                }
-                if (postToggle) {
-                    bool& show = sceneProject.displaySettings.showPostProcessing;
-                    ImGui::PushStyleColor(ImGuiCol_Button, show ? Theme::Colors::ButtonActivated : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-                    if (ImGui::Button(postLabel.c_str())) {
-                        show = !show;
-                        sceneProject.needUpdateRender = true;
-                        project->saveWorkspaceFile();
-                    }
-                    ImGui::PopStyleColor();
-                    ImGui::SetItemTooltip(show ? "Post-processing shown in this Scene view (click to hide; the Game view always shows it)"
-                                               : "Show the scene's post-processing in this Scene view (the Game view always shows it)");
-                    ImGui::SameLine();
-                }
-                if (ImGui::Button(gizmosLabel.c_str())) {
-                    ImGui::OpenPopup(gizmosPopupId.c_str());
-                }
-                ImGui::SetItemTooltip("Overlays, grid and snapping for this Scene view");
-
-                if (ImGui::BeginPopup(gizmosPopupId.c_str())) {
-                    drawGizmosMenu(sceneProject);
-                    ImGui::EndPopup();
-                }
-            }
+            drawViewToolbar(sceneProject, isStage, isCameraPreview, previewCameraEntity);
 
             ImGui::SetCursorPosY(toolbarRowY + ImGui::GetTextLineHeightWithSpacing());
 
-            ImGui::BeginChild(("Canvas" + std::to_string(sceneProject.id)).c_str());
+            // (a panel over a small view never gives it a scrollbar)
+            ImGui::BeginChild(("Canvas" + std::to_string(sceneProject.id)).c_str(), ImVec2(0.0f, 0.0f), ImGuiChildFlags_None,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             // Split and Quad: a child per pane; the active one draws the Scene view below as
             // Single does, the others their own image (SceneViewController::beginPane)
             const int paneSlots = viewController->paneSlotCount(sceneProject);
@@ -3777,6 +3778,12 @@ void editor::SceneWindow::show() {
                     }
                 }
 
+                // what is drawn over the view, each clear of the others; the view gizmo is in the image
+                const float rulers = viewController->rulersShown(sceneProject) ? SceneViewController::rulerThickness() : 0.0f;
+                ViewOverlays overlays = viewOverlays(ImVec2(ImGui::GetCursorScreenPos().x + rulers, ImGui::GetCursorScreenPos().y + rulers), ImVec2(ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x,
+                                                                                         ImGui::GetCursorScreenPos().y + ImGui::GetContentRegionAvail().y));
+                reserveViewWidgets(sceneProject, overlays);
+
                 ImTextureID previewTex = Backend::getImGuiTexture(&sceneProject.sceneRender->getTexture());
                 ImVec2 canvasAvail = ImGui::GetContentRegionAvail();
 
@@ -3830,7 +3837,8 @@ void editor::SceneWindow::show() {
                     ui::registerViewImage(ImGui::GetWindowViewport()->ID, canvasMin,
                                           ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y), sceneProject.sceneRender->getFramebuffer());
                     particleOverlay.draw(project, &sceneProject, canvasMin, canvasAvail);
-                    drawNavigationHud(sceneProject, canvasMin, canvasAvail);
+                    drawSceneToolOverlay(sceneProject, overlays, canvasMin);
+                    drawNavigationHud(sceneProject, overlays, canvasMin, canvasAvail);
                     // S105 R70: the bake state of the Mixed lights over their icons
                     if (sceneProject.sceneRender) {
                         const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
@@ -3843,8 +3851,6 @@ void editor::SceneWindow::show() {
                             return true;
                         }, canvasMin, canvasAvail);
                     }
-                    drawDrawModeOverlays(sceneProject, canvasMin, ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y));
-                    drawSceneToolOverlay(sceneProject, canvasMin, canvasAvail);
                     // S106: the frames of placed objects that draw nothing
                     tilemap::drawObjectFrames(project, sceneProject, canvasMin, canvasEngineScale(sceneProject.id));
                     // S106 R104: the values over the art
@@ -3886,8 +3892,7 @@ void editor::SceneWindow::show() {
                     if (PhysicsPlacementWindow* physics = Backend::getApp().getPhysicsPlacementWindow()) {
                         const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
                         SceneRender* sceneRender = sceneProject.sceneRender;
-                        physics->drawSceneHud(sceneProject.id, ImGui::GetWindowDrawList(), canvasMin,
-                            ImVec2(canvasMin.x + canvasAvail.x, canvasMin.y + canvasAvail.y),
+                        physics->drawSceneHud(sceneProject.id, ImGui::GetWindowDrawList(), overlays,
                             [&](const Vector3& world, ImVec2& screen) {
                                 Vector2 engine;
                                 if (!sceneRender->worldToScreen(world, engine)) return false;
@@ -3895,6 +3900,8 @@ void editor::SceneWindow::show() {
                                 return true;
                             });
                     }
+                    // after what a tool in use says: that matters more than the figures
+                    drawDrawModeOverlays(sceneProject, overlays);
                     // the Atlas shadow debug view: the shadow atlases over the bottom-left corner
                     if (sceneProject.sceneType == SceneType::SCENE_3D && sceneProject.scene->getShadowDebugView() == ShadowDebugView::ATLAS) {
                         if (TextureRender* atlas = sceneProject.scene->getSystem<RenderSystem>()->getShadowAtlasDebugTexture()) {
@@ -3993,13 +4000,20 @@ void editor::SceneWindow::show() {
                 if (!transitioning && !isCameraPreview) {
                     const ImVec2 viewMin = ImGui::GetWindowPos();
                     const ImVec2 engineScale = canvasEngineScale(sceneProject.id);
-                    viewController->drawOverlays(sceneProject, viewMin, ImGui::GetWindowSize(), engineScale.x, engineScale.y);
-                    drawFrameChecks(sceneProject, viewMin, ImGui::GetWindowSize());
+                    viewController->drawOverlays(sceneProject, overlays, viewMin, ImGui::GetWindowSize(), engineScale.x, engineScale.y);
+                    drawFrameChecks(sceneProject, overlays);
                     if (viewController->hasPendingClick(sceneProject.id) && ImGui::IsWindowHovered()) {
                         ImGui::SetMouseCursor(ImGuiMouseCursor_Progress);
                     }
                 }
                 drawLatticeContextMenu(sceneProject);
+                // the Scene view while the game plays: what is changed here goes when it stops
+                if (project->isPlaySessionActive()) {
+                    const SceneProject* played = project->getScene(project->getPlaySessionSceneId());
+                    const ImVec2 viewMin = ImGui::GetWindowPos();
+                    drawPlayFrame(ImGui::GetWindowDrawList(), viewMin, ImVec2(viewMin.x + ImGui::GetWindowSize().x, viewMin.y + ImGui::GetWindowSize().y),
+                                  played && played->playState == ScenePlayState::PAUSED);
+                }
             }
             ImGui::EndChild();
         } else {
@@ -4058,16 +4072,26 @@ void editor::SceneWindow::probeSceneView(SceneProject* sceneProject){
     UIProbe::rect("scene.fluidSprite", min.x, min.y, max.x, max.y);
 }
 
+// the view gizmo: the overlays keep off it
+void editor::SceneWindow::reserveViewWidgets(SceneProject& sceneProject, ViewOverlays& overlays) const{
+    const ImVec2 min = overlays.min();
+    const ImVec2 max = overlays.max();
+    if (sceneProject.sceneType == SceneType::SCENE_3D){
+        const float size = VIEWPORT_GIZMO_SIZE * getOverlayScale(sceneProject.id) / canvasEngineScale(sceneProject.id).x;
+        overlays.reserve(ImVec2(max.x - size, min.y), ImVec2(max.x, min.y + size));
+    }
+}
+
 // the LOD Level legend and the Stats box over the Scene view (spec S54 R11, R12)
-void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec2 imageMin, ImVec2 imageMax){
+void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ViewOverlays& overlays){
     if (sceneProject.sceneType != SceneType::SCENE_3D || !sceneProject.scene)
         return;
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     if (sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL)
-        drawLodLegend(drawList, imageMin, imageMax);
+        drawLodLegend(drawList, overlays);
     if (sceneProject.displaySettings.drawMode == ViewDrawMode::RENDER_COST && !project->isPlaySessionActive()){
         RenderSystem* render = sceneProject.scene->getSystem<RenderSystem>().get();
-        drawRenderCostLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.renderCostMetric, render ? render->getRenderCostMax() : 0.0);
+        drawRenderCostLegend(drawList, overlays, sceneProject.displaySettings.renderCostMetric, render ? render->getRenderCostMax() : 0.0);
         // the tint reads the frame before: one drawn without draw records is drawn again
         if (render && render->isRenderCostPending())
             sceneProject.needUpdateRender = true;
@@ -4075,11 +4099,11 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec
     // the Mipmaps and Validate Albedo colours (scene-rendering-controls R30), while playing Shaded
     if (!project->isPlaySessionActive()){
         const procmat::ProcMatQaSettings& qa = project->getProcMatQaSettings();
-        drawMaterialDrawModeLegend(drawList, imageMin, imageMax, sceneProject.displaySettings.drawMode, qa.validateAlbedoMin, qa.validateAlbedoMax);
+        drawMaterialDrawModeLegend(drawList, overlays, sceneProject.displaySettings.drawMode, qa.validateAlbedoMin, qa.validateAlbedoMax);
     }
     if (sceneProject.sceneRender && !sceneProject.displaySettings.terrainOverlay.source.empty())
-        drawTerrainOverlayLegend(drawList, imageMin, imageMax, "Terrain: " + sceneProject.displaySettings.terrainOverlay.source,
-                                 sceneProject.sceneRender->getTerrainOverlayLegend(), sceneProject.displaySettings.drawMode == ViewDrawMode::LOD_LEVEL);
+        drawTerrainOverlayLegend(drawList, overlays, "Terrain: " + sceneProject.displaySettings.terrainOverlay.source,
+                                 sceneProject.sceneRender->getTerrainOverlayLegend());
     if (!sceneProject.displaySettings.showStats)
         return;
     // in Edit mode the Scene view is the engine's frame, while playing a view of its own
@@ -4095,11 +4119,11 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ImVec
     appendMeshStatsLines(lines, stats.vertices, lod, sceneProject.scene->isMeshLodEnabled());
     if (drawModeHasWires(sceneProject.displaySettings.drawMode) && sceneProject.sceneRender && sceneProject.sceneRender->isWireframeTruncated())
         lines.push_back("Wires: the nearest meshes only");
-    drawStatsBox(drawList, imageMin, imageMax, lines);
+    drawStatsBox(drawList, overlays, lines, 2);
 }
 
-void editor::SceneWindow::drawFrameChecks(SceneProject& sceneProject, ImVec2 viewMin, ImVec2 viewSize){
-    if (!sceneProject.displaySettings.frameChecks || !sceneProject.scene || !sceneProject.sceneRender || viewSize.x <= 0.0f || viewSize.y <= 0.0f){
+void editor::SceneWindow::drawFrameChecks(SceneProject& sceneProject, ViewOverlays& overlays){
+    if (!sceneProject.displaySettings.frameChecks || !sceneProject.scene || !sceneProject.sceneRender || overlays.maxWidth() <= 0.0f || overlays.maxHeight() <= 0.0f){
         frameChecksOverlay.erase(sceneProject.id);
         return;
     }
@@ -4127,16 +4151,16 @@ void editor::SceneWindow::drawFrameChecks(SceneProject& sceneProject, ImVec2 vie
     }
 
     ImDrawList* drawList = ImGui::GetWindowDrawList();
-    const float margin = Theme::dpi(8.0f);
     const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 6.0f));
-    const float wrap = std::max(Theme::dpi(120.0f), std::min(viewSize.x * 0.45f, Theme::dpi(420.0f)));
+    const float room = overlays.maxWidth() - pad.x * 2.0f;
+    const float wrap = std::min(room, std::max(Theme::dpi(160.0f), std::min(room * 0.45f, Theme::dpi(420.0f))));
     const float spacing = Theme::dpi(4.0f);
     struct Line { std::string text; ImU32 color; ImVec2 size; const framechecks::Finding* finding; };
     std::vector<Line> lines;
     const std::string title = overlay.findings.empty() ? ICON_FA_CIRCLE_CHECK "  Frame Checks: nothing found"
                                                        : ICON_FA_TRIANGLE_EXCLAMATION "  Frame Checks";
     lines.push_back({title, overlay.findings.empty() ? IM_COL32(150, 220, 150, 255) : IM_COL32(255, 255, 255, 255),
-                     ImGui::CalcTextSize(title.c_str()), nullptr});
+                     ImGui::CalcTextSize(title.c_str(), nullptr, false, room), nullptr});
     for (const framechecks::Finding& finding : overlay.findings){
         const std::string text = finding.kind + ": " + finding.message;
         const ImU32 color = finding.severity == framechecks::Severity::WARNING ? IM_COL32(255, 200, 90, 255) : IM_COL32(190, 190, 190, 255);
@@ -4148,13 +4172,28 @@ void editor::SceneWindow::drawFrameChecks(SceneProject& sceneProject, ImVec2 vie
         height += line.size.y + spacing;
     }
     height -= spacing;
-    const ImVec2 boxMax(viewMin.x + viewSize.x - margin, viewMin.y + viewSize.y - margin);
-    const ImVec2 boxMin(std::max(viewMin.x + margin, boxMax.x - width - pad.x * 2.0f), boxMax.y - height - pad.y * 2.0f);
+    // without room for every finding: the first ones, and how many more there are
+    std::optional<ImVec2> place = overlays.place(OverlayAnchor::BottomRight, ImVec2(width + pad.x * 2.0f, height + pad.y * 2.0f));
+    std::string more;
+    while (!place && lines.size() > 1){
+        height -= lines.back().size.y + spacing;
+        lines.pop_back();
+        more = ICON_FA_TRIANGLE_EXCLAMATION "  Frame Checks (" + std::to_string(overlay.findings.size()) + ", first " + std::to_string(lines.size() - 1) + ")";
+        lines[0].text = more;
+        lines[0].size = ImGui::CalcTextSize(more.c_str(), nullptr, false, room);
+        width = 0.0f;
+        for (const Line& line : lines) width = std::max(width, line.size.x);
+        place = overlays.place(OverlayAnchor::BottomRight, ImVec2(width + pad.x * 2.0f, height + pad.y * 2.0f));
+    }
+    if (!place)
+        return;
+    const ImVec2 boxMin = *place;
+    const ImVec2 boxMax(boxMin.x + width + pad.x * 2.0f, boxMin.y + height + pad.y * 2.0f);
     drawList->AddRectFilled(boxMin, boxMax, IM_COL32(20, 20, 20, 215), Theme::dpi(3.0f));
     float y = boxMin.y + pad.y;
     for (const Line& line : lines){
         const ImVec2 at(boxMin.x + pad.x, y);
-        drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, line.color, line.text.c_str(), nullptr, line.finding ? wrap : 0.0f);
+        drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), at, line.color, line.text.c_str(), nullptr, line.finding ? wrap : room);
         // the call that fixes it, on hover
         if (line.finding && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(at, ImVec2(at.x + wrap, at.y + line.size.y))){
             ImGui::SetTooltip("Fix: %s", line.finding->fix.c_str());
@@ -4226,7 +4265,7 @@ int editor::SceneWindow::getHeight(uint32_t sceneId) const{
 }
 
 float editor::SceneWindow::getOverlayScale(uint32_t sceneId) const {
-    return canvasDpi(sceneId) * canvasEngineScale(sceneId).x;
+    return canvasDpi(sceneId) * Theme::uiScale() * canvasEngineScale(sceneId).x;
 }
 
 // ---- S41 R21: Pixel Zoom
@@ -4259,31 +4298,24 @@ void editor::SceneWindow::setPixelZoom(SceneProject& sceneProject, float scale){
 }
 
 // the active tool's overlay and status pill over the canvas (S50 D9, R65, R66)
-void editor::SceneWindow::drawSceneToolOverlay(SceneProject& sceneProject, const ImVec2& canvasMin, const ImVec2& canvasAvail) {
+void editor::SceneWindow::drawSceneToolOverlay(SceneProject& sceneProject, ViewOverlays& overlays, const ImVec2& canvasMin) {
     SceneTool* tool = SceneTools::active(sceneProject.id);
     if (!tool || !sceneProject.sceneRender) return;
     SceneTools::setCanvas(sceneProject.id, canvasMin, canvasEngineScale(sceneProject.id));
     ImDrawList* list = ImGui::GetWindowDrawList();
     tool->drawOverlay(*sceneProject.sceneRender, *list);
     const std::string status = tool->status();
-    if (!status.empty()) {
-        const ImVec2 textSize = ImGui::CalcTextSize(status.c_str());
-        const float padX = Theme::dpi(8.0f), padY = Theme::dpi(3.0f);
-        const ImVec2 min(canvasMin.x + Theme::dpi(8.0f), canvasMin.y + canvasAvail.y - textSize.y - padY * 2.0f - Theme::dpi(8.0f));
-        const ImVec2 max(min.x + textSize.x + padX * 2.0f, min.y + textSize.y + padY * 2.0f);
-        list->AddRectFilled(min, max, IM_COL32(20, 22, 26, 215), textSize.y);
-        list->AddText(ImVec2(min.x + padX, min.y + padY), IM_COL32(235, 235, 235, 255), status.c_str());
-    }
+    if (!status.empty()) drawOverlayText(list, overlays, OverlayAnchor::BottomLeft, status, IM_COL32(235, 235, 235, 255), IM_COL32(20, 22, 26, 215));
     if (ImGui::IsWindowHovered()) ImGui::SetMouseCursor(tool->cursor());
 }
 
 // the toolbar's badge of the active tool, with its exit button (S50 R66)
-void editor::SceneWindow::drawSceneToolBadge(SceneProject& sceneProject) {
+void editor::SceneWindow::drawSceneToolBadge(SceneProject& sceneProject, const std::string& shown) {
     SceneTool* tool = SceneTools::active(sceneProject.id);
     if (!tool) return;
-    ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tool->label());
+    ImGui::TextUnformatted(shown.c_str());
+    ImGui::SetItemTooltip("%s", tool->label());
     ImGui::SameLine();
     const std::string exitLabel = std::string(ICON_FA_XMARK) + "##ExitSceneTool" + std::to_string(sceneProject.id);
     if (ImGui::Button(exitLabel.c_str())) {
@@ -4293,72 +4325,92 @@ void editor::SceneWindow::drawSceneToolBadge(SceneProject& sceneProject) {
     ImGui::SetItemTooltip("%s", tool->exitTooltip());
 }
 
-void editor::SceneWindow::drawPixelZoomToolbar(SceneProject& sceneProject){
+// the R21 display flags of this view (display_settings pixel_grid, pixel_snap_preview,
+// pixel_move_snap), with or without the zoom
+void editor::SceneWindow::drawPixelOptionItems(SceneProject& sceneProject){
+    SceneDisplaySettings& display = sceneProject.displaySettings;
+    if (ImGui::MenuItem("Pixel Grid", nullptr, &display.pixelGrid))
+        project->saveWorkspaceFile();
+    ImGui::SetItemTooltip("Art-pixel edges from 6x");
+    UIProbe::item("sceneview.pixel_grid");
+    if (ImGui::MenuItem("Snap Preview", nullptr, &display.pixelSnapPreview)){
+        sceneProject.needUpdateRender = true;
+        project->saveWorkspaceFile();
+    }
+    ImGui::SetItemTooltip("Draw the snapped sprites on this view's own pixel grid");
+    UIProbe::item("sceneview.pixel_snap_preview");
+    if (ImGui::MenuItem("Pixel Move Snap", nullptr, &display.pixelMoveSnap))
+        project->saveWorkspaceFile();
+    ImGui::SetItemTooltip("Move and size on whole art pixels (Ctrl drags freely)");
+    UIProbe::item("sceneview.pixel_move_snap");
+}
+
+void editor::SceneWindow::drawPixelZoomItems(SceneProject& sceneProject){
+    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(static_cast<SceneRender2D*>(sceneProject.sceneRender)->getZoom(), project->getPixelsPerUnit()));
+    if (ImGui::MenuItem("One to One (1x)", sceneViewShortcut("sceneView.pixelZoom1x").c_str())) setPixelZoom(sceneProject, 1.0f);
+    ImGui::SetItemTooltip("One art pixel per screen pixel");
+    if (ImGui::MenuItem("As the Game View", sceneViewShortcut("sceneView.pixelZoomGame").c_str())) setPixelZoom(sceneProject, gamePixelZoom(sceneProject));
+    ImGui::SetItemTooltip("The Game view's pixel scale");
+    ImGui::Separator();
+    for (float step : pixelart::pixelZoomSteps()){
+        if (ImGui::MenuItem(pixelart::pixelZoomLabel(step).c_str(), nullptr, step == current)) setPixelZoom(sceneProject, step);
+    }
+}
+
+void editor::SceneWindow::addPixelZoomTools(SceneProject& sceneProject, responsive::OverflowBar& bar){
     if (sceneProject.sceneType != SceneType::SCENE_2D || !pixelart::scenePixelViews(project, &sceneProject))
         return;
     const std::string id = std::to_string(sceneProject.id);
-    bool& on = sceneProject.displaySettings.pixelZoom;
-    ImGui::SameLine(0, Theme::dpi(8.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, on ? Theme::Colors::ButtonActivated : ImGui::GetStyle().Colors[ImGuiCol_Button]);
-    if (ImGui::Button(("Pixel Zoom##PixelZoom" + id).c_str())){
-        on = !on;
-        project->saveWorkspaceFile();
-    }
-    ImGui::PopStyleColor();
-    ImGui::SetItemTooltip("Zoom in whole pixel steps (1/8x to 32x), the pixel grid on whole screen pixels");
-    UIProbe::item("sceneview.pixel_zoom");
-    // the other R21 display flags of this view (display_settings pixel_grid, pixel_snap_preview,
-    // pixel_move_snap), with or without the zoom
-    const std::string optionsId = "PixelArtOptions" + id;
-    ImGui::SameLine(0, Theme::dpi(2.0f));
-    if (ImGui::Button((std::string(ICON_FA_CARET_DOWN) + "##PixelArtOptionsButton" + id).c_str()))
-        ImGui::OpenPopup(optionsId.c_str());
-    ImGui::SetItemTooltip("Pixel Grid, Snap Preview, Pixel Move Snap");
-    UIProbe::item("sceneview.pixel_options");
-    if (ImGui::BeginPopup(optionsId.c_str())){
-        SceneDisplaySettings& display = sceneProject.displaySettings;
-        if (ImGui::MenuItem("Pixel Grid", nullptr, &display.pixelGrid))
-            project->saveWorkspaceFile();
-        ImGui::SetItemTooltip("Art-pixel edges from 6x");
-        UIProbe::item("sceneview.pixel_grid");
-        if (ImGui::MenuItem("Snap Preview", nullptr, &display.pixelSnapPreview)){
-            sceneProject.needUpdateRender = true;
+    const std::string optionsLabel = std::string(ICON_FA_CARET_DOWN) + "##PixelArtOptionsButton" + id;
+    const float gap = Theme::dpi(2.0f);
+    bar.add(textfit::buttonWidth("Pixel Zoom") + gap + textfit::buttonWidth(optionsLabel.c_str()), 56, [this, &sceneProject, id, optionsLabel, gap]{
+        bool& on = sceneProject.displaySettings.pixelZoom;
+        ImGui::PushStyleColor(ImGuiCol_Button, on ? Theme::Colors::ButtonActivated : ImGui::GetStyle().Colors[ImGuiCol_Button]);
+        if (ImGui::Button(("Pixel Zoom##PixelZoom" + id).c_str())){
+            on = !on;
             project->saveWorkspaceFile();
         }
-        ImGui::SetItemTooltip("Draw the snapped sprites on this view's own pixel grid");
-        UIProbe::item("sceneview.pixel_snap_preview");
-        if (ImGui::MenuItem("Pixel Move Snap", nullptr, &display.pixelMoveSnap))
-            project->saveWorkspaceFile();
-        ImGui::SetItemTooltip("Move and size on whole art pixels (Ctrl drags freely)");
-        UIProbe::item("sceneview.pixel_move_snap");
-        ImGui::EndPopup();
-    }
-    if (!on || !sceneProject.sceneRender)
+        ImGui::PopStyleColor();
+        ImGui::SetItemTooltip("Zoom in whole pixel steps (1/8x to 32x), the pixel grid on whole screen pixels");
+        UIProbe::item("sceneview.pixel_zoom");
+        const std::string popup = "PixelArtOptions" + id;
+        ImGui::SameLine(0, gap);
+        if (ImGui::Button(optionsLabel.c_str())) ImGui::OpenPopup(popup.c_str());
+        ImGui::SetItemTooltip("Pixel Grid, Snap Preview, Pixel Move Snap");
+        UIProbe::item("sceneview.pixel_options");
+        if (ImGui::BeginPopup(popup.c_str())){
+            drawPixelOptionItems(sceneProject);
+            ImGui::EndPopup();
+        }
+    }, [this, &sceneProject]{
+        if (ImGui::BeginMenu("Pixel Art")){
+            if (ImGui::MenuItem("Pixel Zoom", nullptr, &sceneProject.displaySettings.pixelZoom)) project->saveWorkspaceFile();
+            ImGui::Separator();
+            drawPixelOptionItems(sceneProject);
+            ImGui::EndMenu();
+        }
+    });
+    if (!sceneProject.displaySettings.pixelZoom || !sceneProject.sceneRender)
         return;
 
-    SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject.sceneRender);
-    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(sceneRender2D->getZoom(), project->getPixelsPerUnit()));
-    const std::string popupId = "PixelZoomList" + id;
-    ImGui::SameLine();
-    if (ImGui::Button((pixelart::pixelZoomLabel(current) + "##PixelZoomReadout" + id).c_str()))
-        ImGui::OpenPopup(popupId.c_str());
-    ImGui::SetItemTooltip("Screen pixels per art pixel (click for the list)");
-    UIProbe::item("sceneview.pixel_zoom_readout");
-    if (ImGui::BeginPopup(popupId.c_str())){
-        for (float step : pixelart::pixelZoomSteps()){
-            if (ImGui::Selectable(pixelart::pixelZoomLabel(step).c_str(), step == current))
-                setPixelZoom(sceneProject, step);
+    // the readout, whose list has the zooms people go back to first
+    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(static_cast<SceneRender2D*>(sceneProject.sceneRender)->getZoom(), project->getPixelsPerUnit()));
+    const std::string readout = pixelart::pixelZoomLabel(current) + " " ICON_FA_CARET_DOWN "##PixelZoomReadout" + id;
+    bar.add(textfit::buttonWidth(readout.c_str()), 55, [this, &sceneProject, id, readout]{
+        const std::string popup = "PixelZoomList" + id;
+        if (ImGui::Button(readout.c_str())) ImGui::OpenPopup(popup.c_str());
+        ImGui::SetItemTooltip("Screen pixels per art pixel (click for the list)");
+        UIProbe::item("sceneview.pixel_zoom_readout");
+        if (ImGui::BeginPopup(popup.c_str())){
+            drawPixelZoomItems(sceneProject);
+            ImGui::EndPopup();
         }
-        ImGui::EndPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(("1x##PixelZoom1x" + id).c_str()))
-        setPixelZoom(sceneProject, 1.0f);
-    ImGui::SetItemTooltip("%s", ("One art pixel per screen pixel (" + sceneViewShortcut("sceneView.pixelZoom1x") + ")").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button(("Game##PixelZoomGame" + id).c_str()))
-        setPixelZoom(sceneProject, gamePixelZoom(sceneProject));
-    ImGui::SetItemTooltip("%s", ("The Game view's pixel scale (" + sceneViewShortcut("sceneView.pixelZoomGame") + ")").c_str());
+    }, [this, &sceneProject]{
+        if (ImGui::BeginMenu("Pixel Zoom Scale")){
+            drawPixelZoomItems(sceneProject);
+            ImGui::EndMenu();
+        }
+    });
 }
 
 void editor::SceneWindow::drawPixelGrid(SceneProject& sceneProject, const ImVec2& canvasMin, const ImVec2& canvasAvail){

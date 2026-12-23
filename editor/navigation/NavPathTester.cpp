@@ -13,11 +13,14 @@
 #include "navigation/NavMesh.h"
 #include "navigation/NavigationEditor.h"
 #include "subsystem/NavigationSystem.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
+#include "window/ViewOverlays.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -317,18 +320,29 @@ std::string NavPathTester::queryJson() const {
 
 // ---------------------------------------------------------------- the panel
 
-void NavPathTester::drawPanel(SceneProject& sceneProject, float viewMinX, float viewWidth, float top,
+void NavPathTester::drawPanel(SceneProject& sceneProject, ViewOverlays& overlays,
                               const std::function<bool(const Vector3& world, float& x, float& y)>& toScreen) {
     if (!isActive(sceneProject.id)) return;
     const nav::NavigationSettings& settings = nav::getSettings();
     Scene* scene = sceneProject.scene;
-    const float width = Theme::dpi(270.0f);
     const float margin = Theme::dpi(8.0f);
+    const float width = std::min(Theme::dpi(270.0f), overlays.maxWidth());
+    // a small view: as much of the panel as there is room for, the rest scrolls; over the view gizmo
+    // rather than not at all
+    float height = std::min(panelHeight > 0.0f ? panelHeight : Theme::dpi(160.0f), overlays.maxHeight());
+    std::optional<ImVec2> place = overlays.place(OverlayAnchor::TopRight, ImVec2(width, height));
+    for (; !place && height > ImGui::GetFrameHeightWithSpacing() * 5.0f; height -= Theme::dpi(4.0f)) place = overlays.place(OverlayAnchor::TopRight, ImVec2(width, height));
+    if (!place) {
+        height = std::min(overlays.maxHeight(), ImGui::GetFrameHeightWithSpacing() * 6.0f);
+        place = ImVec2(overlays.max().x - margin - width, overlays.max().y - margin - height);
+        overlays.reserve(*place, ImVec2(place->x + width, place->y + height));
+    }
     const ImVec2 cursor = ImGui::GetCursorScreenPos();
-    ImGui::SetCursorScreenPos(ImVec2(viewMinX + viewWidth - width - margin, top));
+    ImGui::SetCursorScreenPos(*place);
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_WindowBg));
     const std::string id = "##nav_path_tester" + std::to_string(sceneProject.id);
-    if (ImGui::BeginChild(id.c_str(), ImVec2(width, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+    const bool cut = panelHeight > height + 0.5f;
+    if (ImGui::BeginChild(id.c_str(), ImVec2(width, cut ? height : 0.0f), ImGuiChildFlags_Borders | (cut ? 0 : ImGuiChildFlags_AutoResizeY))) {
         ImGui::TextUnformatted(ICON_FA_ROUTE " Path Tester");
         ImGui::SameLine(ImGui::GetContentRegionMax().x - ImGui::GetFrameHeight());
         if (ImGui::SmallButton(ICON_FA_XMARK "##closePathTester")) {
@@ -465,7 +479,8 @@ void NavPathTester::drawPanel(SceneProject& sceneProject, float viewMinX, float 
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Copy the equivalent query_navigation arguments (JSON)");
         ImGui::SameLine();
-        ImGui::TextDisabled(usesEnd() ? "Shift+click: start, click: end" : "Click: the point");
+        textfit::wrappedDisabled(usesEnd() ? "Shift+click: start, click: end" : "Click: the point");
+        panelHeight = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
@@ -474,8 +489,9 @@ void NavPathTester::drawPanel(SceneProject& sceneProject, float viewMinX, float 
     if (mode == Mode::Locate && popupOpen && result.probed && !result.probe.reasons.empty() && dragged == Handle::None) {
         float x = 0.0f, y = 0.0f;
         if (toScreen && toScreen(startPoint, x, y)) {
-            const float popupWidth = Theme::dpi(300.0f);
-            const float left = std::clamp(x + Theme::dpi(14.0f), viewMinX, std::max(viewMinX, viewMinX + viewWidth - popupWidth - margin));
+            const float popupWidth = std::min(Theme::dpi(300.0f), overlays.maxWidth());
+            const float viewMinX = overlays.min().x;
+            const float left = std::clamp(x + Theme::dpi(14.0f), viewMinX, std::max(viewMinX, overlays.max().x - popupWidth - margin));
             ImGui::SetCursorScreenPos(ImVec2(left, y + Theme::dpi(14.0f)));
             ImGui::PushStyleColor(ImGuiCol_ChildBg, ImGui::GetStyleColorVec4(ImGuiCol_PopupBg));
             const std::string popupId = "##nav_probe_popup" + std::to_string(sceneProject.id);
