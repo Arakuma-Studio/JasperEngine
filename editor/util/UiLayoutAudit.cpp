@@ -33,6 +33,7 @@ namespace {
         bool recording = false;
         std::vector<UiLayoutAudit::Finding> labels;
         std::string written;
+        bool reported = false;
         unsigned long frame = 0;
     };
 
@@ -339,7 +340,9 @@ void UiLayoutAudit::flush() {
         list << (i ? ", " : "") << "{\"kind\": " << auditJsonString(f.kind) << ", \"window\": " << auditJsonString(f.window) << ", \"text\": " << auditJsonString(f.text)
              << ", \"rect\": [" << f.x0 - origin.x << ", " << f.y0 - origin.y << ", " << f.x1 - origin.x << ", " << f.y1 - origin.y << "]}";
     }
-    if (list.str() == audit.written) return;
+    // the first report is written even when it is empty: no file means the audit did not run, not a clean layout
+    if (audit.reported && list.str() == audit.written) return;
+    audit.reported = true;
     audit.written = list.str();
     // whole files only (a reader never sees half of one): an atomic Cache write
     io::AtomicWriteOptions options;
