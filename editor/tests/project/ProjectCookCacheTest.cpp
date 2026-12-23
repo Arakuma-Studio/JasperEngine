@@ -1214,6 +1214,47 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksASceneClosedAfterItsBackgro
     EXPECT_EQ(text(cookedScene(id)), expected);
 }
 
+// #1457: the project's own IDE build reads the cooked files, so they hold what is saved: an edit not saved
+// and then discarded (the scene closed, a quit with Don't Save) is in none of them, whichever cook ran
+TEST_F(SceneSaveWhileEditingTest, ADiscardedEditIsNotInTheScriptBuildsCook) {
+    HostScope scope(host);
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    const std::string expected = text(cookedScene(id));
+    ASSERT_FALSE(expected.empty());
+    rename(id, "Discarded name");
+    project->prepareScriptBuild();
+    project->closeScene(id, true);
+    ASSERT_EQ(project->getScene(id)->scene, nullptr);
+    runCookPass();
+    project->endProjectSession();
+    EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos);
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+}
+
+TEST_F(SceneSaveWhileEditingTest, ADiscardedEditIsNotInThePassesCook) {
+    HostScope scope(host);
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    const std::string expected = text(cookedScene(id));
+    ASSERT_FALSE(expected.empty());
+    rename(id, "Discarded name");
+    // (a prefab's save clears the cooks of the scenes that use it, and marks the sources)
+    fs::remove(abs(cookedScene(id)));
+    project->markGeneratedSourcesDirty();
+    runCookPass();
+    project->closeScene(id, true);
+    project->endProjectSession();
+    EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos);
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+}
+
 // The pass's read of an unchanged open scene's file, made before a background save wrote the file
 // again, is not what the pass cooks after the save
 TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
