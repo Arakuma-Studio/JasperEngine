@@ -10,7 +10,9 @@
 #include "titleart/TitleArtRefs.h"
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/runtime/TitleCharacters.h"
+#include "util/BuildGlob.h"
 
+#include <cstdint>
 #include <fstream>
 #include <iterator>
 #include <map>
@@ -40,14 +42,23 @@ namespace {
         return bytes.size() >= 4 && bytes[0] == 't' && bytes[1] == 't' && bytes[2] == 'c' && bytes[3] == 'f';
     }
 
-    // the font is read by Title Art documents only (no component, page or script names it)
-    bool onlyTitlesReference(const Project* project, const titleart::ResolvedTitleAsset& asset, const std::string& projectRelative){
+    // Nothing in the build reads the whole font: no component, page or script names it, no path a script builds may,
+    // nor does Always Include, and every shipped document that does names its subset (one only a script or a Visual
+    // Effect loads is in no plan, so it keeps the font's own path)
+    bool onlyRelinkedTitlesRead(const Project* project, const ShippedFont& font, const std::string& path, const std::string& assetsPrefix, const fs::path& assetsDst){
+        if (buildglob::firstMatch(project->getAssetStripping().alwaysInclude, assetsPrefix + path)) return false;
         const AssetIndex& index = project->getAssetIndex();
-        if (!index.isOpen() || !index.isReady()) return false;
-        const std::vector<DepEdge> edges = index.referencesTo(Guid::parse(asset.guid), projectRelative, false, 0);
+        if (!index.isOpen() || !index.isReady() || index.anyRuntimePathTo(assetsPrefix + path)) return false;
+        const std::vector<DepEdge> edges = index.referencesTo(Guid::parse(font.asset.guid), assetsPrefix + path, false, SIZE_MAX);
         if (edges.empty()) return false;
-        for (const DepEdge& edge : edges)
+        std::error_code ec;
+        for (const DepEdge& edge : edges){
             if (edge.kind != DepEdgeKind::TitleArtAsset) return false;
+            const std::string document = index.referrerPath(edge.referrer);
+            if (document.compare(0, assetsPrefix.size(), assetsPrefix) != 0) return false;
+            const std::string shipped = document.substr(assetsPrefix.size());
+            if (!font.documents.count(shipped) && fs::exists(assetsDst / shipped, ec)) return false;
+        }
         return true;
     }
 
@@ -153,13 +164,15 @@ TitleArtFontShipResult editor::shipTitleArtFonts(Project* project, const TitleAr
             return result;
         }
         for (const std::string& document : font.documents) relinks[document][path] = subsetPath;
-        if (onlyTitlesReference(project, font.asset, assetsPrefix + path)) fs::remove(assetsDst / path, ec);
+        const bool wholeLeftOut = onlyRelinkedTitlesRead(project, font, path, assetsPrefix, assetsDst);
+        if (wholeLeftOut) fs::remove(assetsDst / path, ec);
         TitleFontCredit credit = titleFontCredit(info, assetsPrefix + subsetPath, true);
         if (subset.renamed) credit.family = subset.family;
         result.credits.push_back(credit);
         result.shipped.push_back(path + " -> " + subsetPath + " (" + std::to_string(font.characters.size()) + " characters, " +
                                  std::to_string(subset.glyphs) + " glyphs, " + std::to_string(subset.bytes.size() / 1024) + " KiB of " +
-                                 std::to_string(bytes.size() / 1024) + " KiB" + (subset.renamed ? ", renamed (Reserved Font Name)" : "") + ")");
+                                 std::to_string(bytes.size() / 1024) + " KiB" + (subset.renamed ? ", renamed (Reserved Font Name)" : "") + ")" +
+                                 (wholeLeftOut ? "; the whole font is left out: only Title Art documents name it (Always Include in Build keeps it)" : ""));
         result.bytesAfter += subset.bytes.size();
     }
 
