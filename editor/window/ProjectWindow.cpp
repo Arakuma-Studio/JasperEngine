@@ -4095,22 +4095,22 @@ void editor::ProjectWindow::offerUnityAnimationImport(const std::vector<fs::path
     }
     const std::string message = names + (files.size() == 1 ? " is a Unity asset" : " are Unity assets") +
         " (YAML), which JasperEngine does not read. Import as JasperEngine assets (the clips and masks a controller uses come along)? "
-        "No copies the files as they are.";
+        "Copy As Is leaves the files as they are.";
     auto copyRaw = [this, files, directory]() {
         std::vector<std::string> raw;
         for (const fs::path& file : files) raw.push_back(file.string());
         project->getProjectCommandHistory()->addCommand(new CopyFileCmd(project, raw, directory.string(), true));
         scanDirectory(currentPath);
     };
-    if (!curves) {
-        editor::getEditorHost().registerConfirmAlert("Import Unity Animation", message,
-                                                     [this, files, directory]() { importUnityAnimations(files, directory, true); }, copyRaw);
-        return;
-    }
     ConfirmCheckbox mirror;
-    mirror.label = "Mirror X (convert Unity's left-handed 3D)";
-    mirror.tooltip = "Unity is left-handed: on, the clips' X is mirrored for 3D. Turn it off for 2D rigs (sprites), whose X stays as in Unity.";
-    mirror.agentNote = "for the other value import with edit_animation or edit_animator_controller create {unity, mirror_x}";
+    mirror.yesLabel = "Import";
+    mirror.noLabel = "Copy As Is";
+    // (a mask has no curves to mirror)
+    if (curves) {
+        mirror.label = "Mirror X (convert Unity's left-handed 3D)";
+        mirror.tooltip = "Unity is left-handed: on, the clips' X is mirrored for 3D. Turn it off for 2D rigs (sprites), whose X stays as in Unity.";
+        mirror.agentNote = "for the other value import with edit_animation or edit_animator_controller create {unity, mirror_x}";
+    }
     editor::getEditorHost().registerCheckboxConfirmAlert("Import Unity Animation", message, mirror,
                                                          [this, files, directory](bool mirrorX) { importUnityAnimations(files, directory, mirrorX); },
                                                          copyRaw);

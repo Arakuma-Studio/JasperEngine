@@ -26,6 +26,9 @@
 #include "imgui_internal.h"
 
 #include <algorithm>
+#include <limits>
+#include <optional>
+#include <cstdint>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -355,14 +358,22 @@ bool editor::InspectorWindow::pasteRowValue(const std::string& property, const s
         return true;
     }
 
+    // the GameObject an {id} names; anything else under "id" (a text from another file, an embedded
+    // texture's) is no reference, and what takes the value says so
+    std::optional<Entity> referenced;
+    if (value.is_object() && value.contains("id") && value["id"].is_number_unsigned() &&
+            value["id"].get<uint64_t>() <= std::numeric_limits<Entity>::max()){
+        referenced = value["id"].get<Entity>();
+    }
+
     // every command first: a value that does not fit one GameObject is set on none
     std::vector<std::unique_ptr<Command>> made;
     for (Entity entity : entities){
         const PropertyData data = dataOf(entity);
         if (!data.ref) continue;
         if (settings.assetRefusal && value.is_string()) error = settings.assetRefusal(entity, project->makeAssetRef(value.get<std::string>(), AssetPathBase::Assets));
-        if (settings.entityRefusal && value.is_object() && value.contains("id")) error = settings.entityRefusal(entity, value["id"].get<Entity>());
-        if (value.is_object() && value.contains("id") && std::count(settings.excludeEntities.begin(), settings.excludeEntities.end(), value["id"].get<Entity>())){
+        if (settings.entityRefusal && referenced) error = settings.entityRefusal(entity, *referenced);
+        if (referenced && std::count(settings.excludeEntities.begin(), settings.excludeEntities.end(), *referenced)){
             error = "it cannot reference this GameObject";
         }
         if (!error.empty()) return false;
@@ -406,7 +417,14 @@ void editor::InspectorWindow::drawRowValueItems(const std::string& property){
     if (ImGui::MenuItem("Paste", nullptr, false, rowPaste.settings && !prefabRow.readOnly)){
         const char* text = ImGui::GetClipboardText();
         std::string error;
-        if (!pasteRowValue(property, text ? text : "", error)) Out::warning("Paste: %s", error.c_str());
+        bool pasted = false;
+        try {
+            pasted = pasteRowValue(property, text ? text : "", error);
+        } catch (const nlohmann::json::exception& e){
+            // the clipboard holds anything: a shape no check expected is refused, never the editor's end
+            error = std::string("the clipboard does not hold a value for this row (") + e.what() + ")";
+        }
+        if (!pasted) Out::warning("Paste: %s", error.c_str());
     }
     if (!rowPaste.settings) ImGui::SetItemTooltip("This one is set with its own buttons");
     if (ImGui::MenuItem("Copy Property Path")){

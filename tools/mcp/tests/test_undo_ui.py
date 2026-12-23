@@ -510,3 +510,49 @@ async def test_a_pasted_text_keeps_its_quotes(ed: Editor):
     await ed.call("select_entities", scene=sid, entities=[target])
     await label_menu(ed, ui, ACTION, "Paste")
     ed.check_eq((await values_of(ed, sid, target, "onscreenbutton", "action"))[0], quoted, "the text as copied")
+
+
+async def test_a_pasted_json_of_something_else_is_refused(ed: Editor):
+    """JSON whose "id" is a text (any file's, an embedded texture's), pasted on a number: refused, nothing
+    changes, and the editor lives"""
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await scene(ed, "PasteForeign")
+    source = (await ed.call("create_entity", scene=sid, type="onscreen_button", name="Source",
+                            values={"onscreenbutton": {"action": '{"id": "abc"}'}}))["entity_id"]
+    body = (await ed.call("create_entity", scene=sid, type="cube", name="Body", components=["rigidbody"],
+                          values={"rigidbody": {"type": "dynamic", "mass": 7.5, "automaticMass": False}}))["entity_id"]
+    await ed.call("select_entities", scene=sid, entities=[source])
+    await ui.focus_window("inspector")
+    await label_menu(ed, ui, ACTION, "Copy")
+    await ed.call("select_entities", scene=sid, entities=[body])
+    steps = len(await history(ed, sid, scope="scene"))
+    await label_menu(ed, ui, MASS, "Paste")
+    ed.check_eq(await values_of(ed, sid, body, "rigidbody", "mass", "automaticMass"), [7.5, False], "the mass is as it was")
+    ed.check_eq(len(await history(ed, sid, scope="scene")), steps, "no undo step")
+
+
+async def test_the_lock_ends_with_its_project(ed: Editor):
+    """A lock names a scene and GameObjects by id: another project's of the same ids are not what was locked"""
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await scene(ed, "LockSwitch")
+    cube = (await ed.call("create_entity", scene=sid, type="cube", name="Cube"))["entity_id"]
+    await ed.call("save_scene", scene=sid)
+    await ed.call("select_entities", scene=sid, entities=[cube])
+    original = ed.project.resolve()
+    # every id the same
+    twin = ed.scratch.root / "twin" / "project"
+    shutil.copytree(original, twin, ignore=shutil.ignore_patterns("*.lock"))
+    await ui.focus_window("inspector")
+    # (the tests before left the Inspector scrolled down: the lock is in its header)
+    await ui.click(ui.centre((await ui.reveal(LOCK, "Inspector"))["rect"]))
+    ed.check(await ui.find(LOCKED, "Inspector") is not None, "locked")
+    try:
+        await ed.call("open_project", path=str(twin), unsaved="discard")
+        await ed.call("open_scene", scene="scenes/LockSwitch.scene")
+        await ui.focus_window("inspector")
+        ed.check(await ui.find(LOCK, "Inspector") is not None, "the other project's Inspector is not locked")
+        ed.check(await ui.find(LOCKED, "Inspector", frames=4) is None, "and shows no lock")
+    finally:
+        await ed.call("open_project", path=str(original), unsaved="discard")

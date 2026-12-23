@@ -6374,6 +6374,8 @@ void editor::App::clearSceneWindowState(uint32_t sceneId) {
 
 void editor::App::prepareForProjectSwitch() {
     inspectorWindow->resetMaterialAsset();
+    // a lock names a scene and GameObjects by ids the next project may use for others
+    inspectorWindow->setLocked(false);
     // the Project Hub's picture of the project closing (S27 R21)
     writeHubThumbnail();
     // the project's working layout, before another project's replaces it (S25 R19)
@@ -6676,8 +6678,16 @@ void editor::App::registerConfirmAlert(std::string title, std::string message, s
 void editor::App::registerCheckboxConfirmAlert(std::string title, std::string message, ConfirmCheckbox checkbox, std::function<void(bool)> onYes,
                                        std::function<void()> onNo) {
     // the value at the press: the Yes button, or an agent's respond_dialog yes
+    // a No that does something is an answer of its own: Cancel is there to do nothing
+    const bool answers = onNo != nullptr;
     registerConfirmAlert(std::move(title), std::move(message),
                          [this, onYes = std::move(onYes)]() { if (onYes) onYes(alert.checkboxValue); }, std::move(onNo));
+    if (answers) {
+        alert.type = AlertType::ThreeButton;
+        alert.yesLabel = checkbox.yesLabel;
+        alert.noLabel = checkbox.noLabel;
+        alert.onCancel = nullptr;
+    }
     alert.checkboxLabel = checkbox.label;
     alert.checkboxTooltip = checkbox.tooltip;
     alert.checkboxAgentNote = checkbox.agentNote;
