@@ -829,9 +829,11 @@ TEST(GpuContextGpu, AVideoPlayerShowsItsFrameAgainAfterAViewLoss){
         player.pause();
         player.setFrame(6);
         const VideoTextureConverter& output = *player.getComponent().output;
+        // (the update after a conversion puts the picture on the box, whose variant with a texture loads then)
         auto showsItsFrame = [&](){
+            const bool onTheBox = made.box.getComponent<MeshComponent>().submeshes[0].material.baseColorTexture.getFramebuffer() == player.getFramebuffer();
             return player.getFrame() == 6 && output.hasPicture() && !output.hasPending() &&
-                   made.scene.getSystem<RenderSystem>()->isAllLoaded();
+                   onTheBox == (mode == VideoRenderMode::MATERIAL_OVERRIDE) && made.scene.getSystem<RenderSystem>()->isAllLoaded();
         };
         ASSERT_TRUE(GpuEnvironment::runFrames(showsItsFrame));
         const std::vector<uint8_t> before = drawnFrame();
