@@ -220,6 +220,7 @@ namespace {
     struct SettingsUi {
         ImGuiContext* previous = ImGui::GetCurrentContext();
         ImGuiContext* context = ImGui::CreateContext();
+        std::set<std::string> unregistered;  // rows drawn without a beginRow of their own: Debug builds assert on them
 
         explicit SettingsUi(ImVec2 screen) {
             ImGui::SetCurrentContext(context);
@@ -247,7 +248,7 @@ namespace {
         // the keys of the rows drawn while `draw` runs a few frames (a tab shows the frame after it is chosen)
         std::set<std::string> rows(const std::function<void()>& draw) {
             std::set<std::string> drawn;
-            settingsui::recordRows(&drawn);
+            settingsui::recordRows(&drawn, &unregistered);
             for (int i = 0; i < 3; i++) frame(draw);
             settingsui::recordRows(nullptr);
             return drawn;
@@ -284,6 +285,9 @@ TEST(SettingsRegistry, EveryRowIsDrawnOnItsPage) {
         std::string list;
         for (const std::string& row : missing) list += "\n  " + row;
         EXPECT_TRUE(missing.empty()) << missing.size() << " settings are registered on a page that does not draw them:" << list;
+        std::string without;
+        for (const std::string& row : ui.unregistered) without += "\n  " + row;
+        EXPECT_TRUE(ui.unregistered.empty()) << ui.unregistered.size() << " rows are drawn without a settingsui::beginRow of their own:" << without;
     }
 }
 
