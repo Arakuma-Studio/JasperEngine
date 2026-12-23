@@ -117,19 +117,28 @@ vec3 shadowCoordDerivative(mat4 lightVP, vec4 clip, vec3 ndc, vec3 worldDelta){
     return d * 0.5;
 }
 
-// The most a comparison moves towards the light along the receiver's plane, in shadow texels of
-// depth per texel of filter radius (at least one). The plane of a surface almost parallel to the
-// light rises many texels of depth across a tap's reach: past a caster that close, the tap would
-// read lit through it.
+// A surface almost parallel to the light: its plane rises many shadow texels of depth across a tap's
+// reach, so past a caster that close the tap reads lit through it (a wall beside another one). Such a
+// lookup is therefore checked by one whose comparisons rise at most this much, in texels of depth per
+// texel of filter radius (at least one). Alone that one would darken a narrow slit: a tap kept from
+// rising slides along the plane instead, onto the slit's other side. So it only counts where the space
+// just off the surface is in shadow too (shadowSlotOpen, shadowChecked).
 const float SHADOW_MAX_LIFT_TEXELS = 3.0;
-// the same for a facet that turns away from the light while its smooth normal does not
-const float SHADOW_MAX_LIFT_FACET_TEXELS = 16.0;
+const float SHADOW_UNLIMITED = 1e6;
+// how far off the surface that space is looked at, in texels
+const int SHADOW_OPEN_PROBES = 3;
 
-// The limit at a surface. A coarse smooth mesh lights such facets along its terminator, where the
-// mesh itself shadows them: with the short limit each would stand out as a dark triangle.
-float shadowMaxLiftTexels(vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
+// A facet that turns away from the light while its smooth normal does not: a coarse smooth mesh lights
+// those along its terminator, and shadows them itself. Checked, each would be a dark triangle.
+bool shadowFacetTurnedAway(vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
     vec3 facet = cross(dpdx, dpdy);
-    return (dot(facet, worldNormal) * dot(facet, towardsLight) < 0.0) ? SHADOW_MAX_LIFT_FACET_TEXELS : SHADOW_MAX_LIFT_TEXELS;
+    return dot(facet, worldNormal) * dot(facet, towardsLight) < 0.0;
+}
+
+// The lit fraction of a steep receiver: its lookup, no more than the limited one where the space off the
+// surface is in shadow (open 0), as it is where that space is lit (open 1). Never more than the lookup.
+float shadowChecked(float visibility, float limited, float open){
+    return max(min(limited, visibility), open * visibility);
 }
 
 // A tap's offset from the receiver whose comparison (shadowTapDepth) moves at most maxLift (window
@@ -194,6 +203,18 @@ float shadowVogelPcf(bool pointAtlas, vec4 rect, vec2 uv, float depth, vec2 grad
     return sum / float(taps);
 }
 #endif
+
+// Whether a comparison of shadowFilter could rise past the limit (lift: per texel of radius)
+bool shadowRisesPast(vec2 gradient, float lift, float resolution, int mode, int gridRadius, float radiusTexels){
+    float side = dot(abs(gradient), vec2(1.0 / resolution));
+    #ifdef SHADOW_SAMPLING_HQ
+        if (mode >= 2)
+            return side + length(gradient) / resolution > lift;
+    #endif
+    // a grid's outermost tap: its radius and up to a texel out on both axes
+    float reach = (mode == 0) ? 1.0 : float(((mode == 1) ? gridRadius : 2) + 2);
+    return side * reach > lift * max(radiusTexels, 1.0);
+}
 
 // The filter of a slot: mode 0 hard, 1 grid of radius gridRadius, 2 Vogel of radiusTexels
 // (without SHADOW_SAMPLING_HQ: the Medium tier's 5x5 grid)
@@ -273,8 +294,9 @@ bool shadowReceiverPlaneEnabled(){
 }
 
 // The lit fraction of a projective slot at a (biased) world position: 1 outside the slot.
-// lightDistance: from a spot light (0 for a directional light).
-float shadowSlotVisibility(int slot, vec3 worldPos, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, float texelWorld, float lightDistance){
+// lightDistance: from a spot light (0 for a directional light). steep: set when a comparison could rise
+// past SHADOW_MAX_LIFT_TEXELS.
+float shadowSlotVisibility(int slot, vec3 worldPos, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, float texelWorld, float lightDistance, inout bool steep){
     mat4 lightVP = shadowData.lightVP[slot];
     vec4 clip = lightVP * vec4(worldPos, 1.0);
     if (clip.w <= 0.0)
@@ -286,13 +308,14 @@ float shadowSlotVisibility(int slot, vec3 worldPos, vec3 towardsLight, float max
         return 1.0;
 
     vec2 gradient = vec2(0.0);
-    float lift = 0.0;
+    float texelDepth = 0.0;
     if (shadowReceiverPlaneEnabled()){
         vec3 dx = shadowCoordDerivative(lightVP, clip, ndc, dpdx);
         vec3 dy = shadowCoordDerivative(lightVP, clip, ndc, dpdy);
         gradient = shadowReceiverPlaneGradient(dx, dy);
-        lift = maxLiftTexels * abs(shadowCoordDerivative(lightVP, clip, ndc, towardsLight * texelWorld).z);
+        texelDepth = abs(shadowCoordDerivative(lightVP, clip, ndc, towardsLight * texelWorld).z);
     }
+    float lift = maxLiftTexels * texelDepth;
 
     vec4 filterParams = shadowData.filtering[slot];
     int mode = int(filterParams.x + 0.5);
@@ -304,6 +327,7 @@ float shadowSlotVisibility(int slot, vec3 worldPos, vec3 towardsLight, float max
         float tanHalf = filterParams.z / max(lightDistance, 0.001);
         radiusTexels = clamp(tanHalf * SHADOW_SOFT_REFERENCE_DISTANCE / max(texelWorld, 0.000001), 1.0, SHADOW_VOGEL_MAX_TEXELS);
     }
+    steep = steep || shadowRisesPast(gradient, SHADOW_MAX_LIFT_TEXELS * texelDepth, resolution, mode, int(radiusTexels + 0.5), radiusTexels);
     #if defined(SHADOW_DATA_RAW) && defined(SHADOW_SAMPLING_HQ)
         if (mode == 3 && shadowData.header.z >= 8.0){
             vec2 spotNearFar = (lightDistance > 0.0) ? shadowData.split[slot].xy : vec2(0.0);
@@ -315,23 +339,26 @@ float shadowSlotVisibility(int slot, vec3 worldPos, vec3 towardsLight, float max
 
 // the depth a receiver sloping away from the light changes by across the Low tier's filter, in
 // shadow texels per unit of tan (its 3x3 grid's taps 1.5 texels out, half a texel of bilinear
-// comparison)
+// comparison), and the most it is given
 const float SHADOW_SLOPE_TEXELS = 2.0;
+const float SHADOW_SLOPE_MAX_TEXELS = 16.0;
 
 // the receiver offset by a slot's biases: towards the light by the depth bias, along the normal
 // by the normal offset, more the more it faces away from the light. Without the receiver-plane
 // bias (the Low tier), whose taps compare against the receiver's plane, also towards the light by
 // the depth its slope spans under the filter's taps: along the light the shadow map position
-// stays, so that is depth margin. What that takes past maxLiftTexels comes from sliding
-// the lookup along the surface instead, away from the light (shadowLimitLift's way)
-vec3 shadowBiasedPosition(vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float depthBias, float normalOffset, float texelWorld, float maxLiftTexels){
+// stays, so that is depth margin. What that takes past a maxLiftTexels comes from sliding the
+// lookup along the surface instead, away from the light (shadowLimitLift's way). steep: as
+// shadowSlotVisibility's
+vec3 shadowBiasedPosition(vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float depthBias, float normalOffset, float texelWorld, float maxLiftTexels, inout bool steep){
     float NdotL = clamp(dot(worldNormal, towardsLight), 0.0, 1.0);
     if (!shadowReceiverPlaneEnabled()){
         vec3 across = worldNormal - towardsLight * NdotL;
         float sine = max(length(across), 0.0001);
         float tangent = sine / max(NdotL, 0.001);
         float lift = SHADOW_SLOPE_TEXELS * tangent;
-        depthBias += texelWorld * min(lift, maxLiftTexels);
+        steep = steep || lift > SHADOW_MAX_LIFT_TEXELS;
+        depthBias += texelWorld * min(lift, min(maxLiftTexels, SHADOW_SLOPE_MAX_TEXELS));
         worldPos += across * (texelWorld * max(lift - maxLiftTexels, 0.0) / (tangent * sine));
     }
     return worldPos + towardsLight * depthBias + worldNormal * (normalOffset * (1.0 - NdotL));
@@ -350,6 +377,37 @@ int shadowCascadeOf(int firstSlot, int cascades, float viewDepth){
             return c;
     }
     return -1;
+}
+
+// Whether the light reaches the space just off a surface (1 it does, 0 it does not): single comparisons
+// a texel towards the light and 0, 1 and 2 texels off along the normal, the most lit one doubled. The
+// first one to say yes ends it, so a surface in the open pays one.
+float shadowSlotOpen(int slot, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float texelWorld){
+    float open = 0.0;
+    SHADOW_LOOP for (int i = 0; i < SHADOW_OPEN_PROBES; ++i){
+        vec4 clip = shadowData.lightVP[slot] * vec4(worldPos + (worldNormal * float(i) + towardsLight) * texelWorld, 1.0);
+        vec3 coord = clip.xyz / max(clip.w, 0.000001) * 0.5 + 0.5;
+        open = max(open, 2.0 * shadowCompare(false, shadowData.atlasRect[slot], shadowClampToSlot(coord.xy, shadowData.split[slot].w), coord.z));
+        if (open >= 1.0)
+            return 1.0;
+    }
+    return open;
+}
+
+// a directional light's lookup in a cascade, mixed with the next one's in the blend band
+float shadowCascadeVisibility(int slot, int next, float blend, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
+    vec4 biasA = shadowData.bias[slot];
+    vec4 biasB = shadowData.bias[next];
+    // both cascades sample the same biased position, with the texel size between theirs
+    float texelWorld = mix(biasA.z, biasB.z, blend);
+    float scale = texelWorld / max(biasA.z, 0.000001);
+    vec3 position = shadowBiasedPosition(worldPos, worldNormal, towardsLight, biasA.x * scale, biasA.y * scale, texelWorld, maxLiftTexels, steep);
+    float visibility = shadowSlotVisibility(slot, position, towardsLight, maxLiftTexels, dpdx, dpdy, biasA.z, 0.0, steep);
+    if (blend > 0.0){
+        float nextVisibility = shadowSlotVisibility(next, position, towardsLight, maxLiftTexels, dpdx, dpdy, biasB.z, 0.0, steep);
+        visibility = mix(visibility, nextVisibility, blend);
+    }
+    return visibility;
 }
 
 // The lit fraction of a directional light (1 = lit): its cascade, the blend into the next one
@@ -378,7 +436,6 @@ float shadowDirectional(int firstSlot, int cascades, vec3 worldPos, vec3 worldNo
     bool dither = mod(floor(flags / 2.0), 2.0) >= 1.0;
     bool blended = mod(floor(flags / 4.0), 2.0) >= 1.0;
 
-    // both cascades sample the same biased position, with the texel size between theirs
     int next = slot + ((cascade + 1 < cascades) ? 1 : 0);
     if (dither && blend > 0.0){
         vec4 clip = shadowData.lightVP[slot] * vec4(worldPos, 1.0);
@@ -390,30 +447,40 @@ float shadowDirectional(int firstSlot, int cascades, vec3 worldPos, vec3 worldNo
     }else if (!blended){
         blend = 0.0;
     }
-    vec4 biasA = shadowData.bias[slot];
-    vec4 biasB = shadowData.bias[next];
-    float texelWorld = mix(biasA.z, biasB.z, blend);
-    float scale = texelWorld / max(biasA.z, 0.000001);
-    float maxLiftTexels = shadowMaxLiftTexels(worldNormal, towardsLight, dpdx, dpdy);
-    vec3 position = shadowBiasedPosition(worldPos, worldNormal, towardsLight, biasA.x * scale, biasA.y * scale, texelWorld, maxLiftTexels);
-
-    float visibility = shadowSlotVisibility(slot, position, towardsLight, maxLiftTexels, dpdx, dpdy, biasA.z, 0.0);
-    if (blend > 0.0){
-        float nextVisibility = shadowSlotVisibility(next, position, towardsLight, maxLiftTexels, dpdx, dpdy, biasB.z, 0.0);
-        visibility = mix(visibility, nextVisibility, blend);
+    bool steep = false;
+    float visibility = shadowCascadeVisibility(slot, next, blend, worldPos, worldNormal, towardsLight, SHADOW_UNLIMITED, dpdx, dpdy, steep);
+    if (steep && visibility > 0.0 && !shadowFacetTurnedAway(worldNormal, towardsLight, dpdx, dpdy)){
+        float open = shadowSlotOpen(slot, worldPos, worldNormal, towardsLight, shadowData.bias[slot].z);
+        if (blend > 0.0){
+            open = mix(open, shadowSlotOpen(next, worldPos, worldNormal, towardsLight, shadowData.bias[next].z), blend);
+        }
+        if (open < 1.0){
+            visibility = shadowChecked(visibility, shadowCascadeVisibility(slot, next, blend, worldPos, worldNormal, towardsLight, SHADOW_MAX_LIFT_TEXELS, dpdx, dpdy, steep), open);
+        }
     }
     visibility = mix(1.0, visibility, strength);
     return mix(visibility, 1.0, fade);
 }
 
+// a spot light's lookup
+float shadowSpotVisibility(int slot, float lightDistance, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
+    vec4 bias = shadowData.bias[slot];
+    float texelWorld = bias.z * lightDistance;
+    vec3 position = shadowBiasedPosition(worldPos, worldNormal, towardsLight, bias.x * lightDistance, bias.y * lightDistance, texelWorld, maxLiftTexels, steep);
+    return shadowSlotVisibility(slot, position, towardsLight, maxLiftTexels, dpdx, dpdy, texelWorld, max(lightDistance, 0.001), steep);
+}
+
 // The lit fraction of a spot light (1 = lit)
 float shadowSpot(int slot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
-    vec4 bias = shadowData.bias[slot];
     float lightDistance = length(worldPos - lightPosition);
-    float maxLiftTexels = shadowMaxLiftTexels(worldNormal, towardsLight, dpdx, dpdy);
-    vec3 position = shadowBiasedPosition(worldPos, worldNormal, towardsLight, bias.x * lightDistance, bias.y * lightDistance,
-                                         bias.z * lightDistance, maxLiftTexels);
-    float visibility = shadowSlotVisibility(slot, position, towardsLight, maxLiftTexels, dpdx, dpdy, bias.z * lightDistance, max(lightDistance, 0.001));
+    bool steep = false;
+    float visibility = shadowSpotVisibility(slot, lightDistance, worldPos, worldNormal, towardsLight, SHADOW_UNLIMITED, dpdx, dpdy, steep);
+    if (steep && visibility > 0.0 && !shadowFacetTurnedAway(worldNormal, towardsLight, dpdx, dpdy)){
+        float open = shadowSlotOpen(slot, worldPos, worldNormal, towardsLight, shadowData.bias[slot].z * lightDistance);
+        if (open < 1.0){
+            visibility = shadowChecked(visibility, shadowSpotVisibility(slot, lightDistance, worldPos, worldNormal, towardsLight, SHADOW_MAX_LIFT_TEXELS, dpdx, dpdy, steep), open);
+        }
+    }
     return mix(1.0, visibility, shadowData.filtering[slot].w);
 }
 
@@ -548,18 +615,32 @@ vec3 shadowCubeFaceCoord(vec3 faceSpace, vec4 projection){
     return vec3(uv, projection.y + projection.z / z);
 }
 
-// The lit fraction of a point light (1 = lit): its cube face, rendered with a guard band wide
-// enough for the widest kernel, so no tap leaves the face and the faces meet without seams
-float shadowPoint(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
+// shadowSlotOpen over a point light's cube faces
+float shadowPointOpen(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float texelWorld){
+    int light = firstSlot / SHADOW_CUBE_FACES;
+    float open = 0.0;
+    SHADOW_LOOP for (int i = 0; i < SHADOW_OPEN_PROBES; ++i){
+        vec3 v = worldPos + (worldNormal * float(i) + towardsLight) * texelWorld - lightPosition;
+        int face = shadowCubeFace(v);
+        vec3 coord = shadowCubeFaceCoord(shadowCubeFaceSpace(v, face), pointShadowData.projection[light]);
+        open = max(open, 2.0 * shadowCompare(true, pointShadowData.faceRect[firstSlot + face], shadowClampToSlot(coord.xy, pointShadowData.bias[light].w), coord.z));
+        if (open >= 1.0)
+            return 1.0;
+    }
+    return open;
+}
+
+// a point light's lookup: its cube face, rendered with a guard band wide enough for the widest
+// kernel, so no tap leaves the face and the faces meet without seams
+float shadowPointVisibility(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
     int light = firstSlot / SHADOW_CUBE_FACES;
     vec4 projection = pointShadowData.projection[light];
     vec4 bias = pointShadowData.bias[light];
     vec4 filterParams = pointShadowData.filtering[light];
 
     float lightDistance = length(worldPos - lightPosition);
-    float maxLiftTexels = shadowMaxLiftTexels(worldNormal, towardsLight, dpdx, dpdy);
     vec3 position = shadowBiasedPosition(worldPos, worldNormal, towardsLight, bias.x * lightDistance, bias.y * lightDistance,
-                                         projection.w * lightDistance, maxLiftTexels);
+                                         projection.w * lightDistance, maxLiftTexels, steep);
     vec3 v = position - lightPosition;
     int face = shadowCubeFace(v);
     vec3 faceSpace = shadowCubeFaceSpace(v, face);
@@ -568,13 +649,13 @@ float shadowPoint(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNo
         return 1.0;
 
     vec2 gradient = vec2(0.0);
-    float lift = 0.0;
+    float texelDepth = 0.0;
     if (shadowReceiverPlaneEnabled()){
         vec3 dx = shadowCubeFaceCoord(shadowCubeFaceSpace(v + dpdx, face), projection) - coord;
         vec3 dy = shadowCubeFaceCoord(shadowCubeFaceSpace(v + dpdy, face), projection) - coord;
         gradient = shadowReceiverPlaneGradient(dx, dy);
         // the depth of a face is projection.y + projection.z / z
-        lift = maxLiftTexels * abs(projection.z) * projection.w / max(faceSpace.z, 0.000001);
+        texelDepth = abs(projection.z) * projection.w / max(faceSpace.z, 0.000001);
     }
 
     int mode = int(filterParams.x + 0.5);
@@ -585,9 +666,24 @@ float shadowPoint(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNo
         float tanHalf = filterParams.z / max(lightDistance, 0.001);
         radiusTexels = clamp(tanHalf * SHADOW_SOFT_REFERENCE_DISTANCE / max(texelWorld, 0.000001), 1.0, SHADOW_VOGEL_MAX_TEXELS);
     }
-    float visibility = shadowFilter(true, pointShadowData.faceRect[firstSlot + face], coord.xy, coord.z, gradient, lift, resolution,
-                                    min(mode, 2), int(filterParams.y + 0.5), radiusTexels, coord.xy * resolution);
-    return mix(1.0, visibility, filterParams.w);
+    int gridRadius = int(filterParams.y + 0.5);
+    steep = steep || shadowRisesPast(gradient, SHADOW_MAX_LIFT_TEXELS * texelDepth, resolution, min(mode, 2), gridRadius, radiusTexels);
+    return shadowFilter(true, pointShadowData.faceRect[firstSlot + face], coord.xy, coord.z, gradient, maxLiftTexels * texelDepth, resolution,
+                        min(mode, 2), gridRadius, radiusTexels, coord.xy * resolution);
+}
+
+// The lit fraction of a point light (1 = lit)
+float shadowPoint(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
+    int light = firstSlot / SHADOW_CUBE_FACES;
+    bool steep = false;
+    float visibility = shadowPointVisibility(firstSlot, lightPosition, worldPos, worldNormal, towardsLight, SHADOW_UNLIMITED, dpdx, dpdy, steep);
+    if (steep && visibility > 0.0 && !shadowFacetTurnedAway(worldNormal, towardsLight, dpdx, dpdy)){
+        float open = shadowPointOpen(firstSlot, lightPosition, worldPos, worldNormal, towardsLight, pointShadowData.projection[light].w * length(worldPos - lightPosition));
+        if (open < 1.0){
+            visibility = shadowChecked(visibility, shadowPointVisibility(firstSlot, lightPosition, worldPos, worldNormal, towardsLight, SHADOW_MAX_LIFT_TEXELS, dpdx, dpdy, steep), open);
+        }
+    }
+    return mix(1.0, visibility, pointShadowData.filtering[light].w);
 }
 
 #ifdef SHADOW_RAY_TAPS
