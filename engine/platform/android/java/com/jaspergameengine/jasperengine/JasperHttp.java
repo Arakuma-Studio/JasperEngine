@@ -380,9 +380,33 @@ public final class JasperHttp {
             }
             return;
         }
-        // Android 7.1 (API 25) and newer trust Let's Encrypt; older ones get its roots added to
-        // the system's (the reason games installed accept-all handlers there)
-        if (Build.VERSION.SDK_INT >= 25) return;
+        LegacyTls legacy = legacyTls();
+        if (legacy != null) builder.sslSocketFactory(legacy.context.getSocketFactory(), legacy.trust);
+    }
+
+    static SSLContext socketContext() throws java.security.NoSuchAlgorithmException {
+        LegacyTls legacy = legacyTls();
+        return legacy != null ? legacy.context : SSLContext.getDefault();
+    }
+
+    // Only the first verified connection on Android 7.0 needs to copy the trust store.
+    // The opt-out HTTP client never supplies a context to a socket.
+    private static LegacyTls legacyTls() {
+        return Build.VERSION.SDK_INT < 25 ? LegacyTls.INSTANCE : null;
+    }
+
+    private static final class LegacyTls {
+        static final LegacyTls INSTANCE = createLegacyTls();
+        final SSLContext context;
+        final X509TrustManager trust;
+
+        LegacyTls(SSLContext context, X509TrustManager trust) {
+            this.context = context;
+            this.trust = trust;
+        }
+    }
+
+    private static LegacyTls createLegacyTls() {
         try {
             KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
             store.load(null, null);
@@ -400,10 +424,12 @@ public final class JasperHttp {
             TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
             trust.init(store);
             SSLContext context = SSLContext.getInstance("TLS");
-            context.init(null, trust.getTrustManagers(), null);
-            builder.sslSocketFactory(context.getSocketFactory(), (X509TrustManager) trust.getTrustManagers()[0]);
+            TrustManager[] managers = trust.getTrustManagers();
+            context.init(null, managers, null);
+            return new LegacyTls(context, (X509TrustManager) managers[0]);
         } catch (Exception e) {
             // Keep the system trust store when additional roots cannot be installed.
+            return null;
         }
     }
 

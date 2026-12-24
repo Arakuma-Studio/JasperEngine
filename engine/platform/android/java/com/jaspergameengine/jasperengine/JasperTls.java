@@ -5,7 +5,6 @@ package com.jaspergameengine.jasperengine;
 
 import java.nio.ByteBuffer;
 import java.security.NoSuchAlgorithmException;
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLEngineResult;
 import javax.net.ssl.SSLException;
@@ -26,7 +25,7 @@ public final class JasperTls {
         this.output = output;
         this.source = source;
         this.plain = plain;
-        engine = SSLContext.getDefault().createSSLEngine(host, port);
+        engine = JasperHttp.socketContext().createSSLEngine(host, port);
         engine.setUseClientMode(true);
         SSLParameters params = engine.getSSLParameters();
         params.setEndpointIdentificationAlgorithm("HTTPS");

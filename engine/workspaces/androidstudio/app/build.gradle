@@ -1,3 +1,9 @@
+import org.gradle.api.artifacts.transform.*
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 apply plugin: 'com.android.application'
 
 // JASPERENGINE_PROJECT_ROOT (an absolute path) builds another project: tools/build.sh android's
@@ -244,7 +250,48 @@ android {
     namespace = 'com.jaspergameengine.jasperengine'
 }
 
+// The game and its SDKs decide on INTERNET. A manifest merger remove marker
+// would also remove the permission from SDKs lower in the dependency graph.
+@CacheableTransform
+abstract class OkHttpWithoutInternetPermission implements TransformAction<TransformParameters.None> {
+    @InputArtifact @PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract Provider<FileSystemLocation> getInputArtifact()
+
+    void transform(TransformOutputs outputs) {
+        File input = inputArtifact.get().asFile
+        File output = outputs.file(input.name)
+        new ZipFile(input).withCloseable { archive ->
+            new ZipOutputStream(new FileOutputStream(output)).withCloseable { dest ->
+                archive.entries().each { entry ->
+                    def copy = new ZipEntry(entry.name)
+                    copy.time = entry.time
+                    dest.putNextEntry(copy)
+                    archive.getInputStream(entry).withCloseable { source ->
+                        if (entry.name == 'AndroidManifest.xml') {
+                            String manifest = source.getText('UTF-8')
+                            def permission = ~/<uses-permission\s+android:name="android\.permission\.INTERNET"\s*\/>/
+                            dest.write(manifest.replaceAll(permission, '').getBytes('UTF-8'))
+                        } else {
+                            source.transferTo(dest)
+                        }
+                    }
+                    dest.closeEntry()
+                }
+            }
+        }
+    }
+}
+
 dependencies {
+    def type = ArtifactTypeDefinition.ARTIFACT_TYPE_ATTRIBUTE
+    components.withModule('com.squareup.okhttp3:okhttp-android') {
+        allVariants { attributes { attribute(type, 'jasper-okhttp-aar') } }
+    }
+    registerTransform(OkHttpWithoutInternetPermission) {
+        from.attribute(type, 'jasper-okhttp-aar')
+        to.attribute(type, 'aar')
+    }
+
     // the native bridge's Java side (MainActivity forwards its lifecycle to it)
     implementation project(':jasperbridge')
     implementation "androidx.appcompat:appcompat:1.6.1"

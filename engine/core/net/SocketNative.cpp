@@ -4,6 +4,9 @@
 #ifndef __EMSCRIPTEN__
 
 #ifdef _WIN32
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
     #include <winsock2.h>
     #include <ws2tcpip.h>
 #else
@@ -18,12 +21,16 @@
 #endif
 
 #include "net/SocketNative.h"
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    #include "../../tests/core/support/AsyncReceipts.h"
+#endif
 #include "net/WebSocketCodec.h"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <future>
 #include <thread>
 
 namespace jasperengine::sockets {
@@ -103,17 +110,89 @@ namespace jasperengine::sockets {
         return AF_UNSPEC;
     }
 
+#ifdef JASPERENGINE_TEST_RECEIPTS
+    static std::function<void()> beforeLookup;
+
+    void setLookupProbeForTests(std::function<void()> probe){
+        beforeLookup = std::move(probe);
+    }
+#endif
+
+    static bool socketExpired(const Link& link, Clock::time_point since, double timeout){
+        return link.stopped || (timeout > 0 && std::chrono::duration<double>(Clock::now() - since).count() >= timeout);
+    }
+
     struct Addresses {
-        addrinfo* first = nullptr;
-        ~Addresses(){ if (first) freeaddrinfo(first); }
-        bool resolve(const std::string& host, int port, int family, bool udp, bool local){
+        struct Free {
+            void operator()(addrinfo* list) const{ freeaddrinfo(list); }
+        };
+        using List = std::unique_ptr<addrinfo, Free>;
+        List first;
+
+        static List lookup(const std::string& host, int port, int family, bool udp, int flags){
             addrinfo hints{};
             hints.ai_family = family;
             hints.ai_socktype = udp ? SOCK_DGRAM : SOCK_STREAM;
             hints.ai_protocol = udp ? IPPROTO_UDP : IPPROTO_TCP;
-            hints.ai_flags = AI_NUMERICSERV;
-            if (local) hints.ai_flags |= AI_PASSIVE | AI_NUMERICHOST;
-            return getaddrinfo(host.empty() ? nullptr : host.c_str(), std::to_string(port).c_str(), &hints, &first) == 0;
+            hints.ai_flags = AI_NUMERICSERV | flags;
+            addrinfo* result = nullptr;
+            if (getaddrinfo(host.empty() ? nullptr : host.c_str(), std::to_string(port).c_str(), &hints, &result)) return {};
+            return List(result);
+        }
+
+        bool local(const std::string& host, int port, int family, bool udp){
+            first = lookup(host, port, family, udp, AI_NUMERICHOST | AI_PASSIVE);
+            return first != nullptr;
+        }
+
+        bool remote(Link& link, const std::string& host, int port, Clock::time_point since, double timeout){
+            const int family = addressFamily(link.options);
+            const bool udp = link.options.transport == SocketTransport::Udp;
+            first = lookup(host, port, family, udp, AI_NUMERICHOST);
+            if (first) return true;
+
+            // getaddrinfo cannot be cancelled portably. Only the lookup may outlive
+            // the connection. It owns its arguments and any late result, never a Link.
+            static std::atomic<int> resolving{0};
+#ifdef JASPERENGINE_TEST_RECEIPTS
+            auto probe = beforeLookup;
+#endif
+            std::packaged_task<List()> resolve([=]{
+                struct Release { ~Release(){ --resolving; } } release;
+#ifdef JASPERENGINE_TEST_RECEIPTS
+                if (probe) probe();
+#endif
+                return lookup(host, port, family, udp, 0);
+            });
+            auto ready = resolve.get_future();
+            // Bound even the lookups abandoned by cancelled or retried connections.
+            if (++resolving > 128){
+                --resolving;
+                link.fail("limit", "too many DNS lookups (128)");
+                return false;
+            }
+            std::thread resolver;
+            try {
+                resolver = std::thread(std::move(resolve));
+            } catch (...){
+                --resolving;
+                throw;
+            }
+            while (!socketExpired(link, since, timeout)){
+                if (ready.wait_for(std::chrono::milliseconds(10)) == std::future_status::ready) break;
+            }
+            if (socketExpired(link, since, timeout)){
+                resolver.detach();
+                link.fail("timeout", "socket DNS timeout");
+                return false;
+            }
+            resolver.join();
+            first = ready.get();
+            if (!first){
+                link.fail("dns", "cannot resolve socket host");
+                return false;
+            }
+            return true;
         }
     };
 
@@ -123,8 +202,7 @@ namespace jasperengine::sockets {
     }
 
     bool NativeStream::expired() const{
-        const double timeout = link.options.connectTimeout;
-        return link.stopped || (timeout > 0 && std::chrono::duration<double>(Clock::now() - started).count() >= timeout);
+        return socketExpired(link, started, link.options.connectTimeout);
     }
 
     bool NativeStream::wait(bool writing, int millis){
@@ -202,12 +280,12 @@ namespace jasperengine::sockets {
         const bool udp = opt.transport == SocketTransport::Udp;
         Addresses addresses;
         const bool local = udp && opt.unconnected;
-        if (!addresses.resolve(local ? opt.localAddress : opt.host, local ? opt.localPort : opt.port,
-                               addressFamily(opt), udp, local)){
-            link.fail(local ? "invalid_address" : "dns", local ? "invalid local address" : "cannot resolve socket host");
+        if (local && !addresses.local(opt.localAddress, opt.localPort, addressFamily(opt), udp)){
+            link.fail("invalid_address", "invalid local address");
             return false;
         }
-        for (auto* a = addresses.first; a && !expired(); a = a->ai_next){
+        if (!local && !addresses.remote(link, opt.host, opt.port, started, opt.connectTimeout)) return false;
+        for (auto* a = addresses.first.get(); a && !expired(); a = a->ai_next){
             if (fd != -1) closeFd((SocketFd)fd);
             fd = (intptr_t)socket(a->ai_family, a->ai_socktype, a->ai_protocol);
             if (fd == -1 || !configure()) continue;
@@ -218,7 +296,7 @@ namespace jasperengine::sockets {
             } else {
                 if (opt.localPort || !opt.localAddress.empty()){
                     Addresses bindAddr;
-                    if (!bindAddr.resolve(opt.localAddress, opt.localPort, a->ai_family, udp, true) ||
+                    if (!bindAddr.local(opt.localAddress, opt.localPort, a->ai_family, udp) ||
                         bind(s, bindAddr.first->ai_addr, (SocketSize)bindAddr.first->ai_addrlen) != 0) continue;
                 }
                 if (udp && !multicastOptions(s, a->ai_family, opt)) continue;
@@ -275,12 +353,12 @@ namespace jasperengine::sockets {
         return ioError;
     }
 
-    static int sendPacket(NativeStream& stream, const Packet& packet){
+    static int sendPacket(NativeStream& stream, const Packet& packet, Clock::time_point since){
         const auto& bytes = packet.data;
         if (packet.host.empty()) return stream.writeRaw(bytes.data(), (int)bytes.size());
         Addresses addresses;
-        if (!addresses.resolve(packet.host, packet.port, addressFamily(stream.link.options), true, false)) return ioError;
-        const auto* dest = addresses.first;
+        if (!addresses.remote(stream.link, packet.host, packet.port, since, stream.link.options.writeTimeout)) return ioError;
+        const auto* dest = addresses.first.get();
         const int result = (int)sendto((SocketFd)stream.fd, bytes.data(), (int)bytes.size(), sendFlags,
                                        dest->ai_addr, (SocketSize)dest->ai_addrlen);
         return result >= 0 ? result : pendingIo() ? wouldBlock : ioError;
@@ -305,7 +383,7 @@ namespace jasperengine::sockets {
             bool busy = false;
             if (writing){
                 if (packet.opcode == 8) return localClose(link, packet);
-                const int n = sendPacket(stream, packet);
+                const int n = sendPacket(stream, packet, since);
                 if (n == wouldBlock){
                     const double timeout = link.options.writeTimeout;
                     if (timeout > 0 && std::chrono::duration<double>(Clock::now() - since).count() >= timeout){
@@ -398,7 +476,7 @@ namespace jasperengine::sockets {
                 if (!busy && !output.empty()) stream.wait(true, 4);
                 continue;
             }
-            const int length = ws ? (int)input.size() : (int)std::min(input.size(), opt.maxMessageSize);
+            const int length = ws ? (int)input.size() : (int)std::min<size_t>(input.size(), opt.maxMessageSize);
             const int n = stream.tls ? stream.tls->read(input.data(), length) : stream.readRaw(input.data(), length);
             if (n > 0){
                 if (ws){

@@ -22,6 +22,7 @@ import shutil
 import stat
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import build_cache
@@ -555,6 +556,11 @@ async def test_http_export(ed: Editor):
     # nothing uses Http: auto adds nothing
     out, _ = await export()
     ed.check(internet not in manifest(out), "no INTERNET without Http (auto)")
+    # A removal in the bridge also takes INTERNET away from a plugin's Maven dependencies.
+    bridge = ET.parse(out / "platform/android/java-bridge/AndroidManifest.xml")
+    for permission in bridge.findall("uses-permission"):
+        ed.check(permission.get("{http://schemas.android.com/apk/res/android}name") != "android.permission.INTERNET",
+                 "the shared bridge must leave INTERNET to the app and SDKs")
     sandbox(out, False, False)
     for name in ("ACCESS_LOCAL_NETWORK", "CHANGE_WIFI_MULTICAST_STATE"):
         ed.check("android.permission." + name not in manifest(out), f"no {name} without opt-in")

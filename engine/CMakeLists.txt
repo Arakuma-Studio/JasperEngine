@@ -2645,7 +2645,7 @@ if(JASPERENGINE_TESTS)
                         core/io/watch/backends/FsEventsBackend.cpp core/io/watch/backends/PollingBackend.cpp
                         core/io/watch/backends/InotifyBackend.cpp core/io/watch/backends/RdcwBackend.cpp
                         core/media/GrowingFileReader.cpp
-                        core/memory/HeapTrim.cpp core/native/NativeBridge.cpp core/net/Http.cpp core/net/HttpBackendCurl.cpp
+                        core/memory/HeapTrim.cpp core/native/NativeBridge.cpp core/net/Http.cpp core/net/HttpBackendCurl.cpp core/net/SocketNative.cpp
                         core/physics/ConvexDecomposition.cpp core/pool/SoundPool.cpp core/pool/TextureDataPool.cpp core/profiler/LoadTiming.cpp core/save/SaveGameStore.cpp
                         core/titleanim/TitleAnimSampling.cpp core/titleart/effects/TfxPrograms.cpp core/titleart/three_d/TitleCooked3D.cpp
                         renders/sokol/SokolAsyncCreate.cpp renders/sokol/SokolObject.cpp
