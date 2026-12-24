@@ -1770,15 +1770,17 @@ jobs:
 
       # the advisory run of main (Check stays green on an advisory failure): one standing issue while any of
       # its jobs fails, is cancelled or leaves no report, commented on by each run and closed by a green one
+      # that ran tests. One over no changed file plans every lane off: it cannot tell that a failure is gone
       - name: Open, update or close the advisory-red issue
         if: env.ADVISORY_STAGE == 'true' && github.ref == 'refs/heads/main'
         env:
           GREEN: ${{ needs.check.result == 'success' && steps.render.outputs.failing == '0' }}
+          TESTED: ${{ steps.render.outputs.tested }}
         run: |
-          if [[ "$GREEN" == true ]]; then
-              python3 tools/ci/report.py issue --label advisory-red --close --body comment.md
-          else
+          if [[ "$GREEN" != true ]]; then
               python3 tools/ci/report.py issue --label advisory-red --title "Advisory tests fail on main" --body comment.md
+          elif [[ "${TESTED:-0}" != 0 ]]; then
+              python3 tools/ci/report.py issue --label advisory-red --close --body comment.md
           fi
 
   # ---------------------------------------------------------------- Check ---

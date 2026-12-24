@@ -1848,7 +1848,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--started-at", default="", help="the run's start (ISO 8601), for its duration")
     r.add_argument("--prefix", default="", help='text before the verdict ("Removed from the merge queue:")')
     r.add_argument("--out", type=Path, required=True)
-    r.add_argument("--github-output", type=Path, help="append failing=<jobs failed, cancelled or without a report>")
+    r.add_argument("--github-output", type=Path, help="append failing=<jobs failed, cancelled or without a report> and tested=<tests that ran>")
     p = sub.add_parser("post", help="upsert the PR comment")
     target = p.add_mutually_exclusive_group(required=True)
     target.add_argument("--pr", type=int)
@@ -1896,10 +1896,11 @@ def main(argv: list[str] | None = None) -> int:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(body, encoding="utf-8")
         if args.github_output:
-            _, states = job_states(load_reports(args.reports), load_lanes(args.lanes), needs if isinstance(needs, dict) else {})
+            reports = load_reports(args.reports)
+            _, states = job_states(reports, load_lanes(args.lanes), needs if isinstance(needs, dict) else {})
             failing = sum(state in ("failure", "cancelled", "missing") for state in states.values())
             with args.github_output.open("a", encoding="utf-8") as f:
-                f.write(f"failing={failing}\n")
+                f.write(f"failing={failing}\ntested={sum(r['tests']['ran'] for r in reports.values())}\n")
         print(f"report.py: wrote {args.out} ({len(body)} characters)")
         return 0
     if args.command == "post":
