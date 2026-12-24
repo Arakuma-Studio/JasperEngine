@@ -60,15 +60,23 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
             continue;
         }
         for (SceneProject* sceneProject : ctx.project.getScenesAndPrefabStages()) {
-            if (!sceneProject->scene || sceneProject->filepath.empty()) continue;
-            if (rel(ctx.project, sceneProject->filepath) != relative) continue;
+            // (a stage has no scene file: its asset's)
+            PrefabStage* stage = ctx.project.getPrefabStage(sceneProject->id);
+            const fs::path& file = stage ? stage->assetPath : sceneProject->filepath;
+            if (!sceneProject->scene || file.empty() || rel(ctx.project, file) != relative) continue;
             scenes.insert(sceneProject->id);
-            // open_scene takes a scene's file (not a prefab stage's)
-            const std::string takers = ctx.project.isPrefabStage(sceneProject->id) ? "the Scene view's Reload"
-                                                                                    : "open_scene (or the Scene view's Reload)";
+            if (stage) {
+                // one without changes takes the file in the next frame, and nothing is asked
+                stage->lastSyncCheck = {};
+                ctx.result.notes.push_back(relative + " changed on disk but Prefab Mode has it open: unsaved changes there are not "
+                                           "written until the Scene view's Reload or Keep Mine; " +
+                                           HotReloadService::prefabFileCalls(ctx.project, *stage) + ". Edit scenes and prefabs with the "
+                                           "editor tools instead.");
+                continue;
+            }
             ctx.result.notes.push_back(relative + " changed on disk but the editor has it open: its copy wins and is written back on "
-                                       "the next save unless " + takers + " takes the file. Edit scenes and prefabs with the "
-                                       "editor tools instead.");
+                                       "the next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and "
+                                       "prefabs with the editor tools instead.");
         }
     }
 }
