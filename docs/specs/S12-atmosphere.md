@@ -568,6 +568,12 @@ The `gpuMs` value is present when S15 timings exist.
   game whose camera draws to the swapchain is redirected to a target with depth-stencil: about 25 MB
   at 1080p with the copy (computed), on top of the fog's targets. The copy's target is made before
   the surfaces are drawn; where it cannot be, they keep the sun's share and the blended draws run.
+  With MSAA the copy is the mean of a pixel's samples, and the one draw blends: a sample becomes
+  `colour' + keep (sample - mean)`, keep the smallest `colour' / mean` of the channels, at most 1, so
+  an outline or a transparent surface drawn over some of the samples uncovers nothing of the others.
+  A known limit: at MSAA 4x an edge that only the lit fog makes is no longer smoothed. The marched
+  fog has one depth, so one value, per pixel, and the surfaces no longer carry the sun's share per
+  sample (light shafts scene: 4x differs from 1x by more than 2/255 in 3 pixels, 253 before).
   Past the
   marched distance the analytic fog still has no shadows: a closed place longer than
   `volumetricDistance` ends in a grey patch (#1529). The block's

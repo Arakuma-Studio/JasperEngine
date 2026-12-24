@@ -1291,8 +1291,10 @@ void AtmosphereRenderer::drawVolumetricComposite(const PassPlan& plan, PipelineT
         // blend pass (volumetric_composite.frag)
         static const BlendMode BLENDS[] = {BlendMode::SUBTRACT_PREMULTIPLIED, BlendMode::PREMULTIPLIED, BlendMode::NONE};
         for (int composite = sceneColor ? 2 : 0; composite < (sceneColor ? 3 : 2); composite++){
-            block.params.w = (float)composite;
-            state.blend = BLENDS[composite];
+            // multisampled: the samples of a pixel keep their differences (volumetric_composite.frag)
+            const bool samples = composite == 2 && msaaSamples > 1;
+            block.params.w = samples ? 3.0f : (float)composite;
+            state.blend = samples ? BlendMode::PREMULTIPLIED : BLENDS[composite];
             if (!program.render.beginDraw(state))
                 break;
             ShaderData& data = program.shader->shaderData;

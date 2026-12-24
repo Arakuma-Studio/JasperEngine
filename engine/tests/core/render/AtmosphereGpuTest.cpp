@@ -13,6 +13,7 @@
 #include "Scene.h"
 #include "object/Camera.h"
 #include "object/Light.h"
+#include "object/Outline.h"
 #include "object/Primitive.h"
 #include "object/environment/Fog.h"
 #include "object/environment/LocalVolumetricFog.h"
@@ -112,6 +113,21 @@ namespace {
         return x >= 0 && y >= 0 && x < (int)width && y < (int)height;
     }
 
+    // a dark box turned against the pixel grid, with an outline of its colour: its silhouette lies
+    // between two alike surfaces
+    struct OutlinedBox{
+        Primitive box;
+        Outline outline;
+        OutlinedBox(Scene* scene, const Vector3& position, float size): box(scene), outline(scene, box.getEntity()){
+            box.createBox(size, size, size * 0.2f);
+            box.setPosition(position.x, position.y, position.z);
+            box.setRotation(0.0f, 0.0f, 13.0f);
+            box.setColor(0.02f, 0.02f, 0.02f);
+            outline.setColor(Vector4(0.02f, 0.02f, 0.02f, 1.0f));
+            outline.setWidth(6.0f);
+        }
+    };
+
     class AtmosphereGpu : public ::testing::Test {
     protected:
         Scene scene;
@@ -143,6 +159,39 @@ namespace {
             return GpuEnvironment::runFrames([current](){
                 return current->getSystem<RenderSystem>()->isAllLoaded();
             });
+        }
+
+        // How far (0..255) the picture at MSAA 4x leaves the colours the same pixel and its neighbours
+        // have without it, at most: 0 where 4x only smooths edges
+        int multisampledDeviation(const char* name){
+            scene.setPostProcessing(PostProcessingSettings());
+            EXPECT_TRUE(render());
+            const std::vector<uint8_t> single = readAtmosphereTarget();
+            PostProcessingSettings multisampled;
+            multisampled.msaaSamples = 4;
+            scene.setPostProcessing(multisampled);
+            EXPECT_TRUE(render());
+            const std::vector<uint8_t> samples = readAtmosphereTarget();
+            EXPECT_GT(atmosphereMeanDifference(single, samples), 0.0) << name << ": MSAA is on";
+            const int width = (int)GpuEnvironment::target().getWidth();
+            const int height = (int)GpuEnvironment::target().getHeight();
+            int largest = 0;
+            for (int y = 1; y < height - 1; y++){
+                for (int x = 1; x < width - 1; x++){
+                    for (int c = 0; c < 3; c++){
+                        int low = 255, high = 0;
+                        for (int n = 0; n < 9; n++){
+                            const int value = single[((size_t)(y + n / 3 - 1) * width + x + n % 3 - 1) * 4 + c];
+                            low = std::min(low, value);
+                            high = std::max(high, value);
+                        }
+                        const int value = samples[((size_t)y * width + x) * 4 + c];
+                        largest = std::max({largest, low - value, value - high});
+                    }
+                }
+            }
+            std::printf("[atmosphere] %s: MSAA 4x leaves the colours of 1x by at most %d\n", name, largest);
+            return largest;
         }
 
         Primitive& box(const Vector3& position, const Vector3& size, const Vector3& color){
@@ -547,6 +596,12 @@ TEST_F(AtmosphereGpu, LightShafts){
         EXPECT_NEAR(shadowedFlat, litFlat, std::max(litFlat, shadowedFlat) * 0.02) << AtmosphereTiers::getName(quality);
     }
     EXPECT_NO_ENGINE_ERRORS();
+    // a silhouette in the shade with the beam behind it
+    Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
+    shafts.fog.setLightShafts(true);
+    OutlinedBox dark(&scene, Vector3(2.5f, 3.0f, 0.0f), 1.5f);
+    EXPECT_LE(multisampledDeviation("outlined box before the shaft"), 8);
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 // A sealed room the sun does not reach: its volumetric fog takes nothing of the sun, so the picture is
@@ -609,6 +664,8 @@ TEST_F(AtmosphereGpu, ShadowedFogKeepsNoSunlight){
             EXPECT_LE(difference, 3.0) << AtmosphereTiers::getName(quality) << name;
         }
     }
+    OutlinedBox dark(&scene, Vector3(0.0f, 2.8f, -1.0f), 2.0f);
+    EXPECT_LE(multisampledDeviation("outlined box in the sealed room"), 8);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -663,6 +720,36 @@ TEST_F(AtmosphereGpu, TheSceneColourIsCopiedOnlyForAMarchedFog){
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 2u);
     EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 2u) << "both copies in one target";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The composite's copy is the mean of a pixel's samples. Written to all of them, the wall behind a box
+// shows as a line between the box and its outline, which covers only the samples beside the box: in a fog
+// like the analytic one, and behind a black volume, where the composite darkens.
+TEST_F(AtmosphereGpu, AMultisampledFogKeepsTheSamplesOfASilhouette){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    buildValley(sun);
+    Fog fog(&scene);
+    valleyFog(fog);
+    fog.setVolumetric(true);
+    box(Vector3(0.0f, 0.0f, -30.0f), Vector3(60.0f, 40.0f, 1.0f), Vector3(1.0f, 1.0f, 1.0f));
+    OutlinedBox dark(&scene, Vector3(0.0f, 5.0f, 5.0f), 5.0f);
+    camera.setPosition(0.0f, 5.0f, 25.0f);
+    camera.setTarget(0.0f, 5.0f, 0.0f);
+    camera.setFarClip(3000.0f);
+    EXPECT_LE(multisampledDeviation("outlined box"), 8);
+    EXPECT_TRUE(info().volumetricActive);
+    const std::vector<uint8_t> lit = readAtmosphereTarget();
+
+    LocalVolumetricFog volume(&scene);
+    volume.setPosition(0.0f, 5.0f, 12.0f);
+    volume.setSize(30.0f, 30.0f, 4.0f);
+    volume.setAttenuationDistance(8.0f);
+    volume.setAlbedo(0.0f, 0.0f, 0.0f);
+    EXPECT_LE(multisampledDeviation("outlined box behind a black volume"), 8);
+    EXPECT_EQ(info().volumesUsed, 1);
+    EXPECT_GT(atmosphereMeanDifference(lit, readAtmosphereTarget()), 10.0) << "the volume darkens the picture";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

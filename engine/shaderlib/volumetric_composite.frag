@@ -48,7 +48,7 @@ uniform u_fs_volumetricComposite {
     vec4 screenToUV;          // camera uv = gl_FragCoord.xy * xy + zw
     vec4 fogSize;             // xy 1 / fog target size, zw its size
     vec4 cloudsSize;          // xy 1 / clouds target size, zw its size
-    vec4 params;              // x 1: fog, y 1: clouds, z 1: RGBA8 (compressed) targets, w 0 subtract / 1 blend / 2 replace pass
+    vec4 params;              // x 1: fog, y 1: clouds, z 1: RGBA8 (compressed) targets, w 0 subtract / 1 blend / 2 replace pass / 3 multisampled replace pass
     vec4 inverseProjectionZ;  // view distance = dot(z, ndc) / dot(w, ndc)
     vec4 inverseProjectionW;
     vec4 depthInfo;           // x 1 / far clip, yz the first pixel of u_sceneColorTexture
@@ -186,7 +186,21 @@ void main(){
         vec3 surface = replaceFog(target.rgb, sa, sunlit, sv, tv, k);
         vec3 color = sky ? target.rgb * k + fogV.rgb : surface;
         color += (clouds.rgb - target.rgb * (1.0 - tc)) * k;
-        frag_color = vec4(max(color, vec3(0.0)), 1.0 - (1.0 - target.a) * tc * k);
+        color = max(color, vec3(0.0));
+        if (composite.params.w > 2.5){
+            // Multisampled: the copy is the mean of the pixel's samples. Blended premultiplied, each
+            // sample becomes color + keep (sample - mean): the pixel's mean is color, and a sample keeps
+            // its difference to the mean, so what is drawn later over some of the samples uncovers
+            // nothing of the others. keep is the smallest color / mean of the channels, at most 1: a
+            // channel that gets darker scales the differences down, and color - keep mean is never
+            // below zero, which a UNORM target would clamp before it blends. (A channel without light
+            // in the mean has none in a sample: it does not count.)
+            vec3 ratio = mix(vec3(1.0), color / max(target.rgb, vec3(1.0 / 255.0)), step(vec3(0.5 / 255.0), target.rgb));
+            float keep = sky ? tc * k : clamp(min(ratio.r, min(ratio.g, ratio.b)), 0.0, 1.0);
+            frag_color = vec4(max(color - target.rgb * keep, vec3(0.0)), 1.0 - keep);
+            return;
+        }
+        frag_color = vec4(color, 1.0 - (1.0 - target.a) * tc * k);
         return;
     }
 
