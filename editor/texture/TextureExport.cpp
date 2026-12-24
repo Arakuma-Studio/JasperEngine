@@ -11,10 +11,15 @@
 #include "texture/TextureEncoders.h"
 #include "Out.h"
 #include "TiffReader.h"
+#include "shader/ShaderManifest.h"
+#include "texture/TextureData.h"
 #include "util/BuildGlob.h"
+#include "util/FileUtils.h"
+#include "util/ProjectChecks.h"
 
 #include "json.hpp"
 
+#include <algorithm>
 #include <optional>
 
 using namespace jasperengine;
@@ -22,6 +27,25 @@ using namespace jasperengine::editor;
 namespace fs = std::filesystem;
 
 namespace {
+    // a shader of the project has a slot that reads a float image's own values
+    bool projectReadsFileValues(const Project& project){
+        for (const fs::path& file : ProjectChecks::findProjectFiles(project.getProjectPath().lexically_normal(), {".frag"})){
+            std::string source;
+            ShaderManifest manifest;
+            if (!ProjectChecks::readFile(file, source))
+                continue;
+            manifest.parse(source, FileUtils::pathToGenericUtf8(file));
+            if (std::any_of(manifest.textures.begin(), manifest.textures.end(),
+                            [](const ShaderManifestTexture& texture){ return texture.readsFileValues(); }))
+                return true;
+        }
+        return false;
+    }
+
+    // the name of a row and an index entry: the image, or its version with the file's values
+    std::string versionPath(const TextureBatchItem& item){
+        return item.fileValues ? TextureData::buildFileValuesPath(item.assetPath) : item.assetPath;
+    }
 
     // A game has no .exr reader, so one it shows has to be cooked. One nothing names is left out, as it always
     // was: a source an importer read must not cost a cook, nor stop the export when it is broken.
@@ -41,6 +65,7 @@ namespace {
 
 bool TextureExport::gather(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::string& error){
     inputs.clear();
+    std::optional<bool> readsFileValues;
     std::optional<std::set<std::string>> named;
     for (const std::string& path : projectTextureSources(project, true, true)){
         if (isExrTexture(path) &&
@@ -78,6 +103,15 @@ bool TextureExport::gather(Project& project, std::map<std::string, TextureCookIn
                              path.c_str(), readError.c_str());
                 continue;
             }
+        }
+        // A float image no reference shows the use of (a script's, a bundle's, Always Include's) ships in both
+        // versions, when some shader could read the second
+        if (TextureData::isFloatImagePath(path) &&
+            (in.inference.uses.empty() || buildglob::firstMatch(project.getAssetStripping().alwaysInclude, in.projectRelative))){
+            if (!readsFileValues)
+                readsFileValues = projectReadsFileValues(project);
+            in.inference.needsEncoded = true;
+            in.inference.needsFileValues = in.inference.needsFileValues || *readsFileValues;
         }
         inputs.emplace(path, std::move(in));
     }
@@ -136,7 +170,7 @@ bool TextureExport::writeFamily(TextureCookCache& cache, TextureFamily family, c
                                 {"bytes", record.diskBytes}, {"tail", record.tailBytes}};
         if (!cpuFile.empty())
             entry["cpu"] = cpuFile;
-        textures[item.assetPath] = entry;
+        textures[versionPath(item)] = entry;
     }
     const std::string index = nlohmann::json({{"version", 1}, {"textures", textures}}).dump(1) + "\n";
     std::string writeError;
@@ -167,10 +201,15 @@ TextureExportResult TextureExport::cookForExport(Project& project, const std::ma
     std::vector<TextureBatchItem> items;
     for (const auto& [path, in] : inputs){
         for (TextureFamily family : families){
-            TextureBatchItem item;
-            item.assetPath = path;
-            item.family = family;
-            items.push_back(std::move(item));
+            for (const bool fileValues : {false, true}){
+                if (!(fileValues ? in.inference.needsFileValues : in.inference.needsEncoded))
+                    continue;
+                TextureBatchItem item;
+                item.assetPath = path;
+                item.family = family;
+                item.fileValues = fileValues;
+                items.push_back(std::move(item));
+            }
         }
     }
     TextureBatchCook::run(cache, settings, inputs, items, threads, shared ? queue.getMemoryBudget() : (2ull << 30), progress, cancelled);
@@ -183,9 +222,11 @@ TextureExportResult TextureExport::cookForExport(Project& project, const std::ma
     std::map<std::string, bool> allCooked;
     for (const TextureBatchItem& item : items){
         const TextureCookInputs& in = inputs.at(item.assetPath);
-        TextureReportRow& row = rows[item.assetPath];
+        TextureReportRow& row = rows[versionPath(item)];
         // project-relative, as MCP's report names them
         row.path = in.projectRelative.empty() ? item.assetPath : in.projectRelative;
+        if (item.fileValues)
+            row.path += " (file values)";
         row.type = in.settings.resolvedType();
         row.inferredFrom = in.settings.inferredFrom;
         row.families[item.family] = TextureCookReport::stateOf(item, &in);

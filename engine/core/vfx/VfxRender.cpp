@@ -168,6 +168,8 @@ namespace {
         texture.setWrapV(TextureWrap::REPEAT);
         texture.setMinFilter(TextureFilter::LINEAR_MIPMAP_LINEAR);
         texture.setMagFilter(TextureFilter::LINEAR);
+        // (the vfx shaders' pattern slots are `linear`)
+        texture.setFileValues(true);
     }
 
 }

@@ -593,11 +593,13 @@ void editor::Project::applyClipAssetChanges(const std::vector<AssetDatabase::Cha
     std::vector<fs::path> touched;
     // the clips and masks back at a path: the controllers naming them by GUID follow
     std::map<std::string, fs::path> relinked;
+    std::map<std::string, std::string> movedModels;
     for (const AssetDatabase::Change& change : changes) {
         if (Util::isModelFile(change.path.string()) && !Util::isAnimationClipFile(change.path.string())) {
             // a model moved: "<model>#<clip>" entries are path-only, their model part follows (R26)
             const std::string from = normalizeToAssetsRelative(projectPath / change.oldPath).generic_string();
             const std::string to = normalizeToAssetsRelative(projectPath / change.path).generic_string();
+            if (change.type == AssetDatabase::Change::Type::Moved && !change.oldPath.empty()) movedModels[from] = to;
             auto remap = [&](std::string& path) {
                 if (path != from) return false;
                 path = to;
@@ -690,11 +692,32 @@ void editor::Project::applyClipAssetChanges(const std::vector<AssetDatabase::Cha
             relink(prefab.registry.get());
         }
     }
-    // the controllers and montages naming them by GUID (their documents reload there)
-    AnimatorAssetDocument::relinkGuids(this, relinked);
+    // the controllers and montages naming them by GUID, or a moved model's clips (their documents reload there)
+    AnimatorAssetDocument::relinkGuids(this, relinked, movedModels);
     AnimationClipDocument::filesChanged(touched, this);
     // Vertex Animations: their documents reload, the pool drops them, their animators reload
     VatDocument::filesChanged(touched, this);
+}
+
+void editor::Project::relinkAnimatorFiles(const std::vector<AssetDatabase::Change>& moves) {
+    std::map<std::string, fs::path> files;
+    std::map<std::string, std::string> models;
+    for (const AssetDatabase::Change& move : moves) {
+        const std::string name = move.path.string();
+        if (Util::isAnimationClipFile(name) || Util::isAvatarMaskFile(name)) {
+            files[move.guid] = (projectPath / move.path).lexically_normal();
+        } else if (!move.oldPath.empty() && Util::isModelFile(name)) {
+            models[normalizeToAssetsRelative(projectPath / move.oldPath).generic_string()] = normalizeToAssetsRelative(projectPath / move.path).generic_string();
+        }
+    }
+    const std::vector<fs::path> written = AnimatorAssetDocument::relinkGuids(this, files, models);
+    if (written.empty()) return;
+    // nobody asked for these writes: version control would show them unexplained
+    std::string list;
+    for (size_t i = 0; i < std::min<size_t>(written.size(), 5); i++)
+        list += (i ? ", " : "") + FileUtils::pathToGenericUtf8(normalizeToProjectRelative(written[i]));
+    if (written.size() > 5) list += " and " + std::to_string(written.size() - 5) + " more";
+    Out::info("Clips, masks or models they name were renamed or moved outside the editor, so their paths were updated in: %s", list.c_str());
 }
 
 void editor::Project::remapClipFilePath(const std::filesystem::path& oldPath, const std::filesystem::path& newPath) {

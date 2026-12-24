@@ -23,6 +23,7 @@
 #include "util/ScriptPropertyCache.h"
 #include "util/ProjectChecks.h"
 #include "asset/AssetTypes.h"
+#include "asset/PathOnlyGuids.h"
 #include "asset/ModelSubAssets.h"
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
@@ -547,6 +548,8 @@ editor::Project::~Project(){
     const bool engineRunning = jobs::hasSystem() && !jobs::system().isShuttingDown();
     if (engineRunning) TerrainMapPersistence::get().flushAll();
     else TerrainMapPersistence::get().abandonAll();
+    // the GUIDs of its paths are no other project's (at exit their map may be gone already)
+    if (engineRunning && AssetMap::getResolver() == &assetResolver) PathOnlyGuids::clear();
     // the poller and the worker read nothing of the project, but its backups go with it
     vcsService->close();
     removeVcsBackups();
@@ -3087,6 +3090,7 @@ void editor::Project::openAssetDatabase() {
     assetDatabase.open(projectPath, relativeAssets);
     openAssetChanges = assetDatabase.takeOpenChanges();
     openAssetChangesDone = 0;
+    relinkAnimatorFiles(assetDatabase.takeOpenMoves());
     // the dependency index builds in the background; documents with unsaved edits answer from memory
     assetIndex.setOverlayProvider([this](std::unordered_map<Guid, std::vector<DepEdge>>& edges) {
         collectMemoryEdges(edges);
@@ -7822,6 +7826,7 @@ void editor::Project::resetConfigs() {
     if (!settingsSnapshot) {
         SoundEventLibrary::clear();
         AssetMap::setResolver(nullptr);
+        PathOnlyGuids::clear();
         DataAsset::setIndexProvider(nullptr);
         jasperengine::pixelart::PixelFxPlayer::setEmberResolver(nullptr);
     }

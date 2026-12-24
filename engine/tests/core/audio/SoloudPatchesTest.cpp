@@ -43,6 +43,9 @@
 #include <memory>
 #include <string>
 #include <vector>
+#if defined(__linux__)
+#include <pthread.h>
+#endif
 
 #if defined(__SSE2__) || defined(_M_X64)
 #include <xmmintrin.h>
@@ -1289,5 +1292,44 @@ TEST(SoloudEffectTails, TailLengthsFollowTheEffects) {
     EXPECT_NEAR(tail({effect("lowpass", {}), effect("echo", {{"delay", 0.1f}, {"decay", 0.5f}}), effect("reverb", {})}), 1.0f + room, 1e-4f)
         << "in series they add up";
 }
+
+#if defined(__linux__)
+namespace {
+
+    // the thread keys the process can still make (it has PTHREAD_KEYS_MAX, 1024)
+    size_t patchFreeThreadKeys() {
+        std::vector<pthread_key_t> keys;
+        pthread_key_t key;
+        while (pthread_key_create(&key, nullptr) == 0) keys.push_back(key);
+        for (pthread_key_t made : keys) pthread_key_delete(made);
+        return keys.size();
+    }
+
+    size_t patchOpenFiles() {
+        size_t count = 0;
+        for ([[maybe_unused]] const auto& entry : fs::directory_iterator("/proc/self/fd")) count++;
+        return count;
+    }
+
+}
+
+// Each Play starts the output again. With no sound server miniaudio tries every backend, and what they
+// keep adds up: libjack's three thread keys, made each time it was loaded, ended the process at about the
+// 340th start (#1547); PulseAudio's connection left a descriptor
+TEST(SoloudOutput, StartingItAgainKeepsNoThreadKeyAndNoFile) {
+    const auto start = []() {
+        SoLoud::Soloud soloud;
+        if (soloud.init(SoLoud::Soloud::CLIP_ROUNDOFF, SoLoud::Soloud::MINIAUDIO) == SoLoud::SO_NO_ERROR) soloud.deinit();
+    };
+    // (the libraries stay loaded after the first)
+    start();
+    const size_t keys = patchFreeThreadKeys();
+    const size_t files = patchOpenFiles();
+    ASSERT_GT(keys, 100u);
+    for (int i = 0; i < 5; i++) start();
+    EXPECT_EQ(patchFreeThreadKeys(), keys);
+    EXPECT_EQ(patchOpenFiles(), files);
+}
+#endif
 
 }  // namespace SoloudPatchesTest_cpp

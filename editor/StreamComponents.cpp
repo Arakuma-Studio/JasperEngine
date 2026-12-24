@@ -41,6 +41,7 @@
 #include "log/Logger.h"
 #include "StreamPreserved.h"
 #include "StreamSchema.h"
+#include "asset/PathOnlyGuids.h"
 #include "Catalog.h"
 #include "util/ProjectUtils.h"
 #include "util/YamlNumbers.h"
@@ -3263,6 +3264,11 @@ YAML::Node editor::Stream::encodeAnimationPlayerComponent(const AnimationPlayerC
     for (const AnimationPlayerClip& entry : player.clips) {
         YAML::Node entryNode;
         entryNode["clip"] = entry.clip;
+        // an .anim's GUID is the entry's; a model's clip has its model's beside the path (PathOnlyGuids)
+        if (anim::isSubClipReference(entry.clip)) {
+            const Guid model = PathOnlyGuids::forValue(entry.clip, AssetType::AnimationClip);
+            if (!model.isNull()) entryNode["clipGuid"] = model.str();
+        }
         if (!entry.guid.empty()) entryNode["guid"] = entry.guid;
         if (!entry.name.empty()) entryNode["name"] = entry.name;
         if (entry.wrap != ClipWrapMode::Default) entryNode["wrap"] = anim::wrapName(entry.wrap);
@@ -3354,6 +3360,9 @@ AnimationPlayerComponent editor::Stream::decodeAnimationPlayerComponent(const YA
                     return value && value.IsScalar() ? value.Scalar() : std::string();
                 };
                 entry.clip = text("clip");
+                if (anim::isSubClipReference(entry.clip)) {
+                    entry.clip = PathOnlyGuids::resolved(entry.clip, Guid::parse(text("clipGuid")), AssetType::AnimationClip, "AnimationPlayer.clips.clip");
+                }
                 entry.guid = text("guid");
                 entry.name = text("name");
                 const std::string wrap = text("wrap");

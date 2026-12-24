@@ -771,10 +771,11 @@ with an Animator playing that controller and the player disabled (the Console sa
   hand-edited file has a JSON error at that `line:col`. The window and the running players keep the
   last valid version until you fix it. `jasperengine-editor check --project . --anims` lists every
   clip problem from the command line.
-- **A renamed model and closed scenes.** References to model clips (`hero.gltf#Walk`) are paths only,
-  like the Model component's file. Renaming or moving the model updates open scenes and loaded
-  prefabs, and the `preview` / `source` paths inside `.anim` files. Closed scenes and prefabs keep
-  the old model path. Open them before you rename the model, or fix their clip fields afterwards.
+- **A renamed model and closed scenes.** A scene or prefab file keeps the model's GUID beside a model
+  clip (`clip: hero.gltf#Walk`, `clipGuid`), so a closed one follows a renamed or moved model when it is
+  next opened or built. One without the key (saved by an older editor) may keep the old path: open and
+  save it once before you rename the model. To change the path by hand in the file, delete `clipGuid`
+  too: the GUID wins over the path.
 - **Record keys only some of the selection.** Only GameObjects under the bound root are recorded.
   The others stay as they are, and the status line says how many (its tooltip says which root). A
   2D gizmo drag, a Rect Transform edit, instance or point moves stay normal scene edits (the status
@@ -898,13 +899,13 @@ animationplayer:
   defaultFadeTime: 0.25
 ```
 
-`clip` paths are relative to the assets folder. `guid` is written for `.anim` files only (model
-clips are path-only), and `name`/`wrap`/`retarget`/`mirror`/`footIK` only when set. With layers:
+`clip` paths are relative to the assets folder. `guid` is written for `.anim` files only (a model
+clip has its model's GUID as `clipGuid`), and `name`/`wrap`/`retarget`/`mirror`/`footIK` only when set. With layers:
 
 ```yaml
 animationplayer:
   clips:
-    - {clip: models/garden/granjero.glb#Running, name: Running, wrap: loop}
+    - {clip: models/garden/granjero.glb#Running, clipGuid: ..., name: Running, wrap: loop}
     - {clip: anim/holding.anim, guid: ..., name: Holding, wrap: loop, layer: 1}
   layers:
     - {name: Base Layer}

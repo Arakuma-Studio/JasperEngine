@@ -270,6 +270,7 @@ namespace {
                 const bool subClip = row->expected == AssetType::AnimationClip && parent[key] && parent[key].IsScalar() &&
                                      anim::parseSubClipReference(parent[key].as<std::string>(), sub);
                 parent[key] = clear ? std::string() : subClip ? anim::formatSubClipReference(hint, sub.clip) : hint;
+                if (!clear && !newRef.guid.isNull()) parent[key + "Guid"] = newRef.guid.str(); else parent.remove(key + "Guid");
                 break;
             }
             case AssetRefShape::Shader: {
@@ -356,6 +357,7 @@ namespace {
                 if (anim::parseSubClipReference(clip, sub)) {
                     entry["clip"] = clear ? std::string() : anim::formatSubClipReference(hint, sub.clip);
                     entry.remove("guid");
+                    if (!clear && !newRef.guid.isNull()) entry["clipGuid"] = newRef.guid.str(); else entry.remove("clipGuid");
                 } else {
                     entry["clip"] = clear ? std::string() : hint;
                     if (!clear && !newRef.guid.isNull()) entry["guid"] = newRef.guid.str(); else entry.remove("guid");

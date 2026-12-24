@@ -253,6 +253,58 @@ TEST(ProjectTextureSources, CooksTiffAndPsbAndRefusesTheirSourceReaders) {
     h.project->getAssetIndex().waitUntilReady();
 }
 
+// #1466: a build ships the versions of a float image its references read: the file's values for a
+// shader's `linear` slot, the display-encoded ones for the others, both for what nothing shows the use of
+// (a script's image) once a shader of the project has such a slot
+TEST(ProjectTextureSources, ShipsTheVersionsOfAFloatImageItsUsesRead) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "float");
+    for (const char* name : {"data", "shared", "sky", "script"}) {
+        std::string bytes = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 4\n";
+        for (int i = 0; i < 16; i++) bytes += std::string("\x10\x80\x00\x82", 4);
+        std::ofstream(assets / "float" / (std::string(name) + ".hdr"), std::ios::binary) << bytes << name;
+    }
+    std::ofstream(assets / "sky.material") << "formatVersion: 1\nbaseColorTexture: {textureType: 2D, source: path, path: float/sky.hdr}\n"
+                                              "emissiveTexture: {textureType: 2D, source: path, path: float/shared.hdr}\n";
+    auto shipped = [&](const char* folder) {
+        h.project->refreshAssetDatabase(true);
+        h.project->getAssetIndex().waitUntilReady();
+        std::map<std::string, TextureCookInputs> all, inputs;
+        std::string error;
+        EXPECT_TRUE(TextureExport::gather(*h.project, all, error)) << error;
+        for (auto& [path, in] : all)
+            if (path.rfind("float/", 0) == 0) inputs.emplace(path, std::move(in));
+        const fs::path out = h.root / folder / "assets";
+        const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
+        EXPECT_TRUE(result.ok) << result.error;
+        const nlohmann::json index = nlohmann::json::parse(
+            projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json"), nullptr, false);
+        std::set<std::string> names;
+        for (const auto& [source, value] : index["textures"].items()) names.insert(source);
+        EXPECT_EQ(result.cookedSources, (std::set<std::string>{"float/data.hdr", "float/shared.hdr", "float/sky.hdr", "float/script.hdr"}));
+        return names;
+    };
+    EXPECT_EQ(shipped("export-float-before"), (std::set<std::string>{"float/data.hdr", "float/shared.hdr", "float/sky.hdr", "float/script.hdr"}))
+        << "no shader reads file values: what every build shipped";
+
+    std::ofstream(assets / "raw.frag") << "#version 450\n// @shader mesh\n// @name \"Raw\"\n// @category \"Test\"\n// @lighting none\n"
+                                          "// @texture u_tex white linear\n";
+    std::ofstream(assets / "raw.vert") << "#version 450\n";
+    std::ofstream(assets / "raw.material") << "formatVersion: 1\nshader: raw\nshaderTextures:\n"
+                                              "  u_tex: {textureType: 2D, source: path, path: float/data.hdr}\n";
+    std::ofstream(assets / "raw2.material") << "formatVersion: 1\nshader: raw\nshaderTextures:\n"
+                                               "  u_tex: {textureType: 2D, source: path, path: float/shared.hdr}\n";
+    EXPECT_EQ(shipped("export-float"),
+              (std::set<std::string>{"float/data.hdr?fileValues", "float/shared.hdr", "float/shared.hdr?fileValues", "float/sky.hdr",
+                                     "float/script.hdr", "float/script.hdr?fileValues"}));
+    for (const char* file : {"raw.frag", "raw.vert", "raw.material", "raw2.material", "sky.material"}) fs::remove(assets / file);
+    fs::remove_all(assets / "float");
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+}
+
 // A Title Art bake that only HTML or Lua UI reads (the arcade port's 13 titles): the .titleart's
 // output edge says it makes the PNG, which is no use of it, so the export ships the PNG the UI
 // reads and cooks nothing. A title a scene shows draws its bake through the cook (S81 R7): kept.

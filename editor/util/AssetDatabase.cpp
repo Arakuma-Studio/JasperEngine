@@ -2288,6 +2288,11 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::takeOpenChange
     return std::exchange(openChanges, {});
 }
 
+std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::takeOpenMoves() {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    return std::exchange(openMoves, {});
+}
+
 std::vector<fs::path> editor::AssetDatabase::takeTemporaryFiles() {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     return std::move(temporaryFiles);
@@ -2311,6 +2316,7 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     std::map<std::string, Entry> cached;
     const bool sessionCache = loadCache(cached);
     openChanges.clear();
+    openMoves.clear();
 
     std::vector<std::string> assets, metas;
     temporaryFiles.clear();
@@ -2486,12 +2492,18 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     // import, as when it arrives with the project open: a refresh reports it Added. A cached
     // asset found at another path moved, it is not new
     if (sessionCache && !readOnly) {
-        std::unordered_set<Guid> cachedGuids;
-        for (const auto& [k, entry] : cached) cachedGuids.insert(entry.guid);
+        std::unordered_map<Guid, const std::string*> cachedGuids;
+        for (const auto& [k, entry] : cached) cachedGuids.emplace(entry.guid, &entry.path);
         for (const auto& [k, entry] : byPath) {
-            if (cached.count(k) || cachedGuids.count(entry.guid)) continue;
-            openChanges.push_back({Change::Type::Added, entry.guid.str(), entry.path, {}});
+            const auto known = cachedGuids.find(entry.guid);
+            if (known == cachedGuids.end()) {
+                if (!cached.count(k)) openChanges.push_back({Change::Type::Added, entry.guid.str(), entry.path, {}});
+            } else if (*known->second != entry.path) {
+                openMoves.push_back({Change::Type::Moved, entry.guid.str(), entry.path, *known->second});
+            }
         }
+    } else if (!readOnly) {
+        for (const auto& [k, entry] : byPath) openMoves.push_back({Change::Type::Moved, entry.guid.str(), entry.path, {}});
     }
 
     // a warm open that found everything as the cache describes it writes nothing
