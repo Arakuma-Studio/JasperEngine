@@ -3782,6 +3782,13 @@ namespace jasperengine::editor{
         // Refused (RefusedDegraded, nothing written) while the prefab's load report has dropped
         // issues, unless policy is SaveAnyway
         SaveResult savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy = DegradedSavePolicy::Refuse);
+        // Whether a loaded prefab's file holds other bytes than this session read or wrote, or none
+        bool prefabFileDiffers(const std::filesystem::path& filepath) const;
+        // Such a prefab read again, its instances with it: false when it still is not its file's (the
+        // file cannot be read, or a scene using the prefab is being saved and cannot follow)
+        bool readPrefabIfChanged(const std::filesystem::path& filepath);
+        // The prefabs a save of the scene writes: with changes, or read in an older format
+        std::vector<std::filesystem::path> prefabsSavedWith(uint32_t sceneId) const;
         // While an API call (an MCP tool) edits prefab assets: the policy of the saves it
         // causes, and the assets the gate refused to write (endPrefabSaveScope returns them)
         void beginPrefabSaveScope(DegradedSavePolicy policy);

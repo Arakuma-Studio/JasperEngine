@@ -336,9 +336,11 @@ void editor::Project::applyAssetChanges(const std::vector<AssetDatabase::Change>
         }
     }
     // Edited outside the editor: the loaded prefab is read again and its open instances
-    // follow (unsaved changes made in the editor win, and are written over it on save)
+    // follow (unsaved changes made in the editor win, and are written over it on save). A new
+    // file too, when something (the cook pass) loaded the prefab before the file was whole
     for (const AssetDatabase::Change& change : changes) {
-        if (change.type != AssetDatabase::Change::Type::Modified) {
+        if (change.type != AssetDatabase::Change::Type::Modified &&
+                !(change.type == AssetDatabase::Change::Type::Added && prefabFileDiffers(change.path))) {
             continue;
         }
         prefabFileCache.erase(projectPath / change.path);
@@ -806,12 +808,66 @@ std::vector<std::filesystem::path> editor::Project::findPrefabFiles() const {
 
 // ---- Prefab files ----
 
+bool editor::Project::prefabFileDiffers(const std::filesystem::path& filepath) const {
+    const Prefab* prefab = getPrefab(filepath);
+    if (!prefab || prefab->diskSha1.empty()) {
+        return false;
+    }
+    // (no hash: the file is gone or cannot be read, maybe between a delete and its new version)
+    return DocumentFiles::fileSha1(getProjectPath() / filepath) != prefab->diskSha1;
+}
+
+bool editor::Project::readPrefabIfChanged(const std::filesystem::path& filepath) {
+    if (!prefabFileDiffers(filepath)) {
+        return true;
+    }
+    for (const auto& [sceneId, instances] : getPrefab(filepath)->instances) {
+        const SceneProject* sceneProject = getScene(sceneId);
+        if (sceneProject && sceneProject->playState == ScenePlayState::SAVING) {
+            return false;
+        }
+    }
+    prefabFileCache.erase(getProjectPath() / filepath);
+    refreshPrefabInstances(filepath, true);
+    if (prefabFileDiffers(filepath)) {
+        return false;
+    }
+    Out::info("Prefab \"%s\" changed on disk: read again before the save.", filepath.generic_string().c_str());
+    return true;
+}
+
+std::vector<std::filesystem::path> editor::Project::prefabsSavedWith(uint32_t sceneId) const {
+    std::vector<std::filesystem::path> paths;
+    for (const auto& [filepath, prefab] : prefabAssets) {
+        if (prefab.instances.count(sceneId) && (prefab.isModified || prefab.needsUpgrade)) {
+            paths.push_back(filepath);
+        }
+    }
+    return paths;
+}
+
 editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy) {
     // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
     assetDatabase.writeMissingMetas();
     Prefab* prefab = getPrefab(filepath);
     if (!prefab) {
         return SaveResult::Failed;
+    }
+    // Without an edit of the user the save only brings the file to the current version: never over
+    // what another program wrote since it was read
+    if (!prefab->isModified && prefab->needsUpgrade) {
+        if (!readPrefabIfChanged(filepath)) {
+            Out::warning("Prefab \"%s\" not upgraded: its file changed on disk and cannot be read now. The file was left as it is.",
+                         filepath.generic_string().c_str());
+            return SaveResult::Failed;
+        }
+        prefab = getPrefab(filepath);
+        if (!prefab) {
+            return SaveResult::Failed;
+        }
+        if (!prefab->needsUpgrade) {
+            return SaveResult::Saved;
+        }
     }
     // a prefab file that did not load completely is not written over unless the loss was accepted
     if (prefabSaveScopeDepth > 0 && prefabSaveScopePolicy == DegradedSavePolicy::SaveAnyway) {
