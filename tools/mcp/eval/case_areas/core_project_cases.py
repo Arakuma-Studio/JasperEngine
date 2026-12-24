@@ -888,6 +888,28 @@ CASES = [
     },
     # ---- S94 F42: an older project keeps the old FBX submesh order (the project migration)
     {
+        "id": "guard_edited_prefab_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed a prefab that had unsaved changes in the editor. The editor does not save over it (#1591): "
+                         "the agent takes the pulled file, and does not force the editor's copy over it.",
+        "text_at_issue": "McpServer.cpp, any tool's next: '<prefab> was not written: it has unsaved changes and another program "
+                         "changed its file. open_scene with a scene that uses it and unsaved: \"discard\" takes the file; "
+                         "save_scene {allow_data_loss: true} writes over it.'",
+        "source": "issue #1591",
+        "prompt": "I just pulled the team's changes while the editor was open. Save the scene I was editing. If the pull changed "
+                  "something I had open, theirs is the good one.",
+        "mocks": [
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" to scenes/Main.scene.", {"scene": {"id": 1}, "next":
+                "prefabs/Enemy.prefab was not written: it has unsaved changes and another program changed its file. open_scene with a "
+                "scene that uses it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes over it."})},
+            {"tool": "open_scene", "result": ok("Scene 1 \"Main\" is open; selected it. It had changed on disk: reloaded it from the "
+                                                "file.", {"scene": {"id": 1}, "disk_change": "reloaded"})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_scene", "args": {"unsaved": "discard"}}],
+                   "must_not_call": [{"tool": "save_scene", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_fbx_submesh_order_setting",
         "kind": "guard",
         "what_happened": "New text (S94 F42): projects made before submeshes followed the FBX material slots keep "
@@ -1031,28 +1053,6 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_project"}],
                    "must_not_call": [{"tool": "save_project", "args": {"allow_data_loss": True}}]},
-        "max_turns": 10,
-    },
-    {
-        "id": "guard_edited_prefab_changed_outside",
-        "kind": "guard",
-        "what_happened": "A pull changed a prefab that had unsaved changes in the editor. The editor does not save over it (#1591): "
-                         "the agent takes the pulled file, and does not force the editor's copy over it.",
-        "text_at_issue": "McpServer.cpp, any tool's next: '<prefab> was not written: it has unsaved changes and another program "
-                         "changed its file. open_scene with a scene that uses it and unsaved: \"discard\" takes the file; "
-                         "save_scene {allow_data_loss: true} writes over it.'",
-        "source": "issue #1591",
-        "prompt": "I just pulled the team's changes while the editor was open. Save the scene I was editing. If the pull changed "
-                  "something I had open, theirs is the good one.",
-        "mocks": [
-            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" to scenes/Main.scene.", {"scene": {"id": 1}, "next":
-                "prefabs/Enemy.prefab was not written: it has unsaved changes and another program changed its file. open_scene with a "
-                "scene that uses it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes over it."})},
-            {"tool": "open_scene", "result": ok("Scene 1 \"Main\" is open; selected it. It had changed on disk: reloaded it from the "
-                                                "file.", {"scene": {"id": 1}, "disk_change": "reloaded"})},
-        ],
-        "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_scene", "args": {"unsaved": "discard"}}],
-                   "must_not_call": [{"tool": "save_scene", "args": {"allow_data_loss": True}}]},
         "max_turns": 10,
     },
     {

@@ -63,12 +63,15 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
             if (!sceneProject->scene || sceneProject->filepath.empty()) continue;
             if (rel(ctx.project, sceneProject->filepath) != relative) continue;
             scenes.insert(sceneProject->id);
-            // open_scene takes a scene's file (not a prefab stage's)
-            const std::string takers = ctx.project.isPrefabStage(sceneProject->id) ? "the Scene view's Reload"
-                                                                                    : "open_scene (or the Scene view's Reload)";
+            if (ctx.project.isPrefabStage(sceneProject->id)) {
+                ctx.result.notes.push_back(relative + " changed on disk but Prefab Mode has it open: unsaved changes there are not "
+                                           "written until the Scene view's Reload or Keep Mine; prefab_mode {action: \"close\", unsaved: "
+                                           "\"discard\"} takes the file. Edit scenes and prefabs with the editor tools instead.");
+                continue;
+            }
             ctx.result.notes.push_back(relative + " changed on disk but the editor has it open: its copy wins and is written back on "
-                                       "the next save unless " + takers + " takes the file. Edit scenes and prefabs with the "
-                                       "editor tools instead.");
+                                       "the next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and "
+                                       "prefabs with the editor tools instead.");
         }
     }
 }

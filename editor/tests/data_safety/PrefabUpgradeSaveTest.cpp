@@ -19,8 +19,10 @@
 #include "StreamMigrations.h"
 #include "TempDir.h"
 #include "command/CommandHandle.h"
+#include "command/type/PropertyCmd.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
+#include "reload/HotReloadService.h"
 #include "util/Prefab.h"
 
 #include "yaml-cpp/yaml.h"
@@ -28,8 +30,10 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <initializer_list>
 #include <memory>
 #include <regex>
@@ -259,7 +263,13 @@ protected:
 };
 
 // The save that brings a version 3 file to the current version starts from the file as it is now
-TEST_F(PrefabFileBeingWritten, TheUpgradeKeepsWhatWasWrittenSinceItWasRead) {
+// (also one that accepts the loss of what a file held: the prefab has no edit to put over it)
+class PrefabUpgradePolicy : public PrefabFileBeingWritten, public ::testing::WithParamInterface<DegradedSavePolicy> {};
+
+INSTANTIATE_TEST_SUITE_P(Policies, PrefabUpgradePolicy, ::testing::Values(DegradedSavePolicy::Refuse, DegradedSavePolicy::SaveAnyway),
+                         [](const auto& info) { return std::string(info.param == DegradedSavePolicy::Refuse ? "Refuse" : "SaveAnyway"); });
+
+TEST_P(PrefabUpgradePolicy, TheUpgradeKeepsWhatWasWrittenSinceItWasRead) {
     open();
     ASSERT_NE(project->getPrefab(ENEMY), nullptr);
     ASSERT_TRUE(project->getPrefab(ENEMY)->needsUpgrade);
@@ -269,7 +279,7 @@ TEST_F(PrefabFileBeingWritten, TheUpgradeKeepsWhatWasWrittenSinceItWasRead) {
     dir.write(ENEMY, edited);
 
     std::string error;
-    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error, GetParam())) << error;
     EXPECT_NE(text(ENEMY).find("name: Torso"), std::string::npos) << text(ENEMY);
     EXPECT_EQ(fileVersion(abs(ENEMY)), StreamMigrations::currentVersion(DocumentKind::Prefab));
 }
@@ -462,6 +472,142 @@ TEST_F(EditedPrefabFileChanged, ASaveThatAcceptsTheLossWritesOverIt) {
     EXPECT_FALSE(asks());
     EXPECT_EQ(text(ENEMY).find("name: Torso"), std::string::npos);
     EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
+}
+
+// The user's answers to the questions the bar asks
+class AnsweringHost : public EditorHost {
+public:
+    bool yes = true;
+    int asked = 0;
+    void registerConfirmAlert(std::string, std::string, std::function<void()> onYes, std::function<void()>) override {
+        asked++;
+        if (yes && onYes) onYes();
+    }
+};
+
+TEST_F(EditedPrefabFileChanged, ReloadAsksBeforeTheEditGoes) {
+    AnsweringHost host;
+    HostScope scope(host);
+    HotReloadService& bar = HotReloadService::get();
+    bar.startWatching(*project);
+    project->refreshAssetDatabase(true);
+    ASSERT_TRUE(asks());
+
+    host.yes = false;
+    bar.reloadPrefabFromDisk(ENEMY);
+    EXPECT_EQ(host.asked, 1);
+    EXPECT_TRUE(asks());
+    EXPECT_EQ(editedScale(), 3);
+
+    host.yes = true;
+    bar.reloadPrefabFromDisk(ENEMY);
+    EXPECT_FALSE(asks());
+    EXPECT_EQ(editedScale(), 1);
+    EXPECT_TRUE(shows("Torso"));
+}
+
+// The same prefab open in Prefab Mode with an edit there, and maybe one of a scene too (the parameter):
+// one question, whose answer is the stage's and its asset's
+class PrefabStageFileChanged : public PrefabFileBeingWritten, public ::testing::WithParamInterface<bool> {
+protected:
+    AnsweringHost host;
+    HostScope scope{host};
+    HotReloadService& bar = HotReloadService::get();
+    std::string theirs;
+
+    void SetUp() override {
+        PrefabFileBeingWritten::SetUp();
+        open();
+        std::string error;
+        ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+        bar.startWatching(*project);
+        project->setPrefabAutoSave(false);
+        theirs = text(ENEMY);
+        const std::string body = "name: Body\n";
+        ASSERT_NE(theirs.find(body), std::string::npos);
+        theirs.replace(theirs.find(body), body.size(), "name: Torso\n");
+        if (GetParam()) {
+            Prefab& prefab = *project->getPrefab(ENEMY);
+            prefab.registry->getComponent<Transform>(prefab.root).position = Vector3(7, 7, 7);
+            prefab.isModified = true;
+        }
+        ASSERT_TRUE(project->openPrefabStage(ENEMY));
+        ASSERT_TRUE(CommandHandle::get(id())->addCommandNoMerge(new PropertyCmd<Vector3>(project.get(), id(), stage().root, ComponentType::Transform,
+            "scale", Vector3(3, 3, 3))));
+        dir.write(ENEMY, theirs);
+    }
+
+    PrefabStage& stage() { return *project->getActivePrefabStage(); }
+    uint32_t id() { return stage().sceneProject.id; }
+    bool asks() { return bar.hasExternalChange(id()) || !project->getReplacedPrefabs().empty(); }
+    void watcherSeesIt() { bar.apply(ChangeSet::fromPaths({abs(ENEMY)}), ApplyOptions()); }
+    bool stageShows(const std::string& name) {
+        for (Entity entity : stage().sceneProject.entities) {
+            if (stage().sceneProject.scene->getEntityName(entity) == name) return true;
+        }
+        return false;
+    }
+    void expectTheirs() {
+        EXPECT_FALSE(asks()) << "one answer";
+        EXPECT_FALSE(project->getPrefab(ENEMY)->isModified);
+        EXPECT_FALSE(project->hasUnsavedPrefabStage(id()));
+        EXPECT_TRUE(stageShows("Torso"));
+        EXPECT_FLOAT_EQ(stage().sceneProject.scene->getComponent<Transform>(stage().root).scale.x, 1.0f);
+        EXPECT_EQ(text(ENEMY), theirs);
+    }
+    void expectMine() {
+        EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
+        EXPECT_EQ(text(ENEMY).find("name: Torso"), std::string::npos);
+        EXPECT_FALSE(asks());
+        EXPECT_FALSE(project->hasUnsavedPrefabStage(id()));
+    }
+};
+
+INSTANTIATE_TEST_SUITE_P(Asset, PrefabStageFileChanged, ::testing::Bool(),
+                         [](const auto& info) { return std::string(info.param ? "Edited" : "Unedited"); });
+
+TEST_P(PrefabStageFileChanged, ARefusedSaveThenReloadTakesTheFile) {
+    EXPECT_FALSE(project->savePrefabStage(id()));
+    EXPECT_EQ(text(ENEMY), theirs);
+    EXPECT_TRUE(bar.hasExternalChange(id()));
+    watcherSeesIt();
+    EXPECT_FALSE(project->savePrefabStage(id())) << "not before the answer";
+    EXPECT_EQ(text(ENEMY), theirs);
+
+    bar.reloadFromDisk(id());
+    EXPECT_EQ(host.asked, 1);
+    expectTheirs();
+}
+
+TEST_P(PrefabStageFileChanged, ARefusedSaveThenKeepMineWritesOverTheFile) {
+    EXPECT_FALSE(project->savePrefabStage(id()));
+    watcherSeesIt();
+    bar.keepMine(id());
+    EXPECT_FALSE(asks()) << "one answer";
+    EXPECT_EQ(text(ENEMY), theirs) << "the next save writes";
+    EXPECT_TRUE(project->savePrefabStage(id()));
+    expectMine();
+}
+
+// The bar of a scene behind the stage asks for the prefab's edit: its answer is the stage's too
+TEST_P(PrefabStageFileChanged, TheAnswerForThePrefabIsTheStages) {
+    watcherSeesIt();
+    bar.reloadPrefabFromDisk(ENEMY);
+    EXPECT_EQ(host.asked, 1);
+    expectTheirs();
+}
+
+TEST_P(PrefabStageFileChanged, AutoSaveWaitsForTheAnswer) {
+    project->setPrefabAutoSave(true);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!bar.hasExternalChange(id()) && std::chrono::steady_clock::now() < until) project->updatePrefabStages(false);
+    ASSERT_TRUE(bar.hasExternalChange(id())) << "its save asks";
+    for (int frame = 0; frame < 3; frame++) project->updatePrefabStages(false);
+    EXPECT_EQ(text(ENEMY), theirs);
+
+    bar.keepMine(id());
+    while (project->hasUnsavedPrefabStage(id()) && std::chrono::steady_clock::now() < until) project->updatePrefabStages(false);
+    expectMine();
 }
 
 }  // namespace prefab_upgrade_save_test

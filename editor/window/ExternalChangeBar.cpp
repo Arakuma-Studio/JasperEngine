@@ -59,13 +59,13 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     else ImGui::SetCursorPosX(left);
     if (ImGui::Button("Reload")) {
         if (sceneChanged) reloads.reloadFromDisk(sceneProject.id);
-        else if (!prefab.empty()) project->reloadPrefabFile(prefab);
+        else if (!prefab.empty()) reloads.reloadPrefabFromDisk(prefab);
         else reloads.reloadProjectFile();
     }
     ImGui::SameLine();
     if (ImGui::Button("Keep Mine")) {
         if (sceneChanged) reloads.keepMine(sceneProject.id);
-        else if (!prefab.empty()) project->keepPrefabFile(prefab);
+        else if (!prefab.empty()) reloads.keepMinePrefab(prefab);
         else reloads.keepMineProjectFile();
     }
     ImGui::PopID();

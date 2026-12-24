@@ -6287,8 +6287,12 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
     fs::path fullPath = sceneProject->filepath;
     if (fullPath.is_relative()) fullPath = getProjectPath() / fullPath;
 
-    if (getPrefabStage(sceneId)) {
-        // Prefab Mode: the stage is left without saving and opened on the file again
+    if (const PrefabStage* stage = getPrefabStage(sceneId)) {
+        // Prefab Mode: the stage is left without saving and opened on the file again, its asset with it
+        const fs::path asset = stage->assetPath;
+        if (const Prefab* prefab = getPrefab(asset); prefab && (prefab->isModified || prefabFileDiffers(asset)) && !reloadPrefabFile(asset)) {
+            return fail("Cannot reload " + asset.generic_string() + ": its file cannot be read (see the Console).");
+        }
         const fs::path prefab = fullPath;
         const size_t depth = getPrefabStageDepth(sceneId);
         closePrefabStages(depth > 0 ? depth - 1 : 0, [this, prefab](bool closed) {
@@ -9525,7 +9529,8 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
     for (const fs::path& filepath : prefabsSavedWith(sceneProject->id)) {
-        if (policy == DegradedSavePolicy::SaveAnyway) {
+        // (one that is only upgraded starts from its file as it is now)
+        if (const Prefab* prefab = getPrefab(filepath); prefab && prefab->isModified && policy == DegradedSavePolicy::SaveAnyway) {
             keepPrefabFile(filepath);
         }
         savePrefabToDisk(filepath);

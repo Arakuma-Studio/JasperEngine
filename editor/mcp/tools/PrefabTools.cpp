@@ -35,6 +35,7 @@
 #include "command/type/ReplacePrefabCmd.h"
 #include "command/type/UnpackPrefabCmd.h"
 #include "pose/PoseEditSession.h"
+#include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
 #include "util/ProjectUtils.h"
 #include "util/ScriptOverrideNames.h"
@@ -1797,6 +1798,13 @@ void prefabModeTool(const CallPtr& call) {
         }
     }
 
+    // Why a stage was not saved, when it is that another program changed its file
+    auto changedOutside = [](const PrefabStage* stage) -> std::string {
+        if (!stage || !HotReloadService::get().hasExternalChange(stage->sceneProject.id)) return {};
+        return generic(stage->assetPath) + " was not written: another program changed its file. prefab_mode {action: \"close\", unsaved: "
+               "\"discard\"} takes the file; {action: \"save\", allow_data_loss: true} writes over it.";
+    };
+
     // Closes the stages above `keep` with the agent's choice; false (call failed) when cancelled
     auto closeAbove = [&](size_t keep) -> bool {
         if (project->getPrefabStageCount() <= keep) return true;
@@ -1816,7 +1824,8 @@ void prefabModeTool(const CallPtr& call) {
         const uint64_t since = Out::lastLogId();
         project->closePrefabStages(keep, [&](bool ok) { closed = ok; answered = true; }, choice);
         if (!answered || !closed) {
-            const std::string why = problemsSince(since);
+            const std::string asks = changedOutside(project->getActivePrefabStage());
+            const std::string why = asks.empty() ? problemsSince(since) : asks;
             call->fail("Could not leave the prefab stage(s)" + (why.empty() ? std::string(".") : ": " + why));
             return false;
         }
@@ -1853,6 +1862,10 @@ void prefabModeTool(const CallPtr& call) {
         }
         const uint64_t since = Out::lastLogId();
         if (!project->savePrefabStage(stageId, allowDataLoss ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse)) {
+            if (const std::string asks = changedOutside(stage); !asks.empty()) {
+                call->fail(asks);
+                return;
+            }
             const std::string why = problemsSince(since);
             call->fail("Saving the prefab failed" + (why.empty() ? std::string(".") : ": " + why));
             return;

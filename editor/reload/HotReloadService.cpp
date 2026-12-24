@@ -18,6 +18,7 @@
 #include "Project.h"
 #include "graph/GraphRegistry.h"
 #include "project/ProjectFileList.h"
+#include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
@@ -979,6 +980,38 @@ bool HotReloadService::hasExternalChange(uint32_t sceneId) const {
 void HotReloadService::keepMine(uint32_t sceneId) {
     // the editor's copy is written over the file on the next save
     externallyChangedScenes.erase(sceneId);
+    if (const PrefabStage* stage = project ? project->getPrefabStage(sceneId) : nullptr) {
+        project->keepPrefabFile(stage->assetPath);
+    }
+}
+
+namespace {
+    uint32_t prefabStageOf(Project& project, const fs::path& prefab) {
+        for (size_t i = 0; i < project.getPrefabStageCount(); i++) {
+            const PrefabStage* stage = project.getPrefabStageAt(i);
+            if (stage && stage->assetPath.lexically_normal() == prefab.lexically_normal()) return stage->sceneProject.id;
+        }
+        return NULL_PROJECT_SCENE;
+    }
+}
+
+void HotReloadService::reloadPrefabFromDisk(const fs::path& prefab) {
+    if (!project) return;
+    if (const uint32_t stage = prefabStageOf(*project, prefab); stage != NULL_PROJECT_SCENE) {
+        reloadFromDisk(stage);
+        return;
+    }
+    const std::string name = FileUtils::pathToGenericUtf8(prefab.filename());
+    getEditorHost().registerConfirmAlert("Reload " + name, "\"" + name + "\" has unsaved changes. Reload it from disk and lose them?",
+        [this, prefab]() {
+            if (project) project->reloadPrefabFile(prefab);
+        });
+}
+
+void HotReloadService::keepMinePrefab(const fs::path& prefab) {
+    if (!project) return;
+    if (const uint32_t stage = prefabStageOf(*project, prefab); stage != NULL_PROJECT_SCENE) keepMine(stage);
+    else project->keepPrefabFile(prefab);
 }
 
 void HotReloadService::reloadFromDisk(uint32_t sceneId) {
@@ -992,7 +1025,10 @@ void HotReloadService::reloadFromDisk(uint32_t sceneId) {
         std::string error;
         if (!reloadFromDiskNow(sceneId, error)) JE_LOG_ERROR(logCategoryAsset(), "[Hot Reload] %s", error.c_str());
     };
-    if (scene->isModified) {
+    // (the changes of its prefabs that the reload takes from their files go too)
+    const PrefabStage* stage = project->getPrefabStage(sceneId);
+    const Prefab* asset = stage ? project->getPrefab(stage->assetPath) : nullptr;
+    if (scene->isModified || (asset && asset->isModified) || (!stage && !project->getReplacedPrefabs(sceneId).empty())) {
         getEditorHost().registerConfirmAlert("Reload " + scene->name,
             "\"" + scene->name + "\" has unsaved changes. Reload it from disk and lose them?", reloadNow);
         return;

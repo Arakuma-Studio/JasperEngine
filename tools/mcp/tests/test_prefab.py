@@ -122,6 +122,34 @@ async def test_edited_prefab_changed_outside(ed: Editor):
     ed.check("scale: [3, 3, 3]" in file.read_text() and "[0, 9, 0]" not in file.read_text(), "allow_data_loss writes over it")
 
 
+async def test_prefab_mode_changed_outside(ed: Editor):
+    """#1591: the same in Prefab Mode: the stage is not saved over the other program's file, and the error's two ways out work."""
+    sid, root, child, other, path = await fixture(ed, "Staged")
+    await ed.call("save_scene", scene=sid)
+    file = ed.project / path
+
+    async def clash(scale, height):
+        stage = (await ed.call("prefab_mode", action="open", prefab=path, auto_save=False))["scene_id"]
+        await edit(ed, stage, "Staged/Child", "scale", [scale] * 3)
+        theirs, moved = re.subn(r"position: \[0, [17], 0\]", f"position: [0, {height}, 0]", file.read_text())
+        ed.check_eq(moved, 1, "another program moves Child")
+        file.write_text(theirs)
+        await ed.check_error("prefab_mode", action="save", contains=f"{path} was not written")
+        ed.check_eq(file.read_text(), theirs, "the file is the other program's")
+        return theirs
+
+    theirs = await clash(2, 7)
+    await ed.check_error("prefab_mode", action="close", contains="allow_data_loss: true} writes over it")
+    await ed.call("prefab_mode", action="close", unsaved="discard")
+    ed.check_eq(file.read_text(), theirs, "discard leaves the file")
+    ed.check_eq(await value(ed, sid, "Other/Child", "position"), [0, 7, 0], "and the instances follow it")
+
+    await clash(3, 9)
+    await ed.call("prefab_mode", action="save", allow_data_loss=True)
+    ed.check("scale: [3, 3, 3]" in file.read_text() and "[0, 9, 0]" not in file.read_text(), "allow_data_loss writes over it")
+    await ed.call("prefab_mode", action="close", auto_save=True)
+
+
 async def test_undo_overrides(ed: Editor):
     """S24 R31 / AC14: each value-changing edit of a prefab instance's GameObject records its
     override; undo gives back the value and the override list exactly, redo the edit's."""
