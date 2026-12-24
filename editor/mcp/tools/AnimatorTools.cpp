@@ -669,13 +669,6 @@ Json rigJson(const AnimatorInstance& instance) {
 constexpr int BIND_WAIT_MS = 30000;
 constexpr const char* STILL_LOADING = "The Animator's models or clips are still loading: call again.";
 
-// preview() refused only because the Animator's models or clips are (re)loading, not for another
-// Animator owning its bones
-bool bindPending(const AnimatorComponent& component) {
-    const AnimatorInstance* instance = component.runtime.get();
-    return instance && instance->controller && !instance->bindFailed;
-}
-
 // Runs `attempt` now, then once a frame until it completes the call. It leaves the call open while the
 // Animator's models or clips load, but on its `last` run, when BIND_WAIT_MS is over
 void onceBound(const CallPtr& call, void (*attempt)(const CallPtr&, bool last)) {
@@ -728,7 +721,7 @@ void getAnimator(const CallPtr& call, bool last) {
         // edit mode: bind once to report the rig and clips, then put everything back
         std::string bindError;
         inspected = system->preview(target.entity, 0.0f, &bindError);
-        const bool pending = !inspected && bindPending(c);
+        const bool pending = !inspected && animator_tools::bindPending(c.runtime.get());
         if (pending && !last) return;
         if (!inspected) out["bind_error"] = bindError;
         if (pending) out["next"] = STILL_LOADING;
@@ -1442,12 +1435,14 @@ void controlAnimator(const CallPtr& call, bool last) {
                        "(\"stop\" puts the scene back).");
             return;
         }
+        const bool wasPreviewing = previewing(target.scene->id, target.entity);
         startPreview(target.project, target.scene, target.entity);
         std::string error;
         if (!system->preview(target.entity, 0.0f, &error)) {
             // (read before the stop, which forgets the runtime)
-            const bool pending = bindPending(*target.component);
-            stopPreview(target.project, target.scene->id, target.entity);
+            const bool pending = animator_tools::bindPending(target.component->runtime.get());
+            // a preview running before the call outlives a load: the next attempt, or call, goes on with it
+            if (!pending || !wasPreviewing) stopPreview(target.project, target.scene->id, target.entity);
             if (pending && !last) return;
             call->fail("Cannot preview: " + (pending ? std::string(STILL_LOADING) : error));
             return;
@@ -1921,7 +1916,7 @@ void sampleAnimationPose(const CallPtr& call, bool last) {
     if (!live) {
         // edit mode: evaluate on the scene, read, put the scene back
         if (!system->preview(target.entity, 0.0f, &error)) {
-            const bool pending = bindPending(*target.component);
+            const bool pending = animator_tools::bindPending(target.component->runtime.get());
             if (pending && !last) return;
             call->fail("Cannot evaluate: " + (pending ? std::string(STILL_LOADING) : error));
             return;
@@ -2301,6 +2296,10 @@ double r6(float value) {
 }
 
 } // namespace
+
+bool bindPending(const anim::AnimatorInstance* instance) {
+    return instance && instance->controller && !instance->bindFailed;
+}
 
 Json controllerSummary(Project* project, const AnimatorAssetDocument& document) {
     const ControllerDef& def = document.controller();
