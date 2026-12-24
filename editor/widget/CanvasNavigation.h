@@ -55,7 +55,7 @@ namespace jasperengine::editor {
         // screen points the content moves (as a middle-button drag's mouse delta)
         float panX = 0.0f;
         float panY = 0.0f;
-        // screen points of orbit (as a middle-button orbit drag's mouse delta), with CanvasNavOptions::orbit
+        // screen points of orbit (as an Alt + left drag's mouse delta), with CanvasNavOptions::orbit
         float orbitX = 0.0f;
         float orbitY = 0.0f;
         // degrees counter-clockwise (rotate gesture), with CanvasNavOptions::orbit
