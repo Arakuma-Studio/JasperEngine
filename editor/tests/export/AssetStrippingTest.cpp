@@ -478,9 +478,9 @@ TEST_F(AssetStrippingVideoTest, OnlyAFileThatIsNotThereIsMissing) {
     }
 }
 
-// These fields hold no GUID, and a rename leaves closed files as they are. The old path still finds a file whose
-// GUID was made from it (one added with none); a clip with a GUID of its own is listed as missing
-TEST_F(AssetStrippingVideoTest, ARenamedFileIsFollowedOrListedAsMissing) {
+// A loaded prefab follows a rename, for a clip with a GUID of its own and for a model whose GUID was made from
+// its path. Its file has no GUID beside the paths yet (PathOnlyGuidsTest has those)
+TEST_F(AssetStrippingVideoTest, ARenamedFileIsFollowed) {
     for (const auto& [from, to] : {std::pair("assets/anim/Replaced.anim", "assets/anim/Other.anim"), std::pair("assets/models/hero.gltf", "assets/models/villain.gltf")}) {
         project->getAssetIndex().waitUntilReady();
         ASSERT_TRUE(AssetOps::move(*project, abs(from), abs(to)).ok) << from;
@@ -490,18 +490,19 @@ TEST_F(AssetStrippingVideoTest, ARenamedFileIsFollowedOrListedAsMissing) {
     tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
     std::set<std::string> missing;
     for (const MissingAssetTracker::Group& group : tracker.getGroups()) missing.insert(group.lastPath);
-    EXPECT_EQ(missing.count("assets/anim/Replaced.anim"), 1u);
+    EXPECT_EQ(missing.count("assets/anim/Replaced.anim"), 0u);
     EXPECT_EQ(missing.count("assets/models/hero.gltf"), 0u);
     Prefab* wheel = project->loadPrefabAsset("prefabs/Wheel.prefab");
     ASSERT_NE(wheel, nullptr);
     const AnimatorComponent* animator = wheel->registry->findComponent<AnimatorComponent>(wheel->root);
     ASSERT_NE(animator, nullptr);
     ASSERT_EQ(animator->clipOverrides.size(), 2u);
+    EXPECT_EQ(animator->clipOverrides[0].replacement, "anim/Other.anim");
     EXPECT_EQ(animator->clipOverrides[1].replacement, "models/villain.gltf#Run");
 }
 
-// Missing Assets points a field of a closed file at another file: the path alone is written
-TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAlone) {
+// Missing Assets points a field of a closed file at another file: its path, and the GUID beside it
+TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAndGuid) {
     project->getAssetIndex().waitUntilReady();
     auto point = [&](const std::string& field, const AssetRef& target) {
         std::string locator;
@@ -520,7 +521,7 @@ TEST_F(AssetStrippingVideoTest, PointingAFieldAtAnotherFileWritesItsPathAlone) {
     const YAML::Node components = YAML::Load(text("prefabs/Spare.prefab"))["members"][0]["components"];
     EXPECT_EQ(components["videoplayer"]["clip"].as<std::string>(), "video/clip.webm");
     EXPECT_EQ(components["animator"]["clipOverrides"][0]["replacement"].as<std::string>(), "models/unused.gltf#Run") << "the model's clip is kept";
-    EXPECT_EQ(components["animator"]["clipOverrides"][0].size(), 2u) << "no GUID beside it";
+    EXPECT_EQ(components["animator"]["clipOverrides"][0]["replacementGuid"].as<std::string>(""), project->getAssetDatabase().getGuid("assets/models/unused.gltf"));
 }
 
 namespace {

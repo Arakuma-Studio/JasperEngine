@@ -75,7 +75,8 @@ namespace {
     // written before its prefabInstance block
     // 11: a Title Art Renderer's image and font overrides
     // 12: a Dialogue line's voice
-    constexpr int indexCacheVersion = 12;
+    // 13: the GUID beside a plain path (PathOnlyGuids)
+    constexpr int indexCacheVersion = 13;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();

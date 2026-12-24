@@ -185,6 +185,10 @@ namespace jasperengine::editor {
         // arriving while the project is open. None without a current cache (a first open, a fresh
         // clone, an older editor's project: nothing tells what is new) or in a read-only session.
         std::vector<Change> takeOpenChanges();
+        // The cached assets the last open() found at another path (renamed while the project was closed), as Moved: for
+        // the files that name an asset in their text and are not loaded with a scene. Without a current cache nothing
+        // tells what moved: every asset, with no oldPath. None in a read-only session
+        std::vector<Change> takeOpenMoves();
         bool isOpen() const;
         // the project's volume ignores the case of names (Windows, macOS by default): detected per project at open()
         bool isCaseInsensitive() const { return caseInsensitive; }
@@ -344,6 +348,7 @@ namespace jasperengine::editor {
         std::unordered_map<Guid, std::pair<std::string, std::string>> bySubAsset; // sub-asset guid -> key, sub key
         std::map<std::string, OrphanMeta> orphans;           // key(meta path) -> orphan
         std::vector<Change> openChanges;                     // takeOpenChanges()
+        std::vector<Change> openMoves;                       // takeOpenMoves()
         std::map<std::string, Entry> orphanLast;             // key(asset path) -> what the cache knew of an orphan's asset
         std::vector<RedirectConflict> conflicts;
         std::shared_ptr<const LinkTable> links;              // read lock-free (std::atomic_load): the background walk uses it too

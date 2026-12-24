@@ -23,6 +23,7 @@
 #include "Stream.h"
 #include "PrefabStage.h"
 #include "asset/AssetFileWrite.h"
+#include "asset/PathOnlyGuids.h"
 #include "util/EntityPath.h"
 #include "Log.h"
 #include "registry/EntityRegistry.h"
@@ -114,6 +115,11 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, ref.path);
         AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected,
                                                                 !isPrefabExpected(site), !loading);
+        // a plain path stays as it is written while it names the file: RefVisit::pathOnly keeps it too
+        if (site.kind == DepEdgeKind::ComponentFile &&
+                (!found.found() || PathOnlyGuids::sameFile(ref.path, AssetIndex::fromProjectRelative(roots, site.base, found.path)))) {
+            return;
+        }
         if (!found.found() && site.base == AssetPathBase::Assets && !isPrefabExpected(site)) {
             // #998: a project-relative path in an assets-relative field ("assets/x" stored as is
             // by an older editor): the one asset without the second assets folder, in memory only;
@@ -563,6 +569,7 @@ void editor::Project::onAssetFilesChanged(const std::vector<AssetDatabase::Chang
             return change.type != AssetDatabase::Change::Type::Modified; })) {
         // references follow their assets' GUIDs: moved ones get the new hints, a file put
         // back resolves again
+        const PathOnlyGuids::MovedScope moved(changes, getAssetRoots().assetsDir);
         refreshAssetHints();
         // tilesets resolve their sources by GUID when loaded (S50): one whose image moved,
         // went or came back resolves again on its layers' next update

@@ -22,6 +22,7 @@
 #include "util/ScriptPropertyCache.h"
 #include "util/ProjectChecks.h"
 #include "asset/AssetTypes.h"
+#include "asset/PathOnlyGuids.h"
 #include "asset/ModelSubAssets.h"
 #include "memory/HeapTrim.h"
 #include "render/LayerViewCamera.h"
@@ -3086,6 +3087,7 @@ void editor::Project::openAssetDatabase() {
     assetDatabase.open(projectPath, relativeAssets);
     openAssetChanges = assetDatabase.takeOpenChanges();
     openAssetChangesDone = 0;
+    relinkAnimatorFiles(assetDatabase.takeOpenMoves());
     // the dependency index builds in the background; documents with unsaved edits answer from memory
     assetIndex.setOverlayProvider([this](std::unordered_map<Guid, std::vector<DepEdge>>& edges) {
         collectMemoryEdges(edges);
@@ -7819,6 +7821,7 @@ void editor::Project::resetConfigs() {
     if (!settingsSnapshot) {
         SoundEventLibrary::clear();
         AssetMap::setResolver(nullptr);
+        PathOnlyGuids::clear();
         DataAsset::setIndexProvider(nullptr);
         jasperengine::pixelart::PixelFxPlayer::setEmberResolver(nullptr);
     }

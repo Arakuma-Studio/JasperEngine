@@ -1617,6 +1617,10 @@ namespace jasperengine::editor{
         // editor: the references in memory follow the GUIDs, documents and players reload; a
         // moved model: the sub-clip entries taken from it name it again
         void applyClipAssetChanges(const std::vector<AssetDatabase::Change>& changes);
+        // the clips, masks and models renamed while the project was closed: the controllers and montages naming
+        // them get the new path, as when it happens with the project open. An Animator's override finds the clip
+        // it replaces by the controller's text, so both have to say the same
+        void relinkAnimatorFiles(const std::vector<AssetDatabase::Change>& moves);
         // The in-memory part of a prefab rename or move (a file or a directory): prefab assets,
         // scene and prefab PrefabComponents, scene prefab lists and the standalone list
         void remapPrefabPathsInMemory(const fs::path& oldRelative, const fs::path& newRelative);

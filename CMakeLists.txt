@@ -1279,6 +1279,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/asset/AssetMeta.cpp
     ${EDITOR_DIR}/asset/AssetRefSchema.cpp
     ${EDITOR_DIR}/asset/AssetTypes.cpp
+    ${EDITOR_DIR}/asset/PathOnlyGuids.cpp
     ${EDITOR_DIR}/asset/MeshAssetFiles.cpp
     ${EDITOR_DIR}/asset/ContentHash.cpp
     ${EDITOR_DIR}/asset/DepEdge.cpp

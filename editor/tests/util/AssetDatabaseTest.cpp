@@ -475,11 +475,15 @@ TEST_F(AssetDatabaseTest, WithoutTheLastSessionsCacheNothingIsAddedAtOpen){
     database.setReadOnly(true);
     open();
     EXPECT_TRUE(database.takeOpenChanges().empty()) << "read-only";
+    EXPECT_TRUE(database.takeOpenMoves().empty()) << "read-only";
     database.close();
     database.setReadOnly(false);
     std::filesystem::remove_all(project.file(".jasperengine"));
     open();
     EXPECT_TRUE(database.takeOpenChanges().empty()) << "no cache";
+    const std::vector<AssetDatabaseChange> moves = database.takeOpenMoves();
+    ASSERT_EQ(moves.size(), 2u) << "nothing tells what moved: every asset";
+    EXPECT_TRUE(moves[0].oldPath.empty());
 }
 
 // A cached asset at another path moved while the editor was closed: not new
@@ -492,6 +496,15 @@ TEST_F(AssetDatabaseTest, AFileMovedWhileClosedIsNotAddedAtOpen){
     open();
     EXPECT_TRUE(database.takeOpenChanges().empty());
     EXPECT_EQ(database.getPath(assetDatabaseGuidA), std::filesystem::path("moved/a.prefab"));
+    const std::vector<AssetDatabaseChange> moves = database.takeOpenMoves();
+    ASSERT_EQ(moves.size(), 1u);
+    EXPECT_EQ(moves[0].type, AssetDatabaseChange::Type::Moved);
+    EXPECT_EQ(moves[0].guid, assetDatabaseGuidA);
+    EXPECT_EQ(moves[0].path, std::filesystem::path("moved/a.prefab"));
+    EXPECT_EQ(moves[0].oldPath, std::filesystem::path("a.prefab"));
+    database.close();
+    open();
+    EXPECT_TRUE(database.takeOpenMoves().empty()) << "known to the cache since";
 }
 
 TEST_F(AssetDatabaseTest, RefreshWithoutChangesReportsNothing){
