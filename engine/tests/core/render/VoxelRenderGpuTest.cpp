@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <set>
 
 namespace VoxelRenderGpuTest_cpp {
 
@@ -170,13 +171,15 @@ namespace {
         bool settled(Entity owner) {
             std::shared_ptr<VoxelSystem> system = scene.getSystem<VoxelSystem>();
             RenderSystem* render = scene.getSystem<RenderSystem>().get();
+            // not isVolumeReady: that is the first LOD set, before the camera's place is known, and the
+            // one around the camera is still on its way
             const bool ready = GpuEnvironment::runFrames([&](){
-                return system->isVolumeReady(owner) && render->isAllLoaded();
+                return system->isVolumeSettled(owner) && render->isAllLoaded();
             }, 600);
             GpuEnvironment::drawFrames(3);
             if (!ready || !render->isAllLoaded()) {
                 const VoxelStats stats = system->getStats(owner);
-                std::printf("[gpu] not settled: ready %d, chunks %d, jobs %d, uploads %d, error '%s'\n", system->isVolumeReady(owner) ? 1 : 0, stats.chunks, stats.jobsPending, stats.uploadMeshesThisFrame, system->getError(owner).c_str());
+                std::printf("[gpu] not settled: ready %d, settled %d, chunks %d, jobs %d, uploads %d, error '%s'\n", system->isVolumeReady(owner) ? 1 : 0, system->isVolumeSettled(owner) ? 1 : 0, stats.chunks, stats.jobsPending, stats.uploadMeshesThisFrame, system->getError(owner).c_str());
                 for (const std::string& line : render->describeNotLoaded()) std::printf("[gpu] not loaded: %s\n", line.c_str());
             }
             return ready && render->isAllLoaded();
@@ -223,6 +226,9 @@ TEST_F(VoxelRenderGpu, LodSeamGolden) {
     const VoxelStats stats = system->getStats(owner);
     EXPECT_GT(stats.chunks, 8);
     // More than one level is on screen, and the geometry holds
+    std::set<int> levels;
+    for (const auto& [key, mesh] : system->getVisibleBlocks(owner)) levels.insert(key.level);
+    EXPECT_GT(levels.size(), 1u);
     std::vector<const MeshOut*> raw;
     const auto meshes = system->getVisibleMeshes(owner);
     for (const auto& mesh : meshes) raw.push_back(mesh.get());

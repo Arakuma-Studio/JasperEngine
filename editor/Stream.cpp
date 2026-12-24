@@ -7252,7 +7252,12 @@ namespace {
     void decodeComponentInto(const reflect::ComponentDesc& desc, Entity entity, Entity parent, EntityRegistry* registry, bool had,
                              const YAML::Node& componentNode, bool keepSameMeshes) {
         void* existing = had ? desc.find(registry, entity) : nullptr;
-        if (keepSameMeshes && existing && desc.type == ComponentType::MeshComponent &&
+        if (!existing) {
+            reflect::Value value = editor::Stream::decodeNewComponent(desc, entity, registry, componentNode);
+            editor::Stream::addDecodedComponent(desc, entity, parent, registry, value.get());
+            return;
+        }
+        if (keepSameMeshes && desc.type == ComponentType::MeshComponent &&
                 keepSameMesh(desc, entity, registry, existing, componentNode)) {
             return;
         }
@@ -7267,13 +7272,6 @@ namespace {
         const bool isTransform = desc.type == ComponentType::Transform;
         if (isTransform) {
             static_cast<Transform*>(value.get())->parent = parent;
-        }
-        if (!existing) {
-            desc.add(registry, entity, value.get());
-            if (desc.structuralUpdateFlags) {
-                Catalog::updateEntity(registry, entity, desc.structuralUpdateFlags);
-            }
-            return;
         }
         const bool update = desc.decodeApply == reflect::DecodeApply::UpdateFlags;
         uint64_t flags = update ? Catalog::getChangedUpdateFlags(desc.type, existing, value.get()) : 0;
@@ -7293,6 +7291,27 @@ namespace {
         }
     }
 
+}
+
+reflect::Value editor::Stream::decodeNewComponent(const reflect::ComponentDesc& desc, Entity entity, EntityRegistry* registry, const YAML::Node& node) {
+    reflect::Value value(desc.body.ops);
+    reflect::DecodeContext ctx;
+    ctx.registry = registry;
+    ctx.entity = entity;
+    ctx.component = desc.key;
+    reflect::DecodeReport report;
+    reflect::decode(desc, node, value.get(), ctx, report);
+    return value;
+}
+
+void editor::Stream::addDecodedComponent(const reflect::ComponentDesc& desc, Entity entity, Entity parent, EntityRegistry* registry, void* value) {
+    if (desc.type == ComponentType::Transform) {
+        static_cast<Transform*>(value)->parent = parent;
+    }
+    desc.add(registry, entity, value);
+    if (desc.structuralUpdateFlags) {
+        Catalog::updateEntity(registry, entity, desc.structuralUpdateFlags);
+    }
 }
 
 void editor::Stream::decodeComponents(Entity entity, Entity parent, EntityRegistry* registry, const YAML::Node& compNode, bool keepSameMeshes){

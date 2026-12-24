@@ -36,6 +36,10 @@ gate's own name), for a second gate of one build. "serve" ({"/url/path": "reposi
 serves more files beside the build, same-origin (an input script the page fetches by URL). "no_ready":
 true: the page ends before the engine starts (a launch option refused), so no ready line is awaited.
 
+A baseline's "rgb" is compared with the one pixel at the canvas's centre; "rgb_area": n (odd) compares
+the mean of the n x n pixels around it. For a centre in noise (a dithered or rotated filter), where the
+next pixel already differs: the page's layout decides which pixel the centre is.
+
 A baseline's "click": n clicks the canvas centre n times after the run (CDP Input.dispatchMouseEvent:
 trusted events, so a page can lock the pointer), each followed by "after_click_seconds" (default 2)
 of running; the console lines it causes are checked like the others.
@@ -273,8 +277,9 @@ def stamped(text: str, seconds: float | None) -> str:
     return stamp + text
 
 
-def png_pixel(png: bytes, x: int, y: int) -> tuple[int, int, int] | None:
-    """The RGB of pixel (x, y) of an 8-bit RGB/RGBA PNG (standard library only)."""
+def png_mean(png: bytes, x: int, y: int, area: int = 1) -> tuple[int, int, int] | None:
+    """The mean RGB of the area x area pixels around (x, y) of an 8-bit RGB/RGBA PNG (standard library only)."""
+    half = area // 2
     if png[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     pos, width, height, depth, colour = 8, 0, 0, 0, 0
@@ -288,13 +293,14 @@ def png_pixel(png: bytes, x: int, y: int) -> tuple[int, int, int] | None:
         elif kind == b"IDAT":
             idat += body
         pos += 12 + length
-    if depth != 8 or colour not in (2, 6) or not (0 <= x < width and 0 <= y < height):
+    if depth != 8 or colour not in (2, 6) or not (half <= x < width - half and half <= y < height - half):
         return None
     channels = 3 if colour == 2 else 4
     raw = zlib.decompress(idat)
     stride = width * channels
     previous = bytearray(stride)
-    for row_index in range(y + 1):
+    total = [0, 0, 0]
+    for row_index in range(y + half + 1):
         filter_type = raw[row_index * (stride + 1)]
         row = bytearray(raw[row_index * (stride + 1) + 1:(row_index + 1) * (stride + 1)])
         for i in range(stride):
@@ -312,8 +318,11 @@ def png_pixel(png: bytes, x: int, y: int) -> tuple[int, int, int] | None:
                 pa, pb, pc = abs(p - left), abs(p - up), abs(p - up_left)
                 row[i] = (row[i] + (left if pa <= pb and pa <= pc else up if pb <= pc else up_left)) & 0xFF
         previous = row
-    offset = x * channels
-    return (previous[offset], previous[offset + 1], previous[offset + 2])
+        if row_index >= y - half:
+            for channel in range(3):
+                total[channel] += sum(row[(x - half) * channels + channel:(x + half + 1) * channels:channels])
+    count = (2 * half + 1) ** 2
+    return tuple(round(value / count) for value in total)
 
 
 def png_size(png: bytes) -> tuple[int, int]:
@@ -534,7 +543,7 @@ def main() -> int:
             centre_x, centre_y = int(canvas[0]), int(canvas[1])
         else:
             centre_x, centre_y = width // 2, height // 2
-        centre = png_pixel(png, centre_x, centre_y) if png else None
+        centre = png_mean(png, centre_x, centre_y, int(baseline.get("rgb_area", 1))) if png else None
 
         # the baseline's required console lines, at their level (and in order)
         required = baseline.get("console", [])
