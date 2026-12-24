@@ -6304,6 +6304,12 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
     } catch (const std::exception& e) {
         return fail(std::string("Cannot reload ") + sceneProject->name + ": " + e.what());
     }
+    // its prefabs whose file changed under unsaved changes come from their files too
+    for (const fs::path& prefab : getReplacedPrefabs(sceneId)) {
+        if (!reloadPrefabFile(prefab)) {
+            return fail("Cannot reload " + sceneProject->name + ": its prefab " + prefab.generic_string() + " cannot be read (see the Console).");
+        }
+    }
     const bool selected = selectedScene == sceneId;
     editor::getEditorHost().clearSceneWindowState(sceneId);
     deleteSceneProject(sceneProject);
@@ -9518,6 +9524,9 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
     for (const fs::path& filepath : prefabsSavedWith(sceneProject->id)) {
+        if (policy == DegradedSavePolicy::SaveAnyway) {
+            keepPrefabFile(filepath);
+        }
         savePrefabToDisk(filepath);
     }
 

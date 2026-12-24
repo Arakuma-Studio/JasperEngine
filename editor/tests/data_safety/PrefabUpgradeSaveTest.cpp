@@ -33,6 +33,7 @@
 #include <initializer_list>
 #include <memory>
 #include <regex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -364,6 +365,103 @@ TEST_F(PrefabFileBeingWritten, APrefabLoadedFromACutFileIsReadAgainWhenTheFileAr
     open();
     project->refreshAssetDatabase(true);
     EXPECT_EQ(objects(), before);
+}
+
+// #1591: a prefab edited from a scene, and its file changed by another program since
+class EditedPrefabFileChanged : public PrefabFileBeingWritten {
+protected:
+    std::string theirs;
+
+    // The scene and its prefabs saved in the current version, Enemy's root scaled and unsaved, and another
+    // program's Enemy on the disk, its Body renamed
+    void SetUp() override {
+        PrefabFileBeingWritten::SetUp();
+        open();
+        ASSERT_TRUE(save());
+        edit(3);
+        theirs = text(ENEMY);
+        const std::string body = "name: Body\n";
+        ASSERT_NE(theirs.find(body), std::string::npos);
+        theirs.replace(theirs.find(body), body.size(), "name: Torso\n");
+        dir.write(ENEMY, theirs);
+    }
+
+    Prefab& enemy() { return *project->getPrefab(ENEMY); }
+    float editedScale() { return enemy().registry->getComponent<Transform>(enemy().root).scale.x; }
+    void edit(float value) {
+        enemy().registry->getComponent<Transform>(enemy().root).scale = Vector3(value, value, value);
+        enemy().isModified = true;
+    }
+    bool save(DegradedSavePolicy policy = DegradedSavePolicy::Refuse) {
+        std::string error;
+        const bool saved = project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error, policy);
+        EXPECT_TRUE(saved) << error;
+        return saved;
+    }
+    bool shows(const std::string& name) {
+        const std::vector<std::string> list = objects();
+        return std::any_of(list.begin(), list.end(), [&](const std::string& object) { return object.find(name) != std::string::npos; });
+    }
+    bool asks() { return project->getReplacedPrefabs() == std::set<fs::path>{ENEMY}; }
+};
+
+TEST_F(EditedPrefabFileChanged, ASaveLeavesTheFileAndAsksAndKeepMineWritesOverIt) {
+    ASSERT_TRUE(save()) << "the scene is written";
+    EXPECT_EQ(text(ENEMY), theirs);
+    EXPECT_TRUE(asks());
+    EXPECT_EQ(project->getRefusedPrefabFileSaves(), 1u);
+    EXPECT_TRUE(enemy().isModified);
+    EXPECT_EQ(editedScale(), 3) << "the edit stays in the editor";
+
+    project->keepPrefabFile(ENEMY);
+    EXPECT_FALSE(asks());
+    ASSERT_TRUE(save());
+    EXPECT_EQ(text(ENEMY).find("name: Torso"), std::string::npos) << text(ENEMY);
+    EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
+    EXPECT_FALSE(enemy().isModified);
+}
+
+TEST_F(EditedPrefabFileChanged, TheRefreshAsksAndReloadTakesTheFile) {
+    project->refreshAssetDatabase(true);
+    EXPECT_TRUE(asks()) << "before any save";
+    EXPECT_EQ(editedScale(), 3);
+
+    ASSERT_TRUE(project->reloadPrefabFile(ENEMY));
+    EXPECT_FALSE(asks());
+    EXPECT_FALSE(enemy().isModified);
+    EXPECT_EQ(editedScale(), 1);
+    EXPECT_TRUE(shows("Torso")) << "its instances follow";
+    ASSERT_TRUE(save());
+    EXPECT_EQ(text(ENEMY), theirs);
+}
+
+TEST_F(EditedPrefabFileChanged, AnUndoneEditOrTheScenesReloadTakesTheFileToo) {
+    project->refreshAssetDatabase(true);
+    ASSERT_TRUE(asks());
+    edit(1);
+    enemy().isModified = false;   // as its undo leaves it
+    project->updateReplacedPrefabs();
+    EXPECT_FALSE(asks());
+    EXPECT_TRUE(shows("Torso"));
+
+    edit(3);
+    std::string again = theirs;
+    again.replace(again.find("name: Torso\n"), 12, "name: Chest\n");
+    dir.write(ENEMY, again);
+    project->refreshAssetDatabase(true);
+    ASSERT_TRUE(asks());
+    std::string error;
+    ASSERT_TRUE(project->reloadSceneFromDisk(project->findSceneByPath(MAIN), &error)) << error;
+    EXPECT_FALSE(asks());
+    EXPECT_TRUE(shows("Chest"));
+    EXPECT_EQ(text(ENEMY), again);
+}
+
+TEST_F(EditedPrefabFileChanged, ASaveThatAcceptsTheLossWritesOverIt) {
+    ASSERT_TRUE(save(DegradedSavePolicy::SaveAnyway));
+    EXPECT_FALSE(asks());
+    EXPECT_EQ(text(ENEMY).find("name: Torso"), std::string::npos);
+    EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
 }
 
 }  // namespace prefab_upgrade_save_test

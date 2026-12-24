@@ -20,6 +20,7 @@
 #include "Stream.h"
 #include "reflect/Reflect.h"
 #include "command/CommandHandle.h"
+#include "reload/HotReloadService.h"
 #include "render/SceneRender.h"
 #include "util/PrefabPlacement.h"
 #include "util/ProjectUtils.h"
@@ -1097,6 +1098,9 @@ void editor::Project::setPrefabContextVisibility(PrefabContextVisibility visibil
 }
 
 void editor::Project::updatePrefabStages(bool userEditing) {
+    if (!userEditing) {
+        updateReplacedPrefabs();
+    }
     // Prefabs saved in Prefab Mode during Play: the scenes Stop restored follow them now
     if (!prefabsSavedWhilePlaying.empty() && !isAnyScenePlaying()) {
         const std::set<std::filesystem::path> saved = std::move(prefabsSavedWhilePlaying);
@@ -1144,9 +1148,10 @@ void editor::Project::updatePrefabStages(bool userEditing) {
             stage.changePending = true;
             stage.lastChange = now;
         }
-        // never for an asset that did not load completely (the stage bar says Auto Save is paused)
+        // never for an asset that did not load completely (the stage bar says Auto Save is paused), or
+        // whose file changed on disk (the bar asks: Reload or Keep Mine)
         if (prefabAutoSave && unsaved && stage.changePending && !userEditing && now - stage.lastChange >= AUTO_SAVE_DELAY &&
-                !isPrefabStageDegraded(sceneId)) {
+                !isPrefabStageDegraded(sceneId) && !HotReloadService::get().hasExternalChange(sceneId)) {
             // a save that fails (no root) is tried again after the next change only
             stage.autoSaveFailed = !savePrefabStage(sceneId);
         }

@@ -8,9 +8,11 @@
 
 #include "SceneWindow.h"
 
+#include "Project.h"
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "reload/HotReloadService.h"
+#include "util/FileUtils.h"
 #include "util/TextFit.h"
 
 using namespace jasperengine;
@@ -19,12 +21,16 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     HotReloadService& reloads = HotReloadService::get();
     const bool sceneChanged = reloads.hasExternalChange(sceneProject.id);
     const bool projectChanged = reloads.hasProjectFileChange();
-    if (!sceneChanged && !projectChanged) {
+    const bool prefabChanged = !project->getReplacedPrefabs().empty();
+    if (!sceneChanged && !projectChanged && !prefabChanged) {
         return;
     }
+    // one at a time, the scene's own first
+    const std::filesystem::path prefab = !sceneChanged && prefabChanged ? *project->getReplacedPrefabs().begin() : std::filesystem::path();
 
     ImGui::PushID("ExternalChangeBar");
-    const std::string name = sceneChanged ? sceneProject.name : std::string("project.yaml");
+    const std::string name = sceneChanged ? sceneProject.name : !prefab.empty() ? FileUtils::pathToGenericUtf8(prefab.filename()) :
+                             std::string("project.yaml");
     const std::string message = std::string(ICON_FA_TRIANGLE_EXCLAMATION "  ") + name + " changed on disk.";
     const ImGuiStyle& style = ImGui::GetStyle();
     const float inset = Theme::dpi(6.0f);
@@ -45,17 +51,21 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     ImGui::PopTextWrapPos();
     ImGui::SetItemTooltip(sceneChanged ? "Another program wrote the file. Reload reads it (your unsaved changes and the scene's undo history go);\n"
                                          "Keep Mine keeps the editor's copy, written over the file on the next save."
+                          : !prefab.empty() ? "Another program wrote the prefab's file and the prefab has unsaved changes. Reload reads the file\n"
+                                         "(the changes go); Keep Mine keeps them, written over the file on the next save."
                                        : "Another program wrote the project settings. Reload opens the project again;\n"
                                          "Keep Mine keeps the editor's settings, written over the file on the next save.");
     if (oneRow) ImGui::SameLine();
     else ImGui::SetCursorPosX(left);
     if (ImGui::Button("Reload")) {
         if (sceneChanged) reloads.reloadFromDisk(sceneProject.id);
+        else if (!prefab.empty()) project->reloadPrefabFile(prefab);
         else reloads.reloadProjectFile();
     }
     ImGui::SameLine();
     if (ImGui::Button("Keep Mine")) {
         if (sceneChanged) reloads.keepMine(sceneProject.id);
+        else if (!prefab.empty()) project->keepPrefabFile(prefab);
         else reloads.keepMineProjectFile();
     }
     ImGui::PopID();

@@ -336,7 +336,7 @@ void editor::Project::applyAssetChanges(const std::vector<AssetDatabase::Change>
         }
     }
     // Edited outside the editor: the loaded prefab is read again and its open instances
-    // follow (unsaved changes made in the editor win, and are written over it on save). A new
+    // follow (one with unsaved changes made in the editor asks, the Scene view's bar). A new
     // file too, when something (the cook pass) loaded the prefab before the file was whole
     for (const AssetDatabase::Change& change : changes) {
         if (change.type != AssetDatabase::Change::Type::Modified &&
@@ -349,8 +349,11 @@ void editor::Project::applyAssetChanges(const std::vector<AssetDatabase::Change>
             continue;
         }
         if (prefab->isModified) {
-            Out::warning("Prefab \"%s\" changed on disk but has unsaved changes in the editor: the editor's are kept",
-                change.path.string().c_str());
+            if (prefabFileDiffers(change.path)) {
+                replacedPrefabs.insert(change.path);
+                Out::warning("Prefab \"%s\" changed on disk but has unsaved changes in the editor: choose Reload or Keep Mine in the "
+                    "Scene view. Until then it is not saved.", change.path.string().c_str());
+            }
             continue;
         }
         Out::info("Prefab \"%s\" changed on disk: its instances are updated", change.path.string().c_str());
@@ -836,6 +839,56 @@ bool editor::Project::readPrefabIfChanged(const std::filesystem::path& filepath)
     return true;
 }
 
+std::vector<std::filesystem::path> editor::Project::getReplacedPrefabs(uint32_t sceneId) const {
+    std::vector<std::filesystem::path> paths;
+    for (const std::filesystem::path& path : replacedPrefabs) {
+        const Prefab* prefab = getPrefab(path);
+        if (prefab && prefab->hasInstances(sceneId)) {
+            paths.push_back(path);
+        }
+    }
+    return paths;
+}
+
+bool editor::Project::reloadPrefabFile(const std::filesystem::path& filepath) {
+    if (!getPrefab(filepath)) {
+        replacedPrefabs.erase(filepath);
+        return true;
+    }
+    if (isAnyScenePlaying()) {
+        Out::warning("Prefab \"%s\" not reloaded: a scene is playing.", filepath.generic_string().c_str());
+        return false;
+    }
+    prefabFileCache.erase(getProjectPath() / filepath);
+    refreshPrefabInstances(filepath, true);
+    if (prefabFileDiffers(filepath)) {
+        return false; // (logged)
+    }
+    replacedPrefabs.erase(filepath);
+    Out::info("Prefab \"%s\" reloaded from disk", filepath.generic_string().c_str());
+    return true;
+}
+
+void editor::Project::keepPrefabFile(const std::filesystem::path& filepath) {
+    if (Prefab* prefab = getPrefab(filepath)) {
+        prefab->diskSha1 = DocumentFiles::fileSha1(getProjectPath() / filepath);
+    }
+    replacedPrefabs.erase(filepath);
+}
+
+void editor::Project::updateReplacedPrefabs() {
+    if (replacedPrefabs.empty() || isAnyScenePlaying()) {
+        return;
+    }
+    for (const std::filesystem::path& path : std::vector<std::filesystem::path>(replacedPrefabs.begin(), replacedPrefabs.end())) {
+        const Prefab* prefab = getPrefab(path);
+        if (!prefab || !prefab->isModified) {
+            replacedPrefabs.erase(path); // (closed, undone or saved)
+            readPrefabIfChanged(path);
+        }
+    }
+}
+
 std::vector<std::filesystem::path> editor::Project::prefabsSavedWith(uint32_t sceneId) const {
     std::vector<std::filesystem::path> paths;
     for (const auto& [filepath, prefab] : prefabAssets) {
@@ -881,6 +934,16 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
         Out::warning("Prefab \"%s\" not saved: it did not load completely and saving it would remove %zu value(s) "
                      "this editor could not read.", filepath.generic_string().c_str(), prefab->loadReport.dropped());
         return SaveResult::RefusedDegraded;
+    }
+    // another program wrote the file since this session read or wrote it: this save does not replace
+    // what the user has not seen (a file that is gone is written again)
+    if (policy == DegradedSavePolicy::Refuse && prefab->isModified && prefabFileDiffers(filepath) &&
+            !DocumentFiles::fileSha1(getProjectPath() / filepath).empty()) {
+        replacedPrefabs.insert(filepath);
+        refusedPrefabFileSaves++;
+        Out::warning("Prefab \"%s\" not saved: another program changed its file since it was read. Choose Reload or Keep Mine in the "
+                     "Scene view.", filepath.generic_string().c_str());
+        return SaveResult::Failed;
     }
     if (prefab->registry && editor::getEditorHost().isMainThread()) {
         // paths assigned in the prefab since it loaded get their assets' GUIDs (S04); a

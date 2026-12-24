@@ -370,15 +370,17 @@ void openSceneTool(const CallPtr& call) {
                 // decide with `unsaved` (save writes the open copy over the file)
                 std::string reloadNote;
                 const char* diskChange = nullptr;
-                if (HotReloadService::get().hasExternalChange(knownId) && !project->isPrefabStage(knownId)) {
+                const std::vector<fs::path> prefabs = project->getReplacedPrefabs(knownId);
+                if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty()) && !project->isPrefabStage(knownId)) {
                     const bool unsavedEdits = project->hasSceneUnsavedChanges(knownId);
                     if (unsavedEdits && unsaved == UnsavedChoice::Cancel) {
-                        call->fail("\"" + known->name + "\" changed on disk and its open copy has unsaved changes: pass unsaved: "
+                        call->fail("\"" + known->name + "\"" + (prefabs.empty() ? "" : " or a prefab it uses") + " changed on disk and its open copy has unsaved changes: pass unsaved: "
                                    "\"discard\" to reload the file, or \"save\" to write the open copy over it.");
                         return;
                     }
                     std::string reloadError;
                     if (unsavedEdits && unsaved == UnsavedChoice::Save) {
+                        for (const fs::path& prefab : prefabs) project->keepPrefabFile(prefab);
                         if (!project->saveSceneNow(knownId, {}, &reloadError)) {
                             call->fail("Saving the open copy failed: " + reloadError);
                             return;
