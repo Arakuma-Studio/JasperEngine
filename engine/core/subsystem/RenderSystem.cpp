@@ -3977,8 +3977,10 @@ void RenderSystem::renderReflectionProbeCapture(){
     SystemRender::endDrawBatch();
     passSubmeshMask = 0xFFFFFFFFu;
     passPreCulled = false;
-    if (capturePlan.any())
-        atmosphere.drawComposites(capturePlan, PIP_RTT_INVERT, 1, captureViewport, resolution, isRenderingFlipped(captureCamera), captureCamera, captureTransform);
+    if (capturePlan.any()){
+        atmosphere.drawSkyComposite(capturePlan, PIP_RTT_INVERT, 1, captureTransform);
+        atmosphere.drawVolumetricComposite(capturePlan, PIP_RTT_INVERT, 1, captureViewport, resolution, isRenderingFlipped(captureCamera), captureCamera, nullptr);
+    }
 
     runtime.capturePass.endRenderPass();
     capturingReflectionProbe = false;
@@ -14771,8 +14773,9 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
     framebuffer.setMagFilter(filter);
     framebuffer.setWrapU(TextureWrap::CLAMP_TO_EDGE);
     framebuffer.setWrapV(TextureWrap::CLAMP_TO_EDGE);
-    // drawn by PIP_DEPTH (the depth pre-pass) or PIP_EFFECT (the copy): depth only, no stencil
-    framebuffer.setDepthAttachment(FramebufferDepth::DEPTH);
+    // drawn by PIP_DEPTH (the depth pre-pass): depth only, no stencil; or by PIP_RTT_COLORONLY (the
+    // copy): no depth
+    framebuffer.setDepthAttachment(color ? FramebufferDepth::NONE : FramebufferDepth::DEPTH);
     JE_GPU_ALLOC_SCOPE(PostFX, "Scene inputs");
     framebuffer.create();
     if (!framebuffer.isCreated())
@@ -14920,8 +14923,8 @@ bool RenderSystem::ensureSceneColorRedirect(unsigned int width, unsigned int hei
 void RenderSystem::loadSceneColorCopy(){
     if (sceneColorCopyLoaded)
         return;
-    // the blit shader, into a copy target (depth-only attachment, never tested); asked again
-    // until it is built (each get() moves an asynchronous build on)
+    // the blit shader, into a copy target (colour only); asked again until it is built (each get()
+    // moves an asynchronous build on)
     sceneColorCopyShader = ShaderPool::get(ShaderType::BLIT, 0);
     if (!sceneColorCopyShader || !sceneColorCopyShader->isCreated())
         return;
@@ -14934,19 +14937,19 @@ void RenderSystem::loadSceneColorCopy(){
     // (a background colour with alpha, say), and every reader would see that darker colour
     RenderState copyState(false, true, CullingMode::BACK, WindingOrder::CCW);
     copyState.blend = BlendMode::NONE;
-    if (!sceneColorCopyRender.endLoad(PIP_EFFECT, copyState))
+    if (!sceneColorCopyRender.endLoad(PIP_RTT_COLORONLY, copyState))
         return;
     sceneColorCopyLoaded = true;
 }
 
-TextureRender* RenderSystem::copySceneColor(TextureRender* source, const Rect& viewport, unsigned int targetWidth, unsigned int targetHeight){
+TextureRender* RenderSystem::copySceneColor(TextureRender* source, const Rect& viewport, unsigned int targetWidth, unsigned int targetHeight, bool fullSize){
     loadSceneColorCopy();
     if (!sceneColorCopyLoaded || !source || targetWidth == 0 || targetHeight == 0)
         return nullptr;
 
     const unsigned int width = (unsigned int)viewport.getWidth();
     const unsigned int height = (unsigned int)viewport.getHeight();
-    const bool full = scene->getSceneColorScale() == SceneColorScale::FULL;
+    const bool full = fullSize || scene->getSceneColorScale() == SceneColorScale::FULL;
     SceneInputTarget* target = ensureSceneInputTarget(true, full ? width : std::max(1u, width / 2), full ? height : std::max(1u, height / 2));
     if (!target)
         return nullptr;
@@ -14961,7 +14964,7 @@ TextureRender* RenderSystem::copySceneColor(TextureRender* source, const Rect& v
     sceneInputPassRender.setClearColor(Vector4(0.0f, 0.0f, 0.0f, 1.0f));
     sceneInputPassRender.setLabel("scene colour copy");
     sceneInputPassRender.startRenderPass(&target->framebuffer.getRender());
-    if (sceneColorCopyRender.beginDraw(PIP_EFFECT)){
+    if (sceneColorCopyRender.beginDraw(PIP_RTT_COLORONLY)){
         ShaderData& shaderData = sceneColorCopyShader.get()->shaderData;
         sceneColorCopyRender.addTexture(shaderData.getTextureIndex(TextureShaderType::SCENECOLORTEXTURE), ShaderStageType::FRAGMENT, source);
         sceneColorCopyRender.applyUniformBlock(sceneColorCopySlotParams, sizeof(fs_blit_t), &copyParams);
@@ -20924,10 +20927,12 @@ void RenderSystem::updateSwapchainRedirect(){
         // one blitted to the screen, decided each frame by what it sees (updateSceneColorRedirect);
         // so does an Outline on a swapchain without stencil (S94 F-PB2), whose masks need one
         // and so does a Visual Effect's Impact Frame, whose frame copy is that target's (drawVfxScreen)
+        // and so does the volumetric fog, which reads the surfaces it replaces the fog of
+        const bool fogReadsTarget = atmosphere.hasVolumetricFog();
 #if JASPERENGINE_VFX_ENABLED
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || outlinesNeedStencilTarget() || vfxImpactPossible());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget() || vfxImpactPossible());
 #else
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || outlinesNeedStencilTarget());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget());
 #endif
     }else{
         sceneColorRedirectAllowed = false;
@@ -21012,6 +21017,9 @@ void RenderSystem::updateSceneColorRedirect(CameraComponent& mainCamera){
     // the swapchain's is not (S57)
     if (!seen && mainCamera.transparencyMode == TransparencyMode::ORDER_INDEPENDENT && lighting.oit &&
             OrderIndependentTransparency::isSupported(msaaPipelineSamples))
+        seen = true;
+    // the volumetric fog replaces the analytic one on the colour the surfaces drew
+    if (!seen && atmosphere.hasVolumetricFog())
         seen = true;
     // an Outline's stencil masks, which the swapchain cannot hold (S94 F-PB2)
     if (!seen && outlinesNeedStencilTarget())
@@ -23774,6 +23782,13 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     }
     // the scene colour is copied out of an offscreen colour target (the swapchain cannot be read)
     const bool copySceneColorPending = (sceneInputs & ShaderRequire_SceneColor) && offscreenTarget;
+    // and so for the volumetric fog, which replaces the surfaces' analytic fog in linear light (its
+    // composite is drawn in the 3D passes, after their opaque queue)
+    bool fogReadsColor = atmospherePlan.volumetricFog && offscreenTarget && sceneInputTargetWidth && sortsByDistance(camera);
+    if (fogReadsColor){
+        loadSceneColorCopy();
+        fogReadsColor = sceneColorCopyLoaded;
+    }
 
     // S57's contact shadows (the main camera): the mask from the pass's packed depth, an
     // effect's above or a depth pre-pass of their own the scene inputs then share
@@ -23977,7 +23992,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                 colorPip = colorPipeline(camera, offscreenTarget);
             }
         }
-        if (copySceneColorPending || oitPlanned || ssrInPass){
+        if (copySceneColorPending || fogReadsColor || oitPlanned || ssrInPass){
             camera.render.startSplitRenderPass(framebuffer);
         }else{
             camera.render.startRenderPass(framebuffer);
@@ -24099,6 +24114,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // part of the analytic fog)
     const bool passFlipped = isRenderingFlipped(camera);
     atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, colorPassViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
+    // the opaque surfaces leave the sun's light in the near fog to the volumetric composite
+    passHeightFog.horizonRing[1].w = fogReadsColor ? 1.0f : 0.0f;
 
     // the post-processing colour of this colour pass: the scene's for the post-processed camera
     // (the main camera of the base layer, as the post-process chain; not mirrors, probes or other
@@ -24443,7 +24460,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             camera.render.endRenderPass();
             ssrReflection = renderSSRReflections(camera);
             colorTarget = ssrPassTarget;
-            camera.render.resumeRenderPass(colorTarget, copySceneColorPending || oitPlanned, false);
+            camera.render.resumeRenderPass(colorTarget, copySceneColorPending || fogReadsColor || oitPlanned, false);
             if (colorPassViewportApplied){
                 camera.render.applyViewport(colorPassViewport);
             }
@@ -24463,8 +24480,21 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // the atmosphere over the opaque scene: the sky composite (Sky Map clouds and the sky
         // fill on the sky's pixels), then the Screen clouds and the volumetric fog; what is
         // drawn after (transparents) takes the analytic fog alone
-        if (atmospherePlan.any())
-            atmosphere.drawComposites(atmospherePlan, colorPip, passMsaa, colorPassViewport, sceneInputTargetHeight, passFlipped, camera, cameraTransform);
+        if (atmospherePlan.any()){
+            atmosphere.drawSkyComposite(atmospherePlan, colorPip, passMsaa, cameraTransform);
+            TextureRender* fogBehind = nullptr;
+            if (fogReadsColor && colorTarget){
+                camera.render.endRenderPass();
+                fogBehind = copySceneColor(&colorTarget->getColorTexture(), colorPassViewport, sceneInputTargetWidth, sceneInputTargetHeight, true);
+                camera.render.resumeRenderPass(colorTarget, copySceneColorPending || oitPlanned);
+                if (colorPassViewportApplied){
+                    camera.render.applyViewport(colorPassViewport);
+                }
+            }
+            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, colorPassViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
+            // what is drawn from here on takes the whole analytic fog
+            passHeightFog.horizonRing[1].w = 0.0f;
+        }
         // the Outlines (S94 F22): over the opaque scene, under the transparent queue
         if (!pass.reflection)
             drawOutlines(camera, cameraTransform, colorPip, passMsaa, cullingMask, instanceView, lodView);

@@ -2740,7 +2740,7 @@ namespace jasperengine{
 		TextureRender* passSceneDepth = nullptr;
 		TextureRender* passSceneColor = nullptr;
 		CameraRender sceneInputPassRender;     // drives the scene depth pre-pass and the colour copy
-		ObjectRender sceneColorCopyRender;     // blit.frag into a copy target (PIP_EFFECT)
+		ObjectRender sceneColorCopyRender;     // blit.frag into a copy target (PIP_RTT_COLORONLY)
 		std::shared_ptr<ShaderRender> sceneColorCopyShader;
 		bool sceneColorCopyLoaded = false;
 		int sceneColorCopySlotParams = -1;
@@ -4158,7 +4158,7 @@ namespace jasperengine{
 		void loadSceneColorCopy();
 		// copies the viewport of a colour target (targetHeight: its height) into a copy target
 		// at the scene's Scene Color Scale; the copy, or null
-		TextureRender* copySceneColor(TextureRender* source, const Rect& viewport, unsigned int targetWidth, unsigned int targetHeight);
+		TextureRender* copySceneColor(TextureRender* source, const Rect& viewport, unsigned int targetWidth, unsigned int targetHeight, bool fullSize = false);
 		// passSceneBlock for a camera pass: its viewport in its target, whether its rows run
 		// flipped (isRenderingFlipped) and the target height (rows of a non-GL viewport)
 		void fillSceneInputs(const CameraComponent& camera, const Rect& viewport, unsigned int targetHeight, bool flipped, unsigned int copyWidth, unsigned int copyHeight);

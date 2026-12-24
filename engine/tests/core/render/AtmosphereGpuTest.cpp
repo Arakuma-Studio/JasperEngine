@@ -24,6 +24,9 @@
 #include "render/FogProfile.h"
 #include "render/FogResolve.h"
 #include "object/environment/FogZone.h"
+#include "profiler/GpuMemory.h"
+#include "texture/Material.h"
+#include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
 
 #include "GpuEnvironment.h"
@@ -524,6 +527,122 @@ TEST_F(AtmosphereGpu, LightShafts){
         std::printf("[atmosphere] shafts off %s: lit %.1f shadowed %.1f\n", AtmosphereTiers::getName(quality), litFlat, shadowedFlat);
         EXPECT_NEAR(shadowedFlat, litFlat, std::max(litFlat, shadowedFlat) * 0.02) << AtmosphereTiers::getName(quality);
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A sealed room the sun does not reach: its volumetric fog takes nothing of the sun, so the picture is
+// the one of an analytic fog without inscattering. The surfaces took the sunlit analytic fog when they
+// were drawn, and the composite has to take all of it off again (#1464), in the plain encoding and
+// under a tone curve.
+TEST_F(AtmosphereGpu, ShadowedFogKeepsNoSunlight){
+    JASPER_REQUIRE_GPU();
+    const Vector3 grey(0.25f, 0.22f, 0.2f);
+    box(Vector3(0.0f, -1.0f, 0.0f), Vector3(14.0f, 1.0f, 14.0f), grey);
+    box(Vector3(0.0f, 6.0f, 0.0f), Vector3(14.0f, 1.0f, 14.0f), grey);
+    box(Vector3(-6.5f, 0.0f, 0.0f), Vector3(1.0f, 6.0f, 14.0f), grey);
+    box(Vector3(6.5f, 0.0f, 0.0f), Vector3(1.0f, 6.0f, 14.0f), grey);
+    box(Vector3(0.0f, 0.0f, -6.5f), Vector3(14.0f, 6.0f, 1.0f), grey);
+    box(Vector3(0.0f, 0.0f, 6.5f), Vector3(14.0f, 6.0f, 1.0f), grey);
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.3f, -1.0f, -0.4f);
+    sun.setIntensity(2.0f);
+    sun.setShadows(true);
+    scene.setGlobalIllumination(0.3f, Vector3(1.0f, 1.0f, 1.0f));
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.1f, 0.1f, 0.15f);
+    fog.setAttenuationDistance(25.0f);
+    fog.setBaseHeight(20.0f);
+    fog.setMaximumHeight(60.0f);
+    fog.setAnisotropy(0.0f);
+    fog.setVolumetricDistance(40.0f);
+    camera.setPosition(0.0f, 3.0f, 5.0f);
+    camera.setTarget(0.0f, 2.5f, -6.0f);
+    camera.setFarClip(100.0f);
+
+    PostProcessingSettings curve;
+    curve.tonemap = TonemapMode::ACES;
+    curve.exposure = 0.5f;
+    for (const bool graded : {false, true}){
+        scene.setPostProcessing(graded ? curve : PostProcessingSettings());
+        fog.setVolumetric(false);
+        fog.setDirectionalInscattering(0.0f);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> unlit = readAtmosphereTarget();
+        fog.setDirectionalInscattering(0.5f);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> sunlit = readAtmosphereTarget();
+        // the analytic fog has no shadows: the sun lights it in the room
+        ASSERT_GE(atmosphereMeanDifference(unlit, sunlit), 30.0);
+        fog.setVolumetric(true);
+        for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+            Engine::setAtmosphereQuality(quality);
+            ASSERT_TRUE(render());
+            ASSERT_TRUE(info().volumetricActive) << AtmosphereTiers::getName(quality);
+            const std::vector<uint8_t> shadowed = readAtmosphereTarget();
+            const double difference = atmosphereMeanDifference(unlit, shadowed);
+            std::printf("[atmosphere] sealed room %s%s: mean difference to the unlit fog %.3f\n", AtmosphereTiers::getName(quality),
+                        graded ? " graded" : "", difference);
+            EXPECT_LE(difference, 3.0) << AtmosphereTiers::getName(quality) << (graded ? " graded" : "");
+            writePng(getOutputDirectory() + "/atmosphere_sealed_" + AtmosphereTiers::getName(quality) + (graded ? "_graded" : "") + ".png", shadowed,
+                     (int)GpuEnvironment::target().getWidth(), (int)GpuEnvironment::target().getHeight());
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The volumetric fog's composite reads the surfaces from a copy of the scene colour (#1464): one copy of
+// the view's size, taken only while the fog is marched, whose target a refracting surface's copy uses too
+// when the scene keeps that one at full size.
+TEST_F(AtmosphereGpu, TheSceneColourIsCopiedOnlyForAMarchedFog){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    buildValley(sun);
+    camera.setPosition(0.0f, 14.0f, 30.0f);
+    camera.setTarget(0.0f, 0.0f, -60.0f);
+    camera.setFarClip(3000.0f);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 0u) << "no fog";
+    EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 0u) << "no fog";
+
+    Fog fog(&scene);
+    valleyFog(fog);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 0u) << "Volumetric off";
+    EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 0u) << "Volumetric off";
+
+    fog.setVolumetric(true);
+    Engine::setAtmosphereQuality(AtmosphereQuality::OFF);
+    ASSERT_TRUE(render());
+    EXPECT_FALSE(info().volumetricActive);
+    EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 0u) << "Atmosphere Quality Off";
+    EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 0u) << "Atmosphere Quality Off";
+
+    Engine::setAtmosphereQuality(AtmosphereQuality::LOW);
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(info().volumetricActive);
+    EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 1u);
+    EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 2u) << "the packed depth and the copy";
+#if JASPERENGINE_PROFILER
+    int depthPlanes = 0;
+    for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations)
+        depthPlanes += (allocation.owner == "Scene inputs" && allocation.kind == gpumem::Kind::DepthTarget) ? 1 : 0;
+    EXPECT_EQ(depthPlanes, 1) << "the depth pre-pass tests one; the copy has none";
+#endif
+
+    // a refracting pane reads the scene with its fog: a second copy, after the composite
+    scene.setSceneColorScale(SceneColorScale::FULL);
+    Primitive& pane = box(Vector3(0.0f, 4.0f, 0.0f), Vector3(6.0f, 6.0f, 0.2f), Vector3(1.0f, 1.0f, 1.0f));
+    Material glass;
+    MaterialPbrExtensions& pbr = glass.pbr.edit();
+    pbr.transmission.enabled = true;
+    pbr.transmission.factor = 1.0f;
+    pane.setMaterial(glass);
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 2u);
+    EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 2u) << "both copies in one target";
     EXPECT_NO_ENGINE_ERRORS();
 }
 

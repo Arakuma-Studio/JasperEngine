@@ -554,7 +554,20 @@ The `gpuMs` value is present when S15 timings exist.
   analytic, marched and Screen cloud layers (A computed per full-resolution pixel in the
   composite). Where the march equals the analytic fog, k = 1 and V = A: the image is unchanged
   (AC5 measures 0.5-0.8/255). It draws twice, with a new `BlendMode::SUBTRACT_PREMULTIPLIED`
-  (reverse subtract) for the part of the correction below zero, then premultiplied. The block's
+  (reverse subtract) for the part of the correction below zero, then premultiplied. That still
+  left most of the sun's light in shadowed fog (#1464): the surface adds S_a in linear light, and A
+  is less than what S_a added to its display colour. So the surfaces leave the sun's share of the
+  near part out, and the composite reads them from a full-size copy of the scene colour and puts the
+  marched fog in place of the analytic one in linear light, in one draw. The two blended draws stay
+  for the sky's pixels, the clouds and a target that cannot be read (a reflection probe's face).
+  The near segment left out whole, for the composite to add by blending, was measured again: it
+  needs no copy, but the AC5 scene is 16/255 off. The copy is over R19's budget: 8.3 MB at 1080p
+  (RGBA8, no depth plane), so with the fog's targets and the noise Low takes 12.3 MB (budget 4) and
+  Medium 20.6 (16); High, 20.6 too, stays under its 24. `get_atmosphere_info`'s `vramBytes` leaves
+  the copy out: it is a scene input, shared with refraction. An exported
+  game whose camera draws to the swapchain is redirected to a target with depth-stencil. Past the
+  marched distance the analytic fog still has no shadows: a closed place longer than
+  `volumetricDistance` ends in a grey patch (#1529). The block's
   `start_handoff_maxDist_inscatter.y` is `start_volumetric_maxDist_inscatter.y`: the distance the
   pass marched.
 - **Sun shadow (§6.4).** The light shafts sample S10's interface: the volumetric fog includes
