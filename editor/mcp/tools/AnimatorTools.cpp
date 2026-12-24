@@ -663,9 +663,35 @@ Json rigJson(const AnimatorInstance& instance) {
     return out;
 }
 
+// ------------------------------------------------------------------ waiting for a bind
+
+// how long a tool waits for the Animator to bind (its models and clips loading)
+constexpr int BIND_WAIT_MS = 30000;
+constexpr const char* STILL_LOADING = "The Animator's models or clips are still loading: call again.";
+
+// preview() refused only because the Animator's models or clips are (re)loading, not for another
+// Animator owning its bones
+bool bindPending(const AnimatorComponent& component) {
+    const AnimatorInstance* instance = component.runtime.get();
+    return instance && instance->controller && !instance->bindFailed;
+}
+
+// Runs `attempt` now, then once a frame until it completes the call. It leaves the call open while the
+// Animator's models or clips load, but on its `last` run, when BIND_WAIT_MS is over
+void onceBound(const CallPtr& call, void (*attempt)(const CallPtr&, bool last)) {
+    attempt(call, false);
+    if (call->completed()) return;
+    call->waitUntil([call, attempt]() {
+        attempt(call, false);
+        return call->completed();
+    }, BIND_WAIT_MS, [call, attempt](bool) {
+        if (!call->completed()) attempt(call, true);
+    });
+}
+
 // ------------------------------------------------------------------ get_animator
 
-void getAnimatorTool(const CallPtr& call) {
+void getAnimator(const CallPtr& call, bool last) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
     std::string error;
@@ -702,7 +728,10 @@ void getAnimatorTool(const CallPtr& call) {
         // edit mode: bind once to report the rig and clips, then put everything back
         std::string bindError;
         inspected = system->preview(target.entity, 0.0f, &bindError);
+        const bool pending = !inspected && bindPending(c);
+        if (pending && !last) return;
         if (!inspected) out["bind_error"] = bindError;
+        if (pending) out["next"] = STILL_LOADING;
     }
     AnimatorInstance* instance = c.runtime.get();
     if (instance && instance->controller && instance->bound) {
@@ -720,6 +749,8 @@ void getAnimatorTool(const CallPtr& call) {
     }
     call->ok(text + ".", out);
 }
+
+void getAnimatorTool(const CallPtr& call) { onceBound(call, getAnimator); }
 
 // ------------------------------------------------------------------ edit_animator_controller
 
@@ -1394,7 +1425,7 @@ void editAnimatorControllerTool(const CallPtr& call) {
 
 // ------------------------------------------------------------------ control_animator
 
-void controlAnimatorTool(const CallPtr& call) {
+void controlAnimator(const CallPtr& call, bool last) {
     const Json& args = call->args();
     AnimatorTarget target;
     if (!resolveAnimator(call, target)) return;
@@ -1414,8 +1445,11 @@ void controlAnimatorTool(const CallPtr& call) {
         startPreview(target.project, target.scene, target.entity);
         std::string error;
         if (!system->preview(target.entity, 0.0f, &error)) {
+            // (read before the stop, which forgets the runtime)
+            const bool pending = bindPending(*target.component);
             stopPreview(target.project, target.scene->id, target.entity);
-            call->fail("Cannot preview: " + error);
+            if (pending && !last) return;
+            call->fail("Cannot preview: " + (pending ? std::string(STILL_LOADING) : error));
             return;
         }
     }
@@ -1544,6 +1578,8 @@ void controlAnimatorTool(const CallPtr& call) {
     call->ok(std::to_string(done.size()) + " change(s)" + (target.playing ? "" : " on the edit preview") + ".",
              Json{{"applied", done}, {"previewing", !target.playing}, {"live", liveJson(target, *instance)}});
 }
+
+void controlAnimatorTool(const CallPtr& call) { onceBound(call, controlAnimator); }
 
 // ------------------------------------------------------------------ edit_avatar_mask / edit_montage
 
@@ -1846,7 +1882,7 @@ bool simulateSpringsJson(const CallPtr& call, Scene* scene, Entity entity, Json&
     return true;
 }
 
-void sampleAnimationPoseTool(const CallPtr& call) {
+void sampleAnimationPose(const CallPtr& call, bool last) {
     const Json& args = call->args();
     const bool simulate = args.contains("simulate_seconds") || args.contains("impulse");
     // Spring Bones without an Animator: the bones as the scene holds them
@@ -1885,7 +1921,9 @@ void sampleAnimationPoseTool(const CallPtr& call) {
     if (!live) {
         // edit mode: evaluate on the scene, read, put the scene back
         if (!system->preview(target.entity, 0.0f, &error)) {
-            call->fail("Cannot evaluate: " + error);
+            const bool pending = bindPending(*target.component);
+            if (pending && !last) return;
+            call->fail("Cannot evaluate: " + (pending ? std::string(STILL_LOADING) : error));
             return;
         }
         sandbox = true;
@@ -1982,6 +2020,8 @@ void sampleAnimationPoseTool(const CallPtr& call) {
              out["state"].get<std::string>() + (solo >= 0 ? ", layer \"" + out["solo_layer"].get<std::string>() + "\" alone" : std::string()) +
              (space == "model" ? ", in the Animator's space" : "") + (sandbox ? " (evaluated in edit mode, scene unchanged)." : ".") + springText, out);
 }
+
+void sampleAnimationPoseTool(const CallPtr& call) { onceBound(call, sampleAnimationPose); }
 
 } // namespace
 
