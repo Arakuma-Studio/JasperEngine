@@ -261,7 +261,8 @@ TEST(McpHttp, StopsWhileItWaitsForAClient) {
     ASSERT_EQ(net::waitReadable(silent, 5000), 1);
     http.stop();
     EXPECT_FALSE(http.isRunning());
-    EXPECT_EQ(net::connectLoopback(port, 5000, error), net::INVALID) << "nothing listens any more";
+    // (Windows takes 2 s to refuse a connection)
+    EXPECT_EQ(net::connectLoopback(port, 500, error), net::INVALID) << "nothing listens any more";
     net::close(silent);
 }
 
@@ -269,8 +270,14 @@ TEST(McpHttp, TheWebBuildsServerStopsWhileItWaitsForAClient) {
     jasperengine::editor::platform::WebServe& server = jasperengine::editor::platform::WebServe::get();
     std::string error;
     ASSERT_TRUE(server.serve(std::filesystem::temp_directory_path(), error)) << error;
+    const net::Handle client = net::connectLoopback(server.port(), 5000, error);
+    ASSERT_NE(client, net::INVALID) << error;
+    // (it has accepted this one, so it waits for the next)
+    ASSERT_TRUE(net::sendAll(client, "GET /nothing HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+    ASSERT_EQ(net::waitReadable(client, 5000), 1);
     server.stop();
     EXPECT_FALSE(server.running());
+    net::close(client);
 }
 
 }  // namespace McpProtocolTest_cpp
