@@ -11,6 +11,7 @@
 #include <memory>
 #include <cstdint>
 #include <algorithm>
+#include <atomic>
 
 #include "Scene.h"     // Entity, EntityRegistry, NULL_ENTITY
 #include "Catalog.h"   // ComponentType
@@ -217,6 +218,9 @@ public:
     // hints). With isModified's set count it tells the cook pass a prefab changed between two
     // steps of a scene's decode (#1397)
     uint64_t contentVersion = 0;
+    // Which load of the asset this is, never given twice: a prefab unloaded and read again can have
+    // the old one's address, its registry's, and the counts above
+    uint64_t loadId = nextLoadId();
     // CommandHistory::stampSave when its file was last written or read back (0: since it loaded):
     // an undo that captured another one gives back a state the file does not hold
     uint64_t savedAt = 0;
@@ -290,6 +294,11 @@ public:
     // added GameObjects), keeping the instances and the id counter's high-water mark
     void takeAssetData(Prefab&& loaded);
 
+private:
+    static uint64_t nextLoadId() {
+        static std::atomic<uint64_t> last{0};   // prefab files are read on jobs too
+        return ++last;
+    }
 };
 
 } // namespace jasperengine::editor
