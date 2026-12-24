@@ -264,8 +264,6 @@ namespace jasperengine{
             // No effect on other images. The slot decides, each time it binds; never stored.
             void setFileValues(bool fileValues);
             bool isFileValues() const;
-            // it wants the file's values and what loaded is display-encoded: a build that has only that version
-            bool isMissingFileValues() const;
 
             // ---- Pixel writes (docs/specs/texture-pixel-writes.md), Unity's Texture2D.SetPixel(s)
             // and Apply. Texels are RGBA8, (0, 0) the bottom-left one; a channel v is stored as the

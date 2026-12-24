@@ -1178,10 +1178,6 @@ bool Texture::isFileValues() const{
     return fileValues && loadFromPath && TextureData::isFloatImagePath(paths[0]);
 }
 
-bool Texture::isMissingFileValues() const{
-    return isFileValues() && data && (data->at(0).getFlags() & TEXTURE_FLAG_DISPLAY_ENCODED);
-}
-
 TextureWrap Texture::getWrapV() const{
     if (framebuffer){
         return framebuffer->getWrapV();

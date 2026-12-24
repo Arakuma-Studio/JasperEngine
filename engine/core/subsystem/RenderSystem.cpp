@@ -5718,26 +5718,7 @@ bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, Sh
     // (the blocks are pushed per draw, inside its pass)
     applyGlobalTextures(render, bindings);
 
-    if (!bindShaderTextures(bindings, render, textures, deferAstc))
-        return false;
-    warnMissingFileValues(bindings, textures, manifest);
-    return true;
-}
-
-void RenderSystem::warnMissingFileValues(const ShaderLibraryBindings& bindings, const std::vector<std::pair<std::string, Texture>>& textures,
-                                         const ShaderManifest* manifest){
-    for (const ShaderTextureSlot& textureSlot : bindings.textures){
-        if (!textureSlot.fileValues || textureSlot.source < 0 || textureSlot.source >= (int)textures.size())
-            continue;
-        const auto& [uniform, texture] = textures[textureSlot.source];
-        if (!texture.isMissingFileValues())
-            continue;
-        const std::string shader = manifest ? manifest->name : std::string();
-        static std::set<std::string> warned;
-        if (warned.insert(texture.getPath() + "|" + shader).second)
-            Log::warn("Texture %s: the shader %s reads its file values (%s, linear) and the build has only the display-encoded version. "
-                      "Set it in a material the build sees, or add it to Always Include", texture.getPath().c_str(), shader.c_str(), uniform.c_str());
-    }
+    return bindShaderTextures(bindings, render, textures, deferAstc);
 }
 
 void RenderSystem::bindShaderPalettes(ShaderLibraryBindings& bindings, ObjectRender& render, const pixelart::ShaderPalettes* palettes){

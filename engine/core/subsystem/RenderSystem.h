@@ -3232,9 +3232,6 @@ namespace jasperengine{
 		bool bindShaderTextures(const ShaderLibraryBindings& bindings, ObjectRender& render,
 		                        std::vector<std::pair<std::string, Texture>>& textures, bool deferAstc = false);
 		static bool shaderTexturesOutdated(const ShaderLibraryBindings& bindings, const std::vector<std::pair<std::string, Texture>>& textures);
-		// once per image and shader: a `linear` slot that got the display-encoded version of a float image
-		static void warnMissingFileValues(const ShaderLibraryBindings& bindings, const std::vector<std::pair<std::string, Texture>>& textures,
-		                                  const ShaderManifest* manifest);
 		TextureRender* getDefaultShaderTexture(int fallback, bool cube);
 
 		bool checkPBRFrabebufferUpdate(Material& material);

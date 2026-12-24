@@ -7,11 +7,13 @@
 
 #include "Engine.h"
 #include "pool/TextureDataPool.h"
+#include "render/SystemRender.h"
 #include "texture/CookedTextures.h"
 #include "texture/Ktx2.h"
 #include "texture/Texture.h"
 #include "texture/TexturePrepare.h"
 
+#include "LogCapture.h"
 #include "TestPack.h"
 
 #include <gtest/gtest.h>
@@ -60,7 +62,13 @@ namespace {
 
     struct IdTestSync {
         bool async = Engine::isAsyncLoading();
+        bool hadOverride = SystemRender::hasTextureFormatSupportOverride();
+        TextureFormatSupport original = SystemRender::getTextureFormatSupport();
         IdTestSync() {
+            // with no device started none is supported, and a cooked float image loads as RGBA8
+            TextureFormatSupport support = original;
+            support.set(GpuTextureFormat::RGBA16F, true);
+            SystemRender::setTextureFormatSupportOverride(&support);
             Engine::setAsyncLoading(false);
             CookedTextures::setProvider(nullptr, CookedTextures::defaultFamily());
             CookedTextures::reset();
@@ -68,6 +76,7 @@ namespace {
         ~IdTestSync() {
             Engine::setAsyncLoading(async);
             CookedTextures::reset();
+            SystemRender::setTextureFormatSupportOverride(hadOverride ? &original : nullptr);
         }
     };
 
@@ -130,13 +139,12 @@ TEST(TextureId, FileValuesLoadWhatTheFileHas) {
     EXPECT_NEAR(idTestRed(values), 0.25f, 0.0005f);
     EXPECT_NE(encoded.getData().getFlags() & TEXTURE_FLAG_DISPLAY_ENCODED, 0u);
     EXPECT_EQ(values.getData().getFlags() & TEXTURE_FLAG_DISPLAY_ENCODED, 0u);
-    EXPECT_FALSE(values.isMissingFileValues());
     encoded.destroy();
     EXPECT_NEAR(idTestRed(values), 0.25f, 0.0005f) << "unloading one version leaves the other";
 }
 
 // A build: each version is an entry of the cooked index. With one of them alone, that one shows, and
-// the texture says when it is not the one its slot reads
+// the log says so as it loads, once: every kind of object that draws it loads it the same way
 TEST(TextureId, ABuildsVersionsOfAFloatImage) {
     IdTestSync sync;
     const std::string dir = "assets/je-cooked/" + CookedTextures::defaultFamily() + "/";
@@ -144,10 +152,10 @@ TEST(TextureId, ABuildsVersionsOfAFloatImage) {
         return std::string("{\"file\": \"") + file + "\", \"width\": 4, \"height\": 4, \"format\": \"RGBA16F\", \"flags\": [" + flags + "]}";
     };
     const std::string encodedEntry = entry("e.ktx2", "\"displayEncoded\""), valuesEntry = entry("v.ktx2", "");
-    const struct { const char* what; std::string textures; float encoded, values; bool missing; } cases[] = {
-        {"both", "\"b/both.hdr\": " + encodedEntry + ", \"b/both.hdr?fileValues\": " + valuesEntry, 0.5f, 0.25f, false},
-        {"encoded", "\"b/encoded.hdr\": " + encodedEntry, 0.5f, 0.5f, true},
-        {"values", "\"b/values.hdr?fileValues\": " + valuesEntry, 0.25f, 0.25f, false},
+    const struct { const char* what; std::string textures; float encoded, values; size_t tooLight, tooDark; } cases[] = {
+        {"both", "\"b/both.hdr\": " + encodedEntry + ", \"b/both.hdr?fileValues\": " + valuesEntry, 0.5f, 0.25f, 0, 0},
+        {"encoded", "\"b/encoded.hdr\": " + encodedEntry, 0.5f, 0.5f, 1, 0},
+        {"values", "\"b/values.hdr?fileValues\": " + valuesEntry, 0.25f, 0.25f, 0, 1},
     };
     for (const auto& c : cases) {
         testsupport::ScopedContentPack pack(testsupport::ScopedContentPack::Files{
@@ -157,8 +165,11 @@ TEST(TextureId, ABuildsVersionsOfAFloatImage) {
         values.setFileValues(true);
         EXPECT_NEAR(idTestRed(encoded), c.encoded, 0.001f) << c.what;
         EXPECT_NEAR(idTestRed(values), c.values, 0.001f) << c.what;
-        EXPECT_EQ(values.isMissingFileValues(), c.missing) << c.what;
-        EXPECT_FALSE(encoded.isMissingFileValues()) << c.what;
+        values.destroy();
+        EXPECT_NEAR(idTestRed(values), c.values, 0.001f) << c.what << ", loaded again";
+        const jasperengine::test::LogCapture log = jasperengine::test::LogCapture::sinceTestStart();
+        EXPECT_EQ(log.count(D_LOG_WARN, path + ": a shader's linear slot reads its file values"), c.tooLight) << c.what;
+        EXPECT_EQ(log.count(D_LOG_WARN, path + ": the build has only its file values"), c.tooDark) << c.what;
     }
 }
 

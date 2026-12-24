@@ -80,7 +80,7 @@ or motion map), so the shader has nothing to decode and the GPU filters the real
 - **An image the build sees no use of** (only a script or a bundle loads it), or one that Always Include
   matches, ships both versions when a shader of the project has a `linear` slot. When a build has only
   the other version of an image a slot asks for, that one shows and the Console names the image once,
-  with the shader when the slot is `linear`: use the image in a material, or add it to Always Include.
+  whatever draws it: use the image in a material, or add it to Always Include.
 - **Format:** RGB9E5 (4 bytes a texel) at quality low and normal, RGBA16F (8 bytes) at high and none, on
   every platform. An image with negative values or an alpha channel is RGBA16F at any quality. A format
   chosen by hand wins, with a warning when it drops a sign or the alpha. The editor shows RGBA16F.

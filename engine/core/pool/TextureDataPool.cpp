@@ -559,9 +559,8 @@ size_t TextureDataPool::getPendingReplacementCount(std::string* describe){
 
 namespace {
     // A build that ships neither the asked version of a float image nor its source: its other version (an
-    // image nothing seen by the build names, loaded by a script or a bundle). Said once per image, with
-    // what ships both; the file's values wanted by a slot are said where it binds, with the shader's name
-    // (Texture::isMissingFileValues)
+    // image nothing seen by the build names, loaded by a script or a bundle). Said once per image, as it
+    // loads, so whatever draws it says so and a frame costs nothing
     bool findOtherVersion(const std::string& path, CookedTextureEntry& entry){
         const std::string clean = TextureData::parseSvgScalePath(path);
         if (!TextureData::isFloatImagePath(clean) || CookedTextures::hasProvider())
@@ -574,11 +573,14 @@ namespace {
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
         if ((extension == ".hdr" || TextureData::hasFloatDecoder(extension)) && ContentFiles::exists(CookedTextures::normalize(clean)))
             return false;
-        if (!wantsValues){
-            static std::mutex warnedMutex;
-            static std::set<std::string> warned;
-            std::lock_guard<std::mutex> lock(warnedMutex);
-            if (warned.insert(clean).second)
+        static std::mutex warnedMutex;
+        static std::set<std::string> warned;
+        std::lock_guard<std::mutex> lock(warnedMutex);
+        if (warned.insert(path).second){
+            if (wantsValues)
+                Log::warn("Texture %s: a shader's linear slot reads its file values and the build has only the display-encoded version, "
+                          "so it reads too light there. Set it in a material the build sees, or add it to Always Include", clean.c_str());
+            else
                 Log::warn("Texture %s: the build has only its file values, for a shader's linear slot, so it shows too dark here. "
                           "Add it to Always Include to ship both versions", clean.c_str());
         }
