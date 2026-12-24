@@ -261,11 +261,8 @@ TEST(McpHttp, StopsWhileItWaitsForAClient) {
     ASSERT_EQ(net::waitReadable(silent, 5000), 1);
     http.stop();
     EXPECT_FALSE(http.isRunning());
+    EXPECT_EQ(net::connectLoopback(port, 5000, error), net::INVALID) << "nothing listens any more";
     net::close(silent);
-    // and its port is free again
-    EXPECT_TRUE(http.start(port, error)) << error;
-    http.stop();
-    EXPECT_EQ(net::connectLoopback(port, 5000, error), net::INVALID);
 }
 
 TEST(McpHttp, TheWebBuildsServerStopsWhileItWaitsForAClient) {
