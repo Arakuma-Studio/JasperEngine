@@ -502,7 +502,8 @@ prefab records the value in that prefab's asset-level data for the nested instan
 (`Prefab::nestedInstances`, nested chain), references in that prefab's ids
 (`encodeComponentForPrefab`), and refreshes it. External edits: the asset
 database reports `Modified` for a prefab file changed on disk; a loaded prefab without
-unsaved changes is re-read and refreshed (`applyAssetChanges`).
+unsaved changes is re-read and refreshed (`applyAssetChanges`), one with them is not saved until
+the user chooses (`getReplacedPrefabs`, the Scene view's Reload / Keep Mine bar).
 
 Apply to the prefab of a nested instance root (`isNestedRootApplyTarget`, the first apply
 target of such a root) writes onto that prefab's root GameObject (its default overrides

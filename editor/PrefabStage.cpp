@@ -15,11 +15,13 @@
 
 #include "Project.h"
 #include "EditorHost.h"
+#include "DocumentFile.h"
 #include "StreamPreserved.h"
 #include "Out.h"
 #include "Stream.h"
 #include "reflect/Reflect.h"
 #include "command/CommandHandle.h"
+#include "reload/HotReloadService.h"
 #include "render/SceneRender.h"
 #include "util/PrefabPlacement.h"
 #include "util/ProjectUtils.h"
@@ -762,6 +764,22 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     SceneProject& sceneProject = stage->sceneProject;
     const std::filesystem::path path = stage->assetPath;
 
+    // Another program changed the file: the stage's bar asks, one question for the stage and its asset. The
+    // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
+    HotReloadService& reloads = HotReloadService::get();
+    if (policy == DegradedSavePolicy::Refuse && (reloads.hasExternalChange(sceneId) ||
+            (prefabFileDiffers(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
+        reloads.noteExternalChange(sceneId);
+        if (const Prefab* prefab = getPrefab(path); prefab && prefab->isModified) {
+            replacedPrefabs.insert(path);
+        } else if (prefab && !isAnyScenePlaying()) {
+            readPrefabIfChanged(path);
+        }
+        Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+            path.generic_string().c_str());
+        return false;
+    }
+
     // the asset did not load completely: the host decides (Refuse when headless)
     if (policy == DegradedSavePolicy::Refuse && isPrefabStageDegraded(sceneId)) {
         DegradedSaveRequest request;
@@ -845,6 +863,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     }
 
     markSceneSaved(&sceneProject);
+    reloads.clearExternalChange(sceneId);
     stage->outsideChangeWarned = false;
     if (Prefab* saved = getPrefab(path)) {
         (void)saved;
@@ -1097,6 +1116,9 @@ void editor::Project::setPrefabContextVisibility(PrefabContextVisibility visibil
 }
 
 void editor::Project::updatePrefabStages(bool userEditing) {
+    if (!userEditing) {
+        updateReplacedPrefabs();
+    }
     // Prefabs saved in Prefab Mode during Play: the scenes Stop restored follow them now
     if (!prefabsSavedWhilePlaying.empty() && !isAnyScenePlaying()) {
         const std::set<std::filesystem::path> saved = std::move(prefabsSavedWhilePlaying);
@@ -1144,11 +1166,12 @@ void editor::Project::updatePrefabStages(bool userEditing) {
             stage.changePending = true;
             stage.lastChange = now;
         }
-        // never for an asset that did not load completely (the stage bar says Auto Save is paused)
+        // never for an asset that did not load completely (the stage bar says Auto Save is paused), or
+        // whose file changed on disk (the bar asks: Reload or Keep Mine)
         if (prefabAutoSave && unsaved && stage.changePending && !userEditing && now - stage.lastChange >= AUTO_SAVE_DELAY &&
-                !isPrefabStageDegraded(sceneId)) {
-            // a save that fails (no root) is tried again after the next change only
-            stage.autoSaveFailed = !savePrefabStage(sceneId);
+                !isPrefabStageDegraded(sceneId) && !HotReloadService::get().hasExternalChange(sceneId)) {
+            // a save that fails (no root) is tried again after the next change only, one that asks after the answer
+            stage.autoSaveFailed = !savePrefabStage(sceneId) && !HotReloadService::get().hasExternalChange(sceneId);
         }
 
         // The asset changed from outside the stage (an Apply from a scene, the file edited):
@@ -1184,6 +1207,7 @@ void editor::Project::updatePrefabStages(bool userEditing) {
                             keptSelection.entities = kept;
                             setSelection(sceneId, keptSelection, SelectionCause::Forced);
                             CommandHandle::get(sceneId)->clear();
+                            HotReloadService::get().clearExternalChange(sceneId);
                             Out::info("Prefab \"%s\" changed outside Prefab Mode: reloaded", stage.assetPath.generic_string().c_str());
                         } else {
                             Out::error("Prefab \"%s\" changed outside Prefab Mode and could not be read again", stage.assetPath.generic_string().c_str());
@@ -1193,6 +1217,10 @@ void editor::Project::updatePrefabStages(bool userEditing) {
                         Out::warning("Prefab \"%s\" changed outside Prefab Mode: saving the stage writes its own version over that",
                             stage.assetPath.generic_string().c_str());
                     }
+                } else if (HotReloadService::get().hasExternalChange(sceneId) && !prefabFileDiffers(stage.assetPath)) {
+                    // Written with what the stage came from (a branch switched there and back): nothing to ask.
+                    // (a file that could not be read leaves the asset equal too, and differs)
+                    HotReloadService::get().clearExternalChange(sceneId);
                 }
             }
         }
