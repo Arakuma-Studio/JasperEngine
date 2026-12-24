@@ -269,7 +269,7 @@ TEST(McpHttp, StopsWhileItWaitsForAClient) {
 }
 
 TEST(McpHttp, TheWebBuildsServerStopsWhileItWaitsForAClient) {
-    platform::WebServe& server = platform::WebServe::get();
+    jasperengine::editor::platform::WebServe& server = jasperengine::editor::platform::WebServe::get();
     std::string error;
     ASSERT_TRUE(server.serve(std::filesystem::temp_directory_path(), error)) << error;
     server.stop();
