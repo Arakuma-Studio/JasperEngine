@@ -905,7 +905,7 @@ namespace jasperengine::editor{
         std::string deploymentTarget = "15.0";   // IPHONEOS_DEPLOYMENT_TARGET, at least 15.0
     };
 
-    // Android INTERNET permission: Auto adds it when the exported Lua or C++ uses Http (or the
+    // Android INTERNET permission: Auto adds it when the exported Lua or C++ uses HTTP or sockets (or the
     // permission is ticked), Require always adds it (Unity's Internet Access)
     enum class AndroidInternetAccess {
         Auto,

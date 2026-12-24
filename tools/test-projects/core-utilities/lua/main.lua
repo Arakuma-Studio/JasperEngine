@@ -11,6 +11,27 @@ Timer.run(function()
     Timer.waitFrames(2)
     Timer.waitUntil(function() return timerFired end)
     Log.print("[gate] coroutine resumed")
+    if Network.capabilities().browser then
+        -- These must fail before contacting the endpoint. A browser can silently
+        -- drop Accept-Encoding and try to connect without the requested field.
+        local sockets = {
+            Tcp.connect("game.invalid", 9000),
+            Udp.connect("game.invalid", 9000),
+            WebSocket.connect("wss://game.invalid/play", {headers = {["X-Game"] = "demo"}}),
+            WebTransport.connect("https://game.invalid/play", {headers = {["Accept-Encoding"] = "identity"}}),
+            WebTransport.connect("https://game.invalid/play", {headers = {["WT-Available-Protocols"] = "game"}})
+        }
+        Timer.waitUntil(function()
+            for _, socket in ipairs(sockets) do
+                if not socket:isDone() then return false end
+            end
+            return true
+        end)
+        for _, socket in ipairs(sockets) do
+            assert(socket.lastError == "unsupported", socket.transport .. ": " .. socket.lastError)
+        end
+        Log.print("[gate] browser socket restrictions reported")
+    end
 end)
 -- the Performance sampler in WebAssembly (release-performance-and-gpu-quirks AC14): 3 s of gameplay,
 -- then the summary; the web has no thread clock

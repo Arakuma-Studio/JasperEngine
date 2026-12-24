@@ -163,6 +163,15 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // which Play Automatically and the device's tier reach without a script; the export cooks
         // a 3D title's programs and meshes at every Realtime tier and bakes every language)
         {"TitleArt", 0x6b2b23a2u},
+        // A socket or peer exchanges bytes, callbacks and connection state. A cookie jar
+        // stores HTTP fields. Only the HTTP texture calls below can supply an image.
+        {"Network", 0x218921c5u},
+        {"NetworkSocket", 0xfb16f439u},
+        {"WebSocket", 0xf2e2a289u},
+        {"WebTransport", 0xf2e2a289u},
+        {"Tcp", 0xf2e2a289u},
+        {"Udp", 0x790c138du},
+        {"HttpCookieJar", 0xc71cbc61u},
         // the native bridge (native-bridge.md): call, callAsync, has, on, off, setMock, clearMock,
         // emitMock and pending move JSON values (numbers, strings, booleans, tables) between Lua and
         // platform code or a Lua mock, and give back a NativeCall, an integer handle, a boolean or
@@ -263,12 +272,13 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
         // player without the compiler), and SaveGame keeps Lua values in files
         {"Http", {
             "get", "head", "delete", "post", "put", "patch", "request", "download", "cancelAll", "isAvailable",
-            "encodeUrl", "decodeUrl", "maxConcurrentRequests", "userAgent", "timeout", "logFailures"}},
+            "unavailableReason", "getStats", "newCookieJar", "encodeMultipart", "insecureHttpAllowed", "encodeUrl",
+            "decodeUrl", "maxConcurrentRequests", "userAgent", "timeout", "logFailures"}},
         {"HttpRequest", {
-            "id", "url", "method", "state", "progress", "bytesReceived", "bytesTotal", "response", "isDone", "cancel"}},
+            "id", "url", "method", "state", "progress", "bytesReceived", "bytesTotal", "attempts", "response", "isDone", "cancel"}},
         {"HttpResponse", {
             "ok", "status", "errorCode", "error", "url", "method", "redirected", "file", "elapsed", "bytesReceived",
-            "headers", "body", "data", "json", "header"}},
+            "attempts", "headers", "headerList", "headerValues", "body", "data", "json", "header"}},
         // its projection, transform and culling (not its render target, sorting or depth test)
         {"Camera", {
             "activate", "setOrtho", "setPerspective", "setType", "setTarget", "disableTarget",

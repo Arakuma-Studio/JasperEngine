@@ -941,6 +941,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
             "-framework GameController"
             "-framework Metal"
             "-framework MetalKit"
+            "-framework Network"
             "-framework QuartzCore"
             "-framework UIKit"
         )
@@ -1882,7 +1883,13 @@ set(JASPERENGINE_SRCS
     core/manager/SceneManager.cpp
     core/native/NativeBridge.cpp
     core/net/Http.cpp
+    core/net/Http1.cpp
     core/net/HttpUtil.cpp
+    core/net/HttpCookies.cpp
+    core/net/HttpStreaming.cpp
+    core/net/Network.cpp
+    core/net/SocketNative.cpp
+    core/net/WebSocketCodec.cpp
     core/io/UserSettings.cpp
     core/io/AtomicFile.cpp
     core/io/ScopedFileLock.cpp
@@ -2106,6 +2113,8 @@ set(JASPERENGINE_SRCS
     core/script/binding/MathClassesLua.cpp
     core/script/binding/NativeClassesLua.cpp
     core/script/binding/NetClassesLua.cpp
+    core/script/binding/NetLuaValues.cpp
+    core/script/binding/SocketClassesLua.cpp
     core/script/binding/ParticleClassesLua.cpp
     core/script/binding/FoliageLua.cpp
     core/script/binding/GameObjectClassesLua.cpp
@@ -2304,6 +2313,7 @@ set(JASPERENGINE_SRCS
     core/util/NumberText.cpp
     core/util/PostColorLut.cpp
     core/util/Scheduler.cpp
+    core/util/Sha1Digest.cpp
     core/util/Sha256.cpp
     core/util/STBText.cpp
     core/util/TextAlignment.cpp
@@ -2328,17 +2338,17 @@ set(JASPERENGINE_SRCS
 # list above, which the Xcode workspace mirrors (tools/xcode_sync_engine.py): its engine targets
 # compile platform/apple/HttpBackendApple.mm instead.
 if(EMSCRIPTEN)
-    set(JASPERENGINE_HTTP_BACKEND platform/emscripten/HttpBackendWeb.cpp)
+    set(JASPERENGINE_HTTP_BACKEND platform/emscripten/HttpBackendWeb.cpp platform/emscripten/SocketWeb.cpp)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
-    set(JASPERENGINE_HTTP_BACKEND platform/android/HttpBackendAndroid.cpp)
+    set(JASPERENGINE_HTTP_BACKEND platform/android/HttpBackendAndroid.cpp platform/android/SocketTlsAndroid.cpp)
 elseif(WIN32)
-    set(JASPERENGINE_HTTP_BACKEND platform/win/HttpBackendWin.cpp)
+    set(JASPERENGINE_HTTP_BACKEND platform/win/HttpBackendWin.cpp platform/win/SocketTlsWin.cpp)
 elseif(APPLE)
-    set(JASPERENGINE_HTTP_BACKEND platform/apple/HttpBackendApple.mm)
-    set_source_files_properties(platform/apple/HttpBackendApple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set(JASPERENGINE_HTTP_BACKEND platform/apple/HttpBackendApple.mm platform/apple/SocketTlsApple.mm)
+    set_source_files_properties(platform/apple/HttpBackendApple.mm platform/apple/SocketTlsApple.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 else()
     # Linux and FreeBSD: the system libcurl through dlopen
-    set(JASPERENGINE_HTTP_BACKEND core/net/HttpBackendCurl.cpp)
+    set(JASPERENGINE_HTTP_BACKEND core/net/HttpBackendCurl.cpp core/net/SocketTlsCurl.cpp)
 endif()
 list(APPEND JASPERENGINE_SRCS ${JASPERENGINE_HTTP_BACKEND})
 
@@ -2635,7 +2645,7 @@ if(JASPERENGINE_TESTS)
                         core/io/watch/backends/FsEventsBackend.cpp core/io/watch/backends/PollingBackend.cpp
                         core/io/watch/backends/InotifyBackend.cpp core/io/watch/backends/RdcwBackend.cpp
                         core/media/GrowingFileReader.cpp
-                        core/memory/HeapTrim.cpp core/native/NativeBridge.cpp core/net/Http.cpp core/net/HttpBackendCurl.cpp
+                        core/memory/HeapTrim.cpp core/native/NativeBridge.cpp core/net/Http.cpp core/net/HttpBackendCurl.cpp core/net/SocketNative.cpp
                         core/physics/ConvexDecomposition.cpp core/pool/SoundPool.cpp core/pool/TextureDataPool.cpp core/profiler/LoadTiming.cpp core/save/SaveGameStore.cpp
                         core/titleanim/TitleAnimSampling.cpp core/titleart/effects/TfxPrograms.cpp core/titleart/three_d/TitleCooked3D.cpp
                         renders/sokol/SokolAsyncCreate.cpp renders/sokol/SokolObject.cpp
@@ -2831,12 +2841,10 @@ if(WIN32)
     # mfplat.dll and mfreadwrite.dll are loaded at run time (Windows N editions lack them without
     # the Media Feature Pack, platform/win/MediaFoundationBackend.cpp); mfuuid is static GUIDs
     target_link_libraries(jasperengine PRIVATE winhttp iphlpapi mfuuid ole32)
-    # the remote console's loopback listener (Winsock)
-    if(JASPERENGINE_REMOTE_CONSOLE)
-        target_link_libraries(jasperengine PRIVATE ws2_32)
-    endif()
+    # Client sockets, Schannel and the OS generator for WebSocket masks.
+    target_link_libraries(jasperengine PRIVATE ws2_32 secur32 crypt32 bcrypt)
 elseif(APPLE)
-    target_link_libraries(jasperengine PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
+    target_link_libraries(jasperengine PRIVATE "-framework Foundation" "-framework Network" "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
     # NDK media (API 21; the API 28 custom data source is looked up with dlsym)
     target_link_libraries(jasperengine PRIVATE mediandk)
@@ -2866,10 +2874,6 @@ target_link_libraries(
     ${JASPERENGINE_PHYSICS_LIBS}
 )
 target_link_libraries(jasperengine PRIVATE monocypher)
-if(WIN32 AND (JASPERENGINE_SHARED OR JASPERENGINE_TESTS))
-    # BundleSigning.cpp's randomBytes: the system's preferred generator (BCryptGenRandom)
-    target_link_libraries(jasperengine PRIVATE bcrypt)
-endif()
 if(JASPERENGINE_TITLE_ART_LIBS)
     target_link_libraries(jasperengine PRIVATE ${JASPERENGINE_TITLE_ART_LIBS})
 endif()

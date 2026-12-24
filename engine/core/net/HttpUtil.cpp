@@ -348,6 +348,19 @@ std::string HttpUtil::seconds(double value){
     return out;
 }
 
+void HttpUtil::appendSetCookieFields(HttpHeaders& headers, const std::string& value){
+    size_t start = 0;
+    for (size_t comma = value.find(','); comma != std::string::npos; comma = value.find(',', comma + 1)){
+        // Expires=Wed, 09 Jun ... is one attribute. Split only before a name=value pair.
+        const auto sep = value.find_first_of("=;,", comma + 1);
+        if (sep == std::string::npos || value[sep] != '=') continue;
+        if (!isToken(trim(value.substr(comma + 1, sep - comma - 1)))) continue;
+        headers.emplace_back("set-cookie", trim(value.substr(start, comma - start)));
+        start = comma + 1;
+    }
+    headers.emplace_back("set-cookie", trim(value.substr(start)));
+}
+
 HttpHeaders HttpUtil::parseHeaderBlock(const std::string& raw, int* status){
     HttpHeaders headers;
     size_t start = 0;

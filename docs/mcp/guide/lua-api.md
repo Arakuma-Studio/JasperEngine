@@ -2231,10 +2231,17 @@ on to its next wait, which ends it. Errors read `Lua coroutine error in Spawner 
 error in an event callback ("Script crash" in the Console). MCP `get_runtime_entity` lists each
 script's coroutines (what each waits for) and timers; `get_play_state` has the totals.
 
-### 2.18 Http (static, HTTP(S) requests)
+### 2.18 Http and live connections
 
-Full reference, options, error codes, platform notes and examples: `jasper://docs/networking`.
-The callback runs once, on the main thread, right before `onUpdate` of a later frame; errors are
+See `jasper://docs/networking` for options, errors and the multiplayer packet format.
+Use `Network.capabilities()` to select a transport. `WebSocket.connect(url, options)` supports
+text and binary messages on all targets. Native `Tcp.connect(host, port, options)` and
+`Udp.connect(host, port, options)` accept optional `webTransportUrl` or `webSocketUrl` browser
+endpoints. Use `Udp.open(options)` for multiple native destinations. `WebTransport.connect`
+takes an HTTPS URL in supported browsers. `Network.peer(socket, options)` adds ordered reliable
+messages and sequenced snapshots. `Network.getStats()` and `Http.getStats()` give traffic counts.
+
+The HTTP completion callback runs once, on the main thread, right before `onUpdate` of a later frame; errors are
 values (`res.ok`, `res.errorCode`, `res.error`); pass `owner = self` so the request ends with
 the script (no callback). Plain `http://` works only to localhost unless
 `player.allow_insecure_http`.
@@ -2249,7 +2256,8 @@ the script (no callback). Plain `http://` works only to localhost unless
 | `Http.cancelAll()`, `Http.isAvailable()`, `Http.encodeUrl(s)`, `Http.decodeUrl(s)` | |
 | `Http.maxConcurrentRequests`, `Http.userAgent`, `Http.timeout`, `Http.logFailures` (rw) | 8, `JasperEngine/<version> (<platform>)`, 30 s, false |
 
-Options: `headers`, `query`, `body`, `json`, `form`, `timeout`, `connectTimeout`, `redirects`,
+HTTP options include `headers`, `query`, `body`, `json`, `form`, `multipart`, `cookieJar`, `onHeaders`,
+`onChunk`, `onEvent` (SSE), `retryCount`, `onRetry`, `timeout`, `connectTimeout`, `redirects`,
 `verifyTls`, `responseType` (`"text"`, `"binary"`, `"json"`: `res.data`), `maxBodySize`,
 `onProgress = function(req, received, total)`, `owner`, `file`, `resume`, `keepPartial`.
 `HttpRequest` (returned): `id`, `url`, `method`, `state` (`HttpState.Queued/Running/Done/Cancelled`),
