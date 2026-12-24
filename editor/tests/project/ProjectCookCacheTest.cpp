@@ -789,6 +789,11 @@ namespace {
         struct AlertingHost : QueuedEditorHost {
             std::vector<std::string> alerts;
             mutable int throwsLeft = 0;
+            // what a project switch has done by the time the host hears of it
+            std::function<void()> onSwitch;
+            void prepareForProjectSwitch() override {
+                if (onSwitch) onSwitch();
+            }
             void registerAlert(std::string, std::string message) override { alerts.push_back(std::move(message)); }
             bool isMainThread() const override {
                 if (throwsLeft > 0) {
@@ -1158,6 +1163,71 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatABackgroundSaveLeftToTh
     project->endProjectSession();
     ASSERT_TRUE(exists(cookedScene(id))) << "cooked as the session ended";
     EXPECT_NE(text(cookedScene(id)).find("Named before the quit"), std::string::npos);
+}
+
+// #1491: another project opened in the same editor ends the session too. The old project gets the cooks its
+// saves left and those a discarded prefab change went into, under its lock
+TEST_F(SceneSaveWhileEditingTest, AnotherProjectOpeningCooksWhatTheOldOneIsOwed) {
+    jasperengine::test::TempDir other;
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", other.path(),
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    HostScope scope(host);
+    project->setSkipProjectLock(false);
+    ASSERT_TRUE(project->loadProject(dir.path(), false)) << "with its lock from here on";
+    const fs::path lock = project->getProjectLockPath();
+    ASSERT_TRUE(fs::exists(lock));
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    ASSERT_NE(enemy, nullptr);
+    ASSERT_NE(enemy->registry, nullptr);
+    enemy->registry->getComponent<Transform>(enemy->root).scale = Vector3(7, 7, 7);
+    enemy->isModified = true;
+    rename(id, "Discarded name");
+
+    // another editor has it: the load is refused, and the open project is as it was
+    {
+        Project holder;
+        ASSERT_TRUE(holder.loadProject(other.path(), false));
+        EXPECT_FALSE(project->loadProject(other.path(), false));
+        EXPECT_TRUE(project->wasProjectLocked());
+        EXPECT_TRUE(project->holdsProjectLock());
+        EXPECT_FALSE(exists(cookedScene(id))) << "nothing ended";
+        EXPECT_TRUE(project->getScene(id)->isModified);
+        EXPECT_TRUE(enemy->isModified);
+        closeProject(holder);
+    }
+
+    bool heard = false;
+    host.onSwitch = [&]() {
+        heard = true;
+        EXPECT_TRUE(exists(cookedScene(id))) << "cooked before the old project goes";
+        EXPECT_TRUE(fs::exists(lock)) << "still locked while it is written";
+    };
+    ASSERT_TRUE(project->loadProject(other.path(), false));
+    host.onSwitch = nullptr;
+    EXPECT_TRUE(heard);
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook, with the prefab as saved";
+    EXPECT_FALSE(fs::exists(lock)) << "a clean end leaves no editor.lock";
+    EXPECT_TRUE(project->holdsProjectLock());
+    EXPECT_EQ(project->getProjectLockPath().parent_path().parent_path().parent_path(), other.path());
+}
+
+// ...and so does the same project opened again, which keeps its lock
+TEST_F(SceneSaveWhileEditingTest, TheSameProjectOpenedAgainCooksWhatASaveLeft) {
+    HostScope scope(host);
+    project->setSkipProjectLock(false);
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    uint32_t id = 0;
+    std::string expected;
+    ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
+    rename(id, "Discarded name");
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    ASSERT_TRUE(exists(cookedScene(id)));
+    EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
+    EXPECT_TRUE(project->holdsProjectLock());
 }
 
 // Ctrl+S, then another edit before the pass reached the scene: the pass cooks what the save wrote.

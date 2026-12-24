@@ -9073,7 +9073,9 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         // One editor per project (R10): another live editor holding it stops the load
         // unless the user (or --ignore-lock) says otherwise
         const std::filesystem::path previousProject = projectPath;
-        if (!takeProjectLock(path)) {
+        // (none when the same project opens again: it keeps the lock it holds)
+        std::unique_ptr<io::ScopedFileLock> previousLock;
+        if (!takeProjectLock(path, &previousLock)) {
             return false;
         }
 
@@ -9082,15 +9084,17 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         if (modelLoaded && !projectPath.empty()) {
             saveWorkspaceFile();
         }
-        // the outgoing session ended cleanly: its backups go (R16)
-        if (!previousProject.empty() && previousProject != path) {
-            SceneBackups::removeOwnedBy(previousProject, io::currentProcessId());
-            autosaveScenes.clear();
+        // the outgoing session ends as a quit's does (#1491): what it still had to cook for the
+        // project's own build is cooked, and its backups go (R16) when another project opens
+        if (!previousProject.empty()) {
+            finishProjectSession(previousProject == path, false);
         }
 
         editor::getEditorHost().prepareForProjectSwitch();
 
         resetConfigs();
+        // nothing more is written there (the vertex colors' queue was the last)
+        if (previousLock) previousLock->releaseAndRemove();
         projectPath = path;
         refreshTrustedRoots();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one

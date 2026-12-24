@@ -1341,8 +1341,12 @@ namespace jasperengine::editor{
         // what resolveSceneRecovery restored, until the scene it belongs to holds it (T6 R77)
         std::vector<std::shared_ptr<VoxelAsset>> restoredVoxelAssets;
 
-        // loadProject: false when another live editor holds the project and the host says no
-        bool takeProjectLock(const std::filesystem::path& path);
+        // loadProject: false when another live editor holds the project and the host says no.
+        // `left` gets the lock of the project this one had open, for what is still to write there
+        // (without it that lock ends here)
+        bool takeProjectLock(const std::filesystem::path& path, std::unique_ptr<io::ScopedFileLock>* left = nullptr);
+        // endProjectSession up to the lock: the files the open project is still owed
+        void finishProjectSession(bool keepBackups, bool quick);
         // R12: the temps of dead processes into .jasperengine/backup/orphans
         void sweepOrphanedTemporaryFiles();
         // loadScene: the bytes to load instead of the file's (Restore), false to load the file
@@ -3064,9 +3068,9 @@ namespace jasperengine::editor{
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
-        // A clean end of the session (project switch, quit): this process's backups are
-        // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
-        // offers them), the lock released
+        // A clean end of the session (a new project, quit; loadProject does the same for the project
+        // it leaves): this process's backups are deleted (R16) unless keepBackups (a stop by signal
+        // with unsaved changes: the next open offers them), the lock released
         // (quick, for a stop by signal: whoever sent it waits, so what was cooked with a prefab's unsaved
         // changes stays until the next cook)
         void endProjectSession(bool keepBackups = false, bool quick = false);
