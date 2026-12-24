@@ -886,6 +886,9 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
   Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
   own. Wait for them and claim or remove them.
+- `LuaStackCheck` (installed by `TestMain.cpp`): a test that ends with another number of values on the
+  engine's Lua stack than it started with fails, with their types; the next test starts from the old
+  height. Pop what a C++ helper of the test pushed, also on its early returns.
 - `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
   SIGABRT) prints `[ CRASH    ] <signal> ... in <Suite.Test>` and the crashing thread's stack, named by
   `addr2line`, to stderr and to `<xml>.crash.txt` beside `--gtest_output`'s XML (CI keeps
