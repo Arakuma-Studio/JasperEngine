@@ -67,13 +67,13 @@ AssetRef editor::Project::makeAssetRef(const std::string& hint, AssetPathBase ba
     return AssetRef(hint, found.found() ? found.guid : Guid());
 }
 
-// Paths as references hold them: relative to the assets directory for asset types, to the
-// project otherwise (the form assetmap.bin has in builds)
 // a settings snapshot has a resolver that never answers: the open project's stays
 editor::Project::EditorAssetResolver::~EditorAssetResolver() {
     if (AssetMap::getResolver() == this) AssetMap::setResolver(nullptr);
 }
 
+// Paths as references hold them: relative to the assets directory for asset types, to the
+// project otherwise (the form assetmap.bin has in builds)
 bool editor::Project::EditorAssetResolver::findPath(const Guid& guid, std::string& path, AssetType& type) const {
     const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(guid, std::string(), AssetType::Unknown, false);
     if (!found.found()) {
