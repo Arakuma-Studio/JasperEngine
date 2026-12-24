@@ -3258,6 +3258,9 @@ namespace jasperengine::editor{
         // The first scene to get a file becomes the start scene when none is set (or it names a scene
         // no longer listed)
         void ensureStartScene();
+        // project.yaml after a scene's save. One another program changed stays as it is (saveProjectFile tells
+        // the user) and does not make the scene's save, which is done, a failed one
+        bool saveProjectAfterScene();
         // includeUntitled (File > Save All): the scenes never saved come after the modified ones,
         // each through the Save Scene dialog; the save before a quit or a project switch leaves them
         void saveAllScenes(std::function<void(bool)> callback = nullptr, bool includeUntitled = false);
