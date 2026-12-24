@@ -9,6 +9,8 @@
 
 #include "GpuEnvironment.h"
 #include "JobsTestUtil.h"
+#include "TempDir.h"
+#include "TestSystem.h"
 
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
@@ -60,9 +62,14 @@ TEST(RuntimeShaderCompilerRelaunchGpu, AVariantFirstAskedAfterAnEngineRelaunchCo
     RuntimeShaderCompiler::setEnabled(true);
     RuntimeShaderCompiler::setAsync(true);
     const ShaderKey key = ShaderPool::getShaderKey(ShaderType::TITLE_ART, 36);
+    // its own cache: the other shards of the suite write in the default one while this one deletes it
+    jasperengine::test::TempDir cache;
+    TestSystem::get().setUserDataPath(cache.str());
     EXPECT_EQ(runtimeShaderCompilerRelaunchSettle(key), ResourceLoadState::Finished) << "the first engine run compiles it";
     EXPECT_EQ(runtimeShaderCompilerRelaunchSettle(key), ResourceLoadState::Finished) << "the relaunched engine compiles it too";
+    EXPECT_FALSE(RuntimeShaderCompiler::getCachedKeys().empty()) << "compiled into this test's cache";
     restartCompilerJobs(jobs::Config{});
+    TestSystem::get().setUserDataPath("");
     RuntimeShaderCompiler::setEnabled(enabled);
     RuntimeShaderCompiler::setAsync(async);
 }
