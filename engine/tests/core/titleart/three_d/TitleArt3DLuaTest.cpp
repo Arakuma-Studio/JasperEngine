@@ -159,7 +159,7 @@ TEST_F(TitleArt3DLiveGpu, MeshStatsAndASpinWithoutAMesh) {
     EXPECT_GT(stats.triangles, 0u);
     EXPECT_GT(stats.vertices, 0u);
     EXPECT_GE(stats.solids, 1u);
-    EXPECT_EQ(stats.tier, "high");
+    EXPECT_EQ(stats.tier, Engine::getGraphicBackend() == GraphicBackend::GLES3 ? "medium" : "high") << "GLES3 has no High tier";
     EXPECT_FALSE(stats.overBudget);
     EXPECT_FALSE(stats.cooked);
     EXPECT_TRUE(TitleArtRuntime::meshStats(live, "00000001", stats, found, &error)) << "by id too";

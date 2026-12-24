@@ -8,8 +8,10 @@
 #ifndef TA_NOISE_GLSL
 #define TA_NOISE_GLSL
 
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec2 hash22(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+// The dot product is written out: as `dot`, OpenGL and Vulkan gave its last bits another value
+// and the hash turned that into another cell
+float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); vec3 m = p3 * (p3.yzx + 33.33); p3 += m.x + m.y + m.z; return fract((p3.x + p3.y) * p3.z); }
+vec2 hash22(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); vec3 m = p3 * (p3.yzx + 33.33); p3 += m.x + m.y + m.z; return fract((p3.xx + p3.yz) * p3.zy); }
 float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
