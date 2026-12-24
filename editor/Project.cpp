@@ -9456,10 +9456,15 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     prepared.previousPath = sceneProject->filepath;
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
+    // (a save may read one again, and load what it nests)
+    std::vector<fs::path> changedPrefabs;
     for (const auto& [filepath, prefab] : prefabAssets) {
         if (prefab.instances.find(sceneProject->id) != prefab.instances.end() && (prefab.isModified || prefab.needsUpgrade)) {
-            savePrefabToDisk(filepath);
+            changedPrefabs.push_back(filepath);
         }
+    }
+    for (const fs::path& filepath : changedPrefabs) {
+        savePrefabToDisk(filepath);
     }
 
     applyFirstDrawSettings(sceneProject);

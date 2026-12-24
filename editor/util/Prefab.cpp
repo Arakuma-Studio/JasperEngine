@@ -373,6 +373,12 @@ Prefab::FileHeader Prefab::loadRegistry(const YAML::Node& node, const std::strin
         return header;
     }
 
+    // No GameObject and not even their list: not an old prefab but one that is not written yet (a
+    // non-atomic writer truncates, then writes). It has no root, so nobody takes it for a prefab
+    if (registryEntities.empty() && !(node && node.IsMap() && node["members"] && node["members"].IsSequence())) {
+        return header;
+    }
+
     // Upgrade: the old per-instance wrapper becomes the prefab's root GameObject. It takes
     // the next id, which no scene can have used for anything of this prefab, the same on
     // every load until the upgraded file is written.
@@ -458,6 +464,7 @@ std::vector<Entity> Prefab::getAddedObjectTops(Entity nestedRoot) const {
 void Prefab::takeAssetData(Prefab&& loaded) {
     contentVersion++;
     const Entity counter = registry ? registry->getLastEntity() : NULL_ENTITY;
+    WorldTransformScope::forget(registry.get());
     registry = std::move(loaded.registry);
     if (registry && registry->getLastEntity() < counter) {
         registry->setLastEntity(counter);

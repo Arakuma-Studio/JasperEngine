@@ -5,8 +5,11 @@
 // scene using it is saved (Prefab::needsUpgrade), so a project upgraded from origin/main (prefab
 // version 3) migrates once and stays migrated: tools/ci/upgrade_from_main/check.sh. A scene of an
 // older format migrated, saved and read again by the next session is the scene the migration gave
-// (#89: a migrated and re-saved scene was reported to render wrong).
+// (#89: a migrated and re-saved scene was reported to render wrong). And a prefab file read while
+// another program writes it (truncated, then written: a git checkout, a copy) keeps what that
+// program wrote, and its instances end with it (#1585).
 
+#include "asset/FileOpsTestProject.h"
 #include "support/EditorTestSupport.h"
 
 #include "Project.h"
@@ -186,6 +189,140 @@ TEST(PrefabUpgradeSave, MigratedSceneReadsBackAsMigrated) {
             << "and encodes as it was written";
         closeProject(*project);
     }
+}
+
+class PrefabFileBeingWritten : public FileOpsProjectTest {
+protected:
+    const std::string ENEMY = "prefabs/Enemy.prefab";
+    const fs::path MAIN = "Main Scene.scene";
+    std::string whole;
+
+    void SetUp() override {
+        FileOpsProjectTest::SetUp();
+        whole = text(ENEMY);
+    }
+
+    // the scene opened anew: its objects (its instances' too)
+    std::vector<std::string> open() {
+        const uint32_t sceneId = upgradeLoadScene(*project, MAIN);
+        SceneProject* sceneProject = project->getScene(sceneId);
+        if (!sceneProject || !sceneProject->scene) {
+            ADD_FAILURE() << "the scene did not open";
+            return {};
+        }
+        return upgradeSceneObjects(*sceneProject);
+    }
+
+    std::vector<std::string> objects() { return upgradeSceneObjects(*project->getScene(project->findSceneByPath(MAIN))); }
+
+    void close() {
+        // the last open scene cannot close
+        project->createNewScene("Other", SceneType::SCENE_3D);
+        std::string error;
+        ASSERT_TRUE(project->closeSceneNow(project->findSceneByPath(MAIN), UnsavedChoice::Discard, &error)) << error;
+    }
+
+    std::string upTo(const std::string& mark) const {
+        const size_t at = whole.find(mark);
+        EXPECT_NE(at, std::string::npos) << mark;
+        return whole.substr(0, at);
+    }
+};
+
+// The save that brings a version 3 file to the current version starts from the file as it is now
+TEST_F(PrefabFileBeingWritten, TheUpgradeKeepsWhatWasWrittenSinceItWasRead) {
+    open();
+    ASSERT_NE(project->getPrefab(ENEMY), nullptr);
+    ASSERT_TRUE(project->getPrefab(ENEMY)->needsUpgrade);
+    std::string edited = whole;
+    const std::string body = "name: Body\n";
+    edited.replace(edited.find(body), body.size(), "name: Torso\n");
+    dir.write(ENEMY, edited);
+
+    std::string error;
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    EXPECT_NE(text(ENEMY).find("name: Torso"), std::string::npos) << text(ENEMY);
+    EXPECT_EQ(fileVersion(abs(ENEMY)), StreamMigrations::currentVersion(DocumentKind::Prefab));
+}
+
+// ... and a file that cannot be read at that moment (truncated, or deleted before its new version)
+// is left alone
+TEST_F(PrefabFileBeingWritten, TheUpgradeDoesNotReplaceAnEmptyOrDeletedFile) {
+    open();
+    dir.write(ENEMY, "");
+    std::string error;
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    EXPECT_EQ(text(ENEMY), "");
+    fs::remove(abs(ENEMY));
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    EXPECT_FALSE(exists(ENEMY));
+}
+
+// A cut file that reads as an old prefab, the whole one of the current version with the same time
+// after it: the scene's save leaves every byte of it, and the refresh gives it to the instances
+TEST_F(PrefabFileBeingWritten, ASaveBetweenTheCutFileAndTheRefreshLeavesTheWholeFileAsWritten) {
+    open();
+    std::string error;
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    const std::string current = text(ENEMY);
+    ASSERT_NE(current, whole);
+    const std::vector<std::string> before = objects();
+    ASSERT_NO_FATAL_FAILURE(close());
+
+    dir.write(ENEMY, upTo("    children:"));
+    project->refreshAssetDatabase(true);
+    open();
+    ASSERT_NE(project->getPrefab(ENEMY), nullptr);
+    ASSERT_TRUE(project->getPrefab(ENEMY)->needsUpgrade);
+    ASSERT_NE(objects(), before);
+    const fs::file_time_type time = fs::last_write_time(abs(ENEMY));
+    dir.write(ENEMY, current);
+    fs::last_write_time(abs(ENEMY), time);
+
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    EXPECT_EQ(text(ENEMY), current);
+    project->refreshAssetDatabase(true);
+    EXPECT_EQ(objects(), before);
+    EXPECT_EQ(text(ENEMY), current);
+}
+
+// An empty file has no version, as the oldest prefabs: it is not one of them
+TEST_F(PrefabFileBeingWritten, AFileWithoutGameObjectsIsNotAnOldPrefab) {
+    for (const char* file : {"", "type: Prefab\n", "type: Prefab\nversion: 2\nmembers:\n"}) {
+        Prefab prefab;
+        prefab.loadRegistry(YAML::Load(file));
+        EXPECT_EQ(prefab.root, NULL_ENTITY) << file;
+    }
+    Prefab old;
+    old.loadRegistry(YAML::Load("type: Prefab\nversion: 2\nmembers: []\n"));
+    EXPECT_NE(old.root, NULL_ENTITY) << "an old prefab with nothing in it still loads";
+}
+
+// A scene opened while the file holds only its first lines: a Missing Prefab, back with the rest
+TEST_F(PrefabFileBeingWritten, ASceneOpenedOnAFilesFirstLinesGetsItsInstancesWithTheRest) {
+    const std::vector<std::string> before = open();
+    ASSERT_NO_FATAL_FAILURE(close());
+    fs::remove(abs(ENEMY));
+    project->refreshAssetDatabase(true);
+    dir.write(ENEMY, upTo("members:"));
+    EXPECT_NE(open(), before);
+    dir.write(ENEMY, whole);
+    project->refreshAssetDatabase(true);
+    EXPECT_EQ(objects(), before);
+}
+
+// The same file cut where it still reads as a prefab, loaded before the asset database knew it
+TEST_F(PrefabFileBeingWritten, APrefabLoadedFromACutFileIsReadAgainWhenTheFileArrives) {
+    const std::vector<std::string> before = open();
+    ASSERT_NO_FATAL_FAILURE(close());
+    fs::remove(abs(ENEMY));
+    project->refreshAssetDatabase(true);
+    dir.write(ENEMY, upTo("    children:"));
+    ASSERT_NE(project->loadPrefabAsset(ENEMY), nullptr);
+    dir.write(ENEMY, whole);
+    open();
+    project->refreshAssetDatabase(true);
+    EXPECT_EQ(objects(), before);
 }
 
 }  // namespace prefab_upgrade_save_test
