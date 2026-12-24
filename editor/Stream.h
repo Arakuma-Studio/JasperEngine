@@ -59,6 +59,11 @@ namespace jasperengine{
     struct TileRectData;
 }
 
+namespace jasperengine::editor::reflect {
+    class Value;
+    struct ComponentDesc;
+}
+
 namespace jasperengine::editor {
     class Workspace;
     class StreamTestAccess;
@@ -558,6 +563,11 @@ namespace jasperengine::editor {
         // RenderSystem derives from the Transform, is not decoded: it gets the node's worldAABB,
         // all the decode would change in it, without the update flags that reload it
         static void decodeComponents(Entity entity, Entity parent, EntityRegistry* registry, const YAML::Node& compNode, bool keepSameMeshes = false);
+        // decodeComponents of one component its GameObject does not have, in its two halves: the
+        // decoded value, and the value (taken) stored with its update flags. A prefab import does
+        // the first once for all the instances of a GameObject (project/PrefabImportTemplates.h)
+        static reflect::Value decodeNewComponent(const reflect::ComponentDesc& desc, Entity entity, EntityRegistry* registry, const YAML::Node& node);
+        static void addDecodedComponent(const reflect::ComponentDesc& desc, Entity entity, Entity parent, EntityRegistry* registry, void* value);
 
         // a Transform by its reflection table (editor/reflect): the components' codecs are their
         // tables (reflect::encode / reflect::decode), these keep the Transform's short form

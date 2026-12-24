@@ -1003,6 +1003,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/Platform.cpp
     ${EDITOR_DIR}/Project.cpp
     ${EDITOR_DIR}/project/ProjectPrefabEdit.cpp
+    ${EDITOR_DIR}/project/PrefabImportTemplates.cpp
     ${EDITOR_DIR}/project/ProjectPrefabImport.cpp
     ${EDITOR_DIR}/project/ProjectPrefabRuntime.cpp
     ${EDITOR_DIR}/project/ProjectPrefabInstanceEdit.cpp
