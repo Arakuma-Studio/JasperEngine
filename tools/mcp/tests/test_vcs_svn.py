@@ -46,6 +46,8 @@ def svn(ed: Editor, cwd: Path, *args: str) -> str:
 async def setup(ed: Editor) -> dict:
     if S:
         return S
+    # answered once the project is open: opening writes the scenes' missing GUIDs, which belong in r1 (#1451)
+    await ed.call("editor_status")
     repo = ed.scratch.root / "svnrepo"
     env = dict(os.environ, HOME=str(ed.scratch.home), LC_ALL="C")
     subprocess.run(["svnadmin", "create", str(repo)], check=True, env=env, timeout=60)
