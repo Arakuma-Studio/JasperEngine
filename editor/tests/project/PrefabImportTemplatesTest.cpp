@@ -411,7 +411,7 @@ TEST_F(PrefabImportTemplatesSlow, AnImportMakesWhatDecodingEveryInstanceMade) {
 
 // The comparison above is not of templates with themselves: a GameObject with data this editor
 // cannot read, and a component type nobody audited, are decoded for each instance
-TEST_F(PrefabImportTemplatesTest, WhatACopyCouldNotMakeIsDecodedForEachInstance) {
+TEST_F(PrefabImportTemplatesSlow, WhatACopyCouldNotMakeIsDecodedForEachInstance) {
     ASSERT_NO_FATAL_FAILURE(makeVariedScene());
     ASSERT_NO_FATAL_FAILURE(openVaried());
     PrefabImportTemplates templates;
@@ -501,9 +501,21 @@ TEST_F(PrefabImportTemplatesTest, TheCookPassMakesAPrefabsGameObjectsReadyOverSe
     ASSERT_TRUE(project->saveSceneNow(sceneId, "Big.scene", &error)) << error;
     removeCooked();
     const OneNodeAStep budget;
-    size_t bigsSteps = 0;
-    runPass([&]() { bigsSteps += project->getCookProgress().active; });
-    EXPECT_GT(bigsSteps, PARTS) << "a GameObject a step at a budget of 0";
+    // the steps of a pass, none of them spent waiting for a scene's file
+    const auto countSteps = [&]() {
+        removeCooked();
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        runPass([&]() {
+            while (project->getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+        });
+        return project->getCookProgress().steps;
+    };
+    size_t unprepared = 0;
+    {
+        const EachInstanceDecoded decoded(true);
+        unprepared = countSteps();
+    }
+    EXPECT_GT(countSteps(), unprepared + PARTS) << "a GameObject a step at a budget of 0";
     Parts passed;
     addCooked("", passed);
     ASSERT_TRUE(passed.count(" scenes/" + std::to_string(sceneId) + ".jscn"));

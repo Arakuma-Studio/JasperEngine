@@ -904,5 +904,14 @@ once, on a GameObject of its own, and every instance gets copies of the decoded 
   and what is nested in it.
 - **Load reports.** A value a nested root cannot decode was listed once more, without a GameObject's
   path, from a copy nothing read. That line is gone; the one with the path stays.
+- **Measured** (`PrefabImportBenchSlow`, one top-level instance of a 337-GameObject prefab in memory,
+  median of 5 cooks, a Hetzner cpx51, about half as fast as section 14's machine):
+
+  | Prefab | Longest step of the scene | Longest step of the bake |
+  | --- | --- | --- |
+  | 16 nested of 4 nested of 5 | 358.8 to 29.1 ms | 373.6 to 41.6 ms |
+  | flat, nothing nested | 272.7 to 33.9 ms | 279.3 to 19.7 ms |
+
 - **Not covered.** A GameObject with a large ordinary hierarchy below it is still one step, and so is
-  the read of a prefab file that is not in memory.
+  the read of a prefab file that is not in memory: the first cook that parses the flat prefab's file
+  has a step of 320 to 400 ms on that machine (about 640 before).
