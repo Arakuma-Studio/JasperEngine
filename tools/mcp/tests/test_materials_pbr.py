@@ -492,6 +492,22 @@ async def test_camera_projection(ed: Editor):
     ed.check(middle(faded, 2) == middle(plain, 2), f"one that faces the camera keeps the image: {middle(faded, 2)[:3]}")
 
 
+def float_exr(width: int, height: int, red: list[float]) -> bytes:
+    """an uncompressed .exr with one 32-bit float channel, R"""
+    def attribute(name: str, kind: str, value: bytes) -> bytes:
+        return name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<i", len(value)) + value
+
+    window = struct.pack("<4i", 0, 0, width - 1, height - 1)
+    header = struct.pack("<2i", 20000630, 2) + b"".join(attribute(*entry) for entry in (
+        ("channels", "chlist", b"R\0" + struct.pack("<4i", 2, 0, 1, 1) + b"\0"), ("compression", "compression", b"\0"),
+        ("dataWindow", "box2i", window), ("displayWindow", "box2i", window), ("lineOrder", "lineOrder", b"\0"),
+        ("pixelAspectRatio", "float", struct.pack("<f", 1)), ("screenWindowCenter", "v2f", struct.pack("<2f", 0, 0)),
+        ("screenWindowWidth", "float", struct.pack("<f", 1)))) + b"\0"
+    line = 8 + 4 * width
+    offsets = struct.pack(f"<{height}Q", *(len(header) + 8 * height + y * line for y in range(height)))
+    return header + offsets + b"".join(struct.pack("<2i", y, 4 * width) + struct.pack(f"<{width}f", *red[y * width:(y + 1) * width]) for y in range(height))
+
+
 async def test_camera_projection_depth(ed: Editor):
     """Hide Occluded Surfaces of library:camera_projection (#1511): with a depth image from the projecting camera,
     what a block hid from it takes Outside and the rest keeps the image, a floor seen at a low angle included.
@@ -518,14 +534,18 @@ async def test_camera_projection_depth(ed: Editor):
         return nearest
 
     # the projecting camera looks along -Z: a ray of depth 1 per pixel of a square image
-    size, plate, depths = 128, bytearray(), bytearray()
+    size, plate, depths, distances = 128, bytearray(), bytearray(), []
     for y in range(size):
         for x in range(size):
             ray = [((x + 0.5) / size * 2 - 1) * lens, (1 - (y + 0.5) / size * 2) * lens, -1.0]
             plate += bytes((40, 40 + x, 40 + y, 255))
-            depths += bytes((round(min(cast(projector, ray) / far, 1) * 255),) * 3 + (255,))
+            distances.append(cast(projector, ray))
+            depths += bytes((round(min(distances[-1] / far, 1) * 255),) * 3 + (255,))
     image = write_project_png(ed, "textures/plate_square.png", pngdiff.encode(size, size, bytes(plate)))
     depth_image = write_project_png(ed, "textures/plate_depth.png", pngdiff.encode(size, size, bytes(depths)))
+    # and the distances themselves, as a renderer's Z pass
+    distance_image = depth_image.replace(".png", ".exr")
+    (ed.project / distance_image).write_bytes(float_exr(size, size, distances))
     await ed.call("sync_files")
 
     made = [await make_entity(ed, name, "box", position=centre, scale=scale) for name, (centre, scale) in zip(("Floor", "Wall", "Block"), boxes)]
@@ -534,13 +554,14 @@ async def test_camera_projection_depth(ed: Editor):
     await ed.call("save_scene", scene=STATE["scene"])
     cam = await scene_camera(ed)
 
-    async def view(position, yaw, hide: bool) -> tuple:
+    async def view(position, yaw, hide: str = "") -> tuple:
+        """the picture; `hide`: with that depth image"""
         await ed.call("set_properties", entity=cam, values={
             "transform": {"position": position, "rotation": {"euler": [0, yaw, 0]}}, "camera": {"useTarget": False, "yfov": math.radians(50)}})
-        textures = {M + "shaderTextures.u_baseTexture": image, **({M + "shaderTextures.u_depthTexture": depth_image} if hide else {})}
-        await ed.call("set_properties", entities=made, values={"mesh": {**textures, M + "shaderFeatures": {"DEPTH_TEST": hide},
+        textures = {M + "shaderTextures.u_baseTexture": image, **({M + "shaderTextures.u_depthTexture": hide} if hide else {})}
+        await ed.call("set_properties", entities=made, values={"mesh": {**textures, M + "shaderFeatures": {"DEPTH_TEST": bool(hide)},
             M + "shaderParams": {"projectorPosition": projector, "fieldOfView": 50, "aspect": 1, "outsideColor": [1, 0, 0, 1],
-                                 **({"depthAtZero": 0, "depthAtOne": far, "depthBias": bias} if hide else {})}}})
+                                 **({"depthAtZero": 0, "depthAtOne": 1 if hide == distance_image else far, "depthBias": bias} if hide else {})}}})
         await ready_variant(ed, made[0])
         return await shot(ed)
 
@@ -566,9 +587,10 @@ async def test_camera_projection_depth(ed: Editor):
         return hidden / framed, wrong / total
 
     for label, position, yaw in (("the projecting camera", projector, 0), ("the right", [5.0, 3.0, 6.0], 30)):
-        hidden, wrong = compare(await view(position, yaw, True), position, yaw, True)
-        ed.check(wrong < 0.02, f"from {label}: {wrong:.4f} of the pixels wrong, {hidden:.3f} of the frame hidden from the projector")
-        plain = compare(await view(position, yaw, False), position, yaw, False)[1]
+        for depth in (depth_image, distance_image):
+            hidden, wrong = compare(await view(position, yaw, depth), position, yaw, True)
+            ed.check(wrong < 0.02, f"from {label}, {depth}: {wrong:.4f} of the pixels wrong, {hidden:.3f} of the frame hidden from the projector")
+        plain = compare(await view(position, yaw), position, yaw, False)[1]
         ed.check(plain < 0.02, f"from {label}, without the depth image: {plain:.4f} of the pixels wrong")
     ed.check(hidden > 0.1, f"the block hides a part of what the second view shows: {hidden:.3f}")
 

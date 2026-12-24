@@ -3,7 +3,7 @@
 // @shader mesh
 // @name "Camera projection"
 // @category "Effects"
-// @description "Camera mapping: every point of the surface takes the texel of an image that a projecting camera sees there, so a painted or pre-rendered plate lies over simple geometry and the view can move a little. Give the projecting camera's position, rotation and vertical field of view as its GameObject has them, and the image's aspect; from the same camera the plate looks exactly like the image. A projecting camera that moves needs a script that writes these values. Unlit. What the frame does not cover (outside it, behind the camera) takes Outside. A surface that something hid from the projecting camera takes the texel of what is in front of it, unless Hide Occluded Surfaces is on with a depth image rendered from the same camera: then it takes Outside."
+// @description "Camera mapping: every point of the surface takes the texel of an image that a projecting camera sees there, so a painted or pre-rendered plate lies over simple geometry and the view can move a little. Give the projecting camera's position, rotation and vertical field of view as its GameObject has them, and the image's aspect; from the same camera the plate looks exactly like the image. A projecting camera that moves needs a script that writes these values. Unlit. What the frame does not cover (outside it, behind the camera) takes Outside. A surface that something hid from the projecting camera takes the texel of what is in front of it, unless Hide Occluded Surfaces is on with a depth image rendered from the same camera: then it takes Outside. The depth image's Max Size must be at least its own size: scaling it down mixes near and far distances."
 // @require position color
 // @require normals feature=ANGLE_FADE
 // @state blend=opaque
@@ -44,8 +44,8 @@
 // compared with the distance of the pixel's own plane at that texel's centre, so a floor seen at a
 // low angle needs no larger bias. An 8-bit image needs a bias of at least one of its steps, 1/255 of
 // the range, and a far distance behind every surface: what lies beyond it counts as hidden.
-// A float image is stored with about 1/500 of a distance's own size (1/2000 at High quality): far
-// surfaces need a bias of that much.
+// A float image first used here is stored as RGBA16F, exact to about 1/2000 of a distance; one whose
+// import settings an earlier use made can be RGB9E5, about 1/500: far surfaces need a bias of that much.
 
 uniform u_fs_customParams {
     vec4 tint;
