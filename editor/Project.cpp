@@ -9365,8 +9365,11 @@ struct editor::Project::PreparedSceneSave {
     // the file is the one that did not load completely (its load report's drops go with this write)
     bool ownFile = false;
     Guid guid;
+    // the scene as the file will hold it, encoded on the main thread; it shares no node with the live
+    // scene, so a background save's worker makes the text (over half of a large scene's save, #1456)
+    YAML::Node root;
     std::string text;
-    // when the text was made: the save's stamp, and how often the scene had been marked modified.
+    // when `root` was made: the save's stamp, and how often the scene had been marked modified.
     // A change marked since (a bake ending, a sculpt stroke: what does not go through the
     // history) is not in the file, and the scene stays unsaved until its file is written
     uint64_t savedAt = 0;
@@ -9480,10 +9483,8 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     }
 
     try {
-        YAML::Node root = Stream::encodeSceneProject(this, sceneProject);
-        prepared.guid = prepareDocumentIdentity(root, prepared.relPath);
-        // a file of a Windows checkout keeps its \r\n (what is hashed is what is on disk)
-        prepared.text = FileUtils::withLineEndings(fullPath, DocumentFiles::text(root));
+        prepared.root = Stream::encodeSceneProject(this, sceneProject);
+        prepared.guid = prepareDocumentIdentity(prepared.root, prepared.relPath);
     } catch (const Stream::IncompleteSave& e) {
         // the encode would have lost a GameObject: nothing written, the scene stays modified
         reportSceneSaveFailure("Couldn't save \"" + FileUtils::pathToUtf8(prepared.relPath) + "\": " + e.what() +
@@ -9500,7 +9501,16 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
 }
 
 void editor::Project::writePreparedScene(PreparedSceneSave& prepared) {
-    prepared.written = DocumentFiles::write(prepared.fullPath, prepared.text);
+    try {
+        // a file of a Windows checkout keeps its \r\n (what is hashed is what is on disk)
+        prepared.text = FileUtils::withLineEndings(prepared.fullPath, DocumentFiles::text(prepared.root));
+        prepared.root.reset();
+        prepared.written = DocumentFiles::write(prepared.fullPath, prepared.text);
+    } catch (const std::exception& e) {
+        // (finishSceneSave reports it: a scene never stays saving)
+        prepared.written.error = io::WriteError::WriteTemp;
+        prepared.written.message = e.what();
+    }
 }
 
 bool editor::Project::finishSceneSave(SceneProject* sceneProject, const PreparedSceneSave& prepared, SaveResult* outcome) {
@@ -10537,10 +10547,10 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     stopCameraShakePreviews();
 
     sceneProject->playState = ScenePlayState::SAVING;
-    // The file's text is made here, on this thread: the encode, its shader keys and its prefabs'
+    // The scene is encoded here, on this thread: the encode, its shader keys and its prefabs'
     // saves read and change the prefab registry, the scene and the asset database, which the
     // frames, the Inspector, Prefab Mode and MCP calls go on using while the worker runs (#1426).
-    // The worker only writes it: an edit made meanwhile is the next save's
+    // The worker makes the text of that and writes it: an edit made meanwhile is the next save's
     const std::string oldFilepath = sceneProject->filepath.string();
     auto prepared = std::make_shared<PreparedSceneSave>();
     bool ready = false;
@@ -10579,13 +10589,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                 io::ScopedFileLock held("scene-save.lock");
             }
             if (testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testDelayMs));
-            try {
-                writePreparedScene(*prepared);
-            } catch (const std::exception& e) {
-                // (the main thread reports it: the scene never stays saving)
-                prepared->written.error = io::WriteError::WriteTemp;
-                prepared->written.message = e.what();
-            }
+            writePreparedScene(*prepared);
             if (prepared->written.ok()) {
                 prepared->sha1 = DocumentFiles::sha1(prepared->text);
                 try {
