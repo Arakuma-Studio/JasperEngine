@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <set>
 
 using namespace jasperengine;
@@ -32,7 +33,11 @@ namespace {
 
     void cleanupTextureFace(void* cleanupData){
         TextureFaceCleanup* cleanup = static_cast<TextureFaceCleanup*>(cleanupData);
-        TextureDataPool::releasePixels(cleanup->data, cleanup->face, cleanup->id);
+        // a loading thread is reading an entry's pixels now, maybe these
+        if (!TextureDataPool::releasePixels(cleanup->data, cleanup->face, cleanup->id)){
+            SystemRender::scheduleCleanupLater(cleanupTextureFace, cleanup);
+            return;
+        }
         delete cleanup;
     }
 
@@ -770,6 +775,11 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
         return render.get();
     }
 
+    // the queue copies the pixels: until then a release on the main thread leaves them (#1439)
+    std::optional<TextureDataPool::PixelReadScope> reading;
+    if (Engine::isAsyncThread())
+        reading.emplace();
+
     if (texResult.state != ResourceLoadState::Finished || !hasTexturePixels(data, numFaces)){
         if (!id.empty())
             standInCount++;
@@ -791,13 +801,14 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
         }
         render = TexturePool::get(getRenderId(), type, data, minFilter, magFilter, wrapU, wrapV);
     }
+    reading.reset();
 
     // a runtime reader keeps the pixels (keepCpuData), and Read/Write does (Lua getData, the pixel
     // calls), as Unity's does; and another Texture of the id that reads them on the CPU does (a
     // spot mask's atlas behind a material's GPU-only use): one release here would make it load
     // again, and that load's replacement would be uploaded and released here again. An upload another
-    // thread queued of the same pixels (a Texture of this id under Engine::AsyncThreadScope, committed
-    // or not) reads them when the queue runs it: they go after that, here at once when nothing waits
+    // thread queued of the same pixels (a Texture of this id under Engine::AsyncThreadScope) has its own
+    // copy; one still making that copy keeps them (PixelReadScope)
     if (render && releaseDataAfterLoad && !keepCpuData && data && !(data->at(0).getFlags() & TEXTURE_FLAG_CPU_READABLE) &&
             !TextureDataPool::isCpuRead(id)){
         for (int f = 0; f < numFaces; f++){
