@@ -1041,36 +1041,42 @@ YAML::Node editor::Project::encodePrefabNode(const std::filesystem::path& filepa
     return prefabNode;
 }
 
-YAML::Node editor::Project::loadPrefabFile(const std::filesystem::path& fullPath, std::string* sha1, bool* migrated) {
-    // What reading the file gives, parsed again only when the file changed
+editor::Project::PrefabFileCache editor::Project::parsePrefabFile(const std::filesystem::path& fullPath) {
+    // the time and size from before the read: a file written meanwhile does not pass for the one read
+    PrefabFileCache file;
+    std::error_code gone;   // (DocumentFiles::read says so)
+    file.writeTime = std::filesystem::last_write_time(fullPath, gone);
+    file.size = std::filesystem::file_size(fullPath, gone);
+    DocumentFile document = DocumentFiles::read(fullPath, DocumentKind::Prefab);
+    file.node = document.root;
+    file.sha1 = std::move(document.sha1);
+    file.migration = std::move(document.migration);
+    return file;
+}
+
+bool editor::Project::isPrefabFileCached(const std::filesystem::path& fullPath) const {
+    const auto cached = prefabFileCache.find(fullPath);
+    if (cached == prefabFileCache.end()) {
+        return false;
+    }
     std::error_code timeError;
     std::error_code sizeError;
-    const std::filesystem::file_time_type writeTime = std::filesystem::last_write_time(fullPath, timeError);
-    const std::uintmax_t size = std::filesystem::file_size(fullPath, sizeError);
-    if (timeError || sizeError) {
+    return std::filesystem::last_write_time(fullPath, timeError) == cached->second.writeTime &&
+           std::filesystem::file_size(fullPath, sizeError) == cached->second.size && !timeError && !sizeError;
+}
+
+YAML::Node editor::Project::loadPrefabFile(const std::filesystem::path& fullPath, std::string* sha1, bool* migrated) {
+    // What reading the file gives, parsed again only when the file changed
+    if (isPrefabFileCached(fullPath)) {
+        DocumentFiles::recordVersionIssues(DocumentKind::Prefab, prefabFileCache.at(fullPath).migration);
+    } else {
         prefabFileCache.erase(fullPath);
-        DocumentFile document = DocumentFiles::read(fullPath, DocumentKind::Prefab); // throws as before for a missing file
-        if (sha1) *sha1 = document.sha1;
-        if (migrated) *migrated = document.migration.migrated();
-        return document.root;
+        prefabFileCache.emplace(fullPath, parsePrefabFile(fullPath)); // throws for a missing file
     }
-    auto cached = prefabFileCache.find(fullPath);
-    if (cached != prefabFileCache.end() && cached->second.writeTime == writeTime && cached->second.size == size) {
-        DocumentFiles::recordVersionIssues(DocumentKind::Prefab, cached->second.migration);
-        if (sha1) *sha1 = cached->second.sha1;
-        if (migrated) *migrated = cached->second.migration.migrated();
-        return cached->second.node;
-    }
-    DocumentFile document = DocumentFiles::read(fullPath, DocumentKind::Prefab);
-    PrefabFileCache& entry = prefabFileCache[fullPath];
-    entry.writeTime = writeTime;
-    entry.size = size;
-    entry.node.reset(document.root);
-    entry.sha1 = document.sha1;
-    entry.migration = document.migration;
-    if (sha1) *sha1 = document.sha1;
-    if (migrated) *migrated = document.migration.migrated();
-    return document.root;
+    const PrefabFileCache& file = prefabFileCache.at(fullPath);
+    if (sha1) *sha1 = file.sha1;
+    if (migrated) *migrated = file.migration.migrated();
+    return file.node;
 }
 
 void editor::Project::cleanupPrefabsForScene(uint32_t sceneId){

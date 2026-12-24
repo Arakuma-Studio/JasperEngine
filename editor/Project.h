@@ -1555,6 +1555,10 @@ namespace jasperengine::editor{
             MigrationResult migration;
         };
         std::map<std::filesystem::path, PrefabFileCache> prefabFileCache;
+        // The file as loadPrefabFile keeps it. Reads the file alone, on any thread; throws as DocumentFiles::read
+        static PrefabFileCache parsePrefabFile(const std::filesystem::path& fullPath);
+        // What loadPrefabFile kept of the file is still what the disk has
+        bool isPrefabFileCached(const std::filesystem::path& fullPath) const;
         // The parsed and migrated file (its migrations and a newer format go into the installed
         // load report each time); sha1, when given, receives the bytes' SHA-1
         // migrated: set when the file's version was older than this editor's (the returned node
@@ -1866,6 +1870,9 @@ namespace jasperengine::editor{
         // The pass's templates of these prefabs and of what they nest, until `spent`: false while
         // some are left for the next step
         bool prepareCookTemplates(std::vector<std::filesystem::path> prefabs, const std::function<bool()>& spent);
+        // The pass's read of a prefab that is not loaded, started when there was none: false until it
+        // ends. loadPrefabAsset then finds the file parsed
+        bool readCookPrefab(const std::filesystem::path& path);
         // the prefabs the instances in a scene's GameObject node name
         void collectNodePrefabs(const YAML::Node& entityNode, std::vector<std::filesystem::path>& prefabs);
         // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (one never
@@ -1927,6 +1934,9 @@ namespace jasperengine::editor{
             // the prefabs' GameObjects as the scenes' decodes and the bakes take them, made before
             // them a few a step (#1443: one top-level instance of a large prefab was one long step)
             std::shared_ptr<PrefabImportTemplates> templates;
+            // the files of the prefabs not loaded yet, read and parsed on Background jobs as the scenes'
+            // are (#1578: a large one was one long step). An empty task: its read ended
+            std::map<std::filesystem::path, jobs::Task<PrefabFileCache>> prefabReads;
             // its steps so far (getCookProgress): running values, so a pass that goes on (a scene
             // held) costs nothing more each frame. Each step's time is kept only for the test report
             // (JASPER_TEST_REPORT_COOK_STEPS when the pass started: its p99)
