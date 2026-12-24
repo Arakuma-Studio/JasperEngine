@@ -6,7 +6,8 @@
 // Ultra shadow tier, drawn by the directional-only Lit with the raw-depth view of the shadow atlas
 // beside its comparison view (WEB_PROJECT=pcss tools/build.sh web, GATE=pcss tools/build.sh
 // web-gate). The canvas centre is the floor beside the far half of the shadow, inside PCSS's
-// penumbra and outside the Vogel disk's: the gate's baseline is the glcore test's Ultra pixel.
+// penumbra and outside the Vogel disk's: the gate's baseline is the glcore test's Ultra picture there,
+// the mean of 9 x 9 pixels, because PCSS's taps make neighbouring ones differ.
 
 #include "JasperEngine.h"
 #include "render/LightingTiers.h"
