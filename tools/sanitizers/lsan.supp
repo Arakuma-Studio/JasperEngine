@@ -38,6 +38,3 @@ leak:JPH::JobSystemThreadPool::StartThreads
 #   in a LeakSanitizer report when each runs alone.
 # - Jolt or stb_image frames in a report do not make it third-party: those allocations hang off the
 #   engine's leaked scenes and textures above.
-# libjack's static initialiser's allocations are not listed: miniaudio's probe unloads the library,
-# so they come from "<unknown module>" and no entry can match them. engine/tests/support/
-# TestMain.cpp keeps it loaded under ASan instead.
