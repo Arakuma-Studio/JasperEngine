@@ -15,6 +15,7 @@
 // (animation/ClipReport); record_seconds watches a playing Animator through makeSnapshot
 // (animation/AnimatorDebug) on the main thread, a frame at a time.
 #include "AnimationClipTools.h"
+#include "AnimatorTools.h"
 #include "McpTools.h"
 
 #include "W4Shared.h"
@@ -912,10 +913,8 @@ bool evaluateLayerBlend(LayerBlendCall& call, float time, bool prepare, LayerBle
     };
     anim::AnimatorInstance* instance = nullptr;
     if (!system->preview(call.entity, 0.0f, &error)) {
-        // with its controller loaded, it only fails to bind: its models or clips (re)loading (a bound
-        // Animator too, while its model reloads), or another Animator owning its bones
-        instance = scene->getComponent<AnimatorComponent>(call.entity).runtime.get();
-        call.loading = instance && instance->controller && !instance->bindFailed;
+        // (a bound Animator too, while its model reloads)
+        call.loading = animator_tools::bindPending(scene->getComponent<AnimatorComponent>(call.entity).runtime.get());
         return done(false);
     }
     instance = scene->getComponent<AnimatorComponent>(call.entity).runtime.get();

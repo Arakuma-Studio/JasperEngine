@@ -7,6 +7,8 @@
 // and is reported to S03 (which keeps the authored text) and to the DecodeReport.
 
 #include "reflect/Reflect.h"
+#include "animation/ModelSubClips.h"
+#include "asset/PathOnlyGuids.h"
 
 #include <algorithm>
 #include <mutex>
@@ -57,6 +59,38 @@ namespace {
         ctx.report->skipped.push_back(std::move(record));
     }
 
+    // A plain path whose file's GUID the YAML has beside it as "<key>Guid" (asset/PathOnlyGuids.h). A ClipEntry's
+    // .anim has its GUID in the entry, so only its "<model>#<clip>" is one
+    bool isPathOnly(const FieldDesc& field) {
+        return field.assetForm == AssetForm::PathOnly || field.assetForm == AssetForm::TypedPath || field.assetForm == AssetForm::ClipEntry;
+    }
+
+    // What the path of such a field names, as far as its YAML differs by it; false: the value is no path of that kind
+    bool pathOnlyType(const FieldDesc& field, const YAML::Node& node, const std::string& value, AssetType& expected) {
+        expected = field.asset == AssetKind::AnimationClip ? AssetType::AnimationClip : AssetType::Unknown;
+        if (field.assetForm == AssetForm::ClipEntry) return anim::isSubClipReference(value);
+        if (field.assetForm != AssetForm::TypedPath) return true;
+        const YAML::Node type = node["type"];
+        return type && type.IsScalar() && (type.Scalar() == "image" || type.Scalar() == "font");
+    }
+
+    void encodePathGuid(const FieldDesc& field, const void* value, YAML::Node& node) {
+        AssetType expected;
+        const std::string& path = *static_cast<const std::string*>(value);
+        if (!pathOnlyType(field, node, path, expected)) return;
+        const Guid guid = PathOnlyGuids::forValue(path, expected);
+        if (!guid.isNull()) node[std::string(field.yamlKey) + "Guid"] = guid.str();
+    }
+
+    void decodePathGuid(const FieldDesc& field, const YAML::Node& node, const char* key, void* value, const DecodeContext& ctx) {
+        AssetType expected;
+        std::string& path = *static_cast<std::string*>(value);
+        const YAML::Node guid = node[std::string(key) + "Guid"];
+        if (!guid || !guid.IsScalar() || !pathOnlyType(field, node, path, expected)) return;
+        path = PathOnlyGuids::resolved(path, Guid::parse(guid.Scalar()), expected,
+                                       (ctx.component && *ctx.component ? std::string(ctx.component) + "." : std::string()) + field.name);
+    }
+
     void restoreDefault(const StructDesc& desc, const FieldDesc& field, void* value) {
         if (const void* def = defaultValue(desc, field)) field.ops->copy(value, def);
     }
@@ -103,6 +137,7 @@ YAML::Node reflect::encode(const StructDesc& desc, const void* owner, const Enco
             if (def && field.ops->equals && field.ops->equals(value, def, 0.0f)) continue;
         }
         encodeField(field, value, node, ctx);
+        if (isPathOnly(field)) encodePathGuid(field, value, node);
     }
     return node;
 }
@@ -134,6 +169,7 @@ void reflect::decode(const StructDesc& desc, const YAML::Node& node, void* owner
         } else if (ops->fromYaml) {
             read = ops->fromYaml(field, node[key], value, ctx, reason);
         }
+        if (read && isPathOnly(field)) decodePathGuid(field, node, key, value, ctx);
         if (!read) {
             skipRecord(ctx, field, node[key], reason);
             if (field.flags & OmitIfDefault) restoreDefault(desc, field, value);

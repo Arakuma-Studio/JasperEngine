@@ -7,6 +7,7 @@
 
 #include "NativeEngine.h"
 #include "AndroidTextInput.h"
+#include "LifecycleWaits.h"
 #include "HttpBackendAndroid.h"
 #include "MicrophoneAndroid.h"
 #include "MediaCodecBackend.h"
@@ -1623,6 +1624,7 @@ void NativeEngine::handleCommand(int32_t cmd) {
             // The window is going away -- kill the surface
             killSurface();
             mHasWindow = false;
+            jasperengine::android::releaseKeptWindows();
             break;
         case APP_CMD_GAINED_FOCUS:
             mHasFocus = true;

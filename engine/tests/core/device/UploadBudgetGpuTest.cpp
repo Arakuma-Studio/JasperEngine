@@ -4,7 +4,8 @@
 // Upload pacing on the real queue (spec S56 R8, AC3): queued textures larger than the budget are
 // created over several frames, the readiness token completes once the last one ran, the
 // cleanups of their data wait for them, and Engine::areScenesLoaded waits for the queue. A
-// synchronous load on the main thread keeps to the same budget (#1365).
+// synchronous load on the main thread keeps to the same budget (#1365). A queued command owns the
+// bytes it uploads (#1439).
 
 #include "Engine.h"
 #include "Scene.h"
@@ -17,15 +18,25 @@
 #include "texture/TextureData.h"
 
 #include "GpuEnvironment.h"
+#include "Readback.h"
 
 #include "sokol_gfx.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
+
+namespace jasperengine {
+    struct QueuedDataTestAccess {
+        static const SokolRenderCommand& last(){ return SokolCmdQueue::m_commands[SokolCmdQueue::m_pending_commands_index].back(); }
+    };
+}
 
 namespace UploadBudgetGpuTest_cpp {
 
@@ -91,6 +102,23 @@ namespace {
         EXPECT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
         Engine::removeScene(&scene);
         return bySetScene;
+    }
+
+    // `load` on a loading thread, its batch run by this one
+    template<class Load> void onALoadingThread(Load load){
+        std::atomic<bool> done{false};
+        std::thread loading([&](){
+            {
+                Engine::AsyncThreadScope scope;
+                load();
+            }
+            done.store(true);
+        });
+        while (!done.load())
+            SystemRender::executeQueue();
+        loading.join();
+        for (int frame = 0; frame < 4 || SystemRender::getDeferredUploadCount() > 0; frame++)
+            SystemRender::executeQueue();
     }
 
 }
@@ -170,6 +198,87 @@ TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsTexturesWithAVariantReady){
     ASSERT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
     EXPECT_EQ(expectOneTextureABudget(), 1u) << "the scene's own load made the first texture";
     Engine::removeScene(&other);
+}
+
+// A loading thread frees or changes what it queued before the main thread uploads it (a scene removed, a
+// mesh rebuilt): the four commands with data hold their own copy, with every level of an image
+TEST(UploadBudgetGpu, AQueuedCommandKeepsTheBytesItWasGiven){
+    JASPER_REQUIRE_GPU();
+    onALoadingThread([](){
+        const std::vector<uint8_t> want(64 + 16, 0x5A);
+        std::vector<uint8_t> bytes = want;
+        const auto kept = [&](const std::vector<sg_range>& ranges){
+            std::fill(bytes.begin(), bytes.end(), uint8_t(0));
+            size_t at = 0;
+            for (const sg_range& range : ranges){
+                EXPECT_EQ(std::memcmp(range.ptr, want.data() + at, range.size), 0) << "level of " << range.size << " bytes";
+                at += range.size;
+            }
+            bytes = want;
+        };
+        sg_buffer_desc bufferDesc = {};
+        bufferDesc.size = 64;
+        bufferDesc.usage.vertex_buffer = true;
+        bufferDesc.usage.immutable = true;
+        bufferDesc.data = {bytes.data(), 64};
+        const sg_buffer still = SokolCmdQueue::add_command_make_buffer(bufferDesc);
+        kept({QueuedDataTestAccess::last().make_buffer.desc.data});
+
+        bufferDesc.usage.immutable = false;
+        bufferDesc.usage.dynamic_update = true;
+        bufferDesc.data = {};
+        const sg_buffer dynamic = SokolCmdQueue::add_command_make_buffer(bufferDesc);
+        EXPECT_EQ(QueuedDataTestAccess::last().data, nullptr) << "nothing to copy";
+        SokolCmdQueue::add_command_update_buffer(dynamic, {bytes.data(), 64});
+        kept({QueuedDataTestAccess::last().update_buffer.data});
+
+        sg_image_desc imageDesc = {};
+        imageDesc.width = 4;
+        imageDesc.height = 4;
+        imageDesc.num_mipmaps = 2;
+        imageDesc.pixel_format = SG_PIXELFORMAT_RGBA8;
+        imageDesc.data.mip_levels[0] = {bytes.data(), 64};
+        imageDesc.data.mip_levels[1] = {bytes.data() + 64, 16};
+        const sg_image levels = SokolCmdQueue::add_command_make_image(imageDesc);
+        {
+            const sg_range* queued = QueuedDataTestAccess::last().make_image.desc.data.mip_levels;
+            kept({queued[0], queued[1]});
+        }
+        imageDesc.num_mipmaps = 1;
+        imageDesc.usage.dynamic_update = true;
+        imageDesc.data = {};
+        const sg_image changing = SokolCmdQueue::add_command_make_image(imageDesc);
+        sg_image_data data = {};
+        data.mip_levels[0] = {bytes.data(), 64};
+        SokolCmdQueue::add_command_update_image(changing, data);
+        kept({QueuedDataTestAccess::last().update_image.data.mip_levels[0]});
+
+        SokolCmdQueue::add_command_destroy_buffer(still);
+        SokolCmdQueue::add_command_destroy_buffer(dynamic);
+        SokolCmdQueue::add_command_destroy_image(levels);
+        SokolCmdQueue::add_command_destroy_image(changing);
+    });
+}
+
+// ...and the GPU has them: the pixels of a texture whose bytes the loading thread changed before its batch
+// was committed
+TEST(UploadBudgetGpu, ATexturesBytesChangedBeforeItsUploadArriveAsTheyWere){
+    JASPER_REQUIRE_GPU();
+    constexpr int side = 8;
+    TextureRender texture;
+    onALoadingThread([&texture](){
+        std::vector<uint8_t> pixels(side * side * 4, 0xC0);
+        void* data[1] = {pixels.data()};
+        size_t size[1] = {pixels.size()};
+        EXPECT_TRUE(texture.createTexture("upload-owned", side, side, ColorFormat::RGBA, TextureType::TEXTURE_2D, 1, data, size,
+                                          TextureFilter::NEAREST, TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE));
+        std::fill(pixels.begin(), pixels.end(), uint8_t(0x11));
+    });
+    ASSERT_TRUE(texture.isCreated());
+    std::vector<uint8_t> read;
+    ASSERT_TRUE(test::readTexture(texture, side, side, read));
+    EXPECT_EQ(read, std::vector<uint8_t>(side * side * 4, 0xC0));
+    texture.destroyTexture();
 }
 
 }  // namespace UploadBudgetGpuTest_cpp

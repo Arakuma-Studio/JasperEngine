@@ -23,7 +23,10 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
 ## Source formats
 
 - png, jpg, tga, bmp, gif, psd, hdr: stb_image. A psd gives its flattened (merged) image.
-- exr: tinyexr, in the editor only; a float source, imported as `hdr`.
+- exr: tinyexr, in the editor only; a float source, imported as `hdr`. An export cooks the ones a
+  scene, prefab, material or other asset refers to, a string of a script or JSON file names, or
+  Always Include matches; the rest stay out. A path a script builds counts when it names a folder
+  below the assets folder (docs/shipping.md); any other needs Always Include.
 - tif, tiff: the editor's baseline TIFF reader (`editor/texture/TiffReader.h`). It reads the
   first image of the file, stored in strips or tiles, uncompressed or LZW, Deflate or PackBits
   (Predictor 2 too), 8 or 16 bits per sample, grey or RGB with an optional alpha (premultiplied
@@ -68,14 +71,28 @@ Normal maps are stored with two channels on every platform. The built-in shaders
 normal map should call it too.
 
 HDR textures (`.hdr`, `.exr`) are stored display-encoded (`pow(c, 1/2.2)`, negative values as 0), as
-the built-in shaders expect every colour. A `@texture ... linear` line and `srgb: false` do not change
-that. A custom shader that reads one as data (a depth, position or motion map) gets the file's values
-back with `pow(c.rgb, vec3(2.2))`, values above 1 included. It does not get back:
-- negative values: store them moved and scaled into 0 or more;
-- values between two texels: the GPU filters the encoded values, so a blend across a hard edge comes
-  out lower than the file's own mean. `texelFetch` reads one texel. Mipmaps are averaged from the
-  file's values before the encoding;
-- what the compression rounds off: `quality: none` keeps half floats.
+the built-in shaders expect every colour; `srgb: false` does not change that. A shader's
+`@texture ... linear` slot reads a second version instead, with **the file's values** (a depth, position
+or motion map), so the shader has nothing to decode and the GPU filters the real values.
+
+- **Which version loads** is the slot's word, each time it binds. An image in both kinds of slot is two
+  GPU textures, and a build ships two files of it. An image in one kind ships one.
+- **An image the build sees no use of** (only a script or a bundle loads it), or one that Always Include
+  matches, ships both versions when a shader of the project has a `linear` slot. When a build has only
+  the other version of an image a slot asks for, that one shows and the Console names the image once,
+  whatever draws it: use the image in a material, or add it to Always Include.
+- **Format:** RGB9E5 (4 bytes a texel) at quality low and normal, RGBA16F (8 bytes) at high and none, on
+  every platform. An image with negative values or an alpha channel is RGBA16F at any quality. A format
+  chosen by hand wins, with a warning when it drops a sign or the alpha. The editor shows RGBA16F.
+- **RGB9E5 shares one exponent** between red, green and blue, so a channel is exact to about 1/512 of the
+  largest one. A position of (100, 0.3, 2) comes back up to 0.13 off in each channel. For positions use
+  quality high, or keep the values near the origin.
+- **Half floats end at 65504.** A larger value, or infinity, becomes 65504, and a NaN becomes 0; the cook
+  warns with the number of texels.
+- **A shader that already has `linear` and `pow(c.rgb, vec3(2.2))`** now decodes twice: remove the `pow`.
+- **A Visual Effect's Pattern Texture** is read by a `linear` slot, so a `.hdr` or `.exr` there shows its
+  own values, darker below 1 than before. For the earlier look, save it as an 8-bit image, or as an
+  image with `pow(c, 1/2.2)` applied.
 
 Textures the CPU reads are never block-compressed: terrain height and density maps, colour
 grading LUTs, spot light masks and anything marked Read/Write cook to R16 (16-bit sources), R8

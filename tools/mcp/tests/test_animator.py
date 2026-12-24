@@ -15,6 +15,7 @@ with tools/fixtures/b-rig's b_rig_proxy.gltf (B- names) copied in."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import os
@@ -167,10 +168,12 @@ async def test_all_or_nothing_and_undo(ed: Editor):
 
 
 async def test_assign_and_inspect(ed: Editor):
-    await ed.call("add_component", entity="Hero", component="animator", values={"animator": {"controller": CONTROLLER}})
-    got = await ed.call("get_animator", entity="Hero")
+    # asked right behind the assignment: the clips are still loading, and the answer waits for them
+    _, got = await asyncio.gather(
+        ed.call("add_component", entity="Hero", component="animator", values={"animator": {"controller": CONTROLLER}}),
+        ed.call("get_animator", entity="Hero"))
     ed.check_eq(got["controller"], CONTROLLER, "the controller is assigned")
-    ed.check(got.get("rig", {}).get("humanoid") is True, f"the hero is a humanoid: {json.dumps(got.get('rig'))[:500]}")
+    ed.check(got.get("rig", {}).get("humanoid") is True, f"the hero is a humanoid: {json.dumps(got)[:500]}")
     clips = got.get("rig", {}).get("clips", [])
     ed.check(clips and all(c.get("loaded") for c in clips), f"every clip loads: {json.dumps(clips)[:800]}")
     ed.check(not got.get("bind_error") and not got.get("controller_error"), f"no error: {json.dumps(got)[:800]}")
@@ -193,6 +196,12 @@ async def test_edit_preview_restores(ed: Editor):
     pose = await ed.call("sample_animation_pose", entity="Hero", bones=["left_hand", "right_foot", "nope"])
     ed.check("left_hand" in pose["bones"] and "right_foot" in pose["bones"], f"slot names resolve: {json.dumps(pose)[:600]}")
     ed.check_eq(pose.get("unknown_bones"), ["nope"], "an unknown bone is listed")
+    # its model changes on disk: the preview lasts through the load, and the next call goes on with it
+    model = ed.project / "assets" / "models" / "hero_tpose.gltf"
+    model.write_text(model.read_text() + "\n")
+    await ed.call("sync_files")
+    r = await ed.call_raw("control_animator", {"entity": "Hero", "parameters": {"Speed": 0}})
+    ed.check(not r.is_error, f"the preview goes on after its model reloads: {r.text[:600]}")
     await ed.call("control_animator", entity="Hero", preview="stop")
     ed.check(approx(await local_rotation(ed, arm), rest, 1e-5), "stop restores the scene")
     # sample in edit mode: a state at a time, the scene untouched

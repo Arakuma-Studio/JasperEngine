@@ -171,7 +171,8 @@ jasperengine_add_test_target(jasperengine-core-tests
         ${CMAKE_CURRENT_SOURCE_DIR}/animation/AnimTestEnvironment.cpp
         # the vertex animation tests' asset root, and their asset and GLB fixtures
         ${CMAKE_CURRENT_SOURCE_DIR}/vat/VatTestEnvironment.cpp
-    # (platform/android: the soft keyboard's text conversions, plain C++, AndroidTextInputTest)
+    # (platform/android: the soft keyboard's text conversions, plain C++, AndroidTextInputTest,
+    # and the lifecycle waits, AndroidLifecycleWaitsTest)
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/noise ${CMAKE_CURRENT_BINARY_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/android
         # WebKeyMap.h, the web platform's key map (plain C++)

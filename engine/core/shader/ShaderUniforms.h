@@ -127,6 +127,7 @@ namespace jasperengine{
         int source = -1;      // index in the object's shaderTextures, -1: the default texture
         int fallback = 0;     // ShaderTextureDefault
         bool cube = false;    // declared as a textureCube
+        bool fileValues = false;   // ShaderManifestTexture::readsFileValues
     };
 
     // A manifest @palette a loaded shader reads (a feature of it is on): its two texture slots,

@@ -15,6 +15,7 @@
 #include "asset/AssetTypes.h"
 #include "asset/ContentHash.h"
 #include "asset/ModelSubAssets.h"
+#include "asset/PathOnlyGuids.h"
 #include "asset/TextReferences.h"
 #include "util/AssetDatabase.h"
 #include "util/SafeWrite.h"
@@ -1178,6 +1179,7 @@ TEST(AssetRefSchema, VisitorRewritesAndFlags) {
 // An Animation Player's clip entries are references (Find References, Missing Assets, renames):
 // an .anim by GUID and path, a sub-clip by its model's path, the clip part kept
 TEST(AssetRefSchema, AnimationPlayerClipEntries) {
+    PathOnlyGuids::clear(); // no project is open: nothing says which file the model is
     EntityRegistry registry;
     const Entity entity = registry.createEntity();
     AnimationPlayerComponent player;

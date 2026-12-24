@@ -5,6 +5,7 @@
 
 #include "io/AtomicFile.h"
 #include "texture/CookedTextures.h"
+#include "texture/TextureData.h"
 #include "util/FileUtils.h"
 
 #include "miniz.h"
@@ -155,6 +156,10 @@ void BuildReport::addTree(const fs::path& root, const std::map<std::string, std:
     }
 }
 
+std::string BuildReport::sourceAsset(const std::string& source){
+    return TextureData::isFileValuesPath(source) ? TextureData::parseSvgScalePath(source) : source;
+}
+
 std::map<std::string, std::pair<std::string, uint64_t>> BuildReport::cookedTextures(const fs::path& assetsDir, const fs::path& sourceAssets){
     std::map<std::string, std::pair<std::string, uint64_t>> out;
     std::error_code ec;
@@ -175,7 +180,8 @@ std::map<std::string, std::pair<std::string, uint64_t>> BuildReport::cookedTextu
                 continue;
             const std::string file = std::string("assets/") + CookedTextures::kCookedDir + "/" + it->path().filename().string() + "/" +
                                      value.value("file", std::string());
-            out[file] = {source, (uint64_t)fs::file_size(sourceAssets / FileUtils::pathFromUtf8(source), ec)};
+            const uintmax_t bytes = fs::file_size(sourceAssets / FileUtils::pathFromUtf8(sourceAsset(source)), ec);
+            out[file] = {source, ec ? 0 : (uint64_t)bytes};
         }
     }
     return out;
@@ -185,7 +191,7 @@ namespace {
 
     // the asset a file ships when its entry names none: a cooked file's source, assets/<rel>'s <rel>
     std::string impliedReportAsset(const BuildReportFile& file){
-        if (!file.source.empty()) return file.source;
+        if (!file.source.empty()) return BuildReport::sourceAsset(file.source);
         return file.path.rfind("assets/", 0) == 0 ? file.path.substr(7) : std::string();
     }
 

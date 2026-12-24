@@ -448,6 +448,7 @@ TextureProcessing ResolvedTextureSettings::processing() const{
     p.keepSourceChannels = cpuReadable;
     p.strategy = strategy;
     p.cube = shape == TextureShape::Cube;
+    p.fileValues = fileValues;
     return p;
 }
 
@@ -488,6 +489,8 @@ std::string ResolvedTextureSettings::canonical() const{
         out << ",\"convolution\":\"" << textureConvolutionName(convolution) << "\"";
     if (cpuCopy)
         out << ",\"cpuCopy\":1";
+    if (fileValues)
+        out << ",\"fileValues\":1";
     out << "}";
     return out.str();
 }

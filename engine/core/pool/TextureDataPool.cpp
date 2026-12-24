@@ -12,6 +12,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "io/FileData.h"
 #include "thread/ResourceProgress.h"
 #include "render/SystemRender.h"
@@ -126,6 +127,10 @@ namespace {
     // a 2048 px level to BC7 is well under a millisecond in desktop Chrome)
     constexpr double kBasisFrameSliceMs = 4.0;
     constexpr uint32_t kBasisBandRows = 32;
+
+    // How many updates a generator's finished pixels wait for a Texture to claim them. Dropping them
+    // costs one more job if a Texture that isn't drawn every frame asks again.
+    constexpr uint32_t kUnclaimedUpdates = 600;
 
     bool transcodeOnMainThread(){
         return jobs::hasSystem() && jobs::system().isSingleThreaded();
@@ -465,11 +470,25 @@ bool TextureDataPool::isCpuRead(const std::string& id){
     return cpuReaders().counts.count(id) > 0;
 }
 
-void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+namespace {
+    std::shared_mutex& pixelReadMutex(){
+        static std::shared_mutex* mutex = new std::shared_mutex();
+        return *mutex;
+    }
+}
+
+TextureDataPool::PixelReadScope::PixelReadScope(): lock(pixelReadMutex()){
+}
+
+bool TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+    // (never waited for: the reader may be copying a large image)
+    std::unique_lock<std::shared_mutex> reads(pixelReadMutex(), std::try_to_lock);
+    if (!reads.owns_lock())
+        return false;
     std::lock_guard<std::mutex> lock(entriesMutex());
-    if (cpuReaders().counts.count(id))
-        return;
-    TextureData::cleanupTexture(&data->at(face));
+    if (!cpuReaders().counts.count(id))
+        TextureData::cleanupTexture(&data->at(face));
+    return true;
 }
 
 void TextureDataPool::setEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data){
@@ -556,6 +575,37 @@ size_t TextureDataPool::getPendingReplacementCount(std::string* describe){
     return counter ? counter(describe) : 0;
 }
 
+namespace {
+    // A build that ships neither the asked version of a float image nor its source: its other version (an
+    // image nothing seen by the build names, loaded by a script or a bundle). Said once per image, as it
+    // loads, so whatever draws it says so and a frame costs nothing
+    bool findOtherVersion(const std::string& path, CookedTextureEntry& entry){
+        const std::string clean = TextureData::parseSvgScalePath(path);
+        if (!TextureData::isFloatImagePath(clean) || CookedTextures::hasProvider())
+            return false;
+        const bool wantsValues = TextureData::isFileValuesPath(path);
+        if (!CookedTextures::find(wantsValues ? clean : TextureData::buildFileValuesPath(clean), entry))
+            return false;
+        // the source ships too (Ship Source): read as the version asked for
+        std::string extension = clean.substr(clean.rfind('.'));
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+        if ((extension == ".hdr" || TextureData::hasFloatDecoder(extension)) && ContentFiles::exists(CookedTextures::normalize(clean)))
+            return false;
+        static std::mutex warnedMutex;
+        static std::set<std::string> warned;
+        std::lock_guard<std::mutex> lock(warnedMutex);
+        if (warned.insert(path).second){
+            if (wantsValues)
+                Log::warn("Texture %s: a shader's linear slot reads its file values and the build has only the display-encoded version, "
+                          "so it reads too light there. Set it in a material the build sees, or add it to Always Include", clean.c_str());
+            else
+                Log::warn("Texture %s: the build has only its file values, for a shader's linear slot, so it shows too dark here. "
+                          "Add it to Always Include to ship both versions", clean.c_str());
+        }
+        return true;
+    }
+}
+
 std::vector<CookedTextureEntry> TextureDataPool::findCooked(const std::array<std::string, 6>& paths, size_t numFaces){
     std::vector<CookedTextureEntry> entries;
     bool singleFile = !paths[0].empty();
@@ -565,7 +615,7 @@ std::vector<CookedTextureEntry> TextureDataPool::findCooked(const std::array<std
     for (size_t f = 0; f < files; f++){
         CookedTextureEntry entry;
         if (paths[f].empty() || TextureData::hasSvgExtension(TextureData::parseSvgScalePath(paths[f]).c_str()) ||
-            !CookedTextures::find(paths[f], entry))
+            (!CookedTextures::find(paths[f], entry) && !findOtherVersion(paths[f], entry)))
             return {};
         // a single-file cube is cooked as a cube; six files as six 2D faces
         if ((singleFile && numFaces == 6) != (entry.faces == 6))
@@ -606,6 +656,8 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     else if (Engine::getTextureStrategy() == TextureStrategy::RESIZE)
         processing.strategy = TextureSizeStrategy::Resize;
 
+    processing.fileValues = TextureData::isFileValuesPath(path);
+
     std::vector<const TextureData*> faces;
     for (size_t f = 0; f < numFaces; f++)
         faces.push_back(&data[f]);
@@ -619,7 +671,7 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
 
     // CPU readers of a float or normal cube (IBL) read a 256 px RGBA8 copy
     std::shared_ptr<std::array<TextureData,6>> cpuCopy;
-    if (numFaces == 6 && prepared.layout != PreparedTexture::Layout::RGBA8){
+    if (numFaces == 6 && prepared.layout != PreparedTexture::Layout::RGBA8 && !prepared.fileValues){
         cpuCopy = std::make_shared<std::array<TextureData,6>>();
         int level = 0;
         while (level + 1 < prepared.levelCount() && std::max(prepared.faces[0][level].width, prepared.faces[0][level].height) > 256)
@@ -664,7 +716,7 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     out.setLogicalSize(prepared.logicalWidth, prepared.logicalHeight);
     uint32_t flags = (prepared.hasAlpha ? TEXTURE_FLAG_ALPHA : 0) | (numFaces == 6 ? TEXTURE_FLAG_CUBE : 0) |
                      (prepared.layout == PreparedTexture::Layout::RG8 ? TEXTURE_FLAG_NORMAL_RG : 0) |
-                     (prepared.layout == PreparedTexture::Layout::RGBAF ? TEXTURE_FLAG_DISPLAY_ENCODED : 0) |
+                     (prepared.layout == PreparedTexture::Layout::RGBAF && !prepared.fileValues ? TEXTURE_FLAG_DISPLAY_ENCODED : 0) |
                      (cpuReadable ? TEXTURE_FLAG_CPU_READABLE : 0);
     out.setFlags(flags);
     out.setDroppedLevels(0, out.getLevels().empty() ? 1 : (int)out.getLevels().size());
@@ -900,6 +952,7 @@ TextureLoadResult TextureDataPool::loadGenerated(const std::string& id) {
         return result;
     }
     pending->second.asked = requestEpoch;
+    pending->second.unaskedUpdates = 0;
     if (!pending->second.task.isReady()) {
         result.state = ResourceLoadState::Loading;
         return result;
@@ -1552,7 +1605,29 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
     noteResident(id, *shared, result.cooked);
 }
 
+void TextureDataPool::dropUnclaimed(){
+    const auto unclaimed = [](const auto& build){ return build.second.generated && build.second.task.isReady(); };
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (std::none_of(pendingBuilds.begin(), pendingBuilds.end(), unclaimed))
+            return;
+    }
+    // asked without the lock. While the scenes load, what waits for its pixels may not ask yet
+    if (!Engine::areScenesLoaded(false))
+        return;
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    for (auto it = pendingBuilds.begin(); it != pendingBuilds.end();){
+        if (!unclaimed(*it) || ++it->second.unaskedUpdates < kUnclaimedUpdates){
+            ++it;
+            continue;
+        }
+        discardPending(it->first, it->second, false);
+        it = pendingBuilds.erase(it);
+    }
+}
+
 void TextureDataPool::update(){
+    dropUnclaimed();
     std::vector<std::string> finished;
     {
         std::lock_guard<std::mutex> lock(cacheMutex);

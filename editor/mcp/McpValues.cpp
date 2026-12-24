@@ -503,6 +503,27 @@ bool nameListedRotations(const reflect::StructDesc& desc, YAML::Node node, const
     return true;
 }
 
+// The "<key>Guid" beside the plain paths of a component's encoding (asset/PathOnlyGuids.h), dropped: a call sets
+// paths, and a GUID it was given with a list read back would win over the path the call changed
+void dropPathGuids(const reflect::StructDesc& desc, YAML::Node node) {
+    if (!node.IsMap()) return;
+    for (const reflect::FieldDesc& field : desc.fields) {
+        if (field.assetForm == reflect::AssetForm::PathOnly || field.assetForm == reflect::AssetForm::TypedPath ||
+            field.assetForm == reflect::AssetForm::ClipEntry) {
+            node.remove(std::string(field.yamlKey) + "Guid");
+            for (const char* alias : field.aliases) node.remove(std::string(alias) + "Guid");
+        }
+        if (!field.structDesc) continue;
+        const YAML::Node& read = node;
+        const YAML::Node value = read[field.yamlKey];
+        if (!value) continue;
+        if (field.kind == reflect::Kind::Struct) dropPathGuids(*field.structDesc, value);
+        if (field.kind == reflect::Kind::Array && value.IsSequence()) {
+            for (size_t i = 0; i < value.size(); i++) dropPathGuids(*field.structDesc, value[i]);
+        }
+    }
+}
+
 // The options of a component enum: its table's MCP tokens and labels, in the Inspector's order,
 // hidden values left out (docs/specs/S08-reflection.md R5); `mask` keeps the values a field offers
 const EnumOptions& tableOptions(const reflect::EnumDesc& desc, uint64_t mask = 0) {
@@ -5326,6 +5347,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                             propertyNamesText(scene, entity, component) + " (custom ones also by their scene-file keys, see get_entity detail=\"yaml\").";
                     return false;
                 }
+                if (const reflect::ComponentDesc* desc = reflect::find(component)) dropPathGuids(desc->body, value);
                 if (component == ComponentType::AnimationPlayerComponent) {
                     std::string why;
                     const AnimationPlayerComponent* current = scene->scene->findComponent<AnimationPlayerComponent>(entity);

@@ -442,7 +442,14 @@ for agents). Prepare and Finalize are main thread time; Wave is the wall time of
 `.controller` and `.mask` are JSON version 2, `.montage` version 1 (`"format":
 "jasperengine.controller"`, `"version"`, a `guid`), written in a canonical order with unknown keys
 kept. They are assets with GUIDs: references follow renames and moves, and renaming a clip
-rewrites the controllers and montages that use it.
+rewrites the controllers and montages that use it. So does opening the project after a clip, a mask or a
+model was renamed outside the editor (the Console names the files it wrote).
+
+A model's clip (`hero.gltf#Walk`) is a path without a GUID in these files. If the model was renamed
+outside the editor and the project is opened without its `.jasperengine` cache (a fresh clone), the
+controller keeps the old path, while the scenes' Clip Overrides follow the model: an override of that
+clip no longer applies. Set the clip again in the controller, or open the project once where the model
+was renamed, before you commit.
 
 Version 1 files load converted: the Animator's earlier masks (true / false body parts, exact
 paths) and the controllers and masks of the Animation Player's former controller support (flat
