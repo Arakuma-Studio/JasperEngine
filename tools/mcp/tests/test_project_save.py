@@ -553,7 +553,7 @@ async def test_save_all_migrated(ed: Editor):
     scene_file.write_text("")
     r = await ed.call_raw("save_scene", {"all": True, "migrated": True})
     ed.check_eq(scene_file.read_text(), "", f"the empty file is left as it is: {r.text[:300]}")
-    ed.check("OpenOld" in r.text or "is empty" in r.text, f"and reported: {r.text[:300]}")
+    ed.check("Cannot reload Old: its file is empty" in r.text, f"and reported, as the upgrade's own refusal: {r.text[:300]}")
     scene_file.write_text(older.replace("name: Lamp", "name: Renamed outside", 1))
     await ed.call("save_scene", all=True, migrated=True)
     ed.check(version(scene_file) > 0, "the new file is upgraded")
