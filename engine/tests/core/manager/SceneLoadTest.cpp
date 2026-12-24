@@ -665,4 +665,48 @@ TEST_F(SceneLoad, ABuildStoppedByASwitchEndsOnlyItsOwnProgress){
     TextureDataPool::remove(id);
 }
 
+// #1525: a Texture that goes while a job makes its pixels cannot take them back from the pool
+// (another may wait for the same id): finished and not asked for again, they go after a while. Asked
+// for meanwhile, they are claimed and not made twice
+TEST_F(SceneLoad, MadePixelsNobodyClaimsAreDropped){
+    GatedImages images;
+    images.add("scene-load-unclaimed", 1);
+    images.add("scene-load-claimed", 1);
+    images.release();
+    for (const std::string& id : images.ids){
+        Texture gone;
+        gone.setId(id);
+        ASSERT_EQ(gone.load().state, ResourceLoadState::Loading);
+        TextureLoadTestAccess::wait(id);
+        gone.destroy();
+    }
+    // not while the scene loads
+    addPoints(placeholder, "Rock");
+    ASSERT_FALSE(Engine::areScenesLoaded(false));
+    for (int i = 0; i < 700; i++)
+        TextureDataPool::update();
+    EXPECT_TRUE(TextureLoadTestAccess::pending(images.ids[0])) << "dropped while the scene was loading";
+    setAllLoaded(placeholder);
+    ASSERT_TRUE(Engine::areScenesLoaded(false)) << Engine::describeNotLoaded();
+    for (int i = 0; i < 300; i++)
+        TextureDataPool::update();
+    Texture claimed;
+    claimed.setId(images.ids[1]);
+    EXPECT_EQ(claimed.load().state, ResourceLoadState::Finished);
+    for (int i = 0; i < 600; i++)
+        TextureDataPool::update();
+
+    EXPECT_FALSE(TextureLoadTestAccess::pending(images.ids[0])) << "the pool keeps pixels nobody asks for";
+    EXPECT_EQ(images.madeCount(), 2);
+    // dropped, not lost: asked for again, they are made again
+    Texture late;
+    late.setId(images.ids[0]);
+    ASSERT_EQ(late.load().state, ResourceLoadState::Loading);
+    TextureLoadTestAccess::wait(images.ids[0]);
+    EXPECT_EQ(late.load().state, ResourceLoadState::Finished);
+    EXPECT_EQ(images.madeCount(), 3);
+    late.destroy();
+    claimed.destroy();
+}
+
 }  // namespace SceneLoadTest_cpp

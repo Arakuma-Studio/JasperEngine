@@ -1341,8 +1341,12 @@ namespace jasperengine::editor{
         // what resolveSceneRecovery restored, until the scene it belongs to holds it (T6 R77)
         std::vector<std::shared_ptr<VoxelAsset>> restoredVoxelAssets;
 
-        // loadProject: false when another live editor holds the project and the host says no
-        bool takeProjectLock(const std::filesystem::path& path);
+        // loadProject: false when another live editor holds the project and the host says no.
+        // `left` gets the lock of the project this one had open, for what is still to write there
+        // (without it that lock ends here)
+        bool takeProjectLock(const std::filesystem::path& path, std::unique_ptr<io::ScopedFileLock>* left = nullptr);
+        // endProjectSession up to the lock: the files the open project is still owed
+        void finishProjectSession(bool keepBackups, bool quick);
         // R12: the temps of dead processes into .jasperengine/backup/orphans
         void sweepOrphanedTemporaryFiles();
         // loadScene: the bytes to load instead of the file's (Restore), false to load the file
@@ -1830,7 +1834,7 @@ namespace jasperengine::editor{
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified
-        // savedAt: the save's stamp, taken when its text was made (0: now)
+        // savedAt: the save's stamp, taken when it was encoded (0: now)
         void markSceneSaved(SceneProject* sceneProject, uint64_t savedAt = 0);
         bool saveSceneForPlayStartup(SceneProject* sceneProject);
         bool writeSceneToPath(uint32_t sceneId, const std::filesystem::path& path, bool stopTransientPreviews = true,
@@ -1965,6 +1969,15 @@ namespace jasperengine::editor{
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
         void cookWhatSavesLeft(bool discardPrefabs);
+        // What a cook of a scene from its file reads, as one number: equal numbers, equal cooked files.
+        // 0 when that cannot be told (the file list not vouched for, Excluded Folders, an assets or Lua
+        // folder outside the project). Main thread
+        uint64_t cookInputs();
+        // cookInputs() when prepareScriptBuild last cooked each open scene (by scene id) and the build's
+        // prefabs: equal now, their cooked files are current (#1489). A write of such a file by anything
+        // else drops its entry. Of this session alone: the first script build cooks every open scene
+        std::map<uint32_t, uint64_t> scriptBuildCooks;
+        uint64_t scriptBuildPrefabs = 0;
         // The prefabs a cook read with changes their files did not have (their own cooked files and those
         // of the scenes that use them hold them): until the prefab is saved, whether the changes stay
         // or are undone. The session's end reads what their files hold and adds the scenes to cook
@@ -2131,7 +2144,8 @@ namespace jasperengine::editor{
         void updateSceneCppScripts(SceneProject* sceneProject);
         // Writes what a C++ build of the scripts needs (scene and prefab sources, the generated
         // CMakeLists.txt), as Play does before it builds, without playing: the C++ script lists
-        // of the loaded scenes are collected again first. Returns the scripts the build compiles.
+        // of the loaded scenes are collected again first. An open scene is cooked again only when
+        // something its cook reads changed. Returns the scripts the build compiles.
         // Main thread, not while playing (MCP compile_scripts).
         std::vector<SceneScriptSource> prepareScriptBuild();
 
@@ -3068,9 +3082,9 @@ namespace jasperengine::editor{
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
-        // A clean end of the session (project switch, quit): this process's backups are
-        // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
-        // offers them), the lock released
+        // A clean end of the session (a new project, quit; loadProject does the same for the project
+        // it leaves): this process's backups are deleted (R16) unless keepBackups (a stop by signal
+        // with unsaved changes: the next open offers them), the lock released
         // (quick, for a stop by signal: whoever sent it waits, so what was cooked with a prefab's unsaved
         // changes stays until the next cook)
         void endProjectSession(bool keepBackups = false, bool quick = false);
