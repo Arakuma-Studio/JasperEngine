@@ -12,6 +12,7 @@
 
 #include "Out.h"
 #include "Scene.h"
+#include "animation/AnimatorAssetDocument.h"
 #include "animation/AnimatorAssetIO.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetOps.h"
@@ -226,6 +227,85 @@ TEST_F(PathOnlyGuids, AFileRenamedBeforeAFirstOpenIsFollowedByItsControllerToo) 
     EXPECT_EQ(logged(before, "updated in: assets/anim/hero.controller"), 1u) << "the file it wrote is named";
     EXPECT_EQ(paths()[0], "anim/Sprint.anim");
     EXPECT_EQ(controllerClips(), (std::set<std::string>{"anim/Sprint.anim", "models/hero.gltf#Walk"}));
+}
+
+// #1532: a controller and a montage have the model's GUID beside its clip from their next change on
+TEST_F(PathOnlyGuids, AModelRenamedBeforeAFirstOpenIsFollowedByItsControllerAndMontage) {
+    using Document = AnimatorAssetDocument;
+    std::string error;
+    {
+        const auto controller = Document::open(project.get(), "assets/anim/hero.controller", &error);
+        ASSERT_TRUE(controller) << error;
+        anim::ControllerDef changed = controller->controller();
+        changed.layers[0].machine.states[1].speed = 2.0f;
+        ASSERT_TRUE(controller->commit(changed, "Speed", "", &error)) << error;
+        const auto montage = Document::create(project.get(), "assets/anim/wave.montage", Document::Kind::Montage, "Create Montage", &error);
+        ASSERT_TRUE(montage) << error;
+        anim::MontageDef clip = montage->montage();
+        clip.clip.path = "models/hero.gltf#Wave";
+        ASSERT_TRUE(montage->commit(clip, "Clip", "", &error)) << error;
+    }
+    const std::string model = project->getAssetDatabase().getGuid("assets/models/hero.gltf");
+    ASSERT_FALSE(model.empty());
+    for (const char* file : {"assets/anim/hero.controller", "assets/anim/wave.montage"}) {
+        EXPECT_NE(text(file).find("\"model\": {\"path\": \"models/hero.gltf\", \"guid\": \"" + model + "\"}"), std::string::npos) << text(file);
+    }
+    save();
+    closeEditor();
+    for (const char* suffix : {"", ".meta"}) fs::rename(abs(std::string("assets/models/hero.gltf") + suffix), abs(std::string("assets/models/villain.gltf") + suffix));
+    fs::remove_all(abs(".jasperengine"));
+    openEditor();
+    EXPECT_EQ(paths()[2], "models/villain.gltf#Walk");
+    EXPECT_EQ(controllerClips(), (std::set<std::string>{"anim/Run.anim", "models/villain.gltf#Walk"})) << "the text the override is compared with";
+    EXPECT_EQ(anim::parseMontage(text("assets/anim/wave.montage")).data.clip.path, "models/villain.gltf#Wave");
+}
+
+// The game loads a model's clip by its path. So the model that ships, the one reported missing and the one an
+// open keeps are the path's, also with the `model` of another path or of a file that is elsewhere now
+TEST_F(PathOnlyGuids, AControllersModelIsTheOneItsPathNames) {
+    const std::string hero = project->getAssetDatabase().getGuid("assets/models/hero.gltf");
+    ASSERT_FALSE(hero.empty());
+    const auto controller = [&](const std::string& path, const std::string& modelPath) {
+        anim::ControllerDef def;
+        anim::LayerDef layer;
+        layer.name = "Base";
+        anim::StateDef state;
+        state.name = "Walk";
+        state.motion.clip.path = path + "#Walk";
+        state.motion.clip.modelPath = path;
+        state.motion.clip.modelGuid = hero;
+        layer.machine.states = {state};
+        layer.machine.defaultState = "Walk";
+        def.layers = {layer};
+        std::string document = anim::writeController(def);
+        const std::string stored = "\"model\": {\"path\": \"";
+        const size_t at = document.find(stored + path);
+        EXPECT_NE(at, std::string::npos) << document;
+        document.replace(at + stored.size(), path.size(), modelPath);
+        dir.write("assets/anim/edited.controller", document);
+        project->refreshAssetDatabase(true);
+        project->getAssetIndex().waitUntilReady();
+    };
+    dir.write("assets/models/villain.gltf", "{\"asset\": {\"version\": \"2.0\"}}");
+    // the path edited by hand, its `model` not
+    controller("models/villain.gltf", "models/hero.gltf");
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    settings.alwaysInclude = {"assets/anim/edited.controller"};
+    project->setAssetStripping(settings);
+    EXPECT_EQ(AssetStrippingPlan::make(*project).leftOutReason("assets/models/villain.gltf"), "");
+    save();
+    closeEditor();
+    fs::remove_all(abs(".jasperengine"));
+    openEditor();
+    EXPECT_NE(text("assets/anim/edited.controller").find("models/villain.gltf#Walk"), std::string::npos) << text("assets/anim/edited.controller");
+    // the path names nothing, the GUID a file: the clip doesn't play, and that is said
+    controller("models/gone.gltf", "models/gone.gltf");
+    MissingAssetTracker& tracker = project->getMissingAssets();
+    tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
+    size_t missing = 0;
+    for (const MissingAssetTracker::Group& group : tracker.getGroups()) missing += group.lastPath == "assets/models/gone.gltf";
+    EXPECT_EQ(missing, 1u);
 }
 
 TEST_F(PathOnlyGuids, AFileRenamedWithTheSceneOpenIsFollowedAndUndone) {

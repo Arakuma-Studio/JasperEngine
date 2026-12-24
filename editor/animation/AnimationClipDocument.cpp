@@ -509,11 +509,11 @@ std::vector<ClipHintEdit> jasperengine::editor::remapClipHints(Project* project,
             bool changed = false;
             anim::visitControllerRefs(parsed.data, [&](anim::AnimatorAssetRef& ref, const std::string&){ changed |= remapRef(ref); });
             if (!changed) continue;
-            newText = anim::writeController(parsed.data);
+            newText = AnimatorAssetDocument::textOf(parsed.data);
         }else{
             anim::MontageParseResult parsed = anim::parseMontage(text);
             if (!parsed.ok || !remapRef(parsed.data.clip)) continue;
-            newText = anim::writeMontage(parsed.data);
+            newText = AnimatorAssetDocument::textOf(parsed.data);
         }
         if (newText == text) continue;
         if (!FileUtils::writeFileReplacing(file, newText)){
