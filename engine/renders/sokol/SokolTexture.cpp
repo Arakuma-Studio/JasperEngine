@@ -479,9 +479,14 @@ bool SokolTexture::createTexture(
         image = sg_make_image(image_desc);
     }
     trackImage(image, image_desc, false, false);
-    // sg_make_image has read them, and a queued command has its own copy
-    std::free(combined);
-    std::free(converted);
+    // must come after image creation: in the synchronous path scheduleCleanup
+    // frees immediately, and the data is only consumed inside sg_make_image
+    if (combined){
+        SystemRender::scheduleCleanup(std::free, combined);
+    }
+    if (converted){
+        SystemRender::scheduleCleanup(std::free, converted);
+    }
     if (Engine::isAsyncThread()){
         sampler = SokolCmdQueue::add_command_make_sampler(sampler_desc);
     }else{
@@ -599,8 +604,10 @@ bool SokolTexture::createTextureLevels(
         image = sg_make_image(imageDesc);
         sampler = sg_make_sampler(samplerDesc);
     }
-    // sg_make_image has read it, and a queued command has its own copy
-    std::free(converted);
+    // after the image: the synchronous path frees at once, and sg_make_image consumed the data
+    if (converted){
+        SystemRender::scheduleCleanup(std::free, converted);
+    }
     trackImageBytes(image, bytes);
     createTextureView(label.c_str());
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;

@@ -426,7 +426,7 @@ TEST(TextureDataPoolThreadsGpu, TheRenderQueuesCleanupsComeFromAnotherThreadDuri
     strand.join();
     for (int frame = 0; frame < 8; frame++)
         SystemRender::executeQueue();
-    EXPECT_GT(ran.load(), 0);
+    EXPECT_EQ(ran.load(), 200 * 32) << "the last batch's too, though no batch follows it";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -534,12 +534,10 @@ TEST(TextureDataPoolThreadsGpu, AMainThreadUploadLeavesThePixelsALoadingThreadIs
     onMain.setId(id);
     TextureRender* made = onMain.getRender(nullptr);
     EXPECT_TRUE(made && made->isCreated());
-    // (without a batch a frame runs no cleanup)
+    // (no batch is committed: the frames of a game whose loading thread has ended)
     const auto frames = []() {
-        for (int frame = 0; frame < 4; frame++){
-            SystemRender::commitQueue();
+        for (int frame = 0; frame < 4; frame++)
             SystemRender::executeQueue();
-        }
     };
     frames();
     EXPECT_TRUE(pixelsKept()) << "the strand may be copying them";

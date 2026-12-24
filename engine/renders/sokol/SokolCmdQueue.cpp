@@ -24,6 +24,7 @@ int32_t SokolCmdQueue::m_pending_commands_index = 0;
 int32_t SokolCmdQueue::m_commit_commands_index = 1;
 std::vector<SokolRenderCleanup> SokolCmdQueue::m_cleanups;
 std::mutex SokolCmdQueue::m_cleanups_mutex;
+std::atomic<size_t> SokolCmdQueue::m_waiting_cleanups = 0;
 Semaphore SokolCmdQueue::m_update_semaphore;
 Semaphore SokolCmdQueue::m_render_semaphore;
 std::atomic<bool> SokolCmdQueue::m_flushing = false;
@@ -74,6 +75,11 @@ void SokolCmdQueue::execute_commands()
 	// nothing committed and nothing waiting: no cost
 	if (!m_commited && m_deferred.load(std::memory_order_relaxed) == 0)
 	{
+		// a cleanup is due a frame after the batch it came with, and no other batch may follow
+		if (m_waiting_cleanups.load(std::memory_order_relaxed) > 0)
+		{
+			process_cleanups(m_frame_index);
+		}
 		return;
 	}
 
@@ -428,7 +434,8 @@ void SokolCmdQueue::wait_for_flush()
 	}
 }
 
-// The command's own copy of what it uploads. Without the memory for one it reads the caller's
+// The command's own copy of what it uploads. Without the memory for one it reads the caller's: the
+// buffers the engine makes for an upload are freed after the queue (SystemRender::scheduleCleanup)
 void SokolCmdQueue::own_data(SokolRenderCommand& command, sg_range* ranges, size_t count)
 {
 	size_t total = 0;
@@ -628,6 +635,7 @@ void SokolCmdQueue::schedule_cleanup(void (*cleanup_cb)(void* cleanup_data), voi
 	
 	cleanup.frame_index = m_frame_index + 1 + number_of_frames_to_defer;
 	cleanup.token = m_issued.load(std::memory_order_acquire);
+	m_waiting_cleanups.store(m_cleanups.size(), std::memory_order_relaxed);
 }
 
 void SokolCmdQueue::commit_commands()
@@ -672,6 +680,7 @@ void SokolCmdQueue::process_cleanups(int32_t frame_index)
 		});
 		due.assign(m_cleanups.begin(), first_kept);
 		m_cleanups.erase(m_cleanups.begin(), first_kept);
+		m_waiting_cleanups.store(m_cleanups.size(), std::memory_order_relaxed);
 	}
 
 	for (const auto& cleanup : due)

@@ -262,6 +262,7 @@ namespace jasperengine {
 		static int32_t m_commit_commands_index;
 		static std::vector<SokolRenderCleanup> m_cleanups;
 		static std::mutex m_cleanups_mutex;
+		static std::atomic<size_t> m_waiting_cleanups;
 
 		static Semaphore m_update_semaphore;
 		friend struct FrameQueueTestAccess;
