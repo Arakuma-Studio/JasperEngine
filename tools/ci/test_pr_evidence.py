@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests of tools/ci/pr-evidence.sh (python3 -I tools/ci/test_pr_evidence.py).
 
-The script runs against a fake gh on PATH that keeps the release in a JSON file, so nothing is
+The script runs against a fake gh on PATH that keeps the releases in a JSON file, so nothing is
 written to GitHub.
 """
 
@@ -38,11 +38,12 @@ if args[:2] == ["release", "view"]:
     if args[2] not in state:
         sys.stderr.write("release not found\n"); sys.exit(1)
     rel = state[args[2]]
-    if "assets" in args:
+    fields = args[args.index("--json") + 1].split(",")
+    if "isPrerelease" in fields:
+        print("true" if rel["prerelease"] else "false")
+    if "assets" in fields:
         for name in rel["assets"]:
             print(f"{name}\thttps://example.invalid/releases/download/{args[2]}/{name}")
-    else:
-        print("true" if rel["prerelease"] else "false")
 elif args[:2] == ["release", "create"]:
     state[args[2]] = {"prerelease": "--prerelease" in args, "flags": args[3:], "assets": {}}
     save()
@@ -53,6 +54,8 @@ elif args[:2] == ["release", "upload"]:
         name = os.path.basename(f)
         if name in rel["assets"] and not clobber:
             sys.stderr.write(f"asset {name} already exists\n"); sys.exit(1)
+        if name not in rel["assets"] and len(rel["assets"]) >= 1000:
+            sys.stderr.write("HTTP 422: file_count limited to 1000 assets per release\n"); sys.exit(1)
         rel["assets"][name] = open(f).read()
     save()
 else:
@@ -97,8 +100,13 @@ class PrEvidence(unittest.TestCase):
             return []
         return [json.loads(line) for line in self.log.read_text().splitlines()]
 
-    def release(self) -> dict:
-        return json.loads(self.state.read_text())["pr-evidence"]
+    def release(self, tag: str = "pr-evidence") -> dict:
+        return json.loads(self.state.read_text())[tag]
+
+    def fill(self, **releases: int) -> None:
+        """Releases (their tag's '-' as '_') with that many assets each."""
+        self.state.write_text(json.dumps({tag.replace("_", "-"): {
+            "prerelease": True, "flags": [], "assets": {f"pr1-{i}.png": "old" for i in range(count)}} for tag, count in releases.items()}))
 
     def test_creates_a_prerelease_never_latest_and_prints_markdown(self) -> None:
         r = self.run_script("12", self.file("shot.png", "png"), self.file("editor.log", "log"))
@@ -118,6 +126,31 @@ class PrEvidence(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(sum(1 for c in self.calls() if c[:2] == ["release", "create"]), 1)
         self.assertEqual(self.release()["assets"], {"pr5-a.png": "new"})
+
+    def test_a_full_release_is_followed_by_the_next(self) -> None:
+        self.fill(pr_evidence=1000)
+        r = self.run_script("7", self.file("a.png", "a"), self.file("1-1.png"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.release()["assets"]), 1000)
+        second = self.release("pr-evidence-2")
+        self.assertTrue(second["prerelease"])
+        self.assertIn("--latest=false", second["flags"])
+        self.assertEqual(list(second["assets"]), ["pr7-a.png", "pr7-1-1.png"])
+        self.assertIn("/pr-evidence-2/pr7-a.png)", r.stdout)
+        # and the one after that
+        self.fill(pr_evidence=1000, pr_evidence_2=1000)
+        self.assertEqual(self.run_script("7", self.file("a.png")).returncode, 0)
+        self.assertEqual(list(self.release("pr-evidence-3")["assets"]), ["pr7-a.png"])
+
+    def test_files_past_the_limit_split_and_an_earlier_upload_is_replaced_where_it_is(self) -> None:
+        self.fill(pr_evidence=999)
+        r = self.run_script("1", self.file("5.png", "new"), self.file("a.png"), self.file("b.png"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first = self.release()["assets"]
+        self.assertEqual((len(first), first["pr1-5.png"], "pr1-a.png" in first), (1000, "new", True))
+        self.assertEqual(list(self.release("pr-evidence-2")["assets"]), ["pr1-b.png"])
+        self.assertEqual([line.split("/download/")[1] for line in r.stdout.splitlines()],
+                         ["pr-evidence/pr1-5.png)", "pr-evidence/pr1-a.png)", "pr-evidence-2/pr1-b.png)"])
 
     def test_refuses_a_release_that_is_not_a_prerelease(self) -> None:
         self.state.write_text(json.dumps({"pr-evidence": {"prerelease": False, "flags": [], "assets": {}}}))
