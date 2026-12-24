@@ -4147,6 +4147,8 @@ namespace jasperengine::editor{
             const HolderRoot* holderRoot, bool skipRoot, size_t depth = 0, const std::filesystem::path& level = {});
         void applySceneData(SceneProject* sceneProject, Entity instanceRoot, const PrefabInstanceData& data, size_t depth = 0,
             const std::filesystem::path& level = {});
+        // The scene's ids kept for GameObjects their prefabs do not have now (Prefab::Instance::unused)
+        std::unordered_set<Entity> keptMemberIds(uint32_t sceneId) const;
         void decodeSceneAddedGameObjects(SceneProject* sceneProject, std::vector<Entity>* entities, Entity instanceRoot, const PrefabInstanceData& data,
             std::unordered_map<Entity, Entity>* entityRemap, std::vector<Entity>& allResult, size_t depth = 0, const std::filesystem::path& level = {});
         // What the prefabs holding the instance rooted at instanceRoot (outwards) override of

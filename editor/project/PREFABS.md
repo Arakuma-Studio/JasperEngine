@@ -438,9 +438,12 @@ comes back with that instance re-imported (`relinkMissingPrefabs`). Every entry 
 against the GameObject it names (registry entity -> this instance's local entity): a
 property or whole-component override needs the component on that GameObject, a removed
 component the prefab GameObject's component, an added one only adds when absent (when the
-prefab has it now, the instance's values become a `"*"` override); a GameObject the prefab
-lost or a property that no longer exists is dropped and logged, never applied to whatever
-else holds that id. A legacy nested root (prefab file older than v3) is converted once by
+prefab has it now, the instance's values become a `"*"` override); a property that no longer
+exists is dropped and logged, never applied to whatever else holds that id. What the scene holds
+for a GameObject the prefab does not have now stays in the scene, unused and logged
+(`Instance::unused`: its overrides, its removal, its id, all of an instance nested there; `unusedParents`:
+the place of what was added below it, which sits below the root meanwhile), and applies again when the
+GameObject returns. A legacy nested root (prefab file older than v3) is converted once by
 `nestedAssetLayer`: its values in the containing registry diffed against the nested prefab's
 root become that prefab's asset-level overrides (written on its next save); the copies of
 the nested prefab's GameObjects such files held below it are dropped when read.

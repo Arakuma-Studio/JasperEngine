@@ -635,6 +635,28 @@ void editor::Project::applyHolderData(SceneProject* sceneProject, Entity nestedR
     }
 }
 
+std::unordered_set<Entity> editor::Project::keptMemberIds(uint32_t sceneId) const {
+    std::unordered_set<Entity> ids;
+    std::function<void(const PrefabInstanceData&)> collect = [&](const PrefabInstanceData& data) {
+        for (const auto& [registryEntity, local] : data.memberIds) {
+            ids.insert(local);
+        }
+        for (const PrefabInstanceData& nested : data.nested) {
+            collect(nested);
+        }
+    };
+    for (const auto& [path, prefab] : prefabAssets) {
+        const auto instances = prefab.instances.find(sceneId);
+        if (instances == prefab.instances.end()) {
+            continue;
+        }
+        for (const Prefab::Instance& instance : instances->second) {
+            collect(instance.unused);
+        }
+    }
+    return ids;
+}
+
 void editor::Project::applySceneData(SceneProject* sceneProject, Entity instanceRoot, const PrefabInstanceData& data, size_t depth,
         const std::filesystem::path& level) {
     std::filesystem::path path;
@@ -652,8 +674,31 @@ void editor::Project::applySceneData(SceneProject* sceneProject, Entity instance
     for (const auto& [registryEntity, object] : data.objects) {
         objects.emplace_back(registryEntity, found->getLocalEntity(registryEntity));
     }
+    // What names a GameObject the prefab does not have now stays with the instance
+    // (Prefab::Instance::unused). An id another instance keeps is that one's: this is its copy
+    const auto keptElsewhere = [&](Entity registryEntity, Entity local) {
+        for (const Prefab::Instance& other : prefab->instances[sceneProject->id]) {
+            const auto kept = other.unused.memberIds.find(registryEntity);
+            if (other.instanceId != instanceId && kept != other.unused.memberIds.end() && kept->second == local) return true;
+        }
+        return false;
+    };
+    for (const auto& [registryEntity, local] : data.memberIds) {
+        if (!registry->isEntityCreated(registryEntity) && !keptElsewhere(registryEntity, local)) {
+            found->unused.memberIds[registryEntity] = local;
+        }
+    }
+    for (Entity registryEntity : data.removedGameObjects) {
+        if (!registry->isEntityCreated(registryEntity)) found->unused.removedGameObjects.insert(registryEntity);
+    }
     std::vector<std::tuple<const PrefabInstanceData*, Entity, std::filesystem::path>> nested;
     for (const PrefabInstanceData& entry : data.nested) {
+        if (entry.nestedRoot != NULL_ENTITY && !registry->isEntityCreated(entry.nestedRoot)) {
+            Out::warning("Prefab %s nested in %s: the prefab has no such GameObject now, what the scene has on it is kept unused",
+                entry.nestedPath.c_str(), context.c_str());
+            found->unused.nested.push_back(entry);
+            continue;
+        }
         nested.emplace_back(&entry, findNestedLocalRoot(sceneProject, *prefab, *found, entry), nestedEntryPath(this, *prefab, entry));
     }
 
@@ -663,8 +708,11 @@ void editor::Project::applySceneData(SceneProject* sceneProject, Entity instance
             continue;
         }
         if (!registry->isEntityCreated(registryEntity)) {
-            Out::warning("Prefab override for GameObject %u of %s: the prefab has no such GameObject any more, dropped",
+            Out::warning("Prefab override for GameObject %u of %s: the prefab has no such GameObject now, kept in the scene unused",
                 registryEntity, context.c_str());
+            if (Prefab::Instance* instance = prefab->getInstanceById(sceneProject->id, instanceId)) {
+                instance->unused.objects[registryEntity] = data.objects.at(registryEntity);
+            }
             continue;
         }
         if (local == NULL_ENTITY || !scene->isEntityCreated(local)) {
@@ -720,11 +768,13 @@ void editor::Project::decodeSceneAddedGameObjects(SceneProject* sceneProject, st
     }
     Scene* scene = sceneProject->scene;
     const std::string context = path.string();
+    const uint32_t instanceId = found->instanceId;
     // where each goes, read before decoding (which can import other instances)
     struct Pending {
         YAML::Node node;
         Entity parent;
         size_t childIndex;
+        Entity unusedParent;   // the parent its entry names, not in the prefab now
     };
     std::vector<Pending> pending;
     for (const YAML::Node& addedNode : data.addedGameObjects) {
@@ -738,11 +788,13 @@ void editor::Project::decodeSceneAddedGameObjects(SceneProject* sceneProject, st
         }
         // Below its prefab GameObject (the root for NULL), else below the root
         Entity parentEntity = instanceRoot;
+        Entity unusedParent = NULL_ENTITY;
         if (parentRegEntity != NULL_ENTITY) {
             const Entity parentLocal = found->getLocalEntity(parentRegEntity);
             if (parentLocal != NULL_ENTITY && scene->isEntityCreated(parentLocal)) {
                 parentEntity = parentLocal;
             } else {
+                if (prefab->registry && !prefab->registry->isEntityCreated(parentRegEntity)) unusedParent = parentRegEntity;
                 Out::warning("GameObject '%s' added to an instance of %s: its parent is not in the instance, put below the root",
                     addedNode["name"] ? addedNode["name"].as<std::string>().c_str() : "", context.c_str());
             }
@@ -750,7 +802,7 @@ void editor::Project::decodeSceneAddedGameObjects(SceneProject* sceneProject, st
         YAML::Node clean = YAML::Clone(addedNode);
         clean.remove("parentRegistryEntity");
         clean.remove("childIndex");
-        pending.push_back({clean, parentEntity, childIndex});
+        pending.push_back({clean, parentEntity, childIndex, unusedParent});
     }
     std::vector<std::tuple<const PrefabInstanceData*, Entity, std::filesystem::path>> nested;
     for (const PrefabInstanceData& entry : data.nested) {
@@ -765,6 +817,12 @@ void editor::Project::decodeSceneAddedGameObjects(SceneProject* sceneProject, st
         }
         scene->addEntityChild(added.parent, decoded[0], true);
         placeAtChildIndex(scene, added.parent, decoded[0], static_cast<int>(added.childIndex));
+        if (added.unusedParent != NULL_ENTITY) {
+            // (found again: decoding can have imported other instances of the prefab)
+            if (Prefab::Instance* instance = prefab->getInstanceById(sceneProject->id, instanceId)) {
+                instance->unusedParents[decoded[0]] = {added.unusedParent, added.childIndex};
+            }
+        }
         allResult.insert(allResult.end(), decoded.begin(), decoded.end());
     }
 
@@ -1246,7 +1304,7 @@ std::vector<Entity> editor::Project::importPrefab(SceneProject* sceneProject, st
             return;
         }
         for (Entity registryEntity : layer->removedGameObjects) {
-            // An entry whose GameObject left the Prefab since has nothing to remove
+            // An entry whose GameObject is not in the Prefab now has nothing to remove
             if (registryEntity == registryRoot || !registry->isEntityCreated(registryEntity)) {
                 continue;
             }
@@ -1275,6 +1333,16 @@ std::vector<Entity> editor::Project::importPrefab(SceneProject* sceneProject, st
         }
     }
     std::unordered_set<Entity> takenIds;
+    // Those kept for GameObjects their prefabs do not have now (Prefab::Instance::unused): the scene's
+    // references still name them. Read once, for the first id that asks (while a scene file is read,
+    // reservedEntityIds has them)
+    std::optional<std::unordered_set<Entity>> keptIds;
+    auto keptForAnother = [&](Entity id) {
+        if (!keptIds) {
+            keptIds = keptMemberIds(sceneProject->id);
+        }
+        return keptIds->count(id) != 0;
+    };
     auto localId = [&](Entity registryEntity) -> Entity {
         auto usable = [&](Entity id) {
             return id != NULL_ENTITY && !scene->isEntityCreated(id) && !takenIds.count(id);
@@ -1288,7 +1356,7 @@ std::vector<Entity> editor::Project::importPrefab(SceneProject* sceneProject, st
             auto it = instanceData->memberIds.find(registryEntity);
             if (it != instanceData->memberIds.end() && usable(it->second)) id = it->second;
         }
-        if (id == NULL_ENTITY && usable(registryEntity) && !sceneProject->reservedEntityIds.count(registryEntity)) {
+        if (id == NULL_ENTITY && usable(registryEntity) && !sceneProject->reservedEntityIds.count(registryEntity) && !keptForAnother(registryEntity)) {
             id = registryEntity;
         }
         if (id != NULL_ENTITY) {

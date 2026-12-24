@@ -1,0 +1,370 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// A prefab file without a GameObject its instances have (another branch's file, a child deleted in
+// it) and back again (#1592, editor/project/PREFABS.md "unused"): what the scene holds on that
+// GameObject is written back meanwhile and applies again when it returns. On the prefab-runtime
+// fixture: an Enemy with a Body and a nested Wheel, whose Hub is the Wheel prefab's
+
+#include <gtest/gtest.h>
+
+#include "asset/FileOpsTestProject.h"
+#include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
+#include "command/type/DeleteEntityCmd.h"
+#include "command/type/DuplicateEntityCmd.h"
+#include "command/type/ImportPrefabCmd.h"
+#include "command/type/PrefabOverridesCmd.h"
+#include "command/type/PropertyCmd.h"
+#include "command/type/ReplacePrefabCmd.h"
+#include "command/type/UnpackPrefabCmd.h"
+#include "component/CameraFollowComponent.h"
+#include "component/ScriptComponent.h"
+#include "component/Transform.h"
+#include "Stream.h"
+#include "util/Prefab.h"
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace PrefabMissingMemberTest_cpp {
+
+using namespace jasperengine;
+using namespace jasperengine::editor;
+namespace fs = std::filesystem;
+
+namespace {
+
+    const char* ENEMY = "prefabs/Enemy.prefab";
+    const char* WHEEL = "prefabs/Wheel.prefab";
+    const char* MAIN = "Main Scene.scene";
+
+    class PrefabMissingMember : public jasperengine::editor::test::FileOpsProjectTest {
+    protected:
+        std::string enemyFile;
+        std::string wheelFile;
+
+        void SetUp() override {
+            FileOpsProjectTest::SetUp();
+            ASSERT_NO_FATAL_FAILURE(open());
+            // the prefabs in the current version, so that no save here writes them again
+            ASSERT_NO_FATAL_FAILURE(save());
+            enemyFile = text(ENEMY);
+            wheelFile = text(WHEEL);
+        }
+
+        uint32_t sceneId() { return project->findSceneByPath(MAIN); }
+        SceneProject* sceneProject() { return project->getScene(sceneId()); }
+        Scene* scene() { return sceneProject()->scene; }
+
+        void open() {
+            if (sceneId() == NULL_PROJECT_SCENE || !scene()) {
+                project->loadScene(MAIN, true, sceneId() == NULL_PROJECT_SCENE, true);
+            }
+            ASSERT_NE(sceneId(), NULL_PROJECT_SCENE);
+            ASSERT_NE(scene(), nullptr);
+        }
+        void save() {
+            std::string error;
+            ASSERT_TRUE(project->saveSceneNow(sceneId(), {}, &error)) << error;
+        }
+        void close() {
+            // the last open scene cannot close
+            if (!project->getScene(other)) other = project->createNewScene("Other", SceneType::SCENE_3D);
+            std::string error;
+            ASSERT_TRUE(project->closeSceneNow(sceneId(), UnsavedChoice::Discard, &error)) << error;
+        }
+        // as a branch switch leaves a file: written by another program, then the editor's refresh
+        void switchTo(const char* prefab, const std::string& content) {
+            dir.write(prefab, content);
+            project->refreshAssetDatabase(true);
+        }
+        static std::string withoutChildren(const std::string& file) {
+            const size_t at = file.find("    children:");
+            EXPECT_NE(at, std::string::npos);
+            return file.substr(0, at);
+        }
+
+        Entity childNamed(Entity parent, const std::string& name) {
+            for (Entity entity : sceneProject()->entities) {
+                const Transform* transform = scene()->findComponent<Transform>(entity);
+                if (transform && transform->parent == parent && scene()->getEntityName(entity) == name) return entity;
+            }
+            return NULL_ENTITY;
+        }
+        Entity named(const std::string& name) {
+            for (Entity entity : sceneProject()->entities) {
+                if (scene()->getEntityName(entity) == name) return entity;
+            }
+            return NULL_ENTITY;
+        }
+        Entity addObject(const std::string& name, Entity parent) {
+            const Entity entity = scene()->createEntity();
+            scene()->setEntityName(entity, name);
+            scene()->addComponent<Transform>(entity, {});
+            sceneProject()->entities.push_back(entity);
+            if (parent != NULL_ENTITY) scene()->addEntityChild(parent, entity, false);
+            return entity;
+        }
+        void scale(Entity entity, float value) {
+            ASSERT_NE(entity, NULL_ENTITY);
+            ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(new PropertyCmd<Vector3>(
+                project.get(), sceneId(), entity, ComponentType::Transform, "scale", Vector3(value, value, value))));
+        }
+        float scaleOf(Entity entity) {
+            const Transform* transform = entity == NULL_ENTITY ? nullptr : scene()->findComponent<Transform>(entity);
+            return transform ? transform->scale.x : -1.0f;
+        }
+        // the `body` of the Enemy script on it
+        EntityReference* watched(const std::string& name = "Watcher") {
+            ScriptComponent* component = scene()->findComponent<ScriptComponent>(named(name));
+            if (!component) return nullptr;
+            for (ScriptEntry& entry : component->scripts) {
+                for (ScriptProperty& prop : entry.properties) {
+                    if (prop.name == "body") return &prop.valueRef<EntityReference>();
+                }
+            }
+            return nullptr;
+        }
+
+        // On the first Enemy: Body and the Wheel's Hub scaled, a Hat added below Body and a Sticker
+        // below Hub. A Watcher whose script and Camera Follow refer to Body, the scene's main camera too.
+        // A second Enemy, "Bare", without its Body and with its script's field overridden: the first one's Hub
+        void editInstances() {
+            const Entity enemy = named("Enemy");
+            const Entity body = childNamed(enemy, "Body");
+            const Entity hub = childNamed(childNamed(enemy, "Wheel"), "Hub");
+            ASSERT_NO_FATAL_FAILURE(scale(body, 2));
+            ASSERT_NO_FATAL_FAILURE(scale(hub, 3));
+            addObject("Hat", body);
+            addObject("Sticker", hub);
+
+            const Entity watcher = addObject("Watcher", NULL_ENTITY);
+            ScriptEntry script;
+            script.type = ScriptType::LUA;
+            script.enabled = true;
+            script.path = "Enemy.lua";
+            script.className = "Enemy";
+            std::vector<ScriptEntry> scripts{script};
+            project->updateScriptProperties(sceneProject(), watcher, scripts);
+            ScriptComponent component;
+            component.scripts = scripts;
+            scene()->addComponent<ScriptComponent>(watcher, component);
+            ASSERT_NE(watched(), nullptr);
+            *watched() = EntityReference{body, 0};
+            CameraFollowComponent follow;
+            follow.target = body;
+            scene()->addComponent<CameraFollowComponent>(watcher, follow);
+            sceneProject()->mainCamera = body;
+
+            auto* import = new ImportPrefabCmd(project.get(), sceneId(), ENEMY);
+            ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(import));
+            const Entity bare = import->getRootEntity();
+            scene()->setEntityName(bare, "Bare");
+            ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(
+                new DeleteEntityCmd(project.get(), sceneId(), childNamed(bare, "Body"))));
+            ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(new PropertyCmd<EntityReference>(
+                project.get(), sceneId(), bare, ComponentType::ScriptComponent, "scripts[0].body", EntityReference{hub, 0})));
+            ASSERT_NO_FATAL_FAILURE(save());
+            ASSERT_NO_FATAL_FAILURE(expectEdits());
+        }
+
+        void expectEdits() {
+            const Entity enemy = named("Enemy");
+            const Entity body = childNamed(enemy, "Body");
+            const Entity hub = childNamed(childNamed(enemy, "Wheel"), "Hub");
+            EXPECT_FLOAT_EQ(scaleOf(body), 2);
+            EXPECT_FLOAT_EQ(scaleOf(hub), 3);
+            EXPECT_NE(childNamed(body, "Hat"), NULL_ENTITY);
+            EXPECT_NE(childNamed(hub, "Sticker"), NULL_ENTITY);
+            ASSERT_NE(watched(), nullptr);
+            EXPECT_EQ(watched()->entity, body);
+            const CameraFollowComponent* follow = scene()->findComponent<CameraFollowComponent>(named("Watcher"));
+            ASSERT_NE(follow, nullptr);
+            EXPECT_EQ(follow->target, body);
+            EXPECT_EQ(sceneProject()->mainCamera, body);
+            ASSERT_NE(named("Bare"), NULL_ENTITY);
+            ASSERT_NE(watched("Bare"), nullptr);
+            EXPECT_EQ(watched("Bare")->entity, hub);
+            EXPECT_EQ(childNamed(named("Bare"), "Body"), NULL_ENTITY) << "removed from this instance";
+            EXPECT_NE(childNamed(named("Bare"), "Wheel"), NULL_ENTITY);
+        }
+
+        // The scene's file as a save writes it while Enemy has no children: an instance without a Wheel is
+        // not one of the prefabs the scene uses, and the root's own values are the prefab's, whose
+        // script's `body` names no Body
+        std::string withoutEnemysChildren(const std::string& file) {
+            std::string there = file;
+            const size_t wheel = there.find("  - path: prefabs/Wheel.prefab\n");
+            const std::string value = "value: " + std::to_string(childNamed(named("Enemy"), "Body")) + "\n";
+            EXPECT_NE(wheel, std::string::npos);
+            if (wheel != std::string::npos) there.erase(wheel, there.find("  - path: ", wheel + 1) - wheel);
+            const size_t body = there.find(value, there.find("- name: body\n", there.find("    name: Enemy\n")));
+            EXPECT_NE(body, std::string::npos);
+            if (body != std::string::npos) there.replace(body, value.size(), "value: 0\n");
+            return there;
+        }
+
+        // To a branch whose `prefab` lacks its children, and back, with the scene open or opened
+        // there, and saved there or not
+        void thereAndBack(const char* prefab, const std::string& whole) {
+            const std::string file = text(MAIN);
+            std::string there = file;
+            if (prefab == ENEMY) {
+                ASSERT_NO_FATAL_FAILURE(there = withoutEnemysChildren(file));
+            }
+            for (const bool opened : {true, false}) {
+                for (const bool saved : {false, true}) {
+                    SCOPED_TRACE(std::string(opened ? "scene open" : "scene opened there") + (saved ? ", saved there" : ""));
+                    if (!opened) {
+                        ASSERT_NO_FATAL_FAILURE(close());
+                    }
+                    switchTo(prefab, withoutChildren(whole));
+                    ASSERT_NO_FATAL_FAILURE(open());
+                    EXPECT_EQ(childNamed(prefab == ENEMY ? named("Enemy") : childNamed(named("Enemy"), "Wheel"),
+                                         prefab == ENEMY ? "Body" : "Hub"), NULL_ENTITY);
+                    if (saved) {
+                        ASSERT_NO_FATAL_FAILURE(save());
+                        EXPECT_EQ(text(MAIN), there) << "nothing was changed there";
+                        ASSERT_NO_FATAL_FAILURE(close());
+                    }
+                    switchTo(prefab, whole);
+                    ASSERT_NO_FATAL_FAILURE(open());
+                    expectEdits();
+                    ASSERT_NO_FATAL_FAILURE(save());
+                    EXPECT_EQ(text(MAIN), file);
+                    if (HasFailure()) return;
+                }
+            }
+        }
+
+    private:
+        uint32_t other = NULL_PROJECT_SCENE;
+    };
+
+}
+
+TEST_F(PrefabMissingMember, TheInstancesEditsReturnWithThePrefabsChildren) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    thereAndBack(ENEMY, enemyFile);
+}
+
+// the same one level down: the child is the nested prefab's
+TEST_F(PrefabMissingMember, TheInstancesEditsReturnWithTheNestedPrefabsChildren) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    thereAndBack(WHEEL, wheelFile);
+}
+
+// A copy made while the child is missing gets the edits too, and leaves the original its ids, which
+// the references name
+TEST_F(PrefabMissingMember, ACopyMadeMeanwhileLeavesTheOriginalItsIds) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    switchTo(ENEMY, withoutChildren(enemyFile));
+    const Entity original = named("Enemy");
+    ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(
+        new DuplicateEntityCmd(project.get(), sceneId(), std::vector<Entity>{original})));
+    switchTo(ENEMY, enemyFile);
+    ASSERT_NE(watched(), nullptr);
+    EXPECT_EQ(watched()->entity, childNamed(original, "Body"));
+
+    size_t scaled = 0;
+    for (Entity entity : sceneProject()->entities) {
+        if (scene()->getEntityName(entity) == "Body" && scaleOf(entity) == 2) scaled++;
+    }
+    EXPECT_EQ(scaled, 2u) << "the original's and its copy's";
+}
+
+// A prefab instantiated meanwhile whose own ids include the missing child's: that id stays free for
+// the child, which the references name
+TEST_F(PrefabMissingMember, AnotherPrefabMadeMeanwhileDoesNotTakeTheMissingChildsId) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    const Entity body = childNamed(named("Enemy"), "Body");
+    std::string rival = enemyFile;
+    const auto replace = [&](const std::string& from, const std::string& to) {
+        ASSERT_NE(rival.find(from), std::string::npos) << from;
+        for (size_t at = 0; (at = rival.find(from, at)) != std::string::npos; at += to.size()) rival.replace(at, from.size(), to);
+    };
+    ASSERT_NE(body, 1002u) << "the Body's id in the prefab";
+    ASSERT_EQ(rival.find("entity: " + std::to_string(body) + "\n"), std::string::npos);
+    ASSERT_NO_FATAL_FAILURE(replace("entity: 1002\n", "entity: " + std::to_string(body) + "\n"));
+    ASSERT_NO_FATAL_FAILURE(replace("value: 1002\n", "value: " + std::to_string(body) + "\n"));
+    ASSERT_NO_FATAL_FAILURE(replace("e0e0e0e0e0e0e0e0e0e0e0e0e0e00001", "e0e0e0e0e0e0e0e0e0e0e0e0e0e00009"));
+
+    switchTo(ENEMY, withoutChildren(enemyFile));
+    switchTo("prefabs/Rival.prefab", rival);
+    auto* import = new ImportPrefabCmd(project.get(), sceneId(), "prefabs/Rival.prefab");
+    ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(import));
+    const Entity rivalBody = childNamed(import->getRootEntity(), "Body");
+    ASSERT_NE(rivalBody, NULL_ENTITY);
+    EXPECT_NE(rivalBody, body);
+    scene()->setEntityName(import->getRootEntity(), "Rival");
+
+    switchTo(ENEMY, enemyFile);
+    EXPECT_EQ(childNamed(named("Enemy"), "Body"), body);
+    expectEdits();
+}
+
+// Saved there, opened again and given a GameObject: it takes none of the ids the scene's references name
+TEST_F(PrefabMissingMember, AGameObjectMadeInTheReopenedSceneTakesNoKeptId) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    switchTo(ENEMY, withoutChildren(enemyFile));
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_NO_FATAL_FAILURE(close());
+    ASSERT_NO_FATAL_FAILURE(open());
+    ASSERT_NE(watched(), nullptr);
+    const Entity missing = watched()->entity;
+    ASSERT_NE(missing, NULL_ENTITY);
+    ASSERT_FALSE(scene()->isEntityCreated(missing));
+    for (int i = 0; i < 12; i++) {
+        ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(
+            new CreateEntityCmd(project.get(), sceneId(), "New" + std::to_string(i), EntityCreationType::GAMEOBJECT)));
+    }
+    EXPECT_FALSE(scene()->isEntityCreated(missing)) << "the Watcher would refer to a new GameObject";
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_NO_FATAL_FAILURE(close());
+    switchTo(ENEMY, enemyFile);
+    ASSERT_NO_FATAL_FAILURE(open());
+    expectEdits();
+}
+
+// What an edit of the instance does with what is kept, and its undo, which brings it all back
+TEST_F(PrefabMissingMember, EditsOfTheInstanceMeanwhile) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    const std::string there = withoutEnemysChildren(text(MAIN));
+    switchTo(ENEMY, withoutChildren(enemyFile));
+    const Entity enemy = named("Enemy");
+    const std::string kept = "scale: [2, 2, 2]";   // Body's override
+    ASSERT_NE(there.find(kept), std::string::npos);
+    const auto instance = [&]() { return YAML::Dump(Stream::encodeEntity(enemy, scene(), project.get(), sceneProject())); };
+    ASSERT_NE(instance().find(kept), std::string::npos);
+
+    struct Case {
+        const char* name;
+        std::function<Command*()> make;
+        bool keeps;
+    };
+    const std::vector<Case> cases{
+        {"Revert All", [&]() { return PrefabOverridesCmd::revertAll(project.get(), sceneId(), enemy); }, true},
+        {"Apply All", [&]() { return PrefabOverridesCmd::applyAll(project.get(), sceneId(), enemy); }, true},
+        {"Unpack", [&]() { return new UnpackPrefabCmd(project.get(), sceneId(), {enemy}, false); }, false},
+        {"Replace", [&]() { return new ReplacePrefabCmd(project.get(), sceneId(), {enemy}, WHEEL); }, false},
+    };
+    for (const Case& edit : cases) {
+        SCOPED_TRACE(edit.name);
+        Command* command = edit.make();
+        ASSERT_NE(command, nullptr);
+        ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(command));
+        EXPECT_EQ(instance().find(kept) != std::string::npos, edit.keeps);
+        EXPECT_EQ(YAML::Dump(project->encodePrefabNode(ENEMY)).find(kept), std::string::npos) << "never in the prefab";
+        CommandHandle::get(sceneId())->undo();
+        ASSERT_NO_FATAL_FAILURE(save());
+        EXPECT_EQ(text(MAIN), there) << "undone";
+    }
+    switchTo(ENEMY, enemyFile);
+    expectEdits();
+}
+
+}  // namespace PrefabMissingMemberTest_cpp
