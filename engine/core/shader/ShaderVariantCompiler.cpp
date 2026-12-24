@@ -552,6 +552,7 @@ void addUIPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, const
         defs.push_back({"HAS_HEIGHT_FOG", "1"});
     }
     if (prop & ShaderPool::getPostColorProperty(ShaderType::UI)) defs.push_back({"USE_POST_COLOR", "1"}); // 'Pcl' (S107)
+    if (prop & ShaderPool::getFogSlicesProperty(ShaderType::UI)) defs.push_back({"FOG_SLICES", "1"});       // 'Fsl' (S12)
 }
 
 void addHtmlUIPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, const uint64_t prop) {
@@ -611,6 +612,7 @@ void addParticlesPropertyDefinitions(std::vector<shadercompiler::define_t>& defs
     if (prop & (1 << 13)) defs.push_back({"PARTICLE_ANALYTIC", "1"});        // 'Ana' (S49)
     if (prop & (1 << 14)) defs.push_back({"PARTICLE_ALPHA_CLIP", "1"});      // 'Clp'
     if (prop & (1 << 15)) defs.push_back({"PARTICLE_PATH", "1"});            // 'Pth' (VFX R11)
+    if (prop & ShaderPool::getFogSlicesProperty(ShaderType::PARTICLES)) defs.push_back({"FOG_SLICES", "1"}); // 'Fsl' (S12)
 }
 
 // the uber pass's features (RenderSystem::UberFeature)
@@ -1028,6 +1030,33 @@ bool ShaderVariantCompiler::hasMaterialChannelHook(const CustomShaderSources* cu
     (void)customSources;
     return false;
 #endif
+}
+
+bool ShaderVariantCompiler::reachesFogSlices(const CustomShaderSources& customSources){
+    const auto& library = getLibrarySources();
+    // (sources that cannot be read say nothing: the variant is kept)
+    if (!customSources.valid || library.empty())
+        return true;
+    std::vector<std::string> pending = {customSources.fragFile};
+    std::set<std::string> seen;
+    while (!pending.empty()){
+        const std::string file = pending.back();
+        pending.pop_back();
+        if (!seen.insert(file).second)
+            continue;
+        if (file == "includes/height_fog.glsl")
+            return true;
+        const std::string* source = nullptr;
+        if (auto own = customSources.files.find(file); own != customSources.files.end())
+            source = &own->second;
+        else if (auto engine = library.find(file); engine != library.end())
+            source = &engine->second;
+        if (!source)
+            continue;
+        for (const std::string& include : getIncludeKeys(*source))
+            pending.push_back(include);
+    }
+    return false;
 }
 
 uint64_t ShaderVariantCompiler::hash(const std::string& data, uint64_t seed){
@@ -1940,6 +1969,7 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
     // what a pass leaves out or reads otherwise (the fallbacks below, in their order)
     struct Fallbacks {
         bool lightRecords = false;
+        bool fogSlicesOff = false;
         bool rawViewOff = false;
         bool spotMasksOff = false;
         bool shadows2DOff = false;
@@ -1949,7 +1979,7 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
     Fallbacks taken;
     auto build = [&](const Fallbacks& fallbacks) -> std::string {
         // (a retry reports no progress: the first pass did)
-        const bool retry = fallbacks.lightRecords || fallbacks.rawViewOff || fallbacks.spotMasksOff || fallbacks.shadows2DOff ||
+        const bool retry = fallbacks.lightRecords || fallbacks.fogSlicesOff || fallbacks.rawViewOff || fallbacks.spotMasksOff || fallbacks.shadows2DOff ||
                            fallbacks.lightProfilesOff || fallbacks.bakedLightingOff;
         shadercompiler::args_t args;
         std::string setupError;
@@ -1957,6 +1987,8 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
             return setupError;
         if (fallbacks.lightRecords)
             args.defines.push_back({"LIGHTS_FS_RECORDS", "1"});
+        if (fallbacks.fogSlicesOff)
+            args.defines.push_back({"FOG_SLICES_OFF", "1"});
         if (fallbacks.rawViewOff)
             args.defines.push_back({"SHADOW_RAW_VIEW_OFF", "1"});
         if (fallbacks.spotMasksOff)
@@ -2053,6 +2085,14 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
             taken.lightRecords = false;
             failure = build(taken);
         }
+    }
+    // a transparent surface's variant the volumetric fog's slices take past the bind limits is built
+    // without them, before anything else is left out: it keeps the analytic fog
+    if (failure.empty() && isOverBindLimits(out) && out.getTextureIndexByName("u_fogSlices").first >= 0) {
+        compileLog += std::string(FOG_SLICES_LEFT_OUT) + ": the fog slices would take the variant past 16 samplers or "
+                      "16 fragment textures; it takes the analytic fog, without shadows, lights or volumes\n";
+        taken.fogSlicesOff = true;
+        failure = build(taken);
     }
     // a variant the raw-depth view of the shadow atlas (PCSS) takes past the bind limits is built
     // without it (on every backend: the same program everywhere), and filters the Ultra tier's

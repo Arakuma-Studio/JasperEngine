@@ -7059,7 +7059,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      manifests that may @require scenedepth (a library:vfx_ribbon variant's SURFACE_SCENE_DEPTH).
     // v82: the mesh, G-buffer and SSR composite programs read the new AO settings under
     //      their existing keys. CORTAO's fullscreen passes use new SSAO and SSAO_BLUR properties.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v82";
+    // v83: the volumetric fog's slices (S12): FOG_SLICES of a mesh shader's reference, PARTICLES 'Fsl' 16 and
+    //      UI 'Fsl' 8, and the slices' march under VOLUMETRIC_FOG's existing key.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v83";
 }
 
 void editor::App::pushTabNotificationStyle(){

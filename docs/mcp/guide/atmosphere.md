@@ -135,8 +135,13 @@ depth-aware denoise (5×5 at Low, 3×3 at Medium and High) removes the pattern, 
 opaque scene. Every surface takes the analytic fog over its whole ray; the composite then puts
 the marched fog in place of the analytic fog's near part (up to the Distance), so where the two
 are the same medium (no shadow, volume or noise) the image is exactly the analytic fog's, and
-nothing is fogged twice. Transparent surfaces keep the analytic fog (no light shafts or volumes on
-them), and refractive shaders see the fogged scene.
+nothing is fogged twice. Refractive shaders see the fogged scene.
+
+Transparent surfaces, particles, outlines and Text Meshes draw after that. At Medium and High they take the
+same volumetric fog at their own depth, with its shadows, volumes and lights, from 16 depths marched in a pass of
+its own (1.8 MB at High, 1.2 at Medium) that runs only while one of them is in view. At Low they keep the
+analytic fog, which the sun lights in a closed room too: use Medium there, or a dark fog without
+Directional Inscattering.
 
 ### Local Volumetric Fog
 
@@ -324,6 +329,10 @@ or a main camera. Compare it after a change instead of a screenshot.
 - The clouds, and the volumetric fog over the sky, blend in the engine's display space, as
   transparent surfaces do: exact where the fog is opaque or absent, an approximation in between.
 - Sky pixels behind volumetric fog take the marched fog in front of them on top of the sky fill.
-- Transparent surfaces take the analytic fog: no light shafts or volumes on them.
+- Transparent surfaces, particles, outlines and Text Meshes read the volumetric fog at 16 depths (Medium and
+  High). A narrow curtain of light starts up to a metre early on them, and a large one behind it can show faint
+  rings. At Low, and past the volumetric Distance, they take the analytic fog: no shafts, no volumes.
+- A transparent Lit surface with so many maps and light features that no texture unit is left keeps the
+  analytic fog, as at Low (the export log says "no volumetric fog slices").
 - Volumetric fog and Screen clouds draw for the main camera only; other cameras get the analytic
   fog, the sky fill and the Sky Map clouds.

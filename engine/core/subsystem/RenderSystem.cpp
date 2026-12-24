@@ -1295,6 +1295,7 @@ void RenderSystem::load(){
     hasFog = false;
     heightFogActive = false;
     atmosphereDepthPrograms = false;
+    fogSliceVariants = false;
     hasIBL = false;
     hasReflectionProbes = false;
     hasMultipleCameras = false;
@@ -4208,6 +4209,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.reflectionProbes = hasReflectionProbes;
     environment.fog = hasFog;
     environment.atmosphereDepth = atmosphereDepthPrograms;
+    environment.fogSlices = fogSliceVariants;
     environment.lights2D = hasLights2D;
     environment.shadows2D = hasShadows2D;
     environment.ambient2D = hasAmbient2D;
@@ -4414,7 +4416,11 @@ std::string RenderSystem::getSubmeshShaderReference(const MeshComponent& mesh, c
     const std::string reference = getSubmeshShaderReference(mesh, submesh, sceneMeshShader);
     if (litDefines.empty())
         return reference;
-    // the built-in Lit's own defines: after the manifest's features (a fork of Lit has none
+    return withEngineDefines(reference, litDefines);
+}
+
+std::string RenderSystem::withEngineDefines(const std::string& reference, const std::vector<std::string>& litDefines){
+    // the engine's own defines: after the manifest's features (a fork of Lit has none
     // to filter them out), sorted as a reference's suffix is
     if (reference.empty())
         return ShaderReference::withFeatures(ShaderReference::BUILTIN_LIT, litDefines);
@@ -4452,6 +4458,11 @@ std::string RenderSystem::getSubmeshExtraPassReference(const Submesh& submesh){
     return ShaderReference::getColorVariantReference(pass.shader, pass.shaderFeatures, pass.blendMode);
 }
 
+std::string RenderSystem::getSubmeshExtraPassReference(const Submesh& submesh, const std::vector<std::string>& litDefines){
+    const std::string reference = getSubmeshExtraPassReference(submesh);
+    return litDefines.empty() ? reference : withEngineDefines(reference, litDefines);
+}
+
 SubmeshShaderInputs RenderSystem::getExtraPassShaderInputs(const SubmeshShaderInputs& submeshInputs, const MaterialPass& pass){
     SubmeshShaderInputs inputs = submeshInputs;
     inputs.manifest = findManifest(pass.shader);
@@ -4460,6 +4471,7 @@ SubmeshShaderInputs RenderSystem::getExtraPassShaderInputs(const SubmeshShaderIn
     inputs.features = inputs.manifest ? ShaderReference::getEnabledFeatures(pass.shader, pass.shaderFeatures) : std::vector<std::string>();
     // the pass has no lighting field: its shader's default mode
     inputs.lighting = MaterialLighting::AUTO;
+    inputs.transparentQueue = inputs.transparentQueue || pass.order == MaterialPassOrder::TRANSPARENT_QUEUE;
     // and no baked lighting (S105): its Mixed lights light it as Realtime ones
     inputs.bakedLighting = 0;
     // it is in no shadow, depth or G-buffer pass
@@ -4756,7 +4768,7 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
                 if (hasExtraPass(submesh, terrain != nullptr)){
                     const SubmeshShaderVariant pass = getSubmeshShaderVariant(environment, getExtraPassShaderInputs(inputs, submesh.material.extraPass));
                     addKey(ShaderPool::getShaderKey(ShaderType::MESH, pass.properties,
-                                                    ShaderPool::registerCustomShader(getSubmeshExtraPassReference(submesh))));
+                                                    ShaderPool::registerCustomShader(getSubmeshExtraPassReference(submesh, pass.litDefines))));
                 }
             }
         }
@@ -4787,7 +4799,7 @@ void RenderSystem::getShaderVariants(Entity entity, std::vector<ShaderKey>& keys
             }
         }
         add(ShaderType::UI, ShaderPool::getUIProperties(hasTexture, hasFontAtlasTexture, false, vertexColorVec4, fontAtlasSdf) |
-                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), hasFog, postColorVariants),
+                getTextMeshShaderProperties(scene->findComponent<TextMeshComponent>(entity), hasFog, postColorVariants, fogSliceVariants),
             shaderId(ui->customShader, ShaderType::UI, ui->shaderFeatures, ui->blendMode));
     }
     if (PointsComponent* points = scene->findComponent<PointsComponent>(entity)){
@@ -4936,6 +4948,19 @@ void RenderSystem::scanSubmeshAttributes(Submesh& submesh, const std::vector<con
     }
 }
 
+// a mesh with a blended submesh draws whole in the transparent queue unless it splits (splitQueues)
+bool RenderSystem::drawsInTransparentQueue(const MeshComponent& mesh, const std::string& sceneMeshShader){
+    if (!mesh.autoTransparency)
+        return mesh.transparent;
+    bool transparentQueue = false;
+    for (unsigned int s = 0; s < mesh.numSubmeshes && !transparentQueue; s++){
+        bool blended = false;
+        resolveSubmeshRenderState(mesh, mesh.submeshes[s], findManifest(getSubmeshShader(mesh, mesh.submeshes[s], sceneMeshShader)).get(),
+                                  blended, transparentQueue);
+    }
+    return transparentQueue;
+}
+
 SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& mesh, const Submesh& submesh, const TerrainComponent* terrain, const InstancedMeshComponent* instmesh, bool mirror,
                                                          const std::string& sceneMeshShader){
     SubmeshShaderInputs inputs;
@@ -4991,6 +5016,8 @@ SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& me
         if (inputs.manifest->resolveState(inputs.features).shadows == ShaderShadowCasting::OFF)
             inputs.castShadows = false;
     }
+
+    inputs.transparentQueue = drawsInTransparentQueue(mesh, sceneMeshShader);
 
     inputs.terrain = terrain != nullptr;
     inputs.terrainBlendMaps = terrain && !terrain->blendMaps.empty();
@@ -5405,8 +5432,12 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
             variant.litDefines.push_back(inputs.voxelTier == 1 ? MaterialPbr::VOXEL_TIER_HIGH_DEFINE
                                          : inputs.voxelTier == 2 ? MaterialPbr::VOXEL_TIER_MEDIUM_DEFINE : MaterialPbr::VOXEL_TIER_LOW_DEFINE);
         }
-        std::sort(variant.litDefines.begin(), variant.litDefines.end());
     }
+    // S12: drawn after the volumetric fog, whatever its shader (one that applies the scene fog through
+    // includes/fog.glsl reads the slices)
+    if (environment.fogSlices && environment.fog && inputs.transparentQueue)
+        variant.litDefines.push_back(MaterialPbr::FOG_SLICES_DEFINE);
+    std::sort(variant.litDefines.begin(), variant.litDefines.end());
 
     // the depth shader feeds shadow maps (casters) and the SSAO depth pre-pass
     // (SSR uses its own G-buffer shader). A depth fork is built even without a
@@ -5636,6 +5667,9 @@ bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, Sh
         render.addTexture(bindings.slotBlurredScene, ShaderStageType::FRAGMENT, &emptyBlack);
     // the height fog's block of the pass (a fogged variant of a height fog scene)
     bindings.slotFSHeightFog = shaderData.getUniformBlockIndexByName("u_fs_heightFog");
+    bindings.slotFogSlices = shaderData.getTextureIndexByName("u_fogSlices");
+    if (bindings.slotFogSlices.first != -1)
+        render.addTexture(bindings.slotFogSlices, ShaderStageType::FRAGMENT, &emptyBlack);
 
     // the textures the manifest declares, else (a shader without one) the ones set by name
     auto addTexture = [&](const std::string& uniform, int fallback, bool fileValues){
@@ -7218,6 +7252,10 @@ void RenderSystem::applyFrameBlock(ObjectRender& render, const ShaderLibraryBind
     applyBlurredScene(render, bindings);
     if (bindings.slotFSHeightFog != -1)
         render.applyUniformBlock(bindings.slotFSHeightFog, sizeof(height_fog_t), &passHeightFog);
+    if (bindings.slotFogSlices.first != -1){
+        TextureRender* slices = passHeightFog.horizonRing[2].w != 0.0f ? atmosphere.getPassFogSlices() : nullptr;
+        render.addTexture(bindings.slotFogSlices, ShaderStageType::FRAGMENT, slices ? slices : &emptyBlack);
+    }
     applyGlobals(render, bindings);
 }
 
@@ -8459,6 +8497,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         // a FluidSimulation's output lent to submesh 0 (drawMesh) needs its texture coordinates
         if (i == 0 && lentTexture(entity))
             submeshLoads[i].shaderInputs.baseColorTexture = true;
+        // (a transparent one draws the whole mesh after the volumetric fog)
+        submeshLoads[i].shaderInputs.transparentQueue |= lendsTransparentFluid(entity, mesh.submeshes[0]);
         // the geometry the variant draws: no skin nor morph targets under a Vertex Animation
         // (or for a .vat.glb at rest), so the passes bind none
         mesh.submeshes[i].hasSkinning = submeshLoads[i].shaderInputs.skinning;
@@ -8630,7 +8670,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         if (hasExtraPass(mesh.submeshes[i], terrain != nullptr)){
             const SubmeshShaderVariant passVariant = getSubmeshShaderVariant(shaderEnvironment,
                 getExtraPassShaderInputs(shaderInputs, mesh.submeshes[i].material.extraPass));
-            const uint16_t passShaderId = ShaderPool::registerCustomShader(getSubmeshExtraPassReference(mesh.submeshes[i]));
+            const uint16_t passShaderId = ShaderPool::registerCustomShader(getSubmeshExtraPassReference(mesh.submeshes[i], passVariant.litDefines));
             if (!ShaderPool::get(ShaderType::MESH, passVariant.properties, passShaderId)->isCreated() &&
                     !ShaderPool::isShaderBuildFailed(ShaderType::MESH, passVariant.properties, passShaderId))
                 shadersReady = false;
@@ -9511,6 +9551,16 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         ((blendedSceneInputs & ShaderRequire_SceneInputs) != 0 || mixedPriorities);
     setSceneInputUser(entity, false, mesh.sceneInputs);
     mesh.sceneInputsPredicted = false;
+    bool readsFogSlices = false;
+    for (int i = 0; i < mesh.numSubmeshes && fogSliceVariants; i++){
+        const SubmeshExtraPass* extra = mesh.submeshes[i].extraPass.get();
+        readsFogSlices = readsFogSlices || mesh.submeshes[i].libraryBindings.slotFogSlices.first != -1 ||
+                         (extra && extra->loaded && extra->libraryBindings.slotFogSlices.first != -1);
+    }
+    if (readsFogSlices)
+        fogSliceMeshes.insert(entity);
+    else if (!fogSliceMeshes.empty())
+        fogSliceMeshes.erase(entity);
     // what the G-buffer's depth would leave out or draw elsewhere, so a pass reading the
     // scene depth does not take it from there
     setGBufferDepthMismatch(entity, (opaqueDepthMismatch && !mesh.isTransparent()) || mesh.splitQueues);
@@ -11095,7 +11145,7 @@ bool RenderSystem::loadSubmeshExtraPass(Entity entity, MeshComponent& mesh, unsi
     // the submesh's mesh variant bits with the pass's shader (getExtraPassShaderInputs)
     const SubmeshShaderInputs inputs = getExtraPassShaderInputs(submeshInputs, pass);
     const SubmeshShaderVariant variant = getSubmeshShaderVariant(environment, inputs);
-    const std::string reference = getSubmeshExtraPassReference(submesh);
+    const std::string reference = getSubmeshExtraPassReference(submesh, variant.litDefines);
     const uint16_t customId = ShaderPool::registerCustomShader(reference);
 
     // a copy of the component shares the object until it loads: it makes its own
@@ -11373,7 +11423,7 @@ bool RenderSystem::loadOutlineRender(Entity entity, MeshComponent& mesh, unsigne
                                                                       scene->getDefaultCustomShader(ShaderType::MESH));
     const SubmeshShaderInputs inputs = getExtraPassShaderInputs(submeshInputs, pass);
     const SubmeshShaderVariant variant = getSubmeshShaderVariant(getMeshShaderEnvironment(), inputs);
-    const uint16_t customId = ShaderPool::registerCustomShader(getOutlineReference(outline.units));
+    const uint16_t customId = ShaderPool::registerCustomShader(getOutlineReference(outline.units, outline.fogSlices));
 
     if (extra.loaded)
         extra.render.destroy();
@@ -11498,7 +11548,7 @@ bool RenderSystem::loadOutlineRender(Entity entity, MeshComponent& mesh, unsigne
     return true;
 }
 
-void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
+bool RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
                                      const Matrix4* objectBlock, const PipelineState& state, float width, const Vector4& color){
     MeshComponent& mesh = *target.mesh;
     Submesh& submesh = mesh.submeshes[submeshIndex];
@@ -11507,7 +11557,7 @@ void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
 
     // (a pipeline still being created or warmed draws nothing this frame, spec S32)
     if (!render.beginDraw(state))
-        return;
+        return false;
 
     applyFrameBlock(render, extra.libraryBindings);
     if (extra.slotFSFog != -1){
@@ -11533,9 +11583,9 @@ void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
         }
     }
     if (!applyLattice(render, extra.slotVSLattice, extra.slotVSLatticeTexture, mesh, submeshIndex, true))
-        return;
+        return false;
     if (!applyVat(render, extra.slotVSVat, extra.slotVSVatTexture, mesh, submesh))
-        return;
+        return false;
     render.applyUniformBlock(extra.slotFSParams, getLitParamsSize(extra.shaderProperties, extra.sizeFSParams), &submesh.material);
     if (extra.slotVSFade != -1 && target.instmesh){
         applyInstanceFadeUniform(render, extra.slotVSFade, *target.instmesh, instanceFadeEye(target.entity, *target.instmesh, instanceView));
@@ -11558,6 +11608,7 @@ void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
     applyCustomUniforms(render, extra.customFSParams, frameTime, frameSceneTime, passResolution);
 
     drawSubmeshGeometry(render, target.entity, mesh, submeshIndex, target.instmesh, instanceView, target.draw.lod, target.draw.instanceCount);
+    return true;
 }
 
 bool RenderSystem::hasPendingMeshLods() const{
@@ -14705,6 +14756,45 @@ uint32_t RenderSystem::findPassSceneInputs(CameraComponent& camera, int instance
     return inputs;
 }
 
+bool RenderSystem::passReadsFogSlices(CameraComponent& camera, int instanceView){
+    // the same visibility the draws after the volumetric fog test
+    auto meshVisible = [&](Entity entity){
+        if (!scene->isEntityCreated(entity))
+            return false;
+        MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+        Transform* transform = scene->findComponent<Transform>(entity);
+        return mesh && transform && mesh->loaded && !mesh->needReload && transform->visible &&
+               isRenderActive(entity, scene->getSignature(entity)) && isLayerVisible(entity, camera.cullingMask) && !samplesCameraTarget(camera, *mesh) &&
+               isBatchVisible(entity, *mesh, *transform, scene->findComponent<InstancedMeshComponent>(entity), instanceView, camera.farClip, camera.frustumPlanes);
+    };
+    for (Entity entity : fogSliceMeshes){
+        if (meshVisible(entity))
+            return true;
+    }
+    for (const auto& outline : outlineRenders){
+        const Entity entity = (Entity)(outline.first >> 32);
+        if (outline.second->pass.loaded && meshVisible(entity) && findOutline(scene, entity))
+            return true;
+    }
+    auto systems = scene->getComponentArray<ParticleSystemComponent>();
+    for (size_t i = 0; i < systems->size(); i++){
+        const Entity entity = systems->getEntity(i);
+        ParticleSystemComponent& particles = systems->getComponentFromIndex(i);
+        Transform* transform = scene->findComponent<Transform>(entity);
+        if (transform && transform->visible && particles.enabled && particles.state && particles.state->render.loaded &&
+                isParticleRenderActive(entity, camera.cullingMask) && particleBoundsVisible(*particles.state, camera))
+            return true;
+    }
+    auto texts = scene->getComponentArray<TextMeshComponent>();
+    for (size_t i = 0; i < texts->size(); i++){
+        const Entity entity = texts->getEntity(i);
+        const UIComponent* ui = scene->findComponent<UIComponent>(entity);
+        if (ui && ui->loaded && ui->libraryBindings.slotFogSlices.first != -1 && isRenderActive(entity, scene->getSignature(entity)))
+            return true;
+    }
+    return false;
+}
+
 bool RenderSystem::drawsSceneColorReader(Entity entity, Signature signature, Transform& transform, CameraComponent& camera, int instanceView){
     // the visibility its draw below tests (renderCameraPass, drawMesh, drawPoints)
     if (signature.test(scene->getComponentId<MeshComponent>())){
@@ -16658,7 +16748,7 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
     // a Text Mesh draws with the transparent objects (S107): fogged and graded as they are
     const TextMeshComponent* textMesh = scene->findComponent<TextMeshComponent>(entity);
     ui.shaderProperties = ShaderPool::getUIProperties(p_hasTexture, p_hasFontAtlasTexture, false, p_vertexColorVec4, p_fontAtlasSdf) |
-                          getTextMeshShaderProperties(textMesh, hasFog, postColorVariants);
+                          getTextMeshShaderProperties(textMesh, hasFog, postColorVariants, fogSliceVariants);
     // images, nine-slices and text on a Pixel Perfect Camera's grid (S41)
     if (pixelSnapVariants)
         ui.shaderProperties |= ShaderPool::getPixelSnapProperty(ShaderType::UI);
@@ -16676,7 +16766,8 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
         }
         // a Text Mesh's fogged or graded variant that is not in the build (a Fog only a script
         // adds): it draws without them rather than not at all
-        const uint64_t worldBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getPostColorProperty(ShaderType::UI);
+        const uint64_t worldBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getPostColorProperty(ShaderType::UI) |
+                                   ShaderPool::getFogSlicesProperty(ShaderType::UI);
         if (!ui.shader->isCreated() && (ui.shaderProperties & worldBits) &&
                 ShaderPool::isShaderBuildFailed(ShaderType::UI, ui.shaderProperties, ui.customShaderId)){
             ui.shaderProperties &= ~worldBits;
@@ -17140,10 +17231,12 @@ const Texture* RenderSystem::getLinesBaseTexture(const std::vector<std::pair<std
     return nullptr;
 }
 
-uint64_t RenderSystem::getTextMeshShaderProperties(const TextMeshComponent* textMesh, bool sceneFog, bool postColor){
+uint64_t RenderSystem::getTextMeshShaderProperties(const TextMeshComponent* textMesh, bool sceneFog, bool postColor, bool fogSlices){
     if (!textMesh)
         return 0;
-    return ((sceneFog && textMesh->receiveFog) ? ShaderPool::getUIWorldFogProperty() : 0) |
+    const bool fogged = sceneFog && textMesh->receiveFog;
+    return (fogged ? ShaderPool::getUIWorldFogProperty() : 0) |
+           (fogged && fogSlices ? ShaderPool::getFogSlicesProperty(ShaderType::UI) : 0) |
            (postColor ? ShaderPool::getPostColorProperty(ShaderType::UI) : 0);
 }
 
@@ -19564,6 +19657,23 @@ void RenderSystem::needReloadWaterVariants() {
     }
 }
 
+// The meshes that draw after the volumetric fog alone: an opaque one has the same variant either way
+void RenderSystem::needReloadFogSliceVariants(){
+    const std::string& sceneMeshShader = scene->getDefaultCustomShader(ShaderType::MESH);
+    auto meshes = scene->getComponentArray<MeshComponent>();
+    for (size_t i = 0; i < meshes->size(); i++){
+        MeshComponent& mesh = meshes->getComponentFromIndex(i);
+        if (!mesh.loaded || mesh.needReload){
+            mesh.needReload = true;
+            continue;
+        }
+        bool after = drawsInTransparentQueue(mesh, sceneMeshShader) || lendsTransparentFluid(meshes->getEntity(i), mesh.submeshes[0]);
+        for (unsigned int s = 0; s < mesh.numSubmeshes && !after; s++)
+            after = mesh.submeshes[s].extraPass && mesh.submeshes[s].extraPass->order == MaterialPassOrder::TRANSPARENT_QUEUE;
+        mesh.needVariantReload = mesh.needVariantReload || after;
+    }
+}
+
 void RenderSystem::needReloadMeshVariants() {
     auto meshes = scene->getComponentArray<MeshComponent>();
     for (int i = 0; i < meshes->size(); i++) {
@@ -19583,6 +19693,7 @@ SubmeshShaderInputs RenderSystem::getCurrentSubmeshInputs(Entity entity, const M
     inputs.bakedLighting = bakedLightingInput(entity, index);
     if (index == 0 && lentTexture(entity))
         inputs.baseColorTexture = true;
+    inputs.transparentQueue |= lendsTransparentFluid(entity, mesh.submeshes[0]);
     return inputs;
 }
 
@@ -19655,7 +19766,7 @@ bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, c
         }
         if (hasExtraPass(submesh, terrain != nullptr)){
             const SubmeshShaderVariant passVariant = getSubmeshShaderVariant(shaderEnvironment, getExtraPassShaderInputs(inputs, submesh.material.extraPass));
-            allReady = ready(ShaderType::MESH, passVariant.properties, ShaderPool::registerCustomShader(getSubmeshExtraPassReference(submesh)),
+            allReady = ready(ShaderType::MESH, passVariant.properties, ShaderPool::registerCustomShader(getSubmeshExtraPassReference(submesh, passVariant.litDefines)),
                              submesh.extraPass ? &submesh.extraPass->render : nullptr,
                              submesh.extraPass ? currentOf(submesh.extraPass->shader) : nullptr) && allReady;
         }
@@ -19667,6 +19778,8 @@ bool RenderSystem::meshVariantShadersReady(Entity entity, MeshComponent& mesh, c
             allReady = ready(ShaderType::MESH, batch.properties, ShaderPool::registerCustomShader(meshShaderSrc), nullptr, nullptr) && allReady;
         if (batch.depthProperties)
             allReady = ready(ShaderType::DEPTH, batch.depthProperties, ShaderPool::registerCustomShader(depthShaderSrc), nullptr, nullptr) && allReady;
+        // its outline's, which the reload makes again
+        allReady = isOutlineShaderReady(entity, i) && allReady;
     }
     if (!allReady)
         return false;
@@ -22131,6 +22244,11 @@ void RenderSystem::update(double dt){
             atmosphereDepthPrograms = depthPrograms;
             needReloadMeshVariants();
         }
+        const bool fogSlices = atmosphere.hasFogSlices();
+        if (fogSlices != fogSliceVariants){
+            fogSliceVariants = fogSlices;
+            needReloadFogSliceVariants();
+        }
     }
     // S57: Light Mode, capsule and contact shadows and OIT, as the variants take them
     updateLightingFeatures();
@@ -22539,9 +22657,10 @@ void RenderSystem::update(double dt){
             // drawing the old one until then (and on, when the build has none). Every other element
             // tests the one signature bit
             if (ui.loaded && !ui.needReload && signature.test(scene->getComponentId<TextMeshComponent>())){
-                const uint64_t worldBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getPostColorProperty(ShaderType::UI);
+                const uint64_t worldBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getPostColorProperty(ShaderType::UI) |
+                                   ShaderPool::getFogSlicesProperty(ShaderType::UI);
                 const uint64_t wanted = (ui.shaderProperties & ~worldBits) |
-                                        getTextMeshShaderProperties(&scene->getComponent<TextMeshComponent>(entity), hasFog, postColorVariants);
+                                        getTextMeshShaderProperties(&scene->getComponent<TextMeshComponent>(entity), hasFog, postColorVariants, fogSliceVariants);
                 if (wanted != ui.shaderProperties && ShaderPool::get(ShaderType::UI, wanted, ui.customShaderId)->isCreated())
                     ui.needReload = true;
             }
@@ -23767,6 +23886,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // above, else a depth pre-pass of their own the scene inputs then share.
     AtmosphereRenderer::PassPlan atmospherePlan = passWorld ? atmosphere.planPass(camera, isMainCamera, sortsByDistance(camera)) : AtmosphereRenderer::PassPlan();
     float atmosphereMarched = 0.0f;
+    atmospherePlan.fogSlices = atmospherePlan.volumetricFog && fogSliceVariants && passReadsFogSlices(camera, isMainCamera ? 0 : -1);
     if (atmospherePlan.any()){
         bool forcedDepth = false;
         if (atmospherePlan.needsDepth() && !sharedSceneDepth && atmosphereDepthPrograms){
@@ -24499,6 +24619,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, colorPassViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
             // what is drawn from here on takes the whole analytic fog
             passHeightFog.horizonRing[1].w = 0.0f;
+            // (with the volumetric one of its slices where the variant reads them)
+            if (atmospherePlan.volumetricFog)
+                atmosphere.applyFogSlices(passHeightFog);
         }
         // the Outlines (S94 F22): over the opaque scene, under the transparent queue
         if (!pass.reflection)
@@ -25680,6 +25803,7 @@ void RenderSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
         // (kept over reloads, which load it again)
         setSceneInputUser(entity, false, 0);
         setWaterMesh(entity, false, false);
+        fogSliceMeshes.erase(entity);
         setLightRecordsMesh(entity, 0);
         setGBufferDepthMismatch(entity, false);
     } else if (componentId == scene->getComponentId<UIComponent>()) {

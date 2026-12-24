@@ -50,6 +50,8 @@ namespace jasperengine {
     public:
         // what starts the log line of a variant built without PCSS (compile)
         static constexpr const char* PCSS_LEFT_OUT = "pcss-left-out";
+        // what starts the log line of a variant built without the volumetric fog's slices (compile)
+        static constexpr const char* FOG_SLICES_LEFT_OUT = "fog-slices-left-out";
         // what starts the log line of a variant that reads its lights from the light records (compile)
         static constexpr const char* LIGHT_RECORDS_TAKEN = "light-records";
         // what starts the log line of one that would take them but does not build with them (a fork
@@ -106,6 +108,10 @@ namespace jasperengine {
         // False in a build without the Draw Modes (JE_VIEW_DRAW_MODES)
         static bool hasMaterialChannelHook(const CustomShaderSources* customSources);
 
+        // Whether a project's or library's shader reaches includes/height_fog.glsl, which declares the
+        // volumetric fog's slices: without it a FOG_SLICES variant is the plain one again
+        static bool reachesFogSlices(const CustomShaderSources& customSources);
+
         // Reads a fork's entry points and the project files its includes reach through
         // readProjectFile (project-relative paths), or finds a library shader's in the
         // engine library, as the shaderType the variant is (a library shader's DEPTH
@@ -122,7 +128,9 @@ namespace jasperengine {
         // then has a PCSS_LEFT_OUT line (preprocess gives the source before the fallbacks). Before
         // that, a lit variant whose lights' blocks would take it past the backend's fragment uniforms
         // (GLES3 224 vectors, desktop GL 256, 8 blocks everywhere; with its OIT twin's block) is built
-        // with LIGHTS_FS_RECORDS (a LIGHT_RECORDS_TAKEN line). One
+        // with LIGHTS_FS_RECORDS (a LIGHT_RECORDS_TAKEN line). A transparent surface's variant past the
+        // bind limits with the fog slices (u_fogSlices) is built without them first of all
+        // (FOG_SLICES_OFF), with a FOG_SLICES_LEFT_OUT line. One
         // reading its lights' records (u_lightRecords) still over them is then built without the
         // spot lights' masks (SPOT_MASKS_OFF), with a SPOT_MASKS_LEFT_OUT line, and still over them
         // without the 2D lights' shadows (SHADOWS_2D_OFF), with a SHADOWS_2D_LEFT_OUT line. Any

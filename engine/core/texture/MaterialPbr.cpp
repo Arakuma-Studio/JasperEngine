@@ -121,6 +121,8 @@ namespace {
         {"LIT_VC_OFF", "Wf"}, {"LIT_VC_ALPHA_IGNORED", "Wn"}, {"LIT_VC_RGB_TINT", "Wc"},
         {"LIT_VC_OCCLUSION", "Wo"}, {"LIT_VC_ROUGHNESS", "Wr"}, {"LIT_VC_ROUGHNESS_SET", "Wq"}, {"LIT_VC_METALLIC", "Wm"},
         {"LIT_VC_EMISSION", "We"}, {"LIT_VC_OPACITY", "Wa"}, {"LIT_VC_ALBEDO", "Wt"},
+        // S12: the volumetric fog's slices, for a transparent surface
+        {"FOG_SLICES", "Fs"},
     };
     // T3 R54: a bit per entry of a 64-bit mask, so the table may grow past 32 and no further
     static_assert(sizeof(defineCodes) / sizeof(defineCodes[0]) <= 64, "MaterialPbr's define bits are 64 wide");
@@ -128,6 +130,7 @@ namespace {
 }
 
 const char* const MaterialPbr::LIT_QUALITY_DEFINE = "USE_LIT_QUALITY";
+const char* const MaterialPbr::FOG_SLICES_DEFINE = "FOG_SLICES";
 const char* const MaterialPbr::AREA_LIGHTS_DEFINE = "USE_AREA_LIGHTS";
 const char* const MaterialPbr::IES_DEFINE = "USE_IES";
 const char* const MaterialPbr::VOXEL_DEFINE = "HAS_VOXEL";

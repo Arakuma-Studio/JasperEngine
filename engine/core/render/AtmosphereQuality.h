@@ -36,7 +36,10 @@ namespace jasperengine{
     // What a tier runs (docs/specs/S12-atmosphere.md R11, docs/specs/S101-vapor.md R13, R15).
     // Volumetric fog: its targets at 1/fogDivisor of the colour pass per axis, fogSteps march
     // steps, fogLocalLights point/spot lights, fogVolumes Local Volumetric Fog volumes, the sun's
-    // shadow taps per step (light shafts) and the denoise's radius (1: 3x3, 2: 5x5). Clouds: the mode AUTO picks, the Sky
+    // shadow taps per step (light shafts) and the denoise's radius (1: 3x3, 2: 5x5); fogSlices depths of
+    // fogSliceWidth x fogSliceHeight texels for what is drawn after it, with fogSliceSunTaps sun shadow
+    // taps a step (0 slices: it takes the analytic fog; a multiple of the 4 tiles in a row of their
+    // atlas). Clouds: the mode AUTO picks, the Sky
     // Map's side and the frames one refresh takes, the march's primary and light steps,
     // detail erosion, the Screen mode's divisor.
     struct AtmosphereTier{
@@ -47,6 +50,10 @@ namespace jasperengine{
         int fogVolumes = 0;
         int fogSunShadowTaps = 1;
         int fogDenoiseRadius = 1;
+        int fogSlices = 0;
+        int fogSliceWidth = 0;
+        int fogSliceHeight = 0;
+        int fogSliceSunTaps = 0;
         CloudsRendering cloudsAuto = CloudsRendering::SKY_MAP;
         int skyMapSize = 0;
         int skyMapSliceFrames = 1;

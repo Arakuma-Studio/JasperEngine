@@ -35,7 +35,9 @@ uniform u_fs_heightFog {
     vec4 sunColor_skyFillSin;         // rgb main light colour * intensity (linear), w sin(sky fill angle), 0 = no fill
     vec4 horizonRing[4];              // rgb the sky's horizon at azimuths +Z, +X, -Z, -X (Sky colour mode);
                                       // [0].w the most the sky fill takes (0 = none), [1].w 1: the pass's
-                                      // volumetric fog adds the sun's share of its near part (heightFogApply)
+                                      // volumetric fog adds the sun's share of its near part (heightFogApply),
+                                      // [2].w the fog slices of what is drawn after that fog (0: none;
+                                      // negative: RGBA8 ones)
 } heightFog;
 
 const float HEIGHT_FOG_LN_1000 = 6.907755279;
@@ -144,6 +146,58 @@ void heightFogSegment(vec3 origin, vec3 dir, float t0, float t1, out vec3 scatte
     scattering = heightFogInscatter(dir, 1.0) * (1.0 - transmittance);
 }
 
+#if defined(FOG_SLICES) && !defined(FOG_SLICES_OFF)
+// The volumetric fog at a few depths, for what is drawn after its composite (transparent surfaces,
+// particles, outlines): a 2D atlas, FOG_SLICE_COLUMNS tiles a row, each the camera's view. Tile
+// i - 1 holds the (scattering, transmittance) from the camera to the distance D (i / n)^2 of the
+// n slices, D the volumetric distance (volumetric_fog.frag fills them); slice 0 is no fog. A variant with
+// no texture left for the atlas (FOG_SLICES_OFF, ShaderVariantCompiler) keeps the analytic fog.
+uniform texture2D u_fogSlices;
+uniform sampler u_fogSlices_smp;
+
+const float FOG_SLICE_COLUMNS = 4.0;
+
+vec4 heightFogSlice(float index, float slices, vec2 viewUV){
+    if (index < 0.5)
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    vec2 tiles = vec2(FOG_SLICE_COLUMNS, slices / FOG_SLICE_COLUMNS);
+    #ifdef IS_GLSL
+        vec2 uv = viewUV;
+    #else
+        vec2 uv = vec2(viewUV.x, 1.0 - viewUV.y);
+    #endif
+    // half a texel inside its tile: the filter reads no other slice
+    vec2 halfTexel = 0.5 * tiles / vec2(textureSize(sampler2D(u_fogSlices, u_fogSlices_smp), 0));
+    float row = floor((index - 1.0) / FOG_SLICE_COLUMNS);
+    vec2 tile = vec2(index - 1.0 - row * FOG_SLICE_COLUMNS, row);
+    vec4 texel = textureLod(sampler2D(u_fogSlices, u_fogSlices_smp), (tile + clamp(uv, halfTexel, 1.0 - halfTexel)) / tiles, 0.0);
+    // RGBA8 slices hold S / (1 + S) (includes/atmosphere.glsl, atmospherePack)
+    if (heightFog.horizonRing[2].w < 0.0)
+        texel.rgb /= max(vec3(1.0) - texel.rgb, vec3(1.0 / 255.0));
+    return texel;
+}
+
+// The volumetric fog of the part [0, t] of this pixel's ray, t within the volumetric distance and
+// analyticT the analytic transmittance there: between two slices it changes as the analytic one
+// does, so an unshadowed fog is the analytic fog
+vec4 heightFogVolumetric(vec3 origin, vec3 dir, vec2 fragCoord, float t, float analyticT){
+    float distance = heightFog.start_volumetric_maxDist_inscatter.y;
+    float slices = abs(heightFog.horizonRing[2].w);
+    float index = min(floor(sqrt(clamp(t / distance, 0.0, 1.0)) * slices), slices - 1.0);
+    float t0 = distance * (index / slices) * (index / slices);
+    float t1 = distance * ((index + 1.0) / slices) * ((index + 1.0) / slices);
+    vec3 unused;
+    float analyticT0;
+    float analyticT1;
+    heightFogSegment(origin, dir, 0.0, t0, unused, analyticT0);
+    heightFogSegment(origin, dir, 0.0, t1, unused, analyticT1);
+    float change = analyticT0 - analyticT1;
+    float weight = change > 1e-4 ? (analyticT0 - analyticT) / change : (t - t0) / (t1 - t0);
+    vec2 viewUV = (fragCoord * heightFog.screenToNdc.xy + heightFog.screenToNdc.zw) * 0.5 + 0.5;
+    return mix(heightFogSlice(index, slices, viewUV), heightFogSlice(index + 1.0, slices, viewUV), clamp(weight, 0.0, 1.0));
+}
+#endif
+
 // the fog over a surface at worldPosition seen through this pixel (the whole ray: the
 // volumetric fog's composite replaces its near part, volumetric_composite.frag)
 vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
@@ -164,6 +218,20 @@ vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
         heightFogSegment(origin, dir, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), nearScattering, nearTransmittance);
         scattering = max(scattering - heightFogSunInscatter(dir) * (1.0 - nearTransmittance), vec3(0.0));
     }
+    #if defined(FOG_SLICES) && !defined(FOG_SLICES_OFF)
+        // drawn after the volumetric fog: its near part is the volumetric one, as the composite puts it
+        // over the opaque surfaces
+        if (heightFog.horizonRing[2].w != 0.0){
+            vec3 nearScattering;
+            float nearTransmittance;
+            float t = min(d, heightFog.start_volumetric_maxDist_inscatter.y);
+            heightFogSegment(origin, dir, 0.0, t, nearScattering, nearTransmittance);
+            vec4 volumetric = heightFogVolumetric(origin, dir, fragCoord, t, nearTransmittance);
+            float k = nearTransmittance > 1e-4 ? clamp(volumetric.a / nearTransmittance, 0.0, 1.0) : 1.0;
+            scattering = max(scattering - nearScattering, vec3(0.0)) * k + volumetric.rgb;
+            transmittance *= k;
+        }
+    #endif
     return color * transmittance + scattering;
 }
 
