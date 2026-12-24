@@ -581,9 +581,19 @@ async def test_project_file_changed_outside(ed: Editor):
 
     theirs = await edit("Second")
     r = await ed.call_raw("save_project", {})
-    ed.check(r.isError and "open_project" in r.text and "allow_data_loss" in r.text, f"save_project names both ways out: {r.text[:300]}")
+    ed.check(r.is_error and "open_project" in r.text and "allow_data_loss" in r.text, f"save_project names both ways out: {r.text[:300]}")
     ed.check("name: Second" in scene_file.read_text(), "with the scene written")
     ed.check_eq(project_file.read_text(), theirs, "and project.yaml still theirs")
+
+    # any tool that saves project.yaml on its way says it, success or not
+    made = await ed.call("create_scene", name="Listed", path="Listed.scene", in_build=True)
+    ed.check("project.yaml was not written" in made.get("next", ""), f"create_scene in_build: {made}")
+    r = await ed.call_raw("edit_build_scenes", {"action": "remove", "scene": "Listed.scene"})
+    ed.check("allow_data_loss" in r.text, f"edit_build_scenes: {r.text[:300]}")
+    r = await ed.call_raw("set_project_settings", {"values": {"graphics.light_mode": "tiled"}})
+    ed.check("allow_data_loss" in r.text, f"set_project_settings: {r.text[:300]}")
+    ed.check_eq(project_file.read_text(), theirs, "none of them wrote it")
+    await ed.call("select_scene", scene="Level")
 
     await ed.call("create_entity", name="Third")
     await ed.call("save_project", allow_data_loss=True)

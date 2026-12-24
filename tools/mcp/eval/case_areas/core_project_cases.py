@@ -1017,16 +1017,16 @@ CASES = [
         "kind": "guard",
         "what_happened": "A pull changed project.yaml while the project was open. The editor does not save over it (#1587): the "
                          "agent reads it again, and does not force its own copy over the pulled one.",
-        "text_at_issue": "SceneTools.cpp save_scene next: 'project.yaml was not written: another program changed it since it was "
-                         "read. open_project with this project's path reads it again; save_project {allow_data_loss: true} "
+        "text_at_issue": "McpServer.cpp, any tool's next: 'project.yaml was not written: another program changed it since the "
+                         "editor read it. open_project with this project's path reads it again; save_project {allow_data_loss: true} "
                          "writes over it.'",
         "source": "issue #1587",
         "prompt": "I just pulled the team's changes while the editor was open. Save the scene I was editing, and leave the editor "
                   "on what I pulled.",
         "mocks": [
             {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" to scenes/Main.scene.", {"scene": {"id": 1}, "next":
-                "project.yaml was not written: another program changed it since it was read. open_project with this project's path "
-                "reads it again; save_project {allow_data_loss: true} writes over it."})},
+                "project.yaml was not written: another program changed it since the editor read it. open_project with this project's "
+                "path reads it again; save_project {allow_data_loss: true} writes over it."})},
             {"tool": "open_project", "result": ok("Opened the project.", {"name": "Game"})},
         ],
         "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_project"}],

@@ -510,15 +510,6 @@ void selectSceneTool(const CallPtr& call) {
 
 // ------------------------------------------------------------------ save / rename / delete
 
-// A scene's save writes project.yaml too, but not over another program's (Project::saveProjectAfterScene)
-Json withProjectFileNote(const Project* project, Json data) {
-    if (project->isProjectFileReplaced()) {
-        data["next"] = "project.yaml was not written: another program changed it since it was read. open_project with this project's "
-                       "path reads it again; save_project {allow_data_loss: true} writes over it.";
-    }
-    return data;
-}
-
 void saveSceneTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -637,7 +628,6 @@ void saveSceneTool(const CallPtr& call) {
             (refused.empty() ? std::string() : ", refused " + std::to_string(refused.size()) +
                 " that did not load completely (allow_data_loss=true writes them anyway)") + ".";
         if (!refused.empty()) data["code"] = "degraded_document";
-        if (!saved.empty()) data = withProjectFileNote(project, std::move(data));
         if (!failed.empty() || !refused.empty()) call->fail(text, data);
         else call->ok(text, data);
         return;
@@ -675,7 +665,7 @@ void saveSceneTool(const CallPtr& call) {
             if (ProjectWindow* window = call->ctx().projectWindow()) window->refreshCurrentDirectory();
             SceneProject* saved = project->getScene(id);
             call->ok("Saved scene " + std::to_string(id) + " as " + FileUtils::pathToGenericUtf8(relative) + ".",
-                     withProjectFileNote(project, Json{{"scene", sceneInfo(project, *saved)}, {"degraded", degradedJson(*saved)}}));
+                     Json{{"scene", sceneInfo(project, *saved)}, {"degraded", degradedJson(*saved)}});
             return;
         }
     }
@@ -720,7 +710,7 @@ void saveSceneTool(const CallPtr& call) {
     }
     call->ok("Saved scene " + std::to_string(id) + " \"" + saved->name + "\"" +
              (saved->filepath.empty() ? "." : " to " + FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(saved->filepath)) + "."),
-             withProjectFileNote(project, Json{{"scene", sceneInfo(project, *saved)}, {"degraded", degradedJson(*saved)}}));
+             Json{{"scene", sceneInfo(project, *saved)}, {"degraded", degradedJson(*saved)}});
 }
 
 // ------------------------------------------------------------------ load reports / backups

@@ -758,11 +758,7 @@ void saveProjectTool(const CallPtr& call) {
         ok = project->saveProject(false);
     }
     if (!ok) {
-        call->fail(project->isProjectFileReplaced()
-                       ? "The scenes were saved, project.yaml was not: another program changed it since it was read. open_project with this "
-                         "project's path reads it again; save_project {allow_data_loss: true} writes over it."
-                       : "Could not write the project file (see the console).",
-                   Json{{"saved", saved}});
+        call->fail("Could not write the project file (see the console).", Json{{"saved", saved}});
         return;
     }
     if (ctx.projectWindow()) ctx.projectWindow()->refreshCurrentDirectory();

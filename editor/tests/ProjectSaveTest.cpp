@@ -387,11 +387,21 @@ TEST(ProjectSaveTest, AnotherProgramsProjectFileIsNotWrittenOver) {
     ASSERT_TRUE(project.loadProject(root, false));
     ASSERT_TRUE(project.saveProjectFile());
     ASSERT_TRUE(project.saveProjectFile()) << "its own write is not another program's";
+    const std::string mine = dir.read("project.yaml");
     for (const std::string theirs : {"", "name: theirs\nassetsDir: assets\n"}) {
         dir.write("project.yaml", theirs);
         EXPECT_FALSE(project.saveProjectFile()) << theirs;
         EXPECT_EQ(dir.read("project.yaml"), theirs);
     }
+    // (nothing of theirs is lost when only the line endings differ, and the save keeps them)
+    std::string crlf;
+    for (const char c : mine) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    dir.write("project.yaml", crlf);
+    EXPECT_TRUE(project.saveProjectFile());
+    EXPECT_EQ(dir.read("project.yaml"), crlf);
+
+    dir.write("project.yaml", "name: theirs\n");
+    EXPECT_FALSE(project.saveProjectFile());
     project.keepProjectFile();
     EXPECT_TRUE(project.saveProjectFile());
     EXPECT_NE(dir.read("project.yaml").find("name: mine"), std::string::npos);

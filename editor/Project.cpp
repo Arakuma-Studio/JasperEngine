@@ -8704,11 +8704,28 @@ bool editor::Project::saveProject(bool userCalled, std::function<void()> callbac
     return saveret;
 }
 
+namespace {
+
+    // Line endings aside: another program that changes them alone (git's autocrlf) loses nothing by a
+    // save, which keeps them (FileUtils::withLineEndings). Empty when the file cannot be read
+    std::string projectYamlSha1(std::string text) {
+        for (size_t at = text.find("\r\n"); at != std::string::npos; at = text.find("\r\n", at)) {
+            text.erase(at, 1);
+        }
+        return editor::DocumentFiles::sha1(text);
+    }
+    std::string projectYamlFileSha1(const fs::path& file) {
+        std::string bytes;
+        return editor::DocumentFiles::readBytes(file, bytes) ? projectYamlSha1(std::move(bytes)) : std::string();
+    }
+
+}
+
 bool editor::Project::isProjectFileReplaced() const {
     if (projectFileSha1.empty()) {
         return false;
     }
-    const std::string onDisk = DocumentFiles::fileSha1(projectPath / "project.yaml");
+    const std::string onDisk = projectYamlFileSha1(projectPath / "project.yaml");
     return !onDisk.empty() && onDisk != projectFileSha1;
 }
 
@@ -8719,7 +8736,7 @@ bool editor::Project::saveProjectAfterScene() {
 
 void editor::Project::keepProjectFile() {
     if (!projectPath.empty()) {
-        projectFileSha1 = DocumentFiles::fileSha1(projectPath / "project.yaml");
+        projectFileSha1 = projectYamlFileSha1(projectPath / "project.yaml");
     }
 }
 
@@ -8756,6 +8773,7 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
     // another program wrote it since this session read or wrote it: the user chooses (the Scene
     // view's bar), this save does not replace what they have not seen
     if (policy == DegradedSavePolicy::Refuse && isProjectFileReplaced()) {
+        refusedProjectFileSaves++;
         HotReloadService::get().noteProjectFileChange();
         Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
                      "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
@@ -8806,7 +8824,7 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
             alertUser("Error", message);
             return false;
         }
-        projectFileSha1 = DocumentFiles::sha1(text);
+        projectFileSha1 = projectYamlSha1(text);
         if (projectLoadReport.dropped() > 0) {
             Out::warning("Saved project.yaml without %zu value(s) this editor could not read.", projectLoadReport.dropped());
             projectLoadReport.clearDropped();
@@ -9145,7 +9163,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         // nothing more is written there (the vertex colors' queue was the last)
         if (previousLock) previousLock->releaseAndRemove();
         projectPath = path;
-        projectFileSha1 = projectDocument.sha1;
+        projectFileSha1 = projectYamlSha1(projectDocument.bytes);
         refreshTrustedRoots();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
