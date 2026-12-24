@@ -1859,8 +1859,11 @@ namespace jasperengine::editor{
         // a scratch scene: what a build cooks, nothing the editor's drawing or loading made in it.
         // False (with why) when it cannot be written: a save that would lose a GameObject.
         bool withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error);
-        // `baked`: the build's prefabs baked already (the cook pass's, one a frame), the rest baked now
-        void writeCookedPrefabs(const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* baked = nullptr);
+        // `written`: those the cook pass wrote already, a few a frame (their paths and GUIDs); the rest are
+        // baked, cooked and written now
+        void writeCookedPrefabs(const std::map<std::filesystem::path, std::string>* written = nullptr);
+        // One of the build's: loaded, baked, cooked and written (false: it could not be read)
+        bool writeCookedPrefab(const PrefabSceneInfo& prefab);
         // the cooked file of `sceneId`; no background save's cook is left for it then
         void writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes);
         void clearCookedScene(uint32_t sceneId);
@@ -1928,16 +1931,17 @@ namespace jasperengine::editor{
             jobs::Task<DocumentFile> read;
             uint32_t readScene = 0;
             std::filesystem::path readFile;
-            std::vector<std::filesystem::path> prefabs;   // the build's, baked one a frame or more
+            std::vector<PrefabSceneInfo> prefabs;         // the build's, written one a frame or more
             size_t nextPrefab = 0;
             bool prefabsListed = false;
             // those not loaded the last listing left to read, and those whose file was read for what it references
             std::vector<std::filesystem::path> unread;
             std::set<std::filesystem::path> refsRead;
-            std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
-            // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
-            // makes them stale, and they are baked again
-            uint64_t bakedSince = 0;
+            std::map<std::filesystem::path, std::string> written;   // so far, and the GUID each file is named after
+            // cookedPrefabWrites when the first was written: a cook of the prefabs since (a prefab saved)
+            // was of what they were then, and they are written again
+            uint64_t writtenSince = 0;
+            bool prefabsDone = false;   // game.json's list too: only the build files are left
             // the scene being decoded, closed or loaded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
             // the prefabs' GameObjects as the scenes' decodes and the bakes take them, made before

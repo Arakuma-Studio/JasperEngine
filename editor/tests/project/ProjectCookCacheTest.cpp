@@ -543,6 +543,33 @@ TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
     EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
 }
 
+// #1602: the build's prefabs are cooked and written as they are baked, not all in the last step
+TEST_F(ProjectCookSliceTest, EachPrefabIsWrittenInAStepOfItsOwn) {
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const auto count = [&]() {
+        std::error_code none;
+        size_t files = 0;
+        for (auto it = fs::directory_iterator(abs(".jasperengine/cooked/prefabs"), none); !none && it != fs::directory_iterator(); it.increment(none)) {
+            files += it->path().extension() == ".jpfb" ? 1 : 0;
+        }
+        return files;
+    };
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    size_t before = 0;
+    size_t most = 0;
+    runPass(decodes, [&]() {
+        const size_t now = count();
+        most = std::max(most, now - before);
+        before = now;
+    });
+    EXPECT_GT(count(), 1u);
+    EXPECT_EQ(most, 1u);
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
 // Another scene saved between two steps cooks itself through withAuthoredScene, whose scratch scene
 // id's instances go right after: the probe has an id of its own, so its decode goes on
 TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {
