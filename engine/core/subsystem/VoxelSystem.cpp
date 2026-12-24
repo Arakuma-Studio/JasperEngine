@@ -21,6 +21,7 @@
 #include "io/ResourcePack.h"
 #include "jobs/JobSystem.h"
 #include "subsystem/TerrainRenderInfo.h"
+#include "subsystem/TransformPropagation.h"
 #include "terrain/TerrainQuality.h"
 #include "object/GameObject.h"
 #include "object/navigation/NavMeshSurface.h"
@@ -378,6 +379,7 @@ void VoxelSystem::syncVolumes(){
         if (!component || !component->enabled || (transform && !transform->visible)) gone.push_back(item.first);
     }
     for (Entity owner : gone) removeState(owner);
+    bool added = false;
     for (size_t i = 0; i < volumes->size(); i++){
         const Entity owner = volumes->getEntity(i);
         VoxelVolumeComponent& component = volumes->getComponentFromIndex(i);
@@ -387,8 +389,13 @@ void VoxelSystem::syncVolumes(){
         if (!slot){
             slot = std::make_unique<VolumeState>();
             slot->owner = owner;
+            added = true;
         }
     }
+    // This runs before the frame's world transforms (RenderSystem), and a GameObject made since the last
+    // frame (a script's instantiate) has none yet: a new volume would start at the origin and stay there in
+    // Play (R1), and choose its first LOD set around a focus at the origin
+    if (added) updateWorldTransforms(*scene);
 }
 
 void VoxelSystem::removeState(Entity owner){

@@ -951,7 +951,7 @@ class RenderTest(unittest.TestCase):
         self.write(*self.green_reports(), lanes=lanes)
         with redirect_stdout(io.StringIO()):
             self.assertEqual(report.main(args), 0)
-        self.assertEqual(out.read_text(), "failing=0\n")
+        self.assertEqual(out.read_text(), f"failing=0\ntested={sum(r['tests']['ran'] for r in self.green_reports())}\n")
         for f in self.reports.glob("*.json"):
             f.unlink()
         unit = lane_report("unit", "failure", ran=412, failures=[failure("MeshBvh.Refit")])
@@ -959,7 +959,15 @@ class RenderTest(unittest.TestCase):
         out.unlink()
         with redirect_stdout(io.StringIO()):
             self.assertEqual(report.main(args), 0)
-        self.assertEqual(out.read_text(), "failing=2\n")
+        self.assertEqual(out.read_text(), f"failing=2\ntested={412 + sum(r['tests']['ran'] for r in self.green_reports() if r['lane'] not in ('unit', 'macos'))}\n")
+        # a run over nothing that changed plans every lane off: green, and it tested nothing
+        for f in self.reports.glob("*.json"):
+            f.unlink()
+        self.write(lanes=lanes_json(**{lane: (False, "no file changed") for lane in lanes["lanes"]}))
+        out.unlink()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(report.main(args), 0)
+        self.assertEqual(out.read_text(), "failing=0\ntested=0\n")
 
     def test_nested_artifact_dirs_and_missing_report(self):
         reports = [r for r in self.green_reports() if r["lane"] != "macos"]
@@ -1482,7 +1490,7 @@ class IssueWiringTest(unittest.TestCase):
     run script, run by bash with GREEN as its env expression would set it, against the fake gh."""
     setUp, tearDown = GhTest.setUp, GhTest.tearDown
 
-    def run_step(self, step: str, green: bool, responses, files=None):
+    def run_step(self, step: str, green: bool, responses, files=None, tested=""):
         script = textwrap.dedent(step.split("run: |\n", 1)[1])
         work = self.dir / "work"
         shutil.rmtree(work, ignore_errors=True)
@@ -1493,7 +1501,7 @@ class IssueWiringTest(unittest.TestCase):
             (work / name).write_text(text)
         self.responses.write_text(json.dumps(responses))
         self.log.unlink(missing_ok=True)
-        env = dict(self.env, GREEN="true" if green else "false", GITHUB_SHA="e" * 40,
+        env = dict(self.env, GREEN="true" if green else "false", TESTED=tested, GITHUB_SHA="e" * 40,
                    RUN_URL="https://github.com/o/r/actions/runs/99")
         p = subprocess.run(["bash", "-eo", "pipefail", "-c", script], cwd=work, env=env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -1522,6 +1530,23 @@ class IssueWiringTest(unittest.TestCase):
         args, _ = self.run_step(step, True, [["issue list", "42\n", 0]],
                                 {"plan/lanes.json": json.dumps({"superseded_by": "f" * 40})})
         self.assertEqual(args, [])
+
+    def test_a_green_advisory_run_closes_its_issue_only_when_it_tested_something(self):
+        _, step = workflow_step("ci.yml", "report", "--label advisory-red")
+        self.assertIn("GREEN: ${{ needs.check.result == 'success' && steps.render.outputs.failing == '0' }}", step)
+        self.assertIn("TESTED: ${{ steps.render.outputs.tested }}", step)
+        listed = [["issue list", "44\n", 0]]
+        args, _ = self.run_step(step, False, listed, tested="7470")
+        self.assertEqual([a[:3] for a in args if a[0] != "label"], [["issue", "list", "--repo"], ["issue", "comment", "44"]])
+        args, _ = self.run_step(step, True, listed, tested="7470")
+        self.assertEqual([a[:3] for a in args], [["issue", "list", "--repo"], ["issue", "comment", "44"], ["issue", "close", "44"]])
+        # no test ran, or the report was not written: it cannot tell that main is green (run 51608152257)
+        for tested in ("0", ""):
+            args, _ = self.run_step(step, True, listed, tested=tested)
+            self.assertEqual(args, [], tested)
+        # a red run opens it, whatever ran
+        args, _ = self.run_step(step, False, listed, tested="0")
+        self.assertEqual([a[:3] for a in args if a[0] != "label"], [["issue", "list", "--repo"], ["issue", "comment", "44"]])
 
     def test_a_green_nightly_closes_the_nightly_issue(self):
         head, step = workflow_step("nightly.yml", "report", "--label nightly")
