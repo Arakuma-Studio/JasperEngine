@@ -1089,22 +1089,22 @@ TEST_F(SceneSaveWhileEditingTest, ASceneWithoutPrefabsSavesWhileAnotherSceneGets
 }
 
 // A scene's encode looks its GameObjects' prefabs up once, for all of them (#1456): the answers are the
-// ones each would get, with a nested prefab, a variant, whose root is its base's root too, a GameObject
-// added to an instance, and one of no prefab
+// ones each would get, with a nested prefab, a variant, whose root is its base's root too (and whose
+// file comes after its base's), a GameObject added to an instance, and one of no prefab
 TEST_F(SceneSaveWhileEditingTest, TheScenesPrefabLookupAnswersAsEachGameObjectsDoes) {
     SceneProject* saved = mainScene();
     ASSERT_NE(saved, nullptr);
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
-    ASSERT_TRUE(project->createPrefabVariantAsset("prefabs/Enemy.prefab", "prefabs/Enemy Variant.prefab"));
+    ASSERT_TRUE(project->createPrefabVariantAsset("prefabs/Enemy.prefab", "prefabs/Raider.prefab"));
     std::vector<Entity> roots;
-    for (const char* prefab : {"prefabs/Enemy.prefab", "prefabs/Enemy Variant.prefab", "prefabs/Wheel.prefab"}) {
+    for (const char* prefab : {"prefabs/Enemy.prefab", "prefabs/Raider.prefab", "prefabs/Wheel.prefab"}) {
         ImportPrefabCmd instantiate(project.get(), id, prefab, NULL_ENTITY, false);
         instantiate.setQuiet(true);
         ASSERT_TRUE(instantiate.execute()) << prefab;
     }
     for (Entity entity : saved->entities) {
-        if (project->findPrefabPathFor(id, entity) == "prefabs/Enemy Variant.prefab") roots.push_back(entity);
+        if (project->findPrefabPathFor(id, entity) == "prefabs/Raider.prefab") roots.push_back(entity);
     }
     ASSERT_FALSE(roots.empty()) << "the variant's instance";
     for (Entity parent : {roots.front(), Entity(NULL_ENTITY)}) {
