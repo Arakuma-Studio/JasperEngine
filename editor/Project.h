@@ -3805,6 +3805,8 @@ namespace jasperengine::editor{
         SaveResult savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy = DegradedSavePolicy::Refuse);
         // Whether a loaded prefab's file holds other bytes than this session read or wrote, or none
         bool prefabFileDiffers(const std::filesystem::path& filepath) const;
+        // The same, but for what the editor itself wrote in the file since (its GUID, labels: a save keeps those)
+        bool prefabFileReplaced(const std::filesystem::path& filepath) const;
         // Such a prefab read again, its instances with it: false when it still is not its file's (the
         // file cannot be read, or a scene using the prefab is being saved and cannot follow)
         bool readPrefabIfChanged(const std::filesystem::path& filepath);
@@ -3816,7 +3818,8 @@ namespace jasperengine::editor{
         void keepPrefabFile(const std::filesystem::path& filepath);
         // The next save of the scene writes over its file as it is now, whoever wrote it
         void keepSceneFile(uint32_t sceneId);
-        // The scene's file is what this session read or wrote last (its line endings aside)
+        // The scene's file is what this session read or wrote last (but for its line endings, and
+        // for the GUID or labels the editor wrote in it)
         bool isSceneFileAsRead(const SceneProject& sceneProject) const;
         // Once a frame: one whose changes were undone follows its file again
         void updateReplacedPrefabs();

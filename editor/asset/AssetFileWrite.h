@@ -41,6 +41,10 @@ namespace jasperengine::editor::assetio {
     bool rewriteFile(const std::filesystem::path& target, std::string_view bytes, Durability durability, const ReadStamp& read,
                      bool* superseded, std::string* error = nullptr);
 
+    // Whether the editor's own edits of a scene's or prefab's file (the two writes above: a GUID line,
+    // labels) alone took it from the bytes with one SHA-1 to those with the other. Any thread
+    bool editedByEditor(const std::filesystem::path& file, const std::string& fromSha1, const std::string& toSha1);
+
     // writeFile for a file that did not exist when it was looked at (a new meta): published only
     // while it is still absent (io::AtomicWriteOptions::createOnly). When another program created
     // it meanwhile, nothing is written and *superseded is set: the caller reads that file instead

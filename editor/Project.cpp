@@ -9446,11 +9446,15 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
 
 bool editor::Project::isSceneFileAsRead(const SceneProject& sceneProject) const {
     const std::string& read = sceneProject.diskSha1;
+    const fs::path file = getProjectPath() / sceneProject.filepath;
     std::string bytes;
-    if (read.empty() || !DocumentFiles::readBytes(getProjectPath() / sceneProject.filepath, bytes)) {
+    std::error_code ec;
+    if (read.empty() || !fs::is_regular_file(file, ec) || !DocumentFiles::readBytes(file, bytes)) {
         return false;
     }
-    if (DocumentFiles::sha1(bytes) == read) {
+    const std::string onDisk = DocumentFiles::sha1(bytes);
+    // (what the editor wrote in it since, its GUID or labels, a save keeps)
+    if (onDisk == read || assetio::editedByEditor(file, read, onDisk)) {
         return true;
     }
     // Other line endings alone (git's, another editor's) are no change: a save keeps those the file has
@@ -9470,7 +9474,7 @@ bool editor::Project::refuseReplacedSceneFile(const SceneProject& sceneProject, 
     }
     const fs::path file = (getProjectPath() / sceneProject.filepath).lexically_normal();
     std::error_code ec;
-    if ((getProjectPath() / path).lexically_normal() != file || !fs::exists(file, ec) || isSceneFileAsRead(sceneProject)) {
+    if ((getProjectPath() / path).lexically_normal() != file || !fs::is_regular_file(file, ec) || isSceneFileAsRead(sceneProject)) {
         return false; // (Save As writes another file, and one that is gone is written again)
     }
     HotReloadService::get().noteExternalChange(sceneProject.id);

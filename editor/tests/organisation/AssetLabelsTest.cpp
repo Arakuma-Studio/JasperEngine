@@ -140,6 +140,27 @@ TEST_F(AssetLabelsProjectTest, SavingAnOpenSceneKeepsItsLabels) {
     std::string error;
     ASSERT_TRUE(project->saveSceneNow(scene->id, {}, &error)) << error;
     EXPECT_EQ(AssetLabels::readInFileLabels(text(relative)), std::vector<std::string>{"Level"});
+
+    // written into what another program left there, they do not make that the editor's (#1599)
+    const std::string theirs = text(relative) + "# edited outside\n";
+    dir.write(relative, theirs);
+    ASSERT_TRUE(history().addCommand(new SetAssetLabelsCmd(project.get(), "Set Asset Labels", {{guid, {"Level"}}}, {{guid, {"Boss"}}})));
+    scene->isModified = true;
+    EXPECT_FALSE(project->saveSceneNow(scene->id));
+    EXPECT_EQ(AssetLabels::readInFileLabels(text(relative)), std::vector<std::string>{"Boss"});
+}
+
+TEST_F(AssetLabelsProjectTest, SavingAPrefabWithChangesKeepsItsLabels) {
+    const char* path = "prefabs/Enemy.prefab";
+    Prefab* enemy = project->loadPrefabAsset(path);
+    ASSERT_NE(enemy, nullptr);
+    enemy->isModified = true;
+    const Guid guid = guidOf(path);
+    ASSERT_TRUE(history().addCommand(new SetAssetLabelsCmd(project.get(), "Set Asset Labels", {{guid, {}}}, {{guid, {"Boss"}}})));
+    project->refreshAssetDatabase(true);
+    EXPECT_TRUE(project->getReplacedPrefabs().empty()) << "the labels are the editor's: nothing to ask";
+    EXPECT_EQ(project->savePrefabToDisk(path), SaveResult::Saved);
+    EXPECT_EQ(AssetLabels::readInFileLabels(text(path)), std::vector<std::string>{"Boss"});
 }
 
 TEST_F(AssetLabelsProjectTest, RenameDeleteAndColorAreOneStepEach) {

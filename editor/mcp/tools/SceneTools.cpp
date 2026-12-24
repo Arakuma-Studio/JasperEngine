@@ -592,7 +592,7 @@ void saveSceneTool(const CallPtr& call) {
             for (SceneProject* scene : project->getScenesAndPrefabStages()) {
                 if (!scene->scene || scene->filepath.empty() || scene->diskSha1.empty() || !readOlderFile(*scene) ||
                     project->hasSceneUnsavedChanges(scene->id)) continue;
-                if (DocumentFiles::fileSha1(project->getProjectPath() / scene->filepath) != scene->diskSha1) replaced.push_back(scene->id);
+                if (!project->isSceneFileAsRead(*scene)) replaced.push_back(scene->id);
             }
             for (const uint32_t id : replaced) {
                 const std::string name = project->getScene(id)->name;
