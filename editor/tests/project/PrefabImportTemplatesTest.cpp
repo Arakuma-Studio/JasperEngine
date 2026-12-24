@@ -67,6 +67,12 @@ namespace {
         ~EachInstanceDecoded() { PrefabImportTemplatesTestAccess::setOff(false); }
     };
 
+    // a node a step, as ProjectCookCacheTest's
+    struct OneNodeAStep {
+        OneNodeAStep() { setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1); }
+        ~OneNodeAStep() { unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS"); }
+    };
+
     // the kinds of GameObject the Kinds prefab holds one of: audited components and ones that decode
     const EntityCreationType KINDS[] = {
         EntityCreationType::BOX, EntityCreationType::PLANE, EntityCreationType::SPHERE, EntityCreationType::SPRITE,
@@ -480,6 +486,64 @@ TEST(PrefabImportTemplatesAudit, OnlyTheAuditedComponentsAreCopied) {
     EXPECT_EQ(copied, audited.size());
     // the next type to be appended
     EXPECT_FALSE(PrefabImportTemplates::copiesDecodedValue(static_cast<ComponentType>(last + 1)));
+}
+
+// One top-level instance of a prefab of many GameObjects was one step of the cook pass: its
+// GameObjects are made ready over several now, before it is built and before its bake
+TEST_F(PrefabImportTemplatesTest, TheCookPassMakesAPrefabsGameObjectsReadyOverSeveralSteps) {
+    std::string error;
+    sceneId = project->createSceneNow("Big", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(sceneProject(), nullptr) << error;
+    constexpr size_t PARTS = 20;
+    const Entity big = create("Big", EntityCreationType::BOX);
+    for (size_t i = 0; i < PARTS; i++) create("Part" + std::to_string(i), EntityCreationType::BOX, big);
+    makePrefab(big, "prefabs/Big.prefab");
+    ASSERT_TRUE(project->saveSceneNow(sceneId, "Big.scene", &error)) << error;
+    removeCooked();
+    const OneNodeAStep budget;
+    size_t bigsSteps = 0;
+    runPass([&]() { bigsSteps += project->getCookProgress().active; });
+    EXPECT_GT(bigsSteps, PARTS) << "a GameObject a step at a budget of 0";
+    Parts passed;
+    addCooked("", passed);
+    ASSERT_TRUE(passed.count(" scenes/" + std::to_string(sceneId) + ".jscn"));
+    removeCooked();
+    project->prepareScriptBuild();
+    Parts built;
+    addCooked("", built);
+    EXPECT_TRUE(built == passed) << "the same files as the script build's cook";
+}
+
+// The pass keeps its templates between steps: a prefab changed after they were made is made again
+TEST_F(PrefabImportTemplatesTest, APrefabChangedBetweenStepsIsNotBakedFromOldTemplates) {
+    removeCooked();
+    const OneNodeAStep budget;
+    bool edited = false;
+    runPass([&]() {
+        // once every scene is cooked: Enemy's templates are made, its bake is still to come
+        const Project::CookProgress progress = project->getCookProgress();
+        if (edited || !progress.active || progress.done < progress.total) return;
+        edited = true;
+        Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+        ASSERT_NE(enemy, nullptr);
+        enemy->registry->getComponent<Transform>(1002).position = Vector3(41, 42, 43);
+        enemy->isModified = true;
+    });
+    ASSERT_TRUE(edited);
+    Parts passed;
+    addCooked("", passed);
+    removeCooked();
+    project->prepareScriptBuild();
+    Parts built;
+    addCooked("", built);
+    size_t prefabs = 0;
+    for (const auto& [file, bytes] : built) {
+        if (file.rfind(" prefabs/", 0) != 0) continue;
+        prefabs++;
+        ASSERT_TRUE(passed.count(file)) << file;
+        EXPECT_TRUE(passed.at(file) == bytes) << file << " was baked from the prefab as it was";
+    }
+    EXPECT_GE(prefabs, 2u);
 }
 
 }  // namespace PrefabImportTemplatesTest_cpp

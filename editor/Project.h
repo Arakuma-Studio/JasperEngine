@@ -98,6 +98,7 @@ namespace jasperengine::editor{
     class ScriptPropertyCache;  // editor/util/ScriptPropertyCache.h
     class ScriptAttach;         // editor/util/ScriptAttach.h
     class FbxImportQueue;       // editor/model/FbxImportQueue.h
+    class PrefabImportTemplates;  // editor/project/PrefabImportTemplates.h
     class ProjectFileList;      // editor/project/ProjectFileList.h
     class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
     struct BakedPrefab;
@@ -1858,6 +1859,11 @@ namespace jasperengine::editor{
         bool cookMissingScene(SceneProject& sceneProject);
         // The scene as its file holds it, now, open or not (it could not be read or cooked: false)
         bool cookSceneFromItsFile(const SceneProject& sceneProject);
+        // The pass's templates of these prefabs and of what they nest, until `spent`: false while
+        // some are left for the next step
+        bool prepareCookTemplates(std::vector<std::filesystem::path> prefabs, const std::function<bool()>& spent);
+        // the prefabs the instances in a scene's GameObject node name
+        void collectNodePrefabs(const YAML::Node& entityNode, std::vector<std::filesystem::path>& prefabs);
         // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (one never
         // saved): its probe kept between frames under
         // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
@@ -1914,6 +1920,9 @@ namespace jasperengine::editor{
             uint64_t bakedSince = 0;
             // the scene being decoded, closed or loaded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
+            // the prefabs' GameObjects as the scenes' decodes and the bakes take them, made before
+            // them a few a step (#1443: one top-level instance of a large prefab was one long step)
+            std::shared_ptr<PrefabImportTemplates> templates;
             // its steps so far (getCookProgress): running values, so a pass that goes on (a scene
             // held) costs nothing more each frame. Each step's time is kept only for the test report
             // (JASPER_TEST_REPORT_COOK_STEPS when the pass started: its p99)
