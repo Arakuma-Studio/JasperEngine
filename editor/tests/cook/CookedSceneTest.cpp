@@ -763,6 +763,59 @@ TEST(CookedScene, MaterialKeepsItsTilingAndOffsetAndAllocatesNoneAtTheDefaults) 
     EXPECT_FALSE(loaded.scene->scene->getComponent<MeshComponent>(plain).submeshes[0].material.uvTransform.isSet());
 }
 
+// Listing a Mesh's properties makes the out-of-line values its materials leave unset, at their
+// defaults, and the file holds what is made. A game reads the same Mesh either way
+TEST(CookedScene, AMaterialsUnsetValuesReadAsTheirDefaultsDo) {
+    DecodedScene source = emptyScene();
+    Scene* scene = source.scene->scene;
+    std::vector<Entity> entities;
+    for (int i = 0; i < 6; i++) {
+        entities.push_back(scene->createEntity());
+        ProjectUtils::addEntityComponent(scene, entities.back(), ComponentType::MeshComponent, source.scene->entities, YAML::Node());
+        MeshComponent& mesh = scene->getComponent<MeshComponent>(entities.back());
+        mesh.submeshes.resize(1);
+        mesh.numSubmeshes = 1;
+    }
+    // the first has none of them, the last all
+    const auto material = [&](Scene* of, size_t i) -> Material& { return of->getComponent<MeshComponent>(entities[i]).submeshes[0].material; };
+    for (size_t i : {1, 5}) {
+        material(scene, i).pbr.edit().clearcoat.enabled = true;
+        material(scene, i).pbr.edit().clearcoat.factor = 0.7f;
+    }
+    for (size_t i : {2, 5}) material(scene, i).extraPass.edit().shader = "library:outline";
+    for (size_t i : {3, 5}) material(scene, i).uvTransform.edit().scale = Vector2(4.0f, 2.0f);
+    for (size_t i : {4, 5}) material(scene, i).shaderPalettes.edit().push_back({"u_palette", jasperengine::pixelart::PaletteBinding()});
+
+    const auto cook = [](Scene* from, const std::vector<Entity>& of) {
+        return editor::cook::SceneCooker::cookScene(from, 4242, of, NULL_ENTITY, SceneResources{});
+    };
+    const std::vector<uint8_t> unset = cook(scene, entities);
+    for (Entity entity : entities) Catalog::findEntityProperties(scene, entity, ComponentType::MeshComponent);
+    ASSERT_TRUE(material(scene, 0).pbr.isSet() && material(scene, 0).extraPass.isSet() && material(scene, 0).uvTransform.isSet());
+    const std::vector<uint8_t> made = cook(scene, entities);
+    EXPECT_LT(unset.size(), made.size());
+
+    DecodedScene fromUnset = emptyScene();
+    DecodedScene fromMade = emptyScene();
+    std::string error;
+    ASSERT_TRUE(CookedSceneLoader::loadScene(fromUnset.scene->scene, std::span<const uint8_t>(unset.data(), unset.size()), &error)) << error;
+    ASSERT_TRUE(CookedSceneLoader::loadScene(fromMade.scene->scene, std::span<const uint8_t>(made.data(), made.size()), &error)) << error;
+    // loaded, neither has a value made that holds the defaults: the same bytes again, every field
+    EXPECT_EQ(cook(fromUnset.scene->scene, entities), cook(fromMade.scene->scene, entities));
+    for (size_t i = 0; i < entities.size(); i++) {
+        const Material& a = material(fromUnset.scene->scene, i);
+        const Material& b = material(fromMade.scene->scene, i);
+        EXPECT_EQ(a, b) << i;
+        EXPECT_EQ(a, material(scene, i)) << i;
+        for (const Material* loaded : {&a, &b}) {
+            EXPECT_EQ(loaded->pbr.isSet(), i == 1 || i == 5) << i;
+            EXPECT_EQ(loaded->extraPass.isSet(), i == 2 || i == 5) << i;
+            EXPECT_EQ(loaded->uvTransform.isSet(), i == 3 || i == 5) << i;
+            EXPECT_EQ(loaded->shaderPalettes.isSet(), i == 4 || i == 5) << i;
+        }
+    }
+}
+
 // V1 R70: the Lit's Vertex Color section ships in the cooked scene, which every build reads
 // (S98: Compile builds too, where Factory wrote it as C++ before)
 TEST(CookedScene, MaterialKeepsItsVertexColorSection) {
