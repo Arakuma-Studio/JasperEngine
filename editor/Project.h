@@ -1315,6 +1315,7 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> refusedPrefabSaves;
         std::set<std::filesystem::path> replacedPrefabs;
         uint64_t refusedPrefabFileSaves = 0;
+        uint64_t refusedChangedSaves = 0;
 
         // Data safety state (ProjectDataSafety.cpp)
         std::unique_ptr<io::ScopedFileLock> projectLock;
@@ -1829,6 +1830,9 @@ namespace jasperengine::editor{
         // its write (DocumentFiles::write alone: any thread), then what the written file means,
         // on the main thread again
         struct PreparedSceneSave;
+        // Whether a save to `path` would write over the scene's own file while it holds other bytes than this
+        // session read or wrote: then the Scene view's bar asks, and the save is refused
+        bool refuseReplacedSceneFile(const SceneProject& sceneProject, const std::filesystem::path& path);
         bool prepareSceneSave(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,
                 DegradedSavePolicy policy, SaveResult* outcome, PreparedSceneSave& prepared);
         static void writePreparedScene(PreparedSceneSave& prepared);
@@ -3810,10 +3814,14 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> getReplacedPrefabs(uint32_t sceneId) const;
         bool reloadPrefabFile(const std::filesystem::path& filepath);
         void keepPrefabFile(const std::filesystem::path& filepath);
+        // The next save of the scene writes over its file as it is now, whoever wrote it
+        void keepSceneFile(uint32_t sceneId);
         // Once a frame: one whose changes were undone follows its file again
         void updateReplacedPrefabs();
         // How many saves left such a file alone (an MCP call reports its own)
         uint64_t getRefusedPrefabFileSaves() const { return refusedPrefabFileSaves; }
+        // The same for open scenes and prefab stages (HotReloadService::hasExternalChange)
+        uint64_t getRefusedChangedSaves() const { return refusedChangedSaves; }
         // The prefabs a save of the scene writes: with changes, or read in an older format
         std::vector<std::filesystem::path> prefabsSavedWith(uint32_t sceneId) const;
         // While an API call (an MCP tool) edits prefab assets: the policy of the saves it

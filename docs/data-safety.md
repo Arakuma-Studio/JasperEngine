@@ -27,6 +27,9 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   file another program changed is not written either: the Scene view's bar asks **Reload** or
   **Keep Mine**. Its scenes save meanwhile. In Prefab Mode no save writes it before the answer, which
   counts for the open prefab and for changes a scene made in it.
+- **A scene another program changed is not written over.** Every save of a scene whose file changed since
+  it was read (Save, Save All, a close that saves) writes nothing, and the Scene view's bar asks
+  **Reload** or **Keep Mine**. Save As to another file goes on.
 - **Read-only files are not written over.** Git LFS and Perforce lock files by making them
   read-only; the save fails with "the file is read-only (is it locked by version control?)".
 - **An empty or changed `project.yaml` is not written over.** A `project.yaml` that is empty or

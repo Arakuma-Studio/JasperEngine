@@ -69,9 +69,9 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
                                            "\"discard\"} takes the file. Edit scenes and prefabs with the editor tools instead.");
                 continue;
             }
-            ctx.result.notes.push_back(relative + " changed on disk but the editor has it open: its copy wins and is written back on "
-                                       "the next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and "
-                                       "prefabs with the editor tools instead.");
+            ctx.result.notes.push_back(relative + " changed on disk but the editor has its old copy open, and does not save that over the "
+                                       "file: open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs with the "
+                                       "editor tools instead.");
         }
     }
 }

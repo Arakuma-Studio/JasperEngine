@@ -811,6 +811,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     if (policy == DegradedSavePolicy::Refuse && (reloads.hasExternalChange(sceneId) ||
             (prefabFileDiffers(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
         reloads.noteExternalChange(sceneId);
+        refusedChangedSaves++;
         if (!prefab->isModified && !isAnyScenePlaying()) {
             readPrefabIfChanged(path);
         }

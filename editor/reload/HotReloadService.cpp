@@ -982,6 +982,8 @@ void HotReloadService::keepMine(uint32_t sceneId) {
     externallyChangedScenes.erase(sceneId);
     if (const PrefabStage* stage = project ? project->getPrefabStage(sceneId) : nullptr) {
         project->keepPrefabFile(stage->assetPath);
+    } else if (project) {
+        project->keepSceneFile(sceneId);
     }
 }
 

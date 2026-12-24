@@ -440,6 +440,48 @@ TEST_F(HotReloadServiceTests, OpenSceneChangedOnDiskShowsTheBarAndStays) {
     EXPECT_FALSE(service.hasExternalChange(scene->id));
 }
 
+// #1599: whether the watcher has seen the change or not
+TEST_F(HotReloadServiceTests, ASaveOfASceneChangedOnDiskWaitsForTheAnswer) {
+    const uint32_t id = project.getSelectedSceneId();
+    ASSERT_TRUE(project.saveSceneNow(id, project.getScene(id)->filepath.empty() ? fs::path("scenes/Main.scene") : fs::path()));
+    const fs::path relative = project.getScene(id)->filepath;
+    const fs::path file = project.getProjectPath() / relative;
+    const auto text = [&file]() {
+        std::ifstream in(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    service.startWatching(project);
+    std::string theirs;
+    for (const bool seen : {false, true}) {
+        SCOPED_TRACE(seen ? "seen" : "not seen yet");
+        theirs = text() + "\n# edited outside\n";
+        hotReloadServiceWriteText(file, theirs);
+        if (seen) service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+        project.getScene(id)->isModified = true;
+
+        EXPECT_FALSE(project.saveSceneNow(id));
+        EXPECT_TRUE(service.hasExternalChange(id)) << "the Scene view asks";
+        bool answered = false, saved = true;
+        project.saveSceneToPathAsync(id, relative, [&](bool success) { answered = true; saved = success; });
+        EXPECT_TRUE(answered);
+        EXPECT_FALSE(saved) << "Ctrl+S";
+        EXPECT_EQ(text(), theirs);
+        EXPECT_TRUE(project.getScene(id)->isModified);
+        EXPECT_EQ(project.getScene(id)->playState, ScenePlayState::STOPPED);
+
+        service.keepMine(id);
+        EXPECT_EQ(text(), theirs) << "the next save writes";
+        EXPECT_TRUE(project.saveSceneNow(id));
+        EXPECT_EQ(text().find("edited outside"), std::string::npos);
+        EXPECT_FALSE(service.hasExternalChange(id));
+    }
+
+    hotReloadServiceWriteText(file, theirs);
+    EXPECT_TRUE(project.saveSceneToPath(id, "scenes/Copy.scene")) << "Save As leaves it alone";
+    EXPECT_EQ(text(), theirs);
+    service.stopWatching();
+}
+
 TEST_F(HotReloadServiceTests, EditorWritesFanOutButDoNotTouchScenes) {
     SceneProject* scene = project.getSelectedScene();
     ASSERT_NE(scene, nullptr);
