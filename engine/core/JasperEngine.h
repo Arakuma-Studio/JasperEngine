@@ -423,6 +423,7 @@
 
 #include "native/NativeBridge.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "script/AsyncOwner.h"
 
 #endif /* jasperengine_h */
