@@ -57,6 +57,8 @@ namespace jasperengine::editor {
     bool isTextureSource(const std::string& path);
     // Sources only the editor decodes (.tif, .tiff, .psb: S94 F50): a game reads their cooks, never them
     bool isEditorDecodedTexture(const std::string& path);
+    // An .exr: only the editor reads one, a game only its cook
+    bool isExrTexture(const std::string& path);
 
     struct TextureCookState {
         TextureCookStatus status = TextureCookStatus::None;
@@ -85,11 +87,16 @@ namespace jasperengine::editor {
     // What a cook of one texture reads: its sidecar settings (inferred when it has none) and its
     // references. Main thread (the index's overlay of unsaved documents).
     bool gatherTextureInputs(Project& project, const std::string& assetPath, TextureCookInputs& out);
+    // What an edit of one texture's stored settings starts from: its section or, with none, the inferred
+    // settings, which an edit of another key must not lose: a section without a type reads as `default`
+    // (#1465). infer = false: the edit brings the type. Main thread
+    YAML::Node importSettingsToEdit(Project& project, const std::string& assetPath, bool infer = true);
     TextureCookRequest makeTextureCookRequest(const TextureCookInputs& inputs, const TextureProjectSettings& project, TextureFamily family);
     // The project's settings with its TextureStrategy (a cook input, R31)
     TextureProjectSettings textureProjectSettingsOf(const Project& project);
-    // Every texture source of the project, asset-relative (cookable ones only when asked)
-    std::vector<std::string> projectTextureSources(const Project& project, bool cookableOnly);
+    // Every texture source of the project, asset-relative (cookable ones only when asked). The .exr files,
+    // which an export cooks only when something uses them (TextureExport::gather), only withExr
+    std::vector<std::string> projectTextureSources(const Project& project, bool cookableOnly, bool withExr = false);
     // A texture added while Pixel Art Mode is on (S42 R1): its inferred settings written now rather
     // than at its first cook, with pixelArt: true when it infers to sprite or UI, or when nothing
     // uses it yet and it looks like pixel art (looksLikePixelArt). Only an added file gets this:
@@ -175,6 +182,10 @@ namespace jasperengine::editor {
         // a texture nobody shows is left out: a project's cook never holds a capture. A failed,
         // cancelled or vanished cook leaves it; detach() clears it. `describe`: what (8 at most)
         size_t pendingShownReplacements(std::string* describe = nullptr) const;
+        // a worker is cooking while a shown texture waits for its cook (that one, or one ahead of it):
+        // a wait with a limit counts it as progress (the Recorder), as nothing finishes while a big
+        // texture cooks. False when cooks only wait for a worker
+        bool isCookingForShown() const;
 
         // Blocks (pumping update()) until every cook of these paths × families is terminal, or
         // the timeout passes. Main thread. False on timeout.
@@ -245,6 +256,7 @@ namespace jasperengine::editor {
         TextureProjectSettings projectSettings;
         uint64_t memoryBudget = 2ull << 30;
         uint64_t memoryInUse = 0;
+        std::atomic<int> cooksOnWorkers{0};   // cook stages a worker is in now
         std::atomic<int> viewFamily{(int)TextureFamily::Desktop};
         std::atomic<bool> uncompressedDesktopPreviews{false};
 

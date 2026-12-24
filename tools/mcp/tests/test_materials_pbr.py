@@ -407,6 +407,91 @@ async def test_furnace(ed: Editor):
     await ed.call("set_scene_settings", settings={"lit_quality": "high"})
 
 
+async def test_camera_projection(ed: Editor):
+    """library:camera_projection (#1471): from the projecting camera itself, geometry of any shape shows the
+    image as a flat picture filling that camera's frame does (the reference: an unlit card, child of the camera).
+    From elsewhere it does not; behind the projecting camera and past the angle fade there is Outside."""
+    await new_scene(ed, "CameraProjection")
+    await without_sky(ed)
+    size = 128
+    image = bytearray()
+    for y in range(size):
+        for x in range(size):
+            # each corner its own colour, over a ramp: a flip, a turn or a stretch all show
+            image += bytes((40 + x, 40 + y, 200 if (x < size // 2) == (y < size // 2) else 60, 255))
+    texture = write_project_png(ed, "textures/plate.png", pngdiff.encode(size, size, bytes(image)))
+    await ed.call("sync_files")
+
+    position, rotation, yfov = [2.0, 3.0, 6.0], [-20.0, 25.0, 5.0], math.radians(50)
+    cam = await scene_camera(ed)
+    await ed.call("set_properties", entity=cam, values={
+        "transform": {"position": position, "rotation": {"euler": rotation}}, "camera": {"useTarget": False, "yfov": yfov}})
+    empty = await shot(ed)
+    aspect = empty[0] / empty[1]
+
+    height = 2 * 4.0 * math.tan(yfov / 2)
+    card = await make_entity(ed, "Card", "box", parent=cam, position=[0, 0, -4.005], scale=[height * aspect, height, 0.01])
+    await ed.call("set_properties", entity=card, values={"mesh": {
+        M + "shader": "library:unlit", M + "shaderTextures.u_baseTexture": texture}})
+    await ready_variant(ed, card)
+    reference = await shot(ed)
+    await ed.call("delete_entities", entity=card)
+
+    wall = await make_entity(ed, "Wall", "box", position=[0, 0, -8], rotation={"euler": [0, 15, 0]}, scale=[60, 60, 1])
+    block = await make_entity(ed, "Block", "box", position=[0.2, 0.5, 0], rotation={"euler": [10, 40, 0]}, scale=[2, 2, 2])
+
+    async def project(on=(wall, block), features=None, **params):
+        await ed.call("set_properties", entities=list(on), values={"mesh": {
+            M + "shader": "library:camera_projection", M + "shaderTextures.u_baseTexture": texture, M + "shaderFeatures": features or {},
+            M + "shaderParams": {"projectorPosition": position, "projectorRotation": rotation, "fieldOfView": 50, "aspect": aspect,
+                                 "outsideColor": [1, 0, 0, 1], **params}}})
+        await ready_variant(ed, on[0])
+        return await shot(ed)
+
+    def outside(img) -> float:
+        """the fraction of pixels that are Outside's red"""
+        rgba = img[2]
+        return sum(rgba[i] > 200 and rgba[i + 1] < 30 and rgba[i + 2] < 30 for i in range(0, len(rgba), 4)) / (len(rgba) // 4)
+
+    same = pngdiff.stats(await project(), reference, tolerance=24)
+    ed.check(same["mean"] < 3 and same["fraction_over"] < 0.03, f"the image, over a wall and a block: {same}")
+    behind = await project(projectorRotation=[20.0, 205.0, 5.0])
+    ed.check(outside(behind) > 0.99, f"nothing is projected behind the camera: {outside(behind):.3f}")
+    # half the field of view covers a part of the frame, the rest is Outside
+    narrow = outside(await project(fieldOfView=25))
+    share = 1 - (math.tan(math.radians(12.5)) / math.tan(math.radians(25))) ** 2
+    ed.check(abs(narrow - share) < 0.02, f"the frame of a narrower lens: {narrow:.3f} outside of {share:.3f}")
+    await project()
+    await ed.call("set_properties", entity=cam, values={"transform": {"position": [-2.0, 3.0, 6.0]}})
+    moved = pngdiff.stats(await shot(ed), reference, tolerance=24)
+    ed.check(moved["fraction_over"] > 0.2, f"the plate stays on the scene when the view moves: {moved}")
+
+    # the angle fade reads each surface's own normal: a far projector at 45 degrees faces the right card and
+    # sees the left one at 85, past the default end of the fade; the view sees both well
+    await ed.call("delete_entities", entities=[wall, block])
+    await ed.call("set_properties", entity=cam, values={"transform": {"position": [0, 0, 10], "rotation": {"euler": [0, 0, 0]}}})
+    cards = [await make_entity(ed, name, "box", position=[x, 0, 0], rotation={"euler": [0, yaw, 0]}, scale=[3, 6, 0.01])
+             for name, x, yaw in (("Steep", -2, -40), ("Facing", 2, 45))]
+    far = 500 * math.sqrt(0.5)
+    lens = {"projectorPosition": [far, 0, far], "projectorRotation": [0, 45, 0], "fieldOfView": 10}
+
+    def middle(img, x) -> list:
+        """the pixels around the middle of the card at x"""
+        width, height, rgba = img
+        cx, cy = round(width / 2 * (1 + x / (10 * math.tan(yfov / 2) * aspect))), height // 2
+        starts = [(row * width + col) * 4 for row in range(cy - 8, cy + 8) for col in range(cx - 8, cx + 8)]
+        return [tuple(rgba[i:i + 3]) for i in starts]
+
+    def is_outside(pixels) -> bool:
+        return all(r > 200 and g < 30 and b < 30 for r, g, b in pixels)
+
+    plain = await project(on=cards, **lens)
+    ed.check(not any(g < 30 for x in (-2, 2) for _, g, _ in middle(plain, x)), "without the fade both cards show the image")
+    faded = await project(on=cards, features={"ANGLE_FADE": True}, **lens)
+    ed.check(is_outside(middle(faded, -2)), f"a surface at 85 degrees is Outside: {middle(faded, -2)[:3]}")
+    ed.check(middle(faded, 2) == middle(plain, 2), f"one that faces the camera keeps the image: {middle(faded, 2)[:3]}")
+
+
 async def test_spec_aa_shimmer(ed: Editor):
     """Specular AA: small, very smooth metal spheres under the sun on black, the camera panning
     by a fraction of a pixel per frame. A sphere's normal turns by degrees from one pixel to the

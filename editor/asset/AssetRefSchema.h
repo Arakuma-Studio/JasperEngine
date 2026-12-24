@@ -50,7 +50,11 @@ namespace jasperengine::editor {
         ClipEntry,      // an Animation Player clip entry {clip, guid} (or a bare path): an .anim by
                         // GUID and path hint, or a model's sub-clip "<model>#<clip>" (the model,
                         // by path; the clip part and the empty GUID kept)
-        GuidSibling     // "<key>: path" + "guid: guid" in the same map (a Vertex Animator's .vat)
+        GuidSibling,    // "<key>: path" + "guid: guid" in the same map (a Vertex Animator's .vat)
+        PathOnly,       // "<key>: path" and no GUID (a Video Player's clip), or "<model>#<clip>" where a
+                        // clip is expected; a URL or an absolute path names no asset
+        TypedPath       // PathOnly beside "type: image" or "type: font" (a Title Art Renderer's
+                        // override); beside another type the value is no path
     };
 
     // Where a row's field lives

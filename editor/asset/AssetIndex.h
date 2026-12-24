@@ -105,6 +105,8 @@ namespace jasperengine::editor {
         std::vector<RuntimePath> runtimePathsOf(const Guid& referrer) const;
         // The scripts' runtime-built paths (not the broad ones) that may name `targetPath`, up to `limit`; `total` counts them all
         std::vector<RuntimePathMatch> runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const;
+        // Whether a script's runtime-built path, a broad one included, may name `targetPath`
+        bool anyRuntimePathTo(const std::string& targetPath) const;
 
         // The path of a referrer (project.yaml for projectReferrer())
         std::string referrerPath(const Guid& referrer) const;
@@ -117,6 +119,9 @@ namespace jasperengine::editor {
         static std::vector<DepEdge> extractFile(const AssetDatabase& database, const std::filesystem::path& projectPath,
                                                 const Roots& roots, const std::string& relativePath, AssetType type,
                                                 const Guid& referrer, std::vector<RuntimePath>* runtimePaths = nullptr);
+        // An assets-relative field given a project-relative path ("assets/x"), as a loaded scene takes
+        // it (#998): the edge gets the asset's GUID, or, for a file with none (a video), its path
+        static void followDoubledAssetsDir(const AssetDatabase& database, DepEdge& edge);
         // A hint relative to a base root -> project-relative (and back)
         static std::string toProjectRelative(const Roots& roots, AssetPathBase base, const std::string& hint);
         static std::string fromProjectRelative(const Roots& roots, AssetPathBase base, const std::string& projectRelative);

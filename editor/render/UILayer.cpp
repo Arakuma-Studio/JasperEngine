@@ -330,6 +330,16 @@ bool editor::UILayer::isCameraGaugeAnimating() const{
         && (gaugeHighlightTime > 0.0f || gaugeOpacity > GAUGE_IDLE_OPACITY);
 }
 
+void editor::UILayer::settleCameraGauge(){
+    if (!isCameraGaugeAnimating()){
+        return;
+    }
+
+    gaugeHighlightTime = 0.0f;
+    gaugeOpacity = GAUGE_IDLE_OPACITY;
+    applyGaugeOpacity(gaugeOpacity);
+}
+
 void editor::UILayer::showSpeedGauge(float newSpeed, float minSpeed, float maxSpeed){
     if (!gaugeBar || minSpeed <= 0.0f || maxSpeed <= minSpeed){
         return;

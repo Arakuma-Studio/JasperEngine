@@ -187,6 +187,13 @@ void VfxSystem::destroy(){
     // back with the next update
     setRegistered(false);
     items.clear();
+    // the instances keep playing across a view loss, without the lost context's objects
+    for (auto& entry : components){
+        if (entry.second.instance) entry.second.instance->releaseGpu();
+    }
+    for (SpawnSlot& slot : spawns){
+        if (slot.instance) slot.instance->releaseGpu();
+    }
 }
 
 void VfxSystem::onComponentRemoved(Entity entity, ComponentId componentId){

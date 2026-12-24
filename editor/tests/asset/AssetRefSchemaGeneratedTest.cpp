@@ -78,6 +78,8 @@ using namespace jasperengine::editor::test;
             case AssetRefShape::ParticleEffect: return "particle_effect";
             case AssetRefShape::ClipEntry: return "clip_entry";
             case AssetRefShape::GuidSibling: return "guid_sibling";
+            case AssetRefShape::PathOnly: return "path_only";
+            case AssetRefShape::TypedPath: return "typed_path";
         }
         return "";
     }
@@ -195,6 +197,10 @@ using namespace jasperengine::editor::test;
         const auto isAmbience = [](const std::string& line) { return line.find("AmbienceZoneComponent.events") != std::string::npos; };
         EXPECT_EQ(std::count_if(results.begin(), results.end(), isAmbience), 1);
         results.erase(std::remove_if(results.begin(), results.end(), isAmbience), results.end());
+        // and the fields that name a file by path alone: a Video Player's clip and url, an Animator's clip overrides
+        const auto isComponentFile = [](const std::string& line) { return line.find("component_file") != std::string::npos; };
+        EXPECT_EQ(std::count_if(results.begin(), results.end(), isComponentFile), 8);
+        results.erase(std::remove_if(results.begin(), results.end(), isComponentFile), results.end());
         EXPECT_EQ(results, readLines(frozenPath("asset_ref_results_frozen.txt")));
     }
 

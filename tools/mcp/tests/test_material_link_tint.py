@@ -45,6 +45,16 @@ async def color(ed: Editor, scene: str, entity) -> list[float]:
     return [round(v, 4) for v in got["components"]["mesh"][COLOR]]
 
 
+async def values_right_after(ed: Editor, tool: str, args: dict, scene: str, entities, prop: str) -> tuple[dict, list]:
+    """The tool's result, and `prop` of each entity's mesh as the editor has it when the tool answers: a
+    batch runs its calls in one frame, so nothing that lands in a later one is in it."""
+    reads = [{"tool": "get_entity", "arguments": {"scene": scene, "entity": entity, "components": ["mesh"], "properties": [prop],
+                                                  "detail": "values"}} for entity in entities]
+    got = await ed.call("batch", calls=[{"tool": tool, "arguments": args}, *reads])
+    results = [item["structured"] for item in got["results"]]
+    return results[0], [item["components"]["mesh"][prop] for item in results[1:]]
+
+
 async def linked_file(ed: Editor, scene: str, entity):
     got = await ed.call("get_entity", scene=scene, entity=entity, components=["mesh"], properties=[LINK], detail="values")
     return find_key(got["components"]["mesh"][LINK], "file")
@@ -76,10 +86,16 @@ async def test_tint_survives_reopen(ed: Editor):
     ed.check_eq(await color(ed, scene, "Plain"), RED, "the tint survives the scene's reopening")
     ed.check_eq(await color(ed, scene, "Shared"), BLUE, "the linked submesh keeps the file's colour")
     # the file is untouched, and its edits still reach what is linked to it
-    await ed.call("update_material", path=MATERIAL, values={"baseColorFactor": [0.2, 0.8, 0.2, 1.0]})
-    await ed.call("wait", frames=1)
-    ed.check_eq(await color(ed, scene, "Shared"), [0.2, 0.8, 0.2, 1.0], "the linked submesh follows the file")
-    ed.check_eq(await color(ed, scene, "Plain"), RED, "the unlinked one does not")
+    _, seen = await values_right_after(ed, "update_material", {"path": MATERIAL, "values": {"baseColorFactor": [0.2, 0.8, 0.2, 1.0]}},
+                                       scene, ["Shared", "Plain"], COLOR)
+    ed.check_eq([[round(v, 4) for v in value] for value in seen], [[0.2, 0.8, 0.2, 1.0], RED],
+                "the linked submesh has the file's edit when the tool answers, the unlinked one does not follow")
+    # a scene that is closed takes the edit when it opens
+    await ed.call("save_scene", scene=scene)
+    await ed.call("close_scene", scene=scene, unsaved="cancel")
+    await ed.call("update_material", path=MATERIAL, values={"baseColorFactor": [0.6, 0.5, 0.1, 1.0]})
+    await ed.call("open_scene", scene=scene)
+    ed.check_eq(await color(ed, scene, "Shared"), [0.6, 0.5, 0.1, 1.0], "the link takes an edit made while its scene was closed")
 
 
 async def test_instance_tint_survives_reopen(ed: Editor):
@@ -152,10 +168,10 @@ async def test_shared_material_keeps_sprite_textures(ed: Editor):
     await ed.call("set_sprite_frames", scene=scene, entity="Arm", texture=SPRITE_TEXTURES["Arm"])
 
     # fork_shader --target material on a linked sprite: the fork goes into the file, every linked sprite follows
-    forked = await ed.call("fork_shader", scene=scene, entity="Body", target="material", source="library:sprite",
-                           submesh=0, name="hero_sprite")
+    forked, seen = await values_right_after(ed, "fork_shader", {"scene": scene, "entity": "Body", "target": "material", "source": "library:sprite",
+                                                                "submesh": 0, "name": "hero_sprite"}, scene, ["Body", "Arm"], SHADER)
     base = find_key(forked, "custom_shader")
-    await ed.call("wait", frames=1)
+    ed.check_eq(seen, [base, base], "both sprites draw with the fork when the tool answers")
     ed.check(base, f"fork_shader names its fork: {forked!r}")
     ed.check_eq(find_key(forked, "material_files"), [SHARED], "the fork went into the linked file")
     ed.check(SHARED in str(find_key(forked, "next")), f"the result says where the fork went: {forked!r}")

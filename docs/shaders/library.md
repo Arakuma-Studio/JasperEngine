@@ -94,6 +94,7 @@ alpha blended, Decal's Multiply makes it multiply. A material value always wins.
 | Shader | Type | Category | Lighting | Default blend |
 |---|---|---|---|---|
 | [Blur](#libraryblur) `library:blur` | postprocess | Post-processing | none | - |
+| [Camera projection](#librarycamera_projection) `library:camera_projection` | mesh | Effects | none | opaque |
 | [CRT](#librarycrt) `library:crt` | postprocess | Post-processing | none | - |
 | [Decal](#librarydecal) `library:decal` | mesh | Effects | none | alpha |
 | [Depth fade](#librarydepth_fade) `library:depth_fade` | mesh | Effects | none | alpha |
@@ -544,6 +545,37 @@ The mesh's vertex colours times a tint, optionally times a texture. Unlit, or La
 | `TEXTURE` | off | Texture |
 
 ## Effects
+
+<a id="librarycamera_projection"></a>
+### Camera projection (`library:camera_projection`)
+
+Camera mapping: every point of the surface takes the texel of an image that a projecting camera sees there, so a painted or pre-rendered plate lies over simple geometry and the view can move a little. Give the projecting camera's position, rotation and vertical field of view as its GameObject has them, and the image's aspect; from the same camera the plate looks exactly like the image. A projecting camera that moves needs a script that writes these values. Unlit. What the frame does not cover (outside it, behind the camera) takes Outside. It does not know what hid a surface from the projecting camera: that surface takes the texel of what is in front of it.
+
+- **Type**: mesh (a material's shader); category Effects.
+- **Lighting**: none.
+- **Inputs**: `position`, `color`; `normals` with `ANGLE_FADE`.
+- **Default state**: blend opaque.
+- **Depth program**: no (the built-in one).
+
+| Property | Kind | Default | Description |
+|---|---|---|---|
+| `tint` | colour | (1, 1, 1, 1) | Tint |
+| `projectorPosition` | vector3 | (0, 0, 0) | Camera position (world) |
+| `projectorRotation` | vector3 | (0, 0, 0) | Camera rotation (degrees, as the Transform's) |
+| `fieldOfView` | range 1 to 179 | 60 | Camera field of view (vertical, degrees; camera.yfov is radians) |
+| `aspect` | float | 1.778 | Aspect (the image's width / height) |
+| `outsideColor` | colour | (0, 0, 0, 1) | Outside (alpha 0 with a transparent blend: nothing) |
+| `edgeFade` | range 0 to 0.5 | 0 | Fade towards the frame's edges (fraction of its size) |
+| `angleFadeStart` | range 0 to 90 | 60 | Angle fade start (degrees between the surface and the camera) (with `ANGLE_FADE`) |
+| `angleFadeEnd` | range 0 to 90 | 80 | Angle fade end (degrees: gone from here) (with `ANGLE_FADE`) |
+
+| Texture | Default | Description |
+|---|---|---|
+| `u_baseTexture` | white | Image |
+
+| Feature | Default | Description |
+|---|---|---|
+| `ANGLE_FADE` | off | Fade on steep surfaces (the image is stretched there) |
 
 <a id="librarydecal"></a>
 ### Decal (`library:decal`)

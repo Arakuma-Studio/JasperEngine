@@ -69,7 +69,13 @@ namespace {
     // 5: inline styles, RCSS decorators, Lua paths joined from literals and runtime-built ones (#261)
     // 6: Lua paths joined inside a call's arguments (#261)
     // 7: runtime-built paths say whether they are broad, for Referenced Only builds (#261)
-    constexpr int indexCacheVersion = 7;
+    // 8: component fields that name a file by path alone, and "assets/x" in an assets-relative field
+    // 9: srcset, image-set(), data-attr-src and unquoted attributes of a UI document, and its inline Lua
+    // 10: the elements of a script's List property, and the overrides and added GameObjects of a Prefab instance
+    // written before its prefabInstance block
+    // 11: a Title Art Renderer's image and font overrides
+    // 12: a Dialogue line's voice
+    constexpr int indexCacheVersion = 12;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -179,6 +185,12 @@ std::string AssetIndex::toProjectRelative(const Roots& roots, AssetPathBase base
     return sub ? relative + "#" + key : relative;
 }
 
+void AssetIndex::followDoubledAssetsDir(const AssetDatabase& database, DepEdge& edge) {
+    if (!edge.target.isNull() || edge.expected == AssetType::Prefab) return;
+    edge.target = database.resolveDoubledAssetsDir(edge.targetPath, edge.expected).guid;
+    if (edge.target.isNull() && edge.kind == DepEdgeKind::ComponentFile) edge.targetPath = database.withoutDoubledAssetsDir(edge.targetPath);
+}
+
 std::string AssetIndex::fromProjectRelative(const Roots& roots, AssetPathBase base, const std::string& projectRelative) {
     const std::string& root = base == AssetPathBase::Assets ? roots.assetsDir : base == AssetPathBase::Lua ? roots.luaDir : std::string();
     if (root.empty() || root == "." || base == AssetPathBase::Project) {
@@ -204,6 +216,8 @@ bool AssetIndex::isReferrerType(AssetType type, const std::string& relativePath)
         case AssetType::SoundEvent:
         // its values' references (S95 REQ-22): textures, prefabs, other Data Assets
         case AssetType::DataAsset:
+        // its lines' voices
+        case AssetType::Dialogue:
         // its audio cues' sounds (S40 R3)
         case AssetType::AnimationClip:
         // its source textures, sheets and Aseprite files (S50), so exports keep them
@@ -242,6 +256,7 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
             const AssetDatabase::Resolution resolution = database.resolve(Guid(), edge.targetPath, edge.expected, false);
             if (resolution.found()) edge.target = resolution.guid;
         }
+        followDoubledAssetsDir(database, edge);
         if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
     };
     // a reference in source text: a path, with the asset's GUID when it is one
@@ -320,19 +335,20 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 break;
             }
             case AssetType::UIDocument:
-            case AssetType::Stylesheet: {
-                std::string text;
-                if (!assetio::readFile(full, text)) break;
-                const std::vector<TextReference> references = type == AssetType::UIDocument && indexExtension(relativePath) != ".css"
-                    ? TextReferences::scanHtml(text) : TextReferences::scanCss(text);
-                for (const TextReference& reference : references) {
-                    addText(reference, uiTarget(reference.target));
-                }
-                break;
-            }
+            case AssetType::Stylesheet:
             case AssetType::Script: {
                 std::string text;
                 if (!assetio::readFile(full, text)) break;
+                const bool script = type == AssetType::Script;
+                if (!script) {
+                    const bool document = type == AssetType::UIDocument && indexExtension(relativePath) != ".css";
+                    for (const TextReference& reference : document ? TextReferences::scanHtml(text) : TextReferences::scanCss(text)) {
+                        addText(reference, uiTarget(reference.target));
+                    }
+                    // the Lua a document holds names files as a script does
+                    text = document ? TextReferences::inlineLua(text) : std::string();
+                    if (text.empty()) break;
+                }
                 // the HTML UI images a script names from the assets root ("/ui/a.png", or a
                 // url() of a style it writes): a computed path or a document-relative one can't be
                 // told from any other string, so a literal counts only when it names a texture
@@ -693,6 +709,31 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                 }
                 break;
             }
+            case AssetType::Dialogue: {
+                // one edge per line's voice: {guid, path}, or the path alone
+                std::string text;
+                if (!assetio::readFile(full, text) || text.find("\"voice\"") == std::string::npos) break;
+                const Json root = Json::parse(text, nullptr, false);
+                if (!root.is_object() || !root.contains("nodes") || !root["nodes"].is_array()) break;
+                for (const Json& node : root["nodes"]) {
+                    if (!node.is_object() || !node.contains("params") || !node["params"].is_object() || !node["params"].contains("voice")) continue;
+                    const Json& voice = node["params"]["voice"];
+                    const auto textOf = [](const Json& value) { return value.is_string() ? value.get<std::string>() : std::string(); };
+                    const std::string path = textOf(voice.is_object() && voice.contains("path") ? voice["path"] : voice);
+                    const std::string guid = voice.is_object() && voice.contains("guid") ? textOf(voice["guid"]) : std::string();
+                    DepEdge edge;
+                    edge.referrer = referrer;
+                    edge.kind = DepEdgeKind::ComponentFile;   // a missing voice is a silent line, no failed build
+                    edge.field = "nodes." + (node.contains("id") ? textOf(node["id"]) : std::string()) + ".voice";
+                    edge.expected = Util::isSoundEventFile(path) ? AssetType::SoundEvent : AssetType::Audio;
+                    if (Guid::isValidText(guid)) edge.target = Guid::parse(guid);
+                    if (!path.empty()) edge.targetPath = toProjectRelative(roots, AssetPathBase::Assets, path);
+                    if (edge.target.isNull()) edge.target = database.lookupPath(edge.targetPath).guid;
+                    followDoubledAssetsDir(database, edge);
+                    if (isValidDepEdge(edge)) edges.push_back(std::move(edge));
+                }
+                break;
+            }
             case AssetType::DataAsset: {
                 // one edge per reference among its values ({guid, path}, the path in its type's hint form)
                 std::string text;
@@ -885,6 +926,16 @@ std::vector<AssetIndex::RuntimePathMatch> AssetIndex::runtimePathsTo(const std::
     total = found.size();
     if (found.size() > limit) found.resize(limit);
     return found;
+}
+
+bool AssetIndex::anyRuntimePathTo(const std::string& targetPath) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& [guid, referrer] : referrers) {
+        for (const RuntimePath& pattern : referrer.runtimePaths) {
+            if (pattern.matches(targetPath)) return true;
+        }
+    }
+    return false;
 }
 
 void AssetIndex::loadCache() {

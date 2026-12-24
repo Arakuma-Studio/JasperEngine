@@ -106,6 +106,10 @@
         }
     },
     "exceptions": {
+        "record_game": {
+            "limit": 1727,
+            "reason": "#1470: encoder, constant_quality and chroma on the tool that records, instead of a tool of its own (eval case bad_record_gpu_encoder); the parameter notes cut to what the names don't say, 1786 before the cut, 1727 measured"
+        },
         "set_model_import_settings": {
             "limit": 1797,
             "reason": "S94 F40/F43: the normals, tangents, smoothness source and rest pose settings of the Model Importer, each a settings key of the one import tool (1681 measured + 5 %); lowered to the 1737 measured on main 50a86847a4 (the ratchet after the trains and #163's trims); raised to the 1798 measured with #95's scale_factor key (Unity's Scale Factor, a key of the same tool rather than a tool of its own); 1797 since S105 R77 opened settings (additionalProperties true) so the handler's generate_lightmap_uvs passes the CLI's check unlisted"

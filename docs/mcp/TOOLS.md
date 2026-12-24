@@ -5537,6 +5537,9 @@ The Recorder as a job: enters Play when needed and records the Game view from st
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `audio` | boolean |  | Movies; from Play's start. |
+| `chroma` | `"420"` \| `"444"` |  | Default: `"420"`. |
+| `constant_quality` | integer (1..51) |  | mp4: CRF/CQ. |
+| `encoder` | string |  | mp4: e.g. h264_nvenc (GPU). Default: `"auto"`. |
 | `exit_play` | boolean |  | Default: `true`. |
 | `format` | `"png"` \| `"mp4"` \| `"mov"` \| `"shots"` |  | Default: `"png"`. |
 | `fps` | integer (1..240) |  | Default: `30`. |

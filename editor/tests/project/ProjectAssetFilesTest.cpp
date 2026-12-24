@@ -19,11 +19,13 @@
 #include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/Material.h"
+#include "texture/TextureCli.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureExport.h"
 #include "command/CommandHistory.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
+#include "util/FloatImage.h"
 #include "util/PngWriter.h"
 #include "util/ProjectFileWrites.h"
 
@@ -41,6 +43,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -116,6 +119,87 @@ TEST(ProjectTextureSources, LeavesExrOutOfExport) {
     const std::vector<std::string> sources = projectTextureSources(*h.project, true);
     EXPECT_NE(std::find(sources.begin(), sources.end(), "listed.png"), sources.end());
     EXPECT_EQ(std::find(sources.begin(), sources.end(), "source.exr"), sources.end());
+}
+
+// A game cannot read an .exr: one that something shows, that a script names or that Always Include names ships
+// cooked. One nothing names stays out, also when it cannot be read
+TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "exr" / "Editor");
+    fs::create_directories(assets / "exr" / "sky");
+    FloatImage image;
+    image.width = image.height = 4;
+    image.rgba.assign(4 * 4 * 4, 0.25f);
+    std::string error;
+    for (const char* name : {"shown.exr", "KEPT.EXR", "unused.exr", "script.exr", "data.exr", "page.exr", "tool.exr", "sky/day.exr"}) ASSERT_TRUE(writeExr((assets / "exr" / name).string(), image, true, &error)) << error;
+    std::ofstream(assets / "exr" / "broken.exr", std::ios::binary) << "exr";
+    std::ofstream(assets / "exr" / "glow.material") << "formatVersion: 1\nbaseColorTexture: {textureType: 2D, source: path, path: exr/shown.exr}\n";
+    std::ofstream(assets / "exr" / "show.lua") << "local t = Texture(\"exr/script.exr\")\nlocal s = Texture(\"/exr/sky/\" .. name .. \".exr\")\n";
+    std::ofstream(assets / "exr" / "list.json") << "{\"image\": \"exr/data.exr\"}";
+    std::ofstream(assets / "exr" / "page.html") << "<html><body><script type=\"text/lua\">local p = Texture(\"exr/page.exr\")</script></body></html>";
+    std::ofstream(assets / "exr" / "Editor" / "tool.lua") << "---@menu Tools/Exr\nlocal t = Texture(\"exr/tool.exr\")\n";
+    const AssetStrippingSettings stripping = h.project->getAssetStripping();
+    AssetStrippingSettings keep = stripping;
+    keep.alwaysInclude = {"assets/exr/KEPT.EXR"};
+    h.project->setAssetStripping(keep);
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+    std::map<std::string, TextureCookInputs> all, inputs;
+    EXPECT_TRUE(TextureExport::gather(*h.project, all, error)) << error;
+    std::set<std::string> gathered;
+    for (const auto& [path, in] : all) {
+        if (path.rfind("exr/", 0) != 0) continue;
+        gathered.insert(path);
+        inputs.emplace(path, in);
+    }
+    EXPECT_EQ(gathered, (std::set<std::string>{"exr/shown.exr", "exr/KEPT.EXR", "exr/script.exr", "exr/data.exr", "exr/page.exr", "exr/sky/day.exr"}));
+    const fs::path out = h.root / "export-exr" / "assets";
+    const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
+    EXPECT_TRUE(result.ok) << result.error;
+    const std::string index = projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json");
+    EXPECT_NE(index.find("exr/shown.exr"), std::string::npos) << index;
+    h.project->setAssetStripping(stripping);
+    fs::remove_all(assets / "exr");
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+}
+
+// `check` (#1487): an edit before #1465 stored an HDR image's settings with no type, which reads as `default`,
+// an 8-bit colour texture. A type, `default` too, is the person's word; so is having no settings at all
+TEST(TextureCliCheck, WarnsOfAnHdrImageStoredWithNoType) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path dir = h.project->getAssetsPath() / "hdrs";
+    fs::create_directories(dir);
+    const std::string pixel = std::string("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n") + "\x80\x80\x80\x82";
+    const std::string noType = "import:\n  textureImporter:\n    version: 1\n    maxSize: 64\n";
+    const std::map<std::string, std::string> metas = {{"old.hdr", noType}, {"OLD.EXR", noType}, {"chosen.hdr", noType + "    type: default\n"},
+                                                      {"untouched.hdr", ""}, {"untouched.exr", ""}, {"photo.png", noType}};
+    for (const auto& [name, meta] : metas) {
+        std::ofstream(dir / name, std::ios::binary) << pixel;
+        if (!meta.empty()) std::ofstream(dir / (name + ".meta")) << meta;
+    }
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+    const auto warned = [&](const std::vector<std::string>& files, size_t& checked) {
+        std::vector<std::string> paths;
+        for (const ProjectChecks::Finding& finding : TextureCli::check(*h.project, files, checked)) {
+            if (finding.message.find("have no type") == std::string::npos) continue;
+            EXPECT_EQ(finding.severity, "warning");
+            paths.push_back(finding.path);
+        }
+        std::sort(paths.begin(), paths.end());
+        return paths;
+    };
+    size_t checked = 0;
+    EXPECT_EQ(warned({}, checked), (std::vector<std::string>{"assets/hdrs/OLD.EXR", "assets/hdrs/old.hdr"}));
+    EXPECT_EQ(warned({"assets/hdrs/OLD.EXR"}, checked), (std::vector<std::string>{"assets/hdrs/OLD.EXR"}));
+    EXPECT_EQ(checked, 1u);
+    fs::remove_all(dir);
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
 }
 
 // S94 F50: a game cannot decode TIFF or PSB, so export cooks them; a reference that reads the

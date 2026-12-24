@@ -4578,6 +4578,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
 void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
     // the MCP calls still waiting when the server stops say why (#706)
     mcp::McpServer::get().setShutdownReason(reason);
+    stoppedBySignal = keepBackupsOfUnsaved;
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -6257,7 +6258,7 @@ void editor::App::shutdownBackgroundWork() {
     flushVertexColorFiles();
     // a clean quit: this session's crash backups and the project lock go (the backups stay after
     // a stop by signal that left changes unsaved)
-    project.endProjectSession(keepSessionBackups);
+    project.endProjectSession(keepSessionBackups, stoppedBySignal);
     loadingPump = nullptr;
     pendingProjectChange = nullptr;
     // Before glfwTerminate/SDL_Quit: pending MCP calls fail, the HTTP listener closes.

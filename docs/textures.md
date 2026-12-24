@@ -23,7 +23,10 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
 ## Source formats
 
 - png, jpg, tga, bmp, gif, psd, hdr: stb_image. A psd gives its flattened (merged) image.
-- exr: tinyexr, in the editor only; a float source, imported as `hdr`.
+- exr: tinyexr, in the editor only; a float source, imported as `hdr`. An export cooks the ones a
+  scene, prefab, material or other asset refers to, a string of a script or JSON file names, or
+  Always Include matches; the rest stay out. A path a script builds counts when it names a folder
+  below the assets folder (docs/shipping.md); any other needs Always Include.
 - tif, tiff: the editor's baseline TIFF reader (`editor/texture/TiffReader.h`). It reads the
   first image of the file, stored in strips or tiles, uncompressed or LZW, Deflate or PackBits
   (Predictor 2 too), 8 or 16 bits per sample, grey or RGB with an optional alpha (premultiplied
@@ -66,6 +69,16 @@ and UI stay uncompressed (with a warning).
 Normal maps are stored with two channels on every platform. The built-in shaders rebuild Z with
 `decodeNormalMap(vec4)` (`engine/shaderlib/includes/normal_map.glsl`); custom shaders sampling a
 normal map should call it too.
+
+HDR textures (`.hdr`, `.exr`) are stored display-encoded (`pow(c, 1/2.2)`, negative values as 0), as
+the built-in shaders expect every colour. A `@texture ... linear` line and `srgb: false` do not change
+that. A custom shader that reads one as data (a depth, position or motion map) gets the file's values
+back with `pow(c.rgb, vec3(2.2))`, values above 1 included. It does not get back:
+- negative values: store them moved and scaled into 0 or more;
+- values between two texels: the GPU filters the encoded values, so a blend across a hard edge comes
+  out lower than the file's own mean. `texelFetch` reads one texel. Mipmaps are averaged from the
+  file's values before the encoding;
+- what the compression rounds off: `quality: none` keeps half floats.
 
 Textures the CPU reads are never block-compressed: terrain height and density maps, colour
 grading LUTs, spot light masks and anything marked Read/Write cook to R16 (16-bit sources), R8

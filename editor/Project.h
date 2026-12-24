@@ -1341,8 +1341,12 @@ namespace jasperengine::editor{
         // what resolveSceneRecovery restored, until the scene it belongs to holds it (T6 R77)
         std::vector<std::shared_ptr<VoxelAsset>> restoredVoxelAssets;
 
-        // loadProject: false when another live editor holds the project and the host says no
-        bool takeProjectLock(const std::filesystem::path& path);
+        // loadProject: false when another live editor holds the project and the host says no.
+        // `left` gets the lock of the project this one had open, for what is still to write there
+        // (without it that lock ends here)
+        bool takeProjectLock(const std::filesystem::path& path, std::unique_ptr<io::ScopedFileLock>* left = nullptr);
+        // endProjectSession up to the lock: the files the open project is still owed
+        void finishProjectSession(bool keepBackups, bool quick);
         // R12: the temps of dead processes into .jasperengine/backup/orphans
         void sweepOrphanedTemporaryFiles();
         // loadScene: the bytes to load instead of the file's (Restore), false to load the file
@@ -1601,7 +1605,7 @@ namespace jasperengine::editor{
         class EditorAssetResolver : public AssetMap::Resolver {
         public:
             explicit EditorAssetResolver(const Project* project) : project(project) {}
-            ~EditorAssetResolver() override { AssetMap::setResolver(nullptr); }
+            ~EditorAssetResolver() override;
             bool findPath(const Guid& guid, std::string& path, AssetType& type) const override;
             Guid findGuid(const std::string& path) const override;
         private:
@@ -1826,7 +1830,7 @@ namespace jasperengine::editor{
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified
-        // savedAt: the save's stamp, taken when its text was made (0: now)
+        // savedAt: the save's stamp, taken when it was encoded (0: now)
         void markSceneSaved(SceneProject* sceneProject, uint64_t savedAt = 0);
         bool saveSceneForPlayStartup(SceneProject* sceneProject);
         bool writeSceneToPath(uint32_t sceneId, const std::filesystem::path& path, bool stopTransientPreviews = true,
@@ -1850,13 +1854,12 @@ namespace jasperengine::editor{
         // Every scene without its cooked file, now (the script build's need); the pass a frame runs
         // (updateGeneratedSources) ends here first
         void writeMissingCookedScenes();
-        // One scene without its cooked file, now (it could not be cooked: false); a closed one read
-        // from its file
+        // One scene cooked now (it could not be cooked: false), from its file when it has one
         bool cookMissingScene(SceneProject& sceneProject);
         // The scene as its file holds it, now, open or not (it could not be read or cooked: false)
         bool cookSceneFromItsFile(const SceneProject& sceneProject);
-        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (another
-        // loaded one, its unsaved changes included): its probe kept between frames under
+        // A scene's decode across steps, from its file (cooksFromItsFile) or from its text (one never
+        // saved): its probe kept between frames under
         // a scene id of its own, so no lookup by a scene's id finds its prefab instances, and the
         // document it decodes (the decode writes the document's styles: it is the probe's alone)
         struct CookSlice {
@@ -1954,15 +1957,30 @@ namespace jasperengine::editor{
         uint64_t cookedPrefabWrites = 0;
         // the read of the queue's next scene cooked from its file, started when none is in flight for it
         void readNextCookScene();
-        // A closed scene with a file, a loaded one without unsaved changes, or one a background save
-        // left to the pass, changed since or not
+        // A scene with a file: its unsaved edits are never in the cooked copy
         bool cooksFromItsFile(const SceneProject& sceneProject) const;
         // The scenes background saves left to the pass (#1431), until one is cooked: each cooks from
         // its file, what the save wrote, and never edits the person may still discard. A quit or a
         // project switch before that cooks them then (cookWhatSavesLeft): the project's own build
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
-        void cookWhatSavesLeft();
+        void cookWhatSavesLeft(bool discardPrefabs);
+        // What a cook of a scene from its file reads, as one number: equal numbers, equal cooked files.
+        // 0 when that cannot be told (the file list not vouched for, Excluded Folders, an assets or Lua
+        // folder outside the project). Main thread
+        uint64_t cookInputs();
+        // cookInputs() when prepareScriptBuild last cooked each open scene (by scene id) and the build's
+        // prefabs: equal now, their cooked files are current (#1489). A write of such a file by anything
+        // else drops its entry. Of this session alone: the first script build cooks every open scene
+        std::map<uint32_t, uint64_t> scriptBuildCooks;
+        uint64_t scriptBuildPrefabs = 0;
+        // The prefabs a cook read with changes their files did not have (their own cooked files and those
+        // of the scenes that use them hold them): until the prefab is saved, whether the changes stay
+        // or are undone. The session's end reads what their files hold and adds the scenes to cook
+        // again: the project's own build keeps no discarded change. False when there are none
+        std::set<std::filesystem::path> prefabsCookedUnsaved;
+        void notePrefabsCookedUnsaved();
+        bool discardPrefabsCookedUnsaved(std::set<uint32_t>& users);
         // One step of the slice of cookPass.queue[cookPass.next] (a closed or a loaded scene): started
         // from the pass's read or the loaded scene's text, a few nodes decoded, or the last ones and
         // the cook. True when the scene is done (`cooked`: and written); false when it goes on next
@@ -2122,7 +2140,8 @@ namespace jasperengine::editor{
         void updateSceneCppScripts(SceneProject* sceneProject);
         // Writes what a C++ build of the scripts needs (scene and prefab sources, the generated
         // CMakeLists.txt), as Play does before it builds, without playing: the C++ script lists
-        // of the loaded scenes are collected again first. Returns the scripts the build compiles.
+        // of the loaded scenes are collected again first. An open scene is cooked again only when
+        // something its cook reads changed. Returns the scripts the build compiles.
         // Main thread, not while playing (MCP compile_scripts).
         std::vector<SceneScriptSource> prepareScriptBuild();
 
@@ -3059,10 +3078,12 @@ namespace jasperengine::editor{
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
-        // A clean end of the session (project switch, quit): this process's backups are
-        // deleted (R16) unless keepBackups (a stop by signal with unsaved changes: the next open
-        // offers them), the lock released
-        void endProjectSession(bool keepBackups = false);
+        // A clean end of the session (a new project, quit; loadProject does the same for the project
+        // it leaves): this process's backups are deleted (R16) unless keepBackups (a stop by signal
+        // with unsaved changes: the next open offers them), the lock released
+        // (quick, for a stop by signal: whoever sent it waits, so what was cooked with a prefab's unsaved
+        // changes stays until the next cook)
+        void endProjectSession(bool keepBackups = false, bool quick = false);
 
         // Once a frame: starts the queued FBX imports, reimports the scenes' changed FBX files and
         // reloads their models
@@ -3168,6 +3189,8 @@ namespace jasperengine::editor{
             double longestClosedMs = 0;
             double longestBakeMs = 0;
             double lastStepMs = 0;
+            // a job reads the file of the queue's next scene, queued or running (false without a pass)
+            bool reading = false;
         };
         CookProgress getCookProgress() const;
         bool isCookPassActive() const { return cookPass.active; }

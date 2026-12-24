@@ -82,6 +82,133 @@ namespace {
         return !value.empty();
     }
 
+    struct HtmlReferenceAttribute {
+        std::string name;   // lower case
+        std::string value;  // as written
+        size_t offset = 0;  // of its name
+    };
+
+    struct HtmlReferenceTag {
+        std::string name;   // lower case
+        std::vector<HtmlReferenceAttribute> attributes;
+        size_t end = 0;     // its '>'
+    };
+
+    std::string lowerHtmlText(std::string text) {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    }
+
+    // The start tag whose '<' is text[at], its attribute values quoted or not (a quoted one may hold a '>');
+    // false when text[at] starts none, or nothing closes it
+    bool readHtmlReferenceTag(const std::string& text, size_t at, HtmlReferenceTag& tag) {
+        const auto space = [&](size_t i) { return std::isspace(static_cast<unsigned char>(text[i])) != 0; };
+        const size_t size = text.size();
+        size_t i = at + 1;
+        if (i >= size || !std::isalpha(static_cast<unsigned char>(text[i]))) return false;
+        while (i < size && !space(i) && text[i] != '/' && text[i] != '>') i++;
+        tag.name = lowerHtmlText(text.substr(at + 1, i - at - 1));
+        while (i < size && text[i] != '>') {
+            if (space(i) || text[i] == '/') {
+                i++;
+                continue;
+            }
+            HtmlReferenceAttribute attribute;
+            attribute.offset = i++;
+            while (i < size && !space(i) && text[i] != '=' && text[i] != '/' && text[i] != '>') i++;
+            attribute.name = lowerHtmlText(text.substr(attribute.offset, i - attribute.offset));
+            size_t next = i;
+            while (next < size && space(next)) next++;
+            if (next < size && text[next] == '=') {
+                next++;
+                while (next < size && space(next)) next++;
+                if (next >= size) return false;
+                const char quote = text[next];
+                if (quote == '"' || quote == '\'') {
+                    const size_t close = text.find(quote, next + 1);
+                    if (close == std::string::npos) return false;
+                    attribute.value = text.substr(next + 1, close - next - 1);
+                    i = close + 1;
+                } else {
+                    i = next;
+                    while (i < size && !space(i) && text[i] != '>') i++;
+                    attribute.value = text.substr(next, i - next);
+                    // <img src=a.png/>
+                    if (i < size && text[i] == '>' && !attribute.value.empty() && attribute.value.back() == '/') attribute.value.pop_back();
+                }
+            }
+            tag.attributes.push_back(std::move(attribute));
+        }
+        tag.end = i;
+        return i < size;
+    }
+
+    // where the text of a <style> or <script> that begins at `at` ends
+    size_t htmlRawTextEnd(const std::string& text, size_t at, const std::string& name) {
+        const std::string closing = "</" + name;
+        for (size_t i = text.find("</", at); i != std::string::npos; i = text.find("</", i + 2)) {
+            if (startsWithNoCase(text, i, closing.c_str())) return i;
+        }
+        return text.size();
+    }
+
+    // a <script> whose text the HTML UI runs (HeadTransform's handleScript)
+    bool isLuaScriptTag(const HtmlReferenceTag& tag) {
+        bool lua = false;
+        for (const HtmlReferenceAttribute& attribute : tag.attributes) {
+            if (attribute.name == "src" && !attribute.value.empty()) return false;
+            if (attribute.name != "type") continue;
+            std::string type = lowerHtmlText(attribute.value.substr(0, attribute.value.find(';')));
+            type.erase(0, std::min(type.size(), type.find_first_not_of(" \t\r\n")));
+            type.erase(type.find_last_not_of(" \t\r\n") + 1);
+            lua = type == "text/lua" || type == "lua" || type == "application/lua" || type == "text/x-lua";
+        }
+        return lua;
+    }
+
+    // the files of a srcset ("a.png 1x, b.png 2x"), as the HTML UI splits it
+    std::vector<std::string> srcsetTargets(const std::string& srcset) {
+        std::vector<std::string> targets;
+        const auto space = [&](size_t i) { return std::isspace(static_cast<unsigned char>(srcset[i])) != 0; };
+        for (size_t i = 0; i < srcset.size();) {
+            if (space(i) || srcset[i] == ',') {
+                i++;
+                continue;
+            }
+            const size_t begin = i;
+            while (i < srcset.size() && !space(i)) i++;
+            std::string target = srcset.substr(begin, i - begin);
+            if (target.back() == ',') {
+                target.erase(target.find_last_not_of(',') + 1);
+            } else {
+                i = std::min(srcset.size(), srcset.find(',', i));
+            }
+            targets.push_back(std::move(target));
+        }
+        return targets;
+    }
+
+    // the strings of a data-attr-src expression that name a file by themselves ("on ? 'a.png' : 'b.png'"):
+    // one joined to something else ('icons/' + name) is only a part of a path
+    std::vector<std::string> wholeExpressionLiterals(const std::string& expression) {
+        std::vector<std::string> literals;
+        const auto joined = [&](size_t i, int step) {
+            while (i < expression.size() && std::isspace(static_cast<unsigned char>(expression[i]))) i += static_cast<size_t>(step);
+            return i < expression.size() && expression[i] == '+';
+        };
+        for (size_t i = 0; i < expression.size(); i++) {
+            const char quote = expression[i];
+            if (quote != '"' && quote != '\'') continue;
+            const size_t close = expression.find(quote, i + 1);
+            if (close == std::string::npos) break;
+            const std::string literal = expression.substr(i + 1, close - i - 1);
+            const bool part = (i > 0 && joined(i - 1, -1)) || joined(close + 1, 1);
+            if (!part && literal.find('.') != std::string::npos) literals.push_back(literal);
+            i = close;
+        }
+        return literals;
+    }
+
 }
 
 bool TextReferences::isLocalTarget(const std::string& target) {
@@ -122,6 +249,13 @@ std::vector<TextReference> TextReferences::scanHtml(const std::string& text) {
     std::vector<TextReference> found;
     size_t lastOffset = 0;
     uint32_t lastLine = 1;
+    const auto addCss = [&](const std::string& css, size_t offset) {
+        const uint32_t baseLine = lineAt(text, offset, lastOffset, lastLine);
+        for (TextReference reference : scanCss(css)) {
+            reference.line += baseLine - 1;
+            found.push_back(reference);
+        }
+    };
     for (size_t i = 0; i < text.size(); i++) {
         if (text[i] != '<') continue;
         if (text.compare(i, 4, "<!--") == 0) {
@@ -130,63 +264,94 @@ std::vector<TextReference> TextReferences::scanHtml(const std::string& text) {
             i = close + 2;
             continue;
         }
-        const size_t tagEnd = text.find('>', i);
-        if (tagEnd == std::string::npos) break;
-        const std::string tag = text.substr(i, tagEnd - i);
+        HtmlReferenceTag tag;
+        if (!readHtmlReferenceTag(text, i, tag)) continue;
         // a stylesheet link, else any src / href is an image or another document, and a video's
         // poster an image (the HTML UI reads it from its source file, so an export ships it)
-        std::string lowerTag = tag;
-        std::transform(lowerTag.begin(), lowerTag.end(), lowerTag.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        const bool stylesheet = lowerTag.compare(0, 5, "<link") == 0 && lowerTag.find("stylesheet") != std::string::npos;
-        for (const char* attribute : {"href", "src", "poster"}) {
-            for (size_t at = lowerTag.find(attribute); at != std::string::npos; at = lowerTag.find(attribute, at + 1)) {
-                if (at > 0 && !std::isspace(static_cast<unsigned char>(lowerTag[at - 1]))) continue;
-                size_t eq = at + std::char_traits<char>::length(attribute);
-                while (eq < tag.size() && std::isspace(static_cast<unsigned char>(tag[eq]))) eq++;
-                if (eq >= tag.size() || tag[eq] != '=') continue;
-                std::string value;
-                size_t end = 0;
-                if (!readValue(tag, eq + 1, value, end, false)) continue;
-                value = stripQuery(value);
-                if (!isUiTarget(value)) continue;
-                const bool isLinkHref = stylesheet && std::string(attribute) == "href";
-                found.push_back({value, lineAt(text, i + at, lastOffset, lastLine),
-                                 isLinkHref ? DepEdgeKind::UIStylesheet : DepEdgeKind::UIImage});
+        const bool stylesheet = tag.name == "link" && std::any_of(tag.attributes.begin(), tag.attributes.end(), [](const HtmlReferenceAttribute& attribute) {
+            return lowerHtmlText(attribute.value).find("stylesheet") != std::string::npos;
+        });
+        for (const HtmlReferenceAttribute& attribute : tag.attributes) {
+            const auto add = [&](const std::string& target, DepEdgeKind kind) {
+                const std::string path = stripQuery(target);
+                if (isUiTarget(path)) found.push_back({path, lineAt(text, attribute.offset, lastOffset, lastLine), kind});
+            };
+            if (attribute.name == "href" || attribute.name == "src" || attribute.name == "poster") {
+                add(attribute.value, stylesheet && attribute.name == "href" ? DepEdgeKind::UIStylesheet : DepEdgeKind::UIImage);
+            } else if (attribute.name == "srcset") {
+                for (const std::string& candidate : srcsetTargets(attribute.value)) add(candidate, DepEdgeKind::UIImage);
+            } else if (attribute.name == "data-attr-src" || attribute.name == "data-attr-href" || attribute.name == "data-attr-poster") {
+                for (const std::string& literal : wholeExpressionLiterals(decodeAttributeEntities(attribute.value))) add(literal, DepEdgeKind::UIImage);
+            } else if (attribute.name == "style") {
+                addCss(decodeAttributeEntities(attribute.value), attribute.offset);
             }
         }
-        // inline styles and <style> blocks reference files through CSS
-        for (size_t at = lowerTag.find("style"); at != std::string::npos; at = lowerTag.find("style", at + 1)) {
-            if (at == 0 || !std::isspace(static_cast<unsigned char>(lowerTag[at - 1]))) continue;
-            size_t eq = at + 5;
-            while (eq < tag.size() && std::isspace(static_cast<unsigned char>(tag[eq]))) eq++;
-            if (eq >= tag.size() || tag[eq] != '=') continue;
-            std::string value;
-            size_t end = 0;
-            if (!readValue(tag, eq + 1, value, end, false)) continue;
-            const uint32_t baseLine = lineAt(text, i + at, lastOffset, lastLine);
-            for (TextReference reference : scanCss(decodeAttributeEntities(value))) {
-                reference.line += baseLine - 1;
-                found.push_back(reference);
+        i = tag.end;
+        if (tag.name != "style" && tag.name != "script") continue;
+        // raw text: a sheet, or a script whose strings may hold markup ("<img src='a.png'>")
+        const size_t bodyBegin = tag.end + 1;
+        const size_t bodyEnd = htmlRawTextEnd(text, bodyBegin, tag.name);
+        const std::string body = text.substr(bodyBegin, bodyEnd - bodyBegin);
+        if (tag.name == "style") {
+            addCss(body, tag.end);
+        } else {
+            size_t from = 0;
+            for (const std::string& literal : scanStringLiterals(body, isLuaScriptTag(tag))) {
+                const size_t at = body.find(literal, from);
+                if (at != std::string::npos) from = at + literal.size();
+                if (literal.find('<') == std::string::npos) continue;
+                std::string markup;
+                for (size_t c = 0; c < literal.size(); c++) {
+                    if (literal[c] == '\\' && c + 1 < literal.size() && (literal[c + 1] == '"' || literal[c + 1] == '\'')) continue;
+                    markup += literal[c];
+                }
+                const uint32_t baseLine = lineAt(text, bodyBegin + (at == std::string::npos ? 0 : at), lastOffset, lastLine);
+                for (TextReference reference : scanHtml(markup)) {
+                    reference.line += baseLine - 1;
+                    found.push_back(reference);
+                }
             }
         }
-        if (lowerTag.compare(0, 6, "<style") == 0) {
-            const size_t close = text.find("</style", tagEnd);
-            const std::string css = text.substr(tagEnd + 1, close == std::string::npos ? std::string::npos : close - tagEnd - 1);
-            const uint32_t baseLine = lineAt(text, tagEnd, lastOffset, lastLine);
-            for (TextReference reference : scanCss(css)) {
-                reference.line += baseLine - 1;
-                found.push_back(reference);
-            }
-        }
-        i = tagEnd;
+        i = bodyEnd - 1;
     }
     return found;
+}
+
+std::string TextReferences::inlineLua(const std::string& html) {
+    std::string lua;
+    for (size_t i = 0; i < html.size(); i++) {
+        if (html[i] != '<') continue;
+        if (html.compare(i, 4, "<!--") == 0) {
+            const size_t close = html.find("-->", i + 4);
+            if (close == std::string::npos) break;
+            i = close + 2;
+            continue;
+        }
+        HtmlReferenceTag tag;
+        if (!readHtmlReferenceTag(html, i, tag)) continue;
+        i = tag.end;
+        if (tag.name != "style" && tag.name != "script") continue;
+        const size_t bodyBegin = tag.end + 1;
+        const size_t bodyEnd = htmlRawTextEnd(html, bodyBegin, tag.name);
+        if (tag.name == "script" && isLuaScriptTag(tag)) {
+            if (lua.empty()) {
+                lua.assign(html.size(), ' ');
+                for (size_t c = 0; c < html.size(); c++) {
+                    if (html[c] == '\n') lua[c] = '\n';
+                }
+            }
+            std::copy(html.begin() + static_cast<std::ptrdiff_t>(bodyBegin), html.begin() + static_cast<std::ptrdiff_t>(bodyEnd), lua.begin() + static_cast<std::ptrdiff_t>(bodyBegin));
+        }
+        i = bodyEnd - 1;
+    }
+    return lua;
 }
 
 std::vector<TextReference> TextReferences::scanCss(const std::string& text) {
     std::vector<TextReference> found;
     size_t lastOffset = 0;
     uint32_t lastLine = 1;
+    int imageSetDepth = 0;   // open parentheses, inside an image-set()
     for (size_t i = 0; i < text.size(); i++) {
         if (text.compare(i, 2, "/*") == 0) {
             const size_t close = text.find("*/", i + 2);
@@ -237,6 +402,26 @@ std::vector<TextReference> TextReferences::scanCss(const std::string& text) {
             i = close;
             continue;
         }
+        // image-set("a.png" 1x, url(b.png) 2x): a string of its own is a file, one inside type() is not
+        if (imageSetDepth > 0) {
+            if (text[i] == '(') imageSetDepth++;
+            if (text[i] == ')') imageSetDepth--;
+            if (text[i] == '"' || text[i] == '\'') {
+                std::string value;
+                size_t end = 0;
+                if (!readValue(text, i, value, end, false)) break;
+                value = stripQuery(value);
+                if (imageSetDepth == 1 && isUiTarget(value)) {
+                    found.push_back({value, lineAt(text, i, lastOffset, lastLine), DepEdgeKind::UIImage});
+                }
+                i = end - 1;
+                continue;
+            }
+        } else if (startsWithNoCase(text, i, "image-set(")) {
+            imageSetDepth = 1;
+            i += 9;
+            continue;
+        }
         // RCSS decorators: image(path ...) and svg(path ...), when the first token is a path (else a sprite's name)
         bool decorated = false;
         for (const char* decorator : {"image(", "svg("}) {
@@ -270,6 +455,8 @@ std::vector<TextReference> TextReferences::scanCss(const std::string& text) {
                 found.push_back({value, lineAt(text, i, lastOffset, lastLine), DepEdgeKind::UIImage});
             }
             i = end;
+            // (past its own parenthesis, which image-set() would count as the one that closes it)
+            if (imageSetDepth > 0) i = std::min(text.size(), text.find(')', end));
         }
     }
     return found;

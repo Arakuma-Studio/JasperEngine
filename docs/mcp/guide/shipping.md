@@ -86,7 +86,8 @@ the assets root (`"/ui/icons/" .. n`), or an assets-relative one handed to a loa
 `loadSound`, `loadModel`, `DataAsset.load`...) or ending in an asset's extension; the report's
 `runtime_paths_kept[]` lists each (script, line, pattern, count, bytes). One too broad to tell
 (`"/" .. n`, `"/ui/" .. n`) keeps all under it and warns `W-RUNTIME-PATH-BROAD`: name the folder
-in the script. A scene name, `require`, C++, or a path put together in another file still needs
+in the script. `W-LEFT-OUT-REFERENCE` names a scene or document that ships and names a file left out:
+add the file to `player.always_include` or clear the field. A scene name, `require`, C++, or a path put together in another file still needs
 its files in `player.always_include`.
 **Check Build Content in Play**: while the project strips anything (`referenced_only`, an exclude glob, or the
 active Build Profile's exclusions), editor Play compares every file the game loads with what a build would ship. The

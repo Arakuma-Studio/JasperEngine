@@ -20,6 +20,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/engine/cmake/JasperUnityBuild.cmake)
 # precompiled headers and the linker of development and test builds (docs/testing.md "Build speed")
 include(${CMAKE_CURRENT_SOURCE_DIR}/engine/cmake/JasperPch.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/engine/cmake/JasperLinker.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/engine/cmake/JasperEnginePaths.cmake)
 # (the editor tree ships no game: a Release editor keeps the default linker, AUTO picks lld for
 # Debug and RelWithDebInfo; set before any target, engine/ and the vendored libraries included)
 jasperengine_select_linker(OFF)
@@ -438,10 +439,11 @@ set(SOUND_ESSENTIALS_DIR "${CMAKE_SOURCE_DIR}/editor/resources/sound-library/ess
 set(SOUND_ESSENTIALS_HEADER "${GENERATED_DIR}/sound_essentials.h")
 set(EMBED_ESSENTIALS_SCRIPT "${CMAKE_SOURCE_DIR}/tools/sound-library/embed_essentials.py")
 file(GLOB_RECURSE SOUND_ESSENTIALS_CLIPS CONFIGURE_DEPENDS "${SOUND_ESSENTIALS_DIR}/*.ogg")
+jasperengine_file_list(SOUND_ESSENTIALS_LIST "${SOUND_ESSENTIALS_HEADER}.files" ${SOUND_ESSENTIALS_CLIPS})
 add_custom_command(
     OUTPUT ${SOUND_ESSENTIALS_HEADER}
     COMMAND ${Python3_EXECUTABLE} ${EMBED_ESSENTIALS_SCRIPT} ${SOUND_ESSENTIALS_DIR} ${SOUND_ESSENTIALS_HEADER}
-    DEPENDS ${EMBED_ESSENTIALS_SCRIPT} ${SOUND_ESSENTIALS_DIR}/manifest.json ${SOUND_ESSENTIALS_CLIPS}
+    DEPENDS ${EMBED_ESSENTIALS_SCRIPT} ${SOUND_ESSENTIALS_DIR}/manifest.json ${SOUND_ESSENTIALS_CLIPS} ${SOUND_ESSENTIALS_LIST}
     COMMENT "Embedding the sound essentials (sound_essentials.h)"
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
@@ -628,6 +630,7 @@ file(GLOB BINDING_FILES CONFIGURE_DEPENDS "${BINDING_DIR}/*.cpp")
 file(GLOB BINDING_STUB_FRAGMENTS CONFIGURE_DEPENDS "${BINDING_DIR}/stubs/*.lua")
 file(GLOB_RECURSE ENGINE_HEADERS CONFIGURE_DEPENDS "${ENGINE_CORE_DIR}/*.h")
 file(GLOB LUA_API_SCRIPTS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/lua_api/*.py")
+jasperengine_file_list(LUA_API_LIST "${LUA_API_JSON}.files" ${LUA_API_SCRIPTS} ${BINDING_FILES} ${BINDING_STUB_FRAGMENTS} ${ENGINE_HEADERS})
 
 add_custom_command(
     OUTPUT ${LUA_API_JSON} ${LUA_STUBS_HEADER} ${API_SUGGESTIONS_HEADER} ${LUA_API_DATA_HEADER}
@@ -637,7 +640,7 @@ add_custom_command(
             --stubs-header ${LUA_STUBS_HEADER} --stubs-dir ${LUA_STUBS_DIR}
             --suggestions-header ${API_SUGGESTIONS_HEADER}
             --markdown ${LUA_API_MARKDOWN} --data-header ${LUA_API_DATA_HEADER}
-    DEPENDS ${LUA_API_SCRIPTS} ${BINDING_FILES} ${BINDING_STUB_FRAGMENTS} ${ENGINE_HEADERS}
+    DEPENDS ${LUA_API_SCRIPTS} ${BINDING_FILES} ${BINDING_STUB_FRAGMENTS} ${ENGINE_HEADERS} ${LUA_API_LIST}
     COMMENT "Describing the Lua API (lua-api.json) and writing its stubs, completion and reference"
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
@@ -1096,6 +1099,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/export/LeftOutReferences.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
     ${EDITOR_DIR}/bundle/BundlePlay.cpp

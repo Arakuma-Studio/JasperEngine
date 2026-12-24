@@ -129,6 +129,9 @@ namespace jasperengine::editor {
         bool removeSunDisc = false;
         // a cube's mips GGX-prefiltered (None for a 2D texture)
         TextureConvolution convolution = TextureConvolution::None;
+        // from the request at cook time: the version of a float image that keeps the file's values
+        // (TextureProcessing::fileValues)
+        bool fileValues = false;
 
         // the processing of the levels (the raw path takes the same)
         TextureProcessing processing() const;

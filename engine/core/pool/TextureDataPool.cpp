@@ -127,6 +127,10 @@ namespace {
     constexpr double kBasisFrameSliceMs = 4.0;
     constexpr uint32_t kBasisBandRows = 32;
 
+    // How many updates a generator's finished pixels wait for a Texture to claim them. Dropping them
+    // costs one more job if a Texture that isn't drawn every frame asks again.
+    constexpr uint32_t kUnclaimedUpdates = 600;
+
     bool transcodeOnMainThread(){
         return jobs::hasSystem() && jobs::system().isSingleThreaded();
     }
@@ -465,11 +469,25 @@ bool TextureDataPool::isCpuRead(const std::string& id){
     return cpuReaders().counts.count(id) > 0;
 }
 
-void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+namespace {
+    std::shared_mutex& pixelReadMutex(){
+        static std::shared_mutex* mutex = new std::shared_mutex();
+        return *mutex;
+    }
+}
+
+TextureDataPool::PixelReadScope::PixelReadScope(): lock(pixelReadMutex()){
+}
+
+bool TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+    // (never waited for: the reader may be copying a large image)
+    std::unique_lock<std::shared_mutex> reads(pixelReadMutex(), std::try_to_lock);
+    if (!reads.owns_lock())
+        return false;
     std::lock_guard<std::mutex> lock(entriesMutex());
-    if (cpuReaders().counts.count(id))
-        return;
-    TextureData::cleanupTexture(&data->at(face));
+    if (!cpuReaders().counts.count(id))
+        TextureData::cleanupTexture(&data->at(face));
+    return true;
 }
 
 void TextureDataPool::setEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data){
@@ -900,6 +918,7 @@ TextureLoadResult TextureDataPool::loadGenerated(const std::string& id) {
         return result;
     }
     pending->second.asked = requestEpoch;
+    pending->second.unaskedUpdates = 0;
     if (!pending->second.task.isReady()) {
         result.state = ResourceLoadState::Loading;
         return result;
@@ -1552,7 +1571,29 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
     noteResident(id, *shared, result.cooked);
 }
 
+void TextureDataPool::dropUnclaimed(){
+    const auto unclaimed = [](const auto& build){ return build.second.generated && build.second.task.isReady(); };
+    {
+        std::lock_guard<std::mutex> lock(cacheMutex);
+        if (std::none_of(pendingBuilds.begin(), pendingBuilds.end(), unclaimed))
+            return;
+    }
+    // asked without the lock. While the scenes load, what waits for its pixels may not ask yet
+    if (!Engine::areScenesLoaded(false))
+        return;
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    for (auto it = pendingBuilds.begin(); it != pendingBuilds.end();){
+        if (!unclaimed(*it) || ++it->second.unaskedUpdates < kUnclaimedUpdates){
+            ++it;
+            continue;
+        }
+        discardPending(it->first, it->second, false);
+        it = pendingBuilds.erase(it);
+    }
+}
+
 void TextureDataPool::update(){
+    dropUnclaimed();
     std::vector<std::string> finished;
     {
         std::lock_guard<std::mutex> lock(cacheMutex);

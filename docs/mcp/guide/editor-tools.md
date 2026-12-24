@@ -69,6 +69,9 @@ shader clock start at 0 with Play, so two takes of a scene see the same clocks) 
 - `format: "png"`: a sequence `Recordings/<Scene>_<Take>/frame_0000.png...` (no FFmpeg needed);
 - `"mp4"` (H.264) or `"mov"` (ProRes 422 HQ): through the user's FFmpeg (`JASPER_FFMPEG`,
   Preferences > External Tools, or PATH). Without one the call fails saying so: use png.
+  `encoder: "h264_nvenc"` encodes an mp4 on an NVIDIA card (default `auto`: libx264 first); one that
+  does not work on this computer fails the call, which names the others. `constant_quality` is its
+  CRF / CQ; `chroma: "444"` keeps the colour of thin lines.
 
 `frames` or `seconds`, from `start_frame` (0 = Play's first frame); `width`/`height` (default:
 the Recorder window's resolution); `audio: true` mixes the game's sound in (from Play's start

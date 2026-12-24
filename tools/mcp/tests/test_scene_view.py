@@ -467,6 +467,24 @@ async def test_ortho_top_golden(ed: Editor):
     ed.check(ok, f"ortho top view differs from its golden: {fraction:.4f} of the pixels")
 
 
+async def test_shot_does_not_depend_on_the_last_camera_move(ed: Editor):
+    """The same view shot before and right after a camera move is the same image: the distance gauge,
+    highlighted by a move and faded by the clock, is drawn at rest (#1492)."""
+    sid = await new_scene(ed, "ShotAtRest")
+    before = pngdiff.decode(await ed.screenshot("scene", scene=sid, max_width=0))
+    home = (await ed.call("set_scene_camera", scene=sid))["camera"]
+    far = [home["target"][i] + 3 * (home["position"][i] - home["target"][i]) for i in range(3)]
+    await look(ed, sid, far, home["target"])
+    moved = pngdiff.decode(await ed.screenshot("scene", scene=sid, max_width=0))
+    ed.check(not pngdiff.compare(before, moved, max_fraction=0.0005)[0], "the camera moved between the shots")
+    await look(ed, sid, home["position"], home["target"])
+    after = pngdiff.decode(await ed.screenshot("scene", scene=sid, max_width=0))
+    same, fraction, diff = pngdiff.compare(before, after, max_fraction=0.0005)
+    if not same and diff:
+        (ed.scratch.root / "shot_at_rest_diff.png").write_bytes(diff)
+    ed.check(same, f"the same view differs after a camera move in {fraction:.4f} of the pixels")
+
+
 # -- bookmarks (AC12) -------------------------------------------------------------
 
 

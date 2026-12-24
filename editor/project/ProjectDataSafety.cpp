@@ -111,7 +111,7 @@ bool editor::Project::holdsProjectLock() const {
     return projectLock && projectLock->isLocked();
 }
 
-bool editor::Project::takeProjectLock(const fs::path& path) {
+bool editor::Project::takeProjectLock(const fs::path& path, std::unique_ptr<io::ScopedFileLock>* left) {
     projectLockedFailure = false;
     projectLockMessage.clear();
     if (skipProjectLock) {
@@ -134,7 +134,8 @@ bool editor::Project::takeProjectLock(const fs::path& path) {
         owner["editor_version"] = JASPERENGINE_EDITOR_VERSION;
         lock->writeOwnerInfo(owner.dump(2) + "\n");
         // the project this editor leaves (a project switch): closed cleanly, its lock file goes
-        if (projectLock) projectLock->releaseAndRemove();
+        if (left) *left = std::move(projectLock);
+        else if (projectLock) projectLock->releaseAndRemove();
         projectLock = std::move(lock);
         return true;
     }
@@ -143,6 +144,7 @@ bool editor::Project::takeProjectLock(const fs::path& path) {
         // a share without locks, a read-only volume: one warning, then on without the lock
         Out::warning("Project lock unavailable (%s): two editors opening this project will not be stopped.",
                      lock->failureReason().c_str());
+        if (left) *left = std::move(projectLock);
         projectLock.reset();
         return true;
     }
@@ -173,6 +175,7 @@ bool editor::Project::takeProjectLock(const fs::path& path) {
 
     if (ignoreProjectLock) {
         Out::warning("%s Opened anyway (--ignore-lock).", projectLockMessage.c_str());
+        if (left) *left = std::move(projectLock);
         projectLock.reset();
         return true;
     }
@@ -185,6 +188,7 @@ bool editor::Project::takeProjectLock(const fs::path& path) {
         });
     };
     if (editor::getEditorHost().confirmOpenLockedProject(info)) {
+        if (left) *left = std::move(projectLock);
         projectLock.reset();
         return true;
     }
@@ -579,14 +583,14 @@ bool editor::Project::restoreUntitledBackup(const SceneBackupInfo& backup) {
     return true;
 }
 
-void editor::Project::endProjectSession(bool keepBackups) {
+void editor::Project::finishProjectSession(bool keepBackups, bool quick) {
     // T1 R30: the maps waiting for their debounce reach their files now, under the lock and before
     // a quit returns from main. ~Project would write them too, but the editor's is a static App's,
     // destroyed at exit after statics the write path reads (the trusted roots safewrite pinned)
     TerrainMapPersistence::get().flushAll();
     // what a background save left to the cook pass, which ends with the session
     try {
-        cookWhatSavesLeft();
+        cookWhatSavesLeft(!quick);
     } catch (const std::exception& e) {
         Out::error("Cooking the saved scenes for the project's build failed: %s", e.what());
     }
@@ -600,6 +604,10 @@ void editor::Project::endProjectSession(bool keepBackups) {
         SceneBackups::removeOwnedBy(projectPath, io::currentProcessId());
     }
     autosaveScenes.clear();
+}
+
+void editor::Project::endProjectSession(bool keepBackups, bool quick) {
+    finishProjectSession(keepBackups, quick);
     // a clean end leaves no editor.lock behind (#594); a crash leaves one the next editor takes over
     if (projectLock) projectLock->releaseAndRemove();
     projectLock.reset();
