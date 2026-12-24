@@ -6298,7 +6298,9 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
 
     // read it first: a file that does not parse leaves the open copy as it is
     try {
-        DocumentFiles::read(fullPath, DocumentKind::Scene);
+        if (!DocumentFiles::read(fullPath, DocumentKind::Scene).root.IsMap()) {
+            return fail("Cannot reload " + sceneProject->name + ": its file is empty or is not a scene.");
+        }
     } catch (const std::exception& e) {
         return fail(std::string("Cannot reload ") + sceneProject->name + ": " + e.what());
     }
@@ -7615,6 +7617,7 @@ void editor::Project::deleteScenes() {
 }
 
 void editor::Project::resetConfigs() {
+    projectFileSha1.clear();
     if (projectFileList) projectFileList->setProject({}, {}, {});
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
@@ -8701,6 +8704,12 @@ bool editor::Project::saveProject(bool userCalled, std::function<void()> callbac
     return saveret;
 }
 
+void editor::Project::keepProjectFile() {
+    if (!projectPath.empty()) {
+        projectFileSha1 = DocumentFiles::fileSha1(projectPath / "project.yaml");
+    }
+}
+
 bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* outcome) {
     if (outcome) {
         *outcome = SaveResult::Failed;
@@ -8729,6 +8738,18 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
             *outcome = SaveResult::RefusedDegraded;
         }
         return false;
+    }
+
+    // another program wrote it since this session read or wrote it: the user chooses (the Scene
+    // view's bar), this save does not replace what they have not seen
+    if (policy == DegradedSavePolicy::Refuse && !projectFileSha1.empty()) {
+        const std::string onDisk = DocumentFiles::fileSha1(projectPath / "project.yaml");
+        if (!onDisk.empty() && onDisk != projectFileSha1) {
+            HotReloadService::get().noteProjectFileChange();
+            Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+                         "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
+            return false;
+        }
     }
 
     // project.yaml is about to point to the asset an older editor's Input Manager actions became:
@@ -8767,13 +8788,15 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
         // the editor writes the project's own project.yaml (an MCP call's deny-by-default guard
         // refuses every other writer: util/SafeWrite.h, EditorInternal)
         safewrite::EditorInternal ownProjectFile(projectFile);
-        const io::WriteResult written = DocumentFiles::write(projectFile, FileUtils::withLineEndings(projectFile, DocumentFiles::text(root)));
+        const std::string text = FileUtils::withLineEndings(projectFile, DocumentFiles::text(root));
+        const io::WriteResult written = DocumentFiles::write(projectFile, text);
         if (!written.ok()) {
             const std::string message = DocumentFiles::saveFailureMessage("project.yaml", written);
             Out::error(message);
             alertUser("Error", message);
             return false;
         }
+        projectFileSha1 = DocumentFiles::sha1(text);
         if (projectLoadReport.dropped() > 0) {
             Out::warning("Saved project.yaml without %zu value(s) this editor could not read.", projectLoadReport.dropped());
             projectLoadReport.clearDropped();
@@ -9002,6 +9025,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
 
         projectPath = path;
+        // the copy's project.yaml, which this session has not read
+        projectFileSha1.clear();
         refreshTrustedRoots();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
@@ -9076,7 +9101,14 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         LoadReport projectReport;
         projectReport.documentPath = "project.yaml";
         std::unique_ptr<ScopedLoadReport> projectReportScope = std::make_unique<ScopedLoadReport>(projectReport);
-        YAML::Node projectNode = DocumentFiles::read(projectFile, DocumentKind::Project).root;
+        DocumentFile projectDocument = DocumentFiles::read(projectFile, DocumentKind::Project);
+        YAML::Node projectNode = projectDocument.root;
+        // An empty file (a program that truncates it, then writes: a git checkout, a copy) is no
+        // project: opened as a blank one, its next save would replace what that program writes
+        if (!projectNode.IsMap()) {
+            throw std::runtime_error(FileUtils::pathToGenericUtf8(projectFile) + " is empty or is not a project file: another program "
+                                     "may be writing it. Open the project again, or restore the file from version control or a backup.");
+        }
 
         // One editor per project (R10): another live editor holding it stops the load
         // unless the user (or --ignore-lock) says otherwise
@@ -9103,6 +9135,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         // nothing more is written there (the vertex colors' queue was the last)
         if (previousLock) previousLock->releaseAndRemove();
         projectPath = path;
+        projectFileSha1 = projectDocument.sha1;
         refreshTrustedRoots();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();

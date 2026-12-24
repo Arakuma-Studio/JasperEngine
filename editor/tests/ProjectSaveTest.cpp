@@ -363,4 +363,38 @@ TEST(ProjectSaveTest, SizeBudgetKeysOptional) {
     EXPECT_TRUE(reloaded.isSizeBudgetFail());
 }
 
+// Another program writes project.yaml (it truncates the file, then writes it: a git checkout, a
+// copy). An empty file is not opened as a blank project, whose saves would replace the real one; and
+// a save does not write over what came after the load until the user keeps theirs
+TEST(ProjectSaveTest, AnotherProgramsProjectFileIsNotWrittenOver) {
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path();
+    fs::create_directories(root / "assets");
+    for (const char* unfinished : {"", "# project\n", "name\n"}) {
+        dir.write("project.yaml", unfinished);
+        Project blank;
+        blank.setSkipProjectLock(true);
+        EXPECT_FALSE(blank.loadProject(root, false)) << unfinished;
+        EXPECT_EQ(dir.read("project.yaml"), unfinished);
+    }
+
+    dir.write("project.yaml", "name: mine\nassetsDir: assets\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(root, false));
+    ASSERT_TRUE(project.saveProjectFile());
+    ASSERT_TRUE(project.saveProjectFile()) << "its own write is not another program's";
+    for (const std::string theirs : {"", "name: theirs\nassetsDir: assets\n"}) {
+        dir.write("project.yaml", theirs);
+        EXPECT_FALSE(project.saveProjectFile()) << theirs;
+        EXPECT_EQ(dir.read("project.yaml"), theirs);
+    }
+    project.keepProjectFile();
+    EXPECT_TRUE(project.saveProjectFile());
+    EXPECT_NE(dir.read("project.yaml").find("name: mine"), std::string::npos);
+    dir.write("project.yaml", "name: theirs\n");
+    EXPECT_TRUE(project.saveProjectFile(DegradedSavePolicy::SaveAnyway));
+    EXPECT_NE(dir.read("project.yaml").find("name: mine"), std::string::npos);
+}
+
 }  // namespace ProjectSaveTest_cpp

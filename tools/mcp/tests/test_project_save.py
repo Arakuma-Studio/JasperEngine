@@ -542,3 +542,19 @@ async def test_save_all_migrated(ed: Editor):
     ed.check(not saved["refused"], f"nothing refused: {saved['refused']}")
     again = await ed.call("save_scene", all=True, migrated=True)
     ed.check_eq((again["saved"], again["prefabs_upgraded"]), ([], []), f"nothing older is left: {again}")
+
+    # an open scene of an older format whose file another program replaced: the upgrade starts from the
+    # new file, and an empty one (still being written) is left alone (red before: the open copy written over)
+    scene_file = ed.project / "old" / "OpenOld.scene"
+    older = (fixtures / "scene-v0.scene").read_text()
+    scene_file.write_text(older)
+    await ed.call("open_scene", scene="old/OpenOld.scene")
+    ed.check("name: Lamp" in older, "the fixture has the object the edit renames")
+    scene_file.write_text("")
+    r = await ed.call_raw("save_scene", {"all": True, "migrated": True})
+    ed.check_eq(scene_file.read_text(), "", f"the empty file is left as it is: {r.text[:300]}")
+    ed.check("OpenOld" in r.text or "is empty" in r.text, f"and reported: {r.text[:300]}")
+    scene_file.write_text(older.replace("name: Lamp", "name: Renamed outside", 1))
+    await ed.call("save_scene", all=True, migrated=True)
+    ed.check(version(scene_file) > 0, "the new file is upgraded")
+    ed.check("name: Renamed outside" in scene_file.read_text(), "and keeps what the other program wrote")

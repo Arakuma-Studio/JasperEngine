@@ -20,6 +20,10 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   and `scene-dump`'s `save` op and `--save` (exit 1). A complete file whose Transform order splits
   a branch is written with a console warning. Members of a prefab instance whose root is written
   are in the prefab file, not the scene's.
+- **An empty or changed `project.yaml` is not written over.** A `project.yaml` that is empty or
+  holds no settings (another program is still writing it) is not opened: the error names the file.
+  One another program changed after the project opened is not saved over either: the Scene view's
+  bar asks **Reload** or **Keep Mine** first.
 - **Read-only files are not written over.** Git LFS and Perforce lock files by making them
   read-only; the save fails with "the file is read-only (is it locked by version control?)".
 - **One editor per project.** Opening a project another editor has open shows

@@ -1304,6 +1304,8 @@ namespace jasperengine::editor{
         bool skipWorkspaceTabs = false;
         // What project.yaml's load could not read: dropped issues gate its saves
         LoadReport projectLoadReport;
+        // SHA-1 of project.yaml as this session last read or wrote it (empty: neither yet)
+        std::string projectFileSha1;
         // Scenes whose last saveScene the save gate refused (Save All goes on past them)
         std::unordered_set<uint32_t> refusedSaves;
         int prefabSaveScopeDepth = 0;
@@ -3027,8 +3029,11 @@ namespace jasperengine::editor{
         void releaseSceneProbe(SceneProject* probe);
         void loadSceneProjectData(SceneProject* sceneProject, const YAML::Node& sceneNode);
         bool saveProject(bool userCalled = false, std::function<void()> callback = nullptr);
-        // project.yaml; refused (RefusedDegraded) while its load report has dropped issues
+        // project.yaml; refused (RefusedDegraded) while its load report has dropped issues,
+        // and (Failed) while the file on disk is another program's (keepProjectFile accepts it)
         bool saveProjectFile(DegradedSavePolicy policy = DegradedSavePolicy::Refuse, SaveResult* outcome = nullptr);
+        // Keep Mine: the next save writes over project.yaml as it is on disk now
+        void keepProjectFile();
         // Per-user editor state (.jasperengine/user/workspace.yaml), never project.yaml
         bool saveWorkspaceFile();
         // The next load opens the project without the scenes its workspace had open (the

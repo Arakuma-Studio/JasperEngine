@@ -727,6 +727,8 @@ void saveProjectTool(const CallPtr& call) {
         call->fail(refused.is_object() ? error + " Pass allow_data_loss=true to write anyway." : error, data);
         return;
     }
+    // another program's project.yaml (Project::saveProjectFile) is written over then too
+    if (allowDataLoss) project->keepProjectFile();
     const LoadReport& projectReport = project->getProjectLoadReport();
     if (projectReport.dropped() > 0) {
         if (!allowDataLoss) {
