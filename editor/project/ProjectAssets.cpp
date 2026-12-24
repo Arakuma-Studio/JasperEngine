@@ -13,9 +13,15 @@
 #include "sprite/SpriteSheetSources.h"
 #include "animation/ModelSubClips.h"
 #include "texture/TextureCookQueue.h"
+#include "texture/TextureTypeInference.h"
 #include "tilemap/TilesetPool.h"
 #include "Project.h"
+#include "Catalog.h"
 #include "component/MeshComponent.h"
+#include "component/ParticleSystemComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TerrainComponent.h"
+#include "component/TilemapComponent.h"
 
 #include "Out.h"
 #include "DocumentFile.h"
@@ -39,6 +45,32 @@ namespace {
 
     bool isPrefabExpected(const editor::AssetRefSite& site) {
         return site.expected == AssetType::Prefab;
+    }
+
+    // What TextureTypeInference reads in the referrer's file, from the open document
+    void describeOpenTexture(EntityRegistry* registry, const editor::AssetRefSite& site, editor::DepEdge& edge) {
+        edge.open = true;
+        const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(site.entity);
+        if (terrain && terrain->allowRuntimeEdits)
+            edge.openComponents.push_back(editor::TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK);
+        auto add = [&](bool has, editor::ComponentType type) {
+            if (has) edge.openComponents.push_back(editor::Catalog::getComponentName(type, true));
+        };
+        add(registry->findComponent<SpriteComponent>(site.entity), editor::ComponentType::SpriteComponent);
+        add(registry->findComponent<TilemapComponent>(site.entity), editor::ComponentType::TilemapComponent);
+        add(registry->findComponent<ParticleSystemComponent>(site.entity), editor::ComponentType::ParticleSystemComponent);
+
+        const size_t textures = site.field.rfind("shaderTextures");
+        if (textures == std::string::npos) return;
+        const editor::ComponentType component = editor::Catalog::getComponentType(site.component);
+        for (const char* key : {"shader", "customShader"}) {
+            const editor::PropertyData property =
+                editor::Catalog::findProperty(registry, site.entity, component, site.field.substr(0, textures) + key);
+            if (!property.ref) continue;
+            if (property.type == editor::PropertyType::Shader) edge.openShader = static_cast<ShaderRef*>(property.ref)->path;
+            else if (property.type == editor::PropertyType::String) edge.openShader = *static_cast<std::string*>(property.ref);
+            if (!edge.openShader.empty()) return;
+        }
     }
 
 }
@@ -422,7 +454,9 @@ void editor::Project::collectRegistryEdges(EntityRegistry* registry, const Guid&
             if (found.found()) edge.target = found.guid;
         }
         AssetIndex::followDoubledAssetsDir(assetDatabase, edge);
-        if (isValidDepEdge(edge)) out.push_back(std::move(edge));
+        if (!isValidDepEdge(edge)) return;
+        if (site.expected == AssetType::Texture && site.entity != NULL_ENTITY) describeOpenTexture(registry, site, edge);
+        out.push_back(std::move(edge));
     });
 }
 
