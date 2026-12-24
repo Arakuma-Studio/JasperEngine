@@ -4,7 +4,11 @@ name: Images
 # ghcr.io/<owner>/jasperengine-<target>-build:<tools/build.sh image-tag <target>> and :latest, which every
 # lane's image action pulls. A push to main that changes docker/ (or how the tag is computed) builds
 # the tags the registry lacks; the weekly run rebuilds every image without the layer cache, so base image
-# and apt drift shows up here first, and deletes the untagged versions older than 30 days.
+# and apt drift shows up here first, and deletes the untagged versions older than 30 days. A rebuild of a
+# published tag goes to :latest only: a tag keeps its compiler, whose package's update would make every
+# ccache entry miss on the machines that pull the tag after it and not on those that hold the old image.
+# The rebuild also writes :buildcache, so the next change of docker/ takes its updates in, under a new tag;
+# `replace` is the way to take an urgent one without such a change.
 on:
   push:
     branches: [main]
@@ -17,7 +21,12 @@ on:
   workflow_dispatch:
     inputs:
       rebuild:
-        description: Rebuild and push every image without the layer cache, even when its tag exists
+        description: Rebuild every image without the layer cache; one whose tag exists is pushed as :latest only
+        type: boolean
+        default: false
+      # not `rebuild`: the CI host's weekly dispatch sets that one
+      replace:
+        description: Rebuild every image and replace its published tag too (an urgent package fix); every Linux ccache entry may miss once after it
         type: boolean
         default: false
 
@@ -33,7 +42,8 @@ defaults:
     shell: bash
 
 env:
-  REBUILD: ${{ github.event_name == 'schedule' || inputs.rebuild == true }}
+  REBUILD: ${{ github.event_name == 'schedule' || inputs.rebuild == true || inputs.replace == true }}
+  REPLACE: ${{ inputs.replace == true }}
 
 jobs:
   # A scheduled run after this workflow already ran on main in the last 120 h (the CI host dispatches the
@@ -102,19 +112,28 @@ jobs:
           for target in $TARGETS; do
               name="$registry/jasperengine-$target-build"
               tag="$(tools/build.sh image-tag "$target")"
-              if [[ "$REBUILD" != true ]] && docker buildx imagetools inspect "$name:$tag" > /dev/null 2>&1; then
+              tags=(-t "$name:$tag" -t "$name:latest")
+              if err="$(docker buildx imagetools inspect "$name:$tag" 2>&1 > /dev/null)"; then
                   echo "$name:$tag is in the registry"
-                  continue
+                  [[ "$REBUILD" == true ]] || continue
+                  [[ "$REPLACE" == true ]] || tags=(-t "$name:latest")
+              elif [[ "$REPLACE" != true ]] && ! grep -qiE 'manifest unknown|not found' <<< "$err"; then
+                  # not an answer: building would replace the tag if it is there
+                  echo "::error::cannot tell whether $name:$tag is in the registry: $err"
+                  exit 1
               fi
               args=(--output "type=image,push=true,compression=zstd,compression-level=3,force-compression=true,oci-mediatypes=true"
                     --provenance=false --sbom=false
                     --label "org.opencontainers.image.source=$SOURCE"
-                    -t "$name:$tag" -t "$name:latest"
+                    "${tags[@]}"
                     --cache-to "type=registry,ref=$name:buildcache,mode=max"
                     -f "docker/$target.Dockerfile")
               if [[ "$REBUILD" == true ]]; then args+=(--no-cache); else args+=(--cache-from "type=registry,ref=$name:buildcache"); fi
               if [[ "$target" == linux-backends ]]; then
-                  args+=(--build-arg "BASE=$registry/jasperengine-linux-build:$(tools/build.sh image-tag linux)")
+                  # a content tag stands on linux's; one for :latest only, on the linux image just rebuilt
+                  base="$(tools/build.sh image-tag linux)"
+                  [[ "${tags[1]}" == "$name:latest" ]] && base=latest
+                  args+=(--build-arg "BASE=$registry/jasperengine-linux-build:$base")
               fi
               echo "docker buildx build ${args[*]} docker"
               docker buildx build "${args[@]}" docker

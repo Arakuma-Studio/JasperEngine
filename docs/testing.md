@@ -2076,8 +2076,11 @@ PR or in the queue, about 100 in the nightly).
   builder), which the run's jobs share; elsewhere on a `docker-container` builder of the job's own
   (the `docker` driver cannot read a registry cache).
   `images.yml` pushes zstd layers, which unpack about 4 times as fast as gzip (Docker 23 or later
-  pulls them; `JASPER_DOCKER_IMAGE=<ref>` needs one locally); tags pushed before that stay gzip until
-  the weekly rebuild.
+  pulls them; `JASPER_DOCKER_IMAGE=<ref>` needs one locally).
+  A published tag is never replaced: the weekly rebuild shows base image and apt drift and goes to
+  `:latest` only. One tag with two compiler packages made every ccache entry miss on the machines that
+  pulled the newer one. The next change of `docker/` takes the updates in, under a new tag; for an
+  urgent one, run `images.yml` by hand with `replace`.
 - **Editor install** (artifact `editor-install`, from `linux` to `mcp` and `smoke`; the nightly's
   `nightly-editor-install`): `tools/ci/editor_install.sh pack` leaves out the folders the install copies
   unchanged from the checkout (the Title Art HDRIs, fonts and thumbnails, the sound library: half the
