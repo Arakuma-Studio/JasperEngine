@@ -781,6 +781,27 @@ TEST(ModuleUsage, ABundleDownloadFlowIsShaderNeutral) {
     EXPECT_NE(data.firstEvidence("runtimeshaders").find("textureData"), std::string::npos) << data.firstEvidence("runtimeshaders");
 }
 
+TEST(ModuleUsage, MultiplayerAndStreamingKeepTheLightweightPlayers) {
+    for (const char* script : {
+        "local s = WebSocket.connect('wss://game.example/play')\n"
+        "s.onOpen = function(socket) socket:sendBinary('ready') end\n"
+        "s.onMessage = function(bytes) print(bytes, s.handshakeStatus, s:getStats()) end",
+        "local link = Udp.connect('game.example', 5000)\n"
+        "local peer = Network.peer(link, {onOpen = function(p) p:send(1, 'ready', true) end})\n"
+        "print(Network.capabilities(), Network.localNetworkPermission(), Network.time(), Network.getStats())",
+        "local stream = Tcp.connect('game.example', 5001)\n"
+        "local session = WebTransport.connect('https://game.example/play')",
+        "local jar = Http.newCookieJar()\n"
+        "local call = Http.get('https://game.example/events', {cookieJar = jar, onEvent = function(e) print(e.data) end},\n"
+        "    function(r) print(r.attempts, r.headerList, r:headerValues('x-id')) end)\n"
+        "print(call.attempts, Http.getStats(), Http.encodeMultipart({{name = 'level', data = '1'}}))"
+    }) {
+        const ModuleUsage usage = withLua(script);
+        EXPECT_FALSE(usage.needs("runtimeshaders")) << usage.firstEvidence("runtimeshaders");
+        EXPECT_EQ(PlayerRuntimes::variantFor(usage.list()).suffix, "lite2d") << modules(usage);
+    }
+}
+
 TEST(ModuleUsage, StripEngineCodeOffNeedsEveryModule) {
     ModuleScan scan = empty();
     scan.stripEngineCode = false;

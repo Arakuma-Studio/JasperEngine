@@ -49,7 +49,8 @@ HEADER_DIRECTORIES = ["core/component"]
 # platform sources outside JASPERENGINE_SRCS that both Apple engine targets compile (CMake picks
 # them per platform): the HTTP client's NSURLSession backend, the video backend, the native bridge's
 # platform layer and its Objective-C helper (JasperNative.h, which plugin code imports)
-APPLE_ENGINE_SOURCES = ["platform/apple/HttpBackendApple.mm", "platform/apple/AVFoundationBackend.mm",
+APPLE_ENGINE_SOURCES = ["platform/apple/HttpBackendApple.mm", "platform/apple/SocketTlsApple.mm",
+                        "platform/apple/AVFoundationBackend.mm",
                         "platform/apple/NativePlatformApple.mm", "platform/apple/JasperNative.m",
                         # the microphone's platform layer (the iOS session bridge is the export's)
                         "platform/apple/MicrophoneApple.mm",
@@ -67,7 +68,7 @@ LIBRARIES = [
 # iOS audio session, the video backend; CoreMedia/CoreVideo: the video backend's sample and pixel buffers;
 # AudioToolbox: miniaudio's Core Audio backend)
 APP_TARGETS = ["JasperEngine iOS", "JasperEngine macOS"]
-APP_FRAMEWORKS = ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo"]
+APP_FRAMEWORKS = ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo", "Network"]
 # and the ones only one app target needs (CoreMotion: Input.acceleration on iOS)
 TARGET_FRAMEWORKS = {"JasperEngine iOS": ["CoreMotion"]}
 # the group of the project's system framework references (GameController.framework is in it)

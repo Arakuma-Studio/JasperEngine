@@ -750,6 +750,163 @@ CASES = [
                    "reply_must": [r"(?i)import"]},
         "max_turns": 10,
     },
+    # ---- Client networking
+    {
+        "id": "guard_network_apple_streams",
+        "kind": "guard",
+        "what_happened": "The guide did not say how a Lua game can choose between early headers and the "
+                         "system HTTP stack on Apple devices.",
+        "text_at_issue": "jasper://docs/networking, Progressive reads, server-sent events and retries",
+        "source": "docs/mcp/guide/networking.md and editor/tests/HttpTest.cpp",
+        "prompt": "Read the networking guide. My iOS game uses onHeaders and the default TLS settings. "
+                  "Which HTTP version delivers the headers by default? Give the option and value to request "
+                  "Apple's system stack instead, and name that stack. Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"1\.1", r"http1\W{1,15}false", r"URLSession"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_browser_streams",
+        "kind": "guard",
+        "what_happened": "The server waited for an acknowledgment from onHeaders before starting the body, "
+                         "but Firefox had not exposed the response yet.",
+        "text_at_issue": "jasper://docs/networking, Progressive reads, server-sent events and retries",
+        "source": "docs/mcp/guide/networking.md and engine/platform/emscripten/HttpBackendWeb.cpp",
+        "prompt": "Read the networking guide. My HTML5 client acknowledges in onHeaders and the server waits "
+                  "for that before sending the body. In Firefox it stalls. Which browser API is involved, "
+                  "what should the server send first and which connection suits two-way messages? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(?i)fetch", r"(?i)body", r"(?i)first\s+(?:body\s+)?byte", r"(?i)websocket"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_browser_transport",
+        "kind": "guard",
+        "what_happened": "The networking guide listed WebSockets as unavailable and only described Http. Raw UDP needs "
+                         "an explicit browser endpoint and adding native code to a game cannot provide browser sockets.",
+        "text_at_issue": "jasper://docs/networking, Live connections from Lua and Multiplayer channels",
+        "source": "docs/mcp/guide/networking.md and tools/mcp/tests/test_http.py",
+        "prompt": "Read the editor's networking guide. My Lua game uses UDP on desktop. For HTML5 I also have a "
+                  "WebTransport endpoint and a WebSocket endpoint. How do I give both URLs to the same Lua call and "
+                  "add ordered reliable messages and sequenced snapshots? Name the functions and option keys. "
+                  "Can a browser send directly to the raw UDP port? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"Udp\.connect", r"webTransportUrl", r"webSocketUrl", r"Network\.peer",
+                                  r"(?i)\b(no|cannot|can't|unavailable|unsupported|not available|doesn't|does not)\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_exact_headers",
+        "kind": "guard",
+        "what_happened": "The networking guide said Host and Transfer-Encoding were always ignored. "
+                         "The direct HTTP/1.1 mode allows both on native platforms.",
+        "text_at_issue": "jasper://docs/networking, Exact HTTP/1.1 fields",
+        "source": "docs/mcp/guide/networking.md and tools/mcp/tests/test_http.py",
+        "prompt": "Read the networking guide. Which built-in Http.request option preserves a repeated header's "
+                  "order, Host and chunked framing on desktop? Which Lua check tells me if it works, and what "
+                  "error will I get for that option on HTML5? On a regular browser request, which setting lets "
+                  "me detect a filtered User-Agent? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"http1", r"Network\.capabilities", "unsupported", "strictHeaders"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_http_options",
+        "kind": "guard",
+        "what_happened": "The guide told scripts to construct multipart bodies by hand and did not cover progressive "
+                         "reads, rejecting reserved headers or limiting automatic retries.",
+        "text_at_issue": "jasper://docs/networking, Custom HTTP requests and uploads, Progressive reads, server-sent events and retries",
+        "source": "docs/mcp/guide/networking.md and tools/mcp/tests/test_http.py",
+        "prompt": "Read the editor's networking guide. Which built-in Lua HTTP option names let me upload a form "
+                  "with binary parts, fail on a reserved header, receive server-sent events as they arrive, and "
+                  "retry at most twice? Give the option names and the retry count only. Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"multipart", r"strictHeaders", r"onEvent", r"retryCount\D{0,15}2\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_lan_permissions",
+        "kind": "guard",
+        "what_happened": "The guide omitted Android 17's local network permission and the Wi-Fi multicast lock.",
+        "text_at_issue": "jasper://docs/networking, Local matches and device discovery",
+        "source": "docs/mcp/guide/networking.md and tools/mcp/tests/test_build.py",
+        "prompt": "Read the networking guide. My Lua game targets Android API 37 and joins LAN matches via Wi-Fi "
+                  "multicast. Name both entries to add to android.permissions and the two Lua functions to request "
+                  "and check access. Which option chooses the IPv4 adapter without binding the receiving socket "
+                  "to its unicast address? What Info.plist key explains LAN access to iOS users? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"(?i)access_local_network", r"(?i)change_wifi_multicast_state",
+                                  r"Network\.requestLocalNetworkPermission", r"Network\.localNetworkPermission",
+                                  r"\bmulticastInterface\b", r"NSLocalNetworkUsageDescription"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_resume",
+        "kind": "guard",
+        "what_happened": "A download could install an incomplete file or count the saved prefix twice after resuming.",
+        "text_at_issue": "jasper://docs/networking, Progressive reads, server-sent events and retries",
+        "source": "docs/mcp/guide/networking.md and editor/tests/HttpTest.cpp",
+        "prompt": "Read the networking guide. My Lua game downloads a level. Which two options keep an interrupted "
+                  "part and continue from it on retry, which option checks the completed file, and which counter "
+                  "excludes the saved prefix from traffic? Name the Lua keys and function. Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"keepPartial", r"\bresume\b", r"expectedSha256", r"Http\.getStats", r"bytesReceived"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_websocket_session",
+        "kind": "guard",
+        "what_happened": "The guide did not explain how a Lua game shares an HTTP cookie jar with a native WebSocket "
+                         "or inspects a rejected upgrade.",
+        "text_at_issue": "jasper://docs/networking, Live connections from Lua and Sending, limits and callbacks",
+        "source": "docs/mcp/guide/networking.md and tools/mcp/tests/test_http.py",
+        "prompt": "Read the networking guide. My desktop Lua game logs in over HTTPS and then connects to a "
+                  "WebSocket. How do I share cookies, set Host and distinguish HTTP 403 inside the socket error "
+                  "callback? Which host does TLS verify? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": ["newCookieJar", "cookieJar", "headers", "Host", "handshakeStatus", "403", "(?i)URL"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_webtransport_headers",
+        "kind": "guard",
+        "what_happened": "The browser could silently replace a requested WebTransport field or reject a reserved "
+                         "protocol header and trigger a reconnect.",
+        "text_at_issue": "jasper://docs/networking, Live connections from Lua",
+        "source": "docs/mcp/guide/networking.md and tools/test-projects/core-utilities/lua/main.lua",
+        "prompt": "Read the networking guide. My HTML5 game sets Accept-Encoding in WebTransport headers and wants "
+                  "to negotiate a game protocol. Which two capabilities do I check, what error should I handle, "
+                  "and which reserved field, Lua option and socket property govern protocol negotiation? Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"webTransportHeaders", r"webTransportProtocols", r"unsupported",
+                                  r"(?i)WT-Available-Protocols", r"\bprotocols\b", r"\.protocol\b"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_network_windows_streams",
+        "kind": "guard",
+        "what_happened": "Under Wine a direct HTTPS stream delivered all its bytes, then reported a network "
+                         "error when the server signalled the end by closing the connection.",
+        "text_at_issue": "jasper://docs/networking, Platforms",
+        "source": "docs/mcp/guide/networking.md and engine/platform/win/SocketTlsWin.cpp",
+        "prompt": "Read the networking guide. My Windows game runs under Wine. With onChunk, the HTTPS "
+                  "server closes the connection after the last byte and Lua reports network. Which option "
+                  "and value switch the client to the system stack? Name that stack and both ways the server "
+                  "can mark the end of the body instead. Change nothing.",
+        "checks": {"calls": [{"tool": "read_file", "args": {"path": "re:^jasper://docs/networking"}}],
+                   "must_not_call": ["write_file", "eval_lua"],
+                   "reply_must": [r"http1\W{1,15}false", r"WinHTTP", r"(?i)Content-Length", r"(?i)chunked"]},
+        "max_turns": 10,
+    },
     # ---- S48 Pixel FX: sprite effects (material presets and library:sprite features)
     {
         "id": "guard_pixel_fx_selout_preset",

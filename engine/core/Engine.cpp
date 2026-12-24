@@ -118,6 +118,7 @@
 #include "shader/RuntimeShaderCompiler.h"
 #include "native/NativeBridge.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "media/MediaCache.h"
 #include "thread/MainThreadQueue.h"
 #include "io/AssetIOService.h"
@@ -3730,6 +3731,7 @@ void Engine::systemShutdown(){
 
     // HTTP requests end without their callbacks and the HTTP stack's threads stop; what other
     // threads posted for the game is dropped
+    Network::terminate();
     Http::terminate();
     // the media cache's downloads are forgotten (their .part files stay for a resume)
     MediaCache::shutdown();

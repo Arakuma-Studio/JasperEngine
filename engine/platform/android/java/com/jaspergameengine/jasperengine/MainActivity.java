@@ -469,6 +469,7 @@ public class MainActivity extends GameActivity {
 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
 		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
 		JasperPlatform.onRequestPermissionsResult(this, requestCode);
+		JasperHttp.onRequestPermissionsResult(requestCode);
 		if (!engineDeferred) JasperNative.dispatchRequestPermissionsResult(requestCode, permissions, grantResults);
 	}
 

@@ -32,6 +32,8 @@ namespace jasperengine::editor {
         // Http: any use of the name Http in Lua (also `local H = Http`), C++ jasperengine::Http,
         // Http::, HttpRequestDesc or "net/Http.h"
         static Feature http();
+        static Feature sockets();
+        static Feature udp();
 
         // Scans every file under `root` (hidden folders and build folders skipped). One Use per
         // feature found, in the order of `features`.

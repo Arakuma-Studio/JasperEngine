@@ -30,6 +30,8 @@
 #include "support/SystemTestAccess.h"
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <functional>
 
 #include <chrono>
@@ -1210,12 +1212,18 @@ TEST(GeneratedProject, PlatformSourcesListEveryBackendFile) {
     // a project built outside an export (Play with C++ scripts, `build_project` desktop) compiles
     // the desktop backends from this list: every source of platform/<os> must be in it (a missing
     // one, as HostServices*, fails at link time), but the entry points, D3D11 (not offered there)
-    // and the HTTP and video backends (the engine library compiles them: JASPERENGINE_HTTP_BACKEND,
+    // and the network and video backends (the engine library compiles them: JASPERENGINE_HTTP_BACKEND,
     // JASPERENGINE_VIDEO_BACKEND)
     Generator generator;
     const std::string cmake = GeneratorTestAccess::platformCMake(generator);
     const std::filesystem::path platform = std::filesystem::path(JASPER_EDITOR_TEST_FIXTURES) / ".." / ".." / ".." / "engine" / "platform";
     ASSERT_TRUE(std::filesystem::is_directory(platform)) << platform;
+    std::ifstream engineFile(platform.parent_path() / "CMakeLists.txt");
+    ASSERT_TRUE(engineFile);
+    const std::string engineCMake{std::istreambuf_iterator<char>(engineFile), std::istreambuf_iterator<char>()};
+    EXPECT_NE(engineCMake.find("platform/win/SocketTlsWin.cpp"), std::string::npos);
+    EXPECT_NE(cmake.find("ws2_32 secur32 crypt32 bcrypt"), std::string::npos);
+    EXPECT_NE(cmake.find("-framework Network"), std::string::npos);
     int checked = 0;
     for (const char* os : {"linux", "win", "mac"}) {
         for (const auto& entry : std::filesystem::directory_iterator(platform / os)) {
@@ -1224,6 +1232,10 @@ TEST(GeneratedProject, PlatformSourcesListEveryBackendFile) {
             if (extension != ".cpp" && extension != ".mm") continue;
             if ((std::string(os) != "mac" && name == "main.cpp") || name == "D3D11Context.cpp" ||
                 name.rfind("HttpBackend", 0) == 0 || name.rfind("FFmpegBackend", 0) == 0 || name.rfind("MediaFoundationBackend", 0) == 0) continue;
+            if (name == "SocketTlsWin.cpp") {
+                EXPECT_EQ(cmake.find(name), std::string::npos) << "Schannel is already in the engine library";
+                continue;
+            }
             EXPECT_NE(cmake.find(std::string("${JASPERENGINE_PLATFORM_DIR}/") + os + "/" + name), std::string::npos)
                 << os << "/" << name << " is not in the generated platform sources";
             checked++;

@@ -77,6 +77,7 @@ namespace jasperengine::curlapi {
     constexpr CURLoption CURLOPT_POSTFIELDSIZE_LARGE = CURLOPTTYPE_OFF_T + 120;
     constexpr CURLoption CURLOPT_TIMEOUT_MS = CURLOPTTYPE_LONG + 155;
     constexpr CURLoption CURLOPT_CONNECTTIMEOUT_MS = CURLOPTTYPE_LONG + 156;
+    constexpr CURLoption CURLOPT_SUPPRESS_CONNECT_HEADERS = CURLOPTTYPE_LONG + 265;
 
     // CURLINFO = type base + number
     constexpr int CURLINFO_STRING = 0x100000;

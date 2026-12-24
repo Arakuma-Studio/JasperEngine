@@ -242,7 +242,7 @@ async def test_play_cpp_plugin_and_mock(ed: Editor):
 # the system frameworks every Apple export links explicitly (Exporter appleEngineFrameworks*): an
 # iOS export once linked AVFoundation only through an ads SDK's module. At least
 # the template's APP_FRAMEWORKS (tools/xcode_sync_engine.py on main), each linked once.
-APP_FRAMEWORKS = ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo"]
+APP_FRAMEWORKS = ["AVFoundation", "AudioToolbox", "CoreMedia", "CoreVideo", "Network"]
 IOS_ENGINE_FRAMEWORKS = APP_FRAMEWORKS + ["CoreGraphics", "CoreMotion", "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore",
                                           "UIKit"]
 MACOS_ENGINE_FRAMEWORKS = APP_FRAMEWORKS + ["AppKit", "CoreAudio", "CoreGraphics", "Foundation", "GameController", "Metal", "MetalKit",

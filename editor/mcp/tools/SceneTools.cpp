@@ -344,6 +344,12 @@ const char* recoveryName(RecoveryChoice choice) {
     return "keep";
 }
 
+// Its tab takes the focus too: a focused Scene view selects its own scene every frame
+void selectSceneTab(const CallPtr& call, uint32_t sceneId) {
+    call->ctx().project()->setSelectedSceneId(sceneId);
+    if (SceneWindow* window = call->ctx().sceneWindow()) window->requestPlayFocus(sceneId);
+}
+
 void openSceneTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -423,7 +429,7 @@ void openSceneTool(const CallPtr& call) {
                     call->fail("The scene is gone.");
                     return;
                 }
-                project->setSelectedSceneId(current->id);
+                selectSceneTab(call, current->id);
                 Json data{{"scene", sceneInfo(project, *current)}, {"recovery", recoveryJson(outcome, recoveryName(outcome.applied))},
                           {"load_report", loadReportSummary(current->loadReport, findPreservedStore(current->scene))}};
                 if (diskChange) data["disk_change"] = diskChange;
@@ -504,9 +510,7 @@ void selectSceneTool(const CallPtr& call) {
         call->fail(McpRefs::notOpenError(call->ctx().project(), *scene));
         return;
     }
-    project->setSelectedSceneId(scene->id);
-    // its tab takes the focus too: a focused Scene view selects its own scene every frame
-    if (SceneWindow* window = call->ctx().sceneWindow()) window->requestPlayFocus(scene->id);
+    selectSceneTab(call, scene->id);
     call->ok("Selected scene " + std::to_string(scene->id) + " \"" + scene->name + "\".", Json{{"scene", sceneInfo(project, *scene)}});
 }
 

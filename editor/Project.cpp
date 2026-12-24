@@ -185,6 +185,7 @@
 #include "native/NativeBridge.h"
 #include "script/ScriptScheduler.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "media/MediaCache.h"
 #include "util/NativePlugins.h"
 #include "thread/MainThreadQueue.h"
@@ -14113,6 +14114,7 @@ void editor::Project::stop(uint32_t sceneId) {
             debugSettingsInPlay = false;
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped
+            Network::shutdown();
             Http::shutdown();
             // the URL videos' downloads of the play (their .part files stay for a resume)
             MediaCache::shutdown();
