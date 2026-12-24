@@ -1606,7 +1606,7 @@ namespace jasperengine::editor{
         class EditorAssetResolver : public AssetMap::Resolver {
         public:
             explicit EditorAssetResolver(const Project* project) : project(project) {}
-            ~EditorAssetResolver() override { AssetMap::setResolver(nullptr); }
+            ~EditorAssetResolver() override;
             bool findPath(const Guid& guid, std::string& path, AssetType& type) const override;
             Guid findGuid(const std::string& path) const override;
         private:

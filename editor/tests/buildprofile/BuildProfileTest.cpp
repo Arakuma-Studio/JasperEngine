@@ -8,6 +8,7 @@
 
 #include "Project.h"
 #include "Stream.h"
+#include "asset/AssetMap.h"
 #include "buildprofile/BuildProfile.h"
 #include "command/type/EditBuildProfileCmd.h"
 #include "cook/GameConfig.h"
@@ -24,6 +25,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -386,6 +388,23 @@ TEST(BuildProfileResolve, SuffixSkipsNumericVersions) {
         for (const BuildWarning& warning : warnings) said += warning.code == "W-PROFILE-SUFFIX-NUMERIC";
         EXPECT_EQ(said, numeric ? 1u : 0u);
     }
+}
+
+// Asset.path and the sounds' GUIDs ask the open project; an export with a Build Profile makes a settings
+// snapshot, a Project of its own, and lets it go
+TEST(BuildProfileResolve, AProjectThatGoesLeavesAnothersAssetResolver) {
+    struct OpenProject : AssetMap::Resolver {
+        bool findPath(const Guid&, std::string&, AssetType&) const override { return false; }
+        Guid findGuid(const std::string&) const override { return Guid(); }
+    } open;
+    const AssetMap::Resolver* before = AssetMap::getResolver();
+    auto project = std::make_unique<Project>();
+    AssetMap::setResolver(&open);
+    Project::makeSettingsSnapshot(*project).reset();
+    EXPECT_EQ(AssetMap::getResolver(), &open) << "a settings snapshot";
+    project.reset();
+    EXPECT_EQ(AssetMap::getResolver(), &open) << "a project whose resolver is not the one in use";
+    AssetMap::setResolver(before);
 }
 
 TEST(BuildProfileResolve, TheOpenProjectNeverChanges) {
