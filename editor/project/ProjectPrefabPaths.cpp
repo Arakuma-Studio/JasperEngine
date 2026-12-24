@@ -710,7 +710,14 @@ void editor::Project::relinkAnimatorFiles(const std::vector<AssetDatabase::Chang
             models[normalizeToAssetsRelative(projectPath / move.oldPath).generic_string()] = normalizeToAssetsRelative(projectPath / move.path).generic_string();
         }
     }
-    AnimatorAssetDocument::relinkGuids(this, files, models);
+    const std::vector<fs::path> written = AnimatorAssetDocument::relinkGuids(this, files, models);
+    if (written.empty()) return;
+    // nobody asked for these writes: version control would show them unexplained
+    std::string list;
+    for (size_t i = 0; i < std::min<size_t>(written.size(), 5); i++)
+        list += (i ? ", " : "") + FileUtils::pathToGenericUtf8(normalizeToProjectRelative(written[i]));
+    if (written.size() > 5) list += " and " + std::to_string(written.size() - 5) + " more";
+    Out::info("Clips, masks or models they name were renamed or moved outside the editor, so their paths were updated in: %s", list.c_str());
 }
 
 void editor::Project::remapClipFilePath(const std::filesystem::path& oldPath, const std::filesystem::path& newPath) {

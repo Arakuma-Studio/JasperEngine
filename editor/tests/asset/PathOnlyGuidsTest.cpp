@@ -9,6 +9,7 @@
 
 #include "asset/FileOpsTestProject.h"
 
+#include "Out.h"
 #include "Scene.h"
 #include "animation/AnimatorAssetIO.h"
 #include "asset/AssetIndex.h"
@@ -135,6 +136,11 @@ namespace {
             }
             return YAML::Node();
         }
+        static size_t logged(uint64_t after, const std::string& part) {
+            size_t lines = 0;
+            for (const auto& entry : Out::getLogsSince(after)) lines += entry.message.find(part) != std::string::npos;
+            return lines;
+        }
         // the clips the controller file names
         std::set<std::string> controllerClips() {
             anim::ControllerParseResult parsed = anim::parseController(text("assets/anim/hero.controller"));
@@ -199,7 +205,10 @@ TEST_F(PathOnlyGuids, AFileRenamedBeforeAFirstOpenIsFollowedByItsControllerToo) 
     closeEditor();
     fs::rename(abs("assets/anim/Run.anim"), abs("assets/anim/Sprint.anim"));
     fs::remove_all(abs(".jasperengine"));
+    if (!Out::memorySinkId()) Out::startLogging();
+    const uint64_t before = Out::lastLogId();
     openEditor();
+    EXPECT_EQ(logged(before, "updated in: assets/anim/hero.controller"), 1u) << "the file it wrote is named";
     EXPECT_EQ(paths()[0], "anim/Sprint.anim");
     EXPECT_EQ(controllerClips(), (std::set<std::string>{"anim/Sprint.anim", "models/hero.gltf#Walk"}));
 }
