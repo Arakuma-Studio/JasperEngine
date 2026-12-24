@@ -22,13 +22,14 @@ list(SORT HTMLUI_COMPAT_SRCS)
 function(jasperengine_htmlui_compat_embed target)
     set(header ${CMAKE_CURRENT_BINARY_DIR}/generated/htmlui/htmlui_ua.h)
     file(GLOB ua_files CONFIGURE_DEPENDS ${HTMLUI_COMPAT_DIR}/ua/*.css ${HTMLUI_COMPAT_DIR}/ua/*.svg)
+    jasperengine_file_list(ua_list ${header}.files ${ua_files})
     add_custom_command(
         OUTPUT ${header}
         COMMAND ${CMAKE_COMMAND}
                 -DUA_DIR=${HTMLUI_COMPAT_DIR}/ua
                 -DOUTPUT=${header}
                 -P ${HTMLUI_COMPAT_DIR}/ua/embed_ua.cmake
-        DEPENDS ${HTMLUI_COMPAT_DIR}/ua/embed_ua.cmake ${ua_files}
+        DEPENDS ${HTMLUI_COMPAT_DIR}/ua/embed_ua.cmake ${ua_files} ${ua_list}
         COMMENT "Embedding the HTML UI user-agent files"
     )
     target_sources(${target} PRIVATE ${header})

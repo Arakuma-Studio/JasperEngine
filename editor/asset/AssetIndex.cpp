@@ -928,6 +928,16 @@ std::vector<AssetIndex::RuntimePathMatch> AssetIndex::runtimePathsTo(const std::
     return found;
 }
 
+bool AssetIndex::anyRuntimePathTo(const std::string& targetPath) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    for (const auto& [guid, referrer] : referrers) {
+        for (const RuntimePath& pattern : referrer.runtimePaths) {
+            if (pattern.matches(targetPath)) return true;
+        }
+    }
+    return false;
+}
+
 void AssetIndex::loadCache() {
     std::string text;
     if (!assetio::readFile(cacheFile(), text)) {

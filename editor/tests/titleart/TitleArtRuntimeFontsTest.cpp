@@ -4,7 +4,8 @@
 // The fonts an export ships for its Realtime titles (docs/specs/S81-title-art-runtime.md R54, R56,
 // AC15 export part): the font a runtime document reads ships as a subset of the characters the
 // document, its instances' Additional Characters and their text overrides need; the build's copy
-// of the document names the subset; the credits list it. Baked-only titles ship no font.
+// of the document names the subset; the credits list it. Baked-only titles ship no font. A font an
+// instance's override names ships whole too: the game loads it by that path.
 
 #include <gtest/gtest.h>
 
@@ -30,6 +31,13 @@ namespace {
 
     constexpr const char* FONT = "assets/fonts/SourceSans3-Regular.otf";
     constexpr const char* DOC = "assets/titles/score.titleart";
+    constexpr const char* OVERRIDE_FONT = "assets/fonts/Event.otf";   // named by the document and by a prefab's override
+    constexpr const char* OVERRIDE_DOC = "assets/titles/event.titleart";
+    constexpr const char* SCRIPT_DOC = "assets/titles/script.titleart";   // reads FONT, in no scene
+    // each named by its document and by a path Menu.lua builds, the first too broad to tell a folder by
+    struct BuiltPathFont { const char* font; const char* document; };
+    constexpr BuiltPathFont BUILT_PATH_FONTS[] = {{"menus/Broad.otf", "assets/titles/broad.titleart"},
+                                                  {"assets/menu/Narrow.otf", "assets/titles/narrow.titleart"}};
 
     struct TitleArtRuntimeFontsHeadless {
         bool ready = false;
@@ -57,12 +65,29 @@ namespace {
             std::ofstream(out.dir / "project.yaml") << "name: titleartfonts\n";
             fs::copy_file(fs::path(JASPER_TEST_REPO_DIR) / "engine" / "tests" / "core" / "titleart" / "fonts" / "SourceSans3-Regular.otf",
                           out.dir / FONT);
+            fs::copy_file(out.dir / FONT, out.dir / OVERRIDE_FONT);
             // a text layer in the font, its Characters only the document's own text
             titleart::TitleArtDoc doc = titleart::makeNewTitleArt({800, 400, "WIN", ""});
             doc.layers()[0]["font"] = titleart::Json{{"path", FONT}, {"guid", ""}};
             doc.root["runtime"] = titleart::Json{{"characters", {{"presets", titleart::Json::array()}, {"document_text", true}}}};
             titleart::normalizeTitleArt(doc);
-            std::ofstream(out.dir / DOC) << titleart::writeTitleArt(doc);
+            for (const char* file : {DOC, SCRIPT_DOC}) std::ofstream(out.dir / file) << titleart::writeTitleArt(doc);
+            doc.layers()[0]["font"]["path"] = OVERRIDE_FONT;
+            std::ofstream(out.dir / OVERRIDE_DOC) << titleart::writeTitleArt(doc);
+            for (const BuiltPathFont& built : BUILT_PATH_FONTS) {
+                fs::create_directories((out.dir / built.font).parent_path());
+                fs::copy_file(out.dir / FONT, out.dir / built.font);
+                doc.layers()[0]["font"]["path"] = built.font;
+                std::ofstream(out.dir / built.document) << titleart::writeTitleArt(doc);
+            }
+            std::ofstream(out.dir / "Menu.lua") << "function setFace(title, name)\n    title.font = \"menus/\" .. name .. \".otf\"\n"
+                                                   "    title.font = \"assets/menu/\" .. name .. \".otf\"\nend\n";
+            fs::create_directories(out.dir / "prefabs");
+            std::ofstream(out.dir / "prefabs" / "Event.prefab")
+                << "type: Prefab\nversion: 12\nguid: 5f0a6c1e2d3b4a59876e5d4c3b2a1920\nnextEntity: 2\nroot: 1\nmembers:\n  - type: Entity\n    entity: 1\n    name: Event\n"
+                   "    components:\n      transform:\n        position: [0, 0, 0]\n"
+                   "      titleart:\n        title: " << OVERRIDE_DOC << "\n        renderMode: realtime\n"
+                   "        overrides:\n          - {name: Face, type: font, text: " << OVERRIDE_FONT << "}\n";
             AppSettings::initialize();
             out.project.reset(new Project());
             jasperengine::editor::test::useProjectPaths(out.project.get());
@@ -83,6 +108,8 @@ namespace {
         fs::create_directories(build / "assets" / "fonts");
         fs::copy_file(titleArtRuntimeFontsHeadless().dir / DOC, build / DOC);
         fs::copy_file(titleArtRuntimeFontsHeadless().dir / FONT, build / FONT);
+        fs::copy_file(titleArtRuntimeFontsHeadless().dir / OVERRIDE_DOC, build / OVERRIDE_DOC);
+        fs::copy_file(titleArtRuntimeFontsHeadless().dir / OVERRIDE_FONT, build / OVERRIDE_FONT);
         return build;
     }
 
@@ -130,6 +157,70 @@ TEST(TitleArtRuntimeFonts, ARealtimeTitlesFontShipsAsTheSubsetItsDocumentNames) 
         << "W, I, N (the document), J, A, C, K, P, O, T (the override), 0-9 (Additional Characters): " << result.shipped[0];
     // the project's own document is not touched
     EXPECT_NE(titleArtRuntimeFontsReadAll(titleArtRuntimeFontsHeadless().dir / DOC).find(FONT), std::string::npos);
+}
+
+// The build drops a full font only Title Art documents read; an override's font is read by its path
+TEST(TitleArtRuntimeFonts, AFontAnOverrideNamesShipsWholeBesideTheSubset) {
+    ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
+    titleArtRuntimeFontsHeadless().project->getAssetIndex().waitUntilReady();
+    const fs::path build = buildAssets();
+    TitleArtExportPlan plan = realtimePlan();
+    plan.runtimeTitles.insert(OVERRIDE_DOC);
+    const TitleArtFontShipResult result = shipTitleArtFonts(titleArtRuntimeFontsHeadless().project.get(), plan, build);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.shipped.size(), 2u);
+    EXPECT_FALSE(fs::exists(build / FONT)) << "only documents name it: the shipped one names its subset now, the other is not in the build";
+    for (const std::string& line : result.shipped)
+        EXPECT_EQ(line.find("the whole font is left out") != std::string::npos, line.rfind(FONT, 0) == 0) << line;
+    EXPECT_TRUE(fs::exists(build / OVERRIDE_FONT));
+}
+
+// A document no scene places (a script or a Visual Effect loads it) ships as it is, naming the whole font
+TEST(TitleArtRuntimeFonts, AFontADocumentNotRelinkedReadsShipsWholeBesideTheSubset) {
+    ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
+    titleArtRuntimeFontsHeadless().project->getAssetIndex().waitUntilReady();
+    const fs::path build = buildAssets();
+    fs::copy_file(titleArtRuntimeFontsHeadless().dir / SCRIPT_DOC, build / SCRIPT_DOC);
+    const TitleArtFontShipResult result = shipTitleArtFonts(titleArtRuntimeFontsHeadless().project.get(), realtimePlan(), build);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.shipped.size(), 1u);
+    EXPECT_TRUE(fs::exists(build / FONT));
+}
+
+// Always Include keeps the whole font too: a script may load it by a path no file holds
+TEST(TitleArtRuntimeFonts, AFontInAlwaysIncludeShipsWholeBesideTheSubset) {
+    ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
+    Project& project = *titleArtRuntimeFontsHeadless().project;
+    project.getAssetIndex().waitUntilReady();
+    const AssetStrippingSettings before = project.getAssetStripping();
+    AssetStrippingSettings settings = before;
+    settings.alwaysInclude.push_back(FONT);
+    project.setAssetStripping(settings);
+    const fs::path build = buildAssets();
+    const TitleArtFontShipResult result = shipTitleArtFonts(&project, realtimePlan(), build);
+    project.setAssetStripping(before);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.shipped.size(), 1u) << "the document still names its subset";
+    EXPECT_TRUE(fs::exists(build / FONT));
+}
+
+// A path a script builds is no reference the index can follow, but Referenced Only keeps what it may name: so does this
+TEST(TitleArtRuntimeFonts, AFontAPathBuiltAtRuntimeMayNameShipsWholeBesideTheSubset) {
+    ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
+    titleArtRuntimeFontsHeadless().project->getAssetIndex().waitUntilReady();
+    for (const BuiltPathFont& built : BUILT_PATH_FONTS) {
+        const fs::path build = buildAssets();
+        fs::create_directories((build / built.font).parent_path());
+        fs::copy_file(titleArtRuntimeFontsHeadless().dir / built.font, build / built.font);
+        fs::copy_file(titleArtRuntimeFontsHeadless().dir / built.document, build / built.document);
+        TitleArtExportPlan plan;
+        plan.runtimeTitles.insert(built.document);
+        const TitleArtFontShipResult result = shipTitleArtFonts(titleArtRuntimeFontsHeadless().project.get(), plan, build);
+        ASSERT_TRUE(result.ok) << result.error;
+        ASSERT_EQ(result.shipped.size(), 1u);
+        EXPECT_EQ(result.shipped[0].find("left out"), std::string::npos) << result.shipped[0];
+        EXPECT_TRUE(fs::exists(build / built.font)) << built.font;
+    }
 }
 
 TEST(TitleArtRuntimeFonts, BakedOnlyTitlesShipNoFont) {
