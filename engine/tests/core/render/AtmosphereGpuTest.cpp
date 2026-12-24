@@ -22,6 +22,7 @@
 #include "object/environment/LocalVolumetricFog.h"
 #include "object/environment/VolumetricClouds.h"
 #include "object/environment/Skybox.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/AtmosphereRenderer.h"
 #include "render/AtmospherePresets.h"
@@ -1636,6 +1637,107 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
             EXPECT_LE(mean, 3.0) << drawable.name << " " << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
         }
         drawable.show(false);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A mesh that splits (a blended submesh and an opaque one of other sort priorities) loads every submesh with
+// the slices' variant, and draws the opaque one before the composite, which adds the sun's share of the fog: that
+// submesh has to leave it out as an opaque mesh of its own does, or the sun is in the fog of a dark room.
+TEST_F(AtmosphereGpu, AnOpaqueSubmeshOfASplitMeshLeavesTheSunToTheComposite){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    Fog fog(&scene);
+    sealedRoom(sun, fog);
+    fog.setVolumetric(true);
+    fog.setDirectionalInscattering(0.5f);
+
+    // squares facing the camera, a submesh each
+    auto squares = [&](Mesh& object, const std::vector<float>& centers){
+        MeshComponent& mesh = object.getComponent<MeshComponent>();
+        mesh.buffer.clear();
+        mesh.buffer.addAttribute(AttributeType::POSITION, 3);
+        mesh.buffer.addAttribute(AttributeType::TEXCOORD1, 2);
+        mesh.buffer.addAttribute(AttributeType::NORMAL, 3);
+        std::vector<uint16_t> indices;
+        for (float center : centers){
+            const uint16_t base = (uint16_t)(indices.size() / 6 * 4);
+            for (const Vector2& corner : {Vector2(-1.0f, -1.0f), Vector2(1.0f, -1.0f), Vector2(1.0f, 1.0f), Vector2(-1.0f, 1.0f)}){
+                mesh.buffer.addVector3(AttributeType::POSITION, Vector3(center + corner.x, 2.5f + corner.y, -3.0f));
+                mesh.buffer.addVector2(AttributeType::TEXCOORD1, Vector2(0.0f, 0.0f));
+                mesh.buffer.addVector3(AttributeType::NORMAL, Vector3(0.0f, 0.0f, 1.0f));
+            }
+            for (int index : {0, 1, 2, 0, 2, 3})
+                indices.push_back((uint16_t)(base + index));
+        }
+        mesh.indices.clear();
+        mesh.indices.setValues(0, mesh.indices.getAttribute(AttributeType::INDEX), indices.size(), (char*)indices.data(), sizeof(uint16_t));
+        mesh.indices.setRenderAttributes(false);
+        mesh.numSubmeshes = (unsigned int)centers.size();
+        for (unsigned int i = 0; i < mesh.numSubmeshes; i++){
+            Attribute part = *mesh.indices.getAttribute(AttributeType::INDEX);
+            part.setBufferName("indices");
+            part.setCount(6);
+            part.setOffset(i * 6 * sizeof(uint16_t));
+            mesh.submeshes[i].primitiveType = PrimitiveType::TRIANGLES;
+            mesh.submeshes[i].attributes[AttributeType::INDEX] = part;
+        }
+        scene.getSystem<MeshSystem>()->calculateMeshAABB(mesh);
+    };
+    Material opaque;
+    opaque.baseColorFactor = Vector4(0.25f, 0.22f, 0.2f, 1.0f);
+    Material blended = opaque;
+    blended.alphaMode = MaterialAlphaMode::BLEND;
+    blended.baseColorFactor.w = 0.5f;
+    Mesh own(&scene);
+    squares(own, {1.5f});
+    own.setMaterial(0, opaque);
+    Mesh split(&scene);
+    squares(split, {-1.5f, 1.5f});
+    split.setMaterial(0, blended);
+    opaque.sortPriority = 1;
+    split.setMaterial(1, opaque);
+    ASSERT_TRUE(render());
+
+    int left = 0, top = 0, right = 0, bottom = 0;
+    ASSERT_TRUE(project(camera, Vector3(0.6f, 3.4f, -3.0f), left, top));
+    ASSERT_TRUE(project(camera, Vector3(2.4f, 1.6f, -3.0f), right, bottom));
+    ASSERT_GT(right - left, 10);
+    ASSERT_GT(bottom - top, 10);
+    const int width = (int)GpuEnvironment::target().getWidth();
+    const MeshComponent& ownMesh = own.getComponent<MeshComponent>();
+    const MeshComponent& splitMesh = split.getComponent<MeshComponent>();
+    // marched past the square, and only to the middle of the way
+    for (float distance : {40.0f, 5.0f}){
+        fog.setVolumetricDistance(distance);
+        for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+            Engine::setAtmosphereQuality(quality);
+            auto picture = [&](bool splits){
+                own.setVisible(!splits);
+                split.setVisible(splits);
+                EXPECT_TRUE(render());
+                GpuEnvironment::drawFrames(2);
+                return readAtmosphereTarget();
+            };
+            const std::vector<uint8_t> alone = picture(false);
+            EXPECT_EQ(ownMesh.submeshes[0].libraryBindings.slotFogSlices.first, -1);
+            const std::vector<uint8_t> asPart = picture(true);
+            EXPECT_TRUE(splitMesh.splitQueues);
+            EXPECT_NE(splitMesh.submeshes[1].libraryBindings.slotFogSlices.first, -1);
+            EXPECT_TRUE(ranFogSlices(info()));
+            int largest = 0;
+            for (int y = top; y < bottom; y++){
+                for (int x = left; x < right; x++){
+                    for (int c = 0; c < 3; c++){
+                        const size_t p = ((size_t)y * width + x) * 4 + c;
+                        largest = std::max(largest, std::abs((int)alone[p] - (int)asPart[p]));
+                    }
+                }
+            }
+            std::printf("[atmosphere] opaque submesh of a split mesh %s, %.0f m marched: largest difference to a mesh of its own %d\n",
+                        AtmosphereTiers::getName(quality), distance, largest);
+            EXPECT_LE(largest, 1) << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+        }
     }
     EXPECT_NO_ENGINE_ERRORS();
 }

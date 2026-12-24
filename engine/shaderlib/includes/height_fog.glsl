@@ -255,8 +255,13 @@ void heightFogTerms(vec2 fragCoord, vec3 worldPosition, out vec3 scattering, out
         return;
     vec3 dir = toSurface / d;
     heightFogSegment(origin, dir, 0.0, d, scattering, transmittance);
-    if (heightFog.horizonRing[2].w == 0.0)
+    if (heightFog.horizonRing[2].w == 0.0){
+        // drawn before the composite after all (an opaque submesh of a mesh that splits): it adds the
+        // sun's share, as over the plain heightFogApply
+        if (heightFog.horizonRing[1].w > 0.5)
+            scattering = heightFogColor(dir) * (1.0 - transmittance);
         return;
+    }
     vec2 viewUV = (fragCoord * heightFog.screenToNdc.xy + heightFog.screenToNdc.zw) * 0.5 + 0.5;
     float t = min(d, heightFog.start_volumetric_maxDist_inscatter.y);
     float nearTransmittance = heightFogTransmittance(origin, dir, t);
