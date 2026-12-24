@@ -10163,29 +10163,31 @@ void editor::Project::stepCookPass(double budgetMs) {
     // cooked from those bakes once, then game.json and the build files
     if (cookPass.cookedAny) {
         if (!cookPass.prefabsListed) {
-            // the files of those not loaded, which name more of them, on jobs too; then listed again
-            std::vector<fs::path> unread;
-            const std::vector<PrefabSceneInfo> listed = collectAllPrefabs([&](const fs::path& path) {
-                if (cookPass.refsRead.count(path)) return false;   // could not be read, or changed since
-                unread.push_back(path);
-                return true;
-            });
-            if (!unread.empty()) {
-                cookPass.workThisStep |= CookBake;
-                for (const fs::path& path : unread) {
+            // the files of those not loaded, which name more of them, on jobs too; then, all of them read,
+            // listed again (a listing asks the disk about each one not loaded)
+            std::vector<PrefabSceneInfo> listed;
+            if (cookPass.unread.empty()) {
+                listed = collectAllPrefabs([&](const fs::path& path) {
+                    if (cookPass.refsRead.count(path)) return false;   // could not be read, or changed since
+                    cookPass.unread.push_back(path);
+                    return true;
+                });
+                for (const fs::path& path : cookPass.unread) {
                     readCookPrefab(path);
                 }
-                for (const fs::path& path : unread) {
+            }
+            if (!cookPass.unread.empty()) {
+                cookPass.workThisStep |= CookBake;
+                do {
+                    const fs::path path = cookPass.unread.back();
                     if (!readCookPrefab(path)) {
                         return;
                     }
                     PrefabRefs read;
                     readPrefabRefs(path, read);
                     cookPass.refsRead.insert(path);
-                    if (spent()) {
-                        return;
-                    }
-                }
+                    cookPass.unread.pop_back();
+                } while (!cookPass.unread.empty() && !spent());
                 return;
             }
             for (const PrefabSceneInfo& info : listed) cookPass.prefabs.push_back(info.prefabPath);

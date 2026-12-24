@@ -1927,7 +1927,8 @@ namespace jasperengine::editor{
             std::vector<std::filesystem::path> prefabs;   // the build's, baked one a frame or more
             size_t nextPrefab = 0;
             bool prefabsListed = false;
-            // those not loaded whose file was read for what it references, before they were listed
+            // those not loaded the last listing left to read, and those whose file was read for what it references
+            std::vector<std::filesystem::path> unread;
             std::set<std::filesystem::path> refsRead;
             std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
             // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
