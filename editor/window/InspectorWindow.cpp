@@ -6229,7 +6229,8 @@ void editor::InspectorWindow::drawFogComponent(ComponentType cpType, SceneProjec
         settingsEnabled.help = "Raymarches the fog near the camera, with the sun's shadows (light shafts), Local Volumetric Fog volumes and a density "
                                "noise. The main camera only; off at Atmosphere Quality Off.";
         RowSettings settingsDistance = settingsFloat;
-        settingsDistance.help = "How far from the camera (m) the fog is raymarched; the analytic fog continues beyond.";
+        settingsDistance.help = "How far from the camera (m) the fog is raymarched; beyond, the analytic fog continues with the sun's shadows, "
+                                "without the noise, the volumes and the point and spot lights.";
         RowSettings settingsShafts;
         settingsShafts.help = "Shadows darken the fog behind objects (light shafts): the main directional light's and those of the point and "
                               "spot lights the fog scatters. Each light needs its shadows on.";

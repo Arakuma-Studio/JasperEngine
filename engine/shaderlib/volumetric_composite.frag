@@ -21,6 +21,11 @@
 // of the colour target) replaces the fog of a surface in linear light instead (replaceFog). Its
 // surfaces left the sun's share of S_a out (heightFogApply), so there S_a is the fog colour's.
 //
+// S_v also holds the sun's light in the analytic fog behind the near part (volumetric_fog.frag), so
+// S_a holds it too, and the layers' opacity is the whole ray's: T_v and T_a times the transmittance of
+// that part. k stays the near part's. The far light grows with the depth, and a texel of the reduced
+// target has the farthest depth of its pixels: upsample takes it to the pixel's (includes/far_fog.glsl).
+//
 // The reduced targets upsample joint-bilaterally: the 4 nearest texels weigh bilinearly times
 // exp(-|z_low - z_full| / (0.05 z_full)) on linear depths, so the fog of a near silhouette does
 // not leak onto the far scene behind it; where every weight vanishes, the texel of the nearest
@@ -59,6 +64,7 @@ uniform u_fs_volumetricComposite {
 #include "includes/depth_util.glsl"
 #include "includes/atmosphere.glsl"
 #include "includes/height_fog.glsl"
+#include "includes/far_fog.glsl"
 
 // a texel of a layer (0 the fog, 1 the clouds) and of its linear depth
 vec4 layerTexel(int layer, vec2 uv){
@@ -73,40 +79,76 @@ float layerDepth(int layer, vec2 uv){
     return decodeDepth(textureLod(sampler2D(u_cloudsDepth, u_cloudsDepth_smp), uv, 0.0));
 }
 
-// (S, T) of a layer's reduced target at this pixel, by the joint bilateral weights
-void upsample(int layer, vec4 size, vec2 cameraUV, float zFull, out vec3 scattering, out float transmittance){
+// (S, T) of a layer's reduced target at this pixel, by the joint bilateral weights. The fog's texels are
+// taken to this pixel's depth (farFogMove); farStart: farFogStart of this pixel. Where the pixel or
+// a texel has light from behind the volumetric distance, the sky's texels and the surfaces' do not mix.
+void upsample(int layer, vec4 size, vec2 cameraUV, float zFull, FarFog pixel, float farStart, out vec3 scattering, out float transmittance){
     vec2 position = atmosphereTargetUV(cameraUV) * size.zw - 0.5;
     vec2 base = floor(position);
     vec2 f = position - base;
     float tolerance = 0.05 * max(zFull, 1e-5);
+    bool sky = zFull >= 0.999999;
+    bool hasRays = false;
+    FarFogRays rays = farFogNoRays();
     vec3 sum = vec3(0.0);
     float sumT = 0.0;
     float total = 0.0;
     float nearest = 1e10;
-    vec2 nearestUV = (base + 0.5) * size.xy;
-    for (int i = 0; i < 4; i++){
+    vec3 nearestS = vec3(0.0);
+    float nearestT = 1.0;
+    // so little light that a texel without it serves as well
+    bool far = pixel.opacity > 0.005;
+    // 4 texels, then, only for an edge narrower than a texel (none of the 4 has a weight), the 3 x 3 about
+    // the pixel's own: one at the pixel's depth, or of its kind (below) if none of the 4 is
+    for (int i = 0; i < 13; i++){
+        if (i == 4 && (total > 1e-4 || layer != 0 || !(sky || far)))
+            break;
         vec2 offset = vec2(float(i & 1), float(i >> 1));
-        vec2 uv = clamp(base + offset + 0.5, vec2(0.5), size.zw - 0.5) * size.xy;
+        vec2 texel = base + offset;
+        if (i >= 4)
+            texel = floor(position + 0.5) + vec2(float((i - 4) % 3), float((i - 4) / 3)) - 1.0;
+        vec2 uv = clamp(texel + 0.5, vec2(0.5), size.zw - 0.5) * size.xy;
         float z = layerDepth(layer, uv);
-        float bilinear = (offset.x > 0.5 ? f.x : 1.0 - f.x) * (offset.y > 0.5 ? f.y : 1.0 - f.y);
-        float w = bilinear * exp(-abs(z - zFull) / tolerance);
+        float difference = abs(z - zFull);
+        float w = i < 4 ? (offset.x > 0.5 ? f.x : 1.0 - f.x) * (offset.y > 0.5 ? f.y : 1.0 - f.y) * exp(-difference / tolerance) : 0.0;
         vec3 s;
         float t;
         atmosphereUnpack(layerTexel(layer, uv), composite.params.z, s, t);
+        if (layer == 0){
+            FarFog from = farFogNone();
+            if (z < 0.999999 && z > farStart){
+                if (!hasRays)
+                    rays = farFogRays(1.0 / composite.depthInfo.x);
+                hasRays = true;
+                from = farFog(rays, atmosphereTargetUV(uv), z);
+            }
+            farFogMove(s, t, from, pixel);
+            // the nearest is one of the pixel's own kind, else one that was marched as far
+            if (far && from.opacity == 0.0){
+                difference += z >= 0.999999 ? 1.0 : 2.0;
+                if (z >= 0.999999)
+                    w = 0.0;
+            }else if (sky && z < 0.999999){
+                difference += from.opacity > 0.0 ? 1.0 : 2.0;
+                if (from.opacity > 0.0)
+                    w = 0.0;
+            }
+        }
         sum += s * w;
         sumT += t * w;
         total += w;
-        float difference = abs(z - zFull);
-        if (difference < nearest){
+        if (difference < nearest && (i < 4 || nearest >= 1.0 || difference < 3.0 * tolerance)){
             nearest = difference;
-            nearestUV = uv;
+            nearestS = s;
+            nearestT = t;
         }
     }
     if (total > 1e-4){
         scattering = sum / total;
         transmittance = sumT / total;
     }else{
-        atmosphereUnpack(layerTexel(layer, nearestUV), composite.params.z, scattering, transmittance);
+        scattering = nearestS;
+        transmittance = nearestT;
     }
 }
 
@@ -155,27 +197,38 @@ void main(){
     float tv = 1.0;
     vec3 sa = vec3(0.0);
     vec3 sunlit = vec3(0.0);
+    // the transmittance of the analytic fog behind the near part
+    float farT = 1.0;
+    FarFog pixel = farFogNone();
     if (composite.params.x > 0.5){
-        upsample(0, composite.fogSize, cameraUV, zFull, sv, tv);
-        fogV = atmosphereLayerColor(sv, tv);
+        vec3 origin = heightFogRayOrigin(gl_FragCoord.xy);
+        vec3 toSurface = heightFogWorldPosition(gl_FragCoord.xy, depth01) - origin;
+        float d = max(length(toSurface), 1e-6);
+        pixel.dir = toSurface / d;
         float ta = 1.0;
         if (!sky){
-            vec3 origin = heightFogRayOrigin(gl_FragCoord.xy);
-            vec3 toSurface = heightFogWorldPosition(gl_FragCoord.xy, depth01) - origin;
-            float d = length(toSurface);
-            if (d > 1e-6){
-                heightFogSegment(origin, toSurface / d, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), sunlit, ta);
-                fogA = atmosphereLayerColor(sunlit, ta);
-                sa = heightFogColor(toSurface / d) * (1.0 - ta);
+            float marched = heightFog.start_volumetric_maxDist_inscatter.y;
+            float whole = farFogTransmittance(origin, pixel.dir, d);
+            ta = whole;
+            if (d > marched){
+                ta = farFogTransmittance(origin, pixel.dir, marched);
+                pixel.opacity = ta - whole;
+                farT = whole / max(ta, 1e-6);
             }
+            pixel.nearTransmittance = ta;
+            sa = heightFogColor(pixel.dir) * (1.0 - ta);
+            sunlit = sa + heightFogSunInscatter(pixel.dir) * (1.0 - whole);
+            fogA = atmosphereLayerColor(sunlit, whole);
         }
+        upsample(0, composite.fogSize, cameraUV, zFull, pixel, farFogStart(zFull, d, 1.0 / composite.depthInfo.x), sv, tv);
         k = ta > 1e-4 ? clamp(tv / ta, 0.0, 1.0) : 1.0;
+        fogV = atmosphereLayerColor(sv, tv * farT);
     }
     vec4 clouds = vec4(0.0, 0.0, 0.0, 0.0);
     float tc = 1.0;
     if (composite.params.y > 0.5){
         vec3 sc;
-        upsample(1, composite.cloudsSize, cameraUV, zFull, sc, tc);
+        upsample(1, composite.cloudsSize, cameraUV, zFull, pixel, 1.0, sc, tc);
         clouds = atmosphereLayerColor(sc, tc);
     }
 
@@ -183,7 +236,7 @@ void main(){
         ivec2 texel = ivec2(gl_FragCoord.xy) - ivec2(composite.depthInfo.yz);
         vec4 target = texelFetch(sampler2D(u_sceneColorTexture, u_sceneColor_smp), texel, 0);
         // the sky, and the clouds over a surface, blend as below
-        vec3 surface = replaceFog(target.rgb, sa, sunlit, sv, tv, k);
+        vec3 surface = replaceFog(target.rgb, sa, sunlit, sv, tv * farT, k);
         vec3 color = sky ? target.rgb * k + fogV.rgb : surface;
         color += (clouds.rgb - target.rgb * (1.0 - tc)) * k;
         color = max(color, vec3(0.0));
