@@ -117,6 +117,8 @@ namespace jasperengine{
             uint64_t asked = 0;
             // a generator's job (loadGenerated): nothing it depends on
             bool generated = false;
+            // the updates since it was last asked for, with the scenes loaded (dropUnclaimed)
+            uint32_t unaskedUpdates = 0;
             // it takes the pixels before a draw can upload them and schedule their release
             bool synchronousReader = false;
             // its ResourceProgress entry (a file's load; 0: none)
@@ -129,6 +131,9 @@ namespace jasperengine{
         // they go here
         static void discardPending(const std::string& id, PendingTexture& pending, bool cancel = true);
 
+        // drops the pixels a generator made for a Texture that has gone. A waiting one asks every
+        // frame; one that goes can't tell the pool, as another may wait for the same id
+        static void dropUnclaimed();
         static std::unordered_map<std::string, Resident>& getResidents();
         static texturesdata_t& getMap();
         static std::unordered_map<std::string, uint32_t>& getGenerations();
