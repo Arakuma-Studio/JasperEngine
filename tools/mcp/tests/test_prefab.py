@@ -129,8 +129,8 @@ async def test_prefab_mode_changed_outside(ed: Editor):
     file = ed.project / path
 
     async def clash(scale, height):
-        stage = (await ed.call("prefab_mode", action="open", prefab=path, auto_save=False))["scene_id"]
-        await edit(ed, stage, "Staged/Child", "scale", [scale] * 3)
+        stage = await ed.call("prefab_mode", action="open", prefab=path, auto_save=False)
+        await edit(ed, stage["scene_id"], stage["root"]["name"] + "/Child", "scale", [scale] * 3)
         theirs, moved = re.subn(r"position: \[0, [17], 0\]", f"position: [0, {height}, 0]", file.read_text())
         ed.check_eq(moved, 1, "another program moves Child")
         file.write_text(theirs)
