@@ -40,6 +40,12 @@ namespace jasperengine::editor::prefabinternal {
 
         ScratchEntity() { entity = registry->createUserEntity(); }
 
+        // empty again: a registry makes an array for every component type, dearer than a few components
+        void reset() {
+            registry->destroyEntity(entity);
+            entity = registry->createUserEntity();
+        }
+
         void takeComponents(const EntityRegistry* from, Entity source, Signature signature) {
             if (signature.none()) {
                 return;

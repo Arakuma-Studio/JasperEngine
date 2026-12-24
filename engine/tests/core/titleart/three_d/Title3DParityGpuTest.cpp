@@ -263,9 +263,10 @@ namespace {
         static const std::set<std::string> list = {"f-3d-box-plate", "f-3d-gold"};
         return list;
     }
-    // jade's tone sits at the band's edge: -15.9/255 on llvmpipe, -18.1 on the RTX 3080 Ti
+    // jade's tone sits at the band's edge: -15.9/255 on llvmpipe, -18.1 on the RTX 3080 Ti; so does
+    // holo-silver's: +17.4 with 2 samples a pixel, +14.5 on a device without them (lavapipe)
     const std::set<std::string>& toneDeviceDependent() {
-        static const std::set<std::string> list = {"f-3d-jade"};
+        static const std::set<std::string> list = {"f-3d-jade", "f-3d-holo-silver"};
         return list;
     }
 
@@ -414,6 +415,7 @@ TEST_F(Title3DParityGpuSlow, PachislopLooks) {
             << id << "'s tone is off by more than " << TONE_BAND << "/255 and has no recorded cause";
     }
     for (const auto& [id, cause] : toneExceptions()) {
+        if (toneDeviceDependent().count(id)) continue;
         EXPECT_TRUE(toneOff.count(id)) << id << "'s tone is within the band now: take it off (" << cause << ")";
     }
     EXPECT_GE(darkToneOff, 30) << "the tone guard sees a look one stop too dark";
@@ -444,13 +446,17 @@ TEST_F(Title3DParityGpu, SoftboxLooksLightWithTheirHdri) {
     ASSERT_EQ(lit.height, studio.height);
     // over the pixels the title covers
     double sum = 0;
-    size_t covered = 0;
+    size_t covered = 0, litCovers = 0, studioCovers = 0;
     for (size_t i = 0; i + 3 < lit.rgba.size(); i += 4) {
+        litCovers += lit.rgba[i + 3] >= 8;
+        studioCovers += studio.rgba[i + 3] >= 8;
         if (lit.rgba[i + 3] < 8 && studio.rgba[i + 3] < 8) continue;
         covered++;
         for (int c = 0; c < 3; c++) sum += std::abs((int)lit.rgba[i + c] - (int)studio.rgba[i + c]);
     }
     ASSERT_GT(covered, 0u);
+    // the light changes the title's colours, not its shape (a target the device cannot make holds anything)
+    EXPECT_NEAR((double)litCovers, (double)studioCovers, 0.02 * (double)studioCovers);
     const double mean = sum / (double)(covered * 3);
     std::printf("[parity3d] f-3d-red: the HDRI against the studio stand-in, mean %.2f/255 over the title\n", mean);
     EXPECT_GT(mean, 6.0) << "the HDRI and the studio stand-in reflect differently";

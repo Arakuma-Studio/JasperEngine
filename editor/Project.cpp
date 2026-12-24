@@ -7,6 +7,7 @@
 #include "pixelart/PixelArtMode.h"
 #include "pixelart/BitmapTextCache.h"
 #include "Project.h"
+#include "project/PrefabImportTemplates.h"
 #include "util/Angle.h"
 #include "dataasset/DataAssets.h"
 #include "script/DataAsset.h"
@@ -9941,6 +9942,7 @@ void editor::Project::writeMissingCookedScenes() {
                   cookPass.queue.size() - cookPass.next);
     }
     cookPass.active = false;
+    cookPass.templates.reset();
     // read and decoded again here: the pass's read, slice and bakes may be stale by the time this runs
     cookPass.read.cancel();
     cookPass.read.reset();
@@ -9979,6 +9981,7 @@ void editor::Project::startCookPass() {
     const char* budget = std::getenv("JASPER_TEST_COOK_STEP_BUDGET_MS");
     cookStepBudgetMs = budget ? std::max(0.0, std::atof(budget)) : 10.0;
     cookPass.queue = std::move(queue);
+    cookPass.templates = std::make_shared<PrefabImportTemplates>();
     cookPass.active = true;
 }
 
@@ -10172,9 +10175,14 @@ void editor::Project::stepCookPass(double budgetMs) {
             cookPass.bakedSince = cookedPrefabWrites;
         }
         while (cookPass.nextPrefab < cookPass.prefabs.size()) {
-            const fs::path path = cookPass.prefabs[cookPass.nextPrefab++];
-            const Prefab* loaded = loadPrefabAsset(path);
+            const fs::path path = cookPass.prefabs[cookPass.nextPrefab];
             cookPass.workThisStep |= CookBake;
+            if (!prepareCookTemplates({path}, spent)) {
+                return;
+            }
+            cookPass.nextPrefab++;
+            const PrefabImportTemplates::Use templates(*cookPass.templates);
+            const Prefab* loaded = loadPrefabAsset(path);
             if (loaded && loaded->registry && loaded->root != NULL_ENTITY) {
                 cookPass.baked[path] = bakePrefabForExport(path);
             }
@@ -10188,6 +10196,7 @@ void editor::Project::stepCookPass(double budgetMs) {
         return;
     }
     cookPass.active = false;
+    cookPass.templates.reset();
     cookPass.workThisStep |= CookFinal;
     if (cookPass.cookedAny) {
         writeCookedPrefabs(&cookPass.baked);
@@ -10273,7 +10282,14 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
         // would hold back those of whatever else the main thread decodes meanwhile)
         WorldTransformScope worldTransforms(slice.probe->scene);
         const YAML::Node entities = (slice.authored ? slice.authoredRoot : slice.read.get().root)["entities"];
+        const PrefabImportTemplates::Use templates(*cookPass.templates);
         while (slice.nextNode < slice.nodes) {
+            std::vector<fs::path> instanced;
+            collectNodePrefabs(entities[slice.nextNode], instanced);
+            if (!instanced.empty() && !prepareCookTemplates(std::move(instanced), spent)) {
+                slice.prefabs = stampCookSlicePrefabs();
+                return false;
+            }
             Stream::decodeSceneProjectEntity(this, slice.probe.get(), entities[slice.nextNode++]);
             decoded = true;
             cookPass.nodesThisStep++;
@@ -10312,6 +10328,69 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
     cooked = cooked || loaded;
     dropCookSlice();
     return true;
+}
+
+void editor::Project::collectNodePrefabs(const YAML::Node& entityNode, std::vector<fs::path>& prefabs) {
+    if (!entityNode.IsMap()) {
+        return;
+    }
+    if (const YAML::Node components = entityNode["components"]; components && components.IsMap()) {
+        if (const YAML::Node prefab = components["prefab"]; prefab && prefab.IsMap()) {
+            const auto text = [&prefab](const char* key) {
+                const YAML::Node value = prefab[key];
+                return value && value.IsScalar() ? value.Scalar() : std::string();
+            };
+            if (const fs::path path = resolvePrefabPath(text("guid"), text("path")); !path.empty()) {
+                prefabs.push_back(path);
+            }
+        }
+    }
+    const auto each = [&](const YAML::Node& nodes) {
+        if (!nodes || !nodes.IsSequence()) return;
+        for (const YAML::Node& node : nodes) collectNodePrefabs(node, prefabs);
+    };
+    each(entityNode["children"]);
+    // (the ones a scene adds to an instance; any left out here are made as the import needs them)
+    if (const YAML::Node instance = entityNode["prefabInstance"]; instance && instance.IsMap()) {
+        each(instance["addedGameObjects"]);
+    }
+}
+
+bool editor::Project::prepareCookTemplates(std::vector<fs::path> prefabs, const std::function<bool()>& spent) {
+    // a prefab that changes again and again would never be ready: its import makes what it needs
+    static constexpr unsigned mostRestarts = 16;
+    if (PrefabImportTemplates::isOff()) {
+        return true;
+    }
+    std::set<fs::path> seen;
+    bool made = false;
+    for (size_t i = 0; i < prefabs.size(); i++) {
+        const fs::path path = prefabs[i];
+        const Prefab* prefab = seen.insert(path).second ? loadPrefabAsset(path) : nullptr;
+        if (!prefab || !prefab->registry) {
+            continue;
+        }
+        const std::shared_ptr<PrefabImportTemplates::Asset> templates = cookPass.templates->forAsset(path, *prefab, assetDatabase.getVersion());
+        const bool settles = cookPass.templates->getRestarts(path) <= mostRestarts;
+        for (const Entity entity : prefab->registryEntities) {
+            if (!settles || templates->has(entity)) {
+                continue;
+            }
+            templates->object(entity);
+            made = true;
+            if (spent()) {
+                return false;
+            }
+        }
+        const auto nested = prefab->registry->getComponentArray<PrefabComponent>();
+        for (size_t n = 0; n < nested->size(); n++) {
+            const PrefabComponent& component = nested->getComponentFromIndex(n);
+            if (const fs::path nestedPath = resolvePrefabPath(component.guid, component.path); !nestedPath.empty()) {
+                prefabs.push_back(nestedPath);
+            }
+        }
+    }
+    return !made || !spent();
 }
 
 std::vector<editor::Project::CookSlice::PrefabStamp> editor::Project::stampCookSlicePrefabs() const {
@@ -10517,8 +10596,8 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
 
     // a few top-level GameObjects of a scene a step (the editor stays responsive while a big
     // project's scenes cook), a closed one's file read ahead on a job; one top-level instance of a
-    // large prefab is still one long step (#1443): a stall in it is named (hang reports,
-    // get_editor_health), not "unknown"
+    // large prefab is still one step, of copies: its GameObjects were made ready before (#1443). A
+    // stall is named (hang reports, get_editor_health), not "unknown"
     const diag::PhaseScope phase("Cooking scenes for the project's build");
     const auto stepStart = std::chrono::steady_clock::now();
     cookPass.nodesThisStep = 0;
@@ -10527,6 +10606,7 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
         stepCookPass(cookStepBudgetMs);
     } catch (const std::exception& e) {
         cookPass.active = false;
+        cookPass.templates.reset();
         dropCookSlice();
         Out::error("Failed to update generated sources: %s", e.what());
     }

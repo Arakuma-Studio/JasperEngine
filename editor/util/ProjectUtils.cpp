@@ -1048,6 +1048,25 @@ Entity editor::ProjectUtils::findSplitBranch(EntityRegistry* registry) {
     return NULL_ENTITY;
 }
 
+std::unordered_map<Entity, std::vector<Entity>> editor::ProjectUtils::getBranchChildren(const EntityRegistry* registry, Entity top) {
+    std::unordered_map<Entity, std::vector<Entity>> children;
+    children.try_emplace(top);
+    if (!registry->getSignature(top).test(registry->getComponentId<Transform>())) {
+        return children;
+    }
+    auto transforms = registry->getComponentArray<Transform>();
+    for (size_t i = transforms->getIndex(top) + 1; i < transforms->size(); i++) {
+        auto parent = children.find(transforms->getComponentFromIndex(i).parent);
+        if (parent == children.end()) {
+            break;   // past the branch
+        }
+        const Entity entity = transforms->getEntity(i);
+        parent->second.push_back(entity);
+        children.try_emplace(entity);
+    }
+    return children;
+}
+
 bool editor::ProjectUtils::isBranchPlace(EntityRegistry* registry, Entity entity) {
     const ComponentId transformId = registry->getComponentId<Transform>();
     auto parentOf = [&](Entity of) {
