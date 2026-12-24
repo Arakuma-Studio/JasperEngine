@@ -11,6 +11,7 @@
 #include "profiler/Profile.h"
 #include "render/BufferRender.h"
 #include "render/CameraRender.h"
+#include "render/FramebufferRender.h"
 #include "render/ObjectRender.h"
 #include "render/PipelineState.h"
 #include "render/ShaderRender.h"
@@ -1294,9 +1295,7 @@ bool Title3DRenderer::renderPasses(const Title3DPlan& plan, const TitleRectI& re
     const RenderFeatures& features = SystemRender::getFeatures();
     const bool compressed = compressedLight(plan, testFlags);
     const int k = std::max(1, plan.k);
-    const TitleTierLimits limits = titleTierLimits(plan.tier);
-    int samples = k > 1 ? 2 : std::max(1, limits.msaa);
-    if (plan.tier == TitleTier::High) samples = 2;
+    int samples = titleTierSamples(plan.tier, k, &FramebufferRender::getMaxMsaaSamples);
     if (compressed ? !features.msaaRGBA8 : (testFlags & TITLE_ART_TEST_NO_FLOAT_MSAA) != 0) samples = 1;
 
     // the environments of the layer and its parts

@@ -561,6 +561,19 @@ TEST(TitleMeshTest, TierBuildsAtMostItsStackOfSolids) {
     EXPECT_EQ(low->stats.solids, titleTierLimits(TitleTier::Low).maxSolids);
 }
 
+TEST(TitleMeshTest, ATierAsksForSamplesTheDeviceRenders) {
+    // what a device that renders 1 and 4 samples answers (all Vulkan requires), and one with 2 too
+    const auto oneAndFour = [](int requested) { return requested >= 4 ? 4 : 1; };
+    const auto oneTwoFour = [](int requested) { return requested >= 4 ? 4 : requested; };
+    for (TitleTier tier : {TitleTier::Bake, TitleTier::High, TitleTier::Medium, TitleTier::Low}) {
+        EXPECT_EQ(titleTierSamples(tier, 2, oneAndFour), 1) << "supersampled";
+        EXPECT_EQ(titleTierSamples(tier, 2, oneTwoFour), 2) << "supersampled";
+        const bool high = tier == TitleTier::High;
+        EXPECT_EQ(titleTierSamples(tier, 1, oneAndFour), high ? 1 : 4);
+        EXPECT_EQ(titleTierSamples(tier, 1, oneTwoFour), high ? 2 : 4);
+    }
+}
+
 TEST(TitleMeshTest, VertexFormatIndicesDeterminismAndCache) {
     EXPECT_EQ(sizeof(TitleMeshVertex), 24u);
     Json bands = Json::array({{{"grow", 2}, {"bevel", {{"width", 1}, {"depth", 1}, {"profile", "chamfer"}}}},

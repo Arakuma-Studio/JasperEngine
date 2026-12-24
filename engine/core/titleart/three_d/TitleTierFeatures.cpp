@@ -174,6 +174,12 @@ TitleTierLimits titleart::titleTierLimits(TitleTier tier) {
     return l;
 }
 
+int titleart::titleTierSamples(TitleTier tier, int k, int (*deviceSamples)(int requested)) {
+    const int wanted = k > 1 ? 2 : std::max(1, titleTierLimits(tier).msaa);
+    // Vulkan requires 1 and 4 samples of a device, not 2: a target of a count it lacks holds garbage
+    return std::max(1, deviceSamples(wanted));
+}
+
 TitleTier titleart::titleTierForDevice(DeviceTier tier) {
     switch (tier) {
         case DeviceTier::Low: return TitleTier::Low;
