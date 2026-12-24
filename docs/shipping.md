@@ -401,6 +401,12 @@ folders; a plain folder path names everything below it). Exclude From Build appl
 modes and wins over Always Include. The Project window's context menu adds or removes the
 selection with **Exclude From Build** and **Always Include in Build** (each one undo step).
 
+A font only Realtime Title Art documents use ships as a subset, under both modes, and the whole
+font stays out. It ships whole too when a component names it (a Title Art override included), when
+a shipped document no scene places reads it, when a path a script builds may name it (see below),
+or when Always Include names it: add it there if only C++, a data file or a path joined across
+functions names it. The export log says when a whole font is left out.
+
 **What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
 result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
 Asset Stripping leaves out of this build". The build reads the strings of the scenes and prefabs as it
