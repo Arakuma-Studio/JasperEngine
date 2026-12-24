@@ -45,11 +45,17 @@ namespace jasperengine::anim{
     struct JASPERENGINE_API AnimatorAssetRef{
         std::string path;
         std::string guid;
-        // the model's GUID of a "<model>#<clip>" (the editor's, written from its asset database; not in
-        // `guid`, which is an .anim's or a .mask's). No part of ==: two references to a clip are the same
+        // the model of a "<model>#<clip>" as the editor last wrote it (not in `guid`, which is an .anim's or a
+        // .mask's). No part of ==: two references to a clip are the same
+        std::string modelPath;
         std::string modelGuid;
 
         bool empty() const { return path.empty() && guid.empty(); }
+        // the model's GUID: only for the path it was written with, one changed since in any way wins
+        std::string currentModelGuid() const {
+            const size_t length = modelPath.size();
+            return length > 0 && path.size() > length && path[length] == '#' && path.compare(0, length, modelPath) == 0 ? modelGuid : std::string();
+        }
         bool operator==(const AnimatorAssetRef& other) const { return path == other.path && guid == other.guid; }
         bool operator!=(const AnimatorAssetRef& other) const { return !(*this == other); }
     };

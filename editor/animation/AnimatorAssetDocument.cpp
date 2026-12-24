@@ -251,13 +251,13 @@ void AnimatorAssetDocument::checkDiskChanges(){
 namespace{
 
     void stampModelGuid(anim::AnimatorAssetRef& ref){
-        if (!anim::isSubClipReference(ref.path)){
-            ref.modelGuid.clear();
-            return;
-        }
-        // (a model that is not there keeps the GUID it was read with)
+        anim::SubClipReference sub;
+        if (!anim::parseSubClipReference(ref.path, sub)) return;
+        // (a model that is not there keeps the GUID its path was read with)
         const Guid model = PathOnlyGuids::forValue(ref.path, AssetType::AnimationClip);
-        if (!model.isNull()) ref.modelGuid = model.str();
+        if (model.isNull()) return;
+        ref.modelPath = sub.model;
+        ref.modelGuid = model.str();
     }
 
 }
@@ -279,8 +279,8 @@ std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const
     auto relink = [&](anim::AnimatorAssetRef& ref){
         anim::SubClipReference sub;
         if (anim::parseSubClipReference(ref.path, sub)){
-            // by the model's GUID, which a fresh clone has too; without one, by the path it had
-            const auto byGuid = ref.modelGuid.empty() ? moved.end() : moved.find(ref.modelGuid);
+            // by the model's GUID, which a fresh clone has too; without one of this path, by the path it had
+            const auto byGuid = moved.find(ref.currentModelGuid());
             if (byGuid != moved.end()){
                 const std::string form = project->normalizeToAssetsRelative(byGuid->second).generic_string();
                 if (PathOnlyGuids::sameFile(sub.model, form)) return false;
