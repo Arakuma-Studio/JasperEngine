@@ -501,7 +501,12 @@ void editor::App::saveAllFunc(std::function<void(bool)> callback, bool includeUn
             registerProjectSaveDialog([callback](bool saved) { if (callback) callback(saved); });
         } else {
             const bool saved = project.saveProject(true);
-            if (!saved) registerAlert("Save Failed", "The project could not be saved. Check its directory and try again.");
+            if (!saved && project.isProjectFileReplaced()) {
+                registerAlert("Project Settings Not Saved", "The scenes were saved, but project.yaml was not: another program changed it. "
+                              "Choose Reload or Keep Mine in the Scene view.");
+            } else if (!saved) {
+                registerAlert("Save Failed", "The project could not be saved. Check its directory and try again.");
+            }
             if (callback) callback(saved);
         }
     }, includeUntitled);

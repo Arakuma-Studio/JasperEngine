@@ -26,6 +26,11 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   names it, and its instances follow when the whole file arrives.
 - **Read-only files are not written over.** Git LFS and Perforce lock files by making them
   read-only; the save fails with "the file is read-only (is it locked by version control?)".
+- **An empty or changed `project.yaml` is not written over.** A `project.yaml` that is empty or
+  holds no settings (another program is still writing it) is not opened: the error names the file.
+  One another program changed after the project opened is not saved over either: the Scene view's
+  bar asks **Reload** or **Keep Mine** first. Scenes saved meanwhile are written; only
+  `project.yaml` waits.
 - **One editor per project.** Opening a project another editor has open shows
   *"MyGame" is already open in another JasperEngine editor (PID 4242 on host "ws1", since 09:12).*
   with **Cancel** and **Open Anyway**. The lock is `.jasperengine/user/editor.lock`; the
