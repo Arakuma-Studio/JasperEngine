@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
 #include "command/type/ImportPrefabCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/Transform.h"
@@ -47,6 +48,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1084,6 +1086,42 @@ TEST_F(SceneSaveWhileEditingTest, ASceneWithoutPrefabsSavesWhileAnotherSceneGets
     EXPECT_GT(saveWhileInstantiating(other, mainId), 0);
     runCookPass();
     EXPECT_TRUE(exists(cookedScene(other)));
+}
+
+// A scene's encode looks its GameObjects' prefabs up once, for all of them (#1456): the answers are the
+// ones each would get, with a nested prefab, a variant, whose root is its base's root too, a GameObject
+// added to an instance, and one of no prefab
+TEST_F(SceneSaveWhileEditingTest, TheScenesPrefabLookupAnswersAsEachGameObjectsDoes) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->createPrefabVariantAsset("prefabs/Enemy.prefab", "prefabs/Enemy Variant.prefab"));
+    std::vector<Entity> roots;
+    for (const char* prefab : {"prefabs/Enemy.prefab", "prefabs/Enemy Variant.prefab", "prefabs/Wheel.prefab"}) {
+        ImportPrefabCmd instantiate(project.get(), id, prefab, NULL_ENTITY, false);
+        instantiate.setQuiet(true);
+        ASSERT_TRUE(instantiate.execute()) << prefab;
+    }
+    for (Entity entity : saved->entities) {
+        if (project->findPrefabPathFor(id, entity) == "prefabs/Enemy Variant.prefab") roots.push_back(entity);
+    }
+    ASSERT_FALSE(roots.empty()) << "the variant's instance";
+    for (Entity parent : {roots.front(), Entity(NULL_ENTITY)}) {
+        CreateEntityCmd create(project.get(), id, "Added", EntityCreationType::EMPTY, parent);
+        ASSERT_TRUE(create.execute());
+    }
+
+    const std::unordered_map<Entity, fs::path> paths = project->getPrefabPathsForScene(id);
+    size_t inPrefabs = 0;
+    for (Entity entity : saved->entities) {
+        const fs::path each = project->findPrefabPathFor(id, entity);
+        const auto found = paths.find(entity);
+        EXPECT_EQ(found != paths.end() ? found->second : fs::path(), each) << saved->scene->getEntityName(entity);
+        inPrefabs += each.empty() ? 0 : 1;
+    }
+    EXPECT_GT(inPrefabs, 0u);
+    EXPECT_LT(inPrefabs, saved->entities.size());
 }
 
 // The file is the scene as it was when the save started, whole: the worker only writes the text
