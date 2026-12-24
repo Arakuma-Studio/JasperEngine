@@ -15,6 +15,7 @@
 #include "Project.h"
 #include "Stream.h"
 #include "StreamPreserved.h"
+#include "asset/AssetOps.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/CreateEntityCmd.h"
@@ -26,6 +27,7 @@
 #include "command/type/PropertyCmd.h"
 #include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
 #include "util/CameraTextureLink.h"
@@ -94,6 +96,7 @@ namespace {
 
         void prepare() override {
             dir.write("CMakeLists.txt", "# the project's build\n");
+            dir.write("assets/physics/Ice.physicsmaterial", "{\"format\": \"jasperengine.physicsmaterial\", \"version\": 1}\n");
         }
 
         void TearDown() override {
@@ -192,6 +195,9 @@ namespace {
                 CameraTextureLink::make(scene(), camera);
             scene()->getComponent<MeshComponent>(below(kinds, "Kind2")).submeshes[0].material.baseColorTexture =
                 CameraTextureLink::make(scene(), camera);
+            // a file named by its path, with its GUID beside it (asset/PathOnlyGuids.h), on a component that is copied
+            ASSERT_NE(scene()->findComponent<RigidbodyComponent>(below(kinds, "Kind18")), nullptr);
+            scene()->getComponent<RigidbodyComponent>(below(kinds, "Kind18")).material = "physics/Ice.physicsmaterial";
             makePrefab(kinds, "prefabs/Kinds.prefab");
 
             // nested instances, with what this prefab overrides, removes and adds of them
@@ -229,6 +235,9 @@ namespace {
             ASSERT_TRUE(project->saveSceneNow(sceneId, "Varied.scene", &error)) << error;
             ASSERT_NO_FATAL_FAILURE(jasperengine::editor::test::closeProject(*project));
             project.reset();
+            for (const char* suffix : {"", ".meta"}) {
+                fs::rename(abs(std::string("assets/physics/Ice.physicsmaterial") + suffix), abs(std::string("assets/physics/Snow.physicsmaterial") + suffix));
+            }
 
             // by hand, what the editor does not write: data it cannot read, on the root, on a member and
             // on a nested root, and prefabs that are not there
@@ -243,10 +252,6 @@ namespace {
             replaceOnce(nestsGone, "guid: e0e0e0e0e0e0e0e0e0e0e0e0e0e00001", "guid: d0d0d0d0d0d0d0d0d0d0d0d0d0d00008");
             replaceOnce(nestsGone, "path: prefabs/Wheel.prefab, guid: f0f0f0f0f0f0f0f0f0f0f0f0f0f00002",
                         "path: prefabs/Gone.prefab, guid: a1a1a1a1a1a1a1a1a1a1a1a1a1a00007");
-            // and a clip named by its old path, beside its GUID (asset/PathOnlyGuids.h)
-            dir.write("assets/anim/New.anim", "{\"format\": \"jasperengine.anim\", \"version\": 1, \"guid\": \"5f0a6c1e2d3b4a59876e5d4c3b2a2001\", \"tracks\": []}\n");
-            replaceOnce(nestsGone, "      script:\n        scripts:", "      animator:\n        clipOverrides:\n          - original: anim/Old.anim\n"
-                        "            originalGuid: 5f0a6c1e2d3b4a59876e5d4c3b2a2001\n      script:\n        scripts:");
             dir.write("prefabs/NestsGone.prefab", nestsGone);
             std::string text = dir.read("Varied.scene");
             const std::string list = "\nentities:\n";
@@ -335,6 +340,37 @@ namespace {
             ASSERT_FALSE(project->getCookProgress().active);
         }
 
+        // A pass in which `change` comes when Enemy's templates are made and its bake is still to come
+        // (every scene is cooked), against the script build's bake after it, which is returned
+        Parts bakeWithAChangeBetweenSteps(const std::function<void(Prefab&)>& change) {
+            removeCooked();
+            const OneNodeAStep budget;
+            bool changed = false;
+            runPass([&]() {
+                const Project::CookProgress progress = project->getCookProgress();
+                if (changed || !progress.active || progress.done < progress.total) return;
+                changed = true;
+                Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+                ASSERT_NE(enemy, nullptr);
+                change(*enemy);
+            });
+            EXPECT_TRUE(changed);
+            Parts passed;
+            addCooked("", passed);
+            removeCooked();
+            project->prepareScriptBuild();
+            Parts built;
+            addCooked("", built);
+            size_t prefabs = 0;
+            for (const auto& [file, bytes] : built) {
+                if (file.rfind(" prefabs/", 0) != 0) continue;
+                prefabs++;
+                EXPECT_TRUE(passed.count(file) && passed.at(file) == bytes) << file << " was baked from the prefab as it was";
+            }
+            EXPECT_GE(prefabs, 2u);
+            return built;
+        }
+
         // what the editor makes of Varied.scene, in one session of its own
         Parts session(bool eachInstanceDecoded) {
             const EachInstanceDecoded decoded(eachInstanceDecoded);
@@ -390,8 +426,8 @@ TEST_F(PrefabImportTemplatesSlow, AnImportMakesWhatDecodingEveryInstanceMade) {
     EXPECT_NE(decoded.at("opened report").find("gibberish"), std::string::npos);
     EXPECT_NE(decoded.at("opened preserved"), "0");
     EXPECT_TRUE(std::any_of(decoded.begin(), decoded.end(), [](const auto& part) {
-        return part.first.rfind("opened GameObject ", 0) == 0 && part.second.find("original: anim/New.anim") != std::string::npos;
-    })) << "a file named by path alone is found by its GUID";
+        return part.first.rfind("opened GameObject ", 0) == 0 && part.second.find("material: physics/Snow.physicsmaterial") != std::string::npos;
+    })) << "a physics material renamed while the project was closed is found by its GUID";
     EXPECT_NE(decoded.at("opened saved").find("prefabs/Gone.prefab"), std::string::npos);
     EXPECT_NE(decoded.at("opened order"), decoded.at("instantiated order"));
     EXPECT_NE(decoded.at("refreshed Transforms"), "");
@@ -535,34 +571,23 @@ TEST_F(PrefabImportTemplatesTest, TheCookPassMakesAPrefabsGameObjectsReadyOverSe
 
 // The pass keeps its templates between steps: a prefab changed after they were made is made again
 TEST_F(PrefabImportTemplatesTest, APrefabChangedBetweenStepsIsNotBakedFromOldTemplates) {
-    removeCooked();
-    const OneNodeAStep budget;
-    bool edited = false;
-    runPass([&]() {
-        // once every scene is cooked: Enemy's templates are made, its bake is still to come
-        const Project::CookProgress progress = project->getCookProgress();
-        if (edited || !progress.active || progress.done < progress.total) return;
-        edited = true;
-        Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
-        ASSERT_NE(enemy, nullptr);
-        enemy->registry->getComponent<Transform>(1002).position = Vector3(41, 42, 43);
-        enemy->isModified = true;
+    bakeWithAChangeBetweenSteps([&](Prefab& enemy) {
+        enemy.registry->getComponent<Transform>(1002).position = Vector3(41, 42, 43);
+        enemy.isModified = true;
     });
-    ASSERT_TRUE(edited);
-    Parts passed;
-    addCooked("", passed);
-    removeCooked();
-    project->prepareScriptBuild();
-    Parts built;
-    addCooked("", built);
-    size_t prefabs = 0;
-    for (const auto& [file, bytes] : built) {
-        if (file.rfind(" prefabs/", 0) != 0) continue;
-        prefabs++;
-        ASSERT_TRUE(passed.count(file)) << file;
-        EXPECT_TRUE(passed.at(file) == bytes) << file << " was baked from the prefab as it was";
-    }
-    EXPECT_GE(prefabs, 2u);
+}
+
+// A decoded value has the path its GUID led to: a file moved after the templates were made
+TEST_F(PrefabImportTemplatesTest, AFileMovedBetweenStepsIsBakedByItsNewPath) {
+    Prefab* prefab = project->getPrefab("prefabs/Enemy.prefab");
+    ASSERT_NE(prefab, nullptr);
+    RigidbodyComponent body;
+    body.material = "physics/Ice.physicsmaterial";
+    prefab->registry->addComponent<RigidbodyComponent>(1002, body);
+    const Parts built = bakeWithAChangeBetweenSteps([&](Prefab&) {
+        ASSERT_TRUE(AssetOps::move(*project, abs("assets/physics/Ice.physicsmaterial"), abs("assets/physics/Snow.physicsmaterial")).ok);
+    });
+    EXPECT_TRUE(std::any_of(built.begin(), built.end(), [](const auto& file) { return file.second.find("physics/Snow.physicsmaterial") != std::string::npos; }));
 }
 
 }  // namespace PrefabImportTemplatesTest_cpp
