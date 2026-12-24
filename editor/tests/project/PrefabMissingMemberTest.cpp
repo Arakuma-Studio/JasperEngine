@@ -333,9 +333,11 @@ TEST_F(PrefabMissingMember, AGameObjectMadeInTheReopenedSceneTakesNoKeptId) {
 // What an edit of the instance does with what is kept, and its undo, which brings it all back
 TEST_F(PrefabMissingMember, EditsOfTheInstanceMeanwhile) {
     ASSERT_NO_FATAL_FAILURE(editInstances());
+    const Entity enemy = named("Enemy");
+    ASSERT_NO_FATAL_FAILURE(scale(enemy, 5));   // what Apply All has to apply
+    ASSERT_NO_FATAL_FAILURE(save());
     const std::string there = withoutEnemysChildren(text(MAIN));
     switchTo(ENEMY, withoutChildren(enemyFile));
-    const Entity enemy = named("Enemy");
     const std::string kept = "scale: [2, 2, 2]";   // Body's override
     ASSERT_NE(there.find(kept), std::string::npos);
     const auto instance = [&]() { return YAML::Dump(Stream::encodeEntity(enemy, scene(), project.get(), sceneProject())); };

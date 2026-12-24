@@ -4096,6 +4096,9 @@ namespace jasperengine::editor{
             std::filesystem::path* resolved = nullptr) const;
         // Every level rooted at `root`, outermost first (one for an original prefab)
         std::vector<PrefabInstanceLevel> getInstanceLevels(SceneProject* sceneProject, Entity root);
+        // The one that keeps the place of a GameObject added below one its prefab does not have now
+        // (Prefab::Instance::unusedParents), while it is below that instance's root; no instance when none does
+        PrefabInstanceLevel findUnusedParentLevel(SceneProject* sceneProject, Entity entity);
         // The instances nested in an instance of `path`: its variant base level first, then
         // its members that are nested roots (a Missing one without instance)
         std::vector<NestedInstanceLevel> getNestedInstanceLevels(SceneProject* sceneProject, const std::filesystem::path& path,
