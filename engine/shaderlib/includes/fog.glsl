@@ -84,9 +84,23 @@ bool isHeightFog(){
     return heightFog.color_colorMode.w >= 0.0;
 }
 
+#ifdef FOG_TERMS_ONCE
+// A shader that fogs its own fragment on several paths (particles.frag) reads the volumetric fog's slices
+// once, before them: rgb what the height fog adds, a what it lets through
+vec4 fogTerms = vec4(0.0, 0.0, 0.0, 1.0);
+void readFogTerms(){
+    if (isHeightFog())
+        heightFogTerms(gl_FragCoord.xy, heightFogWorldPosition(gl_FragCoord.xy, gl_FragCoord.z), fogTerms.rgb, fogTerms.a);
+}
+#endif
+
 // The fog on a colour at the surface under this fragment whose fog distance is fogDist: a
 // shader drawing onto another surface (a projected decal) passes that surface's
 vec3 getFogColorAtDistance(vec3 color, float fogDist){
+    #ifdef FOG_TERMS_ONCE
+        if (isHeightFog())
+            return color * fogTerms.a + fogTerms.rgb;
+    #endif
     if (isHeightFog())
         return heightFogApply(color, gl_FragCoord.xy, heightFogPositionAtFogDistance(gl_FragCoord.xy, fogDist));
     return distanceFogColorAtDistance(color, fogDist);

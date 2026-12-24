@@ -177,6 +177,11 @@ vec4 heightFogSlice(float index, float slices, vec2 viewUV){
     return texel;
 }
 
+// heightFogSegment's transmittance over [0, t]
+float heightFogTransmittance(vec3 origin, vec3 dir, float t){
+    return max(exp(-heightFogOpticalDepth(origin, dir, 0.0, t)), 1.0 - heightFog.extinction_base_H_maxOpacity.w);
+}
+
 // The volumetric fog of the part [0, t] of this pixel's ray, t within the volumetric distance and
 // analyticT the analytic transmittance there: between two slices it changes as the analytic one
 // does, so an unshadowed fog is the analytic fog
@@ -186,18 +191,45 @@ vec4 heightFogVolumetric(vec3 origin, vec3 dir, vec2 fragCoord, float t, float a
     float index = min(floor(sqrt(clamp(t / distance, 0.0, 1.0)) * slices), slices - 1.0);
     float t0 = distance * (index / slices) * (index / slices);
     float t1 = distance * ((index + 1.0) / slices) * ((index + 1.0) / slices);
-    vec3 unused;
-    float analyticT0;
-    float analyticT1;
-    heightFogSegment(origin, dir, 0.0, t0, unused, analyticT0);
-    heightFogSegment(origin, dir, 0.0, t1, unused, analyticT1);
+    float analyticT0 = heightFogTransmittance(origin, dir, t0);
+    float analyticT1 = heightFogTransmittance(origin, dir, t1);
     float change = analyticT0 - analyticT1;
     float weight = change > 1e-4 ? (analyticT0 - analyticT) / change : (t - t0) / (t1 - t0);
     vec2 viewUV = (fragCoord * heightFog.screenToNdc.xy + heightFog.screenToNdc.zw) * 0.5 + 0.5;
     return mix(heightFogSlice(index, slices, viewUV), heightFogSlice(index + 1.0, slices, viewUV), clamp(weight, 0.0, 1.0));
 }
-#endif
 
+// the fog over a surface at worldPosition that is drawn after the volumetric fog: what it adds and
+// lets through, its near part the volumetric one, as the composite puts it over the opaque surfaces
+void heightFogTerms(vec2 fragCoord, vec3 worldPosition, out vec3 scattering, out float transmittance){
+    scattering = vec3(0.0);
+    transmittance = 1.0;
+    vec3 origin = heightFogRayOrigin(fragCoord);
+    vec3 toSurface = worldPosition - origin;
+    float d = length(toSurface);
+    if (d <= 1e-6)
+        return;
+    vec3 dir = toSurface / d;
+    heightFogSegment(origin, dir, 0.0, d, scattering, transmittance);
+    if (heightFog.horizonRing[2].w == 0.0)
+        return;
+    float t = min(d, heightFog.start_volumetric_maxDist_inscatter.y);
+    float nearTransmittance = heightFogTransmittance(origin, dir, t);
+    vec4 volumetric = heightFogVolumetric(origin, dir, fragCoord, t, nearTransmittance);
+    float k = nearTransmittance > 1e-4 ? clamp(volumetric.a / nearTransmittance, 0.0, 1.0) : 1.0;
+    // (the scattering past t: the same light for the rest of the opacity)
+    float beyond = clamp((nearTransmittance - transmittance) / max(1.0 - transmittance, 1e-6), 0.0, 1.0);
+    scattering = scattering * (beyond * k) + volumetric.rgb;
+    transmittance *= k;
+}
+
+vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
+    vec3 scattering;
+    float transmittance;
+    heightFogTerms(fragCoord, worldPosition, scattering, transmittance);
+    return color * transmittance + scattering;
+}
+#else
 // the fog over a surface at worldPosition seen through this pixel (the whole ray: the
 // volumetric fog's composite replaces its near part, volumetric_composite.frag)
 vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
@@ -218,22 +250,9 @@ vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
         heightFogSegment(origin, dir, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), nearScattering, nearTransmittance);
         scattering = max(scattering - heightFogSunInscatter(dir) * (1.0 - nearTransmittance), vec3(0.0));
     }
-    #if defined(FOG_SLICES) && !defined(FOG_SLICES_OFF)
-        // drawn after the volumetric fog: its near part is the volumetric one, as the composite puts it
-        // over the opaque surfaces
-        if (heightFog.horizonRing[2].w != 0.0){
-            vec3 nearScattering;
-            float nearTransmittance;
-            float t = min(d, heightFog.start_volumetric_maxDist_inscatter.y);
-            heightFogSegment(origin, dir, 0.0, t, nearScattering, nearTransmittance);
-            vec4 volumetric = heightFogVolumetric(origin, dir, fragCoord, t, nearTransmittance);
-            float k = nearTransmittance > 1e-4 ? clamp(volumetric.a / nearTransmittance, 0.0, 1.0) : 1.0;
-            scattering = max(scattering - nearScattering, vec3(0.0)) * k + volumetric.rgb;
-            transmittance *= k;
-        }
-    #endif
     return color * transmittance + scattering;
 }
+#endif
 
 // how much of the fog colour a sky pixel in direction dir takes: all of it below the
 // horizon, none above the sky fill angle, at most horizonRing[0].w

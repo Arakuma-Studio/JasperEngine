@@ -1395,6 +1395,7 @@ TEST_F(AtmosphereGpu, AShaderWithoutATextureLeftKeepsTheAnalyticFog){
         material.shader = "shaders/Crowded";
         pane.setMaterial(material);
         pane.setTransparent(true);
+        ASSERT_TRUE(render());
         int x = 0, y = 0;
         ASSERT_TRUE(project(camera, Vector3(0.0f, 2.5f, -3.0f), x, y));
         auto centre = [&](AtmosphereQuality quality){
@@ -1519,18 +1520,38 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     for (int c = 0; c < 3; c++)
         ASSERT_GT(before[c], 20) << "channel " << c;
     EXPECT_GE(batchedBefore, 6u);
-    for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::OFF, AtmosphereQuality::HIGH, AtmosphereQuality::LOW}){
-        Engine::setAtmosphereQuality(quality);
-        for (int frame = 0; frame < 30; frame++){
+    // the frames after a change without the pane, the outline and the sprites
+    auto missing = [&](){
+        std::array<int, 3> frames = {0, 0, 0};
+        for (int frame = 0; frame < 30 || (frame < 3000 && !renderSystem().isAllLoaded()); frame++){
             GpuEnvironment::drawFrames(1);
             const std::array<int, 3> now = counts();
             for (int c = 0; c < 3; c++)
-                EXPECT_GE(now[c], before[c] / 2) << AtmosphereTiers::getName(quality) << " frame " << frame << " channel " << c;
+                frames[c] += now[c] < before[c] / 2;
         }
+        return frames;
+    };
+    const std::array<int, 3> none = {0, 0, 0};
+    for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::OFF, AtmosphereQuality::HIGH, AtmosphereQuality::LOW}){
+        Engine::setAtmosphereQuality(quality);
+        EXPECT_EQ(missing(), none) << AtmosphereTiers::getName(quality);
         ASSERT_TRUE(render());
         GpuEnvironment::drawFrames(2);
         EXPECT_EQ(ranFogSlices(info()), quality == AtmosphereQuality::MEDIUM || quality == AtmosphereQuality::HIGH) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(batched(), batchedBefore) << AtmosphereTiers::getName(quality);
+    }
+    // Volumetric loads every mesh again. An outline and a batch miss the frame their pipeline is made in,
+    // whatever the fog: with the slices' variant to build too, not one more
+    Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
+    ASSERT_TRUE(render());
+    for (bool volumetric : {false, true}){
+        fog.setVolumetric(volumetric);
+        const std::array<int, 3> frames = missing();
+        std::printf("[atmosphere] volumetric %d: %d frames without the pane, %d without the outline, %d without the sprites\n", (int)volumetric,
+                    frames[0], frames[1], frames[2]);
+        EXPECT_EQ(frames[0], 0) << volumetric;
+        EXPECT_LE(frames[1], 1) << volumetric;
+        EXPECT_LE(frames[2], 1) << volumetric;
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
