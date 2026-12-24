@@ -16,6 +16,7 @@
 #include "texture/TextureData.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "widget/ColorMath.h"
@@ -208,8 +209,10 @@ void ProjectHubWindow::show() {
             !import.running()) {
             close();
         }
+        // the pages beside the page, or in a narrow window as a row over it
+        navigationOnTop = ImGui::GetContentRegionAvail().x < responsive::em(50.0f);
         drawNavigation();
-        ImGui::SameLine();
+        if (!navigationOnTop) ImGui::SameLine();
         ImGui::BeginChild("##hubPage", ImVec2(0, 0), ImGuiChildFlags_Borders);
         switch (page) {
             case Page::Projects: drawProjects(); break;
@@ -222,17 +225,49 @@ void ProjectHubWindow::show() {
     ImGui::End();
 }
 
+namespace {
+
+    struct NavigationItem {
+        const char* label;
+        ProjectHubWindow::Page page;
+    };
+    constexpr NavigationItem kNavigation[] = {{ICON_FA_FOLDER_OPEN "  Projects", ProjectHubWindow::Page::Projects},
+                                              {ICON_FA_PLUS "  New Project", ProjectHubWindow::Page::NewProject},
+                                              {ICON_FA_FOLDER "  Open", ProjectHubWindow::Page::Open},
+                                              {ICON_FA_DOWNLOAD "  Import", ProjectHubWindow::Page::Import}};
+
+}
+
+void ProjectHubWindow::drawNavigationRow() {
+    responsive::Flow row;
+    for (const NavigationItem& item : kNavigation) {
+        const bool current = page == item.page;
+        row.nextButton(item.label);
+        if (current) {
+            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::Selection);
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Theme::Colors::Selection);
+        }
+        if (ImGui::Button(item.label)) page = item.page;
+        if (current) ImGui::PopStyleColor(2);
+        UIProbe::item("hub.page." + std::to_string((int)item.page));
+    }
+    if (actions.hasProject && actions.hasProject()) {
+        const char* back = ICON_FA_ARROW_LEFT "  Back to Project (Esc)";
+        row.nextButton(back);
+        if (ImGui::Button(back)) close();
+    }
+}
+
 void ProjectHubWindow::drawNavigation() {
+    if (navigationOnTop) {
+        drawNavigationRow();
+        return;
+    }
     ImGui::BeginChild("##hubNavigation", ImVec2(Theme::dpi(190.0f), 0), ImGuiChildFlags_Borders);
     ImGui::TextUnformatted("JasperEngine");
     ImGui::TextDisabled("Project Hub");
     ImGui::Separator();
-    struct Item {
-        const char* label;
-        Page page;
-    };
-    for (const Item& item : {Item{ICON_FA_FOLDER_OPEN "  Projects", Page::Projects}, Item{ICON_FA_PLUS "  New Project", Page::NewProject},
-                             Item{ICON_FA_FOLDER "  Open", Page::Open}, Item{ICON_FA_DOWNLOAD "  Import", Page::Import}}) {
+    for (const NavigationItem& item : kNavigation) {
         if (ImGui::Selectable(item.label, page == item.page, 0, ImVec2(0, ImGui::GetFrameHeight()))) page = item.page;
         UIProbe::item("hub.page." + std::to_string((int)item.page));
     }
@@ -293,13 +328,32 @@ void ProjectHubWindow::drawLeftovers() {
 
 void ProjectHubWindow::drawProjects() {
     ImGui::TextUnformatted("Projects");
-    ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+    responsive::Flow header;
+    const float searchWidth = header.fieldWidth(Theme::dpi(260.0f));
+    header.next(searchWidth);
+    ImGui::SetNextItemWidth(searchWidth);
+    // over an open project the keys stay free: Esc goes back to it
+    if (ImGui::IsWindowAppearing() && !(actions.hasProject && actions.hasProject())) ImGui::SetKeyboardFocusHere();
     ImGui::InputTextWithHint("##hubSearch", ICON_FA_MAGNIFYING_GLASS " Search", search.data(), search.size());
-    ImGui::SameLine();
+    // Enter in the search opens the project picked in the list: the first one, or the arrows' pick
+    const bool searching = ImGui::IsItemFocused();
     static const char* const kSorts[] = {"Last Opened", "Name"};
     int sortIndex = (int)sort;
-    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    const float sortWidth = header.fieldWidth(Theme::dpi(130.0f));
+    header.next(sortWidth);
+    ImGui::SetNextItemWidth(sortWidth);
     if (ImGui::Combo("##hubSort", &sortIndex, kSorts, 2)) sort = (hub::recent::Sort)sortIndex;
+    // a folder with a project.yaml, from here too (Unity Hub's Add)
+    const char* add = ICON_FA_FOLDER_OPEN " Add from Disk...";
+    header.nextButton(add);
+    if (ImGui::Button(add)) {
+        const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(defaultLocation()), FILE_DIALOG_ALL, true);
+        if (!picked.empty()) {
+            openFolder(FileUtils::pathFromUtf8(picked));
+            projectsMessage = openMessage;
+        }
+    }
+    ImGui::SetItemTooltip("Open a project's folder and keep it in this list");
     if (!projectsMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), projectsMessage.c_str());
     ImGui::Separator();
     drawLeftovers();
@@ -307,23 +361,44 @@ void ProjectHubWindow::drawProjects() {
     std::vector<hub::RecentProject> records = AppSettings::getRecentProjectRecords();
     const std::vector<hub::RecentProject> rows = hub::recent::listed(records, sort, search.data());
     if (rows.empty()) {
-        textfit::wrappedDisabled(records.empty() ? "No recent projects: make one in New Project, or Open or Import one." : "No project matches.");
+        if (records.empty()) {
+            const int pressed = responsive::emptyState(ICON_FA_FOLDER_OPEN, "No projects yet", "Start from a template, or bring one you have.",
+                                                       {"New Project", "Open", "Import"});
+            if (pressed >= 0) page = pressed == 0 ? Page::NewProject : pressed == 1 ? Page::Open : Page::Import;
+        } else if (responsive::emptyState(ICON_FA_MAGNIFYING_GLASS, "No project matches", nullptr, {"Clear Search"}) == 0) {
+            search[0] = '\0';
+        }
         return;
     }
     const auto now = std::chrono::system_clock::now();
-    const float thumbWidth = Theme::dpi(160.0f), thumbHeight = Theme::dpi(90.0f);
+    // the list with the keys, while the search has the caret
+    if (searching && ImGui::IsKeyPressed(ImGuiKey_DownArrow)) pickedProject++;
+    if (searching && ImGui::IsKeyPressed(ImGuiKey_UpArrow)) pickedProject--;
+    pickedProject = std::clamp(pickedProject, 0, (int)rows.size() - 1);
+    const bool enter = searching && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    // the picture gives way to the names in a narrow page
+    const float pageWidth = ImGui::GetContentRegionAvail().x;
+    const float thumbWidth = std::floor(std::min(Theme::dpi(160.0f), pageWidth * 0.25f)), thumbHeight = std::floor(thumbWidth * 9.0f / 16.0f);
     const float pinWidth = ImGui::CalcTextSize(ICON_FA_THUMBTACK).x + 2.0f * ImGui::GetStyle().FramePadding.x;
     // the row holds the thumbnail and its three lines of text, whichever is taller
-    const float rowHeight = std::max(thumbHeight, 3.0f * ImGui::GetTextLineHeightWithSpacing());
+    const float textRows = 3.0f * ImGui::GetTextLineHeightWithSpacing();
+    // a missing project's two buttons go under its text when they would leave the name no room
+    const float missingButtons = textfit::buttonWidth("Locate...") + textfit::buttonWidth("Remove from List") + 2.0f * ImGui::GetStyle().ItemSpacing.x;
+    const bool buttonsBelow = pageWidth - thumbWidth - missingButtons < responsive::em(16.0f);
     bool changed = false;
+    int index = -1;
     for (const hub::RecentProject& project : rows) {
+        index++;
         std::error_code ec;
         const bool missing = !fs::exists(project.path / "project.yaml", ec);
+        const float rowHeight = std::max(thumbHeight, textRows + (missing && buttonsBelow ? ImGui::GetTextLineHeightWithSpacing() : 0.0f));
         ImGui::PushID(project.path.generic_string().c_str());
         const ImVec2 rowMin = ImGui::GetCursorScreenPos();
-        const bool clicked = ImGui::Selectable("##row", false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
+        const bool clicked = ImGui::Selectable("##row", index == pickedProject, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap,
                                                ImVec2(0, rowHeight + ImGui::GetStyle().ItemSpacing.y));
-        const bool open = clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+        if (clicked) pickedProject = index;
+        if (index == pickedProject && searching && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))) ImGui::SetScrollHereY();
+        const bool open = (clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) || (enter && index == pickedProject);
         if (ImGui::BeginPopupContextItem("##projectMenu")) {
             if (ImGui::MenuItem(
 #ifdef __APPLE__
@@ -356,26 +431,30 @@ void ProjectHubWindow::drawProjects() {
         } else {
             const ImVec2 at = ImGui::GetCursorScreenPos();
             ImGui::GetWindowDrawList()->AddRectFilled(at, ImVec2(at.x + thumbWidth, at.y + thumbHeight), IM_COL32(45, 45, 50, 255), 4.0f);
+            // no picture yet (it is taken when the project is saved): an icon, not an empty box
+            const ImVec2 icon = ImGui::CalcTextSize(ICON_FA_CUBE);
+            ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + (thumbWidth - icon.x) * 0.5f, at.y + (thumbHeight - icon.y) * 0.5f),
+                                                ImGui::GetColorU32(ImGuiCol_TextDisabled), ICON_FA_CUBE);
             ImGui::Dummy(ImVec2(thumbWidth, thumbHeight));
         }
         ImGui::SameLine();
         // the text keeps clear of the buttons at the row's end: a long name or path ends with an
         // ellipsis (the whole of it in a tooltip) instead of running under them
         const ImGuiStyle& style = ImGui::GetStyle();
-        const float buttons = missing ? ImGui::CalcTextSize("Locate...").x + ImGui::CalcTextSize("Remove from List").x + 4.0f * style.FramePadding.x +
-                                            2.0f * style.ItemSpacing.x
-                                      : pinWidth + style.ItemSpacing.x;
+        const float buttons = !missing ? pinWidth + style.ItemSpacing.x : buttonsBelow ? 0.0f : missingButtons;
         const float textWidth = std::max(Theme::dpi(40.0f), ImGui::GetContentRegionAvail().x - buttons);
+        const float textX = ImGui::GetCursorScreenPos().x;
         ImGui::BeginGroup();
         textfit::text((std::string(project.pinned ? ICON_FA_THUMBTACK " " : "") + project.name).c_str(), textWidth);
         ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
-        textfit::text(FileUtils::pathToUtf8(project.path).c_str(), textWidth);
+        responsive::pathText(FileUtils::pathToUtf8(project.path).c_str(), textWidth);
         textfit::text(missing ? "Missing: moved or deleted" : hub::recent::openedAgo(project.lastOpened, now).c_str(), textWidth);
         ImGui::PopStyleColor();
         ImGui::EndGroup();
         if (missing) {
             ImGui::EndDisabled();
-            ImGui::SameLine();
+            if (buttonsBelow) ImGui::SetCursorScreenPos(ImVec2(textX, rowMin.y + textRows));
+            else ImGui::SameLine();
             if (ImGui::SmallButton("Locate...")) {
                 const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(project.path.parent_path()), FILE_DIALOG_ALL, true);
                 if (!picked.empty()) {
@@ -402,10 +481,13 @@ void ProjectHubWindow::drawProjects() {
             }
             if (ImGui::IsItemHovered()) ImGui::SetTooltip(project.pinned ? "Unpin" : "Pin to the top");
         }
+        // the next row starts under this one, whatever it held
+        ImGui::SetCursorScreenPos(ImVec2(rowMin.x, rowMin.y + rowHeight + 2.0f * ImGui::GetStyle().ItemSpacing.y));
         ImGui::PopID();
         if (open && !missing && actions.openProject) actions.openProject(project.path, false);
         if (changed) break;
     }
+    ImGui::Dummy(ImVec2(0.0f, 0.0f));
     if (changed) AppSettings::setRecentProjectRecords(records);
 }
 
@@ -419,6 +501,16 @@ void ProjectHubWindow::drawNewProject() {
     }
     ImGui::TextUnformatted("New Project");
     ImGui::Separator();
+    // the cards scroll, the name, the place and Create stay in view (all of it scrolls when the window is
+    // too short for both)
+    const float footer = createHeight > 0.0f ? createHeight : ImGui::GetFrameHeightWithSpacing() * 8.0f;
+    const float cardsHeight = ImGui::GetContentRegionAvail().y - footer;
+    const bool split = cardsHeight >= responsive::em(12.0f);
+    if (split) {
+        // as tall as its cards, so the fields follow them on a tall screen
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, cardsHeight));
+        ImGui::BeginChild("##hubCards", ImVec2(0.0f, 0.0f), ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AutoResizeY);
+    }
     for (int section = 0; section < 2; section++) {
         const bool builtIn = section == 0;
         std::vector<const hub::ProjectTemplate*> shown;
@@ -477,6 +569,8 @@ void ProjectHubWindow::drawNewProject() {
         ImGui::SetCursorScreenPos(origin);
         ImGui::Dummy(grid.size);
     }
+    if (split) ImGui::EndChild();
+    const float createTop = ImGui::GetCursorPosY();
     ImGui::Separator();
     ImGui::TextUnformatted("Project Name");
     ImGui::SetNextItemWidth(std::min(Theme::dpi(320.0f), ImGui::GetContentRegionAvail().x));
@@ -521,7 +615,7 @@ void ProjectHubWindow::drawNewProject() {
         textfit::wrappedDisabled("The art's resolution; the window opens at 4x.");
     }
     if (!problem.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), problem.c_str());
-    else textfit::wrappedDisabled(FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str());
+    else responsive::pathText(FileUtils::pathToUtf8(parent / hub::folderName(projectName.data())).c_str(), 0.0f, true);
     ImGui::BeginDisabled(!problem.empty() || !chosen);
     if (ImGui::Button("Create", ImVec2(Theme::dpi(120.0f), 0)) && chosen && actions.createProject) {
         std::error_code ec;
@@ -536,6 +630,7 @@ void ProjectHubWindow::drawNewProject() {
     }
     ImGui::EndDisabled();
     if (!createMessage.empty()) textfit::wrappedColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), createMessage.c_str());
+    createHeight = ImGui::GetCursorPosY() - createTop;
 }
 
 void ProjectHubWindow::openFolder(const fs::path& dir) {

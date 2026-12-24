@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT
 
 #include "CrashReportsWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
+#include "window/widget/FitTable.h"
+#include "external/IconsFontAwesome6.h"
 #include "Theme.h"
 
 #include "AppSettings.h"
@@ -19,7 +22,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cfloat>
 #include <fstream>
+#include <iterator>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -35,6 +40,11 @@ namespace {
             if (kind == kCrashReportKinds[i]) return kCrashReportKindLabels[i];
         }
         return kind.c_str();
+    }
+
+    // "2026-11-05T13:05:00Z" -> "2026-11-05 13:05" (the row's tooltip has it whole)
+    std::string crashShortTime(const std::string& iso) {
+        return iso.size() >= 16 && iso[10] == 'T' ? iso.substr(0, 10) + " " + iso.substr(11, 5) : iso;
     }
 
     std::string crashCountList(const std::map<std::string, size_t>& counts) {
@@ -233,12 +243,16 @@ std::string CrashReportsWindow::symbolicateCommand() const {
 }
 
 void CrashReportsWindow::drawToolbar() {
+    responsive::Flow row;
+    row.nextText("Folder");
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Folder");
-    ImGui::SameLine();
     const std::string preview = folder.empty() ? std::string("Editor Reports") : FileUtils::pathToUtf8(folder);
-    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x * 0.35f, ImGui::GetFontSize() * 24.0f));
-    if (ImGui::BeginCombo("##crash_reports_folder", preview.c_str())) {
+    const float folderWidth = row.fieldWidth(responsive::em(folder.empty() ? 9.0f : 16.0f));
+    row.next(folderWidth);
+    ImGui::SetNextItemWidth(folderWidth);
+    const float previewRoom = folderWidth - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x;
+    if (ImGui::BeginCombo("##crash_reports_folder", responsive::middle(preview, previewRoom).c_str())) {
         if (ImGui::Selectable("Editor Reports", folder.empty()) && !folder.empty()) {
             folder.clear();
             saveLocations();
@@ -247,95 +261,114 @@ void CrashReportsWindow::drawToolbar() {
         ImGui::EndCombo();
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", FileUtils::pathToUtf8(shownFolder).c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Open Folder...")) {
-        const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(folder.empty() ? shownFolder : folder), FILE_DIALOG_ALL, true);
-        if (!picked.empty()) {
-            folder = FileUtils::pathFromUtf8(picked);
-            saveLocations();
-            selectedId.clear();
-            selectedKey.clear();
-            refresh();
-        }
-    }
+    row.nextButton("Open Folder...");
+    if (ImGui::Button("Open Folder...")) pickFolder();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("A game's reports root pulled from a device (it holds <yyyymmddThhmmssZ>-<pid> folders)");
-    ImGui::SameLine();
+    row.nextCheckbox("Group Similar");
     ImGui::Checkbox("Group Similar", &groupSimilar);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("One row per signature: the kind, the signal and the first 3 frames of the game");
-    ImGui::SameLine();
-    if (ImGui::Button("Kinds")) ImGui::OpenPopup("##crash_reports_kinds");
+    // the button says when some are left out
+    const bool someHidden = std::find(std::begin(kindShown), std::end(kindShown), false) != std::end(kindShown);
+    const char* kinds = someHidden ? ICON_FA_FILTER " Kinds" : "Kinds";
+    row.nextButton(kinds);
+    if (ImGui::Button(kinds)) ImGui::OpenPopup("##crash_reports_kinds");
+    ImGui::SetItemTooltip(someHidden ? "The kinds of report listed: some are left out" : "The kinds of report listed");
     if (ImGui::BeginPopup("##crash_reports_kinds")) {
         for (size_t i = 0; i < 4; i++) ImGui::Checkbox(kCrashReportKindLabels[i], &kindShown[i]);
         ImGui::EndPopup();
     }
+    const float refreshWidth = textfit::buttonWidth("Refresh") + ImGui::GetStyle().ItemSpacing.x;
+    row.next(responsive::em(8.0f) + refreshWidth);
+    ImGui::SetNextItemWidth(std::max(responsive::em(3.0f), std::min(ImGui::GetContentRegionAvail().x - refreshWidth, responsive::em(24.0f))));
+    ImGui::InputTextWithHint("##crash_reports_search", ICON_FA_MAGNIFYING_GLASS " Search", search, sizeof(search));
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(std::max(ImGui::GetFontSize() * 6.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Refresh").x -
-                                                                       ImGui::GetStyle().FramePadding.x * 2.0f - ImGui::GetStyle().ItemSpacing.x));
-    // Refresh goes to the next line in a window too narrow for it beside the search
-    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x;
-    ImGui::InputTextWithHint("##crash_reports_search", "Search", search, sizeof(search));
-    textfit::flowNext(textfit::buttonWidth("Refresh"), right);
     if (ImGui::Button("Refresh")) refresh();
 }
 
-void CrashReportsWindow::drawTable(const std::vector<Row>& shown) {
-    const float height = std::max(ImGui::GetFontSize() * 6.0f, ImGui::GetContentRegionAvail().y * 0.45f);
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Resizable |
-                                  ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingFixedFit;
-    if (!ImGui::BeginTable("##crash_reports_table", 8, flags, ImVec2(0.0f, height))) return;
-    const float timeWidth = ImGui::CalcTextSize("2026-11-05T13:05:00Z").x;
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Kind", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Abnormal Exit").x);
-    ImGui::TableSetupColumn(groupSimilar ? "Signature" : "Reason", ImGuiTableColumnFlags_WidthStretch, 4.0f);
-    ImGui::TableSetupColumn("Version", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("Platform", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-    ImGui::TableSetupColumn("Count", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Count").x);
-    ImGui::TableSetupColumn("First Seen", ImGuiTableColumnFlags_WidthFixed, timeWidth);
-    ImGui::TableSetupColumn("Last Seen", ImGuiTableColumnFlags_WidthFixed, timeWidth);
-    ImGui::TableSetupColumn("Handled", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Handled").x);
-    ImGui::TableHeadersRow();
-    for (const Row& row : shown) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        const std::string label = row.kind + "##row_" + row.key;
-        if (ImGui::Selectable(label.c_str(), row.key == selectedKey, ImGuiSelectableFlags_SpanAllColumns)) select(row);
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.text.c_str());
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", row.text.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.versions.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.platforms.c_str());
-        ImGui::TableNextColumn();
-        ImGui::Text("%zu", row.count);
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.firstSeen.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.lastSeen.c_str());
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(row.handled.c_str());
-    }
-    ImGui::EndTable();
+void CrashReportsWindow::pickFolder() {
+    const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(folder.empty() ? shownFolder : folder), FILE_DIALOG_ALL, true);
+    if (picked.empty()) return;
+    folder = FileUtils::pathFromUtf8(picked);
+    saveLocations();
+    selectedId.clear();
+    selectedKey.clear();
+    refresh();
 }
 
-void CrashReportsWindow::drawDetail() {
+void CrashReportsWindow::drawTable(const std::vector<Row>& shown) {
+    if (shown.empty()) {
+        textfit::wrappedDisabled("No report matches the search and the kinds.");
+        return;
+    }
+    // a group's count says how much it hurts; one report's is always 1
+    FitTable table("##crash_reports_list", {{"Kind", 6.5f, 70},
+                                            {groupSimilar ? "Signature" : "Reason", 12.0f, FitTable::MAIN},
+                                            {"Version", 7.0f, 40},
+                                            {"Platform", 7.0f, 20},
+                                            {"Count", 3.0f, groupSimilar ? 60 : 5},
+                                            {"First Seen", 8.5f, 10},
+                                            {"Last Seen", 8.5f, 50},
+                                            {"Handled", 4.5f, 30}});
+    if (!table.begin(ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) return;
+    for (const Row& row : shown) {
+        table.nextRow([&](int column) -> std::string {
+            switch (column) {
+                case 0: return row.kind;
+                case 2: return row.versions;
+                case 3: return row.platforms;
+                case 4: return groupSimilar ? std::to_string(row.count) : std::string();
+                case 5: return row.firstSeen;
+                case 6: return row.lastSeen;
+                case 7: return row.handled;
+                default: return row.text;
+            }
+        });
+        // the row's click, in the first column there is
+        const std::string id = "row_" + row.key;
+        const bool kind = ImGui::TableNextColumn();
+        if (kind && ImGui::Selectable((row.kind + "##" + id).c_str(), row.key == selectedKey, ImGuiSelectableFlags_SpanAllColumns)) select(row);
+        ImGui::TableNextColumn();
+        if (!kind) {
+            if (ImGui::Selectable(FitTable::label(row.text, ImGui::GetContentRegionAvail().x, id).c_str(), row.key == selectedKey, ImGuiSelectableFlags_SpanAllColumns)) select(row);
+        } else {
+            table.text(row.text);
+        }
+        if (ImGui::TableNextColumn()) table.text(row.versions);
+        if (ImGui::TableNextColumn()) table.text(row.platforms);
+        if (ImGui::TableNextColumn()) ImGui::Text("%zu", row.count);
+        for (const std::string& time : {row.firstSeen, row.lastSeen}) {
+            if (!ImGui::TableNextColumn()) continue;
+            ImGui::TextUnformatted(crashShortTime(time).c_str());
+            if (!table.anyLeftOut() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", time.c_str());
+        }
+        if (ImGui::TableNextColumn()) ImGui::TextUnformatted(row.handled.c_str());
+    }
+    table.end();
+}
+
+void CrashReportsWindow::drawActions() {
     const diag::crash::ReportInfo* report = selectedReport();
-    ImGui::BeginDisabled(report == nullptr);
+    // always there, greyed out until a report is selected: one sees what a report offers
+    const char* none = reports.empty() ? "There is no report" : "Select a report first";
+    responsive::Flow row;
+    ImGui::BeginDisabled(!report);
+    row.nextButton("Show in Folder");
     if (ImGui::Button("Show in Folder") && report) EditorSettingsWindow::openInFileManager(report->folder);
-    ImGui::SameLine();
+    row.nextButton("Copy Path");
     if (ImGui::Button("Copy Path") && report) ImGui::SetClipboardText(FileUtils::pathToUtf8(report->folder).c_str());
-    ImGui::SameLine();
-    ImGui::BeginDisabled(report && unhandledSelection().empty());
+    row.nextButton("Mark Handled");
+    const bool handled = report && unhandledSelection().empty();
+    ImGui::BeginDisabled(handled);
     if (ImGui::Button("Mark Handled")) markHandled();
     ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Writes `handled` in the report's folder: it is not offered again");
-    ImGui::SameLine();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", !report ? none : handled ? "Handled already" : "Writes `handled` in the report's folder: it is not offered again");
+    row.nextButton("Copy Symbolicate Command");
     if (ImGui::Button("Copy Symbolicate Command")) ImGui::SetClipboardText(symbolicateCommand().c_str());
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        ImGui::SetTooltip("tools/crash/symbolicate.py --group names the frames from your build's symbols");
+        ImGui::SetTooltip("%s", report ? "tools/crash/symbolicate.py --group names the frames from your build's symbols" : none);
     }
-    ImGui::SameLine();
+    row.nextButton("Symbols Folder...");
     if (ImGui::Button("Symbols Folder...")) {
         const std::string picked = FileDialogs::openFileDialog(FileUtils::pathToUtf8(symbols), FILE_DIALOG_ALL, true);
         if (!picked.empty()) {
@@ -347,8 +380,13 @@ void CrashReportsWindow::drawDetail() {
         ImGui::SetTooltip("%s", symbols.empty() ? "The symbols Copy Symbolicate Command names: a release's symbols/ folder"
                                                 : FileUtils::pathToUtf8(symbols).c_str());
     }
+}
+
+void CrashReportsWindow::drawDetail() {
+    drawActions();
+    const diag::crash::ReportInfo* report = selectedReport();
     if (!report) {
-        ImGui::TextDisabled("Select a report.");
+        textfit::wrappedDisabled("Select a report to read it.");
         return;
     }
     if (!ImGui::BeginTabBar("##crash_reports_tabs")) return;
@@ -358,7 +396,7 @@ void CrashReportsWindow::drawDetail() {
         if (!ImGui::BeginTabItem(tab.label)) continue;
         const std::string& text = fileText(tab.file);
         if (ImGui::BeginChild("##crash_report_text", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar)) {
-            if (text.empty()) ImGui::TextDisabled("This report has no %s.", tab.file == std::string("Report") ? "report file" : tab.file);
+            if (text.empty()) ImGui::TextWrapped("This report has no %s.", tab.file == std::string("Report") ? "report file" : tab.file);
             else ImGui::TextUnformatted(text.data(), text.data() + text.size());
         }
         ImGui::EndChild();
@@ -371,7 +409,7 @@ void CrashReportsWindow::drawDetail() {
         if (render && render->isCreated()) {
             // fit, keeping the aspect
             const ImVec2 room = ImGui::GetContentRegionAvail();
-            const float scale = std::min(room.x / static_cast<float>(image->width), room.y / static_cast<float>(image->height));
+            const float scale = std::min(std::max(room.x, 1.0f) / static_cast<float>(image->width), room.y / static_cast<float>(image->height));
             const ImVec2 size(std::max(1.0f, image->width * scale), std::max(1.0f, image->height * scale));
             if (ImGui::ImageButton("##crash_report_screenshot", ImTextureRef(Backend::getImGuiTexture(render)), size)) {
                 EditorSettingsWindow::openInFileManager(file);
@@ -401,14 +439,26 @@ void CrashReportsWindow::show() {
         refresh();
     }
     drawToolbar();
-    if (!error.empty()) ImGui::TextDisabled("%s", error.c_str());
+    if (!error.empty()) textfit::wrappedColored(Theme::Colors::WarningText, error.c_str());
     const std::vector<Row> shown = rows();
-    if (reports.empty() && error.empty()) {
-        ImGui::TextDisabled("No reports in %s.", FileUtils::pathToUtf8(shownFolder).c_str());
-    } else {
-        drawTable(shown);
+    if (reports.empty()) {
+        drawActions();
+        const std::string where = "The editor and the games it plays write one here when they crash or hang: " + FileUtils::pathToUtf8(shownFolder) +
+                                  ". A game's own reports can be read from a folder.";
+        if (error.empty() && responsive::emptyState(ICON_FA_CIRCLE_CHECK, "No crash reports", where.c_str(), {"Open Reports Folder..."}) == 0) pickFolder();
+        ImGui::End();
+        return;
     }
-    ImGui::Separator();
-    drawDetail();
+    // the list over the report; beside it in a window too short for both
+    const bool shortWindow = ImGui::GetContentRegionAvail().y < responsive::em(18.0f);
+    responsive::Split split("##crash_reports_panes", &listShare, &shownPane, "Reports", "Selected Report",
+                            ImVec2(shortWindow ? responsive::em(20.0f) : FLT_MAX * 0.25f, responsive::em(6.0f)),
+                            ImVec2(responsive::em(24.0f), responsive::em(10.0f)), 0.0f, ImGuiChildFlags_None, 0.42f);
+    const std::string before = selectedKey;
+    if (split.beginFirst()) drawTable(shown);
+    split.endFirst();
+    if (split.mode() == responsive::Panes::Tabs && selectedKey != before) shownPane = 1;
+    if (split.beginSecond()) drawDetail();
+    split.endSecond();
     ImGui::End();
 }

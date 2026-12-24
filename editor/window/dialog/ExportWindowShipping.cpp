@@ -9,6 +9,9 @@
 
 #include "ExportWindow.h"
 #include "util/TextFit.h"
+#include "util/Responsive.h"
+#include "DialogFrame.h"
+#include "SettingsCategoryList.h"
 
 #include "AppSettings.h"
 #include "bundle/ContentProtection.h"
@@ -49,9 +52,9 @@ namespace {
     void beginRow(const char* label) {
         ImGui::TableNextRow(ImGuiTableRowFlags_None, ImGui::GetFrameHeight());
         ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableNextColumn();
+        if (!settingsui::rowsStacked()) ImGui::AlignTextToFramePadding();
+        if (*label) textfit::text(label, ImGui::GetContentRegionAvail().x);
+        settingsui::valueColumn();
     }
 
     const ImVec4 okColor(0.3f, 1.0f, 0.3f, 1.0f);
@@ -275,16 +278,18 @@ void ExportWindow::drawPlayerRows() {
     int methodIndex = 0;
     for (int i = 0; i < 3; i++)
         if (m_project->getBuildMethod() == methodNames[i]) methodIndex = i;
-    const float comboWidth = Theme::dpi(110.0f);
-    ImGui::SetNextItemWidth(comboWidth);
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(110.0f)));
     if (ImGui::Combo("##BuildMethod", &methodIndex, methodLabels, 3)) {
         m_project->setBuildMethod(methodNames[methodIndex]);
         m_projectSettingsDirty = true;
         saveCurrentSettingsToProject();
         refreshPlayerState();
     }
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
+    // what it chose: beside the list while a few words fit, else under it, wrapped
+    if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 22.0f) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+    }
     if (m_methodChoice.method == BuildMethod::Prebuilt) {
         ImGui::TextUnformatted("Prebuilt player (no compiler needed)");
     } else if (target == ShipPlatform::Android) {
@@ -296,7 +301,7 @@ void ExportWindow::drawPlayerRows() {
         std::string all;
         for (const std::string& r : m_methodChoice.reasons) all += "- " + r + "\n";
         ImGui::SetItemTooltip("%s", all.c_str());
-        ImGui::SameLine();
+        settingsui::sameLineForButton("Export as project");
         if (ImGui::SmallButton("Export as project")) selectPlatform(m_platform, false);
         ImGui::SetItemTooltip("Writes the Android Studio project instead (Build Type: C++ Source Project).");
     } else {
@@ -398,7 +403,7 @@ void ExportWindow::drawPlayerRows() {
         ImGui::AlignTextToFramePadding();
         if (android.keystorePath.empty()) ImGui::TextDisabled("Debug keystore (testing only)");
         else ImGui::Text("%s (%s)", android.keystorePath.string().c_str(), android.keystoreAlias.c_str());
-        ImGui::SameLine();
+        settingsui::sameLineForButton("Keystore...");
         if (ImGui::SmallButton("Keystore...")) {
             m_playerSettingsRequested = true;
             m_isOpen = false;
@@ -419,8 +424,8 @@ void ExportWindow::drawPlayerRows() {
                     ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " %s: Installed%s", probe.displayName.c_str(), probe.pinned ? "" : " (unpinned)");
                 } else {
                     ImGui::TextColored(warningColor, ICON_FA_CIRCLE_XMARK " %s", probe.displayName.c_str());
-                    ImGui::SameLine();
                     const std::string label = probe.downloadBytes ? "Install (" + megabytes(probe.downloadBytes) + ")" : std::string("Install");
+                    settingsui::sameLineForButton(label.c_str());
                     ImGui::BeginDisabled(toolchains::ToolchainInstallTask::get().running());
                     if (ImGui::SmallButton(label.c_str())) {
                         // the editor's one install (its licence dialog and progress), then the checklist again
@@ -474,7 +479,7 @@ void ExportWindow::drawRuntimeDownload() {
         const uint64_t received = m_download->received.load();
         const float fraction = m_download->size ? std::min(1.0f, float(double(received) / double(m_download->size))) : 0.0f;
         const std::string overlay = megabytes(received) + (m_download->size ? " / " + megabytes(m_download->size) : std::string());
-        ImGui::ProgressBar(m_download->size ? fraction : -1.0f * float(ImGui::GetTime()), ImVec2(-Theme::dpi(80.0f), 0), overlay.c_str());
+        ImGui::ProgressBar(m_download->size ? fraction : -1.0f * float(ImGui::GetTime()), ImVec2(-textfit::buttonWidth("Cancel") - ImGui::GetStyle().ItemSpacing.x, 0), overlay.c_str());
         ImGui::SameLine();
         if (ImGui::Button("Cancel##RuntimeDownload")) m_download->cancel.store(true);
         Backend::getApp().requestRedraw();
@@ -487,6 +492,7 @@ void ExportWindow::drawRuntimeDownload() {
             if (m_download->failed) Out::error("Player runtime %s: %s", m_download->id.c_str(), m_download->message.c_str());
             else Out::info("Installed player runtime %s", m_download->id.c_str());
         }
+        m_platformRuntimesRead = false;
         refreshPlayerState();
     }
     ImGui::AlignTextToFramePadding();
@@ -498,7 +504,6 @@ void ExportWindow::drawRuntimeDownload() {
         const uint64_t size = PlayerRuntimes::archiveSize(m_playerRuntimeId);
         const std::string label = "Download (" + megabytes(size) + ")##RuntimeDownload";
         if (ImGui::Button(label.c_str())) startRuntimeDownload(m_playerRuntimeId);
-        ImGui::SameLine();
         ImGui::TextDisabled("%s", m_playerRuntimeId.c_str());
     } else {
         ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s not installed", m_playerRuntimeId.c_str());
@@ -549,7 +554,7 @@ void ExportWindow::drawEngineLibraryRow() {
         const uint64_t done = m_engineLibraryTask->done.load(), total = m_engineLibraryTask->total.load();
         const std::string overlay = m_engineLibraryTask->label + (done ? " " + megabytes(done) + (total ? " / " + megabytes(total) : std::string()) : std::string());
         ImGui::ProgressBar(total ? std::min(1.0f, float(double(done) / double(total))) : -1.0f * float(ImGui::GetTime()),
-                           ImVec2(m_engineLibraryTask->cancellable ? -Theme::dpi(80.0f) : -1.0f, 0), overlay.c_str());
+                           ImVec2(m_engineLibraryTask->cancellable ? -textfit::buttonWidth("Cancel") - ImGui::GetStyle().ItemSpacing.x : -1.0f, 0), overlay.c_str());
         if (m_engineLibraryTask->cancellable) {
             ImGui::SameLine();
             if (ImGui::Button("Cancel##EngineLibraryTask")) m_engineLibraryTask->cancel.store(true);
@@ -584,12 +589,14 @@ void ExportWindow::drawEngineLibraryRow() {
     int index = 0;
     for (int i = 0; i < 3; i++)
         if (m_project->getEngineLibrary() == names[i]) index = i;
-    ImGui::SetNextItemWidth(Theme::dpi(130.0f));
+    ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(130.0f)));
     if (ImGui::Combo("##EngineLibrary", &index, labels, 3)) setEngineLibraryMode(names[index]);
     ImGui::SetItemTooltip("Auto: the prebuilt engine library of this editor's release when it fits (downloaded once), so only the game's "
                           "code compiles. Prebuilt: fail when it cannot be used. Compile Locally: compile the engine too.");
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
+    if (ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 22.0f) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+    }
     const EngineLibrarySelection& chosen = m_engineLibrary;
     ImGui::TextColored(chosen.use == EngineLibraryUse::Prebuilt ? okColor : warningColor, "%s",
                        chosen.use == EngineLibraryUse::Blocked ? "Blocked: the toolchain cannot link it" : chosen.rowText().c_str());
@@ -599,7 +606,7 @@ void ExportWindow::drawEngineLibraryRow() {
         ImGui::SetItemTooltip("%s", all.c_str());
     }
     if (chosen.use == EngineLibraryUse::Prebuilt && chosen.downloadBytes > 0 && !chosen.installed() && chosen.archive.empty()) {
-        ImGui::SameLine();
+        settingsui::sameLineForButton("Download");
         if (ImGui::SmallButton("Download##EngineLibrary")) {
             const std::string id = chosen.id;
             const uint64_t size = chosen.downloadBytes;
@@ -718,7 +725,6 @@ void ExportWindow::drawKeystorePasswordDialog() {
         ImGui::OpenPopup("Keystore Passwords##ExportKeystore");
         m_askKeystorePasswords = false;
     }
-    ImGui::SetNextWindowSizeConstraints(Theme::dpi(ImVec2(420.0f, 0.0f)), ImVec2(Theme::dpi(420.0f), FLT_MAX));
     if (!EditorModal::begin("Keystore Passwords##ExportKeystore", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
     const AndroidProjectSettings& android = m_project->getAndroidProjectSettings();
@@ -728,6 +734,7 @@ void ExportWindow::drawKeystorePasswordDialog() {
     std::string agentPassword, agentKeyPassword;
     if (EditorModal::field("keystore_password", agentPassword)) std::snprintf(m_keystorePassword, sizeof(m_keystorePassword), "%s", agentPassword.c_str());
     if (EditorModal::field("key_password", agentKeyPassword)) std::snprintf(m_keyPassword, sizeof(m_keyPassword), "%s", agentKeyPassword.c_str());
+    dialogui::beginBody(28.0f);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::Text("Signing with %s (%s). The passwords are used for this build only and never saved.",
                 android.keystorePath.string().c_str(), android.keystoreAlias.c_str());
@@ -738,19 +745,18 @@ void ExportWindow::drawKeystorePasswordDialog() {
     ImGui::SetNextItemWidth(-1);
     ImGui::InputTextWithHint("##KeyPassword", "Key password (empty: the keystore's)", m_keyPassword, sizeof(m_keyPassword), ImGuiInputTextFlags_Password);
     ImGui::Spacing();
-    const float width = Theme::dpi(120.0f);
-    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - width * 2.0f - ImGui::GetStyle().ItemSpacing.x);
-    ImGui::BeginDisabled(m_keystorePassword[0] == '\0');
-    if (EditorModal::button("Build", "ok", ImVec2(width, 0))) {
-        ImGui::CloseCurrentPopup();
-        startConfiguredExport(m_pendingOverwrite);
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(width, 0))) {
-        std::fill(std::begin(m_keystorePassword), std::end(m_keystorePassword), '\0');
-        std::fill(std::begin(m_keyPassword), std::end(m_keyPassword), '\0');
-        ImGui::CloseCurrentPopup();
+    dialogui::endBody();
+    switch (dialogui::footer({{"Build", "ok"}, {"Cancel", "cancel"}}, m_keystorePassword[0] == '\0' ? "Type the keystore's password." : "")) {
+        case 0:
+            ImGui::CloseCurrentPopup();
+            startConfiguredExport(m_pendingOverwrite);
+            break;
+        case 1:
+            std::fill(std::begin(m_keystorePassword), std::end(m_keystorePassword), '\0');
+            std::fill(std::begin(m_keyPassword), std::end(m_keyPassword), '\0');
+            ImGui::CloseCurrentPopup();
+            break;
+        default: break;
     }
     ImGui::EndPopup();
 }
@@ -810,10 +816,7 @@ void ExportWindow::drawWindowsSigningSection() {
     ImGui::PushID("CodeSigning");
     textfit::wrappedDisabled("Signs the game's .exe and .dll files with your certificate, so Windows names you as the publisher of a game "
                              "downloaded outside Steam (itch.io, your site). No password or credential is saved in the project.");
-    if (ImGui::BeginTable("code_signing", 2, ImGuiTableFlags_SizingStretchProp)) {
-        ImGui::TableSetupColumn("Label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(140.0f));
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+    if (settingsui::beginRowTable("code_signing")) {
         beginRow("Sign Build");
         bool enabled = signing.enabled;
         if (EditorModal::checkbox("##SignBuild", "signing_enabled", &enabled)) setSigningValue("windows.signing.enabled", enabled);
@@ -936,13 +939,13 @@ void ExportWindow::drawSigningPasswordDialog() {
         ImGui::OpenPopup("Certificate Password##ExportSigning");
         m_askSigningPassword = false;
     }
-    ImGui::SetNextWindowSizeConstraints(Theme::dpi(ImVec2(420.0f, 0.0f)), ImVec2(Theme::dpi(420.0f), FLT_MAX));
     if (!EditorModal::begin("Certificate Password##ExportSigning", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
     const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
     const std::string text = "Signing with " + FileUtils::pathToUtf8(signing.certificate) + ". The password is used for this build only and "
                              "never saved; set " + signing.passwordEnv + " to skip this question.";
     EditorModal::message(text);
+    dialogui::beginBody(28.0f);
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextUnformatted(text.c_str());
     ImGui::PopTextWrapPos();
@@ -951,17 +954,18 @@ void ExportWindow::drawSigningPasswordDialog() {
     EditorModal::inputTextWithHint("##SigningPassword", "signing_password", "Certificate password", m_signingPassword, sizeof(m_signingPassword),
                                    ImGuiInputTextFlags_Password);
     ImGui::Spacing();
-    const float width = Theme::dpi(120.0f);
-    ImGui::SetCursorPosX(ImGui::GetWindowContentRegionMax().x - width * 2.0f - ImGui::GetStyle().ItemSpacing.x);
-    if (EditorModal::button("Build", "ok", ImVec2(width, 0))) {
-        ImGui::CloseCurrentPopup();
-        m_signingPasswordEntered = true;
-        startConfiguredExport(m_pendingOverwrite);
-    }
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(width, 0))) {
-        std::fill(std::begin(m_signingPassword), std::end(m_signingPassword), '\0');
-        ImGui::CloseCurrentPopup();
+    dialogui::endBody();
+    switch (dialogui::footer({{"Build", "ok"}, {"Cancel", "cancel"}})) {
+        case 0:
+            ImGui::CloseCurrentPopup();
+            m_signingPasswordEntered = true;
+            startConfiguredExport(m_pendingOverwrite);
+            break;
+        case 1:
+            std::fill(std::begin(m_signingPassword), std::end(m_signingPassword), '\0');
+            ImGui::CloseCurrentPopup();
+            break;
+        default: break;
     }
     ImGui::EndPopup();
 }
@@ -1027,10 +1031,15 @@ void ExportWindow::startPublishJob(const std::string& title, std::function<bool(
 void ExportWindow::drawPublishTargets() {
     static const char* const platforms[] = {"windows", "linux", "macos", "android", "ios", "web"};
     std::string removeTarget;
-    if (ImGui::BeginTable("##PublishTargets", 9, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp |
-                                                     ImGuiTableFlags_ScrollY, ImVec2(0, Theme::dpi(170.0f)))) {
-        for (const char* column : {"Target", "Platform", "Arch", "API", "Flavour", "Build Folder", "Executable", "Depot", ""})
-            ImGui::TableSetupColumn(column);
+    // it scrolls sideways where its nine columns do not fit, and is as tall as its rows up to a few
+    const float em = ImGui::GetFontSize();
+    const float rows = static_cast<float>(std::clamp<size_t>(m_publishing.targets.size(), 1, 5)) + 1.0f;
+    const float tableHeight = rows * (ImGui::GetFrameHeight() + ImGui::GetStyle().CellPadding.y * 2.0f) + ImGui::GetStyle().ScrollbarSize + ImGui::GetStyle().CellPadding.y;
+    if (ImGui::BeginTable("##PublishTargets", 9, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchProp |
+                                                     ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY, ImVec2(0, tableHeight), responsive::tableInnerWidth(em * 60.0f))) {
+        const std::pair<const char*, float> columns[] = {{"Target", 7.0f}, {"Platform", 7.0f}, {"Arch", 4.5f}, {"API", 5.0f}, {"Flavour", 5.0f},
+                                                         {"Build Folder", 14.0f}, {"Executable", 8.0f}, {"Depot", 5.0f}, {"", 2.0f}};
+        for (const auto& [column, weight] : columns) ImGui::TableSetupColumn(column, ImGuiTableColumnFlags_WidthStretch, weight);
         ImGui::TableSetupScrollFreeze(0, 1);
         ImGui::TableHeadersRow();
         for (auto& [name, target] : m_publishing.targets) {
@@ -1089,9 +1098,11 @@ void ExportWindow::drawPublishTargets() {
         m_publishing.targets.erase(removeTarget);
         m_publishingDirty = true;
     }
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    responsive::Flow add;
+    add.next(add.fieldWidth(Theme::dpi(140.0f)));
+    ImGui::SetNextItemWidth(add.fieldWidth(Theme::dpi(140.0f)));
     ImGui::InputTextWithHint("##NewTarget", "new target name", m_newTargetName, sizeof(m_newTargetName));
-    ImGui::SameLine();
+    add.nextButton("Add Target");
     ImGui::BeginDisabled(!publish::isIdentifier(m_newTargetName) || m_publishing.targets.count(m_newTargetName));
     if (ImGui::Button("Add Target")) {
         publish::PublishTarget target;
@@ -1117,10 +1128,21 @@ void ExportWindow::drawPublishActions() {
     const fs::path releasesRoot = fs::path(config.releasesDir).is_absolute() ? fs::path(config.releasesDir) : projectDir / config.releasesDir;
     const fs::path releaseDir = releasesRoot / release;
 
+    // each step under a name; its fields and buttons go on to the next line in a narrow window
+    settingsui::boldText("Release");
     ImGui::BeginDisabled(running || m_publishingDirty);
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
-    ImGui::InputTextWithHint("##ReleaseName", "release, e.g. 1.0.0", m_releaseName, sizeof(m_releaseName));
-    ImGui::SameLine();
+    responsive::Flow steps;
+    auto field = [&steps](const char* label, float width) {
+        const float whole = std::min(steps.fieldWidth(Theme::dpi(width) + ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemInnerSpacing.x), steps.fieldWidth(FLT_MAX));
+        steps.next(whole);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(width)));
+    };
+    field("Version", 120.0f);
+    ImGui::InputTextWithHint("##ReleaseName", "1.0.0", m_releaseName, sizeof(m_releaseName));
+    steps.nextButton("Prepare");
     const bool named = publish::isIdentifier(release);
     ImGui::BeginDisabled(!named);
     if (ImGui::Button("Prepare")) {
@@ -1142,7 +1164,7 @@ void ExportWindow::drawPublishActions() {
         });
     }
     ImGui::SetItemTooltip("Validate every target's build, copy it into the release, split the debug symbols, write release.json");
-    ImGui::SameLine();
+    steps.nextButton("Verify");
     if (ImGui::Button("Verify")) {
         startPublishJob("Verify " + release, [releaseDir](const publish::PublishTools&, std::string& message) {
             std::vector<std::string> problems;
@@ -1161,13 +1183,13 @@ void ExportWindow::drawPublishActions() {
 
     // ---- Steam
     ImGui::Spacing();
-    ImGui::TextUnformatted("Steam");
-    ImGui::SameLine();
+    settingsui::boldText("Steam");
+    steps.breakRow();
+    steps.nextCheckbox("Preview");
     ImGui::Checkbox("Preview", &m_steamPreview);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    field("Branch", 110.0f);
     ImGui::InputTextWithHint("##SteamBranch", "beta branch", m_steamBranch, sizeof(m_steamBranch));
-    ImGui::SameLine();
+    steps.nextButton("Steam VDF");
     const std::string branch = m_steamBranch;
     const bool preview = m_steamPreview;
     ImGui::BeginDisabled(!named);
@@ -1180,31 +1202,30 @@ void ExportWindow::drawPublishActions() {
             return true;
         });
     }
-    ImGui::SameLine();
+    steps.nextButton("Upload...");
     if (ImGui::Button("Upload...")) m_confirmUpload = true;
     ImGui::EndDisabled();
 
     // ---- Steam Deck
     ImGui::Spacing();
-    ImGui::TextUnformatted("Steam Deck");
-    ImGui::SameLine();
-    auto deckText = [this](const char* id, const char* hint, std::string& value, float width) {
+    settingsui::boldText("Steam Deck");
+    steps.breakRow();
+    auto deckText = [this, &field](const char* label, const char* id, const char* hint, std::string& value, float width) {
         char buffer[256];
         std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
-        ImGui::SetNextItemWidth(Theme::dpi(width));
+        field(label, width);
         if (ImGui::InputTextWithHint(id, hint, buffer, sizeof(buffer))) {
             value = buffer;
             m_publishingDirty = true;
         }
-        ImGui::SameLine();
     };
     ImGui::EndDisabled();
     ImGui::BeginDisabled(running);
-    deckText("##DeckHost", "host", m_publishing.deck.host, 120.0f);
-    deckText("##DeckUser", "user", m_publishing.deck.user, 70.0f);
-    deckText("##DeckDir", "remote dir", m_publishing.deck.remoteDir, 140.0f);
-    ImGui::SetNextItemWidth(Theme::dpi(100.0f));
-    if (ImGui::BeginCombo("##DeckTarget", m_deckTarget.empty() ? "target" : m_deckTarget.c_str())) {
+    deckText("Host", "##DeckHost", "steamdeck", m_publishing.deck.host, 120.0f);
+    deckText("User", "##DeckUser", "deck", m_publishing.deck.user, 70.0f);
+    deckText("Folder", "##DeckDir", "remote dir", m_publishing.deck.remoteDir, 140.0f);
+    field("Target", 100.0f);
+    if (settingsui::beginCombo("##DeckTarget", m_deckTarget.empty() ? "None" : m_deckTarget.c_str())) {
         for (const auto& [name, target] : m_publishing.targets) {
             if (target.platform != "linux") continue;
             if (ImGui::Selectable(name.c_str(), name == m_deckTarget)) m_deckTarget = name;
@@ -1215,6 +1236,7 @@ void ExportWindow::drawPublishActions() {
     ImGui::BeginDisabled(running || m_publishingDirty);
     const publish::DeckSettings deck = m_publishing.deck;
     const std::string deckTarget = m_deckTarget;
+    steps.nextButton("Deploy to Deck");
     ImGui::BeginDisabled(!named || deckTarget.empty() || deck.host.empty());
     if (ImGui::Button("Deploy to Deck")) {
         startPublishJob("Deploy " + release + " to " + deck.host, [releaseDir, deckTarget, deck](const publish::PublishTools& tools, std::string& message) {
@@ -1225,7 +1247,7 @@ void ExportWindow::drawPublishActions() {
         });
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    steps.nextButton("Rollback");
     ImGui::BeginDisabled(deck.host.empty());
     if (ImGui::Button("Rollback")) {
         startPublishJob("Rollback on " + deck.host, [deck](const publish::PublishTools& tools, std::string& message) {
@@ -1264,19 +1286,19 @@ void ExportWindow::drawPublishActions() {
     if (EditorModal::begin("Upload to Steam##PublishUpload", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
         EditorModal::message("Upload release " + release + " to Steam app " + config.steam.appId + (branch.empty() ? std::string() : ", live on " + branch) +
                              "? SteamCMD logs in with its own saved session (log in once in a terminal: steamcmd +login <account>).");
-        ImGui::PushTextWrapPos(Theme::dpi(420.0f));
+        dialogui::beginBody(28.0f);
         ImGui::Text("Upload release %s to Steam app %s%s%s? SteamCMD logs in with its own saved session (log in once in a terminal: "
                     "steamcmd +login <account>).", release.c_str(), config.steam.appId.c_str(), branch.empty() ? "" : ", live on ",
                     branch.c_str());
-        ImGui::PopTextWrapPos();
         if (m_steamUser[0] == '\0') {
             if (const char* user = std::getenv("STEAM_BUILD_USER")) std::snprintf(m_steamUser, sizeof(m_steamUser), "%s", user);
         }
         ImGui::SetNextItemWidth(-1);
         EditorModal::inputTextWithHint("##SteamUser", "steam_user", "Steam build account", m_steamUser, sizeof(m_steamUser));
         const std::string user = m_steamUser;
-        ImGui::BeginDisabled(user.empty());
-        if (EditorModal::button("Upload", "ok", ImVec2(Theme::dpi(120.0f), 0))) {
+        dialogui::endBody();
+        const int pressed = dialogui::footer({{"Upload", "ok"}, {"Cancel", "cancel"}}, user.empty() ? "Name the Steam account that uploads builds." : "");
+        if (pressed == 0) {
             const fs::path steamcmd = platform::ExternalTools::steamcmd().path;
             startPublishJob("Upload " + release + " to Steam", [releaseDir, user, branch, steamcmd](const publish::PublishTools& tools, std::string& message) {
                 if (!publish::steamUpload(releaseDir, user, branch, steamcmd, tools, message)) return false;
@@ -1285,7 +1307,7 @@ void ExportWindow::drawPublishActions() {
             });
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndDisabled();
+        if (pressed == 1) ImGui::CloseCurrentPopup();
         ImGui::SameLine();
         if (EditorModal::button("Cancel", "cancel", ImVec2(Theme::dpi(120.0f), 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -1294,13 +1316,20 @@ void ExportWindow::drawPublishActions() {
 
 void ExportWindow::drawPublishTab() {
     if (!m_publishingLoaded) loadPublishing();
+    // the tab scrolls: its steps are longer than a short window
+    ImGui::BeginChild("##PublishTab");
+    drawPublishTabContents();
+    ImGui::EndChild();
+}
+
+void ExportWindow::drawPublishTabContents() {
     if (m_publishJob && !m_publishJob->running.load() && m_publishJob->thread.joinable()) m_publishJob->thread.join();
 
     ImGui::PushTextWrapPos(0.0f);
     ImGui::TextDisabled("publishing.json names the builds of a release. Prepare validates and copies them, Verify checks nothing changed, "
                         "then Steam and the Steam Deck take the release (docs/shipping.md).");
     ImGui::PopTextWrapPos();
-    if (!m_publishingError.empty()) ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " %s", m_publishingError.c_str());
+    if (!m_publishingError.empty()) textfit::wrappedColored(warningColor, (ICON_FA_TRIANGLE_EXCLAMATION " " + m_publishingError).c_str());
 
     if (!m_publishingExists && m_publishing.targets.empty()) {
         if (ImGui::Button("Create publishing.json")) {
@@ -1316,32 +1345,39 @@ void ExportWindow::drawPublishTab() {
     ImGui::Spacing();
     char appId[32];
     std::snprintf(appId, sizeof(appId), "%s", m_publishing.steam.appId.c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
-    if (ImGui::InputTextWithHint("##SteamAppId", "Steam app id", appId, sizeof(appId), ImGuiInputTextFlags_CharsDecimal)) {
+    responsive::Flow row;
+    auto labelled = [&row](const char* label, float width) {
+        row.next(row.fieldWidth(Theme::dpi(width) + ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemInnerSpacing.x));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(label);
+        ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+        ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(width)));
+    };
+    labelled("Steam App ID", 110.0f);
+    if (ImGui::InputTextWithHint("##SteamAppId", "480", appId, sizeof(appId), ImGuiInputTextFlags_CharsDecimal)) {
         m_publishing.steam.appId = appId;
         m_publishingDirty = true;
     }
-    ImGui::SameLine();
     char releases[512];
     std::snprintf(releases, sizeof(releases), "%s", m_publishing.releasesDir.c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(200.0f));
-    if (ImGui::InputTextWithHint("##ReleasesDir", "releases folder", releases, sizeof(releases))) {
+    labelled("Releases Folder", 200.0f);
+    if (ImGui::InputTextWithHint("##ReleasesDir", "releases", releases, sizeof(releases))) {
         m_publishing.releasesDir = releases;
         m_publishingDirty = true;
     }
-    ImGui::SameLine();
+    row.nextButton("Save");
     ImGui::BeginDisabled(!m_publishingDirty);
     if (ImGui::Button("Save")) {
         const std::vector<std::string> problems = m_publishing.check();
         if (problems.empty()) savePublishing();
         else m_publishingError = problems.front();
     }
-    ImGui::SameLine();
+    row.nextButton("Revert");
     if (ImGui::Button("Revert")) loadPublishing();
     ImGui::EndDisabled();
     if (m_publishingDirty) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("(save before the release steps)");
+        row.nextText("Save before the release steps");
+        ImGui::TextDisabled("Save before the release steps");
     }
 
     ImGui::Separator();
@@ -1365,7 +1401,7 @@ void ExportWindow::drawAndroidTemplateRow() {
         if (m_androidTemplateChanged.size() > 3) changed += ", +" + std::to_string(m_androidTemplateChanged.size() - 3) + " more";
         ImGui::TextColored(warningColor, "Rebuilds on next build: %s", changed.empty() ? "the Android SDKs changed" : changed.c_str());
     }
-    ImGui::SameLine();
+    settingsui::sameLineForButton("Rebuild Android Template");
     ImGui::BeginDisabled(m_rebuildAndroidTemplate);
     if (ImGui::SmallButton("Rebuild Android Template")) m_rebuildAndroidTemplate = true;
     ImGui::EndDisabled();

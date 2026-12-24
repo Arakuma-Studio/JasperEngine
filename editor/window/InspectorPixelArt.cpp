@@ -6,6 +6,8 @@
 // Game view's size (the live one in Play) and the warnings. Every edit is one scene undo step.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 
 #include "command/CommandHandle.h"
@@ -39,29 +41,11 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
     PixelPerfectCameraComponent& component = scene->getComponent<PixelPerfectCameraComponent>(entity);
     const bool playing = sceneProject->playState != ScenePlayState::STOPPED;
 
-    // Reference Resolution: 0 x 0 is the project canvas
+    // 0 x 0 is the project canvas
     const bool useCanvas = component.referenceWidth == 0 && component.referenceHeight == 0;
-    char canvasLabel[96];
-    std::snprintf(canvasLabel, sizeof(canvasLabel), "Use Project Canvas (%ux%u)##pixelperfect_canvas", project->getCanvasWidth(),
-                  project->getCanvasHeight());
-    bool checked = useCanvas;
-    ImGui::TextUnformatted("Reference Resolution");
-    ImGui::SameLine();
-    if (ImGui::Checkbox(canvasLabel, &checked)){
-        const unsigned int width = checked ? 0u : project->getCanvasWidth();
-        const unsigned int height = checked ? 0u : project->getCanvasHeight();
-        MultiPropertyCmd* multi = new MultiPropertyCmd();
-        for (Entity selected : entities){
-            multi->addPropertyCmd<unsigned int>(project, sceneId, selected, cpType, "referenceWidth", width);
-            multi->addPropertyCmd<unsigned int>(project, sceneId, selected, cpType, "referenceHeight", height);
-        }
-        CommandHandle::get(sceneId)->addCommandNoMerge(multi);
-    }
-    UIProbe::item("pixelperfectcamera.use_project_canvas");
 
     RowSettings sizeSettings;
     sizeSettings.stepSize = 1.0f;
-    sizeSettings.secondColSize = 6 * ImGui::GetFontSize();
     sizeSettings.help = "The base resolution the art is drawn at, in pixels.";
     RowSettings modeSettings;
     modeSettings.enumEntries = enumEntries(reflect::enums::kPixelUpscaleMode);
@@ -83,6 +67,23 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
     colorSettings.colorSrgb = true;
 
     beginTable(cpType, getLabelSize("Assets Pixels Per Unit"), "pixelperfectcamera");
+    // Reference Resolution: the project's canvas, or its own Width and Height
+    const std::string canvasSize = std::to_string(project->getCanvasWidth()) + " x " + std::to_string(project->getCanvasHeight());
+    inspectorrow::row("Use Project Canvas", 0.0f, ("The Reference Resolution is the project's canvas, " + canvasSize + ". Off: a Width and Height of its own.").c_str());
+    bool checked = useCanvas;
+    if (ImGui::Checkbox("##pixelperfect_canvas", &checked)){
+        const unsigned int width = checked ? 0u : project->getCanvasWidth();
+        const unsigned int height = checked ? 0u : project->getCanvasHeight();
+        MultiPropertyCmd* multi = new MultiPropertyCmd();
+        for (Entity selected : entities){
+            multi->addPropertyCmd<unsigned int>(project, sceneId, selected, cpType, "referenceWidth", width);
+            multi->addPropertyCmd<unsigned int>(project, sceneId, selected, cpType, "referenceHeight", height);
+        }
+        CommandHandle::get(sceneId)->addCommandNoMerge(multi);
+    }
+    UIProbe::item("pixelperfectcamera.use_project_canvas");
+    ImGui::SameLine();
+    textfit::text(canvasSize.c_str());
     if (!useCanvas){
         propertyRow(RowPropertyType::UInt, cpType, "referenceWidth", "Width", sceneProject, entities, sizeSettings);
         propertyRow(RowPropertyType::UInt, cpType, "referenceHeight", "Height", sceneProject, entities, sizeSettings);
@@ -94,7 +95,6 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
                         "z = 0 plane).";
     propertyRow(RowPropertyType::Bool, cpType, "keepProjectCanvas", "Keep Project Canvas", sceneProject, entities, keepSettings);
     RowSettings ppuSettings;
-    ppuSettings.secondColSize = 6 * ImGui::GetFontSize();
     ppuSettings.help = "Texels per world unit of the art this camera shows (one base pixel). 0: the project's Pixels Per Unit (" +
                        std::to_string(project->getPixelsPerUnit()) + ").";
     propertyRow(RowPropertyType::UInt, cpType, "assetsPixelsPerUnit", "Assets Pixels Per Unit", sceneProject, entities, ppuSettings);
@@ -121,9 +121,9 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
     pixelart::gameViewSize(*project, screenWidth, screenHeight);
     if (component.layout.baseWidth > 0){
         const std::string readout = pixelart::describeLayout(component.layout, screenWidth, screenHeight);
-        ImGui::TextDisabled("Current Pixel Ratio: %s", readout.c_str());
+        inspectornotes::dim("Current Pixel Ratio: %s", readout.c_str());
     }else{
-        ImGui::TextDisabled("Current Pixel Ratio: -");
+        inspectornotes::dim("Current Pixel Ratio: -");
     }
     UIProbe::item("pixelperfectcamera.pixel_ratio");
 

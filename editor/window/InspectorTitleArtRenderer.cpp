@@ -10,6 +10,8 @@
 // use are disabled with a tooltip, never hidden, so the layout does not jump.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "InspectorWindowTitleArt.h"
 
 #include "Project.h"
@@ -28,6 +30,8 @@
 #include "external/IconsFontAwesome6.h"
 #include "subsystem/TitleArtSystem.h"
 #include "titleart/TitleArtBaker.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "titleart/runtime/TitleArtOverrides.h"
 #include "titleart/runtime/TitleParticlePresets.h"
 #include "titleart/three_d/Title3DSchema.h"
@@ -166,23 +170,22 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         if (ImGui::SmallButton("Add Audio Source"))
             CommandHandle::get(sceneProject->id)->addCommandNoMerge(new AddComponentCmd(project, sceneProject->id, entity, ComponentType::AudioSourceComponent));
     }
-    if (single) ImGui::TextColored(Theme::Colors::SubtleText, "%s", costLine(*title, instance).c_str());
+    if (single) inspectornotes::colored(Theme::Colors::SubtleText, "%s", costLine(*title, instance).c_str());
     if (single && TitleArtSystem::hasBothCompanions(scene, entity)){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Both an Image and a Sprite: the Image shows the title");
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Both an Image and a Sprite: the Image shows the title");
     }
     if (single && TitleArtSystem::spaceOf(scene, entity) == titleart::TitleArtSpace::None){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Add an Image (UI) or a Sprite (world): the title draws through it");
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Add an Image (UI) or a Sprite (world): the title draws through it");
     }
     if (single && !title->title.path.empty() && !instance.hasBake){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s has no bake", fs::path(title->title.path).filename().string().c_str());
-        ImGui::SameLine();
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s has no bake", fs::path(title->title.path).filename().string().c_str());
         const fs::path document = project->getProjectPath() / fs::path(title->title.path);
         ImGui::BeginDisabled(TitleArtAutoBake::get().baking(document));
         if (ImGui::SmallButton(ICON_FA_FIRE " Bake Now")) TitleArtAutoBake::get().requestBake(project, document, {}, false);
         ImGui::EndDisabled();
     }
     if (single && !instance.liveStatus.glyphFallback.empty()){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Glyph Atlas falls back to Realtime: %s",
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Glyph Atlas falls back to Realtime: %s",
                            instance.liveStatus.glyphFallback.c_str());
     }
 
@@ -190,13 +193,20 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
     if (single && !instance.exposed.empty()){
         const std::string header = "Parameters (" + std::to_string(instance.exposed.size()) + ")";
         if (ImGui::TreeNodeEx(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)){
-            if (baked) ImGui::TextColored(Theme::Colors::SubtleText, "Baked: the image is the asset's bake. Realtime applies overrides.");
+            if (baked) inspectornotes::colored(Theme::Colors::SubtleText, "Baked: the image is the asset's bake. Realtime applies overrides.");
             ImGui::BeginDisabled(baked);
+            float longestLabel = 0.0f;
+            for (const titleart::TitleArtExposedParam& param : instance.exposed)
+                longestLabel = std::max(longestLabel, ImGui::CalcTextSize((param.label.empty() ? param.name : param.label).c_str()).x);
+            beginTable(cpType, longestLabel + ImGui::GetFrameHeightWithSpacing(), "parameters");
             for (const titleart::TitleArtExposedParam& param : instance.exposed){
                 bool overridden = false;
                 TitleArtOverride value = shownValue(*title, param, overridden);
                 const std::string id = "##ta_param_" + param.name;
                 const std::string label = param.label.empty() ? param.name : param.label;
+                using inspectorrow::Field;
+                inspectorrow::beginRow(inspectorrow::need(param.type == "number" ? Field::Slider : param.type == "bool" ? Field::Toggle
+                                                          : param.type == "color" ? Field::Color : Field::Text), nullptr);
                 bool checked = overridden;
                 if (ImGui::Checkbox((id + "_on").c_str(), &checked)){
                     // one step: the entry made from the document's value, or removed
@@ -212,13 +222,15 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
                 ImGui::SetItemTooltip("Override %s on this instance (a prefab variant may override it alone)", label.c_str());
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!overridden);
-                ImGui::SetNextItemWidth(-1.0f);
+                inspectorrow::label(label.c_str());
+                inspectorrow::beginValue();
+                // the names are the rows': the fields keep only their ids
                 const std::string property = std::string(TITLE_ART_OVERRIDES_PREFIX) + param.name;
                 if (param.type == "number"){
                     float v = value.value.x;
                     const float lo = param.hasMin ? (float)param.min : 0.0f, hi = param.hasMax ? (float)param.max : 0.0f;
-                    const bool changed = param.hasMin && param.hasMax ? ImGui::SliderFloat((label + id).c_str(), &v, lo, hi)
-                                                                      : ImGui::DragFloat((label + id).c_str(), &v, 0.01f);
+                    const bool changed = param.hasMin && param.hasMax ? ImGui::SliderFloat(id.c_str(), &v, lo, hi)
+                                                                      : ImGui::DragFloat(id.c_str(), &v, 0.01f);
                     if (changed && overridden){
                         cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, property, v);
                         CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -226,7 +238,7 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
                     if (ImGui::IsItemDeactivatedAfterEdit() && cmd) cmd->setNoMerge();
                 }else if (param.type == "bool"){
                     bool v = value.value.x != 0.0f;
-                    if (ImGui::Checkbox((label + id).c_str(), &v) && overridden){
+                    if (ImGui::Checkbox(id.c_str(), &v) && overridden){
                         cmd = new PropertyCmd<float>(project, sceneProject->id, entity, cpType, property, v ? 1.0f : 0.0f);
                         CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(cmd);
                     }
@@ -236,7 +248,7 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
                     ui::ColorFieldOptions colorOptions;
                     colorOptions.alpha = false;
                     colorOptions.label = label.c_str();
-                    const ui::EditPhase phase = ui::colorField((label + id).c_str(), rgb, colorOptions);
+                    const ui::EditPhase phase = ui::colorField(id.c_str(), rgb, colorOptions);
                     if (phase == ui::EditPhase::Begin && overridden){
                         ui::ColorPickerWindow::beginEdit(CommandHandle::get(project->getSelectedSceneId()), label.c_str());
                     }else if (phase == ui::EditPhase::Changing && overridden){
@@ -244,7 +256,7 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
                         CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
                     }
                 }else if (param.type == "color_scheme" && !param.options.empty()){
-                    if (ImGui::BeginCombo((label + id).c_str(), value.text.c_str())){
+                    if (inspectorrow::beginCombo(id.c_str(), value.text)){
                         for (const std::string& scheme : param.options){
                             if (ImGui::Selectable(scheme.c_str(), scheme == value.text) && overridden){
                                 cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, property, scheme);
@@ -256,23 +268,23 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
                 }else{
                     char buffer[1024];
                     std::snprintf(buffer, sizeof(buffer), "%s", value.text.c_str());
-                    if (ImGui::InputText((label + id).c_str(), buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue) && overridden){
+                    if (ImGui::InputText(id.c_str(), buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue) && overridden){
                         cmd = new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, property, std::string(buffer));
                         CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(cmd);
                     }
                 }
                 ImGui::EndDisabled();
             }
+            endTable();
             ImGui::EndDisabled();
             // R4: entries the document no longer exposes (or of another type) are kept and named
             for (const TitleArtOverride& entry : title->overrides){
                 const titleart::TitleArtExposedParam* param = nullptr;
                 for (const titleart::TitleArtExposedParam& p : instance.exposed) if (p.name == entry.name) param = &p;
                 if (param && param->type == entry.type) continue;
-                if (param) ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Parameter '%s' is a %s, the override a %s",
+                if (param) inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Parameter '%s' is a %s, the override a %s",
                                               entry.name.c_str(), param->type.c_str(), entry.type.c_str());
-                else ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Missing parameter '%s'", entry.name.c_str());
-                ImGui::SameLine();
+                else inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Missing parameter '%s'", entry.name.c_str());
                 if (ImGui::SmallButton(("Remove##ta_missing_" + entry.name).c_str())){
                     std::vector<TitleArtOverride> next = title->overrides;
                     next.erase(std::remove_if(next.begin(), next.end(), [&](const TitleArtOverride& o){ return o.name == entry.name; }), next.end());
@@ -317,9 +329,9 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         propertyRow(RowPropertyType::FloatPositive, cpType, "liveTime", "Live Time", sceneProject, entities);
         propertyRow(RowPropertyType::Bool, cpType, "liveUnscaledTime", "Unscaled Time", sceneProject, entities);
         endTable();
-        if (single && !glowAvailable) ImGui::TextColored(Theme::Colors::SubtleText, "Enable a Glow output in the Title Designer (Outputs) to pulse the glow.");
+        if (single && !glowAvailable) inspectornotes::colored(Theme::Colors::SubtleText, "Enable a Glow output in the Title Designer (Outputs) to pulse the glow.");
         if (single && title->glintsEnabled && instance.anchors.empty())
-            ImGui::TextColored(Theme::Colors::SubtleText, "No highlight anchors yet: bake the title (its sidecar lists them).");
+            inspectornotes::colored(Theme::Colors::SubtleText, "No highlight anchors yet: bake the title (its sidecar lists them).");
         ImGui::TreePop();
     }
 
@@ -374,7 +386,7 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         if (single && title->renderMode == TitleArtRenderMode::GLYPH_ATLAS && !instance.liveStatus.glyphUnsafe.empty()){
             std::string list;
             for (const std::string& name : instance.liveStatus.glyphUnsafe) list += (list.empty() ? "" : ", ") + name;
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %zu effects don't apply per glyph: %s",
+            inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %zu effects don't apply per glyph: %s",
                                instance.liveStatus.glyphUnsafe.size(), list.c_str());
         }
         ImGui::EndDisabled();
@@ -390,7 +402,7 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         propertyRow(RowPropertyType::String, cpType, "additionalCharacters", "Additional Characters", sceneProject, entities, chars);
         endTable();
         if (single && !instance.liveStatus.missingCharacters.empty()){
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Not in the Characters set: \"%s\"",
+            inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Not in the Characters set: \"%s\"",
                                instance.liveStatus.missingCharacters.c_str());
         }
         ImGui::EndDisabled();
@@ -413,10 +425,12 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         }
         if (!instance.pixelPath.empty()) status += " - " + instance.pixelPath;
         if (instance.liveStatus.displayBytes > 0) status += " - " + mib(instance.liveStatus.displayBytes);
-        ImGui::TextColored(instance.failed ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, "Status: %s", status.c_str());
+        inspectornotes::colored(instance.failed ? Theme::Colors::ErrorText : Theme::Colors::SubtleText, "Status: %s", status.c_str());
     }
 
     // ---- actions ----
+    responsive::Flow actions;
+    actions.nextButton(ICON_FA_EXPAND " Set Native Size");
     if (ImGui::Button(ICON_FA_EXPAND " Set Native Size")){
         // R3: one step "Set Native Size (<GameObject>)"
         auto multi = std::make_unique<MultiPropertyCmd>();
@@ -440,7 +454,7 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         if (!multi->empty()) CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(multi.release());
     }
     ImGui::SetItemTooltip("Size the %s to the title's bake frame", title->renderMode == TitleArtRenderMode::BAKED && TitleArtSystem::spaceOf(scene, entity) == titleart::TitleArtSpace::World ? "Sprite" : "Image or Sprite");
-    ImGui::SameLine();
+    actions.nextButton(ICON_FA_FIRE " Add Particles");
     if (ImGui::Button(ICON_FA_FIRE " Add Particles")) ImGui::OpenPopup("##ta_particles");
     if (ImGui::BeginPopup("##ta_particles")){
         for (const char* label : {"Sparkle", "Embers", "Confetti", "Coin Shower"}){
@@ -451,10 +465,11 @@ void editor::InspectorWindow::drawTitleArtRendererComponent(ComponentType cpType
         }
         ImGui::EndPopup();
     }
-    ImGui::SameLine();
+    actions.nextButton(ICON_FA_ROTATE " Re-render");
     ImGui::BeginDisabled(baked);
     if (ImGui::Button(ICON_FA_ROTATE " Re-render")){
         for (Entity e : entities) TitleArtSystem::refresh(scene, e);
     }
     ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", baked ? "A baked title has its image: Render Mode Realtime or Glyph Atlas renders it here" : "Render the title again");
 }

@@ -94,7 +94,9 @@ AI agents edit the same files through the MCP tools `edit_animation`, `get_anima
    `getAnimationPlayer()` and `play`, `crossFade`, `queue`... (see [Lua](#lua)).
 
 The toolbar also has the playhead field with a **Frames** / **Seconds** choice, **Samples** (the
-clip's frame rate, 1 to 240), **Snap keys to frames**, **Add Key**, **Add Event** and zoom. Samples
+clip's frame rate, 1 to 240), **Snap keys to frames**, **Add Key**, **Add Event**, zoom and a button that
+frames every key. It wraps in a narrow window; in a short one, what does not fit is in its **»** menu. The
+search field beside **Add Property** shows only the properties with those letters. Samples
 only sets the grid: keys are stored in seconds, and changing it moves no key. **Snap keys to
 frames** moves keys onto the grid. If two keys snap to the same frame, they merge: the nearer one
 stays, and a warning tells you.
@@ -151,7 +153,8 @@ tangents of imported clips. Rotations are shown as continuous Euler angles.
   curves or click a property name to frame the ones you work on. The axis shows `°` while only
   rotations are visible. Dense keys are drawn thinned; every key still selects and drags.
 
-The window remembers the label column width and the Dopesheet/Curves choice in the editor layout.
+In a narrow window the label column drops the value fields before the names. The window remembers the
+label column width and the Dopesheet/Curves choice in the editor layout.
 
 ## The Animation Player in the Inspector
 
@@ -768,10 +771,11 @@ with an Animator playing that controller and the player disabled (the Console sa
   hand-edited file has a JSON error at that `line:col`. The window and the running players keep the
   last valid version until you fix it. `jasperengine-editor check --project . --anims` lists every
   clip problem from the command line.
-- **A renamed model and closed scenes.** References to model clips (`hero.gltf#Walk`) are paths only,
-  like the Model component's file. Renaming or moving the model updates open scenes and loaded
-  prefabs, and the `preview` / `source` paths inside `.anim` files. Closed scenes and prefabs keep
-  the old model path. Open them before you rename the model, or fix their clip fields afterwards.
+- **A renamed model and closed scenes.** A scene or prefab file keeps the model's GUID beside a model
+  clip (`clip: hero.gltf#Walk`, `clipGuid`), so a closed one follows a renamed or moved model when it is
+  next opened or built. One without the key (saved by an older editor) may keep the old path: open and
+  save it once before you rename the model. To change the path by hand in the file, delete `clipGuid`
+  too: the GUID wins over the path.
 - **Record keys only some of the selection.** Only GameObjects under the bound root are recorded.
   The others stay as they are, and the status line says how many (its tooltip says which root). A
   2D gizmo drag, a Rect Transform edit, instance or point moves stay normal scene edits (the status
@@ -895,13 +899,13 @@ animationplayer:
   defaultFadeTime: 0.25
 ```
 
-`clip` paths are relative to the assets folder. `guid` is written for `.anim` files only (model
-clips are path-only), and `name`/`wrap`/`retarget`/`mirror`/`footIK` only when set. With layers:
+`clip` paths are relative to the assets folder. `guid` is written for `.anim` files only (a model
+clip has its model's GUID as `clipGuid`), and `name`/`wrap`/`retarget`/`mirror`/`footIK` only when set. With layers:
 
 ```yaml
 animationplayer:
   clips:
-    - {clip: models/garden/granjero.glb#Running, name: Running, wrap: loop}
+    - {clip: models/garden/granjero.glb#Running, clipGuid: ..., name: Running, wrap: loop}
     - {clip: anim/holding.anim, guid: ..., name: Holding, wrap: loop, layer: 1}
   layers:
     - {name: Base Layer}
@@ -961,6 +965,8 @@ Shortcuts lists them ([docs/editor/keyboard-shortcuts.md](editor/keyboard-shortc
 | , / . | previous / next frame | F | frame the selection (Curves: values too) |
 | Alt+, / Alt+. | previous / next key | A | frame all |
 | R | Record on / off | Ctrl/Cmd+Z, Ctrl/Cmd+Y | undo / redo (clip edits: project history, see [Undo](#undo)) |
+
+F and A also frame the selected block and the whole timeline of an Animation GameObject.
 
 On macOS the `Ctrl` shortcuts are `Cmd` (as everywhere in the editor); `Control` with a key is not a
 window shortcut there.

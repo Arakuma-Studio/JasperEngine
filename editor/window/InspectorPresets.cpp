@@ -7,6 +7,10 @@
 // component, an Include box per property, Apply To, Update From, Set as Default).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "Theme.h"
@@ -127,7 +131,7 @@ namespace {
             std::string shown = YAML::Dump(value);
             std::replace(shown.begin(), shown.end(), '\n', ' ');
             if (shown.size() > 60) shown = shown.substr(0, 57) + "...";
-            ImGui::TextDisabled("%s", shown.c_str());
+            textfit::text(shown.c_str());
             ImGui::SetItemTooltip("Edit it on a GameObject, then Update From...");
             return false;
         }
@@ -226,30 +230,26 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
     Preset preset;
     std::string error;
     if (!presetCached(project, path, preset, error)) {
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("It does not read as a preset: %s. Fix the file or delete it.", error.c_str());
+        inspectornotes::warning("It does not read as a preset: " + error + ". Fix the file or delete it.");
         return;
     }
     const std::string label = presets::componentLabel(preset.type);
     const bool playing = project->isAnyScenePlaying();
     ImGui::Text("Component: %s", label.c_str());
-    ImGui::TextDisabled("Excluded properties keep each target's own value when the preset applies.");
+    inspectornotes::dim("Unticked properties keep each target's own value when the preset applies.");
     ImGui::Spacing();
 
     // Include and the value per property: each change one undo step rewriting the file
     ImGui::BeginDisabled(playing);
-    if (ImGui::BeginTable("##preset_properties", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-        ImGui::TableSetupColumn("Include", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 4.0f);
-        ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-        ImGui::TableHeadersRow();
+    if (inspectorrow::beginTable("##preset_properties", getLabelSize("Collision Detection") + ImGui::GetFrameHeight(), ImGuiTableFlags_RowBg)) {
         const reflect::ComponentDesc* desc = reflect::find(preset.type);
         for (size_t i = 0; desc && i < desc->body.fields.size(); i++) {
             const reflect::FieldDesc& field = desc->body.fields[i];
             ImGui::PushID((int)i);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
+            const YAML::Node value = YAML::Clone(preset.values[field.yamlKey]);
+            using inspectorrow::Field;
+            const size_t numbers = value && value.IsSequence() ? value.size() : 0;
+            inspectorrow::beginRow(inspectorrow::need(numbers == 2 ? Field::Vector2 : numbers == 3 ? Field::Vector3 : numbers == 4 ? Field::Vector4 : Field::Text), nullptr);
             const auto at = std::find(preset.excluded.begin(), preset.excluded.end(), field.name);
             bool included = at == preset.excluded.end();
             if (ImGui::Checkbox("##include", &included)) {
@@ -259,10 +259,10 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
                 std::string why;
                 if (!presets::save(project, path, edited, why, nullptr, std::string(included ? "Include " : "Exclude ") + field.name + " in Preset")) presetNotice = why;
             }
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(field.label ? field.label : field.name);
-            ImGui::TableNextColumn();
-            const YAML::Node value = YAML::Clone(preset.values[field.yamlKey]);
+            ImGui::SetItemTooltip("%s", included ? "Applied with the preset; untick to keep each target's own value" : "Not applied: each target keeps its own value");
+            ImGui::SameLine();
+            inspectorrow::label(field.label ? field.label : field.name);
+            inspectorrow::beginValue();
             YAML::Node changed;
             if (presetValueEditor(path + "#" + field.yamlKey, value, changed)) {
                 Preset edited = preset;
@@ -273,7 +273,7 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
             }
             ImGui::PopID();
         }
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     ImGui::EndDisabled();
     ImGui::Spacing();
@@ -281,12 +281,14 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
     SceneProject* sceneProject = project->getSelectedScene();
     const std::vector<Entity> targets = presetTargets(sceneProject, preset.type);
     ImGui::BeginDisabled(playing || targets.empty());
+    responsive::Flow tools;
+    tools.nextButton("Apply To...");
     if (ImGui::Button("Apply To...")) ImGui::OpenPopup("##preset_apply_to");
-    ImGui::SameLine();
+    tools.nextButton("Update From...");
     if (ImGui::Button("Update From...")) ImGui::OpenPopup("##preset_update_from");
     ImGui::EndDisabled();
     if (targets.empty()) ImGui::SetItemTooltip("The open scene has no GameObject with a %s", label.c_str());
-    ImGui::SameLine();
+    tools.nextButton("Set as Default");
     if (ImGui::Button("Set as Default")) addPresetDefault(project, path, preset.type);
     ImGui::SetItemTooltip("Add Component applies it to a new %s (Project Settings > Preset Manager)", label.c_str());
 
@@ -314,5 +316,5 @@ void editor::InspectorWindow::drawPresetAsset(const fs::path& asset) {
         }
         ImGui::EndPopup();
     }
-    if (!presetNotice.empty()) ImGui::TextColored(Theme::Colors::SubtleText, "%s", presetNotice.c_str());
+    if (!presetNotice.empty()) inspectornotes::colored(Theme::Colors::SubtleText, "%s", presetNotice.c_str());
 }

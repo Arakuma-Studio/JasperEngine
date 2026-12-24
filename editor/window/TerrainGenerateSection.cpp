@@ -5,6 +5,7 @@
 
 #include "Backend.h"
 #include "Project.h"
+#include "Theme.h"
 #include "component/TerrainComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "graph/Graph.h"
@@ -12,6 +13,8 @@
 #include "noise/TerrainPresets.h"
 #include "texture/Texture.h"
 #include "util/ProjectChecks.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/Util.h"
 
@@ -145,8 +148,9 @@ namespace {
 
     void GenerateSection::drawGraphPicker(Project* project, TerrainEditorSettings& settings) {
         const std::string name = loadError.empty() ? loadedName : std::string("(missing)");
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
-        if (ImGui::BeginCombo("Noise Graph", name.c_str())) {
+        responsive::Form form(8.0f, 7.0f);
+        form.row("Noise Graph", "What shapes the terrain: a preset, or a .noisegraph asset (drop one here)");
+        if (ImGui::BeginCombo("##Noise Graph", name.c_str())) {
             if (ImGui::IsWindowAppearing()) {
                 graphFiles.clear();
                 project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& asset) {
@@ -192,7 +196,11 @@ namespace {
     }
 
     void GenerateSection::drawVariables() {
-        for (auto& [variable, value] : variables) ImGui::DragFloat(variable.c_str(), &value, 0.01f);
+        responsive::Form form(8.0f, 7.0f);
+        for (auto& [variable, value] : variables) {
+            form.row(variable.c_str());
+            ImGui::DragFloat(("##" + variable).c_str(), &value, 0.01f);
+        }
     }
 
     void GenerateSection::takePreview(const GenerationResult& result, float terrainSize, float maxHeight) {
@@ -253,7 +261,7 @@ namespace {
 
     void GenerateSection::draw(Project* project, uint32_t sceneId, Entity entity) {
         releaseRetired();
-        const bool open = ImGui::CollapsingHeader("Generate");
+        const bool open = Theme::foldoutHeader("Generate");
         UIProbe::item("terrain.generate");
         if (!open) {
             // R50: collapsed, nothing is kept. A running Apply still finishes: its progress is back on the next open.
@@ -275,9 +283,10 @@ namespace {
         ImGui::BeginDisabled(busy);
         drawGraphPicker(project, settings);
 
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.4f);
+        responsive::Form form(8.0f, 7.0f);
+        form.row("Seed", "The same seed makes the same terrain", textfit::buttonWidth(ICON_FA_DICE) + ImGui::GetStyle().ItemSpacing.x);
         uint32_t seed = settings.generateSeed;
-        if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed)) settings.generateSeed = seed;
+        if (ImGui::InputScalar("##Seed", ImGuiDataType_U32, &seed)) settings.generateSeed = seed;
         UIProbe::item("terrain.generate.seed");
         if (ImGui::IsItemDeactivatedAfterEdit()) project->saveWorkspaceFile();
         ImGui::SameLine();
@@ -291,17 +300,20 @@ namespace {
 
         drawVariables();
 
-        ImGui::TextUnformatted("Apply To");
-        ImGui::SameLine();
+        form.row("Apply To", "What Apply writes");
+        ImGui::BeginGroup();
+        responsive::Flow targets;
+        targets.nextCheckbox("Height");
         ImGui::Checkbox("Height", &applyTo.height);
         UIProbe::item("terrain.generate.apply_height");
-        ImGui::SameLine();
+        targets.nextCheckbox("Layers");
         ImGui::Checkbox("Layers", &applyTo.layers);
-        ImGui::SameLine();
+        targets.nextCheckbox("Foliage Density");
         ImGui::Checkbox("Foliage Density", &applyTo.density);
+        ImGui::EndGroup();
 
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
-        if (ImGui::BeginCombo("Region", rectangle ? "Rectangle" : "Whole Terrain")) {
+        form.row("Region");
+        if (ImGui::BeginCombo("##Region", rectangle ? "Rectangle" : "Whole Terrain")) {
             if (ImGui::Selectable("Whole Terrain", !rectangle)) rectangle = false;
             if (ImGui::Selectable("Rectangle", rectangle)) {
                 if (!rectangle && region.maxX <= region.minX) {
@@ -316,15 +328,18 @@ namespace {
         if (rectangle) {
             float min[2] = {region.minX, region.minZ};
             float max[2] = {region.maxX, region.maxZ};
-            if (ImGui::DragFloat2("Min (X, Z)", min, 1.0f, 0.0f, terrain->terrainSize)) {
+            form.row("Min (X, Z)");
+            if (ImGui::DragFloat2("##Min (X, Z)", min, 1.0f, 0.0f, terrain->terrainSize)) {
                 region.minX = min[0];
                 region.minZ = min[1];
             }
-            if (ImGui::DragFloat2("Max (X, Z)", max, 1.0f, 0.0f, terrain->terrainSize)) {
+            form.row("Max (X, Z)");
+            if (ImGui::DragFloat2("##Max (X, Z)", max, 1.0f, 0.0f, terrain->terrainSize)) {
                 region.maxX = max[0];
                 region.maxZ = max[1];
             }
-            ImGui::DragFloat("Feather", &feather, 0.5f, 0.0f, terrain->terrainSize, "%.1f m");
+            form.row("Feather", "How wide the edge of the rectangle blends into the terrain around it");
+            ImGui::DragFloat("##Feather", &feather, 0.5f, 0.0f, terrain->terrainSize, "%.1f m");
         }
 
         const bool canRun = loadError.empty() && !project->isAnyScenePlaying();
@@ -336,9 +351,11 @@ namespace {
         UIProbe::item("terrain.generate.apply");
         ImGui::EndDisabled();
         ImGui::EndDisabled();
+        if (project->isAnyScenePlaying()) textfit::wrappedDisabled("Stop Play to generate.");
 
         if (run) {
-            ImGui::ProgressBar(run->progress(), ImVec2(ImGui::GetContentRegionAvail().x * 0.6f, 0.0f), runIsPreview ? "Previewing" : "Generating");
+            const float cancelWidth = textfit::buttonWidth("Cancel") + ImGui::GetStyle().ItemSpacing.x;
+            ImGui::ProgressBar(run->progress(), ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - cancelWidth), 0.0f), runIsPreview ? "Previewing" : "Generating");
             UIProbe::item("terrain.generate.progress");
             ImGui::SameLine();
             if (ImGui::Button("Cancel##generate")) run->cancel();
@@ -346,10 +363,10 @@ namespace {
             if (UIProbe::enabled() && run->progress() >= 0.9f) UIProbe::item("terrain.generate.cancel.evaluated");
         }
         if (!loadError.empty()) {
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", loadError.c_str());
+            textfit::wrappedColored(Theme::Colors::ErrorText, loadError.c_str());
         } else if (!status.empty()) {
-            if (statusIsError) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.45f, 1.0f), "%s", status.c_str());
-            else ImGui::TextDisabled("%s", status.c_str());
+            if (statusIsError) textfit::wrappedColored(Theme::Colors::ErrorText, status.c_str());
+            else textfit::wrappedDisabled(status.c_str());
             UIProbe::item("terrain.generate.status: " + status);
         }
 
@@ -361,7 +378,7 @@ namespace {
                     UIProbe::item("terrain.generate.image");
                 }
             }
-            ImGui::Text("Min %.3f   Max %.3f", static_cast<double>(stats.heightMin), static_cast<double>(stats.heightMax));
+            ImGui::TextWrapped("Lowest %.3f, highest %.3f", static_cast<double>(stats.heightMin), static_cast<double>(stats.heightMax));
             if (!histogram.empty()) {
                 ImGui::PlotHistogram("Slope", histogram.data(), static_cast<int>(histogram.size()), 0, "0-90 degrees", 0.0f, FLT_MAX,
                                      ImVec2(ImGui::GetContentRegionAvail().x * 0.8f, ImGui::GetFontSize() * 3.0f));

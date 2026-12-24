@@ -162,6 +162,14 @@ void recordGameTool(const CallPtr& call) {
     settings.format = format == "mov" ? recorder::Format::Mov : recorder::Format::Mp4;
     const std::string quality = args.value("quality", std::string("high"));
     settings.quality = quality == "low" ? recorder::Quality::Low : (quality == "medium" ? recorder::Quality::Medium : recorder::Quality::High);
+    settings.encoder = args.value("encoder", std::string("auto"));
+    settings.constantQuality = std::clamp(args.value("constant_quality", 0), 0, recorder::kMaxConstantQuality);
+    settings.chroma = args.value("chroma", std::string("420")) == "444" ? recorder::Chroma::Yuv444 : recorder::Chroma::Yuv420;
+    const bool h264 = format == "mp4" && FileUtils::pathFromUtf8(args.value("output", std::string())).extension() != ".mov";
+    if (!h264 && (settings.encoder != "auto" || settings.constantQuality > 0 || settings.chroma != recorder::Chroma::Yuv420)) {
+        call->fail("encoder, constant_quality and chroma are an MP4's: set format \"mp4\" (mov is ProRes 422 HQ).");
+        return;
+    }
     const int askedFps = args.value("fps", 30);
     settings.frameRate = std::clamp(askedFps, recorder::kMinFrameRate, recorder::kMaxFrameRate);
     settings.captureAudio = args.value("audio", false);
@@ -257,6 +265,10 @@ void recordGameTool(const CallPtr& call) {
         const uint32_t playing = project->getPlaySessionSceneId();
         if (noCamera->empty() && playing != NULL_PROJECT_SCENE && project->isNoCameraRendering(playing))
             *noCamera = McpValues::noCameraNext(project->getScene(playing));
+    });
+    session.setOnWaiting([job, frames](int64_t recorded, const std::string& loading) {
+        job->setProgress(std::min(1.0, (double)recorded / (double)frames),
+                         std::to_string(recorded) + " of " + std::to_string(frames) + " frames, waiting for " + loading);
     });
     session.setOnFinished([job, settings, noCamera](const recorder::Result& result) {
         for (const recorder::Result::Downgrade& d : result.downgrades) job->addFallback({d.step, d.from, d.to, d.reason});
@@ -886,6 +898,9 @@ void registerEditorToolsTools(McpRegistry& registry) {
             {"input", string("")},
             {"resolutions", array(Json{{"type", "string"}}, "A run per WxH.")},
             {"quality", withDefault(stringEnum("", {"low", "medium", "high"}), "high")},
+            {"encoder", withDefault(string("mp4: e.g. h264_nvenc (GPU)."), "auto")},
+            {"constant_quality", integer("mp4: CRF/CQ.", 1, recorder::kMaxConstantQuality)},
+            {"chroma", withDefault(stringEnum("", {"420", "444"}), "420")},
             {"audio", withDefault(boolean("Movies; from Play's start."), false)},
             {"output", string("png: a folder; movie: a file.")},
             {"exit_play", withDefault(boolean(""), true)},

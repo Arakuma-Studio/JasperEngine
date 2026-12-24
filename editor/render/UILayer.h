@@ -42,9 +42,9 @@ namespace jasperengine::editor{
         float gaugeOpacity;
 
         bool speedGaugeActive;
-        float speedFactor;
-        float speedMinFactor;
-        float speedMaxFactor;
+        float speed;
+        float speedMin;
+        float speedMax;
 
         void applyGaugeOpacity(float opacity);
         void updateGauge(float value, float minValue, float maxValue);
@@ -67,8 +67,10 @@ namespace jasperengine::editor{
 
         void updateCameraGauge(float distance, float minDistance, float maxDistance);
         bool isCameraGaugeAnimating() const;
+        // Ends the highlight a new value started, for a picture that must not depend on when it is taken
+        void settleCameraGauge();
 
-        void showSpeedGauge(float factor, float minFactor, float maxFactor);
+        void showSpeedGauge(float newSpeed, float minSpeed, float maxSpeed);
         void hideSpeedGauge();
 
         Scene* getScene();

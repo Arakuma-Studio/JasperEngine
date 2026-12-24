@@ -13,9 +13,15 @@
 #include "sprite/SpriteSheetSources.h"
 #include "animation/ModelSubClips.h"
 #include "texture/TextureCookQueue.h"
+#include "texture/TextureTypeInference.h"
 #include "tilemap/TilesetPool.h"
 #include "Project.h"
+#include "Catalog.h"
 #include "component/MeshComponent.h"
+#include "component/ParticleSystemComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TerrainComponent.h"
+#include "component/TilemapComponent.h"
 
 #include "Out.h"
 #include "DocumentFile.h"
@@ -23,6 +29,7 @@
 #include "Stream.h"
 #include "PrefabStage.h"
 #include "asset/AssetFileWrite.h"
+#include "asset/PathOnlyGuids.h"
 #include "util/EntityPath.h"
 #include "Log.h"
 #include "registry/EntityRegistry.h"
@@ -38,6 +45,32 @@ namespace {
 
     bool isPrefabExpected(const editor::AssetRefSite& site) {
         return site.expected == AssetType::Prefab;
+    }
+
+    // What TextureTypeInference reads in the referrer's file, from the open document
+    void describeOpenTexture(EntityRegistry* registry, const editor::AssetRefSite& site, editor::DepEdge& edge) {
+        edge.open = true;
+        const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(site.entity);
+        if (terrain && terrain->allowRuntimeEdits)
+            edge.openComponents.push_back(editor::TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK);
+        auto add = [&](bool has, editor::ComponentType type) {
+            if (has) edge.openComponents.push_back(editor::Catalog::getComponentName(type, true));
+        };
+        add(registry->findComponent<SpriteComponent>(site.entity), editor::ComponentType::SpriteComponent);
+        add(registry->findComponent<TilemapComponent>(site.entity), editor::ComponentType::TilemapComponent);
+        add(registry->findComponent<ParticleSystemComponent>(site.entity), editor::ComponentType::ParticleSystemComponent);
+
+        const size_t textures = site.field.rfind("shaderTextures");
+        if (textures == std::string::npos) return;
+        const editor::ComponentType component = editor::Catalog::getComponentType(site.component);
+        for (const char* key : {"shader", "customShader"}) {
+            const editor::PropertyData property =
+                editor::Catalog::findProperty(registry, site.entity, component, site.field.substr(0, textures) + key);
+            if (!property.ref) continue;
+            if (property.type == editor::PropertyType::Shader) edge.openShader = static_cast<ShaderRef*>(property.ref)->path;
+            else if (property.type == editor::PropertyType::String) edge.openShader = *static_cast<std::string*>(property.ref);
+            if (!edge.openShader.empty()) return;
+        }
     }
 
 }
@@ -65,6 +98,11 @@ AssetRef editor::Project::makeAssetRef(const std::string& hint, AssetPathBase ba
     }
     const AssetDatabase::Resolution found = assetDatabase.lookupPath(assetHintToProjectPath(hint, base));
     return AssetRef(hint, found.found() ? found.guid : Guid());
+}
+
+// a settings snapshot has a resolver that never answers: the open project's stays
+editor::Project::EditorAssetResolver::~EditorAssetResolver() {
+    if (AssetMap::getResolver() == this) AssetMap::setResolver(nullptr);
 }
 
 // Paths as references hold them: relative to the assets directory for asset types, to the
@@ -114,6 +152,11 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, ref.path);
         AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected,
                                                                 !isPrefabExpected(site), !loading);
+        // a plain path stays as it is written while it names the file: RefVisit::pathOnly keeps it too
+        if (site.kind == DepEdgeKind::ComponentFile &&
+                (!found.found() || PathOnlyGuids::sameFile(ref.path, AssetIndex::fromProjectRelative(roots, site.base, found.path)))) {
+            return;
+        }
         if (!found.found() && site.base == AssetPathBase::Assets && !isPrefabExpected(site)) {
             // #998: a project-relative path in an assets-relative field ("assets/x" stored as is
             // by an older editor): the one asset without the second assets folder, in memory only;
@@ -167,8 +210,8 @@ void editor::Project::bindLoadedAssetRefs() {
         }
     }
     for (auto& [path, prefab] : prefabAssets) {
-        if (prefab.registry) {
-            resolveRegistryAssetRefs(prefab.registry.get(), false);
+        if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
+            prefab.contentVersion++;
         }
     }
 }
@@ -277,8 +320,8 @@ void editor::Project::refreshAssetHints() {
     }
     // prefab files get the new hints when they are saved anyway (PREFABS.md §3)
     for (auto& [prefabPath, prefab] : prefabAssets) {
-        if (prefab.registry) {
-            resolveRegistryAssetRefs(prefab.registry.get(), false);
+        if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
+            prefab.contentVersion++;
         }
     }
 }
@@ -410,7 +453,10 @@ void editor::Project::collectRegistryEdges(EntityRegistry* registry, const Guid&
             const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
             if (found.found()) edge.target = found.guid;
         }
-        if (isValidDepEdge(edge)) out.push_back(std::move(edge));
+        AssetIndex::followDoubledAssetsDir(assetDatabase, edge);
+        if (!isValidDepEdge(edge)) return;
+        if (site.expected == AssetType::Texture && site.entity != NULL_ENTITY) describeOpenTexture(registry, site, edge);
+        out.push_back(std::move(edge));
     });
 }
 
@@ -562,6 +608,7 @@ void editor::Project::onAssetFilesChanged(const std::vector<AssetDatabase::Chang
             return change.type != AssetDatabase::Change::Type::Modified; })) {
         // references follow their assets' GUIDs: moved ones get the new hints, a file put
         // back resolves again
+        const PathOnlyGuids::MovedScope moved(changes, getAssetRoots().assetsDir);
         refreshAssetHints();
         // tilesets resolve their sources by GUID when loaded (S50): one whose image moved,
         // went or came back resolves again on its layers' next update

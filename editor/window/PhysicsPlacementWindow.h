@@ -20,6 +20,8 @@
 
 namespace jasperengine::editor{
 
+    class ViewOverlays;
+
     // Window > Physics Placement (design spec docs/superpowers/specs/2026-10-23-physics-placement-design.md
     // section 7): the settings panel, and the owner of the interactive placement sessions.
     //
@@ -101,9 +103,9 @@ namespace jasperengine::editor{
 
         // What the Scene view draws: false when physics does not show in the scene
         bool collectOverlay(uint32_t sceneId, PlacementOverlay& overlay) const;
-        // The HUD (top-left of the canvas) and the floating labels; project maps a world point
+        // The HUD (among the view's overlays, top left) and the floating labels; project maps a world point
         // to screen coordinates (false when behind the camera)
-        void drawSceneHud(uint32_t sceneId, ImDrawList* drawList, const ImVec2& canvasMin, const ImVec2& canvasMax,
+        void drawSceneHud(uint32_t sceneId, ImDrawList* drawList, ViewOverlays& overlays,
                           const std::function<bool(const Vector3&, ImVec2&)>& project) const;
         // The orange PHYSICS badge of the Scene view toolbar row
         void drawSceneBadge(uint32_t sceneId) const;

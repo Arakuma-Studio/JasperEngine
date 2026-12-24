@@ -6,6 +6,7 @@
 #include "animation/ModelWearEdit.h"
 #include "component/AnimatorComponent.h"
 #include "util/CppIdentifier.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "TerrainQualityPanel.h"
 #include "lighting/ExtractSun.h"
@@ -39,6 +40,7 @@
 #include "terrainworld/TerrainWorldPanel.h"
 #include "component/TerrainWorldComponent.h"
 #include "window/dialog/RagdollWizardDialog.h"
+#include "InspectorRows.h"
 #include "InspectorWindow.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
@@ -902,6 +904,13 @@ void editor::InspectorWindow::handleComponentMenu(const char* popupId, SceneProj
         }
 
         ImGui::EndDisabled();
+        if (ImGui::MenuItem("Presets...")) presetsRequested = {cpType, entities.empty() ? NULL_ENTITY : entities.front()};
+        ImGui::Separator();
+        if (ImGui::MenuItem("Collapse All Components")) foldComponents(false);
+        ImGui::SetItemTooltip("Alt+click on a component's header folds or unfolds them all");
+        if (ImGui::MenuItem("Expand All Components")) foldComponents(true);
+        if (ImGui::MenuItem("Collapse Other Components")) foldComponents(false, cpType);
+        ImGui::Separator();
 
         // S29: the component against the version control baseline
         drawVcsComponentMenuItems(sceneProject, entities, cpType, readOnly);
@@ -1067,15 +1076,11 @@ static std::string layerDisplayName(int layer){
     return name.empty() ? "Layer " + std::to_string(layer) : name;
 }
 
-void editor::InspectorWindow::drawScenePlanarReflections(SceneProject* sceneProject, ImGuiTableFlags tableFlags){
-    ImGui::SeparatorText("Planar Reflections");
-    if (!ImGui::BeginTable("scene_planar_reflection_table", 2, tableFlags))
+void editor::InspectorWindow::drawScenePlanarReflections(SceneProject* sceneProject){
+    if (!sceneSection("Planar Reflections") || !inspectorrow::beginTable("scene_planar_reflection_table", getLabelSize("Clip Plane Offset")))
         return;
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Clip Plane Offset"));
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 
-    const float comboWidth = ImGui::CalcTextSize("Quarter").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-    drawScenePropertyRow<PlanarReflectionResolution>(sceneProject, "planar_reflection_resolution", "Resolution", ScenePropertyInputType::Combo, comboWidth, 0.0f, 1.0f,
+    drawScenePropertyRow<PlanarReflectionResolution>(sceneProject, "planar_reflection_resolution", "Resolution", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
         "Water with Planar Reflection shows the scene mirrored in it: each camera draws the scene again, mirrored, once for every water height it sees. "
         "This is the size of that pass, per side of the camera's view: Half (default) draws a quarter of the pixels, Quarter a sixteenth (mobile). "
         "Off draws none: such water shows the sky or reflection probe reflection instead.");
@@ -1094,12 +1099,9 @@ void editor::InspectorWindow::drawScenePlanarReflections(SceneProject* sceneProj
 
     // what the last frame drew for them
     const RenderSystem::PlanarReflectionStats stats = sceneProject->scene->getSystem<RenderSystem>()->getPlanarReflectionStats();
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::TextUnformatted("In Use");
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("In Use", inspectorrow::need(inspectorrow::Field::Number));
     if (stats.passes > 0) {
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_GAUGE_HIGH " %u pass%s, %u x %u", stats.passes, stats.passes == 1 ? "" : "es", stats.width, stats.height);
+        inspectorrow::noteColored(Theme::Colors::WarningText, ICON_FA_GAUGE_HIGH " %u pass%s, %u x %u", stats.passes, stats.passes == 1 ? "" : "es", stats.width, stats.height);
     } else {
         ImGui::TextDisabled("None");
     }
@@ -1120,19 +1122,12 @@ void editor::InspectorWindow::drawScenePlanarReflections(SceneProject* sceneProj
 // Scene Settings > Localization > String Tables (content-bundles R48): the tables the scene's texts
 // come from, so the bundle holding the scene carries them and no others. Every change is one step of
 // the scene's history.
-static void drawSceneStringTablesRows(editor::Project* project, editor::SceneProject* sceneProject, ImGuiTableFlags tableFlags){
-    ImGui::SeparatorText("Localization");
-    if (!ImGui::BeginTable("scene_string_tables_table", 2, tableFlags))
+static void drawSceneStringTablesRows(editor::Project* project, editor::SceneProject* sceneProject){
+    if (!inspectorrow::beginTable("scene_string_tables_table", ImGui::CalcTextSize("String Tables").x + ImGui::GetStyle().CellPadding.x * 2.0f))
         return;
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("String Tables").x + ImGui::GetStyle().CellPadding.x * 2.0f);
-    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("String Tables");
-    ImGui::SetItemTooltip("The String Tables this scene's texts come from. A content bundle holding the scene carries these tables "
-                          "(and those its UI documents, Text components and scripts name), not the other scenes' tables.");
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("String Tables", inspectorrow::need(inspectorrow::Field::Object),
+                      "The String Tables this scene's texts come from. A content bundle holding the scene carries these tables "
+                      "(and those its UI documents, Text components and scripts name), not the other scenes' tables.");
 
     const uint32_t sceneId = sceneProject->id;
     std::vector<AssetRef> tables = sceneProject->stringTables;
@@ -1144,8 +1139,12 @@ static void drawSceneStringTablesRows(editor::Project* project, editor::ScenePro
         const bool missing = project->getAssetDatabase().getPath(tables[i].guid).empty();
         if (ImGui::SmallButton("Remove")) removed = static_cast<int>(i);
         ImGui::SameLine();
-        if (missing) ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "%s (missing)", tables[i].path.c_str());
-        else ImGui::TextUnformatted(tables[i].path.c_str());
+        if (missing) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.5f, 0.0f, 1.0f));
+            responsive::pathText((tables[i].path + " (missing)").c_str());
+            ImGui::PopStyleColor();
+        }
+        else responsive::pathText(tables[i].path.c_str());
         ImGui::PopID();
     }
     if (removed >= 0){
@@ -1161,8 +1160,8 @@ static void drawSceneStringTablesRows(editor::Project* project, editor::ScenePro
             candidates.emplace_back(info.path, info.guid);
     });
     std::sort(candidates.begin(), candidates.end());
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    if (ImGui::BeginCombo("##AddStringTable", candidates.empty() ? "No other String Tables" : "Add String Table...")){
+    ImGui::SetNextItemWidth(inspectorrow::valueWidth());
+    if (inspectorrow::beginCombo("##AddStringTable", candidates.empty() ? "No other String Tables" : "Add String Table...")){
         for (const AssetRef& candidate : candidates){
             if (ImGui::Selectable(candidate.path.c_str())){
                 tables.push_back(candidate);
@@ -1231,7 +1230,7 @@ void editor::InspectorWindow::drawGameObjectHeader(SceneProject* sceneProject, c
         // Record keyed it (gameobject.active, anim-properties): no scene step
     }else if (activeClicked){
         // after this frame's drawing: in Play it runs onEnable / onDisable (deferredCommands)
-        const uint32_t commandSceneId = project->getSelectedSceneId();
+        const uint32_t commandSceneId = (uint32_t)CommandHandle::resolve(project->getSelectedSceneId());
         const uint32_t stateSceneId = sceneProject->id;
         const std::vector<Entity> targets = entities;
         const bool value = activeMixed ? true : activeValue;
@@ -1255,7 +1254,7 @@ void editor::InspectorWindow::drawGameObjectHeader(SceneProject* sceneProject, c
     if (isPrefab) ImGui::SetItemTooltip("Prefab instance");
 
     ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
-    ImGui::SetNextItemWidth(-1);
+    ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - viewButtonsWidth()));
     static char nameBuffer[128];
     strncpy(nameBuffer, single ? names.c_str() : "-", sizeof(nameBuffer) - 1);
     nameBuffer[sizeof(nameBuffer) - 1] = '\0';
@@ -1277,13 +1276,19 @@ void editor::InspectorWindow::drawGameObjectHeader(SceneProject* sceneProject, c
     if (!single){
         ImGui::SetItemTooltip("%zu GameObjects selected: %s", entities.size(), names.c_str());
     }
+    drawViewButtons();
+    drawSearchField();
 
-    // Row 2: Tag and Layer side by side
+    // Row 2: Tag and Layer side by side, or a line each when a name would be cut
     const float tagLabelWidth = ImGui::CalcTextSize("Tag").x;
     const float layerLabelWidth = ImGui::CalcTextSize("Layer").x;
     const float gap = style.ItemSpacing.x * 2.0f;
-    const float comboWidth = std::max(Theme::dpi(40.0f),
-        (ImGui::GetContentRegionAvail().x - tagLabelWidth - layerLabelWidth - style.ItemInnerSpacing.x * 2.0f - gap) * 0.5f);
+    const float sharedWidth = (ImGui::GetContentRegionAvail().x - tagLabelWidth - layerLabelWidth - style.ItemInnerSpacing.x * 2.0f - gap) * 0.5f;
+    const float nameWidth = ImGui::CalcTextSize("Untagged").x + style.FramePadding.x * 2.0f + ImGui::GetFrameHeight();
+    const bool oneLine = sharedWidth >= nameWidth;
+    const float labelColumn = std::max(tagLabelWidth, layerLabelWidth) + style.ItemInnerSpacing.x;
+    const float rowLeft = ImGui::GetCursorScreenPos().x;
+    const float comboWidth = oneLine ? sharedWidth : std::max(1.0f, ImGui::GetContentRegionAvail().x - labelColumn);
 
     ImGui::AlignTextToFramePadding();
     if (tagOverridden) ImGui::PushFont(App::getBoldFont(), 0.0f);
@@ -1292,18 +1297,20 @@ void editor::InspectorWindow::drawGameObjectHeader(SceneProject* sceneProject, c
     const float tagRowTop = ImGui::GetItemRectMin().y;
     const float tagRowBottom = tagRowTop + ImGui::GetFrameHeight();
     prefabStateContext(sceneProject, entities, PrefabObjectOverrides::StateTag, readOnly, tagRowTop, tagRowBottom);
-    ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+    ImGui::SameLine(0.0f, oneLine ? style.ItemInnerSpacing.x : rowLeft + labelColumn - ImGui::GetItemRectMax().x);
     drawTagCombo(sceneProject, entities, readOnly, comboWidth);
     prefabStateContext(sceneProject, entities, PrefabObjectOverrides::StateTag, readOnly, tagRowTop, tagRowBottom);
-    ImGui::SameLine(0.0f, gap);
+    if (oneLine) ImGui::SameLine(0.0f, gap);
+    const float layerRowTop = oneLine ? tagRowTop : ImGui::GetCursorScreenPos().y;
+    const float layerRowBottom = layerRowTop + ImGui::GetFrameHeight();
     ImGui::AlignTextToFramePadding();
     if (layerOverridden) ImGui::PushFont(App::getBoldFont(), 0.0f);
     ImGui::TextUnformatted("Layer");
     if (layerOverridden) ImGui::PopFont();
-    prefabStateContext(sceneProject, entities, PrefabObjectOverrides::StateLayer, readOnly, tagRowTop, tagRowBottom);
-    ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+    prefabStateContext(sceneProject, entities, PrefabObjectOverrides::StateLayer, readOnly, layerRowTop, layerRowBottom);
+    ImGui::SameLine(0.0f, oneLine ? style.ItemInnerSpacing.x : rowLeft + labelColumn - ImGui::GetItemRectMax().x);
     drawLayerCombo(sceneProject, entities, readOnly, -1.0f);
-    prefabStateContext(sceneProject, entities, PrefabObjectOverrides::StateLayer, readOnly, tagRowTop, tagRowBottom);
+    prefabStateContext(sceneProject, entities, PrefabObjectOverrides::StateLayer, readOnly, layerRowTop, layerRowBottom);
 
     // Row 3: Unity's Prefab bar, for the outermost instance holding each selected GameObject
     drawPrefabBar(sceneProject, entities, readOnly, gap);
@@ -1329,7 +1336,7 @@ void editor::InspectorWindow::drawTagCombo(SceneProject* sceneProject, const std
 
     ImGui::SetNextItemWidth(width);
     ImGui::BeginDisabled(readOnly);
-    if (ImGui::BeginCombo("##tag", mixed ? "-" : tag.c_str())){
+    if (inspectorrow::beginCombo("##tag", mixed ? std::string("\xE2\x80\x94") : tag)){
         // the project's tags (built-in first); a GameObject may still hold a removed one,
         // which only shows as its current value, as in Unity
         for (const std::string& option : TagManager::getAllTags()){
@@ -1411,7 +1418,7 @@ void editor::InspectorWindow::drawLayerCombo(SceneProject* sceneProject, const s
     int chosenLayer = -1;
     ImGui::SetNextItemWidth(width);
     ImGui::BeginDisabled(readOnly);
-    if (ImGui::BeginCombo("##layer", mixed ? "-" : layerDisplayName(layer).c_str())){
+    if (inspectorrow::beginCombo("##layer", mixed ? "\xE2\x80\x94" : layerDisplayName(layer))){
         // Unity lists the named layers as "N: Name"
         for (int option = 0; option < MAX_LAYERS; option++){
             std::string name = TagManager::layerToName(option);
@@ -1513,12 +1520,18 @@ bool editor::InspectorWindow::drawComponentHeader(SceneProject* sceneProject, co
 
     ImGui::PushID(static_cast<int>(cpType));
 
+    // while searching a component shows open under an id of its own: how it was folded comes back
+    if (searching()) ImGui::PushID("search");
     ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+    applyFoldRequest(cpType);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(style.FramePadding.x, Theme::dpi(3.0f)));
     Theme::pushFoldoutHeaderColors();
     bool open = ImGui::CollapsingHeader("##component_header", ImGuiTreeNodeFlags_AllowOverlap);
     Theme::popFoldoutHeaderColors();
     ImGui::PopStyleVar();
+    if (searching()) ImGui::PopID();
+    // Alt+click folds or unfolds them all
+    if (ImGui::IsItemToggledOpen() && ImGui::GetIO().KeyAlt) foldComponents(open);
     const ImVec2 headerMin = ImGui::GetItemRectMin();
     const ImVec2 headerMax = ImGui::GetItemRectMax();
     const bool headerHovered = ImGui::IsItemHovered();
@@ -1583,27 +1596,39 @@ bool editor::InspectorWindow::drawComponentHeader(SceneProject* sceneProject, co
         x = ImGui::GetItemRectMax().x + style.ItemInnerSpacing.x;
     }
 
-    addBoldText(drawList, ImVec2(x, textY), textColor, displayName.c_str());
-
     // kebab button at the right edge, same menu as a right click on the header
     const char* popupId = "component_menu";
     const float buttonWidth = fontSize + style.FramePadding.x;
 
+    // a long name takes the Presets button's place (the menu has them too), then ends with an ellipsis
+    const float menuX = headerMax.x - buttonWidth - style.FramePadding.x * 0.5f;
+    const float presetsX = menuX - buttonWidth - style.ItemInnerSpacing.x;
+    const bool presetsButton = x + ImGui::CalcTextSize(displayName.c_str()).x + style.ItemInnerSpacing.x <= presetsX;
+    bool titleCut = false;
+    const std::string title = textfit::line(displayName, (presetsButton ? presetsX : menuX) - x - style.ItemInnerSpacing.x, &titleCut);
+    addBoldText(drawList, ImVec2(x, textY), textColor, title.c_str());
+    if (titleCut && headerHovered) ImGui::SetTooltip("%s", displayName.c_str());
+
     // Unity's Presets button, left of the kebab (scene-check-presets-build-content R24)
     const char* presetsPopupId = "component_presets";
-    ImGui::SetCursorScreenPos(ImVec2(headerMax.x - buttonWidth * 2.0f - style.FramePadding.x * 0.5f - style.ItemInnerSpacing.x, headerMin.y));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (height - fontSize) * 0.5f));
-    const bool presetsClicked = ImGui::Button(ICON_FA_SLIDERS "##component_presets_button", ImVec2(buttonWidth, height));
-    ImGui::PopStyleVar();
-    ImGui::PopStyleColor(2);
-    if (UIProbe::enabled()) UIProbe::item("component.presets." + Catalog::getComponentName(cpType, true));
-    ImGui::SetItemTooltip("Presets: apply a saved preset of this %s, or save its values as one", displayName.c_str());
+    // (of this one: a GameObject may have several Audio Sources, each with a header)
+    bool presetsClicked = presetsRequested == std::pair(cpType, entities.front());
+    if (presetsClicked) presetsRequested.reset();
+    if (presetsButton){
+        ImGui::SetCursorScreenPos(ImVec2(presetsX, headerMin.y));
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
+        ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (height - fontSize) * 0.5f));
+        presetsClicked |= ImGui::Button(ICON_FA_SLIDERS "##component_presets_button", ImVec2(buttonWidth, height));
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
+        if (UIProbe::enabled()) UIProbe::item("component.presets." + Catalog::getComponentName(cpType, true));
+        ImGui::SetItemTooltip("Presets: apply a saved preset of this %s, or save its values as one", displayName.c_str());
+    }
     if (presetsClicked) ImGui::OpenPopup(presetsPopupId);
     drawComponentPresetsPopup(presetsPopupId, sceneProject, entities, cpType, readOnly);
 
-    ImGui::SetCursorScreenPos(ImVec2(headerMax.x - buttonWidth - style.FramePadding.x * 0.5f, headerMin.y));
+    ImGui::SetCursorScreenPos(ImVec2(menuX, headerMin.y));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
     ImGui::PushStyleColor(ImGuiCol_Text, style.Colors[ImGuiCol_TextDisabled]);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, (height - fontSize) * 0.5f));
@@ -1954,23 +1979,11 @@ void editor::InspectorWindow::beginTable(ComponentType cpType, float firstColSiz
         std::snprintf(key, sizeof(key), "_%016llx", static_cast<unsigned long long>(widthKey));
         nameAddon += key;
     }
-    // Unity keeps one label width (about 40% of the Inspector) so values line up across
-    // components; a longer label widens its own table up to half the Inspector, and past that
-    // ends with an ellipsis (drawPrefabPropertyLabel), so a narrow Inspector keeps room for values
-    const float available = ImGui::GetContentRegionAvail().x;
-    const float unityLabelWidth = available * 0.4f;
-    firstColSize = std::min(std::max(firstColSize, std::min(unityLabelWidth, Theme::dpi(180.0f))), std::max(unityLabelWidth, available * 0.5f));
-    // compact rows, no column divider (the column stays resizable at its edge)
-    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(ImGui::GetStyle().CellPadding.x, Theme::dpi(1.0f)));
-    ImGui::BeginTable(("table_"+Catalog::getComponentName(cpType)+nameAddon).c_str(), 2, ImGuiTableFlags_Resizable);
-    ImGui::PopStyleVar();
-    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, firstColSize);
-    ImGui::TableSetupColumn("Value");
-
+    inspectorrow::beginTable(("table_"+Catalog::getComponentName(cpType)+nameAddon).c_str(), firstColSize);
 }
 
 void editor::InspectorWindow::endTable(){
-    ImGui::EndTable();
+    inspectorrow::endTable();
 }
 
 bool editor::InspectorWindow::drawSummaryAddButton(const std::string& label, float trailingReservedWidth, bool enabled, const char* disabledTooltip) {
@@ -2101,13 +2114,16 @@ editor::InspectorWindow::EntityPickerResult editor::InspectorWindow::drawEntityP
     return result;
 }
 
-bool editor::InspectorWindow::propertyHeader(std::string label, float secondColSize, bool defChanged, bool child, bool indent){
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
-    ImGui::TableNextRow();
+bool editor::InspectorWindow::propertyHeader(std::string label, float secondColSize, bool defChanged, bool child, bool indent, float need, const char* help){
+    // a field that ends before the row does (a button follows it) needs that much more
+    if (need > 0.0f && secondColSize < -1.0f) need -= secondColSize;
+    if (label.empty() && inspectorrow::hideIfFollowing()){
+        return false;
+    }
+    inspectorrow::beginRow(need, help, defChanged);
     if (child){
         ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::ColorConvertFloat4ToU32(ImGui::GetStyle().Colors[ImGuiCol_PopupBg]));
     }
-    ImGui::TableNextColumn();
     const float indentWidth = ImGui::GetFontSize();
     if (indent){
         ImGui::Indent(indentWidth);
@@ -2116,7 +2132,7 @@ bool editor::InspectorWindow::propertyHeader(std::string label, float secondColS
         const std::function<void()> prefix = std::move(propertyLabelPrefix);
         propertyLabelPrefix = nullptr;
         prefix();
-        ImGui::SameLine();
+        ImGui::SameLine(0.0f, 2.0f);
     }
     const ImVec2 labelMin = ImGui::GetCursorScreenPos();
     const ImVec2 labelMax(labelMin.x + ImGui::GetContentRegionAvail().x, labelMin.y + ImGui::GetFrameHeight());
@@ -2127,27 +2143,11 @@ bool editor::InspectorWindow::propertyHeader(std::string label, float secondColS
         }
         propertyLabelTooltip.clear();
     }
-    ImGui::SameLine();
-
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-    bool button = false;
-    if (defChanged){
-        button = ImGui::Button((ICON_FA_ROTATE_LEFT"##"+label).c_str());
-    }
-
-    ImGui::PopStyleColor(2);
-    ImGui::PopStyleVar(3);
-
+    const bool button = defChanged && inspectorrow::resetArrow(label.c_str());
     if (indent){
         ImGui::Unindent(indentWidth);
     }
-
-    ImGui::TableNextColumn();
-    ImGui::SetNextItemWidth(secondColSize);
-
+    inspectorrow::beginValue(secondColSize);
     return button;
 }
 
@@ -2176,9 +2176,18 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         return !Catalog::findProperty(sceneProject->scene, entity, cpType, id).ref;
     }), entities.end());
     if (entities.empty()){
+        inspectorrow::hideRow();
         return false;
     }
+    if (searchHidesRow(label)){
+        inspectorrow::hideRow();
+        prefabRowProperty.clear();
+        // (a material's own rows follow it while it is open)
+        return type != RowPropertyType::Material || materialButtonGroups[id];
+    }
     recordLayoutRow(type, cpType, id, label, sceneProject, entities);
+    // what its label's Paste goes through: the same settings as an edit of the field
+    RowPasteScope pasteScope(*this, type, settings, entities);
 
     // Record (anim-properties spec 10): a row of an animatable property is a record source;
     // Unity tints the fields Record keys (animated ones stronger)
@@ -2225,13 +2234,13 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             }
         }
 
-        propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), false, settings.child, settings.indent);
+        propertyHeader(label, settings.secondColSize, false, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Text), settings.help.c_str());
         if (different) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-            ImGui::TextUnformatted("---");
+            ImGui::TextUnformatted("\xE2\x80\x94");
             ImGui::PopStyleColor();
         } else {
-            ImGui::TextUnformatted(displayValue.c_str());
+            responsive::pathText(displayValue.c_str());
         }
 
     }else if (type == RowPropertyType::Vector2){
@@ -2301,7 +2310,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         if (defArr){
             defChanged = (newValue != *defArr);
         }
-        if (propertyHeader(label, editor::inspectorwindow::valueWidthBesideHelp(settings), defChanged, settings.child, settings.indent)){
+        if (propertyHeader(label, settings.secondColSize, defChanged, settings.child, settings.indent, inspectorrow::need(inspectorrow::Field::Object), settings.help.c_str())){
             for (Entity& entity : entities){
                 cmd = new PropertyCmd<Material>(project, sceneProject->id, entity, cpType, id, *defArr, settings.onValueChanged);
                 submitRowCommand(sceneProject, cpType, id);
@@ -2373,13 +2382,13 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             matName = "< Not defined >";
         }
 
-        float textWidth = ImGui::CalcTextSize(matName.c_str()).x;
         float availWidth = ImGui::GetContentRegionAvail().x;
-        ImGui::SetCursorPosX(availWidth - textWidth - 2);
+        const std::string shownName = responsive::middle(matName, availWidth - 4.0f);
+        ImGui::SetCursorPosX(std::max(2.0f, availWidth - ImGui::CalcTextSize(shownName.c_str()).x - 2.0f));
         ImGui::SetCursorPosY(ImGui::GetStyle().FramePadding.y);
         if (dif)
             ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-        ImGui::Text("%s", matName.c_str());
+        ImGui::TextUnformatted(shownName.c_str());
         if (dif)
             ImGui::PopStyleColor();
 
@@ -2637,10 +2646,10 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
             EditorModal::message("Selected file must be within the project directory.");
             ImGui::Separator();
 
-            float buttonWidth = 120;
+            const float buttonWidth = Theme::dpi(120.0f);
             float windowWidth = ImGui::GetWindowSize().x;
             ImGui::SetCursorPosX((windowWidth - buttonWidth) * 0.5f);
-            if (EditorModal::button("OK", "ok", ImVec2(120, 0))) {
+            if (EditorModal::button("OK", "ok", ImVec2(Theme::dpi(120.0f), 0))) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -2654,6 +2663,10 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         propertyRowExternalEntity(cpType, id, label, sceneProject, entities, settings);
     }
 
+    if (editor::inspectorwindow::cancelEscapedEdit(CommandHandle::get(project->getSelectedSceneId()))){
+        cmd = nullptr;
+        finishProperty = false;
+    }
     if (ImGui::IsItemDeactivatedAfterEdit() || finishProperty) {
         if (cmd){
             cmd->setNoMerge();
@@ -2663,6 +2676,8 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         // a recorded edit: one key edit per row edit
         finishRecordRow();
     }
+    // after what the field above was asked: the mark is no part of it
+    inspectorrow::help();
 
     return result;
 }
@@ -2743,6 +2758,11 @@ void editor::InspectorWindow::submitRowCommand(SceneProject* sceneProject, Compo
         cmd = nullptr;
         return;
     }
+    cmd = withRowConsequences(sceneProject, cpType, id, cmd);
+    CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
+}
+
+editor::Command* editor::InspectorWindow::withRowConsequences(SceneProject* sceneProject, ComponentType cpType, const std::string& id, Command* cmd) const{
     // S94 F27: a camera bound set by hand turns Auto Resize and the Orthographic Size off in the same
     // undo step (as Camera's Lua setters); always a MultiPropertyCmd, so a drag's frames merge
     if (cpType == ComponentType::CameraComponent && cmd && (id == "left" || id == "right" || id == "bottom" || id == "top")){
@@ -2779,7 +2799,7 @@ void editor::InspectorWindow::submitRowCommand(SceneProject* sceneProject, Compo
             cmd = multi;
         }
     }
-    CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
+    return cmd;
 }
 
 bool editor::InspectorWindow::recordPropertyToggle(SceneProject* sceneProject, const std::vector<Entity>& entities, ComponentType cpType,
@@ -2903,7 +2923,7 @@ void editor::InspectorWindow::drawBlendShapes(SceneProject* sceneProject, const 
         animated = animated || ClipRecordHooks::animates(sceneProject->id, entity, ClipChannel::Morph);
     }
     if (recording && claimed < meshes.size()){
-        ImGui::TextColored(Theme::Colors::WarningText, "Record keys %zu of the %zu selected; the others stay as they are", claimed, meshes.size());
+        inspectorrow::noteColored(Theme::Colors::WarningText, "Record keys %zu of the %zu selected; the others stay as they are", claimed, meshes.size());
     }
     // Unity: animated fields red, fields Record would start keying fainter
     const ImVec4 recordTint = ImLerp(Theme::Colors::ErrorText, ImVec4(0, 0, 0, 1), animated ? 0.55f : 0.78f);
@@ -2916,7 +2936,7 @@ void editor::InspectorWindow::drawBlendShapes(SceneProject* sceneProject, const 
         }
         auto it = names.find(i);
         const std::string label = it != names.end() && !it->second.empty() ? it->second : "Weight " + std::to_string(i);
-        propertyHeader(label);
+        propertyHeader(label, -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         ImGui::PushID(i);
         // Unity tints the fields Record keys
         if (recording) ImGui::PushStyleColor(ImGuiCol_FrameBg, recordTint);
@@ -2955,6 +2975,9 @@ bool editor::InspectorWindow::propertyRowWithAutoButton(RowPropertyType propType
 
     std::string helpText = settings.help;
     settings.help = "";
+    // the field fills the row up to the button (and its help mark)
+    settings.secondColSize = -(ImGui::CalcTextSize(ICON_FA_WAND_MAGIC_SPARKLES).x + ImGui::GetStyle().FramePadding.x * 0.5f + ImGui::GetStyle().ItemSpacing.x +
+                               (helpText.empty() ? 0.0f : ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x));
 
     bool rowChanged = propertyRow(propType, cpType, id, label, sceneProject, entities, settings);
 
@@ -3035,12 +3058,12 @@ void editor::InspectorWindow::drawTransform(ComponentType cpType, SceneProject* 
         }
     }
     if (posedBones){
-        ImGui::TextColored(Theme::Colors::WarningText, "Posed by the Pose Animation window (read-only)");
+        textfit::wrappedColored(Theme::Colors::WarningText, "Posed by the Pose Animation window (read-only)");
     }
     // Write Bones: Exposed leaves this Transform at rest while the bone moves in the pose
     if (sceneProject && sceneProject->scene && entities.size() == 1 && sceneProject->scene->findComponent<BoneComponent>(entities[0]) &&
             isUnwrittenAnimatorBone(sceneProject->scene, entities[0])){
-        ImGui::TextColored(Theme::Colors::WarningText, "Not written to this GameObject (Write Bones: Exposed)");
+        textfit::wrappedColored(Theme::Colors::WarningText, "Not written to this GameObject (Write Bones: Exposed)");
     }
 
     // a Lattice Follower's driven channels: LatticeSystem puts them back every frame, so they
@@ -3079,7 +3102,7 @@ void editor::InspectorWindow::drawTransform(ComponentType cpType, SceneProject* 
         }
     }
     if (unrecorded > 0) {
-        ImGui::TextColored(Theme::Colors::WarningText, "Record keys %zu of the %zu selected; the others stay as they are",
+        inspectorrow::noteColored(Theme::Colors::WarningText, "Record keys %zu of the %zu selected; the others stay as they are",
                            entities.size() - unrecorded, entities.size());
     }
     // Unity: an animated row red, a row Record would start keying a fainter red
@@ -3117,7 +3140,6 @@ void editor::InspectorWindow::drawTransform(ComponentType cpType, SceneProject* 
         ImGui::Separator();
 
         RowSettings settingsRotation;
-        settingsRotation.secondColSize = 12 * ImGui::GetFontSize();
 
         beginTable(cpType, getLabelSize("cylindrical"));
         propertyRow(RowPropertyType::Bool, cpType, "fakeBillboard", "Fake", sceneProject, entities);
@@ -3193,8 +3215,7 @@ void editor::InspectorWindow::drawPostProcessUniforms(uint32_t sceneId, const st
                                                 const PostProcessShader& resolved){
     if (resolved.buildFailed || !resolved.shader || !resolved.shader->isCreated()){
         if (!passes[index].shader.empty()){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::noteRow();
             // a failed fork keeps rendering, the runtime falls back to the built-in
             ImGui::TextDisabled("%s", resolved.buildFailed ? "Shader failed to build" : "Building shader...");
         }
@@ -3218,11 +3239,7 @@ void editor::InspectorWindow::drawPostProcessUniforms(uint32_t sceneId, const st
         if (!bound.empty()){
             const ShaderManifestProperty* property = resolved.manifest ? resolved.manifest->findProperty(uniform.name) : nullptr;
             const bool color = property && (property->kind == ShaderPropertyKind::COLOR || property->kind == ShaderPropertyKind::HDRCOLOR);
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(property && !property->label.empty() ? property->label.c_str() : uniform.name.c_str());
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::row(property && !property->label.empty() ? property->label.c_str() : uniform.name.c_str(), inspectorrow::need(inspectorrow::Field::Object));
             drawBoundGlobalValue(bound, components, color, ImGui::GetContentRegionAvail().x - linkWidth);
             drawGlobalLinkButton(uniform.name, components, bindings, setBindings);
             ImGui::PopID();
@@ -3235,24 +3252,12 @@ void editor::InspectorWindow::drawPostProcessUniforms(uint32_t sceneId, const st
             const bool hasValue = ShaderUniforms::has(values, uniform.name);
             const Vector4 value = hasValue ? ShaderUniforms::get(values, uniform.name) : property->defaultValue;
 
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(property->label.empty() ? uniform.name.c_str() : property->label.c_str());
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", uniform.name.c_str());
-            bool reset = false;
-            if (hasValue){
-                ImGui::SameLine();
-                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-                reset = ImGui::Button(ICON_FA_ROTATE_LEFT "##reset");
-                ImGui::SetItemTooltip("Reset to the shader's default");
-                ImGui::PopStyleColor(2);
-                ImGui::PopStyleVar(2);
-            }
+            const float linkReserve = components > 0 ? linkWidth : 0.0f;
+            using inspectorrow::Field;
+            const bool colorValue = property->kind == ShaderPropertyKind::COLOR || property->kind == ShaderPropertyKind::HDRCOLOR;
+            const Field kind = colorValue ? Field::Color : components == 2 ? Field::Vector2 : components == 3 ? Field::Vector3 : components == 4 ? Field::Vector4 : Field::Slider;
+            const bool reset = inspectorrow::row(property->label.empty() ? uniform.name.c_str() : property->label.c_str(),
+                                                 inspectorrow::need(kind) + linkReserve, nullptr, hasValue);
             if (reset){
                 std::vector<PostProcessPass> newPasses = passes;
                 ShaderUniforms::remove(newPasses[index].uniforms, uniform.name);
@@ -3262,10 +3267,9 @@ void editor::InspectorWindow::drawPostProcessUniforms(uint32_t sceneId, const st
                 continue;
             }
 
-            ImGui::TableSetColumnIndex(1);
             Vector4 edited;
             bool continuous = true;
-            if (drawShaderPropertyValue(*property, "##pp_param_" + uniform.name, value, edited, continuous, components > 0 ? -linkWidth : -1.0f)){
+            if (drawShaderPropertyValue(*property, "##pp_param_" + uniform.name, value, edited, continuous, linkReserve > 0.0f ? -linkReserve : -1.0f)){
                 std::vector<PostProcessPass> newPasses = passes;
                 newPasses[index].setUniform(uniform.name, edited);
                 Command* passCmd = new ScenePropertyCmd<std::vector<PostProcessPass>>(project, sceneId, "post_process", newPasses);
@@ -3309,7 +3313,6 @@ void editor::InspectorWindow::drawSubmeshMaterialRows(ComponentType cpType, Scen
                                                       int s, const std::function<void()>& onValueChanged){
     RowSettings settingsFactor;
     settingsFactor.stepSize = 0.01f;
-    settingsFactor.secondColSize = 4 * ImGui::GetFontSize();
     settingsFactor.child = true;
 
     RowSettings settingsMaterial;
@@ -3622,9 +3625,9 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         generatedGeometry = generatedGeometry || Stream::isGeneratedMesh(sceneProject->scene, sceneProject->scene->getSignature(entity));
 
     // Add New Geometry property row
-    propertyHeader("Geometry");
+    propertyHeader("Geometry", -1, false, false, false, textfit::buttonWidth("Create Primitive"));
     if (generatedGeometry){
-        ImGui::TextDisabled("Generated by its component");
+        textfit::wrappedDisabled("Generated by its component");
         UIProbe::item("inspector.mesh.generatedGeometry");
     }else if (ImGui::Button("Create Primitive")){
         ImGui::OpenPopup("menusettings_shape_geometry");
@@ -3644,7 +3647,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         beginTable(cpType, getLabelSize("Geometry Type"), "geometry_popup");
 
         // Geometry type selection
-        propertyHeader("Geometry Type");
+        propertyHeader("Geometry Type", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
 
         float secondColSize = 8 * ImGui::GetFontSize();
         bool updatedPreview = false;
@@ -3853,7 +3856,6 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     if (sceneProject->scene->isMeshLodEnabled() && sceneProject->scene->getComponent<MeshComponent>(entities[0]).lodEnabled) {
         RowSettings lodBiasSettings;
         lodBiasSettings.help = "Scales how far detail is kept: above 1 keeps it longer, below 1 drops it sooner.";
-        lodBiasSettings.secondColSize = 6 * ImGui::GetFontSize();
         propertyRow(RowPropertyType::FloatPositive, cpType, "lodBias", "Detail Bias", sceneProject, entities, lodBiasSettings);
 
         // how a level change shows (spec S54 R9, Unity's LOD Group)
@@ -4184,7 +4186,7 @@ void editor::InspectorWindow::drawSheetSpriteSection(ComponentType cpType, Scene
     separatorText("Sprite Sheet");
     if (!sheet || sheet->frames.empty()) {
         const bool importing = isAseprite && ase::AsepriteImporter::get().isPending(sprite.sheet.path);
-        ImGui::TextColored(Theme::Colors::WarningText, "%s", importing ? "Importing..." : "The sheet has no frames (see the Console).");
+        inspectorrow::noteColored(Theme::Colors::WarningText, "%s", importing ? "Importing..." : "The sheet has no frames (see the Console).");
         return;
     }
     const int count = sheet->frameCount();
@@ -4256,14 +4258,12 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     // S81 R2: a Title Art Renderer lends the Sprite its picture and, with a Live Effect, its shader
     if (sceneProject->scene->isComponentRegistered<TitleArtRendererComponent>() &&
         std::any_of(entities.begin(), entities.end(), [&](Entity e) { return sceneProject->scene->findComponent<TitleArtRendererComponent>(e) != nullptr; })){
-        ImGui::TextColored(Theme::Colors::SubtleText, ICON_FA_WAND_MAGIC_SPARKLES " Texture and shader driven by Title Art Renderer");
+        inspectorrow::noteColored(Theme::Colors::SubtleText, ICON_FA_WAND_MAGIC_SPARKLES " Texture and shader driven by Title Art Renderer");
     }
     RowSettings settingsInt;
     settingsInt.stepSize = 1.0f;
-    settingsInt.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings settingsTexScale;
-    settingsTexScale.secondColSize = 6 * ImGui::GetFontSize();
     settingsTexScale.help = "Increase or decrease texture area by a factor";
 
     RowSettings settingsPivot;
@@ -4276,7 +4276,6 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     settingsDrawMode.help = "Sliced: a frame with a border as 9 quads at Width x Height, corners unscaled";
     // S41: texels per world unit (0: the project's) and the rotation policy under a Pixel Perfect Camera
     RowSettings settingsPpu;
-    settingsPpu.secondColSize = 6 * ImGui::GetFontSize();
     settingsPpu.help = "Texels per world unit. 0 = the Sprite Sheet's, else Project (" + std::to_string(project->getPixelsPerUnit()) + ").";
     RowSettings settingsPixelRotation;
     settingsPixelRotation.enumEntries = enumEntries(reflect::enums::kPixelRotation);
@@ -4350,7 +4349,7 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
         spritenormalsentry::normalMapHint(sceneProject, entities[0]);
 
         beginTable(cpType, getLabelSize("Frames"), "sprite_frames_header");
-        propertyHeader("Frames", -1, false, false);
+        propertyHeader("Frames", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         ImGui::Text("%d", activeFrameCount);
         float spriteFramesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
         if (drawSummaryAddButton(ICON_FA_PLUS " Add Frame##sprite_frames_add", spriteFramesArrowWidth,
@@ -4393,7 +4392,7 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
                 beginTable(cpType, getLabelSize("Frame"), frameGroupStr);
 
                 // Frame row: Preview + Trash button
-                propertyHeader("Frame", -1, false, false);
+                propertyHeader("Frame", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
 
                 {
                     float previewSize = ImGui::GetFrameHeight() * 2.2f;
@@ -4648,10 +4647,7 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         bool canPreviewCamera = sceneProject->playState == ScenePlayState::STOPPED
             && scene->findComponent<Transform>(cameraEntity);
 
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::Text("Preview");
-        ImGui::TableSetColumnIndex(1);
+        inspectorrow::row("Preview");
         ImGui::BeginDisabled(!canPreviewCamera);
         if (previewingThisCamera) {
             if (ImGui::Button(ICON_FA_XMARK" Exit")) {
@@ -4671,11 +4667,10 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
     // the scene's post-processing (scene settings) reaches the main camera only
     if (entities.size() == 1 && sceneProject->sceneType != SceneType::SCENE_UI) {
         const bool mainCamera = sceneProject->mainCamera == entities[0];
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::Text("Post");
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("%s", mainCamera ? "Main camera: post-processed" : "Not post-processed");
+        inspectorrow::row("Post", inspectorrow::need(inspectorrow::Field::Text));
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%s", mainCamera ? "Main camera: post-processed" : "Not post-processed");
+        ImGui::PopStyleColor();
         ImGui::SetItemTooltip("%s", mainCamera
             ? "The scene's Post-processing settings (Inspector with nothing selected) apply to this camera's image."
             : "Only the scene's main camera is post-processed (Scene settings > Post-processing); other cameras, "
@@ -4724,8 +4719,7 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
                 for (const RenderSystem::RenderTextureCameraStats& row : render->getRenderTextureCameraStats()){
                     if (row.entity != entities[0] || !row.skipReason || std::strcmp(row.skipReason, "no_consumer") != 0)
                         continue;
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(1);
+                    inspectorrow::noteRow();
                     // (greyed; its ### id stays the same for find_ui_item and the UI probe)
                     ImGui::Selectable("Skipped last frame: nothing visible shows this texture###camera_skipped_no_consumer", false,
                                       ImGuiSelectableFlags_Disabled);
@@ -4742,7 +4736,6 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
         ImGui::TextColored(Theme::Colors::SubtleText, ICON_FA_FILM " Timeline audio: plays when its action starts");
     }
     RowSettings compactSettings;
-    compactSettings.secondColSize = 7 * ImGui::GetFontSize();
 
     RowSettings floatSettings = compactSettings;
     floatSettings.format = "%.3f";
@@ -4789,7 +4782,7 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
         std::string currentPath = audio.filename;
 
         prefabRowProperty = "filename";
-        if (propertyHeader("Audio Clip", -1, !currentPath.empty())) {
+        if (propertyHeader("Audio Clip", -1, !currentPath.empty(), false, false, inspectorrow::need(inspectorrow::Field::Object))) {
             CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                 new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, "filename", "")
             );
@@ -4865,7 +4858,7 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
             float buttonModalWidth = 120;
             float windowWidth = ImGui::GetWindowSize().x;
             ImGui::SetCursorPosX((windowWidth - buttonModalWidth) * 0.5f);
-            if (EditorModal::button("OK", "ok", ImVec2(120, 0))) {
+            if (EditorModal::button("OK", "ok", ImVec2(Theme::dpi(120.0f), 0))) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -4986,7 +4979,7 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
             float buttonModalWidth = 120;
             float windowWidth = ImGui::GetWindowSize().x;
             ImGui::SetCursorPosX((windowWidth - buttonModalWidth) * 0.5f);
-            if (EditorModal::button("OK", "ok", ImVec2(120, 0))) {
+            if (EditorModal::button("OK", "ok", ImVec2(Theme::dpi(120.0f), 0))) {
                 ImGui::CloseCurrentPopup();
             }
             ImGui::EndPopup();
@@ -5016,12 +5009,12 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
         const std::string masterName = groups.empty() ? std::string("Master") : groups[0];
 
         prefabRowProperty = "outputGroup";
-        bool reset = propertyHeader("Output", compactSettings.secondColSize * 1.6f, !current.empty() && !different);
+        bool reset = propertyHeader("Output", compactSettings.secondColSize * 1.6f, !current.empty() && !different, false, false, inspectorrow::need(inspectorrow::Field::Object));
         std::string chosen;
         bool choose = false;
         const std::string preview = different ? std::string("-") : current.empty() ? masterName :
                                     missing ? current + " (not in the mixer)" : current;
-        if (ImGui::BeginCombo("##audio_output_group", preview.c_str())) {
+        if (inspectorrow::beginCombo("##audio_output_group", preview)) {
             for (size_t i = 0; i < groups.size(); i++) {
                 // Master is the empty name: a source keeps playing through it whatever it is called
                 const std::string value = i == 0 ? "" : groups[i];
@@ -5180,14 +5173,11 @@ void editor::InspectorWindow::drawAudioComponent(ComponentType cpType, SceneProj
 void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     RowSettings settingsInt;
     settingsInt.stepSize = 1.0f;
-    settingsInt.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings settingsTexScale;
-    settingsTexScale.secondColSize = 6 * ImGui::GetFontSize();
     settingsTexScale.help = "Increase or decrease texture area by a factor";
 
     RowSettings settingsPpu;
-    settingsPpu.secondColSize = 6 * ImGui::GetFontSize();
     settingsPpu.help = "Texels per world unit. 0 = Project (" + std::to_string(project->getPixelsPerUnit()) + ").";
 
     beginTable(cpType, getLabelSize("Pixels Per Unit"));
@@ -5301,7 +5291,7 @@ void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, ScenePr
         ImGui::TextDisabled(ICON_FA_GRIP_VERTICAL " Drag rect preview to Scene to place tile");
 
         beginTable(cpType, getLabelSize("Tile Rects"), "tilemap_rects_header");
-        propertyHeader("Tile Rects", -1, false, false);
+        propertyHeader("Tile Rects", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         ImGui::Text("%d", activeTileRectCount);
         float tileRectsArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
         if (drawSummaryAddButton(ICON_FA_PLUS " Add Tile Rect##tile_rects_add", tileRectsArrowWidth,
@@ -5497,7 +5487,7 @@ void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, ScenePr
                         unsigned int numSubmeshes = meshComp ? meshComp->numSubmeshes : 1;
                         int currentSubmeshId = tilemap.tilesRect[i].submeshId;
 
-                        propertyHeader("Submesh");
+                        propertyHeader("Submesh", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
                         ImGui::SetNextItemWidth(-1);
 
                         std::string comboLabel = "##submeshId_" + std::to_string(i);
@@ -5505,7 +5495,7 @@ void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, ScenePr
                             ? "Submesh " + std::to_string(currentSubmeshId)
                             : "None";
 
-                        if (ImGui::BeginCombo(comboLabel.c_str(), previewStr.c_str())) {
+                        if (inspectorrow::beginCombo(comboLabel.c_str(), previewStr)) {
                             for (unsigned int s = 0; s < numSubmeshes; s++) {
                                 bool isSelected = ((int)s == currentSubmeshId);
                                 std::string itemLabel = "Submesh " + std::to_string(s);
@@ -5536,7 +5526,7 @@ void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, ScenePr
         int activeTileCount = (int)tilemap.numTiles;
 
         beginTable(cpType, getLabelSize("Tiles"), "tilemap_tiles_header");
-        propertyHeader("Tiles", -1, false, false);
+        propertyHeader("Tiles", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
         ImGui::Text("%d", activeTileCount);
         float tilesArrowWidth = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x;
         if (drawSummaryAddButton(ICON_FA_PLUS " Add Tile##tilemap_tiles_add", tilesArrowWidth,
@@ -5598,7 +5588,7 @@ void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, ScenePr
 
                 beginTable(cpType, getLabelSize("Position"), groupStr);
 
-                propertyHeader("Tile", -1, false, false);
+                propertyHeader("Tile", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Object));
                 {
                     float previewSize = ImGui::GetFrameHeight() * 2.2f;
                     float clearButtonFramePadding = ImGui::GetStyle().FramePadding.x / 4.0f;
@@ -5743,7 +5733,7 @@ void editor::InspectorWindow::drawTerrainQualitySection(ComponentType cpType, Sc
     drawTerrainCostStrip(terrain, shownTier);
     if (MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entities[0]); mesh && mesh->numSubmeshes > 0){
         for (const std::string& warning : terrainQualityWarnings(terrain, mesh->submeshes[0].material)){
-            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "%s", warning.c_str());
+            inspectorrow::noteColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "%s", warning.c_str());
         }
     }
 }
@@ -6086,8 +6076,7 @@ void editor::InspectorWindow::drawAtmosphereDiagnostics(SceneProject* sceneProje
         if (diagnostic.entity != entity && !(volumeSetup && setup))
             continue;
         if (tableRow){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(1);
+            inspectorrow::noteRow();
         }
         if (diagnostic.severity == AtmosphereSeverity::Info)
             ImGui::TextDisabled(ICON_FA_CIRCLE_INFO);
@@ -6116,7 +6105,6 @@ void editor::InspectorWindow::drawFogComponent(ComponentType cpType, SceneProjec
                            "thinning above it, lit by the sun, with an optional volumetric part.";
 
     RowSettings settingsFloat;
-    settingsFloat.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings settingsDensity = settingsFloat;
     settingsDensity.stepSize = 0.001f;
@@ -6280,7 +6268,7 @@ void editor::InspectorWindow::drawFogComponent(ComponentType cpType, SceneProjec
             }else{
                 running = std::string("Not running (Atmosphere Quality ") + AtmosphereTiers::getName(info.quality) + ")";
             }
-            ImGui::TextDisabled("%s", running.c_str());
+            textfit::wrappedDisabled(running.c_str());
         }
         endFoldout();
     }
@@ -6314,7 +6302,6 @@ void editor::InspectorWindow::drawUIDocumentComponent(ComponentType cpType, Scen
     updateSettings.help = "Unscaled Time: animations run while the game is paused or slowed. Game Time: they follow Time Scale and stop with the game.";
 
     RowSettings ppuSettings;
-    ppuSettings.secondColSize = 6 * ImGui::GetFontSize();
     ppuSettings.help = "Texture pixels per world unit: the quad is Texture Width x Height / Pixels Per Unit.";
 
     RowSettings billboardSettings;
@@ -6323,13 +6310,11 @@ void editor::InspectorWindow::drawUIDocumentComponent(ComponentType cpType, Scen
     RowSettings sizeSettings;
     sizeSettings.intMin = 1;
     sizeSettings.intMax = 8192;
-    sizeSettings.secondColSize = 6 * ImGui::GetFontSize();
 
     RowSettings surfaceSettings;
     surfaceSettings.help = "Mesh whose surface receives the pointer (hit test on its UVs). None: this GameObject's own mesh.";
 
     RowSettings ratioSettings;
-    ratioSettings.secondColSize = 6 * ImGui::GetFontSize();
     ratioSettings.stepSize = 0.05f;
     // ImGui prints a format without a conversion as it is
     ratioSettings.format = (document.pixelRatio == 0.0f) ? "Auto" : "%.2f";
@@ -6371,7 +6356,7 @@ void editor::InspectorWindow::drawUIDocumentComponent(ComponentType cpType, Scen
         const std::string currentPath = document.filename;
 
         prefabRowProperty = "filename";
-        if (propertyHeader("Source", -1, !currentPath.empty())) {
+        if (propertyHeader("Source", -1, !currentPath.empty(), false, false, inspectorrow::need(inspectorrow::Field::Object))) {
             CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(
                 new PropertyCmd<std::string>(project, sceneProject->id, entity, cpType, "filename", "")
             );
@@ -6436,7 +6421,7 @@ void editor::InspectorWindow::drawUIDocumentComponent(ComponentType cpType, Scen
             ImGui::Text("Selected file must be an .html, .htm or .rml file within the assets directory.");
             EditorModal::message("Selected file must be an .html, .htm or .rml file within the assets directory.");
             ImGui::Separator();
-            const float buttonModalWidth = 120;
+            const float buttonModalWidth = Theme::dpi(120.0f);
             ImGui::SetCursorPosX((ImGui::GetWindowSize().x - buttonModalWidth) * 0.5f);
             if (EditorModal::button("OK", "ok", ImVec2(buttonModalWidth, 0))) {
                 ImGui::CloseCurrentPopup();
@@ -6445,15 +6430,17 @@ void editor::InspectorWindow::drawUIDocumentComponent(ComponentType cpType, Scen
         }
 
         // Open in the code editor, Reload keeping the document's state
-        propertyHeader("");
+        const char* openLabel = ICON_FA_FILE_CODE " Open##uidocument_open";
+        const char* reloadLabel = ICON_FA_ROTATE " Reload##uidocument_reload";
+        propertyHeader("", -1, false, false, false, textfit::buttonWidth(openLabel) + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(reloadLabel));
         ImGui::BeginDisabled(currentPath.empty());
-        if (ImGui::Button(ICON_FA_FILE_CODE " Open##uidocument_open")) {
+        if (ImGui::Button(openLabel)) {
             if (CodeEditor* codeEditor = Backend::getApp().getCodeEditor())
                 codeEditor->openFile((project->getAssetsPath() / currentPath).string(), true);
         }
         ImGui::SetItemTooltip("Edit the document in the code editor");
         ImGui::SameLine();
-        if (ImGui::Button(ICON_FA_ROTATE " Reload##uidocument_reload")) {
+        if (ImGui::Button(reloadLabel)) {
             if (documents) documents->reloadDocument(entity, true);
             sceneProject->needUpdateRender = true;
         }
@@ -6511,7 +6498,7 @@ void editor::InspectorWindow::drawUIDocumentComponent(ComponentType cpType, Scen
     if (!messages.empty()) header += " (" + std::to_string(messages.size()) + ")";
     separatorText(header.c_str());
     if (messages.empty()) {
-        ImGui::TextDisabled(document.filename.empty() ? "No document" : (documents->isDocumentLoaded(entity) ? "No warnings or errors" : "Not loaded yet"));
+        inspectorrow::noteDisabled(document.filename.empty() ? "No document" : (documents->isDocumentLoaded(entity) ? "No warnings or errors" : "Not loaded yet"));
         return;
     }
 
@@ -6542,7 +6529,6 @@ void editor::InspectorWindow::drawReflectionProbeComponent(ComponentType cpType,
     RowSettings resolutionSettings;
     resolutionSettings.sliderValues = &probeResolutionValues;
     RowSettings floatSettings;
-    floatSettings.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings boxOffsetSettings;
     boxOffsetSettings.help = "Moves the influence box in local space; the cubemap is still captured at the GameObject's origin. Large offsets can increase box-projection distortion near the volume edges.";
     RowSettings blendSettings = floatSettings;
@@ -6588,7 +6574,7 @@ void editor::InspectorWindow::drawReflectionProbeComponent(ComponentType cpType,
                 std::fabs(probe.boxSize.z * transform->worldScale.z) * 0.5f);
             float maxBlendDistance = std::max(0.0f, std::min(half.x, std::min(half.y, half.z)));
             if (probe.blendDistance > maxBlendDistance + 0.0001f){
-                ImGui::TextDisabled("Effective blend distance: %.2f (limited by box size)", maxBlendDistance);
+                inspectorrow::noteDisabled("Effective blend distance: %.2f (limited by box size)", maxBlendDistance);
             }
         }
     }
@@ -6810,7 +6796,20 @@ void editor::InspectorWindow::show(){
         // and how far it is scrolled (UI tests scroll it with the mouse wheel)
         UIProbe::scroll("inspector");
     }
-    const bool openAddComponent = std::exchange(addComponentRequested, false);
+    // once the window is in front: a tab brought forward closes the popups opened while it comes.
+    // the dock focuses it again a frame or two later, so it stays in front for a few frames first
+    // (and waits half a second at 60 Hz at most: another window may keep the focus)
+    bool openAddComponent = false;
+    if (addComponentRequested){
+        const bool inFront = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !ImGui::IsWindowAppearing();
+        addComponentInFront = inFront ? addComponentInFront + 1 : 0;
+        openAddComponent = addComponentInFront >= 4 || ++addComponentWait > 30;
+    }
+    if (openAddComponent){
+        addComponentRequested = false;
+        addComponentWait = 0;
+        addComponentInFront = 0;
+    }
 
     // this frame's rows replace the last frame's when the window is done
     layoutDrawing = InspectorLayout();
@@ -6824,7 +6823,8 @@ void editor::InspectorWindow::show(){
     } layoutFinish{this};
     // texture files selected in the Project window: their import settings (S14 R22), read only
     // while someone else holds their lock (S29 R28)
-    if (!project->getInspectedAssets().empty()) {
+    SceneProject* const locked = lockedScene();
+    if (!locked && !project->getInspectedAssets().empty()) {
         if (!textureImporter) textureImporter = std::make_unique<TextureImporterView>(project);
         if (!modelImporter) modelImporter = std::make_unique<ModelImporterView>(project);
         const bool assetsLocked = drawVcsLockBanner(project->getInspectedAssets());
@@ -6888,14 +6888,14 @@ void editor::InspectorWindow::show(){
     }
     // a state, transition or layer clicked in the Animator window: drawn instead of the scene
     // selection until the selection or the inspected asset changes (S21 R23)
-    if (animatorEditorHooks().drawSelection && animatorEditorHooks().drawSelection()) {
+    if (!locked && animatorEditorHooks().drawSelection && animatorEditorHooks().drawSelection()) {
         stopSoundPreview();
         stopActionPreviewIfActive();
         ImGui::End();
         return;
     }
     // and a node clicked in a graph window (S90 R26): its parameters
-    if (graphEditorHooks().drawSelection && graphEditorHooks().drawSelection()) {
+    if (!locked && graphEditorHooks().drawSelection && graphEditorHooks().drawSelection()) {
         stopSoundPreview();
         stopActionPreviewIfActive();
         ImGui::End();
@@ -6903,7 +6903,7 @@ void editor::InspectorWindow::show(){
     }
     // the inspected .anim (or model clips) the Project window's last click chose: drawn instead of
     // the scene selection, never touching a scene (R30)
-    if (drawInspectedAsset()) {
+    if (!locked && drawInspectedAsset()) {
         stopSoundPreview();
         stopActionPreviewIfActive();
         stopVertexAnimatorPreview();
@@ -6914,7 +6914,7 @@ void editor::InspectorWindow::show(){
         return;
     }
 
-    uint32_t propertiesSceneId = project->getSelectedSceneForProperties();
+    uint32_t propertiesSceneId = locked ? locked->id : project->getSelectedSceneForProperties();
     SceneProject* sceneProject = project->getScene(propertiesSceneId);
     if (!sceneProject) {
         sceneProject = project->getSelectedScene();
@@ -6925,7 +6925,13 @@ void editor::InspectorWindow::show(){
         return;
     }
 
-    std::vector<Entity> entities = project->getSelectedEntities(sceneProject->id);
+    std::vector<Entity> entities = locked ? viewLock.entities : project->getSelectedEntities(sceneProject->id);
+    // The rows push on the selected scene's history: a scene drawn with it (a child scene) is part
+    // of its undo. What it is locked on in another scene goes to that scene's own
+    std::optional<CommandHandle::Redirect> lockedHistory;
+    if (locked && !project->wouldCreateChildSceneCycle(locked->id, project->getSelectedSceneId())) {
+        lockedHistory.emplace(project->getSelectedSceneId(), locked->id);
+    }
     // #610: a UI element's rows show what the scene holds (its layout at the project canvas, as a
     // save writes it), not the Game view's layout, and an edit here is made in that layout
     std::optional<InspectorStoredLayout> storedLayout;
@@ -6950,7 +6956,7 @@ void editor::InspectorWindow::show(){
         }
     }
 
-    if (updateInspectedParticleAsset(sceneProject, entities)) {
+    if (!locked && updateInspectedParticleAsset(sceneProject, entities)) {
         stopTransientPreviews();
         drawParticleAssetInspector();
         ImGui::End();
@@ -7017,6 +7023,7 @@ void editor::InspectorWindow::show(){
                 return std::find(authored.begin(), authored.end(), entity) == authored.end();
             });
 
+        drawLockBanner(sceneProject);
         drawGameObjectHeader(sceneProject, entities, names, isRuntimeSelection || documentLocked);
 
         ImGui::Dummy(ImVec2(0.0f, ImGui::GetStyle().ItemSpacing.y * 0.5f));
@@ -7036,11 +7043,22 @@ void editor::InspectorWindow::show(){
             if (isFoldedIntoTextMesh(scene, entities, cpType))
                 continue;
 
+            const bool titleFound = componentTitleFound(cpType);
+            if (searching() && !titleFound && !componentRowFound(sceneProject, entities, cpType))
+                continue;
+            rowSearchFound = true;
+
             // Context menu and body disabled for a runtime selection, or a document locked by someone else
             const bool compReadOnly = isRuntimeSelection || documentLocked;
+            const float headerTop = ImGui::GetCursorScreenPos().y;
             bool headerOpen = drawComponentHeader(sceneProject, entities, cpType, isPrefab, compReadOnly);
 
             if (headerOpen){
+                const std::string stickyKey = Catalog::getComponentName(cpType);
+                const float headerHeight = ImGui::GetFontSize() + Theme::dpi(6.0f);
+                const bool sticky = beginStickyHeader(stickyKey, headerTop, headerHeight);
+                rowSearchFilters = searching() && !titleFound;
+                inspectorrow::recordLabels(&drawnRowLabels[stickyKey]);
                 beginPrefabComponent(sceneProject, entities, cpType, compReadOnly);
                 // Disable non-script components while playing
                 if (compReadOnly) ImGui::BeginDisabled(true);
@@ -7077,6 +7095,9 @@ void editor::InspectorWindow::show(){
                 endLayoutComponent();
                 if (compReadOnly) ImGui::EndDisabled();
                 endPrefabComponent();
+                rowSearchFilters = false;
+                inspectorrow::recordLabels(nullptr);
+                endStickyHeader(sticky, stickyKey, cpType, headerTop, headerHeight);
             }
             if (cpType == ComponentType::AudioSourceComponent && entities.size() == 1) {
                 drawAudioSourceSlots(sceneProject, entities[0], isRuntimeSelection || documentLocked);
@@ -7085,6 +7106,18 @@ void editor::InspectorWindow::show(){
         // slots whose GameObject has no Audio Source of its own come after its components
         if (entities.size() == 1 && !scene->findComponent<AudioSourceComponent>(entities[0])) {
             drawAudioSourceSlots(sceneProject, entities[0], isRuntimeSelection || documentLocked);
+        }
+
+        drawSearchResult();
+        // Unity's note: what only some of them have cannot be edited together
+        if (entities.size() > 1 && !searching()) {
+            const bool differ = std::any_of(entities.begin(), entities.end(), [&](Entity entity) {
+                return Catalog::findComponents(scene, entity).size() != components.size();
+            });
+            if (differ) {
+                ImGui::Spacing();
+                textfit::wrappedDisabled("Components that are only on some of the selected GameObjects are not shown.");
+            }
         }
 
         if (isPrefab) {
@@ -7099,12 +7132,13 @@ void editor::InspectorWindow::show(){
         drawAddComponentButton(sceneProject, entities, isRuntimeSelection, openAddComponent);
 
     }else{
-        // Scene settings: same header shape as a GameObject (icon, full width name)
+        // Scene settings: same header shape as a GameObject (icon, name, the view's buttons)
+        drawLockBanner(sceneProject);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(ICON_FA_DISPLAY);
         ImGui::SetItemTooltip("Scene settings, shown while no GameObject is selected");
         ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
-        ImGui::SetNextItemWidth(-1);
+        ImGui::SetNextItemWidth(std::max(1.0f, ImGui::GetContentRegionAvail().x - viewButtonsWidth()));
         static char nameBuffer[128];
         strncpy(nameBuffer, sceneProject->name.c_str(), sizeof(nameBuffer) - 1);
         nameBuffer[sizeof(nameBuffer) - 1] = '\0';
@@ -7121,33 +7155,25 @@ void editor::InspectorWindow::show(){
                 CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(new SceneNameCmd(project, sceneProject->id, nameBuffer));
             }
         }
+        drawViewButtons();
+        drawSearchField();
         ImGui::Separator();
 
         if (sceneProject->scene) {
-            ImGuiTableFlags tableFlags = ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_Resizable | ImGuiTableFlags_SizingStretchSame;
             const float shadowQualityLabelColWidth = getLabelSize("Filter Quality") + ImGui::GetStyle().CellPadding.x * 2.0f;
-            const float shadowQualityComboWidth = ImGui::CalcTextSize("Medium").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
 
-            if (ImGui::BeginTable("scene_settings_table", 2, tableFlags)) {
-                ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Background"));
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+            if (sceneSection("") && inspectorrow::beginTable("scene_settings_table", getLabelSize("Background"))) {
                 drawScenePropertyRow<Vector4>(sceneProject, "background_color", "Background", ScenePropertyInputType::ColorRGBA);
-                drawScenePropertyRow<LightState>(sceneProject, "light_state", "Lights", ScenePropertyInputType::Combo, 5 * ImGui::GetFontSize());
+                drawScenePropertyRow<LightState>(sceneProject, "light_state", "Lights", ScenePropertyInputType::Combo, -1.0f);
 
                 ImGui::EndTable();
             }
 
             if (sceneProject->sceneType != SceneType::SCENE_3D) {
-                ImGui::SeparatorText("Ambient Light (2D)");
-
-                if (ImGui::BeginTable("scene_ambient2d_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Without Lights"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+                if (sceneSection("Ambient Light (2D)") && inspectorrow::beginTable("scene_ambient2d_table", getLabelSize("Without Lights"))) {
                     drawScenePropertyRow<Vector3>(sceneProject, "ambient_light_2d_color", "Color", ScenePropertyInputType::ColorRGB);
                     drawScenePropertyRow<float>(sceneProject, "ambient_light_2d_intensity", "Intensity", ScenePropertyInputType::SliderFloat, -1.0f, 0.0f, 1.0f);
-                    drawScenePropertyRow<int>(sceneProject, "light_2d_steps", "Light Steps", ScenePropertyInputType::DragInt, 6 * ImGui::GetFontSize(), 0.0f, 16.0f,
+                    drawScenePropertyRow<int>(sceneProject, "light_2d_steps", "Light Steps", ScenePropertyInputType::DragInt, -1.0f, 0.0f, 16.0f,
                         "Draws each 2D light in this many hard bands, the stepped look of pixel-art lighting (6 is a common choice). "
                         "Off keeps the light smooth. The ambient is not banded.");
                     drawScenePropertyRow<bool>(sceneProject, "ambient_light_2d_without_lights", "Without Lights", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
@@ -7157,13 +7183,8 @@ void editor::InspectorWindow::show(){
                     ImGui::EndTable();
                 }
 
-                ImGui::SeparatorText("2D Shadows");
-
-                if (ImGui::BeginTable("scene_shadows2d_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, shadowQualityLabelColWidth);
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
-                    drawScenePropertyRow<ShadowQuality>(sceneProject, "shadows_2d_quality", "Filter Quality", ScenePropertyInputType::Combo, shadowQualityComboWidth, 0.0f, 1.0f,
+                if (sceneSection("2D Shadows") && inspectorrow::beginTable("scene_shadows2d_table", shadowQualityLabelColWidth)) {
+                    drawScenePropertyRow<ShadowQuality>(sceneProject, "shadows_2d_quality", "Filter Quality", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
                         "Smoothness of 2D light shadow edges. The penumbra width is set per light (Shadow Softness):\n"
                         "- None: 1 sample, no filtering, hard edges (softness is ignored)\n"
                         "- Low: 5 samples\n"
@@ -7177,13 +7198,8 @@ void editor::InspectorWindow::show(){
 
             LightState currentLightState = jasperengine::editor::Catalog::getSceneProperty<LightState>(sceneProject->scene, "light_state");
             if (currentLightState != LightState::OFF) {
-                ImGui::SeparatorText("Environment Lighting");
-
-                if (ImGui::BeginTable("scene_globalillum_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Equator Color"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
-                    drawScenePropertyRow<AmbientMode>(sceneProject, "ambient_mode", "Source", ScenePropertyInputType::Combo, 7 * ImGui::GetFontSize(), 0.0f, 1.0f,
+                if (sceneSection("Environment Lighting") && inspectorrow::beginTable("scene_globalillum_table", getLabelSize("Equator Color"))) {
+                    drawScenePropertyRow<AmbientMode>(sceneProject, "ambient_mode", "Source", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
                         "Where lit surfaces take their ambient light from:\n"
                         "- Color: the Ambient Color times Intensity; Lit materials under a sky with an image take the image instead "
                         "(image-based lighting)\n"
@@ -7201,18 +7217,13 @@ void editor::InspectorWindow::show(){
                     ImGui::EndTable();
                 }
 
-                ImGui::SeparatorText("Lights");
-
-                if (ImGui::BeginTable("scene_lights_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Max Lights Per Object"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+                if (sceneSection("Lights") && inspectorrow::beginTable("scene_lights_table", getLabelSize("Max Lights Per Object"))) {
                     drawScenePropertyRow<int>(sceneProject, "max_lights_per_object", "Max Lights Per Object", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 16.0f,
                         "How many lights each object is lit by (1-16). The scene can have any number of lights: each object "
                         "takes the ones that reach it and give it the most light, and the others reaching it are folded into "
                         "its ambient light (spherical harmonics), so they still brighten it without popping. More costs more "
                         "per lit pixel; 4, 8 and 16 are the shader tiers.");
-                    drawScenePropertyRow<LitQuality>(sceneProject, "lit_quality", "Lit Quality", ScenePropertyInputType::Combo, 7 * ImGui::GetFontSize(), 0.0f, 1.0f,
+                    drawScenePropertyRow<LitQuality>(sceneProject, "lit_quality", "Lit Quality", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
                         "How the built-in Lit shades (and forks of it):\n"
                         "- Standard: as it always has\n"
                         "- High: specular anti-aliasing (no shimmering highlights on dense normal maps or fine curves) and the "
@@ -7223,15 +7234,9 @@ void editor::InspectorWindow::show(){
                     ImGui::EndTable();
                 }
 
-                ImGui::SeparatorText("Shadows");
-                drawSceneShadows(sceneProject);
+                if (sceneSection("Shadows")) drawSceneShadows(sceneProject);
 
-                ImGui::SeparatorText("Mesh Detail (LOD)");
-
-                if (ImGui::BeginTable("scene_lod_settings_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Cross-fade Duration"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+                if (sceneSection("Mesh Detail (LOD)") && inspectorrow::beginTable("scene_lod_settings_table", getLabelSize("Cross-fade Duration"))) {
                     drawScenePropertyRow<bool>(sceneProject, "mesh_lod_enabled", "Enabled", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
                         "Draw simplified versions of meshes when their detail no longer shows on screen. Off: every mesh draws at full detail and no levels are built.");
                     if (jasperengine::editor::Catalog::getSceneProperty<bool>(sceneProject->scene, "mesh_lod_enabled")) {
@@ -7249,39 +7254,25 @@ void editor::InspectorWindow::show(){
                     ImGui::EndTable();
                 }
 
-                ImGui::SeparatorText("Depth Prepass");
-
-                if (ImGui::BeginTable("scene_prepass_settings_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Enabled"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+                if (sceneSection("Depth Prepass") && inspectorrow::beginTable("scene_prepass_settings_table", getLabelSize("Enabled"))) {
                     drawScenePropertyRow<bool>(sceneProject, "depth_prepass_enabled", "Enabled", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
                         "Write depth before the opaque color pass so each pixel is shaded once. Pays off with heavy overdraw (dense foliage); costs an extra geometry pass.");
 
                     ImGui::EndTable();
                 }
 
-                ImGui::SeparatorText("Scene Color");
-
-                if (ImGui::BeginTable("scene_color_settings_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("In Use"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
-                    const float sceneColorScaleComboWidth = ImGui::CalcTextSize("Half").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
-                    drawScenePropertyRow<SceneColorScale>(sceneProject, "scene_color_scale", "Scale", ScenePropertyInputType::Combo, sceneColorScaleComboWidth, 0.0f, 1.0f,
+                if (sceneSection("Scene Color") && inspectorrow::beginTable("scene_color_settings_table", getLabelSize("In Use"))) {
+                    drawScenePropertyRow<SceneColorScale>(sceneProject, "scene_color_scale", "Scale", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
                         "Resolution of the copy of the opaque scene and sky that shaders reading the scene colour (glass, heat haze, refraction) sample, taken once per camera pass that draws such a shader. "
                         "Half (default): a quarter of the pixels to copy and keep, slightly blurred (each texel averages 2x2 pixels), right for distortion and on mobile. "
                         "Full: sharp, for clear glass seen up close, at four times the copy's bandwidth and memory.");
 
                     // what the last frame made for the draws reading the scene (depth too: no table of its own)
                     const uint32_t sceneInputsInUse = jasperengine::editor::Catalog::getSceneInputsInUse(sceneProject->scene);
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(0);
-                    ImGui::TextUnformatted("In Use");
-                    ImGui::TableSetColumnIndex(1);
+                    inspectorrow::row("In Use", inspectorrow::need(inspectorrow::Field::Number));
                     if (sceneInputsInUse) {
                         const std::string label = jasperengine::editor::Catalog::getSceneInputsLabel(sceneInputsInUse);
-                        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_GAUGE_HIGH " %c%s", (char)std::toupper((unsigned char)label[0]), label.c_str() + 1);
+                        inspectorrow::noteColored(Theme::Colors::WarningText, ICON_FA_GAUGE_HIGH " %c%s", (char)std::toupper((unsigned char)label[0]), label.c_str() + 1);
                     } else {
                         ImGui::TextDisabled("None");
                     }
@@ -7300,19 +7291,14 @@ void editor::InspectorWindow::show(){
                     ImGui::EndTable();
                 }
 
-                drawScenePlanarReflections(sceneProject, tableFlags);
-                drawSceneWaterWakes(sceneProject, tableFlags);
+                drawScenePlanarReflections(sceneProject);
+                drawSceneWaterWakes(sceneProject);
             }
 
-            drawSceneSSAO(sceneProject, tableFlags);
+            drawSceneSSAO(sceneProject);
 
             if (currentLightState != LightState::OFF) {
-                ImGui::SeparatorText("Reflections (SSR)");
-
-                if (ImGui::BeginTable("scene_ssr_settings_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Max Distance"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+                if (sceneSection("Reflections (SSR)") && inspectorrow::beginTable("scene_ssr_settings_table", getLabelSize("Max Distance"))) {
                     drawScenePropertyRow<bool>(sceneProject, "ssr_enabled", "Enabled", ScenePropertyInputType::Checkbox);
 
                     if (jasperengine::editor::Catalog::getSceneProperty<bool>(sceneProject->scene, "ssr_enabled")) {
@@ -7327,32 +7313,19 @@ void editor::InspectorWindow::show(){
                                                             "Environment Specular", "Reflection Source", "Occlusion" };
                             int debugMode = jasperengine::editor::Catalog::getSceneProperty<int>(sceneProject->scene, "ssr_debug_mode");
                             int debugModeDefault = jasperengine::editor::Catalog::getScenePropertyDefault<int>("ssr_debug_mode");
-                            ImGui::TableNextRow();
-                            ImGui::TableSetColumnIndex(0);
-                            ImGui::Text("Debug View");
-                            if (debugMode != debugModeDefault) {
-                                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
-                                ImGui::SameLine();
-                                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-                                ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-                                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                                ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-                                if (ImGui::Button(ICON_FA_ROTATE_LEFT"##reset_ssr_debug_mode")) {
-                                    Command* resetCmd = new ScenePropertyCmd<int>(project, sceneProject->id, "ssr_debug_mode", debugModeDefault);
-                                    CommandHandle::get(sceneProject->id)->addCommandNoMerge(resetCmd);
-                                }
-                                ImGui::PopStyleColor(2);
-                                ImGui::PopStyleVar(3);
+                            if (inspectorrow::row("Debug View", inspectorrow::need(inspectorrow::Field::Text),
+                                                  "Reflection Source colours what SSR swaps against: blue the sky, red/green/yellow/cyan "
+                                                  "a reflection probe's slot, orange a probe without a slot (no SSR), grey the ambient, "
+                                                  "magenta added only, black none. Occlusion shows what the swap is weighed by.",
+                                                  debugMode != debugModeDefault)) {
+                                CommandHandle::get(sceneProject->id)->addCommandNoMerge(
+                                    new ScenePropertyCmd<int>(project, sceneProject->id, "ssr_debug_mode", debugModeDefault));
                             }
-                            ImGui::TableSetColumnIndex(1);
-                            ImGui::SetNextItemWidth(8 * ImGui::GetFontSize());
-                            if (ImGui::Combo("##ssr_debug_mode", &debugMode, ssrDebugNames, IM_ARRAYSIZE(ssrDebugNames))) {
+                            if (textfit::combo("##ssr_debug_mode", &debugMode, ssrDebugNames, IM_ARRAYSIZE(ssrDebugNames))) {
                                 Command* cmd = new ScenePropertyCmd<int>(project, sceneProject->id, "ssr_debug_mode", debugMode);
                                 CommandHandle::get(sceneProject->id)->addCommand(cmd);
                             }
-                            ImGui::SetItemTooltip("Reflection Source colours what SSR swaps against: blue the sky, red/green/yellow/cyan "
-                                                  "a reflection probe's slot, orange a probe without a slot (no SSR), grey the ambient, "
-                                                  "magenta added only, black none. Occlusion shows what the swap is weighed by.");
+                            inspectorrow::help();
                         }
                     }
 
@@ -7361,22 +7334,15 @@ void editor::InspectorWindow::show(){
             }
 
             if (sceneProject->sceneType != SceneType::SCENE_UI) {
-                ImGui::SeparatorText("Physics");
-
-                if (ImGui::BeginTable("scene_physics_table", 2, tableFlags)) {
-                    ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Max Rotation Per Step"));
-                    ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+                if (sceneSection("Physics") && inspectorrow::beginTable("scene_physics_table", getLabelSize("Max Rotation Per Step"))) {
                     // S96: a physics world setting's row (physicsWorldSettingFields), one undo step each
                     auto physicsWorldRow = [&](const PhysicsWorldSettingField& field) {
                         switch (field.type) {
                             case PhysicsWorldSettingField::Type::Float:
-                                drawScenePropertyRow<float>(sceneProject, field.snakeName, field.label, ScenePropertyInputType::DragFloat,
-                                                            6 * ImGui::GetFontSize(), field.minValue, field.maxValue, field.help);
+                                drawScenePropertyRow<float>(sceneProject, field.snakeName, field.label, ScenePropertyInputType::DragFloat, -1.0f, field.minValue, field.maxValue, field.help);
                                 break;
                             case PhysicsWorldSettingField::Type::Int:
-                                drawScenePropertyRow<int>(sceneProject, field.snakeName, field.label, ScenePropertyInputType::DragInt,
-                                                          6 * ImGui::GetFontSize(), field.minValue, field.maxValue, field.help);
+                                drawScenePropertyRow<int>(sceneProject, field.snakeName, field.label, ScenePropertyInputType::DragInt, -1.0f, field.minValue, field.maxValue, field.help);
                                 break;
                             case PhysicsWorldSettingField::Type::Bool:
                                 drawScenePropertyRow<bool>(sceneProject, field.snakeName, field.label, ScenePropertyInputType::Checkbox,
@@ -7407,7 +7373,7 @@ void editor::InspectorWindow::show(){
                     drawScenePropertyRow<bool>(sceneProject, "physics_interpolation", "Interpolate", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
                         "Draws bodies between their last two fixed steps, so they move smoothly at any frame rate (a frame behind the simulation by up to one step). Bodies moved by a script or an animation keep the pose they were given.");
                     if (sceneProject->sceneType != SceneType::SCENE_3D) {
-                        drawScenePropertyRow<int>(sceneProject, "physics_2d_sub_steps", "Sub Steps", ScenePropertyInputType::DragInt, 6 * ImGui::GetFontSize(), 1.0f, 16.0f,
+                        drawScenePropertyRow<int>(sceneProject, "physics_2d_sub_steps", "Sub Steps", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 16.0f,
                             "Box2D solver sub-steps of each fixed step (1-16, default 4). More sub-steps make joint chains, stacks and stiff springs steadier, at a cost.");
                         for (const PhysicsWorldSettingField& field : physicsWorldSettingFields()) {
                             if (!field.is3D && !field.advanced) physicsWorldRow(field);
@@ -7422,61 +7388,32 @@ void editor::InspectorWindow::show(){
             }
 
             // S95 REQ-13: the fixed step while this is the main scene (Project Settings > Time otherwise)
-            ImGui::SeparatorText("Time");
-
-            if (ImGui::BeginTable("scene_time_table", 2, tableFlags)) {
-                ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Fixed Timestep"));
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+            if (sceneSection("Time") && inspectorrow::beginTable("scene_time_table", getLabelSize("Fixed Timestep"))) {
                 float step = Catalog::getSceneProperty<float>(sceneProject->scene, "fixed_timestep");
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::Text("Fixed Timestep");
-                if (step != 0.0f) {
-                    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(2, ImGui::GetStyle().ItemSpacing.y));
-                    ImGui::SameLine();
-                    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f);
-                    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(2, ImGui::GetStyle().FramePadding.y));
-                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-                    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
-                    if (ImGui::Button(ICON_FA_ROTATE_LEFT"##reset_fixed_timestep")) {
-                        CommandHandle::get(sceneProject->id)->addCommandNoMerge(new ScenePropertyCmd<float>(project, sceneProject->id, "fixed_timestep", 0.0f));
-                    }
-                    ImGui::PopStyleColor(2);
-                    ImGui::PopStyleVar(3);
+                if (inspectorrow::row("Fixed Timestep", inspectorrow::need(inspectorrow::Field::Slider),
+                                      "Seconds per fixed step (onFixedUpdate, physics) while this is the main scene: a load into it "
+                                      "applies it, a load into a scene without one brings Project Settings > Time back. 0 = the project's.", step != 0.0f)) {
+                    CommandHandle::get(sceneProject->id)->addCommandNoMerge(new ScenePropertyCmd<float>(project, sceneProject->id, "fixed_timestep", 0.0f));
                 }
-                ImGui::TableSetColumnIndex(1);
-                ImGui::SetNextItemWidth(5 * ImGui::GetFontSize());
                 if (ImGui::InputFloat("##fixed_timestep", &step, 0.0f, 0.0f, "%.4f s")) {
                     step = step <= 0.0f ? 0.0f : std::clamp(step, (float)Project::minFixedTimestep, (float)Project::maxFixedTimestep);
                     CommandHandle::get(sceneProject->id)->addCommand(new ScenePropertyCmd<float>(project, sceneProject->id, "fixed_timestep", step));
                 }
+                inspectorrow::help();
                 if (step == 0.0f) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("Project's");
+                    inspectorrow::noteRow();
+                    ImGui::TextDisabled("0: the project's (%.4f s)", project->getFixedTimestep());
                 }
-                ImGui::SetItemTooltip("Seconds per fixed step (onFixedUpdate, physics) while this is the main scene: a load into it "
-                                      "applies it, a load into a scene without one brings Project Settings > Time back. 0 = the project's.");
 
                 ImGui::EndTable();
             }
 
             // the UI's own space: a UI scene's native UI and every scene's screen HTML documents
-            ImGui::SeparatorText("Canvas Scaler");
-
-            if (ImGui::BeginTable("scene_canvas_scaler_table", 2, tableFlags)) {
-                ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Reference Resolution"));
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+            if (sceneSection("Canvas Scaler") && inspectorrow::beginTable("scene_canvas_scaler_table", getLabelSize("Reference Resolution"))) {
                 using jasperengine::editor::SceneCanvasScaler;
                 const SceneCanvasScaler scaler = jasperengine::editor::Catalog::getSceneProperty<SceneCanvasScaler>(sceneProject->scene, "canvas_scaler");
 
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0);
-                ImGui::AlignTextToFramePadding();
-                ImGui::TextUnformatted("Use Project Default");
-                ImGui::SetItemTooltip("Project Settings > Graphics > UI Scale applies. Off: this scene's own Canvas Scaler.");
-                ImGui::TableSetColumnIndex(1);
+                inspectorrow::row("Use Project Default", 0.0f, "Project Settings > Graphics > UI Scale applies. Off: this scene's own Canvas Scaler.");
                 bool useDefault = scaler.useProjectDefault;
                 if (ImGui::Checkbox("##canvas_scaler_default", &useDefault)) {
                     SceneCanvasScaler changed = scaler;
@@ -7487,9 +7424,10 @@ void editor::InspectorWindow::show(){
                     Command* cmd = new ScenePropertyCmd<SceneCanvasScaler>(project, sceneProject->id, "canvas_scaler", changed);
                     CommandHandle::get(sceneProject->id)->addCommandNoMerge(cmd);
                 }
+                inspectorrow::help();
                 if (useDefault) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("%s", canvasScalerModeLabel(project->getUIScale().mode));
+                    inspectorrow::noteRow();
+                    textfit::wrappedDisabled(canvasScalerModeLabel(project->getUIScale().mode));
                 } else {
                     CanvasScalerSettings edited = scaler.settings;
                     bool editFinished = false;
@@ -7514,10 +7452,9 @@ void editor::InspectorWindow::show(){
                     Rect viewRect;
                     Engine::computeViewLayout((int)viewWidth, (int)viewHeight, (int)project->getCanvasWidth(), (int)project->getCanvasHeight(),
                                               project->getScalingMode(), gameCanvasWidth, gameCanvasHeight, viewRect);
-                    ImGui::TableNextRow();
-                    ImGui::TableSetColumnIndex(1);
-                    ImGui::TextDisabled("%s", canvasScalerPreview(effective, viewRect.getWidth(), viewRect.getHeight(),
-                                                                  (float)gameCanvasWidth, (float)gameCanvasHeight, dpi).c_str());
+                    inspectorrow::noteRow();
+                    textfit::wrappedDisabled(canvasScalerPreview(effective, viewRect.getWidth(), viewRect.getHeight(),
+                                                                 (float)gameCanvasWidth, (float)gameCanvasHeight, dpi).c_str());
                     ImGui::SetItemTooltip("For the Game view's current resolution; the Scene view lays the UI out at this size.");
                 }
 
@@ -7525,18 +7462,15 @@ void editor::InspectorWindow::show(){
             }
 
             // every scene type: its screen documents and the String Tables of its texts
-            drawSceneHtmlUi(sceneProject, tableFlags);
-            drawSceneStringTablesRows(project, sceneProject, tableFlags);
+            drawSceneHtmlUi(sceneProject);
+            if (sceneSection("Localization")) drawSceneStringTablesRows(project, sceneProject);
 
-            ImGui::SeparatorText("Fixed Resolution");
+            const bool fixedResolutionShown = sceneSection("Fixed Resolution");
             // R4: a Pixel Perfect Camera on the main camera drives the target instead
-            if (const std::string note = pixelart::fixedResolutionNote(sceneProject); !note.empty())
-                ImGui::TextDisabled("%s", note.c_str());
+            if (const std::string note = pixelart::fixedResolutionNote(sceneProject); fixedResolutionShown && !note.empty())
+                textfit::wrappedDisabled(note.c_str());
 
-            if (ImGui::BeginTable("scene_fixed_resolution_table", 2, tableFlags)) {
-                ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, getLabelSize("Enabled"));
-                ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-
+            if (fixedResolutionShown && inspectorrow::beginTable("scene_fixed_resolution_table", getLabelSize("Enabled"))) {
                 drawScenePropertyRow<bool>(sceneProject, "fixed_resolution_enabled", "Enabled", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
                     "Renders the main camera at a fixed resolution and upscales it to the view.\n"
                     "Applies only in play mode and when this scene is the main scene; layer\n"
@@ -7544,9 +7478,9 @@ void editor::InspectorWindow::show(){
                     "project canvas and scaling mode.");
 
                 if (jasperengine::editor::Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled")) {
-                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_width", "Width", ScenePropertyInputType::DragInt, 6 * ImGui::GetFontSize(), 1.0f, 8192.0f);
-                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_height", "Height", ScenePropertyInputType::DragInt, 6 * ImGui::GetFontSize(), 1.0f, 8192.0f);
-                    drawScenePropertyRow<TextureFilter>(sceneProject, "fixed_resolution_filter", "Filter", ScenePropertyInputType::Combo, 7 * ImGui::GetFontSize(), 0.0f, 1.0f,
+                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_width", "Width", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 8192.0f);
+                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_height", "Height", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 8192.0f);
+                    drawScenePropertyRow<TextureFilter>(sceneProject, "fixed_resolution_filter", "Filter", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
                         "How the low-resolution image is sampled when upscaled:\n"
                         "- Nearest: crisp pixels (pixel-art look)\n"
                         "- Linear: smooth interpolation");
@@ -7559,33 +7493,36 @@ void editor::InspectorWindow::show(){
             // ordered user passes run after the scene color (and SSR) pass: each one a library
             // post-process shader or a fork whose uniforms become rows here.
             if (sceneProject->sceneType != SceneType::SCENE_UI) {
-                ImGui::SeparatorText("Post-processing");
-                drawScenePostProcessing(sceneProject);
-                ImGui::Spacing();
-                ImGui::SeparatorText("Custom Passes");
-                ImGui::PushTextWrapPos(0.0f);
-                ImGui::TextDisabled("Fullscreen shaders of the library or your own, run in order after the scene is drawn (before "
-                                    "the uber pass): each costs one more pass at the scene's resolution.");
-                ImGui::PopTextWrapPos();
-                drawScenePostProcess(sceneProject);
+                if (sceneSection("Post-processing")) {
+                    drawScenePostProcessing(sceneProject);
+                    ImGui::Spacing();
+                }
+                if (sceneSection("Custom Passes")) {
+                    textfit::wrappedDisabled("Fullscreen shaders of the library or your own, run in order after the scene is drawn (before "
+                                             "the uber pass): each costs one more pass at the scene's resolution.");
+                    drawScenePostProcess(sceneProject);
+                }
             }
 
             // Scene default shaders: used by components of each type whose customShader is
             // empty (priority: component shader > scene default > built-in).
-            ImGui::SeparatorText("Default Shaders");
+            if (sceneSection("Default Shaders")) {
 
-            // each type in a table of its own, with the properties of a set default under it:
-            // the scene's values, inherited by the objects without a shader of their own
-            if (sceneProject->sceneType != SceneType::SCENE_UI) {
-                drawSceneDefaultShader(sceneProject, ShaderType::MESH, "default_mesh_shader", "Mesh");
-                if (sceneProject->sceneType == SceneType::SCENE_3D)
-                    drawSceneDefaultShader(sceneProject, ShaderType::SKYBOX, "default_sky_shader", "Skybox");
+                // each type in a table of its own, with the properties of a set default under it:
+                // the scene's values, inherited by the objects without a shader of their own
+                if (sceneProject->sceneType != SceneType::SCENE_UI) {
+                    drawSceneDefaultShader(sceneProject, ShaderType::MESH, "default_mesh_shader", "Mesh");
+                    if (sceneProject->sceneType == SceneType::SCENE_3D)
+                        drawSceneDefaultShader(sceneProject, ShaderType::SKYBOX, "default_sky_shader", "Skybox");
+                }
+                drawSceneDefaultShader(sceneProject, ShaderType::UI, "default_ui_shader", "UI");
+                if (sceneProject->sceneType != SceneType::SCENE_UI) {
+                    drawSceneDefaultShader(sceneProject, ShaderType::POINTS, "default_points_shader", "Points");
+                    drawSceneDefaultShader(sceneProject, ShaderType::LINES, "default_lines_shader", "Lines");
+                }
             }
-            drawSceneDefaultShader(sceneProject, ShaderType::UI, "default_ui_shader", "UI");
-            if (sceneProject->sceneType != SceneType::SCENE_UI) {
-                drawSceneDefaultShader(sceneProject, ShaderType::POINTS, "default_points_shader", "Points");
-                drawSceneDefaultShader(sceneProject, ShaderType::LINES, "default_lines_shader", "Lines");
-            }
+            inspectorrow::recordLabels(nullptr);
+            drawSearchResult();
         }
 
         thumbnailTextures.clear();

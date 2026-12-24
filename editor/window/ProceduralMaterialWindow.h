@@ -190,7 +190,8 @@ namespace jasperengine::editor{
         std::string nodeCost(const graph::Node& node) const override;
         bool hasPreviewPane() const override { return true; }
         void drawPreviewPane() override;
-        void drawToolbarExtras() override;
+        void drawToolbarExtras(responsive::Flow& row) override;
+        std::optional<AssetCreateKind> createKind() const override { return AssetCreateKind::ProceduralMaterial; }
         void collectProblems(std::vector<Problem>& out) const override;
         void documentChanged() override;
         void selectionChanged() override;

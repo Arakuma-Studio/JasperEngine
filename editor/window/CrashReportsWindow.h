@@ -61,6 +61,8 @@ namespace jasperengine::editor {
         std::string selectedKey;    // the selected row's key
         std::map<std::string, std::string> fileTexts;   // the selected report's files, by name
         SheetPreviewTextures screenshots;
+        float listShare = 0.42f;    // the list's part of the window, and the pane shown when only one fits
+        int shownPane = 0;
 
         void loadLocations();
         void saveLocations();
@@ -70,7 +72,9 @@ namespace jasperengine::editor {
         const diag::crash::ReportInfo* selectedReport() const;
         const std::string& fileText(const std::string& name);
         void drawToolbar();
+        void pickFolder();
         void drawTable(const std::vector<Row>& shown);
+        void drawActions();
         void drawDetail();
         // the selected report, or every report of the selected group, not handled yet
         std::vector<std::string> unhandledSelection() const;

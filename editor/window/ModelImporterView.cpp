@@ -2,8 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "ModelImporterView.h"
+#include "ImporterFields.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
+#include "widget/FitTable.h"
 
 #include "Backend.h"
 #include "EditorHost.h"
@@ -262,7 +267,7 @@ void ModelImporterView::drawPreview(){
         }
     }
     const float avail = ImGui::GetContentRegionAvail().x;
-    const float size = std::min(avail, 256.0f);
+    const float size = std::min(avail, Theme::dpi(256.0f));
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - size) * 0.5f);
     TextureRender* render = previewTexture.getRender();
     if (render && geometry){
@@ -278,20 +283,22 @@ void ModelImporterView::drawPreview(){
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Drag to orbit. Drawn on the CPU from the %s file.", cooked ? "cooked" : "source");
     }else if (!previewError.empty()){
-        ImGui::TextDisabled("%s", previewError.c_str());
+        inspectornotes::dim("%s", previewError.c_str());
     }else{
-        ImGui::TextDisabled("Loading preview...");
+        inspectornotes::dim("Loading preview...");
     }
     static const char* const modes[] = {"Shaded", "Wireframe"};
     int mode = wireframe ? 1 : 0;
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    responsive::Flow tools;
+    const float modeWidth = tools.fieldWidth(inspectorrow::needCombo(modes, 2));
+    tools.next(modeWidth);
+    ImGui::SetNextItemWidth(modeWidth);
     if (ImGui::Combo("##preview_mode", &mode, modes, 2))
         wireframe = mode == 1;
-    ImGui::SameLine();
+    tools.nextCheckbox("Source");
     if (ImGui::RadioButton("Source", !showCooked)) showCooked = false;
-    ImGui::SameLine();
+    tools.nextCheckbox("Cooked");
     if (ImGui::RadioButton("Cooked", showCooked)) showCooked = true;
-    // a line of its own: the Inspector is too narrow for it beside the modes
     const int levels = geometry ? geometry->levelCount : 1;
     forceLod = std::min(forceLod, levels - 1);
     ImGui::SetNextItemWidth(-1);
@@ -325,14 +332,13 @@ void ModelImporterView::drawMeshes(const ResolvedModelSettings& r){
                     "Automatic keeps the mesh data on the CPU in games only when something reads it there; On always keeps it.");
     if (!rows.empty() && assetPaths.size() == 1){
         const ModelReadWriteDecision& decision = rows[0].readWrite;
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
-        ImGui::PushTextWrapPos(0.0f);
+        inspectorrow::noteRow();
+        ImGui::BeginGroup();
         if (decision.keep)
-            ImGui::TextDisabled("Kept: %s", decision.reasons.empty() ? "" : decision.reasons.front().c_str());
+            inspectornotes::dim("Kept: %s", decision.reasons.empty() ? "" : decision.reasons.front().c_str());
         else
             textfit::wrappedDisabled("Released after upload: nothing at runtime reads it");
-        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
         if (decision.reasons.size() > 1 && ImGui::IsItemHovered()){
             ImGui::BeginTooltip();
             for (const std::string& reason : decision.reasons) ImGui::TextUnformatted(reason.c_str());
@@ -392,8 +398,7 @@ void ModelImporterView::drawRestPose(const ModelImportSettings& settings){
     if (std::find(names.begin(), names.end(), shown) == names.end() && !shown.empty())
         names.insert(names.begin(), shown);
     if (names.empty()){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
+        inspectorrow::noteRow();
         textfit::wrappedDisabled("The file has no take: the nodes keep their values");
         return;
     }
@@ -443,58 +448,56 @@ void ModelImporterView::drawBeforeAfter(){
             char label[48];
             std::snprintf(label, sizeof(label), "LOD %zu  %.0f%%", l, switches[l] * 100.0f);
             // a level too narrow for its label: the table below has its numbers
-            if (ImGui::CalcTextSize(label).x + 8.0f <= w)
-                draw->AddText(ImVec2(x + 4.0f, at.y + 2.0f), IM_COL32(20, 20, 20, 255), label);
+            if (ImGui::CalcTextSize(label).x + 2.0f * ImGui::GetStyle().FramePadding.x <= w)
+                draw->AddText(ImVec2(x + ImGui::GetStyle().FramePadding.x, at.y + ImGui::GetStyle().FramePadding.y), IM_COL32(20, 20, 20, 255), label);
             x += w;
         }
         ImGui::InvisibleButton("##lod_bar", ImVec2(width, height));
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("About the screen height each level draws below, in a 1080-pixel view at the scene's default Threshold "
                               "and LOD Bias 1 (read only: selection follows the levels' errors).");
-        // short cells and headers: the Inspector is about 350 pixels wide (the tooltips say the rest)
-        if (ImGui::BeginTable("model_lods", 5, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingFixedFit)){
-            ImGui::TableSetupColumn("Level");
-            ImGui::TableSetupColumn("Tris");
-            ImGui::TableSetupColumn("Share");
-            ImGui::TableSetupColumn("Differs by at most");
-            ImGui::TableSetupColumn("Below");
-            ImGui::TableHeadersRow();
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("LOD 0");
-            ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(countText(record.after.triangles).c_str());
-            ImGui::TableSetColumnIndex(2); ImGui::TextUnformatted("100%");
-            ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted("exact");
-            ImGui::TableSetColumnIndex(4); ImGui::TextUnformatted("-");
+        FitTable table("model_lods", {{"Level", 3.3f, FitTable::MAIN}, {"Tris", 3.6f, 4}, {"Share", 2.8f, 1}, {"Differs by at most", 3.0f, 3}, {"Below", 2.8f, 2}});
+        if (table.begin(ImGuiTableFlags_BordersInnerH)){
+            auto levelRow = [&](const std::string (&cells)[5], bool measured){
+                table.nextRow([&](int column){ return cells[column]; });
+                for (int column = 0; column < 5; column++){
+                    if (!ImGui::TableNextColumn())
+                        continue;
+                    table.text(cells[column]);
+                    if (measured && column == 3 && !table.anyLeftOut())
+                        ImGui::SetItemTooltip("The largest distance measured from the source's surface, as a share of the model's size.");
+                    if (measured && column == 4 && !table.anyLeftOut())
+                        ImGui::SetItemTooltip("About the screen height this level draws below (the bar above says how it is measured).");
+                }
+            };
+            levelRow({"LOD 0", countText(record.after.triangles), "100%", "exact", "-"}, false);
             for (size_t l = 0; l < record.lods.size(); l++){
                 const ModelLodLevelStats& level = record.lods[l];
-                ImGui::TableNextRow();
-                ImGui::TableSetColumnIndex(0); ImGui::Text("LOD %d", level.level);
-                ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(countText(level.triangles).c_str());
-                ImGui::TableSetColumnIndex(2); ImGui::Text("%.0f%%", level.share * 100.0);
-                ImGui::TableSetColumnIndex(3); ImGui::Text("%.2g%%", level.deviation * 100.0);
-                ImGui::SetItemTooltip("The largest distance measured from the source's surface, as a share of the model's size.");
-                ImGui::TableSetColumnIndex(4); ImGui::Text("~%.0f%%", switches[l + 1] * 100.0f);
-                ImGui::SetItemTooltip("About the screen height this level draws below (the bar above says how it is measured).");
+                char share[24], deviation[24], below[24];
+                std::snprintf(share, sizeof(share), "%.0f%%", level.share * 100.0);
+                std::snprintf(deviation, sizeof(deviation), "%.2g%%", level.deviation * 100.0);
+                std::snprintf(below, sizeof(below), "~%.0f%%", switches[l + 1] * 100.0f);
+                levelRow({"LOD " + std::to_string(level.level), countText(level.triangles), share, deviation, below}, true);
             }
-            ImGui::EndTable();
+            table.end();
         }
     }
-    ImGui::TextDisabled("Before and after (%s)", modelFamilyLabel(row.family));
-    if (!ImGui::BeginTable("model_before_after", 4, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp))
+    inspectornotes::dim("Before and after (%s)", modelFamilyLabel(row.family));
+    FitTable table("model_before_after", {{"Measure", 5.8f, FitTable::MAIN}, {"Source", 4.0f, 2}, {"Cooked", 4.2f, 3}, {"Saved", 2.8f, 1}});
+    if (!table.begin(ImGuiTableFlags_BordersInnerH))
         return;
-    ImGui::TableSetupColumn("");
-    ImGui::TableSetupColumn("Source");
-    ImGui::TableSetupColumn("Cooked");
-    ImGui::TableSetupColumn("Saved");
-    ImGui::TableHeadersRow();
     auto line = [&](const char* name, const std::string& before, const std::string& after, const std::string& saved){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(name);
-        ImGui::TableSetColumnIndex(1); ImGui::TextUnformatted(before.c_str());
-        ImGui::TableSetColumnIndex(2);
-        if (cooked) ImGui::TextUnformatted(after.c_str());
-        else ImGui::TextDisabled("%s", pending);
-        ImGui::TableSetColumnIndex(3); ImGui::TextUnformatted(cooked ? saved.c_str() : "");
+        table.nextRow([&](int column) -> std::string { return column == 0 ? name : column == 1 ? before : column == 2 ? (cooked ? after : pending) : cooked ? saved : ""; });
+        ImGui::TableNextColumn();
+        table.text(name);
+        ImGui::TableNextColumn();
+        table.text(before);
+        ImGui::TableNextColumn();
+        if (!cooked) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        table.text(cooked ? std::string_view(after) : std::string_view(pending));
+        if (!cooked) ImGui::PopStyleColor();
+        ImGui::TableNextColumn();
+        table.text(cooked ? std::string_view(saved) : std::string_view());
     };
     const std::string sourceTriangles = cooked ? countText(record.before.triangles) : countText(row.header.triangles);
     const std::string sourceVertices = cooked ? countText(record.before.vertices) : countText(row.header.vertices);
@@ -506,37 +509,36 @@ void ModelImporterView::drawBeforeAfter(){
          savedText((double)record.sourceBytes, (double)record.diskBytes));
     if (cooked)
         line("Visual Change", "", record.visualChange(), "");
-    ImGui::EndTable();
+    table.end();
 }
 
 void ModelImporterView::drawPlatformTable(){
-    if (!ImGui::BeginTable("model_platforms", 5, ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp))
+    FitTable table("model_platforms", {{"Platform", 4.0f, FitTable::MAIN}, {"Memory", 4.2f, 3}, {"Download", 4.4f, 2}, {"LODs", 2.4f, 1}, {"Status", 4.6f, 4}});
+    if (!table.begin(ImGuiTableFlags_BordersInnerH))
         return;
-    ImGui::TableSetupColumn("Platform");
-    ImGui::TableSetupColumn("Memory");
-    ImGui::TableSetupColumn("Download");
-    ImGui::TableSetupColumn("LODs");
-    ImGui::TableSetupColumn("Status");
-    ImGui::TableHeadersRow();
     ModelCookQueue& queue = ModelCookQueue::get();
     for (size_t f = 0; f < kModelFamilyCount; f++){
         ModelCookState state;
         const bool known = queue.getState(assetPaths[0], (ModelFamily)f, state);
         const bool cooked = known && state.status == ModelCookStatus::Cooked;
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(modelFamilyLabel((ModelFamily)f));
-        ImGui::TableSetColumnIndex(1); if (cooked) ImGui::TextUnformatted(bytesText(state.record.after.memoryBytes()).c_str());
-        ImGui::TableSetColumnIndex(2); if (cooked) ImGui::TextUnformatted(bytesText(state.record.diskBytes).c_str());
-        ImGui::TableSetColumnIndex(3); if (cooked) ImGui::Text("%zu", state.record.lods.size());
-        ImGui::TableSetColumnIndex(4);
-        if (known && state.status == ModelCookStatus::Failed){
+        const bool failed = known && state.status == ModelCookStatus::Failed;
+        const std::string cells[] = {modelFamilyLabel((ModelFamily)f), cooked ? bytesText(state.record.after.memoryBytes()) : "",
+                                     cooked ? bytesText(state.record.diskBytes) : "", cooked ? std::to_string(state.record.lods.size()) : "",
+                                     failed ? "failed: " + state.error : !known ? "not cooked" : state.stale ? "cooking..." : modelCookStatusName(state.status)};
+        table.nextRow([&](int column){ return cells[column]; });
+        for (int column = 0; column < 4; column++){
+            ImGui::TableNextColumn();
+            table.text(cells[column]);
+        }
+        ImGui::TableNextColumn();
+        if (failed){
             ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " failed");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", state.error.c_str());
         }else{
-            ImGui::TextUnformatted(!known ? "not cooked" : state.stale ? "cooking..." : modelCookStatusName(state.status));
+            table.text(cells[4]);
         }
     }
-    ImGui::EndTable();
+    table.end();
 }
 
 void ModelImporterView::drawIssues(){
@@ -550,21 +552,14 @@ void ModelImporterView::drawIssues(){
         const ImVec4 color = error ? ImVec4(1.0f, 0.4f, 0.35f, 1.0f) : issue.severity == "warning" ? ImVec4(1.0f, 0.75f, 0.3f, 1.0f)
                                                                                                    : ImVec4(0.7f, 0.8f, 0.95f, 1.0f);
         ImGui::PushTextWrapPos(0.0f);
-        ImGui::TextColored(color, "%s %s", error ? ICON_FA_CIRCLE_XMARK : ICON_FA_TRIANGLE_EXCLAMATION, issue.message.c_str());
+        inspectornotes::colored(color, "%s %s", error ? ICON_FA_CIRCLE_XMARK : ICON_FA_TRIANGLE_EXCLAMATION, issue.message.c_str());
         ImGui::PopTextWrapPos();
         // the failure row's actions (R18) and each warning's fix
         // the row's buttons on the line under its message, wrapping at the Inspector's edge (a
         // SameLine right after wrapped text would go on from the end of the text)
-        bool anyAction = false;
-        auto actionButton = [&anyAction](const char* label){
-            if (anyAction){
-                const ImGuiStyle& style = ImGui::GetStyle();
-                const float width = ImGui::CalcTextSize(label).x + style.FramePadding.x * 2.0f;
-                const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-                if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right)
-                    ImGui::SameLine();
-            }
-            anyAction = true;
+        responsive::Flow actions;
+        auto actionButton = [&actions](const char* label){
+            actions.nextSmallButton(label);
             return ImGui::SmallButton(label);
         };
         if (issue.fix == ModelIssue::Fix::Settings && actionButton(issue.fixLabel.c_str())){
@@ -604,7 +599,7 @@ void ModelImporterView::drawIssues(){
     }
     if (row.hasState && row.state.status == ModelCookStatus::Cooked)
         for (const std::string& kept : row.state.record.keptOrder)
-            ImGui::TextDisabled(ICON_FA_CIRCLE_INFO " Triangle order kept on %s", kept.c_str());
+            inspectornotes::dim(ICON_FA_CIRCLE_INFO " Triangle order kept on %s", kept.c_str());
 }
 
 void ModelImporterView::drawMultiple(){
@@ -631,12 +626,15 @@ void ModelImporterView::drawMultiple(){
     std::vector<const ModelAuditRow*> largest;
     for (const ModelAuditRow& row : rows) largest.push_back(&row);
     std::sort(largest.begin(), largest.end(), [](const ModelAuditRow* a, const ModelAuditRow* b){ return a->memoryBytes() > b->memoryBytes(); });
-    ImGui::TextDisabled("Largest:");
+    inspectornotes::dim("Largest:");
     for (size_t i = 0; i < largest.size() && i < 5; i++){
         const ModelAuditRow& row = *largest[i];
-        const std::string label = fs::path(row.assetPath).filename().string() + "  " + bytesText(row.memoryBytes()) + "  " + countText(row.triangles()) +
-                                  " tris##largest" + std::to_string(i);
-        if (ImGui::Selectable(label.c_str()))
+        const std::string text = fs::path(row.assetPath).filename().string() + "  " + bytesText(row.memoryBytes()) + "  " + countText(row.triangles()) + " tris";
+        bool cut = false;
+        const std::string label = FitTable::label(text, ImGui::GetContentRegionAvail().x, "largest" + std::to_string(i), false, &cut);
+        const bool picked = ImGui::Selectable(label.c_str());
+        if (cut) ImGui::SetItemTooltip("%s", text.c_str());
+        if (picked)
             project->setInspectedAssets({fs::path(row.projectPath)});
     }
 }
@@ -651,12 +649,14 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
     }
     if (models > 0 && textures > 0){
         ImGui::TextWrapped("Narrow the selection: %d models, %d textures", models, textures);
+        responsive::Flow choices;
+        choices.nextButton("Select Models");
         if (ImGui::Button("Select Models")){
             std::vector<fs::path> keep;
             for (const fs::path& path : selection) if (isModelSource(path.filename().string())) keep.push_back(path);
             project->setInspectedAssets(keep);
         }
-        ImGui::SameLine();
+        choices.nextButton("Select Textures");
         if (ImGui::Button("Select Textures")){
             std::vector<fs::path> keep;
             for (const fs::path& path : selection) if (isTextureSource(path.filename().string())) keep.push_back(path);
@@ -683,13 +683,19 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
         return false;
     refreshRows(false);
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(ICON_FA_CUBE);
-    ImGui::SameLine();
-    if (assetPaths.size() == 1) ImGui::TextUnformatted(fs::path(assetPaths[0]).filename().string().c_str());
-    else ImGui::Text("%zu models", assetPaths.size());
-    ImGui::TextDisabled("Model Import Settings");
-    ImGui::Separator();
+    importer::title(ICON_FA_CUBE, assetPaths.size() == 1 ? fs::path(assetPaths[0]).filename().string() : std::to_string(assetPaths.size()) + " models",
+                    "Model Import Settings");
+    // above what scrolls: one tab bar for both pages, whichever of them is shown
+    if (assetPaths.size() == 1 && ImGui::BeginTabBar("model_importer_pages")){
+        if (ImGui::BeginTabItem("Model")){ pageTab = 0; ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem("Animation")){ pageTab = 1; ImGui::EndTabItem(); }
+        ImGui::EndTabBar();
+    }
+    // the Animation page has its own Revert and Apply
+    const bool animationPage = assetPaths.size() == 1 && pageTab == 1;
+    const char* const waits = project->isAnyScenePlaying() && hasPendingEdits() ? "Stop Play to apply import settings." : nullptr;
+    if (!animationPage)
+        importer::beginBody(selectionKey, waits);
 
     if (assetPaths.size() == 1){
         drawPreview();
@@ -701,15 +707,10 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
                                    countText(r.after.triangles).c_str(), countText(r.after.vertices).c_str(), bytesText(r.after.memoryBytes()).c_str(),
                                    bytesText(r.diskBytes).c_str(), bytesText(r.sourceBytes).c_str());
             }else{
-                ImGui::TextDisabled("%s", row.hasState && row.state.status == ModelCookStatus::Failed ? "The cook failed" : "Cooking...");
+                inspectornotes::dim("%s", row.hasState && row.state.status == ModelCookStatus::Failed ? "The cook failed" : "Cooking...");
             }
         }
-        if (ImGui::BeginTabBar("model_importer_pages")){
-            if (ImGui::BeginTabItem("Model")){ pageTab = 0; ImGui::EndTabItem(); }
-            if (ImGui::BeginTabItem("Animation")){ pageTab = 1; ImGui::EndTabItem(); }
-            ImGui::EndTabBar();
-        }
-        if (pageTab == 1){
+        if (animationPage){
             if (drawClips) drawClips(assetPaths[0]);
             return true;
         }
@@ -725,12 +726,10 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
     const ModelImportSettings settings = workingSettings();
     const ResolvedModelSettings resolved = settings.resolve(shownFamily(), project->getModelSettings());
     auto section = [&](const char* title, auto&& body){
-        if (ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_DefaultOpen)){
-            if (ImGui::BeginTable(title, 2, ImGuiTableFlags_SizingStretchProp)){
-                ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.45f);
-                ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.55f);
+        if (Theme::foldoutHeader(title, ImGuiTreeNodeFlags_DefaultOpen)){
+            if (inspectorrow::beginTable(title, ImGui::CalcTextSize("Material Creation Mode").x)){
                 body();
-                ImGui::EndTable();
+                inspectorrow::endTable();
             }
         }
     };
@@ -786,14 +785,12 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
         drawMultiple();
     }
 
-    ImGui::Separator();
-    const bool playing = project->isAnyScenePlaying();
-    ImGui::BeginDisabled(!hasPendingEdits() || playing);
-    if (ImGui::Button("Revert")) revert();
-    ImGui::SameLine();
-    if (ImGui::Button("Apply")) apply();
-    ImGui::EndDisabled();
-    if (playing && hasPendingEdits() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Stop Play to apply import settings.");
+    importer::endBody();
+
+    switch (importer::footer(hasPendingEdits(), waits == nullptr, waits)){
+        case importer::Footer::Revert: revert(); break;
+        case importer::Footer::Apply: apply(); break;
+        case importer::Footer::None: break;
+    }
     return true;
 }

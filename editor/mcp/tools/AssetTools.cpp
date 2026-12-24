@@ -2741,6 +2741,17 @@ void continueImport(const CallPtr& call, const std::shared_ptr<RemoteImport>& st
 
 // ------------------------------------------------------------------ materials
 
+// Writes a .material file (one project undo step). What is linked to it has the new values when the
+// tool answers: the reload that follows the write reads the file on a worker and lands frames later.
+bool writeMaterialFile(const CallPtr& call, const fs::path& file, const std::string& rel, const Material& material, std::string& error) {
+    Project* project = call->ctx().project();
+    if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(project, file, material)}}, error)) return false;
+    Material written;
+    std::string unread;
+    if (loadMaterialFile(file, written, unread)) project->applyLinkedMaterialFile(rel, written);
+    return true;
+}
+
 void createMaterialTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -2785,7 +2796,7 @@ void createMaterialTool(const CallPtr& call) {
     }
     material.name = rel;
     if (!materialWriteAllowed(call, file, rel)) return;
-    if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(call->ctx().project(), file, material)}}, error)) {
+    if (!writeMaterialFile(call, file, rel, material, error)) {
         call->fail(error);
         return;
     }
@@ -2827,7 +2838,7 @@ void updateMaterialTool(const CallPtr& call) {
     }
     material.name = rel;
     if (!materialWriteAllowed(call, file, rel)) return;
-    if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(call->ctx().project(), file, material)}}, error)) {
+    if (!writeMaterialFile(call, file, rel, material, error)) {
         call->fail(error);
         return;
     }
@@ -2974,7 +2985,7 @@ void applyMaterialPresetTool(const CallPtr& call) {
         }
         material.name = rel;
         if (!materialWriteAllowed(call, file, rel)) return;
-        if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(call->ctx().project(), file, material)}}, error)) {
+        if (!writeMaterialFile(call, file, rel, material, error)) {
             call->fail(error);
             return;
         }
@@ -3246,7 +3257,7 @@ void forkShaderTool(const CallPtr& call) {
                 material.shader = base;
                 std::string error;
                 const fs::path file = project->getProjectPath() / linked;
-                if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(project, file, material)}}, error)) {
+                if (!writeMaterialFile(call, file, linked, material, error)) {
                     call->fail("Forked " + source + " to " + base + ", but writing it into " + linked + " failed: " + error +
                                " Set it with update_material {path: \"" + linked + "\", values: {shader: \"" + base + "\"}}.");
                     return;
@@ -5395,12 +5406,10 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             }
         }
         // every texture's new section, checked whole before anything is written
+        const bool typeEdited = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "type"; });
         std::vector<std::pair<size_t, YAML::Node>> writes;
         for (size_t i = 0; i < assetPaths.size(); i++) {
-            const fs::path absolute = project->getAssetsPath() / assetPaths[i];
-            const YAML::Node stored = SetAssetMetaCmd::read(absolute, TextureImportSettings::metaKey);
-            YAML::Node node = stored && stored.IsMap() ? YAML::Clone(stored) : YAML::Node(YAML::NodeType::Map);
-            if (!node["version"]) node["version"] = TextureImportSettings::currentVersion;
+            YAML::Node node = importSettingsToEdit(*project, assetPaths[i], !typeEdited);
             // an explicit choice ends the inference's say on it
             if (!perPlatform) node.remove("inferredFrom");
             auto apply = [&edits](YAML::Node target) {
@@ -5430,7 +5439,6 @@ void setTextureImportSettingsTool(const CallPtr& call) {
             }
             // an uncompressed format override must hold the type's channels (a normal map is RG8):
             // checked for the family set here, and for every family when the type changes
-            const bool typeEdited = std::any_of(edits.begin(), edits.end(), [](const auto& e) { return e.first == "type"; });
             const std::string extension = lowerCase(fs::path(assetPaths[i]).extension().string());
             const bool floatSource = extension == ".hdr" || extension == ".exr";
             for (size_t f = 0; f < kTextureFamilyCount; f++) {

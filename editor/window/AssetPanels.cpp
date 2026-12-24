@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "command/CommandNames.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "AssetPanels.h"
 
@@ -20,6 +21,7 @@
 #include "window/ProjectWindow.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "window/EditorModal.h"
 
 #include <algorithm>
@@ -73,14 +75,42 @@ namespace {
         }
     }
 
+    // The object of a reference first, as it tells the rows of one scene apart: "Goblin >
+    // Mesh Renderer  material"; the file for a reference no GameObject holds
     std::string referrerLabel(const MissingAssetTracker::Referrer& referrer) {
-        std::string label = referrer.ownerPath;
-        if (!referrer.entityPath.empty()) label += "  " ICON_FA_ANGLE_RIGHT "  " + referrer.entityPath;
+        std::string label = referrer.entityPath.empty() ? fs::path(referrer.ownerPath).filename().string() : fs::path(referrer.entityPath).filename().string();
         if (!referrer.component.empty()) label += "  " ICON_FA_ANGLE_RIGHT "  " + Catalog::getComponentDisplayName(
             [&] { ComponentType type; return AssetRefSchema::componentByName(referrer.component, type) ? type : ComponentType::Transform; }());
         label += "  " + referrer.field;
         if (referrer.kind == DepEdgeKind::TitleArtOutput) label += "  (not baked)";
         return label;
+    }
+
+    // The row of a reference: its label, then the file that holds it dimmed where there is room;
+    // everything in the tooltip. True on a double-click
+    bool referrerRow(const MissingAssetTracker::Referrer& referrer) {
+        const float room = ImGui::GetContentRegionAvail().x;
+        const std::string label = referrerLabel(referrer);
+        ImVec2 min = ImGui::GetCursorScreenPos();
+        min.y += ImGui::GetCurrentWindow()->DC.CurrLineTextBaseOffset;
+        const bool clicked = ImGui::Selectable((textfit::line(label, room) + "###row").c_str(), false, ImGuiSelectableFlags_AllowDoubleClick,
+                                               ImVec2(std::max(1.0f, room - ImGui::GetStyle().ItemSpacing.x), 0.0f));
+        const float labelWidth = ImGui::CalcTextSize(label.c_str()).x + responsive::em(1.0f);
+        if (!referrer.entityPath.empty() && room - labelWidth > responsive::em(5.0f)) {
+            ImGui::GetWindowDrawList()->AddText(ImVec2(min.x + labelWidth, min.y), ImGui::GetColorU32(ImGuiCol_TextDisabled),
+                                                responsive::middle(referrer.ownerPath, room - labelWidth).c_str());
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            ImGui::SetTooltip("%s\n%s\n%s\nDouble-click to locate", label.c_str(), referrer.ownerPath.c_str(), referrer.entityPath.c_str());
+        }
+        return clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
+    }
+
+    // A path with a button after it on the line
+    void pathBeforeButton(const char* icon, const std::string& path, const char* button, const ImVec4& color) {
+        const std::string prefix = std::string(icon) + " ";
+        const float room = ImGui::GetContentRegionAvail().x - textfit::buttonWidth(button) - ImGui::GetStyle().ItemSpacing.x - ImGui::CalcTextSize(prefix.c_str()).x;
+        ImGui::TextColored(color, "%s%s", prefix.c_str(), responsive::middle(path, std::max(room, responsive::em(4.0f))).c_str());
     }
 
     std::string selectionKey(const MissingAssetTracker::Referrer& referrer, uint32_t ordinal = 0) {
@@ -194,7 +224,7 @@ void MissingAssetsWindow::drawPicker() {
         ImGui::OpenPopup("Choose Asset##missing_assets_picker");
         pickerOpen = false;
     }
-    ImGui::SetNextWindowSize(Theme::dpi(ImVec2(480.0f, 360.0f)), ImGuiCond_Appearing);
+    responsive::dialogSize(ImVec2(37.0f, 28.0f));
     if (!EditorModal::begin("Choose Asset##missing_assets_picker", nullptr)) {
         return;
     }
@@ -222,7 +252,10 @@ void MissingAssetsWindow::drawPicker() {
     if (named) pickerMiss.clear();
     ImGui::BeginChild("##candidates", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()), ImGuiChildFlags_Borders);
     for (const AssetDatabase::AssetInfo& info : candidates) {
-        const bool clicked = ImGui::Selectable(info.path.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+        bool cut = false;
+        const std::string shown = responsive::middle(info.path, ImGui::GetContentRegionAvail().x, &cut);
+        const bool clicked = ImGui::Selectable((shown + "###" + info.path).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+        if (cut) ImGui::SetItemTooltip("%s", info.path.c_str());
         if ((clicked || (named && info.path == typed)) && pickerDone) {
             pickerDone(info);
             pickerDone = nullptr;
@@ -244,8 +277,12 @@ void MissingAssetsWindow::drawPicker() {
 void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, size_t index) {
     ImGui::PushID(static_cast<int>(index));
     const bool prefab = group.expected == AssetType::Prefab;
-    std::string header = ICON_FA_TRIANGLE_EXCLAMATION " " + (group.lastPath.empty() ? std::string("(no path)") : group.lastPath);
-    header += "  (" + std::to_string(group.referrers.size()) + (group.referrers.size() == 1 ? " reference)" : " references)");
+    const float headerRoom = ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing();
+    std::string count = "  (" + std::to_string(group.referrers.size()) + (group.referrers.size() == 1 ? " reference)" : " references)");
+    if (headerRoom < responsive::em(24.0f)) count = "  (" + std::to_string(group.referrers.size()) + ")";
+    const std::string warning = ICON_FA_TRIANGLE_EXCLAMATION " ";
+    const std::string header = warning + responsive::middle(group.lastPath.empty() ? std::string("(no path)") : group.lastPath,
+                                                            headerRoom - ImGui::CalcTextSize((warning + count).c_str()).x) + count;
     ImGui::PushStyleColor(ImGuiCol_Text, missingColor);
     const bool open = ImGui::TreeNodeEx("##group", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth, "%s", header.c_str());
     ImGui::PopStyleColor();
@@ -270,7 +307,7 @@ void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, siz
         }
         ImGui::SetItemTooltip("Bakes the Title Art outputs that were never baked");
         for (const MissingAssetTracker::Referrer& referrer : group.referrers) {
-            ImGui::TextUnformatted(referrerLabel(referrer).c_str());
+            textfit::text(referrerLabel(referrer).c_str());
         }
         ImGui::TreePop();
         ImGui::PopID();
@@ -278,7 +315,9 @@ void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, siz
     }
 
     // whole-group actions
+    responsive::Flow actions;
     if (!prefab && !group.guid.isNull()) {
+        actions.nextSmallButton("Retarget All...");
         if (ImGui::SmallButton("Retarget All...")) {
             const Guid missing = group.guid;
             openPicker(group.expected, [this, missing](const AssetDatabase::AssetInfo& info) {
@@ -286,8 +325,8 @@ void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, siz
             });
         }
         ImGui::SetItemTooltip("Every reference to the missing asset resolves to the chosen one: its GUID becomes a former GUID of it. No referrer file is rewritten.");
-        ImGui::SameLine();
     }
+    actions.nextSmallButton(prefab ? "Replace Prefab..." : "Retarget Rewrite...");
     if (ImGui::SmallButton(prefab ? "Replace Prefab..." : "Retarget Rewrite...")) {
         const std::vector<AssetRefTarget> targets = panelGroupTargets(group);
         openPicker(group.expected, [this, targets](const AssetDatabase::AssetInfo& info) {
@@ -296,10 +335,11 @@ void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, siz
         });
     }
     ImGui::SetItemTooltip(prefab ? "The instances use the chosen prefab; their overrides stay" : "The referencing fields are rewritten to the chosen asset");
-    ImGui::SameLine();
+    actions.nextSmallButton("Clear All");
     if (ImGui::SmallButton("Clear All")) {
         panelRunProjectCommand(project, new RetargetAssetRefsCmd(project, panelGroupTargets(group), AssetRef()), "Clear All");
     }
+    ImGui::SetItemTooltip("Empties every field that references it (Edit > Undo brings them back)");
 
     for (const MissingAssetTracker::Referrer& referrer : group.referrers) {
         const std::string key = selectionKey(referrer);
@@ -309,17 +349,13 @@ void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, siz
             if (checked) selected.insert(key); else selected.erase(key);
         }
         ImGui::SameLine();
-        if (ImGui::Selectable(referrerLabel(referrer).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
-            ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            locateAssetReferrer(project, referrer.ownerPath, referrer.entity);
-        }
+        if (referrerRow(referrer)) locateAssetReferrer(project, referrer.ownerPath, referrer.entity);
         if (ImGui::BeginPopupContextItem("##referrer")) {
             if (ImGui::MenuItem(ICON_FA_LOCATION_CROSSHAIRS " Locate")) {
                 locateAssetReferrer(project, referrer.ownerPath, referrer.entity);
             }
             ImGui::EndPopup();
         }
-        ImGui::SetItemTooltip("%s\nDouble-click to locate", referrer.locator.c_str());
         ImGui::PopID();
     }
     ImGui::TreePop();
@@ -350,14 +386,16 @@ void MissingAssetsWindow::show() {
 
     if (tracker.getGroups().empty() && tracker.getResolvedByPath().empty() && tracker.getOrphanMetas().empty() &&
         tracker.getReadOnlyLinked().empty()) {
-        ImGui::TextDisabled(ICON_FA_CIRCLE_CHECK " Every asset reference of the project resolves.");
+        responsive::emptyState(ICON_FA_CIRCLE_CHECK, "No missing assets", "Every asset reference of the project resolves.");
         ImGui::End();
         drawPicker();
         return;
     }
 
     // actions on the referrers chosen with the checkboxes
+    responsive::Flow tools;
     ImGui::BeginDisabled(selected.empty());
+    tools.nextButton("Retarget Selected...");
     if (ImGui::Button("Retarget Selected...")) {
         std::vector<AssetRefTarget> targets;
         for (const std::string& key : selected) targets.push_back(targetFromKey(key));
@@ -366,7 +404,8 @@ void MissingAssetsWindow::show() {
             selected.clear();
         });
     }
-    ImGui::SameLine();
+    if (selected.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Tick references in the list first");
+    tools.nextButton("Clear Selected");
     if (ImGui::Button("Clear Selected")) {
         std::vector<AssetRefTarget> targets;
         for (const std::string& key : selected) targets.push_back(targetFromKey(key));
@@ -388,21 +427,21 @@ void MissingAssetsWindow::show() {
         for (size_t i = 0; i < tracker.getResolvedByPath().size(); i++) {
             const MissingAssetTracker::ResolvedByPath& entry = tracker.getResolvedByPath()[i];
             ImGui::PushID(static_cast<int>(1000000 + i));
-            ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_LINK " %s", entry.path.c_str());
-            ImGui::SetItemTooltip("%zu references hold the GUID %s, which no asset has; they bound to the file at their path (GUID %s)",
-                                  entry.referrers.size(), entry.referencedGuid.str().c_str(), entry.currentGuid.str().c_str());
+            pathBeforeButton(ICON_FA_LINK, entry.path, "Keep", Theme::Colors::WarningText);
+            ImGui::SetItemTooltip("%s\n%zu references hold the GUID %s, which no asset has; they bound to the file at their path (GUID %s)",
+                                  entry.path.c_str(), entry.referrers.size(), entry.referencedGuid.str().c_str(), entry.currentGuid.str().c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton("Keep")) {
                 panelRunProjectCommand(project, new AddFormerGuidCmd(project, entry.path, entry.referencedGuid), "Keep");
             }
             ImGui::SetItemTooltip("The file keeps these references: the GUID they hold becomes a former GUID of it");
-            for (const MissingAssetTracker::Referrer& referrer : entry.referrers) {
+            for (size_t j = 0; j < entry.referrers.size(); j++) {
+                const MissingAssetTracker::Referrer& referrer = entry.referrers[j];
+                ImGui::PushID(static_cast<int>(j));
                 ImGui::Indent();
-                if (ImGui::Selectable(referrerLabel(referrer).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick) &&
-                    ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    locateAssetReferrer(project, referrer.ownerPath, referrer.entity);
-                }
+                if (referrerRow(referrer)) locateAssetReferrer(project, referrer.ownerPath, referrer.entity);
                 ImGui::Unindent();
+                ImGui::PopID();
             }
             ImGui::PopID();
         }
@@ -412,9 +451,9 @@ void MissingAssetsWindow::show() {
         for (size_t i = 0; i < tracker.getOrphanMetas().size(); i++) {
             const AssetDatabase::OrphanMeta& orphan = tracker.getOrphanMetas()[i];
             ImGui::PushID(static_cast<int>(2000000 + i));
-            ImGui::TextDisabled(ICON_FA_FILE_CIRCLE_QUESTION " %s", orphan.metaPath.c_str());
-            ImGui::SetItemTooltip("The meta of %s (GUID %s), which is gone: moved without its meta, or deleted outside the editor",
-                                  orphan.assetPath.c_str(), orphan.guid.str().c_str());
+            pathBeforeButton(ICON_FA_FILE_CIRCLE_QUESTION, orphan.metaPath, "Delete Meta", ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::SetItemTooltip("%s\nThe meta of %s (GUID %s), which is gone: moved without its meta, or deleted outside the editor",
+                                  orphan.metaPath.c_str(), orphan.assetPath.c_str(), orphan.guid.str().c_str());
             ImGui::SameLine();
             if (ImGui::SmallButton("Delete Meta")) {
                 panelRunProjectCommand(project, new DeleteOrphanMetaCmd(project, orphan.metaPath), "Delete Meta");
@@ -426,8 +465,8 @@ void MissingAssetsWindow::show() {
         ImGui::SeparatorText("Read-only linked files");
         textfit::wrappedDisabled("A linked folder cannot be written: these assets work, and keep their GUIDs in the editor only.");
         for (const std::string& path : tracker.getReadOnlyLinked()) {
-            ImGui::TextDisabled(ICON_FA_LOCK " %s", path.c_str());
-            ImGui::SetItemTooltip("Its identity (its .meta or GUID line) cannot be written beside the file. Give the folder write access, or copy it into the project, so the GUID is saved with it.");
+            ImGui::TextDisabled(ICON_FA_LOCK " %s", responsive::middle(path, ImGui::GetContentRegionAvail().x - responsive::em(1.6f)).c_str());
+            ImGui::SetItemTooltip("%s\nIts identity (its .meta or GUID line) cannot be written beside the file. Give the folder write access, or copy it into the project, so the GUID is saved with it.", path.c_str());
         }
     }
     ImGui::EndChild();
@@ -474,13 +513,18 @@ void AssetReferencesWindow::show() {
         return;
     }
     if (targetPath.empty()) {
-        textfit::wrappedDisabled("Right-click an asset in the Project window and choose Find References.");
+        responsive::emptyState(ICON_FA_MAGNIFYING_GLASS, "No asset chosen", "Right-click an asset in the Project window and choose Find References.");
         ImGui::End();
         return;
     }
-    ImGui::Text(ICON_FA_MAGNIFYING_GLASS " %s", targetPath.c_str());
-    ImGui::SameLine();
-    ImGui::Checkbox("Transitive", &transitive);
+    responsive::Flow header;
+    const std::string target = responsive::middle(ICON_FA_MAGNIFYING_GLASS " " + targetPath, ImGui::GetContentRegionAvail().x);
+    header.nextText(target.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(target.c_str());
+    ImGui::SetItemTooltip("%s", targetPath.c_str());
+    header.nextCheckbox("Include Indirect");
+    ImGui::Checkbox("Include Indirect", &transitive);
     ImGui::SetItemTooltip("Also who references the referrers (the scenes using a material that uses this texture)");
     if (!project->getAssetIndex().isReady()) {
         ImGui::TextDisabled(ICON_FA_SPINNER " Indexing...");
@@ -489,17 +533,20 @@ void AssetReferencesWindow::show() {
     }
     refresh();
     if (results.empty()) {
-        ImGui::TextDisabled("No references.");
+        responsive::emptyState(nullptr, "No references", transitive ? "Nothing in the project uses this asset." : "Nothing in the project uses this asset directly.");
         ImGui::End();
         return;
     }
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_Borders | ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollY;
     if (ImGui::BeginTable("##references", 4, flags)) {
         ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Owner");
-        ImGui::TableSetupColumn("GameObject");
-        ImGui::TableSetupColumn("Component");
-        ImGui::TableSetupColumn("Field");
+        // a narrow panel keeps the file and the GameObject; the rest is in the row's tooltip
+        const bool wide = ImGui::GetWindowContentRegionMax().x >= responsive::em(34.0f);
+        const ImGuiTableColumnFlags detail = ImGuiTableColumnFlags_WidthStretch | (wide ? 0 : ImGuiTableColumnFlags_Disabled);
+        ImGui::TableSetupColumn("Owner", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+        ImGui::TableSetupColumn("GameObject", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("Component", detail, 1.0f);
+        ImGui::TableSetupColumn("Field", detail, 1.0f);
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < results.size(); i++) {
             const DepEdge& edge = results[i];
@@ -507,23 +554,23 @@ void AssetReferencesWindow::show() {
             ImGui::PushID(static_cast<int>(i));
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            if (ImGui::Selectable(owner.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick) &&
+            if (ImGui::Selectable((responsive::middle(owner, ImGui::GetContentRegionAvail().x) + "###owner").c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick) &&
                 ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 locateAssetReferrer(project, owner, edge.entity);
             }
-            ImGui::SetItemTooltip("%s\n%s\nDouble-click to open it", edge.field.c_str(), depEdgeKindName(edge.kind));
+            ImGui::SetItemTooltip("%s\n%s%s%s\n%s\nDouble-click to open it", owner.c_str(), edge.entityPath.c_str(), edge.entityPath.empty() ? "" : "\n", edge.field.c_str(),
+                                  depEdgeKindName(edge.kind));
             ImGui::TableNextColumn();
-            ImGui::TextUnformatted(edge.entityPath.c_str());
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(edge.component.c_str());
-            ImGui::TableNextColumn();
+            responsive::pathText(edge.entityPath.c_str());
+            if (ImGui::TableNextColumn()) textfit::text(edge.component.c_str());
+            const bool fieldShown = ImGui::TableNextColumn();
             const size_t slash = edge.field.find('/');
             std::string field = slash == std::string::npos ? edge.field : edge.field.substr(slash + 1);
             if (!edge.component.empty() && field.compare(0, edge.component.size() + 1, edge.component + ".") == 0) {
                 field = field.substr(edge.component.size() + 1);
             }
             if (edge.line) field = "line " + std::to_string(edge.line);
-            ImGui::TextUnformatted(field.c_str());
+            if (fieldShown) textfit::text(field.c_str());
             ImGui::PopID();
         }
         ImGui::EndTable();

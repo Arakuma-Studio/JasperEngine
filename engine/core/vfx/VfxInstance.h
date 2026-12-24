@@ -197,6 +197,10 @@ namespace jasperengine { namespace vfx {
         // layers the owner hides without touching the document (the Designer's eye)
         virtual void setLayerHidden(uint32_t layer, bool hidden) = 0;
 
+        // Frees what the instance holds on the GPU (a view loss, the scene's end); what plays stays,
+        // and the next update and draw make it again
+        virtual void releaseGpu() = 0;
+
         // VfxDrawable: draws the prepared layers in order (occluders first)
         void drawVfx(VfxDrawContext& context) override = 0;
     };

@@ -90,6 +90,17 @@ namespace jasperengine::editor {
         BundlesPane m_bundles;
         std::string m_bundleWhy;   // why Build cannot export the selected bundle now ("" it can)
         void startBundleExport();
+        std::string m_buildProblem;   // why Build is greyed out ("" it is not): a line over the footer
+        // the platforms' player runtimes, for their rows' icons: read when the window opens
+        std::map<BuildPlatform, bool> m_platformRuntimes;
+        bool m_platformRuntimesRead = false;
+        BuildPlatform m_shownPlatform = BuildPlatform::Count;   // the list last scrolled to it
+        bool m_showSettingsPane = false;   // a short window's tab: something was chosen
+        static float platformRowHeight();
+        void drawPlatformStatus(BuildPlatform platform, const ImVec2& rowPos, float rowHeight);
+        void platformField();
+        void drawPlatformPane(float height);
+        bool drawSettingsPane(bool& targetNotEmpty);
 
         // UI state
         fs::path m_targetDir;
@@ -313,6 +324,7 @@ namespace jasperengine::editor {
         void loadPublishing();
         bool savePublishing();
         void drawPublishTab();
+        void drawPublishTabContents();
         void drawPublishTargets();
         void drawPublishActions();
         void startPublishJob(const std::string& title, std::function<bool(const publish::PublishTools&, std::string&)> work);

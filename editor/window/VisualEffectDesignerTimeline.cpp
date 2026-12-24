@@ -10,6 +10,8 @@
 
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "vfx/VfxOps.h"
 #include "vfx/VfxPreviewStage.h"
@@ -92,14 +94,18 @@ void VisualEffectDesignerWindow::flushGesture(std::vector<timelinebars::Edit>& e
 
 void VisualEffectDesignerWindow::drawTimeline(float width, float height) {
     ImGui::BeginChild("##vfx_timeline", ImVec2(width, height), true, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (ImGui::SmallButton(timelineCollapsed ? ICON_FA_CHEVRON_UP "##vfx_timeline_fold" : ICON_FA_CHEVRON_DOWN "##vfx_timeline_fold")) {
-        timelineCollapsed = !timelineCollapsed;
-        savePrefs();
+    // (as a tab of a narrow window it has nothing to fold for)
+    const bool folded = timelineCollapsed && !narrow;
+    if (!narrow) {
+        if (ImGui::Button(folded ? ICON_FA_CHEVRON_UP "##vfx_timeline_fold" : ICON_FA_CHEVRON_DOWN "##vfx_timeline_fold")) {
+            timelineCollapsed = !timelineCollapsed;
+            savePrefs();
+        }
+        ImGui::SetItemTooltip("%s", folded ? "Show the Timeline" : "Fold the Timeline to its transport");
+        ImGui::SameLine();
     }
-    ImGui::SetItemTooltip("%s", timelineCollapsed ? "Show the Timeline" : "Fold the Timeline to its transport");
-    ImGui::SameLine();
     drawTransport();
-    if (!timelineCollapsed && document) {
+    if (!folded && document) {
         // (a read-only effect still scrubs: its commits are refused and say why)
         timelinebars::Model model = timelineModel();
         const ui::TimelineBarsResult result = timeline.draw("##vfx_timeline_bars", model, ImVec2(0.0f, 0.0f));
@@ -153,86 +159,124 @@ void VisualEffectDesignerWindow::drawRowMenu() {
 
 void VisualEffectDesignerWindow::drawTransport() {
     if (!stage || !document) return;
-    const vfx::VfxDocument& doc = document->doc();
-    if (ImGui::Button(ICON_FA_BACKWARD_FAST "##vfx_home")) runCommand("vfxDesigner.home");
-    ImGui::SetItemTooltip("Go to the start (Home)");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_BACKWARD_STEP "##vfx_step_back")) runCommand("vfxDesigner.stepBack");
-    ImGui::SetItemTooltip("One frame back (,)");
-    UIProbe::item("vfx_designer.step_back");
-    ImGui::SameLine();
-    if (ImGui::Button(stage->isPlaying() ? ICON_FA_PAUSE "##vfx_play" : ICON_FA_PLAY "##vfx_play")) runCommand("vfxDesigner.playPause");
-    ImGui::SetItemTooltip("Play or pause (Space)");
-    UIProbe::item("vfx_designer.play");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FORWARD_STEP "##vfx_step_forward")) runCommand("vfxDesigner.stepForward");
-    ImGui::SetItemTooltip("One frame on (.)");
-    UIProbe::item("vfx_designer.step_forward");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FORWARD_FAST "##vfx_end")) runCommand("vfxDesigner.end");
-    ImGui::SetItemTooltip("Go to the end (End)");
-    ImGui::SameLine();
-    bool loop = stage->getLoop();
-    if (ImGui::Checkbox(ICON_FA_REPEAT "##vfx_loop", &loop)) stage->setLoop(loop);
-    ImGui::SetItemTooltip("Play again from the start (the preview only; the effect's own Loop is a document field)");
-    ImGui::SameLine();
-    static const float speeds[] = {0.1f, 0.25f, 0.5f, 1.0f, 1.5f, 2.0f};
-    char speedLabel[16];
-    std::snprintf(speedLabel, sizeof(speedLabel), "%gx", stage->getSpeed());
-    ImGui::SetNextItemWidth(Theme::dpi(64.0f));
-    if (ImGui::BeginCombo("##vfx_speed", speedLabel)) {
-        for (float speed : speeds) {
+    // one row: Play stays, what has no room is behind the »
+    responsive::OverflowBar bar("##vfx_transport");
+    auto button = [&bar, this](const char* label, const char* name, int priority, const char* tooltip, const char* probe, const char* command) {
+        bar.add(textfit::buttonWidth(label), priority,
+                [=, this] {
+                    if (ImGui::Button(label)) runCommand(command);
+                    ImGui::SetItemTooltip("%s", tooltip);
+                    if (probe) UIProbe::item(probe);
+                },
+                [=, this] {
+                    if (ImGui::MenuItem(name)) runCommand(command);
+                });
+    };
+    button(ICON_FA_BACKWARD_FAST "##vfx_home", "Go to Start", 60, "Go to the start (Home)", nullptr, "vfxDesigner.home");
+    button(ICON_FA_BACKWARD_STEP "##vfx_step_back", "One Frame Back", 80, "One frame back (,)", "vfx_designer.step_back", "vfxDesigner.stepBack");
+    button(stage->isPlaying() ? ICON_FA_PAUSE "##vfx_play" : ICON_FA_PLAY "##vfx_play", "Play or Pause", 100, "Play or pause (Space)", "vfx_designer.play",
+           "vfxDesigner.playPause");
+    button(ICON_FA_FORWARD_STEP "##vfx_step_forward", "One Frame On", 80, "One frame on (.)", "vfx_designer.step_forward", "vfxDesigner.stepForward");
+    button(ICON_FA_FORWARD_FAST "##vfx_end", "Go to End", 55, "Go to the end (End)", nullptr, "vfxDesigner.end");
+
+    const float checkbox = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+    bar.add(checkbox + ImGui::CalcTextSize(ICON_FA_REPEAT).x, 45,
+            [this] {
+                bool loop = stage->getLoop();
+                if (ImGui::Checkbox(ICON_FA_REPEAT "##vfx_loop", &loop)) stage->setLoop(loop);
+                ImGui::SetItemTooltip("Play again from the start (the preview only; the effect's own Loop is a document field)");
+            },
+            [this] {
+                if (ImGui::MenuItem("Loop the Preview", nullptr, stage->getLoop())) stage->setLoop(!stage->getLoop());
+            });
+    auto speeds = [this] {
+        for (float speed : {0.1f, 0.25f, 0.5f, 1.0f, 1.5f, 2.0f}) {
             char label[16];
             std::snprintf(label, sizeof(label), "%gx", speed);
             if (ImGui::Selectable(label, stage->getSpeed() == speed)) stage->setSpeed(speed);
         }
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Speed");
-    ImGui::SameLine();
-    bool range = stage->hasLoopRange();
-    if (ImGui::Checkbox("Range##vfx_loop_range", &range)) {
-        if (range) {
-            // the primary layer's bar, else the whole clip
-            const vfx::Layer* layer = doc.layers.find(selection.primaryLayer());
-            const double start = layer ? vfx::resolveStart(doc, *layer) : 0.0;
-            const double end = layer ? vfx::layerEnd(doc, *layer) : doc.duration;
-            stage->setLoopRange(start, std::max(end, start + 1.0 / vfxedit::VfxPreviewStage::STEP_FPS));
-        } else {
+    };
+    const float speedWidth = responsive::em(4.5f);
+    bar.add(speedWidth, 40,
+            [=, this] {
+                char label[16];
+                std::snprintf(label, sizeof(label), "%gx", stage->getSpeed());
+                ImGui::SetNextItemWidth(speedWidth);
+                if (ImGui::BeginCombo("##vfx_speed", label)) {
+                    speeds();
+                    ImGui::EndCombo();
+                }
+                ImGui::SetItemTooltip("Speed");
+            },
+            [=] {
+                if (ImGui::BeginMenu("Speed")) {
+                    speeds();
+                    ImGui::EndMenu();
+                }
+            });
+    auto setRange = [this](bool on) {
+        const vfx::VfxDocument& doc = document->doc();
+        if (!on) {
             stage->setLoopRange(0.0, 0.0);
+            return;
         }
-    }
-    ImGui::SetItemTooltip("Loop over a range of the clip (the selected layer's bar)");
+        // the primary layer's bar, else the whole clip
+        const vfx::Layer* layer = doc.layers.find(selection.primaryLayer());
+        const double start = layer ? vfx::resolveStart(doc, *layer) : 0.0;
+        const double end = layer ? vfx::layerEnd(doc, *layer) : doc.duration;
+        stage->setLoopRange(start, std::max(end, start + 1.0 / vfxedit::VfxPreviewStage::STEP_FPS));
+    };
+    bar.add(checkbox + ImGui::CalcTextSize("Range").x, 30,
+            [=, this] {
+                bool range = stage->hasLoopRange();
+                if (ImGui::Checkbox("Range##vfx_loop_range", &range)) setRange(range);
+                ImGui::SetItemTooltip("Loop over a range of the clip (the selected layer's bar)");
+            },
+            [=, this] {
+                if (ImGui::MenuItem("Loop a Range", nullptr, stage->hasLoopRange())) setRange(!stage->hasLoopRange());
+            });
     if (stage->hasLoopRange()) {
+        auto range = [this](float width) {
+            float from = (float)stage->getLoopStart(), to = (float)stage->getLoopEnd();
+            ImGui::SetNextItemWidth(width);
+            if (ImGui::DragFloatRange2("##vfx_range", &from, &to, 0.01f, 0.0f, document->doc().duration, "%.2f", "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
+                stage->setLoopRange(from, std::max(to, from + 0.01f));
+            }
+        };
+        const float width = responsive::em(9.0f);
+        bar.add(width, 29, [=] { range(width); }, [=] { range(responsive::em(12.0f)); });
+    }
+    const float fieldWidth = responsive::em(5.5f);
+    auto time = [this, fieldWidth] {
+        double value = getTime();
+        ImGui::SetNextItemWidth(fieldWidth);
+        if (ImGui::InputDouble("##vfx_time", &value, 0.0, 0.0, "%.3f s", ImGuiInputTextFlags_EnterReturnsTrue))
+            setTime(std::clamp(value, 0.0, (double)document->doc().duration));
+        ImGui::SetItemTooltip("The playhead, in seconds");
+        UIProbe::item("vfx_designer.time");
+    };
+    bar.add(fieldWidth, 70, time, time);
+    auto duration = [this, fieldWidth] {
+        const vfx::VfxDocument& doc = document->doc();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Duration");
         ImGui::SameLine();
-        float from = (float)stage->getLoopStart(), to = (float)stage->getLoopEnd();
-        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
-        if (ImGui::DragFloatRange2("##vfx_range", &from, &to, 0.01f, 0.0f, doc.duration, "%.2f", "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
-            stage->setLoopRange(from, std::max(to, from + 0.01f));
+        if (!durationActive) durationValue = doc.duration;
+        ImGui::SetNextItemWidth(fieldWidth);
+        ImGui::BeginDisabled(!document->editable());
+        const bool changed = ImGui::DragFloat("##vfx_duration", &durationValue, 0.01f, 0.05f, 600.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        if (ImGui::IsItemActivated()) durationDrag++;
+        durationActive = ImGui::IsItemActive();
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("The clip's length; bars past it are pulled inside, in the same undo step");
+        UIProbe::item("vfx_designer.duration");
+        if (changed && durationValue != doc.duration) {
+            vfx::VfxDocument next = doc;
+            if (vfxedit::clampToDuration(next, durationValue)) commit(next, "Set Visual Effect Duration", "duration." + std::to_string(durationDrag));
         }
-    }
-    ImGui::SameLine();
-    double time = getTime();
-    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
-    if (ImGui::InputDouble("##vfx_time", &time, 0.0, 0.0, "%.3f s", ImGuiInputTextFlags_EnterReturnsTrue)) setTime(std::clamp(time, 0.0, (double)doc.duration));
-    ImGui::SetItemTooltip("The playhead, in seconds");
-    UIProbe::item("vfx_designer.time");
-    ImGui::SameLine();
-    ImGui::TextDisabled("Duration");
-    ImGui::SameLine();
-    if (!durationActive) durationValue = doc.duration;
-    ImGui::SetNextItemWidth(Theme::dpi(80.0f));
-    ImGui::BeginDisabled(!document->editable());
-    const bool changed = ImGui::DragFloat("##vfx_duration", &durationValue, 0.01f, 0.05f, 600.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
-    if (ImGui::IsItemActivated()) durationDrag++;
-    durationActive = ImGui::IsItemActive();
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("The clip's length; bars past it are pulled inside, in the same undo step");
-    UIProbe::item("vfx_designer.duration");
-    if (changed && durationValue != doc.duration) {
-        vfx::VfxDocument next = doc;
-        if (vfxedit::clampToDuration(next, durationValue)) commit(next, "Set Visual Effect Duration", "duration." + std::to_string(durationDrag));
-    }
+    };
+    bar.add(ImGui::CalcTextSize("Duration").x + ImGui::GetStyle().ItemSpacing.x + fieldWidth, 50, duration, duration);
+    bar.draw();
 }
 
 // ---------------------------------------------------------------- the scripted gestures

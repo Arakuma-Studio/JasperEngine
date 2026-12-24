@@ -512,7 +512,10 @@ bool McpTransportHttp::start(int port, std::string& errorOut) {
     }
 
 #ifdef _WIN32
-    socket_t s = ::WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+    // Overlapped, as socket() makes them: Windows runs the calls on any other socket one at a time, so
+    // stop()'s shutdown() waited for the accept() or recv() another thread was in, and the editor's
+    // exit hung (#1544). An accepted socket is as its listener
+    socket_t s = ::WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
 #elif defined(SOCK_CLOEXEC)
     socket_t s = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
 #else

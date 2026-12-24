@@ -12,6 +12,7 @@
 #include "stb_image_write.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -39,6 +40,12 @@ namespace {
         if (p.is_relative())
             p = fs::current_path(ec) / p;
         return p.lexically_normal();
+    }
+
+    std::string cliLowerExtension(const std::string& path){
+        std::string extension = fs::path(path).extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+        return extension;
     }
 
     // the texture sources a --paths entry names: a file, or every source under a directory
@@ -304,13 +311,18 @@ std::vector<ProjectChecks::Finding> TextureCli::check(Project& project, const st
     if (!shared)
         local.open(project.getProjectInternalPath() / "cache" / "textures" / "v1", settings.globalCacheDir,
                    (uint64_t)std::max(settings.cacheSizeMB, 64) << 20);
-    for (const std::string& path : projectTextureSources(project, true)){
+    for (const std::string& path : projectTextureSources(project, true, true)){
         const std::string projectRelative = project.normalizeToProjectRelative(project.getAssetsPath() / path).generic_string();
         if (!files.empty() && std::find(files.begin(), files.end(), projectRelative) == files.end())
             continue;
+        const std::string extension = cliLowerExtension(path);
+        const bool exr = extension == ".exr";
         checked++;
         TextureCookInputs in;
         if (!gatherTextureInputs(project, path, in)){
+            // (no export has to cook an .exr: one that cannot be read fails where it is used)
+            if (exr)
+                continue;
             std::string reason;
             TextureImportSettings ignored;
             TextureImportSettings::load(in.absolute.string(), ignored, &reason);
@@ -318,6 +330,13 @@ std::vector<ProjectChecks::Finding> TextureCli::check(Project& project, const st
             continue;
         }
         if (in.inference.sourceOnly)
+            continue;
+        // written by an edit of another key before #1465. Not repaired: it may be a `default` on purpose
+        if ((exr || extension == ".hdr") && in.hasSettings && !in.settings.type)
+            findings.push_back({"textures", projectRelative, 0, 0, "warning",
+                                "its stored import settings have no type, so this " + extension + " is read as an 8-bit colour texture: values above 1.0 are lost. "
+                                "Set its Texture Type to hdr, or to default to keep it as it is"});
+        if (exr)
             continue;
         for (const std::string& conflict : TextureTypeInference::conflicts(in.settings.resolvedType(), in.inference))
             findings.push_back({"textures", projectRelative, 0, 0, "warning", conflict});

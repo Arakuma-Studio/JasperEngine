@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioCapturesWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
+#include "external/IconsFontAwesome6.h"
 
 #include "Backend.h"
 #include "widget/CanvasNavigation.h"
@@ -283,21 +285,34 @@ void AudioCapturesWindow::selectMoment(int direction) {
 
 void AudioCapturesWindow::drawSessions() {
     if (sessions.empty()) {
-        textfit::wrappedDisabled("No captures yet: a Play captures when the editor has no output device, or after audio_session arm.");
+        const bool armed = project->getAudioCaptureArm().armed && project->getAudioCaptureArm().capture;
+        if (armed) {
+            textfit::wrappedDisabled("The next Play is captured (the speakers stay silent): press Play, then stop it.");
+        } else if (responsive::emptyState(ICON_FA_WAVE_SQUARE, "No captures yet", "A capture records a Play's sound with its levels, spectrum and events.", {"Capture Next Play"}) == 0) {
+            project->armAudioCapture(Project::AudioCaptureArm());
+        }
         return;
     }
     for (size_t i = 0; i < sessions.size(); i++) {
         const AudioAnalysis::Capture& capture = sessions[i];
-        char line[256];
-        std::snprintf(line, sizeof(line), "%s  %s  %s  %.1f s%s%s###session%zu", capture.id.c_str(), capture.state.c_str(), capture.session.value("scene", std::string()).c_str(),
-                      capture.session.value("duration_s", 0.0), verdicts[i].empty() ? "" : "  ", verdicts[i].c_str(), i);
-        if (ImGui::Selectable(line, (int)i == selected)) selectSession((int)i);
+        char length[32];
+        std::snprintf(length, sizeof(length), "%.1f s", capture.session.value("duration_s", 0.0));
+        // the verdict and the scene first: what a narrow window keeps of the line
+        const std::string whole = (verdicts[i].empty() ? std::string() : verdicts[i] + "  ") + capture.session.value("scene", std::string()) + "  " + length +
+                                  (capture.state == "complete" ? "" : "  " + capture.state) + "  " + capture.id;
+        bool cut = false;
+        const std::string line = textfit::line(whole, ImGui::GetContentRegionAvail().x, &cut) + "###session" + std::to_string(i);
+        if (ImGui::Selectable(line.c_str(), (int)i == selected)) selectSession((int)i);
         UIProbe::item(("audioCaptures.session." + capture.id).c_str());
+        if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", whole.c_str());
     }
 }
 
 void AudioCapturesWindow::drawTimeline() {
-    renderWidth = std::max((int)ImGui::GetContentRegionAvail().x, AudioImages::MIN_WIDTH);
+    // drawn at the editor's scale: the image's own text has a fixed size, unreadable at 2x
+    const float scale = std::max(1.0f, Theme::dpi(1.0f));
+    const float room = std::max(1.0f, ImGui::GetContentRegionAvail().x);
+    renderWidth = std::max((int)(room / scale), AudioImages::MIN_WIDTH);
     if (selected < 0) return;
     requestRender();
     if (timeline.empty()) {
@@ -306,7 +321,7 @@ void AudioCapturesWindow::drawTimeline() {
     }
     TextureRender* render = timeline.getRender();
     if (!render) return;
-    const ImVec2 size((float)timelineWidth, (float)timelineHeight);
+    const ImVec2 size(std::min((float)timelineWidth * scale, room), (float)timelineHeight * scale);
     ImGui::Image(Backend::getImGuiTexture(render), size);
     UIProbe::item("audioCaptures.timeline");
     // a wheel or a pinch zooms about the pointer's time, a drag or a sideways two-finger drag pans
@@ -340,16 +355,15 @@ void AudioCapturesWindow::drawChecks() {
     if (!check.is_object()) return;
     ImGui::Text("Last check: %s", check.value("verdict", std::string()).c_str());
     UIProbe::item("audioCaptures.verdict");
-    ImGui::BeginChild("checks", ImVec2(0.0f, Theme::dpi(120.0f)));
     for (const Json& item : check.value("checks", Json::array())) {
         const std::string status = item.value("status", "");
         const std::string limited = item["limited_by"].is_string() ? item["limited_by"].get<std::string>() : std::string();
         const std::string text = status + "  " + item.value("id", "") + (limited.empty() ? "" : ": " + limited);
-        if (status == "FAIL") ImGui::TextColored(Theme::Colors::ErrorText, "%s", text.c_str());
-        else if (status == "SKIP") ImGui::TextDisabled("%s", text.c_str());
-        else ImGui::TextUnformatted(text.c_str());
+        if (status == "FAIL") textfit::wrappedColored(Theme::Colors::ErrorText, text.c_str());
+        else if (status == "WARN") textfit::wrappedColored(Theme::Colors::WarningText, text.c_str());
+        else if (status == "SKIP") textfit::wrappedDisabled(text.c_str());
+        else ImGui::TextWrapped("%s", text.c_str());
     }
-    ImGui::EndChild();
 }
 
 void AudioCapturesWindow::drawListen() {
@@ -357,12 +371,17 @@ void AudioCapturesWindow::drawListen() {
     const Json listen = check.value("listen", Json::array());
     if (listen.empty()) return;
     ImGui::Separator();
-    ImGui::TextUnformatted("Your agent asked you to listen to these moments");
+    ImGui::TextWrapped("Your agent asked you to listen to these moments");
     UIProbe::item("audioCaptures.listenBanner");
     for (size_t i = 0; i < listen.size(); i++) {
-        char line[320];
-        std::snprintf(line, sizeof(line), "L%zu  %.2f s  %s###moment%zu", i + 1, listen[i].value("t", 0.0), listen[i].value("why", std::string()).c_str(), i);
-        if (ImGui::Selectable(line, (int)i == moment)) {
+        char at[48];
+        std::snprintf(at, sizeof(at), "L%zu  %.2f s  ", i + 1, listen[i].value("t", 0.0));
+        const std::string whole = at + listen[i].value("why", std::string());
+        bool cut = false;
+        const std::string line = textfit::line(whole, ImGui::GetContentRegionAvail().x, &cut) + "###moment" + std::to_string(i);
+        const bool picked = ImGui::Selectable(line.c_str(), (int)i == moment);
+        if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", whole.c_str());
+        if (picked) {
             moment = (int)i;
             playMoment();
         }
@@ -389,8 +408,9 @@ void AudioCapturesWindow::show() {
     }
     ImGui::SetNextWindowSize(ImVec2(Theme::dpi(960.0f), Theme::dpi(820.0f)), ImGuiCond_FirstUseEver);
     // a floating window never gets shorter than the lanes and a few findings: the timeline stays in
-    // view without scrolling (a docked one takes its node's size)
-    ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(480.0f), minimumHeight()), ImVec2(FLT_MAX, FLT_MAX));
+    // view without scrolling (a docked one takes its node's size), unless the screen is shorter
+    const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(responsive::em(17.0f), screen.x), std::min(minimumHeight(), std::floor(screen.y * 0.7f))), ImVec2(FLT_MAX, FLT_MAX));
     // the window's keys are commands: ImGui's own arrows and Enter would move its selection too
     if (!ImGui::Begin(WINDOW_NAME, &windowOpen, ImGuiWindowFlags_NoNavInputs)) {
         focused = false;
@@ -412,6 +432,11 @@ void AudioCapturesWindow::show() {
         stopMoment();
         textfit::wrappedDisabled("A capture is running: the sessions open when Play stops.");
     }
+    if (sessions.empty() && !capturing) {
+        drawSessions();
+        ImGui::End();
+        return;
+    }
     ImGui::BeginDisabled(capturing);
     // the sessions in a short list of their own, the lanes pinned under them, the check's findings
     // (verdict, checks, moments) in a region of their own below that scrolls (Unity's Profiler: the
@@ -423,7 +448,9 @@ void AudioCapturesWindow::show() {
     ImGui::Separator();
     if (!capturing) drawTimeline();
     ImGui::Separator();
-    ImGui::BeginChild("##findings", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding);
+    // (a window shorter than the lanes scrolls down to them)
+    const float findings = std::max(ImGui::GetContentRegionAvail().y, ImGui::GetTextLineHeightWithSpacing() * static_cast<float>(FINDING_ROWS + 1));
+    ImGui::BeginChild("##findings", ImVec2(0.0f, findings), ImGuiChildFlags_AlwaysUseWindowPadding);
     drawListen();
     drawChecks();
     ImGui::EndChild();
@@ -440,7 +467,7 @@ float AudioCapturesWindow::minimumHeight() const {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float line = ImGui::GetTextLineHeightWithSpacing();
     // (before the first image, the lanes a session with no group and no check draws)
-    const float lanes = timelineHeight > 0 ? static_cast<float>(timelineHeight) : 448.0f;
+    const float lanes = (timelineHeight > 0 ? static_cast<float>(timelineHeight) : 448.0f) * std::max(1.0f, Theme::dpi(1.0f));
     const float findings = line * static_cast<float>(FINDING_ROWS);
     return ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f + line + sessionsHeight() + lanes + findings +
            (style.ItemSpacing.y + style.FramePadding.y) * 4.0f;

@@ -16,6 +16,8 @@
 #include "vcs/VcsEditorOps.h"
 #include "vcs/VcsService.h"
 #include "window/StatusBar.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "window/vcs/SceneDiffWindow.h"
 #include "window/vcs/VcsCommitWindow.h"
 #include "window/vcs/VcsConflictsWindow.h"
@@ -26,6 +28,7 @@
 #include "window/EditorModal.h"
 
 #include <algorithm>
+#include <cfloat>
 
 namespace jasperengine::editor::vcs {
 
@@ -176,7 +179,8 @@ void VcsUi::drawDialogs() {
     }
     bool close = false;
     std::function<void()> chosen;
-    ImGui::SetNextWindowSizeConstraints(ImVec2(Theme::dpi(320.0f), 0.0f), ImVec2(Theme::dpi(640.0f), FLT_MAX));
+    const float screenWidth = ImGui::GetMainViewport()->WorkSize.x - responsive::em(1.0f);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(std::min(Theme::dpi(320.0f), screenWidth), 0.0f), ImVec2(std::min(Theme::dpi(640.0f), screenWidth), FLT_MAX));
     const EditorModal::Role role = dialog.kind == LockPrompt::None ? EditorModal::Role::Dialog : EditorModal::Role::Advisory;
     const bool shown = EditorModal::begin(popupId.c_str(), nullptr, ImGuiWindowFlags_AlwaysAutoResize, role);
     if (shown && dialog.dropped) {
@@ -186,14 +190,16 @@ void VcsUi::drawDialogs() {
         close = true;
     } else if (shown) {
         EditorModal::message(dialog.message);
-        ImGui::PushTextWrapPos(Theme::dpi(600.0f));
+        ImGui::PushTextWrapPos(std::min(Theme::dpi(600.0f), screenWidth - 2.0f * ImGui::GetStyle().WindowPadding.x));
         ImGui::TextUnformatted(dialog.message.c_str());
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         bool refusalShown = false;
+        // the buttons go on to a next row at the widest the dialog gets
+        const float buttonsRight = ImGui::GetWindowPos().x + std::min(Theme::dpi(640.0f), screenWidth) - ImGui::GetStyle().WindowPadding.x;
         for (size_t i = 0; i < dialog.choices.size(); i++) {
             const Dialog::Choice& option = dialog.choices[i];
-            if (i > 0 && !option.newRow) ImGui::SameLine();
+            if (i > 0 && !option.newRow) textfit::flowNext(textfit::buttonWidth(option.label.c_str()), buttonsRight);
             const std::string refusal = option.refusal ? option.refusal() : std::string();
             if (!refusal.empty() && !refusalShown) {
                 EditorModal::error(option.label + " is greyed out: " + refusal);
@@ -416,6 +422,27 @@ void VcsUi::openConflicts() {
     conflictsWindow->open();
 }
 
+void VcsUi::drawUnavailable() {
+    VcsService& service = project->getVcs();
+    if (service.state() == VcsState::Detecting) {
+        textfit::wrappedDisabled("Looking for the repository...");
+        return;
+    }
+    const std::string& message = service.stateMessage();
+    const bool noRepository = service.state() == VcsState::NoRepository;
+    const char* hint = noRepository ? "Make one with your Git or Subversion client in the project's folder or above it, then check again."
+                       : service.state() == VcsState::Off ? nullptr : "Install the tool or set its path in Preferences > Version Control, then check again.";
+    const char* title = message.empty() ? "Version control: not available" : message.c_str();
+    int pressed = -1;
+    if (service.state() == VcsState::Off) pressed = responsive::emptyState(ICON_FA_CODE_BRANCH, title, hint);
+    else pressed = responsive::emptyState(ICON_FA_CODE_BRANCH, title, hint, {"Check Again"});
+    if (pressed == 0) {
+        service.refresh(true, [](const VcsResult& result) {
+            if (!result.ok) Out::info("%s", result.message.c_str());
+        });
+    }
+}
+
 void VcsUi::toggleWindow(const char* name) {
     const std::string window = name;
     if (window == COMMIT_WINDOW) commitWindow->toggle();
@@ -457,6 +484,21 @@ void VcsUi::drawTextDiff() {
         if (textDiffPending) {
             ImGui::TextDisabled("Reading the diff...");
         } else {
+            size_t added = 0, removed = 0;
+            for (size_t at = 0; at < textDiff.size();) {
+                if (textDiff.compare(at, 3, "+++") != 0 && textDiff.compare(at, 3, "---") != 0) {
+                    added += textDiff[at] == '+' ? 1 : 0;
+                    removed += textDiff[at] == '-' ? 1 : 0;
+                }
+                const size_t next = textDiff.find('\n', at);
+                if (next == std::string::npos) break;
+                at = next + 1;
+            }
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Added)), "+%zu", added);
+            ImGui::SameLine();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(colorOf(Badge::Deleted)), "-%zu", removed);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy")) ImGui::SetClipboardText(textDiff.c_str());
             // one line per row, coloured as a unified diff
             ImGui::BeginChild("##diff", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
             size_t start = 0;

@@ -295,6 +295,10 @@ uint64_t SystemRender::getFrameCount(){
     return committedFrames;
 }
 
+void SystemRender::setFrameCountForTesting(uint64_t count){
+    committedFrames = count;
+}
+
 const RenderFeatures& SystemRender::getFeatures(){
     return SokolSystem::getFeatures();
 }
@@ -410,6 +414,10 @@ void SystemRender::scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupDa
         cleanupFunc(cleanupData);
     else
         SokolSystem::scheduleCleanup(cleanupFunc, cleanupData, 0);
+}
+
+void SystemRender::scheduleCleanupLater(void (*cleanupFunc)(void* cleanupData), void* cleanupData){
+    SokolSystem::scheduleCleanup(cleanupFunc, cleanupData, 0);
 }
 
 void SystemRender::addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data){

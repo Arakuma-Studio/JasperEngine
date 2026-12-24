@@ -84,6 +84,10 @@ namespace jasperengine::editor {
         bool windowFocused = false;
         bool focusRequest = false;
         bool frameRequest = false;
+        // the canvas's share beside the panel, and the pane shown when only one fits (this session's)
+        static constexpr float DEFAULT_CANVAS_SHARE = 0.7f;
+        float canvasShare = DEFAULT_CANVAS_SHARE;
+        int narrowTab = 0;
 
         std::map<std::string, Texture> thumbnails;
         Texture previewTexture;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AssetRefSchema.h"
+#include "asset/PathOnlyGuids.h"
 
 #include "Engine.h"
 #include "Scene.h"
@@ -19,6 +20,7 @@
 #include "util/Util.h"
 #include "texture/MaterialPbr.h"
 
+#include <filesystem>
 #include <unordered_map>
 
 using namespace jasperengine;
@@ -79,7 +81,7 @@ namespace {
 
     // How the walk reaches what a field holds
     enum class RefStep : uint8_t {
-        Struct, Array, Texture, Shader, Asset, Font, ShaderTextures, StringPath, ClipEntry, PrefabRoot, Scripts, InlineEffect, Material
+        Struct, Array, Texture, Shader, Asset, Font, ShaderTextures, StringPath, ClipEntry, PrefabRoot, Scripts, InlineEffect, PathOnly, TypedPath, Material
     };
 
     struct RefWalkNode {
@@ -88,6 +90,7 @@ namespace {
         RefStep element = RefStep::Struct;                // Array: its elements (Struct: `children` of each)
         size_t row = 0;                             // the field's row in the table
         const reflect::FieldDesc* guid = nullptr;   // StringPath, ClipEntry, PrefabRoot: the GUID beside the path
+        const reflect::FieldDesc* type = nullptr;   // TypedPath: the type beside the path
         std::vector<RefWalkNode> children;
     };
 
@@ -220,6 +223,15 @@ namespace {
                 case reflect::AssetForm::InlineEffect:
                     node.step = RefStep::InlineEffect;
                     node.row = add(path, Shape::ParticleEffect, AssetType::Unknown, Base::Assets);
+                    return true;
+                case reflect::AssetForm::PathOnly:
+                    node.step = RefStep::PathOnly;
+                    node.row = add(path, Shape::PathOnly, rowExpectedType(field.asset), Base::Assets, Kind::ComponentFile);
+                    return true;
+                case reflect::AssetForm::TypedPath:
+                    node.step = RefStep::TypedPath;
+                    node.type = siblingRefField(desc, "type");
+                    node.row = add(path, Shape::TypedPath, AssetType::Unknown, Base::Assets, Kind::ComponentFile);
                     return true;
                 case reflect::AssetForm::Deduced:
                     break;
@@ -360,6 +372,11 @@ namespace {
 
     const AssetRefField& documentRow(Scope scope, const std::string& path) {
         return findRow(AssetRefSchema::documentFields(), scope, ComponentType::Transform, path);
+    }
+
+    // What a TypedPath beside `type` names: Unknown when it is no path
+    AssetType typedPathType(const std::string& type) {
+        return type == "image" ? AssetType::Texture : type == "font" ? AssetType::Font : AssetType::Unknown;
     }
 
     // ---------------------------------------------------------------- memory
@@ -524,11 +541,12 @@ namespace {
         bool clipEntry(std::string& clip, std::string& guid, const AssetRefField& row, const std::string& field) {
             anim::SubClipReference sub;
             if (anim::parseSubClipReference(clip, sub)) {
-                // the model by path: its GUID has no place in the entry (empty for sub-clips)
+                // the entry's GUID is empty for a sub-clip: its model's is beside the path in the YAML only
                 AssetRef ref(sub.model);
                 if (!ref.isSet()) {
                     return false;
                 }
+                ref.guid = PathOnlyGuids::known(sub.model);
                 AssetRefSite where = site(row, field);
                 where.expected = AssetType::Model;
                 visitor(ref, where);
@@ -540,6 +558,27 @@ namespace {
                 return true;
             }
             return prefab(clip, guid, row, field);
+        }
+
+        // a path with no GUID beside it in memory: only another file is written back, so the text an Animator
+        // override shares with its controller is not spelled anew on one side
+        bool pathOnly(std::string& path, const AssetRefField& row, const std::string& field, AssetType expected) {
+            AssetRefSite where = site(row, field);
+            where.expected = expected;
+            std::string clip;
+            AssetRef ref(PathOnlyGuids::fileOf(path, where.expected, clip));
+            if (!ref.isSet()) {
+                return false;
+            }
+            const std::string before = ref.path;
+            ref.guid = PathOnlyGuids::known(before);
+            visitor(ref, where);
+            if (PathOnlyGuids::sameFile(ref.path, before)) {
+                return false;
+            }
+            changed = true;
+            path = PathOnlyGuids::withFile(ref.path, clip);
+            return true;
         }
 
         bool prefab(std::string& path, std::string& guid, const AssetRefField& row, const std::string& field) {
@@ -745,6 +784,14 @@ namespace {
                     pathChanged = visit.clipEntry(*static_cast<std::string*>(value), *static_cast<std::string*>(node.guid->ref(owner)), rows[node.row],
                                                   prefix.substr(0, prefix.size() - 1));
                     break;
+                case RefStep::PathOnly:
+                    pathChanged = visit.pathOnly(*static_cast<std::string*>(value), rows[node.row], path, rows[node.row].expected);
+                    break;
+                case RefStep::TypedPath: {
+                    const AssetType expected = typedPathType(*static_cast<const std::string*>(node.type->ref(owner)));
+                    if (expected != AssetType::Unknown) pathChanged = visit.pathOnly(*static_cast<std::string*>(value), rows[node.row], path, expected);
+                    break;
+                }
                 case RefStep::PrefabRoot:
                     pathChanged = visit.prefab(*static_cast<std::string*>(value), *static_cast<std::string*>(node.guid->ref(owner)), rows[node.row], path);
                     break;
@@ -941,6 +988,13 @@ namespace {
             found(row, AssetRef(frag, fragGuid), field, 1);
         }
 
+        void pathOnly(const AssetRefField& row, const std::string& value, const YAML::Node& parent, const std::string& key, const std::string& field, AssetType expected) {
+            std::string clip;
+            const std::string file = PathOnlyGuids::fileOf(value, expected, clip);
+            const Guid guid = file.empty() || !parent || key.empty() ? Guid() : Guid::parse(scalar(parent[key + "Guid"]));
+            found(row, AssetRef(file, guid), field, 0, AssetPathBase::Project, false, expected);
+        }
+
         void row(const AssetRefField& row, const YAML::Node& root) {
             walkPattern(root, row.path, std::string(), [&](const YAML::Node& value, const YAML::Node& parent, const std::string& key, const std::string& field) {
                 switch (row.shape) {
@@ -995,11 +1049,22 @@ namespace {
                     case AssetRefShape::GuidSibling:
                         found(row, AssetRef(scalar(value), parent ? Guid::parse(scalar(parent["guid"])) : Guid()), field);
                         break;
+                    case AssetRefShape::PathOnly: {
+                        AssetType expected = row.expected;
+                        pathOnly(row, scalar(value), parent, key, field, expected);
+                        break;
+                    }
+                    case AssetRefShape::TypedPath: {
+                        AssetType expected = parent ? typedPathType(scalar(parent["type"])) : AssetType::Unknown;
+                        if (expected != AssetType::Unknown) pathOnly(row, scalar(value), parent, key, field, expected);
+                        break;
+                    }
                     case AssetRefShape::ClipEntry: {
                         const std::string clip = value.IsMap() ? scalar(value["clip"]) : scalar(value);
                         anim::SubClipReference sub;
                         if (anim::parseSubClipReference(clip, sub)) {
-                            found(row, AssetRef(sub.model), field, 0, AssetPathBase::Project, false, AssetType::Model);
+                            const Guid model = value.IsMap() ? Guid::parse(scalar(value["clipGuid"])) : Guid();
+                            found(row, AssetRef(sub.model, model), field, 0, AssetPathBase::Project, false, AssetType::Model);
                         } else {
                             found(row, AssetRef(clip, value.IsMap() ? Guid::parse(scalar(value["guid"])) : Guid()), field);
                         }
@@ -1008,12 +1073,22 @@ namespace {
                     case AssetRefShape::ScriptProperty: {
                         const std::string type = scalar(value["type"]);
                         const YAML::Node propertyValue = value["value"];
-                        if ((type != "Prefab" && type != "Asset") || !propertyValue || !propertyValue.IsMap()) {
+                        const bool list = type == "List";
+                        const std::string held = list ? scalar(value["elementType"]) : type;
+                        if ((held != "Prefab" && held != "Asset") || !propertyValue) {
                             break;
                         }
-                        const AssetType expected = type == "Prefab" ? AssetType::Prefab : assetTypeFromName(scalar(value["assetType"]));
-                        found(row, AssetRef(scalar(propertyValue["path"]), Guid::parse(scalar(propertyValue["guid"]))), field,
-                              0, AssetPathBase::Project, false, expected);
+                        const AssetType expected = held == "Prefab" ? AssetType::Prefab : assetTypeFromName(scalar(value["assetType"]));
+                        const auto reference = [&](const YAML::Node& ref, const std::string& at) {
+                            if (!ref.IsMap()) return;
+                            found(row, AssetRef(scalar(ref["path"]), Guid::parse(scalar(ref["guid"]))), at, 0, AssetPathBase::Project, false, expected);
+                        };
+                        if (!list) {
+                            reference(propertyValue, field);
+                        } else if (propertyValue.IsSequence()) {
+                            // a list's references, as the loaded scene's walk names them
+                            for (size_t i = 0; i < propertyValue.size(); i++) reference(propertyValue[i], field + "[" + std::to_string(i) + "]");
+                        }
                         break;
                     }
                 }
@@ -1046,19 +1121,23 @@ namespace {
             component.clear();
         }
 
+        void overrides(const YAML::Node& list, uint64_t root, const std::string& rootPath) {
+            if (!list || !list.IsSequence()) {
+                return;
+            }
+            for (const YAML::Node& entry : list) {
+                fileEntity = root;
+                entityPath = rootPath;
+                scope = "entity:" + std::to_string(root) + "/prefabInstance[" + scalar(entry["registryEntity"]) + "]";
+                components(entry["components"]);
+            }
+        }
+
         void prefabInstance(const YAML::Node& block, uint64_t root, const std::string& rootPath) {
             if (!block || !block.IsMap()) {
                 return;
             }
-            const YAML::Node overrides = block["overrides"];
-            if (overrides && overrides.IsSequence()) {
-                for (const YAML::Node& entry : overrides) {
-                    fileEntity = root;
-                    entityPath = rootPath;
-                    scope = "entity:" + std::to_string(root) + "/prefabInstance[" + scalar(entry["registryEntity"]) + "]";
-                    components(entry["components"]);
-                }
-            }
+            overrides(block["overrides"], root, rootPath);
             const YAML::Node added = block["addedGameObjects"];
             if (added && added.IsSequence()) {
                 for (const YAML::Node& entity : added) {
@@ -1084,7 +1163,17 @@ namespace {
             entityPath = path;
             scope = "entity:" + std::to_string(id);
             components(node["components"]);
-            prefabInstance(node["prefabInstance"], id, path);
+            if (const YAML::Node instance = node["prefabInstance"]; instance && instance.IsMap()) {
+                prefabInstance(instance, id, path);
+            } else {
+                // a file not saved since the block replaced these (Stream::decodePrefabInstanceData reads them)
+                overrides(node["prefabOverrides"], id, path);
+                if (const YAML::Node added = node["prefabLocalEntities"]; added && added.IsSequence()) {
+                    for (const YAML::Node& local : added) {
+                        entity(local, path);
+                    }
+                }
+            }
             const YAML::Node children = node["children"];
             if (children && children.IsSequence()) {
                 for (const YAML::Node& child : children) {

@@ -48,6 +48,7 @@
 
 #include "ecs/Entity.h"
 #include "graph/GraphDocument.h"
+#include "window/AssetCreateMenu.h"
 #include "window/widget/GraphCanvas.h"
 
 #include <functional>
@@ -57,6 +58,10 @@
 #include <unordered_map>
 #include <string>
 #include <vector>
+
+namespace jasperengine::editor::responsive{
+    class Flow;
+}
 
 namespace jasperengine::editor{
 
@@ -185,6 +190,9 @@ namespace jasperengine::editor{
         GraphCanvas::Node canvasNode(const graph::Node& node) const;
         GraphCanvas::Node canvasNodeOfType(const std::string& type, const graph::Json& params) const;
 
+        // "Base Color" from "base_color": what every graph window shows for a stored name
+        static std::string paramLabel(const std::string& name);
+
     protected:
         // ---- what a kind's window adds (see the contract above)
         virtual bool nodeHasThumbnail(const graph::Node&) const { return false; }
@@ -192,7 +200,11 @@ namespace jasperengine::editor{
         virtual std::string nodeCost(const graph::Node&) const { return std::string(); }
         virtual bool hasPreviewPane() const { return false; }
         virtual void drawPreviewPane() {}
-        virtual void drawToolbarExtras() {}
+        virtual void drawToolbarExtras(responsive::Flow&) {}
+        // what Create makes a graph of this kind (the empty window's New); none: only Open
+        virtual std::optional<AssetCreateKind> createKind() const { return std::nullopt; }
+        // the preview pane in view where the panes take turns (a narrow window)
+        void showPreviewPane() { narrowTab = 1; }
         virtual void collectProblems(std::vector<Problem>&) const {}
         virtual void documentChanged() {}
         virtual void selectionChanged() {}
@@ -209,8 +221,6 @@ namespace jasperengine::editor{
         // the Inspector's rows of these parameters of `node`, in a table of their own; their probes
         // are "<probe>.<param>"
         void drawParamRows(const graph::Node& node, const std::vector<graph::ParamDesc>& params, const char* tableId, const std::string& probe);
-        // "Base Color" from "base_color"
-        static std::string paramLabel(const std::string& name);
 
         Project* project;
 
@@ -226,6 +236,10 @@ namespace jasperengine::editor{
         std::string status;
         GraphCanvas canvas;
         bool frameRequest = false;
+        // the canvas's share beside its preview, and the pane shown when only one fits (this session's)
+        static constexpr float DEFAULT_CANVAS_SHARE = 0.68f;
+        float canvasShare = DEFAULT_CANVAS_SHARE;
+        int narrowTab = 0;
         // canvas ids: node index + 1 in the graph, wires from EDGE_BASE
         std::vector<std::string> nodeIds;
         std::unordered_map<std::string, uint64_t> canvasIds;
@@ -268,6 +282,8 @@ namespace jasperengine::editor{
         const graph::Port* portOf(const graph::Node& node, const std::string& port, bool output, std::vector<graph::Port>& storage) const;
 
         void drawToolbar();
+        void drawEmpty();
+        void openFromDialog();
         void drawProblems();
         void drawCanvas();
         void drawSearch();

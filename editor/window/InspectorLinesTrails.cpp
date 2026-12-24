@@ -12,6 +12,8 @@
 // rows are propertyRow's Curve / Gradient types (S27's Curve and Gradient fields).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 
 #include "Catalog.h"
@@ -78,8 +80,7 @@ void editor::InspectorWindow::drawLineRibbonRows(ComponentType cpType, SceneProj
         : "Width of the trail (Unity widthMultiplier), times the Width Curve from the head (0) to the tail (1).";
     propertyRow(RowPropertyType::FloatPositive, cpType, "widthMultiplier", "Width", sceneProject, entities, widthSettings);
     if (hairline){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
+        editor::inspectorrow::noteRow();
         editor::textfit::wrappedDisabled("Hairline (1 px): set a width for a thick line");
     }
 
@@ -105,7 +106,6 @@ void editor::InspectorWindow::drawLineRibbonRows(ComponentType cpType, SceneProj
     RowSettings countSettings;
     countSettings.intMin = 0;
     countSettings.intMax = (int)LINE_RIBBON_MAX_FAN_VERTICES;
-    countSettings.secondColSize = 6 * ImGui::GetFontSize();
     countSettings.help = "Vertices of each round corner (0: a sharp miter corner, a bevel past 4x the half width).";
     propertyRow(RowPropertyType::UInt, cpType, "numCornerVertices", "Corner Vertices", sceneProject, entities, countSettings);
     countSettings.help = "Vertices of each round end cap (0: flat ends).";
@@ -167,7 +167,7 @@ void editor::InspectorWindow::drawLineTextureRow(ComponentType cpType, SceneProj
 
     ImGui::PushID("line_base_texture");
     prefabRowProperty = "shaderTextures";
-    if (propertyHeader("Texture", -1, !current.empty())){
+    if (propertyHeader("Texture", -1, !current.empty(), false, false, inspectorrow::need(inspectorrow::Field::Object))){
         setTexture("");
         prefabRowProperty.clear();
         ImGui::PopID();
@@ -176,8 +176,8 @@ void editor::InspectorWindow::drawLineTextureRow(ComponentType cpType, SceneProj
     const float buttonWidth = ImGui::CalcTextSize(ICON_FA_FOLDER_OPEN).x + ImGui::GetStyle().FramePadding.x * 2.0f;
     const std::string shown = current.empty() ? std::string("None (white)") : std::filesystem::path(current).filename().string();
     ImGui::PushStyleColor(ImGuiCol_Text, current.empty() ? ImGui::GetStyle().Colors[ImGuiCol_TextDisabled] : ImGui::GetStyle().Colors[ImGuiCol_Text]);
-    ImGui::Button((shown + "##line_texture_slot").c_str(),
-                  ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x), 0));
+    textfit::button((shown + "##line_texture_slot").c_str(),
+                    ImVec2(std::max(1.0f, ImGui::GetContentRegionAvail().x - buttonWidth - ImGui::GetStyle().ItemSpacing.x), 0));
     ImGui::PopStyleColor();
     if (ImGui::IsItemHovered()){
         ImGui::SetTooltip("%s%s\nThe built-in line shader's base map (u_baseTexture), times the colour.\nIt needs a width: a hairline has no texture coordinates.\nDrop an image here",
@@ -232,9 +232,8 @@ void editor::InspectorWindow::drawLineRendererComponent(ComponentType cpType, Sc
 
     drawLineRibbonRows(cpType, sceneProject, entities, !anyRibbon, polyline);
     if (!polyline && !mixedMode){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(1);
-        ImGui::TextDisabled("Segments use their own colours");
+        editor::inspectorrow::noteRow();
+        editor::inspectornotes::dim("Segments use their own colours");
     }
     drawLineTextureRow(cpType, sceneProject, entities);
     endTable();
@@ -256,7 +255,7 @@ void editor::InspectorWindow::drawLineRendererComponent(ComponentType cpType, Sc
 void editor::InspectorWindow::drawLinePositionsList(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     ImGui::SeparatorText("Positions");
     if (entities.size() != 1){
-        ImGui::TextDisabled("Select a single GameObject to edit positions");
+        editor::inspectornotes::dim("Select a single GameObject to edit positions");
         return;
     }
     Scene* scene = sceneProject->scene;
@@ -270,10 +269,11 @@ void editor::InspectorWindow::drawLinePositionsList(ComponentType cpType, SceneP
 
     beginTable(cpType, getLabelSize("Element 000"), "line_positions_header");
     prefabRowProperty = "positions";
-    propertyHeader("Count");
+    const float countButtons = textfit::buttonWidth(ICON_FA_PLUS) + textfit::buttonWidth(ICON_FA_MINUS) + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+    propertyHeader("Count", -countButtons, false, false, false, inspectorrow::need(inspectorrow::Field::Number));
     int count = (int)lines.positions.size();
-    ImGui::SetNextItemWidth(6 * ImGui::GetFontSize());
-    if (ImGui::InputInt("##line_position_count", &count, 1, 10, ImGuiInputTextFlags_EnterReturnsTrue)){
+    // no steppers of its own: the buttons after it add a point that continues the line, and remove one
+    if (ImGui::InputInt("##line_position_count", &count, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue)){
         count = std::max(0, std::min(count, 100000));
         std::vector<Vector3> positions = lines.positions;
         // growing repeats the last point (Unity's positionCount)
@@ -315,7 +315,7 @@ void editor::InspectorWindow::drawLinePositionsList(ComponentType cpType, SceneP
     // the Scene view's point handles: drag one, Ctrl+click on the line inserts a point, Delete
     // removes the selected one
     if (sceneProject->sceneRender){
-        propertyHeader("Scene View");
+        propertyHeader("Scene View", -1, false, false, false, 8.0f * ImGui::GetFontSize());
         bool editing = sceneProject->sceneRender->isLinePointEditing();
         if (ImGui::Checkbox("Edit Points##line_point_editing", &editing)){
             sceneProject->sceneRender->setLinePointEditing(editing);
@@ -345,7 +345,7 @@ void editor::InspectorWindow::drawLinePositionsList(ComponentType cpType, SceneP
     }
     endTable();
     if (lines.positions.size() < 2){
-        ImGui::TextDisabled("A polyline needs 2 points to draw");
+        editor::inspectornotes::dim("A polyline needs 2 points to draw");
     }
 }
 

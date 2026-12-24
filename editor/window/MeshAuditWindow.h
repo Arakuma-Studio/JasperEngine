@@ -33,6 +33,8 @@ namespace jasperengine::editor {
         int platform = 0;
         int scope = 0;                  // 0 all, 1 problems, 2 the open scene's
         char filter[128] = {};
+        int sortColumn = 1;             // Triangles, the most first
+        bool sortAscending = false;
         std::vector<ModelAuditRow> rows;
         std::chrono::steady_clock::time_point scannedAt;
         bool scanned = false;

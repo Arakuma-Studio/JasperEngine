@@ -877,6 +877,7 @@ them.
 | `E-BUNDLE-START-SCENE` | A bundle names the start or the loading scene. | Remove it: `base` holds them. |
 | `E-BUNDLE-SCENE-TWICE` | A scene is in two bundles. | Keep it in one. |
 | `E-BUNDLE-MISSING-ASSET` | A bundle's scene or prefab references an asset that is missing. | Point the reference at an asset or clear it (Window > Assets > Missing Assets). |
+| `W-BUNDLE-MISSING-FILE` | A component of a bundle's scene or prefab names by path a file the project does not have (a Video Player's clip or URL, an Animator's clip overrides), or a line of a Dialogue does (its voice). | Point the field at a file or clear it. |
 | `E-BUNDLE-EXCLUDED` | A file the bundle needs is excluded from the build (Exclude From Build, a Build Profile). | Remove the exclusion or the reference. |
 | `E-BUNDLE-STRING-TABLE-MISSING` | A scene lists a String Table the project does not have. | Remove it from the scene's String Tables, or restore the file. |
 | `W-BUNDLE-PATH-UNRESOLVED` | A script builds a path from values known only at run time. | Write a fixed folder into the path, or add the files to Extra Paths. |

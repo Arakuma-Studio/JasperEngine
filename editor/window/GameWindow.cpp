@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "GameWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "buildprofile/BuildProfile.h"
 #include "test/GameTests.h"
@@ -11,17 +12,25 @@
 #include "localization/Localization.h"
 #include "window/LocalizationTablesWindow.h"
 #include "window/ContactSheetWindow.h"
+#include "window/GameStats.h"
+#include "window/ViewOverlays.h"
 #include "audio/AudioCapture.h"
 #include "render/SystemRender.h"
 #include "util/UIProbe.h"
 #include "recorder/RecordInput.h"
 #include "recorder/RecorderSession.h"
 #include "widget/ColorField.h"
+#include "widget/CanvasNavigation.h"
 #include "widget/ColorPickerWindow.h"
 #include "Theme.h"
 #include "texture/TextureCookQueue.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/PerfSampler.h"
+
+#include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
+#include "util/Angle.h"
+#include "math/Quaternion.h"
 
 #include "imgui_internal.h"
 #include "Engine.h"
@@ -464,6 +473,27 @@ void editor::GameWindow::requestFocus() {
     focusRequested = true;
 }
 
+void editor::GameWindow::createMainCamera(const SceneProject& sceneProject) {
+    auto* command = new CreateEntityCmd(project, sceneProject.id, "Main Camera", EntityCreationType::CAMERA);
+    if (sceneProject.sceneType == SceneType::SCENE_3D) {
+        // Unity's, as a new scene's (Project::addNewSceneMainCamera)
+        command->addProperty<Vector3>(ComponentType::Transform, "position", Vector3(0.0f, 1.0f, -10.0f));
+        command->addProperty<Quaternion>(ComponentType::Transform, "rotation", Quaternion(Angle::degToDefault(180.0f), Vector3(0.0f, 1.0f, 0.0f)));
+        command->addProperty<float>(ComponentType::CameraComponent, "yfov", Angle::degToRad(60.0f));
+        command->addProperty<float>(ComponentType::CameraComponent, "nearClip", 0.3f);
+        command->addProperty<float>(ComponentType::CameraComponent, "farClip", 1000.0f);
+    }
+    CommandHandle::get(sceneProject.id)->addCommandNoMerge(command);
+}
+
+void editor::GameWindow::openContactSheet() {
+    if (!contactSheet) contactSheet = std::make_unique<ContactSheetWindow>(project);
+    const uint32_t sceneId = getTargetSceneId();
+    const std::vector<Entity> selected = project->getSelectedEntities(sceneId);
+    contactSheet->open(sceneId, selected.size() == 1 ? selected.front() : NULL_ENTITY);
+    ImGui::SetWindowFocus("Contact Sheet###ContactSheetWindow");
+}
+
 uint32_t editor::GameWindow::getTargetSceneId() const {
     const uint32_t playSceneId = project->getPlaySessionSceneId();
     if (playSceneId != NULL_PROJECT_SCENE) {
@@ -709,28 +739,12 @@ void editor::GameWindow::show() {
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
         if (ImGui::Begin("Game##Maximized", nullptr, flags)) {
             drawContent(sceneId);
-            // how to get the editor back, fading out over the last second of 3
-            const double left = maximizeHintUntil - ImGui::GetTime();
-            if (left > 0.0) {
-                // the key is the game's while it has the keyboard: the menu item always answers
-                const std::string keys = CommandCatalog::editor().menuShortcutText("playmode.maximizeOnPlay");
-                const std::string hint = "Maximize On Play: Edit > Maximize On Play shows the editor" +
-                                         (keys.empty() ? std::string() : " (" + keys + " outside the game)");
-                const float alpha = static_cast<float>(std::min(1.0, left));
-                const ImVec2 size = ImGui::CalcTextSize(hint.c_str());
-                const ImVec2 pad(Theme::dpi(8.0f), Theme::dpi(5.0f));
-                const ImVec2 max(ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - Theme::dpi(12.0f),
-                                 ImGui::GetWindowPos().y + Theme::dpi(12.0f) + size.y + pad.y * 2.0f);
-                const ImVec2 min(max.x - size.x - pad.x * 2.0f, max.y - size.y - pad.y * 2.0f);
-                ImDrawList* drawList = ImGui::GetWindowDrawList();
-                drawList->AddRectFilled(min, max, IM_COL32(20, 20, 20, (int)(200 * alpha)), Theme::dpi(4.0f));
-                drawList->AddText(ImVec2(min.x + pad.x, min.y + pad.y), IM_COL32(235, 235, 235, (int)(255 * alpha)), hint.c_str());
-            }
         }
         ImGui::End();
         maximizedShown = true;
     } else {
         maximizedShown = false;
+        maximizeHintUntil = 0.0;
     }
 
     focusRequested = false;
@@ -749,45 +763,6 @@ bool editor::GameWindow::shownPixelPerfect(PixelPerfectViewRequest& request) con
     SceneProject* sceneProject = project->getScene(sceneId);
     if (!sceneProject || !sceneProject->scene) return false;
     return Engine::getPixelPerfectRequest(sceneProject->scene, project->getGameCamera(sceneId), request);
-}
-
-void editor::GameWindow::drawPixelScale(const PixelPerfectViewRequest& request) {
-    // the largest k the view fits, at the view's own size (Auto's)
-    PixelPerfectViewRequest autoRequest = request;
-    const jasperengine::pixelart::PixelPerfectLayout fit = Engine::computePixelPerfectView(autoRequest, width, height, 0);
-    const jasperengine::pixelart::PixelPerfectLayout shown = Engine::computePixelPerfectView(request, width, height, settings.pixelScale);
-
-    ImGui::SameLine(0, Theme::dpi(12.0f));
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Pixel Scale");
-    ImGui::SameLine();
-    char current[16];
-    if (settings.pixelScale == 0) std::snprintf(current, sizeof(current), "Auto");
-    else std::snprintf(current, sizeof(current), "%dx", settings.pixelScale);
-    ImGui::SetNextItemWidth(Theme::dpi(64.0f));
-    if (ImGui::BeginCombo("##GamePixelScale", current)) {
-        if (ImGui::Selectable("Auto", settings.pixelScale == 0)) {
-            settings.pixelScale = 0;
-            applySettings(settings);
-        }
-        for (int scale = 1; scale <= MAX_PIXEL_SCALE; scale++) {
-            char label[16];
-            std::snprintf(label, sizeof(label), "%dx", scale);
-            ImGui::BeginDisabled(scale > fit.scale);
-            if (ImGui::Selectable(label, settings.pixelScale == scale)) {
-                settings.pixelScale = scale;
-                applySettings(settings);
-            }
-            ImGui::EndDisabled();
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Screen pixels per base pixel of the Pixel Perfect Camera (Auto: the largest that fits). 1x shows "
-                          "the base resolution at one physical pixel per pixel: check pixel art at 1x.");
-    if (shown.baseWidth > 0) {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%dx%d x%d", shown.baseWidth, shown.baseHeight, shown.scale);
-    }
 }
 
 namespace {
@@ -822,17 +797,8 @@ namespace {
 
 }
 
-void editor::GameWindow::drawTransitionMenu() {
+void editor::GameWindow::drawTransitionItems() {
     using namespace jasperengine::pixelart;
-    if (!ImGui::BeginPopup("##GameTransitionMenu")) {
-        if (transitionPreviewColourEditing()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("Preview Colour");
-            ImGui::SameLine();
-            transitionPreviewColourField(transitionPreviewColor);
-        }
-        return;
-    }
     const TransitionDefaults& defaults = ScreenTransition::getDefaults();
     if (!transitionPreviewSet) {
         transitionPreviewDuration = defaults.duration;
@@ -859,172 +825,185 @@ void editor::GameWindow::drawTransitionMenu() {
     ImGui::SetNextItemWidth(Theme::dpi(160.0f));
     ImGui::InputTextWithHint("Ramp", "built-in ember ramp", transitionPreviewRamp, sizeof(transitionPreviewRamp));
     ImGui::SetItemTooltip("A palette ramp, \"<palette>.palette#ramp:<name>\"");
-    ImGui::TextDisabled("Kind, rim and pixel size: Project Settings > Graphics > Screen Transitions");
-    ImGui::EndPopup();
+    textfit::wrappedDisabled("Kind, rim and pixel size: Project Settings > Graphics > Screen Transitions");
 }
 
-void editor::GameWindow::drawToolbar() {
-    float toolbarRowY = ImGui::GetCursorPosY();
-    ImGui::SetCursorPosY(toolbarRowY - (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
+// ---- the toolbar's menus: what a button's popup and the overflow menu both show
 
-    ImGui::SetNextItemWidth(ImGui::CalcTextSize("Display 1").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f);
-    if (ImGui::BeginCombo("##GameDisplay", "Display 1")) {
-        ImGui::Selectable("Display 1", true);
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Target display");
-
-    // Keep connection diagnostics accessible when the Game view is docked.
-    const char* networkLabel = ICON_FA_WIFI "##GameNetwork";
-    ImGui::SameLine();
-    const bool offline = Http::isOfflineSimulated();
-    if (toggleButton(networkLabel, offline, offline
-            ? "Network: Offline (simulated). HTTP requests and sockets outside localhost fail with errorCode \"offline\"."
-            : "Network: Online. Simulate a device without a connection (HTTP requests and sockets fail with \"offline\")")) {
-        ImGui::OpenPopup("##GameNetworkMenu");
-    }
-    if (ImGui::BeginPopup("##GameNetworkMenu")) {
-        if (ImGui::MenuItem("Online", nullptr, !offline)) Http::setOfflineSimulated(false);
-        if (ImGui::MenuItem("Offline (simulated)", nullptr, offline)) Http::setOfflineSimulated(true);
-        ImGui::Separator();
-        const auto http = Http::getStats();
-        const auto sockets = Network::getStats();
-        ImGui::Text("HTTP   %u active   %u queued   %u failed", http.active, http.queued, http.failed);
-        ImGui::Text("Sockets   %u active   %u reconnects   %u failed", sockets.active, sockets.reconnects, sockets.failed);
-        ImGui::Text("Socket data   %llu B sent   %llu B received",
-                    (unsigned long long)sockets.bytesSent, (unsigned long long)sockets.bytesReceived);
-        ImGui::Separator();
-        editor::textfit::wrappedDisabled("Localhost stays online. Simulation only applies in Play.");
-        ImGui::EndPopup();
-    }
-
-    // Build Profiles R9: the active profile, whose identity, defines and Scene List Play uses
-    if (const auto& profiles = buildprofiles::view(project->getProjectPath()); profiles.active) {
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Profile: %s", profiles.active->name.c_str());
-        ImGui::SetItemTooltip("Play uses Build Profile '%s''s Product Name, Identifier, Version Suffix, Scripting Define Symbols and Scene "
-                              "List; its other overrides apply to builds only (File > Build Settings)", profiles.active->name.c_str());
-    }
-
-    const std::string projectAspect = std::to_string(project->getCanvasWidth()) + "x"
-        + std::to_string(project->getCanvasHeight()) + " (Project)";
-    auto aspectLabel = [&](int index) -> const char* {
-        return index == ASPECT_PROJECT ? projectAspect.c_str() : ASPECT_PRESETS[index].label;
-    };
-
-    ImGui::SameLine();
-    drawDeviceMenu();
-
+void editor::GameWindow::drawDeviceItems() {
     const DeviceProfile* device = Platform::getSimulation().device;
-    std::string deviceAspect;
-    if (device) {
-        int deviceWidth = 0, deviceHeight = 0;
-        profileSize(*device, Platform::getSimulation().orientation, deviceWidth, deviceHeight);
-        deviceAspect = std::to_string(deviceWidth) + "x" + std::to_string(deviceHeight) + " (Device)";
+    ImGui::TextDisabled("Device");
+    if (ImGui::Selectable("No Device", device == nullptr)) {
+        settings.device.clear();
+        applySimulation();
+        saveSettings();
     }
-
-    // the aspect or the fixed resolution, and how much the image is shrunk to fit
-    std::string sizeLabel = device ? deviceAspect : aspectLabel(settings.aspect);
-    if (!device && !settings.resolution.empty()) {
-        sizeLabel = std::to_string(settings.resolutionWidth) + "x" + std::to_string(settings.resolutionHeight);
+    for (const DeviceProfile& profile : deviceProfiles()) {
+        const std::string itemLabel = std::string(profile.name) + "##device_" + profile.id;
+        if (ImGui::Selectable(itemLabel.c_str(), device == &profile)) {
+            settings.device = profile.id;
+            applySimulation();
+            saveSettings();
+        }
     }
-    if (fixed && std::fabs(fitScale - 1.0f) > 0.005f) {
-        char scaleText[32];
-        std::snprintf(scaleText, sizeof(scaleText), " (%.2fx)", fitScale);
-        sizeLabel += scaleText;
+    if (ImGui::Selectable("Custom...##device_custom", device == &customDeviceProfile())) {
+        customDeviceEdit = settings.custom;
+        customDeviceOpen = true;
     }
-
-    ImGui::SameLine();
-    // Let short presets leave room for the rest of the docked toolbar.
-    const float aspectWidth = ImGui::CalcTextSize(sizeLabel.c_str()).x + ImGui::GetFrameHeight() +
-                              ImGui::GetStyle().FramePadding.x * 2.0f;
-    ImGui::SetNextItemWidth(std::clamp(aspectWidth, Theme::dpi(100.0f), Theme::dpi(170.0f)));
-    ImGui::BeginDisabled(device != nullptr);
-    if (ImGui::BeginCombo("##GameAspect", sizeLabel.c_str(), ImGuiComboFlags_HeightLarge)) {
-        ImGui::SeparatorText("Aspect");
-        for (int i = 0; i < ASPECT_COUNT; i++) {
-            if (ImGui::Selectable(aspectLabel(i), settings.resolution.empty() && settings.aspect == i)) {
-                settings.aspect = i;
-                setResolution("");
-                editPassDirty = true;
+    ImGui::Separator();
+    if (ImGui::BeginMenu("Language")) {
+        for (const std::string& language : languagePresets()) {
+            const char* name = language.empty() ? "System" : language == "en-XA" ? "Pseudo (en-XA)"
+                             : language == "ar-XB" ? "Pseudo RTL (ar-XB)" : language.c_str();
+            if (ImGui::MenuItem(name, nullptr, settings.language == language)) {
+                settings.language = language;
+                applySimulation();
                 saveSettings();
             }
         }
-        // fixed sizes: the game renders at them and the image is fitted to the view (Scale zooms)
-        ImGui::SeparatorText("Resolutions");
-        for (const GameResolution& resolution : builtInGameResolutions()) {
-            if (ImGui::Selectable(gameResolutionLabel(resolution).c_str(), settings.resolution == resolution.name)) {
-                setResolution(resolution.name);
-            }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Custom...")) {
+            snprintf(customLanguage, sizeof(customLanguage), "%s", settings.language.c_str());
+            customLanguageOpen = true;
         }
-        std::string removeName;
-        for (const GameResolution& resolution : project->getCustomResolutions()) {
-            ImGui::PushID(resolution.name.c_str());
-            if (ImGui::Selectable(gameResolutionLabel(resolution).c_str(), settings.resolution == resolution.name)) {
-                setResolution(resolution.name);
-            }
-            if (ImGui::BeginPopupContextItem()) {
-                if (ImGui::MenuItem("Remove")) removeName = resolution.name;
-                ImGui::EndPopup();
-            }
-            ImGui::SetItemTooltip("Right-click to remove");
-            ImGui::PopID();
-        }
-        if (!removeName.empty()) removeCustomResolution(removeName);
-        if (ImGui::Selectable(ICON_FA_PLUS " Add custom...", false)) {
-            customPopupRequested = true;
-        }
-        ImGui::EndCombo();
+        ImGui::EndMenu();
     }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip(device ? "The simulated device's screen sets the resolution"
-                                 : "Aspect ratio, or a fixed resolution the game renders at (fitted to the view)");
-    drawCustomResolutionPopup();
+    if (ImGui::MenuItem("Tilt...", nullptr, false, device != nullptr))
+        tiltOpen = true;
+    ImGui::SetItemTooltip("The simulated device's accelerometer (Input.acceleration); pick a device first");
+}
 
-    // S41 R20: a shown scene drawn through a Pixel Perfect Camera gets the Pixel Scale, and its image
-    // is magnified by whole numbers only
-    PixelPerfectViewRequest pixelRequest;
-    const bool pixelPerfect = shownPixelPerfect(pixelRequest);
-    if (pixelPerfect) {
-        drawPixelScale(pixelRequest);
-    }
+void editor::GameWindow::drawDeviceTierItems() {
+    auto item = [this](const char* name, int& field, int value) {
+        if (ImGui::Selectable(name, field == value)) {
+            field = value;
+            saveSettings();
+        }
+    };
+    ImGui::TextDisabled("Device Tier");
+    item("Auto##tier", settings.deviceTier, -1);
+    for (int t = 0; t < DEVICE_TIER_COUNT; t++)
+        item((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
+    ImGui::Separator();
+    ImGui::TextDisabled("Platform");
+    item(Platform::getSimulation().device ? "Auto (Mobile)##platform" : "Auto (Desktop)##platform", settings.devicePlatform, -1);
+    for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++)
+        item((std::string(DeviceNames::groupLabel((DevicePlatformGroup)g)) + "##platform").c_str(), settings.devicePlatform, g);
+    ImGui::Separator();
+    ImGui::TextDisabled("Thermal State");
+    item("This Machine##thermal", settings.deviceThermal, -1);
+    for (int t = 0; t < THERMAL_STATE_COUNT; t++)
+        item((std::string(DeviceNames::thermalLabel((ThermalState)t)) + "##thermal").c_str(), settings.deviceThermal, t);
+}
 
-    ImGui::SameLine();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Scale");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
-    ImGui::SliderFloat("##GameScale", &settings.scale, MIN_SCALE, MAX_SCALE, pixelPerfect ? "%.0fx" : "%.1fx");
-    if (pixelPerfect) {
-        settings.scale = std::round(settings.scale);
+std::string editor::GameWindow::aspectName(int index) const {
+    if (index != ASPECT_PROJECT) return ASPECT_PRESETS[index].label;
+    return std::to_string(project->getCanvasWidth()) + "x" + std::to_string(project->getCanvasHeight()) + " (Project)";
+}
+
+void editor::GameWindow::drawAspectItems() {
+    ImGui::SeparatorText("Aspect");
+    for (int i = 0; i < ASPECT_COUNT; i++) {
+        if (ImGui::Selectable(aspectName(i).c_str(), settings.resolution.empty() && settings.aspect == i)) {
+            settings.aspect = i;
+            setResolution("");
+            editPassDirty = true;
+            saveSettings();
+        }
     }
-    if (ImGui::IsItemDeactivatedAfterEdit()) {
-        saveSettings();
+    // fixed sizes: the game renders at them and the image is fitted to the view (Scale zooms)
+    ImGui::SeparatorText("Resolutions");
+    for (const GameResolution& resolution : builtInGameResolutions()) {
+        if (ImGui::Selectable(gameResolutionLabel(resolution).c_str(), settings.resolution == resolution.name)) {
+            setResolution(resolution.name);
+        }
     }
+    std::string removeName;
+    for (const GameResolution& resolution : project->getCustomResolutions()) {
+        ImGui::PushID(resolution.name.c_str());
+        if (ImGui::Selectable(gameResolutionLabel(resolution).c_str(), settings.resolution == resolution.name)) {
+            setResolution(resolution.name);
+        }
+        if (ImGui::BeginPopupContextItem()) {
+            if (ImGui::MenuItem("Remove")) removeName = resolution.name;
+            ImGui::EndPopup();
+        }
+        ImGui::SetItemTooltip("Right-click to remove");
+        ImGui::PopID();
+    }
+    if (!removeName.empty()) removeCustomResolution(removeName);
+    if (ImGui::Selectable(ICON_FA_PLUS " Add custom...", false)) {
+        customPopupRequested = true;
+    }
+}
+
+void editor::GameWindow::drawPixelScaleItems(const PixelPerfectViewRequest& request) {
+    // the largest k the view fits, at the view's own size (Auto's)
+    PixelPerfectViewRequest autoRequest = request;
+    const jasperengine::pixelart::PixelPerfectLayout fit = Engine::computePixelPerfectView(autoRequest, width, height, 0);
+    if (ImGui::Selectable("Auto", settings.pixelScale == 0)) {
+        settings.pixelScale = 0;
+        applySettings(settings);
+    }
+    for (int scale = 1; scale <= MAX_PIXEL_SCALE; scale++) {
+        char label[16];
+        std::snprintf(label, sizeof(label), "%dx", scale);
+        ImGui::BeginDisabled(scale > fit.scale);
+        if (ImGui::Selectable(label, settings.pixelScale == scale)) {
+            settings.pixelScale = scale;
+            applySettings(settings);
+        }
+        ImGui::EndDisabled();
+    }
+}
+
+void editor::GameWindow::drawPlayDataItems() {
+    auto pick = [this](const std::string& profile) {
+        playDataChoice = profile;
+        gametests::PlayData::select(project, profile);
+    };
+    if (ImGui::MenuItem("Project", nullptr, playDataChoice == "project")) pick("project");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The project's own Play data (.jasperengine/user/rundata)");
+    if (ImGui::MenuItem("Clean", nullptr, playDataChoice == "clean")) pick("clean");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("An empty folder each Play, deleted when Play stops");
+    const std::vector<std::string> snapshots = gametests::listSnapshots(project->getProjectPath());
+    if (ImGui::BeginMenu("Snapshot", !snapshots.empty())) {
+        for (const std::string& name : snapshots)
+            if (ImGui::MenuItem(name.c_str(), nullptr, playDataChoice == name)) pick(name);
+        ImGui::EndMenu();
+    }
+    ImGui::Separator();
+    const bool hasRoot = !gametests::findRoot(project->getProjectPath()).empty();
+    if (ImGui::MenuItem("Save Snapshot...", nullptr, false, hasRoot)) {
+        snapshotPopupRequested = true;
+        snapshotName[0] = '\0';
+        snapshotError.clear();
+    }
+    if (!hasRoot && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Snapshots go into the test folder: Window > General > Test Runner > Create > Test Folder");
+    if (ImGui::MenuItem("Open Data Folder")) {
+        std::string error;
+        if (!Platform::openWithSystemDefault(FileUtils::pathToUtf8(project->getUserDataPath()), &error)) Out::error("Open Data Folder: %s", error.c_str());
+    }
+}
+
+void editor::GameWindow::drawScaleSlider(const char* label, bool pixelPerfect) {
+    if (ImGui::SliderFloat(label, &settings.scale, MIN_SCALE, MAX_SCALE, pixelPerfect ? "%.0fx" : "%.1fx") && pixelPerfect) settings.scale = std::round(settings.scale);
+    if (ImGui::IsItemDeactivatedAfterEdit()) saveSettings();
     if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
         settings.scale = 1.0f;
+        zoomPan = ImVec2(0.0f, 0.0f);
         saveSettings();
     }
-    ImGui::SetItemTooltip("Zoom into the game image (double-click resets)");
+    ImGui::SetItemTooltip("Zoom into the game image (double-click resets). Over the image: the wheel zooms at the pointer (Ctrl+wheel while the "
+                          "game plays), a middle or Alt+left drag moves it while the game does not play");
+}
 
-    // Preview Atmosphere Quality: the tier of volumetric fog and clouds this view shows
-    static const char* const atmosphereLabels[] = {"Project", "Off", "Low", "Medium", "High"};
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
-    const int atmosphereIndex = std::clamp(settings.atmosphereQuality + 1, 0, 4);
-    if (ImGui::BeginCombo("##GameAtmosphere", atmosphereLabels[atmosphereIndex])) {
-        for (int i = 0; i < 5; i++) {
-            if (ImGui::Selectable(atmosphereLabels[i], atmosphereIndex == i)) {
-                settings.atmosphereQuality = i - 1;
-                editPassDirty = true;
-                saveSettings();
-            }
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Preview Atmosphere Quality: the volumetric fog and clouds tier of this view (Project: the project's "
-                          "desktop Atmosphere Quality). A script's Engine.setAtmosphereQuality still wins.");
+// ---- the toolbar
+
+void editor::GameWindow::drawToolbar() {
+    const float toolbarRowY = ImGui::GetCursorPosY();
+    ImGui::SetCursorPosY(toolbarRowY - (ImGui::GetFrameHeight() - ImGui::GetTextLineHeight()) * 0.5f);
 
     // The played scene's HTML UI documents (the RmlUi debugger inspects and draws in them)
     UIDocumentSystem* playedDocuments = nullptr;
@@ -1044,221 +1023,44 @@ void editor::GameWindow::drawToolbar() {
         htmlUiDebuggerSceneId = NULL_PROJECT_SCENE;
     }
 
-    ImGui::SameLine(0, Theme::dpi(12.0f));
-    drawDeviceTierMenu();
-
-    // S48 R40: a screen transition played over the view; left of the right-aligned group, which
-    // runs off a narrow view's edge
-    ImGui::SameLine(0, Theme::dpi(12.0f));
-    if (toggleButton(ICON_FA_CIRCLE_HALF_STROKE "##GameTransition", jasperengine::pixelart::ScreenTransition::isActive(),
-                     "Transition: play a screen transition (cover, hold, reveal) over the Game view, in edit mode or Play")) {
-        ImGui::OpenPopup("##GameTransitionMenu");
-    }
-    drawTransitionMenu();
-
-    // S48 R40: the shown scene's one selected GameObject drawn at N times on backdrops, with checks
-    ImGui::SameLine();
-    {
-        const uint32_t shownId = getTargetSceneId();
-        const std::vector<Entity> selected = project->getSelectedEntities(shownId);
-        ImGui::BeginDisabled(selected.size() != 1);
-        if (ImGui::Button("Contact Sheet...##GameContactSheet")) {
-            if (!contactSheet) contactSheet = std::make_unique<ContactSheetWindow>(project);
-            contactSheet->open(shownId, selected.front());
-        }
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip(selected.size() == 1 ? "Capture the selected GameObject at fixed times into a labelled contact sheet, with effect checks"
-                                                   : "Select one GameObject of the shown scene to capture it");
-    }
-
-    // Right side toggles, as icons when the view is too narrow for their names
-    const char* debuggerLabel = "HTML UI Debugger##GameHtmlUiDebugger";
-    const char* touchLabel = ICON_FA_MOBILE_SCREEN "##GameTouch";
-    // the scheme the game treats as the device in use (during Play), else the forced one
-    const std::string& forcedScheme = project->getInputSchemeOverride();
-    InputScheme shownScheme = InputScheme::KeyboardMouse;
-    if (project->isAnyScenePlaying())
-        shownScheme = InputSchemeTracker::getCurrent();
-    else if (forcedScheme != "auto")
-        InputSchemeTracker::parseScheme(forcedScheme, shownScheme);
-    const char* inputSchemeLabel = shownScheme == InputScheme::Gamepad ? ICON_FA_GAMEPAD "##GameInputScheme"
-                                 : shownScheme == InputScheme::Touch ? ICON_FA_HAND "##GameInputScheme"
-                                                                      : ICON_FA_KEYBOARD "##GameInputScheme";
-    const char* maximizeLabel = "Maximize On Play##GameMaximize";
-    const char* statsLabel = "Stats##GameStats";
-    // Simulate platform textures (S14 R26): the family the views render cooked textures with
-    TextureCookQueue& cooks = TextureCookQueue::get();
-    const TextureFamily viewFamily = cooks.getViewFamily();
-    std::string texturesLabel = std::string(ICON_FA_IMAGE " ") + textureFamilyLabel(viewFamily) + "##GameTextures";
-    const char* physicsLabel = "Physics##GamePhysicsDebug";
-    const char* queriesLabel = "Queries##GamePhysicsQueries";
-    const char* cullingLabel = "Culling##GameCullingDebug";
-    const char* gizmosLabel = "Gizmos##GameGizmos";
-    const char* gizmosMenuLabel = ICON_FA_CARET_DOWN "##GameGizmosMenu";
-    // Play Data: its name in full while it is not Project, even as icons
     if (playDataChoice.empty()) playDataChoice = gametests::PlayData::selected(project);
-    const bool customPlayData = playDataChoice != "project";
-    std::string playDataLabel = customPlayData ? std::string(ICON_FA_DATABASE " ") + (playDataChoice == "clean" ? std::string("Clean") : playDataChoice) + "##GamePlayData"
-                                               : std::string("Play Data##GamePlayData");
-    const ImGuiStyle& style = ImGui::GetStyle();
-    auto buttonWidth = [&](const char* label) {
-        return ImGui::CalcTextSize(label, nullptr, true).x + style.FramePadding.x * 2.0f;
-    };
-    auto groupWidth = [&]() {
-        return buttonWidth(texturesLabel.c_str()) + buttonWidth(debuggerLabel) + buttonWidth(playDataLabel.c_str()) +
-               buttonWidth(touchLabel) + buttonWidth(inputSchemeLabel) + buttonWidth(maximizeLabel) + buttonWidth(statsLabel) +
-               buttonWidth(physicsLabel) + buttonWidth(queriesLabel) + buttonWidth(cullingLabel) + buttonWidth(gizmosLabel) +
-               buttonWidth(gizmosMenuLabel) + style.ItemSpacing.x * 11.0f;
-    };
-    ImGui::SameLine();
-    const float contentRight = ImGui::GetWindowContentRegionMax().x;
-    if (contentRight - groupWidth() < ImGui::GetCursorPosX()) {
-        debuggerLabel = ICON_FA_BUG "##GameHtmlUiDebugger";
-        maximizeLabel = ICON_FA_MAXIMIZE "##GameMaximize";
-        statsLabel = ICON_FA_CHART_SIMPLE "##GameStats";
-        texturesLabel = ICON_FA_IMAGE "##GameTextures";
-        physicsLabel = ICON_FA_CUBES "##GamePhysicsDebug";
-        queriesLabel = ICON_FA_MAGNIFYING_GLASS_LOCATION "##GamePhysicsQueries";
-        cullingLabel = ICON_FA_EYE_SLASH "##GameCullingDebug";
-        gizmosLabel = ICON_FA_DRAW_POLYGON "##GameGizmos";
-        if (!customPlayData) playDataLabel = ICON_FA_DATABASE "##GamePlayData";
-    }
-    const float rightX = contentRight - groupWidth();
-    if (rightX > ImGui::GetCursorPosX()) {
-        ImGui::SetCursorPosX(rightX);
-    }
 
-    ImGui::BeginDisabled(cooks.getProject() != project);
-    if (toggleButton(texturesLabel.c_str(), viewFamily != TextureFamily::Desktop,
-                     "Simulate platform textures: render with the Desktop, Mobile or Web cook of every texture (decoded "
-                     "on the CPU when this GPU cannot sample it), to see their artefacts before an export")) {
-        ImGui::OpenPopup("##GameTexturesPopup");
+    // Stats and Gizmos, what a running game is looked at with, keep the right end. The rest has names
+    // while the row has room, then icons, then the bar's menu takes what is needed least
+    const float room = ImGui::GetContentRegionAvail().x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    bool named = true;
+    float pinned = 0.0f;
+    std::unique_ptr<responsive::OverflowBar> bar;
+    for (;;) {
+        const char* statsLabel = named ? "Stats##GameStats" : ICON_FA_CHART_SIMPLE "##GameStats";
+        const char* gizmosLabel = named ? "Gizmos##GameGizmos" : ICON_FA_DRAW_POLYGON "##GameGizmos";
+        pinned = textfit::buttonWidth(statsLabel) + spacing + textfit::buttonWidth(gizmosLabel) + textfit::buttonWidth(ICON_FA_CARET_DOWN);
+        bar = std::make_unique<responsive::OverflowBar>("GameToolbar");
+        const float wanted = addTools(*bar, named, playedDocuments, playedSceneId, room - pinned - spacing);
+        if (!named || wanted + spacing + pinned <= room) break;
+        named = false;
     }
-    ImGui::EndDisabled();
-    if (ImGui::BeginPopup("##GameTexturesPopup")) {
-        for (TextureFamily family : {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}) {
-            if (family == TextureFamily::AndroidEtc2 && !project->getTextureSettings().androidEtc2Fallback) continue;
-            if (ImGui::MenuItem(textureFamilyLabel(family), nullptr, family == viewFamily)) cooks.setViewFamily(family);
-        }
-        ImGui::EndPopup();
-    }
-    ImGui::SameLine();
+    const float rightX = ImGui::GetCursorPosX() + room - pinned;
+    if (bar->draw(pinned + spacing) > 0.0f) ImGui::SameLine();
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), rightX));
 
-    const bool debuggerShown = playedDocuments && playedDocuments->isDebuggerVisible();
-    ImGui::BeginDisabled(!playedDocuments);
-    if (toggleButton(debuggerLabel, debuggerShown, "HTML UI Debugger: RmlUi's element inspector over the playing scene's documents")) {
-        if (playedDocuments->setDebuggerVisible(!debuggerShown)) {
-            htmlUiDebuggerSceneId = debuggerShown ? NULL_PROJECT_SCENE : playedSceneId;
-        }
-    }
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    // Play Data (project-test-runner R21, R41): picked before Play, as Simulate Touch
-    ImGui::BeginDisabled(project->isAnyScenePlaying());
-    if (customPlayData) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::PrefabText);
-    if (toggleButton(playDataLabel.c_str(), customPlayData,
-                     "Play Data: the folder data:// and PlayerPrefs are in Play. Project (the project's own), Clean (an empty folder each "
-                     "Play) or a snapshot of Tests/Data (a fresh copy each Play)")) {
-        ImGui::OpenPopup("##GamePlayDataMenu");
-    }
-    if (customPlayData) ImGui::PopStyleColor();
-    ImGui::EndDisabled();
-    drawPlayDataMenu();
-
-    ImGui::SameLine();
-    const bool simulateTouch = project->isSimulateTouch();
-    ImGui::BeginDisabled(project->isAnyScenePlaying());
-    if (toggleButton(touchLabel, simulateTouch, "Simulate touch: play as a touch device (the mouse acts as one finger). Release the left button with Alt held to keep that finger down: the next drag is a second finger (release Alt to lift the first)")) {
-        project->setSimulateTouch(!simulateTouch);
-        project->saveWorkspaceFile();
-    }
-    ImGui::EndDisabled();
-
-    // Input Scheme: Auto follows the last device used; a forced one applies at Play start and at
-    // once during Play (Simulate Touch stays the device's capability)
-    ImGui::SameLine();
-    if (toggleButton(inputSchemeLabel, forcedScheme != "auto",
-                     "Input Scheme: what the game treats as the device in use (Auto follows the last device used)")) {
-        ImGui::OpenPopup("##GameInputSchemeMenu");
-    }
-    if (ImGui::BeginPopup("##GameInputSchemeMenu")) {
-        static const char* const choices[][2] = {
-            {"Auto", "auto"}, {"Keyboard & Mouse", "keyboard_mouse"}, {"Gamepad", "gamepad"}, {"Touch", "touch"}};
-        for (const auto& choice : choices) {
-            if (ImGui::MenuItem(choice[0], nullptr, forcedScheme == choice[1]))
-                chooseInputScheme(project, choice[1]);
-        }
-        ImGui::Separator();
-        const InputScheme current = InputSchemeTracker::getCurrent();
-        std::string line = std::string("Current: ") +
-            (current == InputScheme::KeyboardMouse ? "Keyboard & Mouse" : InputSchemeTracker::groupName(current));
-        if (current == InputScheme::Gamepad)
-            line += std::string(" (") + InputSchemeTracker::familyName(InputSchemeTracker::getGamepadFamily()) + ")";
-        ImGui::MenuItem(line.c_str(), nullptr, false, false);
-        ImGui::EndPopup();
-    }
-
-    ImGui::SameLine();
-    if (toggleButton(maximizeLabel, settings.maximizeOnPlay, "Maximize On Play: fill the editor with the Game view while playing")) {
-        settings.maximizeOnPlay = !settings.maximizeOnPlay;
-        saveSettings();
-    }
-
-    ImGui::SameLine();
-    if (toggleButton(statsLabel, settings.showStats, "Stats: show rendering statistics")) {
+    if (toggleButton(named ? "Stats##GameStats" : ICON_FA_CHART_SIMPLE "##GameStats", settings.showStats, "Stats: show rendering statistics")) {
         settings.showStats = !settings.showStats;
         saveSettings();
     }
-
-    ImGui::SameLine();
-    // the runtime collider / joint / contact lines (Physics.debugDraw), for every playing scene
-    const bool physicsShown = Physics::isDebugDraw();
-    if (toggleButton(physicsLabel, physicsShown, "Physics: draw colliders, joints and contacts while playing (right-click: Color By)")) {
-        Physics::setDebugDraw(!physicsShown);
-    }
-    // docs/specs/physics-gameplay-volumes.md R26: what the colours tell
-    if (ImGui::BeginPopupContextItem("##PhysicsColorBy")) {
-        ImGui::TextDisabled("Color By");
-        const PhysicsDebugColor color = Physics::getDebugDrawColor();
-        if (ImGui::MenuItem("Body Type", nullptr, color == PhysicsDebugColor::BODY_TYPE)) Physics::setDebugDrawColor(PhysicsDebugColor::BODY_TYPE);
-        if (ImGui::MenuItem("Physics Material", nullptr, color == PhysicsDebugColor::PHYSICS_MATERIAL)) {
-            Physics::setDebugDrawColor(PhysicsDebugColor::PHYSICS_MATERIAL);
-            Physics::setDebugDraw(true);
-        }
-        ImGui::EndPopup();
-    }
-
-    ImGui::SameLine();
-    // Simulation Culling and Culling Group spheres while playing (saved with the Game view)
-    if (toggleButton(cullingLabel, settings.cullingDebug, "Culling: draw Simulation Culling spheres (green Full, yellow Reduced, red culled by "
-            "distance, grey by unloaded ground), Culling Group spheres (cyan visible, dark blue not) and the focuses while playing")) {
-        settings.cullingDebug = !settings.cullingDebug;
-        CullingSystem::setDebugDraw(settings.cullingDebug);
-        saveSettings();
-    }
-
-    ImGui::SameLine();
-    // the spatial queries scripts run (Physics.debugDrawQueries): shape, sweep and hits for 1 s
-    const bool queriesShown = Physics::isDebugDrawQueries();
-    if (toggleButton(queriesLabel, queriesShown, "Physics Queries: draw the overlaps, casts and raycasts scripts run while playing "
-                                                 "(green with hits, red without), in the Game and Scene views")) {
-        Physics::setDebugDrawQueries(!queriesShown);
-        settings.physicsQueries = !queriesShown;
-        saveSettings();
-    }
-
     ImGui::SameLine();
     // Gizmos (Unity's Game view button): the shapes scripts draw with Debug.draw*, and the menu of
     // what the button shows (docs/specs/script-debugging.md R8, R15, R34)
-    if (toggleButton(gizmosLabel, settings.debugDraw, "Gizmos: show the lines, boxes, spheres and text scripts draw with Debug.draw* "
-                                                      "while playing (Project Settings > Debug > Debug Draw); the arrow picks what shows")) {
+    if (toggleButton(named ? "Gizmos##GameGizmos" : ICON_FA_DRAW_POLYGON "##GameGizmos", settings.debugDraw,
+                     "Gizmos: show the lines, boxes, spheres and text scripts draw with Debug.draw* "
+                     "while playing (Project Settings > Debug > Debug Draw); the arrow picks what shows")) {
         settings.debugDraw = !settings.debugDraw;
         DebugDraw::setVisible(settings.debugDraw);
         saveSettings();
     }
     ImGui::SameLine(0.0f, 0.0f);
-    if (toggleButton(gizmosMenuLabel, settings.eventLines, "Gizmos menu: Debug Draw, Event Lines")) {
+    if (toggleButton(ICON_FA_CARET_DOWN "##GameGizmosMenu", settings.eventLines, "Gizmos menu: Debug Draw, Event Lines")) {
         ImGui::OpenPopup("##GameGizmosPopup");
     }
     if (ImGui::BeginPopup("##GameGizmosPopup")) {
@@ -1277,7 +1079,418 @@ void editor::GameWindow::drawToolbar() {
         ImGui::EndPopup();
     }
 
+    // what the menus above ask for, whichever of their two places they were opened from
+    drawDevicePopups();
+    drawCustomResolutionPopup();
+    drawSnapshotPopup();
+
     ImGui::SetCursorPosY(toolbarRowY + ImGui::GetTextLineHeightWithSpacing());
+}
+
+// Adds every tool but Stats and Gizmos to `bar`; returns the width they all want. They are drawn
+// after this returns (OverflowBar::draw), so they keep copies of what they show.
+float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UIDocumentSystem* playedDocuments, uint32_t playedSceneId, float room) {
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float comboFrame = ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    float total = -spacing;
+    auto add = [&](float width, int priority, std::function<void()> draw, std::function<void()> menu) {
+        total += width + spacing;
+        bar.add(width, priority, std::move(draw), std::move(menu));
+    };
+    // a combo no wider than its text needs, nor than `most`; the overflow menu has the same list
+    // (`mark`: the icon or word that tells it from its neighbours; the menu has its name instead)
+    auto addCombo = [&](const char* id, const char* name, const char* mark, const std::string& value, float most, int priority, bool enabled,
+                        const std::string& tooltip, std::function<void()> items) {
+        const std::string shown = mark + value;
+        const float width = std::min(ImGui::CalcTextSize(shown.c_str()).x + comboFrame, most);
+        add(width, priority, [id, shown, width, comboFrame, enabled, tooltip, items] {
+            ImGui::SetNextItemWidth(width);
+            ImGui::BeginDisabled(!enabled);
+            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLarge)) {
+                items();
+                ImGui::EndCombo();
+            }
+            ImGui::EndDisabled();
+            if (ImGui::BeginItemTooltip()) {
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
+                ImGui::TextUnformatted((shown + "\n" + tooltip).c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+        }, [name, value, enabled, items] {
+            if (ImGui::BeginMenu((std::string(name) + ": " + value + "###" + name).c_str(), enabled)) {
+                items();
+                ImGui::EndMenu();
+            }
+        });
+    };
+    // a lit button, or a checked menu entry
+    auto addToggle = [&](const std::string& label, const char* name, bool on, const char* tooltip, int priority, bool enabled, std::function<void()> flip,
+                         std::function<void()> after = nullptr) {
+        add(textfit::buttonWidth(label.c_str()), priority, [label, on, tooltip, enabled, flip, after] {
+            ImGui::BeginDisabled(!enabled);
+            if (toggleButton(label.c_str(), on, tooltip)) flip();
+            ImGui::EndDisabled();
+            if (after) after();
+        }, [name, on, tooltip, enabled, flip] {
+            if (ImGui::MenuItem(name, nullptr, on, enabled)) flip();
+            ImGui::SetItemTooltip("%s", tooltip);
+        });
+    };
+    // a button that opens a menu, or the same menu inside the overflow one
+    auto addMenu = [&](const std::string& label, const char* popup, const char* name, bool lit, const char* tooltip, int priority, bool enabled,
+                       std::function<void()> items) {
+        add(textfit::buttonWidth(label.c_str()), priority, [label, popup, lit, tooltip, enabled, items] {
+            ImGui::BeginDisabled(!enabled);
+            if (toggleButton(label.c_str(), lit, tooltip)) ImGui::OpenPopup(popup);
+            ImGui::EndDisabled();
+            if (ImGui::BeginPopup(popup)) {
+                items();
+                ImGui::EndPopup();
+            }
+        }, [name, enabled, items] {
+            if (ImGui::BeginMenu(name, enabled)) {
+                items();
+                ImGui::EndMenu();
+            }
+        });
+    };
+
+    const float displayWidth = ImGui::CalcTextSize("Display 1").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2.0f;
+    add(displayWidth, 5, [displayWidth] {
+        ImGui::SetNextItemWidth(displayWidth);
+        if (ImGui::BeginCombo("##GameDisplay", "Display 1")) {
+            ImGui::Selectable("Display 1", true);
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Target display");
+    }, nullptr);
+
+    // Build Profiles R9: the active profile, whose identity, defines and Scene List Play uses
+    if (const auto& profiles = buildprofiles::view(project->getProjectPath()); profiles.active) {
+        const std::string profile = profiles.active->name;
+        const std::string shown = textfit::line("Profile: " + profile, Theme::dpi(160.0f));
+        add(ImGui::CalcTextSize(shown.c_str()).x, 40, [profile, shown] {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", shown.c_str());
+            ImGui::SetItemTooltip("Play uses Build Profile '%s''s Product Name, Identifier, Version Suffix, Scripting Define Symbols and Scene "
+                                  "List; its other overrides apply to builds only (File > Build Settings)", profile.c_str());
+        }, [profile] { ImGui::MenuItem(("Build Profile: " + profile).c_str(), nullptr, false, false); });
+    }
+
+    // ---- the simulated device
+    const PlatformSimulation& simulation = Platform::getSimulation();
+    const DeviceProfile* device = simulation.device;
+    std::string deviceLabel = device ? device->name : "No Device";
+    if (!settings.language.empty()) deviceLabel += " | " + settings.language;
+    // R31: the language the game resolved, when the String Tables made it another ("ja-JP -> ja")
+    const std::string& resolved = Localization::getLanguage();
+    if (!settings.language.empty() && !resolved.empty() && resolved != settings.language) deviceLabel += " \xE2\x86\x92 " + resolved;
+    addCombo("##GameDeviceCombo", "Device", ICON_FA_MOBILE_SCREEN_BUTTON " ", deviceLabel, Theme::dpi(named ? 240.0f : 150.0f), device ? 72 : 60, true,
+             "Device simulation: the phone or tablet the game sees (System.getDeviceModel, Screen.dpi, "
+             "Screen.orientation) and the language (System.getSystemLanguage). Editor only.", [this] { drawDeviceItems(); });
+
+    const bool canRotate = device && nextProfileOrientation(*device, simulation.orientation, getRotatableOrientations()) != simulation.orientation;
+    const char* orientation = PlatformRules::orientationName(simulation.orientation);
+    add(textfit::buttonWidth(ICON_FA_ROTATE), device ? 70 : 16, [this, canRotate, orientation] {
+        const bool simulated = Platform::getSimulation().device != nullptr;
+        ImGui::BeginDisabled(!canRotate);
+        if (ImGui::Button(ICON_FA_ROTATE "##GameRotate")) rotateDevice();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (!simulated) ImGui::SetTooltip("Rotate the simulated device (pick a device first)");
+            else if (!canRotate) ImGui::SetTooltip("The game allows only %s (Screen.orientation)", orientation);
+            else ImGui::SetTooltip("Rotate the simulated device (now %s)", orientation);
+        }
+    }, [this, canRotate] {
+        if (ImGui::MenuItem("Rotate Device", nullptr, false, canRotate)) rotateDevice();
+    });
+    // the device's screen drawn over the game, and its safe area outlined
+    addToggle(ICON_FA_MOBILE "##GameDeviceOverlay", "Device Overlay", settings.deviceOverlay,
+              device ? "Device Overlay: the simulated device's rounded corners, cutout and home indicator over the game"
+                     : "Device Overlay: a simulated device's rounded corners, cutout and home indicator (pick a device first)",
+              device ? 64 : 15, device != nullptr, [this] {
+        settings.deviceOverlay = !settings.deviceOverlay;
+        saveSettings();
+    });
+    addToggle(ICON_FA_VECTOR_SQUARE "##GameSafeAreaOutline", "Safe Area", settings.safeAreaOutline,
+              device ? "Safe Area: outline Screen.safeArea (the part of the screen the game's UI should keep to)"
+                     : "Safe Area: outline the part of a simulated device's screen the game's UI should keep to (pick a device first)",
+              device ? 63 : 14, device != nullptr, [this] {
+        settings.safeAreaOutline = !settings.safeAreaOutline;
+        saveSettings();
+    });
+
+    // ---- the aspect or the fixed resolution
+    std::string sizeLabel = aspectName(settings.aspect);
+    if (device) {
+        int deviceWidth = 0, deviceHeight = 0;
+        profileSize(*device, simulation.orientation, deviceWidth, deviceHeight);
+        sizeLabel = std::to_string(deviceWidth) + "x" + std::to_string(deviceHeight);
+    } else if (!settings.resolution.empty()) {
+        sizeLabel = std::to_string(settings.resolutionWidth) + "x" + std::to_string(settings.resolutionHeight);
+    }
+    // (cut rather than gone in the narrowest view)
+    addCombo("##GameAspect", "Aspect", "", sizeLabel, std::min(Theme::dpi(170.0f), std::max(room - textfit::buttonWidth("\xC2\xBB") - spacing, comboFrame)), 100,
+             device == nullptr, device ? "The simulated device's screen sets the resolution"
+                                       : "Aspect ratio, or a fixed resolution the game renders at (fitted to the view)", [this] { drawAspectItems(); });
+
+    // S41 R20: a shown scene drawn through a Pixel Perfect Camera gets the Pixel Scale, and its image
+    // is magnified by whole numbers only
+    PixelPerfectViewRequest pixelRequest;
+    const bool pixelPerfect = shownPixelPerfect(pixelRequest);
+    if (pixelPerfect) {
+        const jasperengine::pixelart::PixelPerfectLayout shown = Engine::computePixelPerfectView(pixelRequest, width, height, settings.pixelScale);
+        std::string label = settings.pixelScale == 0 ? std::string("Auto") : std::to_string(settings.pixelScale) + "x";
+        std::string tooltip = "Pixel Scale: screen pixels per base pixel of the Pixel Perfect Camera (Auto: the largest that fits). 1x shows "
+                              "the base resolution at one physical pixel per pixel: check pixel art at 1x.";
+        if (shown.baseWidth > 0) {
+            tooltip += "\nNow " + std::to_string(shown.baseWidth) + "x" + std::to_string(shown.baseHeight) + " at " + std::to_string(shown.scale) + "x";
+            if (settings.pixelScale == 0) label += " (" + std::to_string(shown.scale) + "x)";
+        }
+        addCombo("##GamePixelScale", "Pixel Scale", "Pixels: ", label, Theme::dpi(140.0f), 82, true, tooltip, [this, pixelRequest] { drawPixelScaleItems(pixelRequest); });
+    }
+
+    // ---- Scale, with how much the image of a fixed resolution is shrunk to fit
+    const float sliderWidth = Theme::dpi(90.0f);
+    std::string fitText;
+    if (fixed && std::fabs(fitScale - 1.0f) > 0.005f) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.0f%%", fitScale * 100.0f);
+        fitText = text;
+    }
+    const float scaleNameWidth = named ? ImGui::CalcTextSize("Scale").x + spacing : 0.0f;
+    add(scaleNameWidth + sliderWidth + (fitText.empty() ? 0.0f : spacing + ImGui::CalcTextSize(fitText.c_str()).x), 80, [this, named, sliderWidth, fitText, pixelPerfect] {
+        if (named) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Scale");
+            ImGui::SameLine();
+        }
+        ImGui::SetNextItemWidth(sliderWidth);
+        drawScaleSlider("##GameScale", pixelPerfect);
+        if (!fitText.empty()) {
+            ImGui::SameLine();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("%s", fitText.c_str());
+            ImGui::SetItemTooltip("At Scale 1x the image is shown at %s of its size, to fit the view", fitText.c_str());
+        }
+    }, [this, sliderWidth, pixelPerfect] {
+        ImGui::SetNextItemWidth(sliderWidth);
+        drawScaleSlider("Scale", pixelPerfect);
+    });
+
+    // Preview Atmosphere Quality: the tier of volumetric fog and clouds this view shows
+    static const char* const atmosphereLabels[] = {"Project", "Off", "Low", "Medium", "High"};
+    const int atmosphereIndex = std::clamp(settings.atmosphereQuality + 1, 0, 4);
+    addCombo("##GameAtmosphere", "Fog & Clouds", ICON_FA_SMOG " ", atmosphereLabels[atmosphereIndex], Theme::dpi(120.0f), atmosphereIndex ? 58 : 32, true,
+             "Preview Atmosphere Quality: the volumetric fog and clouds tier of this view (Project: the project's "
+             "desktop Atmosphere Quality). A script's Engine.setAtmosphereQuality still wins.", [this, atmosphereIndex] {
+        for (int i = 0; i < 5; i++) {
+            if (ImGui::Selectable(atmosphereLabels[i], atmosphereIndex == i)) {
+                settings.atmosphereQuality = i - 1;
+                editPassDirty = true;
+                saveSettings();
+            }
+        }
+    });
+
+    // the Device Tier, its platform and the thermal state the game sees (S56)
+    const DeviceSimulation tierSimulation = getDeviceSimulation();
+    std::string tierLabel = (tierSimulation.tier ? DeviceNames::tierLabel(*tierSimulation.tier) : "Auto");
+    if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::groupLabel(*tierSimulation.group);
+    if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
+    const DeviceDetection& detection = Device::getDetection();
+    addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,
+             "Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
+             "Tiers), the platform family whose table it reads and the thermal state the game sees. Auto applies no "
+             "tier in the editor; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
+             [this] { drawDeviceTierItems(); });
+
+    // S48 R40: a screen transition played over the view
+    addMenu(ICON_FA_CIRCLE_HALF_STROKE "##GameTransition", "##GameTransitionMenu", "Transition", jasperengine::pixelart::ScreenTransition::isActive(),
+            "Transition: play a screen transition (cover, hold, reveal) over the Game view, in edit mode or Play", 30, true, [this] { drawTransitionItems(); });
+    if (transitionPreviewColourEditing()) {
+        // the menu is closed while the Color window picks: its field has to be drawn somewhere
+        const float fieldWidth = Theme::dpi(160.0f);
+        add(ImGui::CalcTextSize("Preview Colour").x + spacing + fieldWidth, 99, [this] {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Preview Colour");
+            ImGui::SameLine();
+            transitionPreviewColourField(transitionPreviewColor);
+        }, [this] { transitionPreviewColourField(transitionPreviewColor); });
+    }
+
+    // S48 R40: the shown scene's one selected GameObject drawn at N times on backdrops, with checks
+    {
+        const bool one = project->getSelectedEntities(getTargetSceneId()).size() == 1;
+        const char* tooltip = one ? "capture the selected GameObject at fixed times into a labelled contact sheet, with effect checks"
+                                  : "select one GameObject of the shown scene to capture it";
+        const char* label = named ? "Contact Sheet...##GameContactSheet" : ICON_FA_TABLE_CELLS "##GameContactSheet";
+        add(textfit::buttonWidth(label), 25, [this, one, tooltip, label] {
+            ImGui::BeginDisabled(!one);
+            if (ImGui::Button(label)) openContactSheet();
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip("Contact Sheet: %s", tooltip);
+        }, [this, one, tooltip] {
+            if (ImGui::MenuItem("Contact Sheet...##GameContactSheet", nullptr, false, one)) openContactSheet();
+            ImGui::SetItemTooltip("%s", tooltip);
+        });
+    }
+
+    // ---- what Play and the view simulate
+    // Simulate platform textures (S14 R26): the family the views render cooked textures with
+    TextureCookQueue& cooks = TextureCookQueue::get();
+    const TextureFamily viewFamily = cooks.getViewFamily();
+    addMenu(named ? std::string(ICON_FA_IMAGE " ") + textureFamilyLabel(viewFamily) + "##GameTextures" : std::string(ICON_FA_IMAGE "##GameTextures"),
+            "##GameTexturesPopup", "Platform Textures", viewFamily != TextureFamily::Desktop,
+            "Simulate platform textures: render with the Desktop, Mobile or Web cook of every texture (decoded "
+            "on the CPU when this GPU cannot sample it), to see their artefacts before an export",
+            viewFamily != TextureFamily::Desktop ? 77 : 33, cooks.getProject() == project, [this] {
+        TextureCookQueue& queue = TextureCookQueue::get();
+        for (TextureFamily family : {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}) {
+            if (family == TextureFamily::AndroidEtc2 && !project->getTextureSettings().androidEtc2Fallback) continue;
+            if (ImGui::MenuItem(textureFamilyLabel(family), nullptr, family == queue.getViewFamily())) queue.setViewFamily(family);
+        }
+    });
+
+    const bool debuggerShown = playedDocuments && playedDocuments->isDebuggerVisible();
+    addToggle(named ? "HTML UI Debugger##GameHtmlUiDebugger" : ICON_FA_BUG "##GameHtmlUiDebugger", "HTML UI Debugger", debuggerShown,
+              playedDocuments ? "HTML UI Debugger: RmlUi's element inspector over the playing scene's documents"
+                              : "HTML UI Debugger: RmlUi's element inspector over the playing scene's documents (play a scene that has one)",
+              24, playedDocuments != nullptr, [this, playedDocuments, playedSceneId, debuggerShown] {
+        if (playedDocuments->setDebuggerVisible(!debuggerShown)) htmlUiDebuggerSceneId = debuggerShown ? NULL_PROJECT_SCENE : playedSceneId;
+    });
+
+    // Both the toolbar and the overflow menu show the live counters while open.
+    const bool offline = Http::isOfflineSimulated();
+    addMenu(ICON_FA_WIFI "##GameNetwork", "##GameNetworkMenu", "Network", offline, offline
+            ? "Network: Offline (simulated). HTTP requests and sockets outside localhost fail with errorCode \"offline\"."
+            : "Network: Online. Simulate a device without a connection (HTTP requests and sockets fail with \"offline\")", offline ? 88 : 45, true, [offline] {
+        if (ImGui::MenuItem("Online", nullptr, !offline)) Http::setOfflineSimulated(false);
+        if (ImGui::MenuItem("Offline (simulated)", nullptr, offline)) Http::setOfflineSimulated(true);
+        ImGui::Separator();
+        const auto http = Http::getStats();
+        const auto sockets = Network::getStats();
+        ImGui::Text("HTTP   %u active   %u queued   %u failed", http.active, http.queued, http.failed);
+        ImGui::Text("Sockets   %u active   %u reconnects   %u failed", sockets.active, sockets.reconnects, sockets.failed);
+        ImGui::Text("Socket data   %llu B sent   %llu B received",
+                    (unsigned long long)sockets.bytesSent, (unsigned long long)sockets.bytesReceived);
+        ImGui::Separator();
+        textfit::wrappedDisabled("Localhost stays online. Simulation only applies in Play.");
+    });
+
+    // Play Data (project-test-runner R21, R41): picked before Play, as Simulate Touch; its name in
+    // full while it is not Project, even as icons
+    const bool customPlayData = playDataChoice != "project";
+    const std::string playDataLabel = customPlayData ? textfit::line(std::string(ICON_FA_DATABASE " ") + (playDataChoice == "clean" ? std::string("Clean") : playDataChoice), Theme::dpi(130.0f)) + "##GamePlayData"
+                                                     : std::string(named ? "Play Data##GamePlayData" : ICON_FA_DATABASE "##GamePlayData");
+    const bool stopped = !project->isAnyScenePlaying();
+    add(textfit::buttonWidth(playDataLabel.c_str()), customPlayData ? 87 : 47, [this, customPlayData, playDataLabel, stopped] {
+        ImGui::BeginDisabled(!stopped);
+        if (customPlayData) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::PrefabText);
+        const bool pressed = toggleButton(playDataLabel.c_str(), customPlayData,
+                     "Play Data: the folder data:// and PlayerPrefs are in Play. Project (the project's own), Clean (an empty folder each "
+                     "Play) or a snapshot of Tests/Data (a fresh copy each Play). Picked before Play");
+        if (customPlayData) ImGui::PopStyleColor();
+        ImGui::EndDisabled();
+        if (pressed) ImGui::OpenPopup("##GamePlayDataMenu");
+        if (ImGui::BeginPopup("##GamePlayDataMenu")) {
+            drawPlayDataItems();
+            ImGui::EndPopup();
+        }
+    }, [this, stopped] {
+        if (ImGui::BeginMenu("Play Data", stopped)) {
+            drawPlayDataItems();
+            ImGui::EndMenu();
+        }
+    });
+
+    const bool simulateTouch = project->isSimulateTouch();
+    addToggle(ICON_FA_MOBILE_SCREEN "##GameTouch", "Simulate Touch", simulateTouch,
+              "Simulate touch: play as a touch device (the mouse acts as one finger). Release the left button with Alt held to keep that finger down: "
+              "the next drag is a second finger (release Alt to lift the first). Picked before Play", simulateTouch ? 86 : 49, stopped, [this, simulateTouch] {
+        project->setSimulateTouch(!simulateTouch);
+        project->saveWorkspaceFile();
+    });
+
+    // Input Scheme: Auto follows the last device used; a forced one applies at Play start and at
+    // once during Play (Simulate Touch stays the device's capability). Its icon: the scheme the game
+    // treats as the device in use (during Play), else the forced one
+    const std::string forcedScheme = project->getInputSchemeOverride();
+    InputScheme shownScheme = InputScheme::KeyboardMouse;
+    if (!stopped) shownScheme = InputSchemeTracker::getCurrent();
+    else if (forcedScheme != "auto") InputSchemeTracker::parseScheme(forcedScheme, shownScheme);
+    addMenu(shownScheme == InputScheme::Gamepad ? ICON_FA_GAMEPAD "##GameInputScheme"
+            : shownScheme == InputScheme::Touch ? ICON_FA_HAND "##GameInputScheme"
+                                                : ICON_FA_KEYBOARD "##GameInputScheme",
+            "##GameInputSchemeMenu", "Input Scheme", forcedScheme != "auto",
+            "Input Scheme: what the game treats as the device in use (Auto follows the last device used)", forcedScheme != "auto" ? 85 : 48, true, [this, forcedScheme] {
+        static const char* const choices[][2] = {
+            {"Auto", "auto"}, {"Keyboard & Mouse", "keyboard_mouse"}, {"Gamepad", "gamepad"}, {"Touch", "touch"}};
+        for (const auto& choice : choices) {
+            if (ImGui::MenuItem(choice[0], nullptr, forcedScheme == choice[1])) chooseInputScheme(project, choice[1]);
+        }
+        ImGui::Separator();
+        const InputScheme current = InputSchemeTracker::getCurrent();
+        std::string line = std::string("Current: ") +
+            (current == InputScheme::KeyboardMouse ? "Keyboard & Mouse" : InputSchemeTracker::groupName(current));
+        if (current == InputScheme::Gamepad)
+            line += std::string(" (") + InputSchemeTracker::familyName(InputSchemeTracker::getGamepadFamily()) + ")";
+        ImGui::MenuItem(line.c_str(), nullptr, false, false);
+    });
+
+    // ---- what is drawn over the game
+    // the runtime collider / joint / contact lines (Physics.debugDraw), for every playing scene, and
+    // what their colours tell (docs/specs/physics-gameplay-volumes.md R26)
+    auto colorByItems = [] {
+        ImGui::TextDisabled("Color By");
+        const PhysicsDebugColor color = Physics::getDebugDrawColor();
+        if (ImGui::MenuItem("Body Type", nullptr, color == PhysicsDebugColor::BODY_TYPE)) Physics::setDebugDrawColor(PhysicsDebugColor::BODY_TYPE);
+        if (ImGui::MenuItem("Physics Material", nullptr, color == PhysicsDebugColor::PHYSICS_MATERIAL)) {
+            Physics::setDebugDrawColor(PhysicsDebugColor::PHYSICS_MATERIAL);
+            Physics::setDebugDraw(true);
+        }
+    };
+    const char* physicsLabel = named ? "Physics##GamePhysicsDebug" : ICON_FA_CUBES "##GamePhysicsDebug";
+    add(textfit::buttonWidth(physicsLabel), 46, [physicsLabel, colorByItems] {
+        const bool on = Physics::isDebugDraw();
+        if (toggleButton(physicsLabel, on, "Physics: draw colliders, joints and contacts while playing (right-click: Color By)")) Physics::setDebugDraw(!on);
+        if (ImGui::BeginPopupContextItem("##PhysicsColorBy")) {
+            colorByItems();
+            ImGui::EndPopup();
+        }
+    }, [colorByItems] {
+        if (ImGui::BeginMenu("Physics")) {
+            const bool on = Physics::isDebugDraw();
+            if (ImGui::MenuItem("Colliders, Joints and Contacts", nullptr, on)) Physics::setDebugDraw(!on);
+            ImGui::Separator();
+            colorByItems();
+            ImGui::EndMenu();
+        }
+    });
+    // Simulation Culling and Culling Group spheres while playing (saved with the Game view)
+    addToggle(named ? "Culling##GameCullingDebug" : ICON_FA_EYE_SLASH "##GameCullingDebug", "Culling", settings.cullingDebug,
+              "Culling: draw Simulation Culling spheres (green Full, yellow Reduced, red culled by "
+              "distance, grey by unloaded ground), Culling Group spheres (cyan visible, dark blue not) and the focuses while playing", 26, true, [this] {
+        settings.cullingDebug = !settings.cullingDebug;
+        CullingSystem::setDebugDraw(settings.cullingDebug);
+        saveSettings();
+    });
+    // the spatial queries scripts run (Physics.debugDrawQueries): shape, sweep and hits for 1 s
+    addToggle(named ? "Queries##GamePhysicsQueries" : ICON_FA_MAGNIFYING_GLASS_LOCATION "##GamePhysicsQueries", "Physics Queries", Physics::isDebugDrawQueries(),
+              "Physics Queries: draw the overlaps, casts and raycasts scripts run while playing "
+              "(green with hits, red without), in the Game and Scene views", 27, true, [this] {
+        settings.physicsQueries = !Physics::isDebugDrawQueries();
+        Physics::setDebugDrawQueries(settings.physicsQueries);
+        saveSettings();
+    });
+
+    addToggle(named ? "Maximize On Play##GameMaximize" : ICON_FA_MAXIMIZE "##GameMaximize", "Maximize On Play", settings.maximizeOnPlay,
+              "Maximize On Play: fill the editor with the Game view while playing", maximizedShown ? 98 : 75, true, [this] {
+        settings.maximizeOnPlay = !settings.maximizeOnPlay;
+        saveSettings();
+    });
+    return total;
 }
 
 bool editor::GameWindow::chooseInputScheme(Project* project, const std::string& scheme) {
@@ -1287,43 +1500,13 @@ bool editor::GameWindow::chooseInputScheme(Project* project, const std::string& 
     return true;
 }
 
-void editor::GameWindow::drawPlayDataMenu() {
-    if (ImGui::BeginPopup("##GamePlayDataMenu")) {
-        auto pick = [this](const std::string& profile) {
-            playDataChoice = profile;
-            gametests::PlayData::select(project, profile);
-        };
-        if (ImGui::MenuItem("Project", nullptr, playDataChoice == "project")) pick("project");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("The project's own Play data (.jasperengine/user/rundata)");
-        if (ImGui::MenuItem("Clean", nullptr, playDataChoice == "clean")) pick("clean");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("An empty folder each Play, deleted when Play stops");
-        const std::vector<std::string> snapshots = gametests::listSnapshots(project->getProjectPath());
-        if (ImGui::BeginMenu("Snapshot", !snapshots.empty())) {
-            for (const std::string& name : snapshots)
-                if (ImGui::MenuItem(name.c_str(), nullptr, playDataChoice == name)) pick(name);
-            ImGui::EndMenu();
-        }
-        ImGui::Separator();
-        const bool hasRoot = !gametests::findRoot(project->getProjectPath()).empty();
-        if (ImGui::MenuItem("Save Snapshot...", nullptr, false, hasRoot)) {
-            snapshotPopupRequested = true;
-            snapshotName[0] = '\0';
-            snapshotError.clear();
-        }
-        if (!hasRoot && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-            ImGui::SetTooltip("Snapshots go into the test folder: Window > General > Test Runner > Create > Test Folder");
-        if (ImGui::MenuItem("Open Data Folder")) {
-            std::string error;
-            if (!Platform::openWithSystemDefault(FileUtils::pathToUtf8(project->getUserDataPath()), &error)) Out::error("Open Data Folder: %s", error.c_str());
-        }
-        ImGui::EndPopup();
-    }
+void editor::GameWindow::drawSnapshotPopup() {
     if (snapshotPopupRequested) {
         ImGui::OpenPopup("Save Snapshot##GamePlayDataSnapshot");
         snapshotPopupRequested = false;
     }
     if (EditorModal::begin("Save Snapshot##GamePlayDataSnapshot", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextUnformatted("Copies the Play data into Tests/Data/<name>/ (one undo step).");
+        textfit::wrappedColored(ImGui::GetStyleColorVec4(ImGuiCol_Text), "Copies the Play data into Tests/Data/<name>/ (one undo step).");
         EditorModal::message("Copies the Play data into Tests/Data/<name>/ (one undo step).");
         EditorModal::inputText("Name", "name", snapshotName, sizeof(snapshotName));
         const std::string name = snapshotName;
@@ -1409,103 +1592,7 @@ DeviceSimulation editor::GameWindow::getDeviceSimulation() const {
     return simulation;
 }
 
-void editor::GameWindow::drawDeviceTierMenu() {
-    const DeviceSimulation simulation = getDeviceSimulation();
-    std::string label = std::string("Device: ") + (simulation.tier ? DeviceNames::tierLabel(*simulation.tier) : "Auto");
-    if (settings.devicePlatform >= 0)
-        label += std::string(" | ") + DeviceNames::groupLabel(*simulation.group);
-    if (simulation.thermal)
-        label += std::string(" | ") + DeviceNames::thermalLabel(*simulation.thermal);
-    label += "##GameDeviceTier";
-    ImGui::SetNextItemWidth(std::min(ImGui::CalcTextSize(label.c_str(), nullptr, true).x + ImGui::GetFrameHeight() +
-                                     ImGui::GetStyle().FramePadding.x * 2.0f, Theme::dpi(260.0f)));
-    if (ImGui::BeginCombo("##GameDeviceTierCombo", label.c_str(), ImGuiComboFlags_HeightLarge)) {
-        auto item = [this](const char* name, int& field, int value) {
-            if (ImGui::Selectable(name, field == value)) {
-                field = value;
-                saveSettings();
-            }
-        };
-        ImGui::TextDisabled("Device Tier");
-        item("Auto##tier", settings.deviceTier, -1);
-        for (int t = 0; t < DEVICE_TIER_COUNT; t++)
-            item((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
-        ImGui::Separator();
-        ImGui::TextDisabled("Platform");
-        item(Platform::getSimulation().device ? "Auto (Mobile)##platform" : "Auto (Desktop)##platform", settings.devicePlatform, -1);
-        for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++)
-            item((std::string(DeviceNames::groupLabel((DevicePlatformGroup)g)) + "##platform").c_str(), settings.devicePlatform, g);
-        ImGui::Separator();
-        ImGui::TextDisabled("Thermal State");
-        item("This Machine##thermal", settings.deviceThermal, -1);
-        for (int t = 0; t < THERMAL_STATE_COUNT; t++)
-            item((std::string(DeviceNames::thermalLabel((ThermalState)t)) + "##thermal").c_str(), settings.deviceThermal, t);
-        ImGui::EndCombo();
-    }
-    const DeviceDetection& detection = Device::getDetection();
-    ImGui::SetItemTooltip("Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
-                          "Tiers), the platform family whose table it reads and the thermal state the game sees. Auto applies no "
-                          "tier in the editor; this machine detects %s.", detection.detected ? detection.reason.c_str() : "nothing yet");
-}
-
-void editor::GameWindow::drawDeviceMenu() {
-    const PlatformSimulation& simulation = Platform::getSimulation();
-    const DeviceProfile* device = simulation.device;
-    std::string languageLabel = settings.language.empty() ? std::string() : " | " + settings.language;
-    // R31: the language the game resolved, when the String Tables made it another ("ja-JP -> ja")
-    const std::string& resolved = Localization::getLanguage();
-    if (!settings.language.empty() && !resolved.empty() && resolved != settings.language) languageLabel += " \xE2\x86\x92 " + resolved;
-    const std::string label = std::string(ICON_FA_MOBILE_SCREEN_BUTTON " ") + (device ? device->name : "No Device") + languageLabel +
-        "##GameDevice";
-
-    const float comboWidth = std::min(ImGui::CalcTextSize(label.c_str(), nullptr, true).x + ImGui::GetFrameHeight() +
-                                      ImGui::GetStyle().FramePadding.x * 2.0f, Theme::dpi(240.0f));
-    ImGui::SetNextItemWidth(comboWidth);
-    if (ImGui::BeginCombo("##GameDeviceCombo", label.c_str(), ImGuiComboFlags_HeightLarge)) {
-        ImGui::TextDisabled("Device");
-        if (ImGui::Selectable("No Device", device == nullptr)) {
-            settings.device.clear();
-            applySimulation();
-            saveSettings();
-        }
-        for (const DeviceProfile& profile : deviceProfiles()) {
-            const std::string itemLabel = std::string(profile.name) + "##device_" + profile.id;
-            if (ImGui::Selectable(itemLabel.c_str(), device == &profile)) {
-                settings.device = profile.id;
-                applySimulation();
-                saveSettings();
-            }
-        }
-        if (ImGui::Selectable("Custom...##device_custom", device == &customDeviceProfile())) {
-            customDeviceEdit = settings.custom;
-            customDeviceOpen = true;
-        }
-        ImGui::Separator();
-        if (ImGui::BeginMenu("Language")) {
-            for (const std::string& language : languagePresets()) {
-                const char* name = language.empty() ? "System" : language == "en-XA" ? "Pseudo (en-XA)"
-                                 : language == "ar-XB" ? "Pseudo RTL (ar-XB)" : language.c_str();
-                if (ImGui::MenuItem(name, nullptr, settings.language == language)) {
-                    settings.language = language;
-                    applySimulation();
-                    saveSettings();
-                }
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Custom...")) {
-                snprintf(customLanguage, sizeof(customLanguage), "%s", settings.language.c_str());
-                customLanguageOpen = true;
-            }
-            ImGui::EndMenu();
-        }
-        if (ImGui::MenuItem("Tilt...", nullptr, false, device != nullptr))
-            tiltOpen = true;
-        ImGui::SetItemTooltip("The simulated device's accelerometer (Input.acceleration); pick a device first");
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Device simulation: the phone or tablet the game sees (System.getDeviceModel, Screen.dpi, "
-                          "Screen.orientation) and the language (System.getSystemLanguage). Editor only.");
-
+void editor::GameWindow::drawDevicePopups() {
     if (customDeviceOpen) {
         ImGui::OpenPopup("Custom Device##GameCustomDevice");
         customDeviceOpen = false;
@@ -1578,8 +1665,10 @@ void editor::GameWindow::drawDeviceMenu() {
     }
     if (ImGui::BeginPopup("Simulated Tilt##GameTilt")) {
         // the device's own frame in g, as Input.acceleration reads it with compensateSensors off
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + Theme::dpi(240.0f));
         ImGui::TextUnformatted("Accelerometer in g, the device's frame (x right, y up, z toward you):");
-        Vector3 acceleration = simulation.acceleration;
+        ImGui::PopTextWrapPos();
+        Vector3 acceleration = Platform::getSimulation().acceleration;
         bool changed = false;
         ImGui::SetNextItemWidth(Theme::dpi(220.0f));
         changed |= ImGui::SliderFloat("X##GameTilt", &acceleration.x, -1.0f, 1.0f, "%.2f");
@@ -1602,39 +1691,59 @@ void editor::GameWindow::drawDeviceMenu() {
         ImGui::EndPopup();
     }
 
-    ImGui::SameLine();
-    const uint8_t rotatable = getRotatableOrientations();
-    const bool canRotate = device && nextProfileOrientation(*device, simulation.orientation, rotatable) != simulation.orientation;
-    ImGui::BeginDisabled(!canRotate);
-    if (ImGui::Button(ICON_FA_ROTATE "##GameRotate")) {
-        rotateDevice();
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (!device) {
-            ImGui::SetTooltip("Rotate the simulated device (pick a device first)");
-        } else if (!canRotate) {
-            ImGui::SetTooltip("The game allows only %s (Screen.orientation)", PlatformRules::orientationName(simulation.orientation));
-        } else {
-            ImGui::SetTooltip("Rotate the simulated device (now %s)", PlatformRules::orientationName(simulation.orientation));
+}
+
+ImVec2 editor::GameWindow::zoomedPan(const ImVec2& pan, const ImVec2& pointer, float from, float to) {
+    // the image point under the pointer stays there
+    const float ratio = from > 0.0f ? to / from : 1.0f;
+    return ImVec2(pointer.x - (pointer.x - pan.x) * ratio, pointer.y - (pointer.y - pan.y) * ratio);
+}
+
+ImVec2 editor::GameWindow::limitedPan(const ImVec2& pan, const ImVec2& areaSize, float scale) {
+    const float x = std::max(0.0f, areaSize.x * (scale - 1.0f) * 0.5f);
+    const float y = std::max(0.0f, areaSize.y * (scale - 1.0f) * 0.5f);
+    return ImVec2(std::clamp(pan.x, -x, x), std::clamp(pan.y, -y, y));
+}
+
+// The wheel zooms at the pointer and a middle or Alt+left drag moves the zoomed image, while the game
+// takes no input (stopped, paused). While it plays both are the game's: only Ctrl+wheel zooms, and the
+// game still gets it
+void editor::GameWindow::navigateImage(ImVec2 areaMin, ImVec2 areaSize, bool pixelPerfect, bool gameTakesInput) {
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool hovered = ImGui::IsWindowHovered();
+    float notches = 0.0f;
+    ImVec2 moved(0.0f, 0.0f);
+    if (gameTakesInput) {
+        if (hovered && (io.KeyCtrl || io.KeySuper)) notches = canvasMouseWheel();
+        draggingImage = false;
+    } else {
+        CanvasNavOptions options;
+        options.stepped = pixelPerfect;
+        const CanvasNav nav = canvasNavigation(ImGui::GetID("##GameImage"), hovered, options);
+        if (hovered) notches = nav.zoomNotches();
+        moved = ImVec2(nav.panX, nav.panY);
+        if (hovered && settings.scale > MIN_SCALE && (ImGui::IsMouseClicked(ImGuiMouseButton_Middle) || (io.KeyAlt && ImGui::IsMouseClicked(ImGuiMouseButton_Left)))) {
+            draggingImage = true;
+        }
+        if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle) && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) draggingImage = false;
+        if (draggingImage) {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            moved = ImVec2(moved.x + io.MouseDelta.x, moved.y + io.MouseDelta.y);
         }
     }
-
-    // the device's screen drawn over the game, and its safe area outlined
-    ImGui::SameLine();
-    ImGui::BeginDisabled(!device);
-    if (toggleButton(ICON_FA_MOBILE "##GameDeviceOverlay", settings.deviceOverlay,
-                     "Device Overlay: the simulated device's rounded corners, cutout and home indicator over the game")) {
-        settings.deviceOverlay = !settings.deviceOverlay;
+    if (notches != 0.0f) {
+        const float from = std::clamp(settings.scale, MIN_SCALE, MAX_SCALE);
+        const float to = std::clamp(pixelPerfect ? std::round(from) + (notches > 0.0f ? 1.0f : -1.0f) : from * std::pow(1.15f, notches), MIN_SCALE, MAX_SCALE);
+        const ImVec2 pointer(io.MousePos.x - areaMin.x - areaSize.x * 0.5f, io.MousePos.y - areaMin.y - areaSize.y * 0.5f);
+        zoomPan = zoomedPan(zoomPan, pointer, from, to);
+        settings.scale = to;
+        saveScaleAt = ImGui::GetTime() + 0.5;
+    }
+    zoomPan = limitedPan(ImVec2(zoomPan.x + moved.x, zoomPan.y + moved.y), areaSize, std::clamp(settings.scale, MIN_SCALE, MAX_SCALE));
+    if (saveScaleAt > 0.0 && ImGui::GetTime() >= saveScaleAt) {
+        saveScaleAt = 0.0;
         saveSettings();
     }
-    ImGui::SameLine();
-    if (toggleButton(ICON_FA_VECTOR_SQUARE "##GameSafeAreaOutline", settings.safeAreaOutline,
-                     "Safe Area: outline Screen.safeArea (the part of the screen the game's UI should keep to)")) {
-        settings.safeAreaOutline = !settings.safeAreaOutline;
-        saveSettings();
-    }
-    ImGui::EndDisabled();
 }
 
 void editor::GameWindow::drawContent(uint32_t sceneId) {
@@ -1711,18 +1820,20 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         }
         const bool resized = setViewSize(newWidth, newHeight);
 
-        // Scale zooms into the image around its centre; the child clips the rest
+        // Scale zooms into the image, moved by zoomPan; the child clips the rest
+        const SceneProject* played = project->getScene(project->getPlaySessionSceneId());
+        navigateImage(areaMin, areaSize, pixelPerfect, played && played->playState == ScenePlayState::PLAYING);
         float zoom = std::clamp(settings.scale, MIN_SCALE, MAX_SCALE);
         ImVec2 imageSize(areaSize.x * zoom, areaSize.y * zoom);
-        ImVec2 imageMin(areaMin.x + (areaSize.x - imageSize.x) * 0.5f,
-                        areaMin.y + (areaSize.y - imageSize.y) * 0.5f);
+        ImVec2 imageMin(areaMin.x + (areaSize.x - imageSize.x) * 0.5f + zoomPan.x,
+                        areaMin.y + (areaSize.y - imageSize.y) * 0.5f + zoomPan.y);
         if (pixelPerfect && engineScale.x > 0.0f && engineScale.y > 0.0f && width > 0 && height > 0) {
             // one framebuffer pixel per physical pixel (times a whole zoom): the image's size from
             // the framebuffer's, its corner on a physical pixel, no resampling (R20)
             zoom = std::round(zoom);
             imageSize = ImVec2((float)width / engineScale.x * zoom, (float)height / engineScale.y * zoom);
-            imageMin = ImVec2(std::round((areaMin.x + (areaSize.x - imageSize.x) * 0.5f) * engineScale.x) / engineScale.x,
-                              std::round((areaMin.y + (areaSize.y - imageSize.y) * 0.5f) * engineScale.y) / engineScale.y);
+            imageMin = ImVec2(std::round((areaMin.x + (areaSize.x - imageSize.x) * 0.5f + zoomPan.x) * engineScale.x) / engineScale.x,
+                              std::round((areaMin.y + (areaSize.y - imageSize.y) * 0.5f + zoomPan.y) * engineScale.y) / engineScale.y);
         }
         const ImVec2 imageMax(imageMin.x + imageSize.x, imageMin.y + imageSize.y);
 
@@ -1778,15 +1889,22 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             // the eyedropper reads this image's texels (S27 R4)
             ui::registerViewImage(ImGui::GetWindowViewport()->ID, imageMin, imageMax, &framebuffer);
         }
+        // every notice keeps off the others, in the view rather than the image: a phone's is narrow
+        ViewOverlays overlays = viewOverlays(canvasMin, canvasMax);
+        const float replayBarTop = reserveReplayBar(overlays);
+        // maximized: how to get the editor back, fading out over the last second of 3
+        if (const double left = maximizeHintUntil - ImGui::GetTime(); left > 0.0) {
+            // the key is the game's while it has the keyboard: the menu item always answers
+            const std::string keys = CommandCatalog::editor().menuShortcutText("playmode.maximizeOnPlay");
+            const float alpha = static_cast<float>(std::min(1.0, left));
+            drawOverlayText(drawList, overlays, OverlayAnchor::TopCentre, "Maximize On Play: Edit > Maximize On Play shows the editor" +
+                            (keys.empty() ? std::string() : " (" + keys + " outside the game)"), IM_COL32(235, 235, 235, (int)(255 * alpha)),
+                            IM_COL32(20, 20, 20, (int)(200 * alpha)));
+        }
         // the Recorder's overlay: drawn over the view, never into the recorded image (S27 R26)
         const std::string recording = recorder::RecorderSession::get().overlayText();
-        if (!recording.empty()) {
-            const ImVec2 at(areaMin.x + Theme::dpi(8.0f), areaMin.y + Theme::dpi(8.0f));
-            const ImVec2 size = ImGui::CalcTextSize(recording.c_str());
-            drawList->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), ImVec2(at.x + size.x + 4.0f, at.y + size.y + 2.0f), IM_COL32(0, 0, 0, 170), 3.0f);
-            drawList->AddCircleFilled(ImVec2(at.x + 5.0f, at.y + size.y * 0.5f), 4.0f, IM_COL32(230, 40, 40, 255));
-            drawList->AddText(at, IM_COL32(255, 70, 70, 255), recording.c_str());
-        }
+        if (!recording.empty())
+            drawOverlayText(drawList, overlays, OverlayAnchor::TopLeft, ICON_FA_CIRCLE "  " + recording, IM_COL32(255, 70, 70, 255));
 
         // Replay Input (input-recorder-and-input-scripts R40): what replays and where it is, and the
         // divergence once a checkpoint differs; the game ignores the editor's input meanwhile
@@ -1794,21 +1912,14 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         if (!replaying.empty()) {
             const std::string diverged = recordinput::RecordInput::get().divergenceText();
             const std::string text = replaying + (diverged.empty() ? std::string() : "\n" + diverged) + "\nEditor input to the game is ignored";
-            const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-            const ImVec2 at(areaMin.x + (areaSize.x - size.x) * 0.5f, areaMin.y + Theme::dpi(8.0f));
-            drawList->AddRectFilled(ImVec2(at.x - 8.0f, at.y - 4.0f), ImVec2(at.x + size.x + 8.0f, at.y + size.y + 4.0f), IM_COL32(20, 20, 20, 210), 4.0f);
-            drawList->AddText(at, diverged.empty() ? IM_COL32(255, 200, 80, 255) : IM_COL32(255, 110, 90, 255), text.c_str());
-            UIProbe::rect("game.replayBanner", at.x, at.y, at.x + size.x, at.y + size.y);
+            if (const auto rect = drawOverlayText(drawList, overlays, OverlayAnchor::TopCentre, text, diverged.empty() ? IM_COL32(255, 200, 80, 255) : IM_COL32(255, 110, 90, 255)))
+                UIProbe::rect("game.replayBanner", rect->min.x, rect->min.y, rect->max.x, rect->max.y);
         }
 
         // a capture mutes the device: say why the game is silent (S35 R31)
         if (AudioCapture::isActive()) {
-            static const char* const capturing = "Capturing audio: output muted";
-            const ImVec2 at(areaMin.x + Theme::dpi(8.0f), areaMin.y + areaSize.y - ImGui::GetTextLineHeight() - Theme::dpi(8.0f));
-            const ImVec2 size = ImGui::CalcTextSize(capturing);
-            drawList->AddRectFilled(ImVec2(at.x - 4.0f, at.y - 2.0f), ImVec2(at.x + size.x + 4.0f, at.y + size.y + 2.0f), IM_COL32(0, 0, 0, 160), 3.0f);
-            drawList->AddText(at, IM_COL32(255, 255, 255, 255), capturing);
-            UIProbe::rect("game.capturingAudio", at.x, at.y, at.x + size.x, at.y + size.y);
+            if (const auto rect = drawOverlayText(drawList, overlays, OverlayAnchor::BottomLeft, "Capturing audio: output muted", IM_COL32(255, 255, 255, 255)))
+                UIProbe::rect("game.capturingAudio", rect->min.x, rect->min.y, rect->max.x, rect->max.y);
         }
 
         // the Transition menu's edit-mode preview: the scene redraws every frame while it runs
@@ -1822,13 +1933,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             if (cameras && cameras->isPreviewing()) {
                 sceneProject->needUpdateRender = true;
                 editPassDirty = true;
-                const char* badge = ICON_FA_BURST "  Shake preview";
-                const ImVec2 badgeSize = ImGui::CalcTextSize(badge);
-                const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 4.0f));
-                const ImVec2 badgeMin(areaMin.x + Theme::dpi(8.0f), areaMin.y + Theme::dpi(8.0f));
-                const ImVec2 badgeMax(badgeMin.x + badgeSize.x + pad.x * 2.0f, badgeMin.y + badgeSize.y + pad.y * 2.0f);
-                drawList->AddRectFilled(badgeMin, badgeMax, IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
-                drawList->AddText(ImVec2(badgeMin.x + pad.x, badgeMin.y + pad.y), IM_COL32(255, 200, 80, 255), badge);
+                drawOverlayText(drawList, overlays, OverlayAnchor::TopLeft, ICON_FA_BURST "  Shake preview", IM_COL32(255, 200, 80, 255));
             }
         }
 
@@ -1839,10 +1944,25 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             const ImVec2 size = ImGui::CalcTextSize(notice);
             const ImVec2 at(canvasMin.x + (avail.x - size.x) * 0.5f, canvasMin.y + (avail.y - size.y) * 0.5f);
             const ImVec2 pad = Theme::dpi(ImVec2(10.0f, 6.0f));
+            // stopped, the way out of it: the camera a new scene gets, as one undo step
+            const char* createLabel = "Create Main Camera##GameCreateCamera";
+            const ImVec2 button(textfit::buttonWidth(createLabel), ImGui::GetFrameHeight());
+            const float gap = ImGui::GetStyle().ItemSpacing.y + pad.y;
+            // (a scene with a main camera that draws nothing, disabled or into a texture, needs no second one;
+            // a prefab's stage would save it into the prefab)
+            const bool offer = !running && sceneProject->playState == ScenePlayState::STOPPED && sceneProject->mainCamera == NULL_ENTITY &&
+                               !project->isPrefabStage(sceneId) && avail.x > button.x + pad.x * 2.0f &&
+                               avail.y > size.y + pad.y * 2.0f + (gap + button.y) * 2.0f;
             drawList->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y),
                                     IM_COL32(20, 20, 20, 200), Theme::dpi(3.0f));
             drawList->AddText(at, IM_COL32(235, 235, 235, 255), notice);
             UIProbe::rect("game.noCameraNotice", at.x, at.y, at.x + size.x, at.y + size.y);
+            overlays.reserve(ImVec2(std::min(at.x - pad.x, at.x + (size.x - button.x) * 0.5f), at.y - pad.y),
+                             ImVec2(std::max(at.x + size.x + pad.x, at.x + (size.x + button.x) * 0.5f), at.y + size.y + pad.y + (offer ? gap + button.y : 0.0f)));
+            if (offer) {
+                ImGui::SetCursorScreenPos(ImVec2(std::floor(canvasMin.x + (avail.x - button.x) * 0.5f), at.y + size.y + gap));
+                if (ImGui::Button(createLabel)) createMainCamera(*sceneProject);
+            }
         }
 
         if (message) {
@@ -1857,15 +1977,11 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         TextEntryTraits chipTraits;
         bool chipKeyboardOpen = false;
         if (running && sceneProject->playState == ScenePlayState::PLAYING && Engine::getTextEntryFocus(chipTraits, chipKeyboardOpen)) {
-            const std::string chip = keyboardChipText(chipTraits);
-            const ImVec2 size = ImGui::CalcTextSize(chip.c_str());
-            const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 4.0f));
-            const ImVec2 chipMin(areaMin.x + (areaSize.x - size.x) * 0.5f - pad.x, areaMin.y + areaSize.y - size.y - pad.y * 2.0f - Theme::dpi(8.0f));
-            const ImVec2 chipMax(chipMin.x + size.x + pad.x * 2.0f, chipMin.y + size.y + pad.y * 2.0f);
-            overKeyboardChip = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(chipMin, chipMax);
-            drawList->AddRectFilled(chipMin, chipMax, overKeyboardChip ? IM_COL32(45, 45, 45, 230) : IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
-            drawList->AddText(ImVec2(chipMin.x + pad.x, chipMin.y + pad.y), IM_COL32(235, 235, 235, 255), chip.c_str());
-            UIProbe::rect("game.keyboardChip", chipMin.x, chipMin.y, chipMax.x, chipMax.y);
+            if (const auto rect = drawOverlayText(drawList, overlays, OverlayAnchor::BottomCentre, keyboardChipText(chipTraits), IM_COL32(235, 235, 235, 255))) {
+                overKeyboardChip = ImGui::IsWindowHovered() && rect->contains(ImGui::GetMousePos());
+                if (overKeyboardChip) drawList->AddRect(rect->min, rect->max, IM_COL32(235, 235, 235, 160), Theme::dpi(4.0f));
+                UIProbe::rect("game.keyboardChip", rect->min.x, rect->min.y, rect->max.x, rect->max.y);
+            }
             if (overKeyboardChip) {
                 ImGui::SetTooltip("Click to copy the keyboard's traits as JSON");
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
@@ -1876,7 +1992,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
         bool hovered = ImGui::IsWindowHovered() && !overKeyboardChip;
         if (running && sceneProject && sceneProject->scene) {
             // a Ctrl+click on the material colours reads the collider there, and is not the game's
-            if (drawPhysicsMaterialOverlay(sceneProject, imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y),
+            if (drawPhysicsMaterialOverlay(sceneProject, overlays, imageMin, ImVec2(imageMin.x + imageSize.x, imageMin.y + imageSize.y),
                                            ImVec2(engineScale.x / zoom, engineScale.y / zoom), hovered)) {
                 hovered = false;
             }
@@ -1902,50 +2018,61 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             playInput->release(sceneId);
         }
         // (a replay's bar sits there, and its banner says the same)
-        if (!inputBlockedReason.empty() && running && !recordinput::RecordInput::get().transportShown()) {
-            const ImVec2 pad(Theme::dpi(8.0f), Theme::dpi(4.0f));
-            const ImVec2 textSize = ImGui::CalcTextSize(inputBlockedReason.c_str());
-            const ImVec2 bannerMin(areaMin.x, areaMin.y + areaSize.y - textSize.y - pad.y * 2.0f);
-            drawList->AddRectFilled(bannerMin, ImVec2(areaMin.x + areaSize.x, areaMin.y + areaSize.y), IM_COL32(20, 20, 20, 220));
-            drawList->AddText(ImVec2(bannerMin.x + pad.x, bannerMin.y + pad.y), IM_COL32(255, 200, 80, 255), inputBlockedReason.c_str());
+        if (!inputBlockedReason.empty() && running && !recordinput::RecordInput::get().transportShown())
+            drawOverlayText(drawList, overlays, OverlayAnchor::BottomLeft, inputBlockedReason, IM_COL32(255, 200, 80, 255), IM_COL32(20, 20, 20, 220));
+
+        // Play, unmistakable: a frame round the view, and a word while the game stands still. Only
+        // here: the game's image (screenshots, recordings) has none of it
+        if (running) {
+            const bool paused = sceneProject->playState == ScenePlayState::PAUSED;
+            drawPlayFrame(drawList, canvasMin, canvasMax, paused);
+            if (paused) drawOverlayText(drawList, overlays, OverlayAnchor::TopCentre, ICON_FA_PAUSE "  Paused", IM_COL32(255, 200, 80, 255));
         }
 
         // the replay bar after every overlay of the canvas: a child window's background goes into
         // the canvas's draw list when it begins, so an overlay drawn later (the audio capture's
         // notice at the same corner) would show through the gaps between its widgets
-        drawReplayBar(areaMin, areaSize);
+        drawReplayBar(replayBarTop);
 
         if (settings.showStats) {
-            drawStats(areaMin, ImVec2(areaMin.x + areaSize.x, areaMin.y + areaSize.y), sceneProject);
+            drawStats(overlays, sceneProject);
         }
     }
     ImGui::EndChild();
 }
 
-void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
+float editor::GameWindow::reserveReplayBar(ViewOverlays& overlays) const {
+    if (!recordinput::RecordInput::get().transportShown()) return 0.0f;
+    const float top = overlays.max().y - std::max(replayBarHeight, ImGui::GetFrameHeight() + ImGui::GetStyle().WindowPadding.y * 2.0f);
+    overlays.reserve(ImVec2(overlays.min().x, top), overlays.max());
+    return top;
+}
+
+void editor::GameWindow::drawReplayBar(float top) {
     recordinput::RecordInput& replay = recordinput::RecordInput::get();
     if (!replay.transportShown()) {
         replayBarMessage.clear();
+        replayBarHeight = 0.0f;
         return;
     }
     const input::ParsedScript* script = replay.replayScript();
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float height = ImGui::GetFrameHeight() + style.WindowPadding.y * 2.0f +
-                         (replayBarMessage.empty() ? 0.0f : ImGui::GetTextLineHeightWithSpacing());
-    ImGui::SetCursorScreenPos(ImVec2(areaMin.x, areaMin.y + areaSize.y - height));
+    ImGui::SetCursorScreenPos(ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMin().x, top));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, IM_COL32(20, 20, 20, 255));
-    if (ImGui::BeginChild("##ReplayBar", ImVec2(areaSize.x, height), ImGuiChildFlags_AlwaysUseWindowPadding,
+    if (ImGui::BeginChild("##ReplayBar", ImVec2(0.0f, 0.0f), ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+        responsive::Flow row;
         const bool paused = replay.replayPaused();
-        if (ImGui::Button(paused ? ICON_FA_PLAY " Resume##ReplayBar" : ICON_FA_PAUSE " Pause##ReplayBar")) {
+        const char* pauseLabel = paused ? ICON_FA_PLAY " Resume##ReplayBar" : ICON_FA_PAUSE " Pause##ReplayBar";
+        row.nextButton(pauseLabel);
+        if (ImGui::Button(pauseLabel)) {
             if (paused) replay.resumeReplay();
             else replay.pauseReplay();
         }
-        ImGui::SameLine();
+        row.nextButton(ICON_FA_FORWARD_STEP " Step");
         ImGui::BeginDisabled(!paused);
         if (ImGui::Button(ICON_FA_FORWARD_STEP " Step##ReplayBar")) replay.stepReplay();
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        row.next(Theme::dpi(110.0f) + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Speed").x);
         ImGui::SetNextItemWidth(Theme::dpi(110.0f));
         const bool speedOpen = ImGui::BeginCombo("Speed##ReplayBar", recordinput::speedName(replay.speed()));
         // BeginCombo reports no item to the test engine: find_ui_item finds Speed through this
@@ -1961,11 +2088,12 @@ void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        const bool hasMarkers = script && !script->header.markers.empty();
+        row.next(Theme::dpi(130.0f) + (hasMarkers ? textfit::buttonWidth(ICON_FA_BOOKMARK) : 0.0f));
         ImGui::SetNextItemWidth(Theme::dpi(130.0f));
         const bool entered = ImGui::InputTextWithHint("##ReplayRunToField", "frame or marker", replayRunTo, sizeof(replayRunTo),
                                                       ImGuiInputTextFlags_EnterReturnsTrue);
-        if (script && !script->header.markers.empty()) {
+        if (hasMarkers) {
             ImGui::SameLine(0.0f, 0.0f);
             if (ImGui::Button(ICON_FA_BOOKMARK "##ReplayMarkers")) ImGui::OpenPopup("##ReplayMarkerList");
             if (ImGui::IsItemHovered()) ImGui::SetTooltip("Markers");
@@ -1978,29 +2106,31 @@ void editor::GameWindow::drawReplayBar(ImVec2 areaMin, ImVec2 areaSize) {
                 ImGui::EndPopup();
             }
         }
-        ImGui::SameLine();
+        row.nextButton("Run To Frame");
         if (ImGui::Button("Run To Frame##ReplayBar") || entered) {
             std::string error;
             replayBarMessage = replay.runTo(replayRunTo, error) ? std::string() : error;
         }
-        ImGui::SameLine();
+        row.nextCheckbox("Pause At Divergence");
         bool pauseAtDivergence = replay.pauseOnDivergence();
         if (ImGui::Checkbox("Pause At Divergence##ReplayBar", &pauseAtDivergence)) replay.setPauseOnDivergence(pauseAtDivergence);
-        ImGui::SameLine();
         std::string where = "frame " + std::to_string(std::max<int64_t>(replay.replayFrame(), 0)) + "/" +
                             std::to_string(script ? script->lastFrame() : 0);
         if (replay.pausedAtLastPause()) {
             const recordinput::PauseReport& pause = *replay.lastPause();
             where += "  \xc2\xb7  paused: " + pause.reason + (pause.marker.empty() ? std::string() : " " + pause.marker);
         }
-        ImGui::TextDisabled("%s", where.c_str());
-        if (!replayBarMessage.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", replayBarMessage.c_str());
+        row.nextText(where.c_str());
+        ImGui::AlignTextToFramePadding();
+        textfit::wrappedDisabled(where.c_str());
+        if (!replayBarMessage.empty()) textfit::wrappedColored(Theme::Colors::WarningText, replayBarMessage.c_str());
     }
     ImGui::EndChild();
+    replayBarHeight = ImGui::GetItemRectSize().y;
     ImGui::PopStyleColor();
 }
 
-bool editor::GameWindow::drawPhysicsMaterialOverlay(SceneProject* sceneProject, ImVec2 imageMin, ImVec2 imageMax, ImVec2 inputScale, bool hovered) {
+bool editor::GameWindow::drawPhysicsMaterialOverlay(SceneProject* sceneProject, ViewOverlays& overlays, ImVec2 imageMin, ImVec2 imageMax, ImVec2 inputScale, bool hovered) {
     if (!Physics::isDebugDraw() || Physics::getDebugDrawColor() != PhysicsDebugColor::PHYSICS_MATERIAL) {
         physicsReadout.clear();
         return false;
@@ -2038,20 +2168,30 @@ bool editor::GameWindow::drawPhysicsMaterialOverlay(SceneProject* sceneProject, 
     }
     const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 4.0f));
     const float line = ImGui::GetTextLineHeightWithSpacing();
-    float widest = ImGui::CalcTextSize("Physics Materials (Ctrl+click: read)").x;
-    for (const auto& entry : legend) widest = std::max(widest, ImGui::CalcTextSize(entry.first.empty() ? "(none)" : entry.first.c_str()).x + line);
-    const ImVec2 boxMin(imageMin.x + Theme::dpi(8.0f), imageMin.y + Theme::dpi(8.0f));
-    const ImVec2 boxMax(boxMin.x + widest + pad.x * 2.0f, boxMin.y + line * (float)(legend.size() + 1) + pad.y * 2.0f);
-    drawList->AddRectFilled(boxMin, boxMax, IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
-    drawList->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(235, 235, 235, 255), "Physics Materials (Ctrl+click: read)");
-    for (size_t i = 0; i < legend.size(); i++) {
-        const ImVec2 at(boxMin.x + pad.x, boxMin.y + pad.y + line * (float)(i + 1));
-        const Vector4& c = legend[i].second;
-        drawList->AddRectFilled(ImVec2(at.x, at.y + line * 0.2f), ImVec2(at.x + line * 0.6f, at.y + line * 0.8f),
-                                ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1.0f)));
-        drawList->AddText(ImVec2(at.x + line, at.y), IM_COL32(220, 220, 220, 255), legend[i].first.empty() ? "(none)" : legend[i].first.c_str());
+    const float room = overlays.maxWidth() - pad.x * 2.0f;
+    std::vector<std::string> names;
+    const std::string title = textfit::line("Physics Materials (Ctrl+click: read)", room);
+    float widest = ImGui::CalcTextSize(title.c_str()).x;
+    for (const auto& entry : legend) {
+        // the file name when the path does not fit
+        names.push_back(entry.first.empty() ? std::string("(none)") : responsive::middle(entry.first, room - line));
+        widest = std::max(widest, ImGui::CalcTextSize(names.back().c_str()).x + line);
     }
-    UIProbe::rect("game.physicsMaterialLegend", boxMin.x, boxMin.y, boxMax.x, boxMax.y);
+    const ImVec2 boxSize(widest + pad.x * 2.0f, line * (float)(legend.size() + 1) + pad.y * 2.0f);
+    if (const auto at = overlays.place(OverlayAnchor::TopLeft, boxSize)) {
+        const ImVec2 boxMin = *at;
+        const ImVec2 boxMax(boxMin.x + boxSize.x, boxMin.y + boxSize.y);
+        drawList->AddRectFilled(boxMin, boxMax, IM_COL32(20, 20, 20, 210), Theme::dpi(3.0f));
+        drawList->AddText(ImVec2(boxMin.x + pad.x, boxMin.y + pad.y), IM_COL32(235, 235, 235, 255), title.c_str());
+        for (size_t i = 0; i < legend.size(); i++) {
+            const ImVec2 row(boxMin.x + pad.x, boxMin.y + pad.y + line * (float)(i + 1));
+            const Vector4& c = legend[i].second;
+            drawList->AddRectFilled(ImVec2(row.x, row.y + line * 0.2f), ImVec2(row.x + line * 0.6f, row.y + line * 0.8f),
+                                    ImGui::ColorConvertFloat4ToU32(ImVec4(c.x, c.y, c.z, 1.0f)));
+            drawList->AddText(ImVec2(row.x + line, row.y), IM_COL32(220, 220, 220, 255), names[i].c_str());
+        }
+        UIProbe::rect("game.physicsMaterialLegend", boxMin.x, boxMin.y, boxMax.x, boxMax.y);
+    }
 
     bool consumed = false;
     const ImVec2 mouse = ImGui::GetMousePos();
@@ -2105,7 +2245,8 @@ bool editor::GameWindow::drawPhysicsMaterialOverlay(SceneProject* sceneProject, 
     }
     if (!physicsReadout.empty()) {
         const ImVec2 size = ImGui::CalcTextSize(physicsReadout.c_str());
-        const ImVec2 at(physicsReadoutAt.x + Theme::dpi(12.0f), physicsReadoutAt.y + Theme::dpi(12.0f));
+        const ImVec2 at = responsive::keepInside(ImVec2(physicsReadoutAt.x + Theme::dpi(12.0f), physicsReadoutAt.y + Theme::dpi(12.0f)),
+                                                 ImVec2(size.x + pad.x, size.y + pad.y), ImVec2(overlays.min().x + pad.x, overlays.min().y + pad.y), overlays.max());
         drawList->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y), IM_COL32(20, 20, 20, 230),
                                 Theme::dpi(3.0f));
         drawList->AddText(at, IM_COL32(235, 235, 235, 255), physicsReadout.c_str());
@@ -2121,160 +2262,65 @@ float editor::GameWindow::statsFrameRate(bool playing, bool paused, float editor
     return editorFps;
 }
 
-void editor::GameWindow::drawStats(ImVec2 imageMin, ImVec2 imageMax, const SceneProject* sceneProject) {
-    const Engine::FrameStats& frameStats = Engine::getFrameStats();
+void editor::GameWindow::drawStats(ViewOverlays& overlays, const SceneProject* sceneProject) {
     // the view's vertices and detail levels (spec S54 R12): the frame while playing, else the Game view's own
     const bool playing = project && project->isPlaySessionActive();
-    const bool paused = playing && sceneProject && sceneProject->playState == ScenePlayState::PAUSED;
-    const float fps = statsFrameRate(playing, paused, ImGui::GetIO().Framerate, playedFrameRate);
-    const float ms = fps > 0.0f ? 1000.0f / fps : 0.0f;
+    Scene* scene = sceneProject ? sceneProject->scene : nullptr;
+    RenderSystem* render = scene ? scene->getSystem<RenderSystem>().get() : nullptr;
 
-    char lines[18][112];
-    int lineCount = 5;
-    const RenderStats viewStats = SystemRender::getRenderStats(playing ? SystemRender::FRAME_STATS_FRAME : GAME_VIEW_ID);
-    RenderSystem* render = (sceneProject && sceneProject->scene) ? sceneProject->scene->getSystem<RenderSystem>().get() : nullptr;
+    GameStatsInput in;
+    in.paused = playing && sceneProject && sceneProject->playState == ScenePlayState::PAUSED;
+    in.fps = statsFrameRate(playing, in.paused, ImGui::GetIO().Framerate, playedFrameRate);
+    in.frame = Engine::getFrameStats();
+    in.render = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
     const LodFrameStats lod = !render ? LodFrameStats() : (playing ? render->getLodStats() : render->getViewLodStats(GAME_VIEW_ID));
-    std::vector<std::string> meshLines;
-    appendMeshStatsLines(meshLines, playing ? frameStats.vertices : viewStats.vertices, lod, sceneProject && sceneProject->scene && sceneProject->scene->isMeshLodEnabled());
-    snprintf(lines[0], sizeof(lines[0]), "Statistics");
-    snprintf(lines[1], sizeof(lines[1]), "Graphics: %.1f FPS (%.1f ms)%s", fps, ms, paused ? "  (paused)" : "");
-    snprintf(lines[2], sizeof(lines[2]), "Draw calls: %u   SetPass calls: %u   Tris: %llu", frameStats.drawCalls, frameStats.setPassCalls,
-             (unsigned long long)frameStats.triangles);
-    snprintf(lines[3], sizeof(lines[3]), "Screen: %dx%d", width, height);
-    // Engine.targetFrameRate / vSyncCount of the playing game (-1: the platform's rate)
-    const int targetFps = Engine::getTargetFrameRate();
-    if (targetFps > 0) {
-        snprintf(lines[4], sizeof(lines[4]), "Target: %d fps  VSync: %d", targetFps, Engine::getVSyncCount());
-    } else {
-        snprintf(lines[4], sizeof(lines[4]), "Target: default  VSync: %d", Engine::getVSyncCount());
-    }
-    // the main view's and the shadow maps' share (S55 R7), and what GPU Instancing and the visible
-    // lists saved (Unity's "Saved by batching")
-    const RenderStats renderStats = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
-    snprintf(lines[lineCount], sizeof(lines[lineCount]), "Main: %u draws, %llu tris  Shadows: %u draws, %llu tris", renderStats.mainDraws,
-             (unsigned long long)renderStats.mainTriangles, renderStats.shadowDraws, (unsigned long long)renderStats.shadowTriangles);
-    lineCount++;
-    // every draw of several instances (instanced meshes, VAT crowds, the batches); saved: by the batches
-    snprintf(lines[lineCount], sizeof(lines[lineCount]), "Instanced: %u draws, %u instances (saved %u)  Visible: %u  Culled: %u",
-             frameStats.instancedDraws, frameStats.instancedInstances,
-             renderStats.batchedInstances > renderStats.instancedDraws ? renderStats.batchedInstances - renderStats.instancedDraws : 0u,
-             renderStats.visible, renderStats.culled);
-    lineCount++;
-    // the frame's CPU time, and its GPU time while something times the passes (the Profiler)
+    appendMeshStatsLines(in.meshLines, playing ? in.frame.vertices : SystemRender::getRenderStats(GAME_VIEW_ID).vertices, lod,
+                         scene && scene->isMeshLodEnabled());
+    in.width = width;
+    in.height = height;
+    in.targetFps = Engine::getTargetFrameRate();
+    in.vSyncCount = Engine::getVSyncCount();
     const FrameTimeSample frameTime = FrameTimes::latest();
     if (frameTime.frame > 0) {
-        float gpuMs = -1.0f;
+        in.cpuMs = frameTime.cpuMs;
         for (size_t i = FrameTimes::size(); i-- > 0 && FrameTimes::size() - i <= 8;) {
             if (FrameTimes::at(i).gpuMs >= 0.0f) {
-                gpuMs = FrameTimes::at(i).gpuMs;
+                in.gpuMs = FrameTimes::at(i).gpuMs;
                 break;
             }
         }
-        if (gpuMs >= 0.0f)
-            snprintf(lines[lineCount], sizeof(lines[lineCount]), "CPU %.2f ms  GPU %.2f ms", frameTime.cpuMs, gpuMs);
-        else
-            snprintf(lines[lineCount], sizeof(lines[lineCount]), "CPU %.2f ms", frameTime.cpuMs);
-        lineCount++;
     }
-    // the main thread's own CPU per frame over the last full second (its thread clock: without
-    // the waits CPU above includes), and the Performance sampler's window while it samples
     PerfSampler::watchThreadCpu();
-    const double threadCpu = PerfSampler::mainThreadCpuMsLastSecond();
-    if (threadCpu >= 0.0)
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "Main Thread CPU: %.2f ms", threadCpu);
-    else
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "Main Thread CPU: measuring...");
-    lineCount++;
-    if (PerfSampler::isSampling()) {
-        const PerfSummary perf = PerfSampler::summary();
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "Sampling: %.0f s \xC2\xB7 p50 %.0f fps \xC2\xB7 p10 %.0f fps", perf.seconds, perf.fpsP50,
-                 perf.fpsP10);
-        lineCount++;
-    }
-    if (const DeviceProfile* device = Platform::getSimulation().device) {
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "Device: %s, %s", device->name,
-                 PlatformRules::orientationName(Platform::getSimulation().orientation));
-        lineCount++;
-    }
-    // the Device Tier in effect and the thermal response (S56)
-    {
-        const char* tier = Device::isTierApplied() ? DeviceNames::tierLabel(Device::getTier()) : "Auto (none applied)";
-        const ThermalState response = QualityResolver::getThermalResponse();
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "Device tier: %s (%s)  Thermal: %s%s", tier,
-                 DeviceNames::groupLabel(QualityResolver::getPlatformGroup()), DeviceNames::thermalLabel(Device::getThermalState()),
-                 response >= ThermalState::Serious ? ", responding" : "");
-        lineCount++;
-    }
-    // Screen.safeArea, canvas units
+    in.mainThreadCpuMs = PerfSampler::mainThreadCpuMsLastSecond();
+    if (PerfSampler::isSampling()) in.sampling = PerfSampler::summary();
+    if (const DeviceProfile* device = Platform::getSimulation().device)
+        in.device = std::string(device->name) + ", " + PlatformRules::orientationName(Platform::getSimulation().orientation);
+    in.deviceTier = std::string(Device::isTierApplied() ? DeviceNames::tierLabel(Device::getTier()) : "Auto (none applied)") + " (" +
+                    DeviceNames::groupLabel(QualityResolver::getPlatformGroup()) + ")  Thermal: " + DeviceNames::thermalLabel(Device::getThermalState()) +
+                    (QualityResolver::getThermalResponse() >= ThermalState::Serious ? ", responding" : "");
     const Rect safe = Screen::getSafeArea();
-    snprintf(lines[lineCount], sizeof(lines[lineCount]), "Safe area: %g,%g %gx%g", std::round(safe.getX()), std::round(safe.getY()),
-             std::round(safe.getWidth()), std::round(safe.getHeight()));
-    lineCount++;
-    // Dynamic Batching (Unity's Stats: Batches, Saved by batching) of the scene's last frame in the
-    // view the game draws
-    if (render){
-        // (the game's own frame while it plays, else the Game view's)
-        const RenderSystem::BatchFrame* batching = render->getBatchFrame(playing ? SystemRender::FRAME_STATS_FRAME : GAME_VIEW_ID);
-        if (batching && batching->stats.enabled){
-            snprintf(lines[lineCount], sizeof(lines[lineCount]), "Batches: %u   Saved by batching: %u", batching->stats.batches,
-                     batching->stats.savedByBatching());
-            lineCount++;
-        }
+    in.safeArea[0] = std::round(safe.getX());
+    in.safeArea[1] = std::round(safe.getY());
+    in.safeArea[2] = std::round(safe.getWidth());
+    in.safeArea[3] = std::round(safe.getHeight());
+    // (the game's own frame while it plays, else the Game view's)
+    if (const RenderSystem::BatchFrame* batching = render ? render->getBatchFrame(playing ? SystemRender::FRAME_STATS_FRAME : GAME_VIEW_ID) : nullptr) {
+        if (batching->stats.enabled) in.batching = batching->stats;
     }
-    // Culling Groups and Simulation Culling, when the scene has any
-    if (sceneProject && sceneProject->scene) {
-        if (auto culling = sceneProject->scene->findSystem<CullingSystem>()) {
-            const CullingSystem::Stats c = culling->getStats();
-            if (c.groups > 0) {
-                snprintf(lines[lineCount], sizeof(lines[lineCount]), "Culling groups: %u (%u spheres, %u visible)", c.groups, c.spheres, c.visible);
-                lineCount++;
-            }
-            if (c.components > 0) {
-                snprintf(lines[lineCount], sizeof(lines[lineCount]), "Simulation: %u full, %u reduced, %u culled (%u ground)  Script updates skipped: %u",
-                         c.full, c.reduced, c.culled, c.groundNotLoaded, c.scriptUpdatesSkipped);
-                lineCount++;
-            }
-        }
+    if (scene) {
+        if (auto culling = scene->findSystem<CullingSystem>()) in.culling = culling->getStats();
+        UIDocumentSystem* documents = scene->getSystem<UIDocumentSystem>().get();
+        if (documents && documents->hasDocuments()) in.htmlUi = documents->getRenderStats();
     }
-    // the scene's HTML UI documents (their offscreen passes are not in the counters above)
-    UIDocumentSystem* documents = (sceneProject && sceneProject->scene) ? sceneProject->scene->getSystem<UIDocumentSystem>().get() : nullptr;
-    if (documents && documents->hasDocuments()) {
-        const HtmlUIRenderStats& ui = documents->getRenderStats();
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "HTML UI: %u passes, %u draws (%u merged), %u instances", ui.passes,
-                 ui.drawCalls, ui.runsMerged, ui.instancesDrawn);
-        lineCount++;
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "HTML UI: %u stencil draws, glyph atlas %.1f MiB", ui.stencilDraws,
-                 (double)ui.atlasBytes / (1024.0 * 1024.0));
-        lineCount++;
-        // S92: frames kept unchanged (no pass), the layer result cache and the composite's area
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "HTML UI: %s, %ux MSAA, cache %u hits %.1f MiB, composite %.2f MP",
-                 ui.framesKept ? "kept" : "drawn", ui.samples, ui.layerCacheHits, (double)ui.layerCacheBytes / (1024.0 * 1024.0),
-                 (double)ui.compositePixels / 1.0e6);
-        lineCount++;
-    }
-
-    // the spatial queries and raycasts of the last frame, when any ran
     const uint64_t queryTotal = Physics::getQueryCount();
     const uint64_t queryHitTotal = Physics::getQueryHitCount();
-    const uint64_t frameQueries = queryTotal - statsQueryTotal;
-    const uint64_t frameQueryHits = queryHitTotal - statsQueryHitTotal;
+    in.physicsQueries = queryTotal - statsQueryTotal;
+    in.physicsQueryHits = queryHitTotal - statsQueryHitTotal;
     statsQueryTotal = queryTotal;
     statsQueryHitTotal = queryHitTotal;
-    if (frameQueries > 0 && lineCount < 16) {
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "Physics queries: %llu (%llu hits)", (unsigned long long)frameQueries,
-                 (unsigned long long)frameQueryHits);
-        lineCount++;
-    }
+    if (playing && ::jasperengine::pixelart::HitStop::isActive()) in.hitStop = ::jasperengine::pixelart::HitStop::getRemaining();
 
-    // S48: the game frozen by a hit-stop, and for how long still
-    if (playing && ::jasperengine::pixelart::HitStop::isActive() && lineCount < 18) {
-        snprintf(lines[lineCount], sizeof(lines[lineCount]), "HIT STOP %.2f s", ::jasperengine::pixelart::HitStop::getRemaining());
-        lineCount++;
-    }
-
-    std::vector<std::string> all(lines, lines + lineCount);
-    // after "Draw calls: ... Tris: ..."
-    all.insert(all.begin() + 3, meshLines.begin(), meshLines.end());
+    std::vector<std::string> all = gameStatsLines(in);
     // game-ui-localization.md R31: this Play's localisation misses; a click opens the window on them
     size_t missLine = all.size();
     if (playing && Localization::isActive()) {
@@ -2282,30 +2328,28 @@ void editor::GameWindow::drawStats(ImVec2 imageMin, ImVec2 imageMax, const Scene
         for (const Localization::Miss& miss : Localization::getMisses()) misses += miss.count;
         all.push_back("Localization: " + std::to_string(misses) + " misses (click: Localization Tables)");
     }
-    const ImVec2 textMin = drawStatsBox(ImGui::GetWindowDrawList(), imageMin, imageMax, all);
+    const std::vector<ImVec2> starts = drawStatsBox(ImGui::GetWindowDrawList(), overlays, all, GAME_STATS_SUMMARY);
     // the Main Thread CPU and Sampling rows as items find_ui_item reports (drawn text is no item;
     // these take no input)
-    const float lineHeight = ImGui::GetTextLineHeightWithSpacing();
     ImGuiContext& g = *GImGui;   // (IMGUI_TEST_ENGINE_ITEM_INFO reads it)
     (void)g;
-    for (size_t i = 0; i < all.size(); i++) {
+    for (size_t i = 0; i < starts.size(); i++) {
         const char* label = all[i].rfind("Main Thread CPU", 0) == 0 ? "Main Thread CPU##stats"
                             : all[i].rfind("Sampling", 0) == 0     ? "Sampling##stats"
                                                                    : nullptr;
         if (!label)
             continue;
-        const ImVec2 min(textMin.x, textMin.y + lineHeight * (float)i);
+        const ImVec2 min = starts[i];
         const ImRect rect(min, ImVec2(min.x + ImGui::CalcTextSize(all[i].c_str()).x, min.y + ImGui::GetTextLineHeight()));
         const ImGuiID id = ImGui::GetID(label);
         if (ImGui::ItemAdd(rect, id, nullptr, ImGuiItemFlags_NoNav))
             IMGUI_TEST_ENGINE_ITEM_INFO(id, label, 0);
     }
-    if (missLine < all.size() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        // the misses line, from drawStatsBox's text origin (one text line each)
-        const ImVec2 min(textMin.x, textMin.y + lineHeight * (float)missLine);
+    if (missLine < starts.size() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        const ImVec2 min = starts[missLine];
         const ImVec2 mouse = ImGui::GetMousePos();
         if (mouse.x >= min.x && mouse.x <= min.x + ImGui::CalcTextSize(all[missLine].c_str()).x &&
-            mouse.y >= min.y && mouse.y < min.y + lineHeight) {
+            mouse.y >= min.y && mouse.y < min.y + ImGui::GetTextLineHeightWithSpacing()) {
             Backend::getApp().getLocalizationTablesWindow()->openMisses();
         }
     }

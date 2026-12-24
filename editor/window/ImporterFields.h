@@ -25,6 +25,19 @@ namespace jasperengine::editor {
         void set(YAML::Node& root, const std::string& key, const YAML::Node& value);   // a null value removes it
         void leaves(const YAML::Node& node, const std::string& prefix, std::set<std::string>& out);
         std::string dump(const YAML::Node& node);
+
+        // An importer's rows scroll over a footer that stays in view: beginBody, everything the
+        // importer draws, endBody, footer. `key` names what is inspected (its scroll is its own)
+        void beginBody(const std::string& key, const char* note = nullptr);
+        void endBody();
+        enum class Footer { None, Revert, Apply };
+        // Revert and Apply at its right end, as Unity's (Revert also while `enabled` is off: it only
+        // drops the edits); `note` says why Apply waits ("Stop Play to
+        // apply import settings"), or null (the same as beginBody's); `probe` names the buttons for
+        // the UI probe ("<probe>.revert", "<probe>.apply")
+        Footer footer(bool pending, bool enabled = true, const char* note = nullptr, const char* probe = nullptr);
+        // the first lines of an importer: the file (or how many), and what this is
+        void title(const char* icon, const std::string& name, const char* kind);
     }
 
     // The working copy of the first selected file's section, with the edits of the selection

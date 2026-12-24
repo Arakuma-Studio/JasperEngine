@@ -8,6 +8,9 @@
 // text no key produced and this Play's misses.
 
 #include "InspectorWindow.h"
+#include "util/TextFit.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "Project.h"
 #include "Theme.h"
 #include "command/CommandHandle.h"
@@ -52,19 +55,13 @@ namespace {
 void editor::InspectorWindow::drawTextLocalizationRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities) {
     const TextComponent& text = sceneProject->scene->getComponent<TextComponent>(entities[0]);
     beginTable(cpType, getLabelSize("Localization Key"), "localization");
-    ImGui::TableNextRow();
-    ImGui::TableSetColumnIndex(0);
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Localization Key");
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("A String Table key (ns.key): in Play and games the text shows its message in the game language; "
-                          "Text stays the fallback and what the scene saves.");
-    }
-    ImGui::TableSetColumnIndex(1);
+    inspectorrow::row("Localization Key", inspectorrow::need(inspectorrow::Field::Object),
+                      "A String Table key (ns.key): in Play and games the text shows its message in the game language; "
+                      "Text stays the fallback and what the scene saves.");
 
     char buffer[128];
     std::snprintf(buffer, sizeof(buffer), "%s", text.localizationKey.c_str());
-    const float pickWidth = ImGui::GetFrameHeight() * 1.6f;
+    const float pickWidth = textfit::buttonWidth(ICON_FA_LANGUAGE);
     ImGui::SetNextItemWidth(-pickWidth - ImGui::GetStyle().ItemSpacing.x);
     ImGui::InputTextWithHint("##textLocalizationKey", "ui.menu.play", buffer, sizeof(buffer));
     UIProbe::item("text.localizationKey");
@@ -81,11 +78,13 @@ void editor::InspectorWindow::drawTextLocalizationRows(ComponentType cpType, Sce
     }
     ImGui::SetItemTooltip("Pick a key of the project's String Tables");
     if (ImGui::BeginPopup("##textLocalizationKeys")) {
-        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+        // no wider than the screen
+        const float listWidth = std::min(Theme::dpi(420.0f), ImGui::GetMainViewport()->WorkSize.x - Theme::dpi(40.0f));
+        ImGui::SetNextItemWidth(listWidth);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         ImGui::InputTextWithHint("##textLocalizationSearch", "Search keys and texts", localizationKeySearch, sizeof(localizationKeySearch));
-        if (localizationKeys.empty()) ImGui::TextDisabled("No String Tables: Create > Localization > String Table.");
-        ImGui::BeginChild("##textLocalizationList", ImVec2(Theme::dpi(420.0f), Theme::dpi(220.0f)));
+        if (localizationKeys.empty()) inspectornotes::dim("No String Tables: Create > Localization > String Table.");
+        ImGui::BeginChild("##textLocalizationList", ImVec2(listWidth, Theme::dpi(220.0f)));
         int shown = 0;
         for (const auto& [key, source] : localizationKeys) {
             if (!ilContains(key, localizationKeySearch) && !ilContains(source, localizationKeySearch)) continue;
@@ -117,16 +116,16 @@ void editor::InspectorWindow::drawTextLocalizationRows(ComponentType cpType, Sce
         }
         const bool found = std::any_of(localizationKeys.begin(), localizationKeys.end(), [&](const auto& k) { return k.first == text.localizationKey; });
         if (!found) {
-            ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " missing: no String Table has %s", text.localizationKey.c_str());
+            inspectornotes::colored(ImVec4(0.95f, 0.45f, 0.35f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " missing: no String Table has %s", text.localizationKey.c_str());
         }
     }
 }
 
 void editor::InspectorWindow::drawUIDocumentLocalization(SceneProject* sceneProject, Entity entity) {
     if (!project->isAnyScenePlaying() || !Localization::isActive()) return;
-    if (!ImGui::CollapsingHeader("Localization##uidocument_l10n")) return;
+    if (!Theme::foldoutHeader("Localization##uidocument_l10n")) return;
     const jasperengine::htmlui::HtmlL10n::DocumentReport report = jasperengine::htmlui::HtmlL10n::reportOf(sceneProject->scene, entity);
-    ImGui::Text("Language %s: %zu keyed elements, %zu literal texts, %zu misses", report.language.c_str(), report.keyed, report.literal.size(),
+    ImGui::TextWrapped("Language %s: %zu keyed elements, %zu literal texts, %zu misses", report.language.c_str(), report.keyed, report.literal.size(),
                 report.missing.size());
     const ImVec4 warning(0.95f, 0.70f, 0.20f, 1.0f);
     size_t shown = 0;

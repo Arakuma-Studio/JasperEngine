@@ -31,6 +31,10 @@ namespace jasperengine::editor {
         bool isOpen() const { return windowOpen; }
         bool isFocused() const { return windowFocused; }
 
+        // the table's columns, in order (sortRows: a click on a header)
+        enum class Column { Clip, Source, Length, Tracks, Keys, Memory, MaxError, Users, Loaded };
+        static void sortRows(std::vector<anim::ClipStatRow>& rows, Column column, bool descending);
+
     private:
         struct Scan {
             std::atomic<bool> cancel{false};
@@ -47,6 +51,8 @@ namespace jasperengine::editor {
         bool focusRequested = false;
         std::shared_ptr<Scan> scan;
         std::vector<anim::ClipStatRow> rows;
+        Column sortColumn = Column::Memory;
+        bool sortDescending = true;
         std::vector<std::string> notes;
         int scope = 0;      // 0 Project, 1 Open scenes
         int filter = 0;     // ClipStatFilter

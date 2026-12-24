@@ -50,6 +50,10 @@ namespace {
         return extension;
     }
 
+    bool bundleIsDocument(const std::string& extension) {
+        return extension == ".html" || extension == ".htm" || extension == ".rml";
+    }
+
     bool bundleIsCppSource(const std::string& extension) {
         return extension == ".cpp" || extension == ".h" || extension == ".hpp" || extension == ".cc" || extension == ".cxx" ||
                extension == ".c" || extension == ".hh" || extension == ".inl";
@@ -412,8 +416,10 @@ namespace {
                 }
             }
         }
-        if (extension == ".lua") {
-            const std::string text = readText(path);
+        // a script's Lua, or what a document holds in <script type="text/lua">
+        const bool document = bundleIsDocument(extension);
+        const std::string text = document ? TextReferences::inlineLua(readText(path)) : extension == ".lua" ? readText(path) : std::string();
+        if (!text.empty()) {
             for (const TextReference& reference : TextReferences::scanLua(text)) {
                 if (reference.kind != DepEdgeKind::LuaRequire) continue;
                 std::string target = requireTarget(reference.target);
@@ -450,6 +456,9 @@ namespace {
         for (std::string& file : bitmapFontFiles(path, roots.assetsDir)) {
             out.refs.push_back({std::move(file), {path, std::string(), BundleReasonKind::BitmapFont, std::string(), 0}, BundleNeed::Hold});
         }
+        for (std::string& file : objTextureFiles(path, projectPath)) {
+            out.refs.push_back({std::move(file), {path, std::string(), depEdgeKindName(DepEdgeKind::ModelUri), std::string(), 0}, BundleNeed::Hold});
+        }
         return refsOf.emplace(path, std::move(out)).first->second;
     }
 
@@ -459,9 +468,12 @@ namespace {
         std::vector<std::pair<std::string, uint32_t>> out;
         const std::string extension = bundleExtension(path);
         auto visit = [&](const std::string& key, int line) { out.emplace_back(key, static_cast<uint32_t>(line)); };
-        if (extension == ".html" || extension == ".htm" || extension == ".rml") {
+        if (bundleIsDocument(extension)) {
             const std::string text = readText(path);
             if (text.find("data-l10n-") != std::string::npos) editor::l10n::forEachKeyReference(text, "html", visit);
+            for (const std::string& literal : TextReferences::scanStringLiterals(TextReferences::inlineLua(text), true)) {
+                if (bundleKeyShaped(literal)) out.emplace_back(literal, 0);
+            }
         } else if (extension == ".scene" || extension == ".prefab") {
             const std::string text = readText(path);
             if (text.find("localizationKey") != std::string::npos) editor::l10n::forEachKeyReference(text, "scene", visit);
@@ -559,6 +571,8 @@ namespace {
                     edge.target = ref.guid;
                     edge.targetPath = AssetIndex::toProjectRelative(roots, site.base, ref.path);
                     edge.expected = site.expected;
+                    edge.kind = site.kind;
+                    AssetIndex::followDoubledAssetsDir(database, edge);
                     const std::string target = edgeTarget(edge);
                     if (!target.empty()) add(walk, target, {std::string(), site.locator(), depEdgeKindName(site.kind), scene->name, 0}, BundleNeed::Hold);
                 });
@@ -839,9 +853,14 @@ namespace {
                 if (reached.count(file) || !(bundleUnder(file, roots.assetsDir) || bundleUnder(file, roots.luaDir))) continue;
                 const std::string extension = bundleExtension(file);
                 if (extension == ".scene" || (extension == ".lua" && isEditorOnly(file)) || !excludedBy(file).empty()) continue;
+                const auto asset = assets.find(file);
+                const AssetType type = asset == assets.end() ? AssetType::Unknown : asset->second.second;
                 if (shipAll) baseWalk.held.emplace(file, BundleReason{std::string(), std::string(), BundleReasonKind::ShipAll, std::string(), 0});
+                // with what it names: a script may load one by a path no text spells out
+                else if (type == AssetType::DataAsset || type == AssetType::Dialogue) add(baseWalk, file, {std::string(), std::string(), BundleReasonKind::NotStrippable, std::string(), 0}, BundleNeed::Optional);
                 else if (!AssetStrippingPlan::isStrippable(file, roots.assetsDir)) baseWalk.held.emplace(file, BundleReason{std::string(), std::string(), BundleReasonKind::NotStrippable, std::string(), 0});
             }
+            drain(baseWalk);
             // a table that went to base that way ships its texts from there
             for (const editor::l10n::StringTableSet& set : tables.sets) {
                 const auto owner = baseWalk.held.find(set.ownerRelative);
@@ -891,6 +910,12 @@ namespace {
                     if (!referrer.component.empty()) line += " > " + referrer.component;
                     line += "." + referrer.field + ": missing " + std::string(assetTypeName(group.expected)) + " " + group.lastPath +
                             (group.guid.isNull() ? std::string() : " (GUID " + group.guid.str() + ")");
+                    // (as a build without bundles: a path a source it does not use may have left behind)
+                    if (referrer.kind == DepEdgeKind::ComponentFile) {
+                        contents.warnings.push_back({"W-BUNDLE-MISSING-FILE", line + ", which bundle '" + contents.name +
+                                                     "' names: point the field at a file or clear it", referrer.ownerPath, 0});
+                        continue;
+                    }
                     contents.errors.push_back({"E-BUNDLE-MISSING-ASSET", line + ", which bundle '" + contents.name +
                                                    "' needs: point the reference at an asset or clear it (Window > Assets > Missing Assets)", referrer.ownerPath, 0});
                 }

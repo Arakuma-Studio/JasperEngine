@@ -514,6 +514,13 @@ namespace jasperengine::editor {
         // prefab stage: ids its prefab handed out once, its nextEntity, are never given to
         // the members of the instances nested in it)
         static void decodeSceneProjectEntities(Project* project, SceneProject* sceneProject, const YAML::Node& node, Entity reservedBelow = NULL_ENTITY);
+        // decodeSceneProjectEntities in steps, a few top-level GameObjects a frame (the cook pass,
+        // #1397): begin, each node of node["entities"] in order, end. The caller holds a
+        // WorldTransformScope on the scene around each call (none open between frames), and clears
+        // reservedEntityIds when a node throws
+        static void beginSceneProjectEntities(SceneProject* sceneProject, const YAML::Node& node, Entity reservedBelow = NULL_ENTITY);
+        static void decodeSceneProjectEntity(Project* project, SceneProject* sceneProject, const YAML::Node& entityNode);
+        static void endSceneProjectEntities(SceneProject* sceneProject);
 
         static YAML::Node encodeEditorCamera(Camera* camera, float zoom = 0.0f, float walkSpeedOffset = 0.0f);
         static void decodeEditorCamera(Camera* camera, const YAML::Node& node, float& zoom, float& walkSpeedOffset);

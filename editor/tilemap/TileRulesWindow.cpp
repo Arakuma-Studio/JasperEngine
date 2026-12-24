@@ -15,9 +15,12 @@
 #include "tilemap/TileRulesEdit.h"
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TileRulesSceneLink.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "widget/ColorField.h"
 #include "window/EditorModal.h"
+#include "window/PaneLayout.h"
 
 #include "imgui.h"
 
@@ -41,7 +44,35 @@ namespace jasperengine::editor::tileruleswindow {
 using namespace jasperengine::editor::tilemap;
 namespace fs = std::filesystem;
 
-    constexpr float kSheetZoom = 2.0f;
+    // a field with its label on the right, as wide as wanted or as the room leaves it
+    float labelledWidth(float field, const char* label) {
+        return field + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x;
+    }
+
+    float fieldFor(float wanted, const char* label) {
+        return std::clamp(ImGui::GetContentRegionAvail().x - labelledWidth(0.0f, label), Theme::dpi(40.0f), std::max(wanted, Theme::dpi(40.0f)));
+    }
+
+    // the item width that leaves room for the longest of a section's labels, all in one column
+    float widthBeside(const char* longest) {
+        return -std::min(labelledWidth(0.0f, longest), ImGui::GetContentRegionAvail().x * 0.6f);
+    }
+
+    // a dialog's previews and lists: 420 px, less on a small screen
+    float dialogWidth() {
+        return std::min(Theme::dpi(420.0f), ImGui::GetMainViewport()->WorkSize.x - responsive::em(5.0f));
+    }
+
+    // the height left for a dialog's preview: its buttons stay on the screen under it
+    float dialogPreviewHeight() {
+        const float used = ImGui::GetCursorPosY() + ImGui::GetFrameHeightWithSpacing() * 2.0f + ImGui::GetStyle().WindowPadding.y * 2.0f + responsive::em(1.0f);
+        return std::max(ImGui::GetMainViewport()->WorkSize.y - used, responsive::em(6.0f));
+    }
+
+    // text drawn by hand, cut at the pane's right edge
+    std::string fitted(const std::string& text, float left) {
+        return textfit::line(text, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - left);
+    }
 
     std::string readText(const fs::path& path) {
         std::ifstream in(path, std::ios::binary);
@@ -270,6 +301,7 @@ void TileRulesWindow::selectRule(int ruleId) {
 }
 
 void TileRulesWindow::showCoverage(TileRulesCoverageView view) {
+    showRulePane = true;
     coverage = std::move(view);
     hasCoverage = true;
 }
@@ -612,7 +644,9 @@ void TileRulesWindow::bindCommands(CommandCatalog& catalog) {
 // ---- the toolbar and the validation strip
 
 void TileRulesWindow::drawToolbar() {
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    responsive::Flow row;
+    row.next(trw::labelledWidth(Theme::dpi(180.0f), "Name"));
+    ImGui::SetNextItemWidth(trw::fieldFor(Theme::dpi(180.0f), "Name"));
     char nameBuffer[128];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", document.name.c_str());
     if (ImGui::InputText("Name##tileRulesName", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -622,40 +656,46 @@ void TileRulesWindow::drawToolbar() {
     // what the window edits, for the UI tests (on its first item, never clipped): "<asset>|<rule layer>"
     if (UIProbe::enabled() && selectedLayer >= 0 && (size_t)selectedLayer < document.layers.size())
         UIProbe::item("tileRules.editing." + assetPath + "|" + document.layers[(size_t)selectedLayer].name);
-    ImGui::SameLine();
     // R110: the coverage of the active Rule layer of this asset (the Tile Palette's, else the selection)
     uint32_t sceneId = 0;
     Entity layer = NULL_ENTITY;
     const bool hasLayer = activeRuleLayer(project, assetPath, sceneId, layer);
+    static constexpr const char* kCoverage = "Coverage of the Active Rule Layer##coverageActive";
+    row.nextButton(kCoverage);
     ImGui::BeginDisabled(!hasLayer);
-    if (ImGui::Button("Coverage of the Active Rule Layer##coverageActive")) {
+    if (textfit::button(kCoverage, ImVec2(std::min(textfit::buttonWidth(kCoverage), ImGui::GetContentRegionAvail().x), 0.0f))) {
         TileRulesCoverageView view;
         std::string error;
         if (ruleLayerCoverage(project, sceneId, layer, view, error)) showCoverage(std::move(view));
         else setNotice(error, true);
     }
     ImGui::EndDisabled();
-    if (!hasLayer) ImGui::SetItemTooltip("Select a Rule layer drawing with this asset, or make it the Tile Palette's active layer");
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", assetPath.c_str());
-    // the line is always there: a first notice must not move the lists under the pointer
-    if (noticeIsError) ImGui::TextColored(Theme::Colors::WarningText, "%s", notice.c_str());
-    else ImGui::TextDisabled("%s", notice.empty() ? " " : notice.c_str());
+    if (!hasLayer && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Select a Rule layer drawing with this asset, or make it the Tile Palette's active layer");
+    row.next(std::min(ImGui::CalcTextSize(assetPath.c_str()).x, responsive::em(12.0f)));
+    ImGui::AlignTextToFramePadding();
+    responsive::pathText(assetPath.c_str(), 0.0f, true);
+    // the line is always there: a first notice must not move the lists under the pointer. Without one
+    // it says how the rules stand
+    const std::string state = !notice.empty() ? notice : problems.empty() ? std::string(ICON_FA_CHECK " No problems") : std::string(" ");
+    ImGui::PushStyleColor(ImGuiCol_Text, !notice.empty() && noticeIsError ? Theme::Colors::WarningText : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    textfit::text(state.c_str());
+    ImGui::PopStyleColor();
 }
 
 void TileRulesWindow::drawProblems() {
     if (problems.empty()) {
-        ImGui::TextDisabled(ICON_FA_CHECK " No problems");
         ImGui::Separator();
         return;
     }
     const std::string header = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(problems.size()) + " problem(s)###tileRulesProblems";
-    if (ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) {
         const float rows = std::min((float)problems.size(), 4.0f);
         ImGui::BeginChild("##problemStrip", ImVec2(0.0f, rows * ImGui::GetTextLineHeightWithSpacing() + Theme::dpi(6.0f)), ImGuiChildFlags_Borders);
         for (size_t i = 0; i < problems.size(); i++) {
             const TilesetProblem& problem = problems[i];
-            const std::string label = problem.message + (problem.fix.empty() ? std::string() : " (" + problem.fix + ")") + "##problem" + std::to_string(i);
+            const std::string text = problem.message + (problem.fix.empty() ? std::string() : " (" + problem.fix + ")");
+            const std::string label = textfit::line(text, ImGui::GetContentRegionAvail().x) + "##problem" + std::to_string(i);
             ImGui::PushStyleColor(ImGuiCol_Text, ruleswindow::blocksWrite(problem) ? Theme::Colors::WarningText : ImGui::GetStyleColorVec4(ImGuiCol_Text));
             if (ImGui::Selectable(label.c_str())) {
                 const ruleswindow::ProblemPlace place = ruleswindow::problemPlace(document, problem.field);
@@ -669,7 +709,7 @@ void TileRulesWindow::drawProblems() {
                 }
             }
             ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("%s: %s", problem.kind.c_str(), problem.field.c_str());
+            ImGui::SetItemTooltip("%s\n%s", text.c_str(), problem.field.c_str());
         }
         ImGui::EndChild();
     }
@@ -679,13 +719,21 @@ void TileRulesWindow::drawProblems() {
 // ---- the value table (R105, R108)
 
 void TileRulesWindow::drawValues() {
-    if (!ImGui::CollapsingHeader("Values###tileRulesValues", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Values###tileRulesValues", ImGuiTreeNodeFlags_DefaultOpen)) return;
     static const std::vector<std::string> collisionNames = {"None", "Solid", "One Way", "Sensor"};
     static const std::vector<std::string> directionNames = {"Up", "Down", "Left", "Right"};
     int moveFrom = -1, moveTo = -1;
     TileRulesUse doomed;
     bool remove = false;
-    if (ImGui::BeginTable("##valueTable", 7, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+    // in a narrow pane the table scrolls sideways and keeps the number and the colour in view, rather
+    // than crushing the names
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float inner = responsive::tableInnerWidth(responsive::em(27.0f)) > 0.0f ? responsive::em(34.0f) : 0.0f;
+    const float rowHeight = ImGui::GetFrameHeight() + style.CellPadding.y * 2.0f;
+    const ImVec2 outer(0.0f, inner > 0.0f ? rowHeight * (float)document.values.size() + ImGui::GetTextLineHeight() + style.CellPadding.y * 2.0f + style.ScrollbarSize + 2.0f : 0.0f);
+    if (ImGui::BeginTable("##valueTable", 7, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH |
+                                                 (inner > 0.0f ? ImGuiTableFlags_ScrollX : ImGuiTableFlags_None), outer, inner)) {
+        if (inner > 0.0f) ImGui::TableSetupScrollFreeze(2, 0);
         ImGui::TableSetupColumn("#");
         ImGui::TableSetupColumn("Color");
         ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch);
@@ -704,7 +752,17 @@ void TileRulesWindow::drawValues() {
             const bool chosen = paletteChoice.kind == ruleswindow::PaletteChoice::Kind::Value && paletteChoice.value == number;
             if (ImGui::Selectable(trw::idOf(std::to_string(number).c_str(), "valueRow", number).c_str(), chosen, 0, ImVec2(Theme::dpi(22.0f), 0.0f)))
                 paletteChoice = ruleswindow::PaletteChoice{ruleswindow::PaletteChoice::Kind::Value, number, {}};
-            ImGui::SetItemTooltip("Click: draw this value in patterns. Drag: reorder the table");
+            ImGui::SetItemTooltip("Click: draw this value in patterns. Drag: reorder the table. Right-click: move or delete it");
+            // the buttons at the row's end, for when the table is scrolled
+            if (ImGui::BeginPopupContextItem("##valueMenu")) {
+                if (ImGui::MenuItem("Move Up", nullptr, false, i > 0)) { moveFrom = (int)i; moveTo = (int)i - 1; }
+                if (ImGui::MenuItem("Move Down", nullptr, false, i + 1 < document.values.size())) { moveFrom = (int)i; moveTo = (int)i + 1; }
+                if (ImGui::MenuItem("Delete")) {
+                    doomed = TileRulesUse{TileRulesUse::Kind::Value, number, {}, {}};
+                    remove = true;
+                }
+                ImGui::EndPopup();
+            }
             if (ImGui::BeginDragDropSource()) {
                 const int index = (int)i;
                 ImGui::SetDragDropPayload("TILE_RULES_VALUE", &index, sizeof(index));
@@ -781,7 +839,7 @@ void TileRulesWindow::drawValues() {
 
             ImGui::TableNextColumn();
             int navArea = def.navArea;
-            ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+            ImGui::SetNextItemWidth(Theme::dpi(46.0f));
             const std::string navLabel = trw::idOf("", "valueNav", number);
             if (heldField(navLabel.c_str(), &navArea, 1, [&]() { ImGui::InputInt(navLabel.c_str(), &navArea, 0); })) {
                 const int area = std::max(navArea, -1);
@@ -826,16 +884,18 @@ void TileRulesWindow::drawValues() {
         if (made == 0 && !noticeIsError) setNotice("Every value number from 1 to 254 has been used", true);
         else if (made != 0) paletteChoice = ruleswindow::PaletteChoice{ruleswindow::PaletteChoice::Kind::Value, made, {}};
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("next number %d", document.nextValue);
+    const std::string nextNumber = "next number " + std::to_string(document.nextValue);
+    textfit::flowNext(ImGui::CalcTextSize(nextNumber.c_str()).x, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
+    ImGui::TextDisabled("%s", nextNumber.c_str());
 }
 
 // ---- the rule layers (R105)
 
 void TileRulesWindow::drawLayers() {
-    if (!ImGui::CollapsingHeader("Rule Layers###tileRulesLayers", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Rule Layers###tileRulesLayers", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    responsive::Flow names;
     for (size_t l = 0; l < document.layers.size(); l++) {
-        if (l > 0) ImGui::SameLine();
+        names.next(ImGui::CalcTextSize(document.layers[l].name.c_str()).x + Theme::dpi(8.0f));
         if (ImGui::Selectable(trw::idOf(document.layers[l].name.c_str(), "layer", (long long)l).c_str(), (int)l == selectedLayer, 0,
                               ImVec2(ImGui::CalcTextSize(document.layers[l].name.c_str()).x + Theme::dpi(8.0f), 0.0f))) {
             if ((int)l != selectedLayer) {
@@ -845,7 +905,7 @@ void TileRulesWindow::drawLayers() {
             }
         }
     }
-    if (!document.layers.empty()) ImGui::SameLine();
+    names.nextSmallButton(ICON_FA_PLUS " Add Rule Layer");
     if (ImGui::SmallButton(ICON_FA_PLUS " Add Rule Layer##addLayer")) {
         int made = -1;
         edit("Add Rule Layer", [&](TileRulesData& data) {
@@ -859,7 +919,7 @@ void TileRulesWindow::drawLayers() {
         if (made >= 0) layerAfterEdit = made;
     }
     if (document.layers.empty()) {
-        ImGui::TextDisabled("Add a rule layer: Rule layers in a scene draw one of them.");
+        textfit::wrappedDisabled("Add a rule layer: Rule layers in a scene draw one of them.");
         return;
     }
     const int layerIndex = selectedLayer;
@@ -867,7 +927,7 @@ void TileRulesWindow::drawLayers() {
 
     char nameBuffer[64];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", layer.name.c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
+    ImGui::SetNextItemWidth(trw::fieldFor(Theme::dpi(220.0f), "Layer Name"));
     if (ImGui::InputText("Layer Name##layerName", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
         const std::string renamed = nameBuffer;
         edit("Rename Rule Layer", [&](TileRulesData& data) { data.layers[(size_t)layerIndex].name = renamed; });
@@ -879,7 +939,7 @@ void TileRulesWindow::drawLayers() {
         std::snprintf(layerTilesetPath, sizeof(layerTilesetPath), "%s", layer.tileset.path.c_str());
         layerTilesetFor = layerIndex;
     }
-    ImGui::SetNextItemWidth(Theme::dpi(220.0f));
+    ImGui::SetNextItemWidth(trw::fieldFor(Theme::dpi(220.0f), "Layer Name"));
     bool setTileset = ImGui::InputTextWithHint("Tileset##layerTileset", "a .tileset (drop one here)", layerTilesetPath, sizeof(layerTilesetPath),
                                                ImGuiInputTextFlags_EnterReturnsTrue);
     if (ImGui::BeginDragDropTarget()) {
@@ -889,7 +949,7 @@ void TileRulesWindow::drawLayers() {
         }
         ImGui::EndDragDropTarget();
     }
-    ImGui::SetItemTooltip("The tileset new Rule layers of this rule layer draw with (R25)");
+    ImGui::SetItemTooltip("The tileset new Rule layers of this rule layer draw with");
     if (setTileset) {
         const std::string relative = layerTilesetPath[0] ? project->normalizeToAssetsRelative(fs::path(layerTilesetPath)).generic_string() : std::string();
         if (!relative.empty() && fs::path(relative).extension().generic_string() != ".tileset") {
@@ -902,13 +962,15 @@ void TileRulesWindow::drawLayers() {
     }
 
     int outside = trw::outsideIndex(document, layer.outside, false);
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    responsive::Flow lastRow;
+    lastRow.next(1.0f);
+    ImGui::SetNextItemWidth(trw::fieldFor(Theme::dpi(140.0f), "Outside"));
     if (trw::comboOf("Outside##layerOutside", &outside, trw::outsideLabels(document, false))) {
         const TileOutside chosen = trw::outsideAt(document, outside, false);
         edit("Set Rule Layer Outside", [&](TileRulesData& data) { data.layers[(size_t)layerIndex].outside = chosen; });
     }
-    ImGui::SetItemTooltip("How a pattern reads cells outside a Level's bounds (R15)");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("How a pattern reads cells outside a Level's bounds");
+    lastRow.nextButton("Delete Rule Layer");
     if (ImGui::Button("Delete Rule Layer##deleteLayer")) requestDelete(TileRulesUse{TileRulesUse::Kind::RuleLayer, 0, layer.name, {}});
 }
 
@@ -929,6 +991,8 @@ void TileRulesWindow::drawRuleRow(int group, size_t index, const TileRule& rule,
         selectedRuleId = id;
         selectedGroup = group;
     }
+    // a double click opens the rule's settings where they do not fit beside the list
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) showRulePane = true;
     if (UIProbe::enabled()) UIProbe::item("tileRules.rule." + std::to_string(id));
     if (ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("TILE_RULE", &id, sizeof(id));
@@ -964,13 +1028,13 @@ void TileRulesWindow::drawRuleRow(int group, size_t index, const TileRule& rule,
     if (!rule.stop) label += "  (no stop)";
     const float textX = rowMin.x + thumb * 2.0f + Theme::dpi(10.0f);
     list->AddText(ImVec2(textX, rowMin.y + (thumb - ImGui::GetTextLineHeight()) * 0.5f),
-                  ImGui::GetColorU32(rule.enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled), label.c_str());
+                  ImGui::GetColorU32(rule.enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled), trw::fitted(label, textX).c_str());
     ImGui::PopID();
 }
 
 void TileRulesWindow::drawRuleList() {
     if (document.layers.empty()) return;
-    if (!ImGui::CollapsingHeader("Groups and Rules###tileRulesGroups", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader("Groups and Rules###tileRulesGroups", ImGuiTreeNodeFlags_DefaultOpen)) return;
     const int layerIndex = selectedLayer;
     const TileRuleLayer& layer = document.layers[(size_t)layerIndex];
     const std::shared_ptr<const TilesetRuntime> tileset = layerTileset(layerIndex);
@@ -1053,7 +1117,8 @@ void TileRulesWindow::drawRuleList() {
         std::string title = group.name + " (" + std::to_string(group.rules.size()) + ")";
         if (group.optional) title += "  optional";
         if (!group.templateRef.name.empty()) title += "  " + group.templateRef.name;
-        if (ImGui::Selectable(trw::idOf(title.c_str(), "group", (long long)g).c_str(), selectedGroup == (int)g && selectedRuleId < 0)) {
+        const std::string shown = trw::fitted(title, ImGui::GetCursorScreenPos().x);
+        if (ImGui::Selectable(trw::idOf(shown.c_str(), "group", (long long)g).c_str(), selectedGroup == (int)g && selectedRuleId < 0)) {
             selectedGroup = (int)g;
             selectedRuleId = -1;
         }
@@ -1095,12 +1160,12 @@ void TileRulesWindow::drawRuleList() {
         edit("Reorder Groups", [&](TileRulesData& data) { ruleswindow::moveGroup(data, layerIndex, (size_t)moveGroupFrom, (size_t)moveGroupTo); });
         if (selectedGroup == moveGroupFrom) selectedGroup = moveGroupTo;
     }
-    if (layer.groups.empty()) ImGui::TextDisabled("Add a group, or make one from a template or a terrain set.");
+    if (layer.groups.empty()) textfit::wrappedDisabled("Add a group, or make one from a template or a terrain set.");
 }
 
 void TileRulesWindow::drawGroupEditor() {
     if (shownGroup() < 0) {
-        ImGui::TextDisabled("Select a rule to edit its pattern and tiles, or a group.");
+        textfit::wrappedDisabled("Select a rule to edit its pattern and tiles, or a group.");
         return;
     }
     const int layerIndex = selectedLayer, groupIndex = shownGroup();
@@ -1108,7 +1173,8 @@ void TileRulesWindow::drawGroupEditor() {
     const auto change = [&](const std::string& name, const std::function<void(TileRuleGroup&)>& apply) {
         edit(name, [&](TileRulesData& data) { apply(data.layers[(size_t)layerIndex].groups[(size_t)groupIndex]); });
     };
-    ImGui::Text("Group: %s", group.name.c_str());
+    textfit::text(("Group: " + group.name).c_str());
+    ImGui::SetNextItemWidth(trw::fieldFor(Theme::dpi(220.0f), "Name"));
     char nameBuffer[64];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", group.name.c_str());
     if (ImGui::InputText("Name##groupName", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
@@ -1125,7 +1191,7 @@ void TileRulesWindow::drawGroupEditor() {
         const bool value = optional;
         change("Set Group Optional", [&](TileRuleGroup& g) { g.optional = value; });
     }
-    ImGui::SetItemTooltip("An optional group draws only on Rule layers that list it in Enabled Groups (R24)");
+    ImGui::SetItemTooltip("An optional group draws only on Rule layers that list it in Enabled Groups");
     bool hasColor = !group.color.empty();
     if (ImGui::Checkbox("Color##groupHasColor", &hasColor)) {
         const std::string value = hasColor ? newValueColor(document) : std::string();
@@ -1141,8 +1207,8 @@ void TileRulesWindow::drawGroupEditor() {
         }
     }
     if (!group.templateRef.name.empty()) {
-        ImGui::TextDisabled("Made by %s at (%d, %d) for %s%s%s", group.templateRef.name.c_str(), group.templateRef.originX, group.templateRef.originY,
-                            group.templateRef.value.c_str(), group.templateRef.outer.empty() ? "" : " over ", group.templateRef.outer.c_str());
+        textfit::wrappedDisabled(("Made by " + group.templateRef.name + " at (" + std::to_string(group.templateRef.originX) + ", " + std::to_string(group.templateRef.originY) +
+                                  ") for " + group.templateRef.value + (group.templateRef.outer.empty() ? "" : " over ") + group.templateRef.outer).c_str());
     }
     if (ImGui::Button("Delete Group##deleteGroup")) deleteSelection();
 }
@@ -1150,7 +1216,7 @@ void TileRulesWindow::drawGroupEditor() {
 // ---- the selected rule (R105)
 
 void TileRulesWindow::drawPalette() {
-    ImGui::TextDisabled("Click: require. Again: not. Right: clear.");
+    textfit::wrappedDisabled("Click: require. Again: not. Right: clear.");
     const auto entry = [&](const std::string& label, const ruleswindow::PaletteChoice& choice, ImU32 color) {
         const ImVec2 at = ImGui::GetCursorScreenPos();
         const float h = ImGui::GetTextLineHeight();
@@ -1178,7 +1244,7 @@ void TileRulesWindow::drawPalette() {
 void TileRulesWindow::drawPatternGrid(const TileRule& rule) {
     const int id = rule.id;
     const int gridSide = ruleswindow::patternGridSide(rule.pattern);
-    const float cell = Theme::dpi(26.0f);
+    const float cell = std::floor(std::clamp(ImGui::GetContentRegionAvail().x / (float)gridSide, Theme::dpi(12.0f), Theme::dpi(26.0f)));
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 size(cell * (float)gridSide, cell * (float)gridSide);
     ImGui::InvisibleButton("##patternGrid", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
@@ -1233,7 +1299,7 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
     const int id = rule.id;
     const std::shared_ptr<const TilesetRuntime> tileset = layerTileset(selectedLayer);
     if (!tileset || !tileset->data) {
-        ImGui::TextColored(Theme::Colors::WarningText, "The rule layer has no tileset: set one under Rule Layers.");
+        textfit::wrappedColored(Theme::Colors::WarningText, "The rule layer has no tileset: set one under Rule Layers.");
         return;
     }
     const bool usesStamps = !rule.stamps.empty() || (rule.tiles.empty() && stampMode);
@@ -1249,20 +1315,21 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
     }
     ImGui::SetItemTooltip("Rectangles of tiles drawn with their anchor on the matched cell: drag a rectangle on the sheet");
 
-    const float zoom = trw::kSheetZoom;
+    const float pixel = tileUiScale();
     if (!usesStamps) {
         int remove = -1;
         for (size_t i = 0; i < rule.tiles.size(); i++) {
             const TileRuleTile& alternative = rule.tiles[i];
             ImGui::PushID((int)i);
             const ImVec2 at = ImGui::GetCursorScreenPos();
-            drawTileImage(ImGui::GetWindowDrawList(), at, 1.0f, *tileset, alternative.tile.id);
-            ImGui::Dummy(ImVec2((float)tileset->data->tileWidth, (float)tileset->data->tileHeight));
+            drawTileImage(ImGui::GetWindowDrawList(), at, pixel, *tileset, alternative.tile.id);
+            ImGui::Dummy(ImVec2((float)tileset->data->tileWidth * pixel, (float)tileset->data->tileHeight * pixel));
             ImGui::SameLine();
             ImGui::AlignTextToFramePadding();
             if (alternative.tile.id >= 0) ImGui::Text("#%d", alternative.tile.id);
             else ImGui::Text("%s", alternative.tile.name.c_str());
-            ImGui::SameLine();
+            textfit::flowNext(trw::labelledWidth(Theme::dpi(80.0f), "Weight") + textfit::buttonWidth(ICON_FA_XMARK) + ImGui::GetStyle().ItemSpacing.x,
+                              ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
             float weight = alternative.weight;
             ImGui::SetNextItemWidth(Theme::dpi(80.0f));
             const std::string label = trw::idOf("Weight", "tileWeight", (long long)i);
@@ -1278,14 +1345,14 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
             ImGui::PopID();
         }
         if (remove >= 0) editRule("Remove Tile", id, [&](TileRule& r) { r.tiles.erase(r.tiles.begin() + remove); });
-        if (rule.tiles.empty()) ImGui::TextDisabled("Click tiles below to add them as alternatives.");
+        if (rule.tiles.empty()) textfit::wrappedDisabled("Click tiles below to add them as alternatives.");
     } else {
         int remove = -1;
         for (size_t s = 0; s < rule.stamps.size(); s++) {
             const TileRuleStamp& stamp = rule.stamps[s];
             ImGui::PushID((int)s + 1000);
             // the stamp's tiles top row first; a click on one makes it the anchor
-            const float tw = (float)tileset->data->tileWidth, th = (float)tileset->data->tileHeight;
+            const float tw = (float)tileset->data->tileWidth * pixel, th = (float)tileset->data->tileHeight * pixel;
             const ImVec2 at = ImGui::GetCursorScreenPos();
             const ImVec2 size(tw * (float)stamp.width, th * (float)stamp.height);
             ImGui::InvisibleButton("##stampAnchor", ImVec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f)));
@@ -1295,7 +1362,7 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
             for (int row = 0; row < stamp.height; row++) {
                 for (int column = 0; column < stamp.width; column++) {
                     const ImVec2 a(at.x + (float)column * tw, at.y + (float)(stamp.height - 1 - row) * th);
-                    if ((size_t)(row * stamp.width + column) < stamp.tiles.size()) drawTileImage(list, a, 1.0f, *tileset, stamp.at(column, row).id);
+                    if ((size_t)(row * stamp.width + column) < stamp.tiles.size()) drawTileImage(list, a, pixel, *tileset, stamp.at(column, row).id);
                     if (column == stamp.anchorX && row == stamp.anchorY) list->AddRect(a, ImVec2(a.x + tw, a.y + th), IM_COL32(255, 210, 60, 255), 0.0f, 0, 2.0f);
                 }
             }
@@ -1312,7 +1379,7 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
                 });
             }
             ImGui::SetItemTooltip("Click a tile: the anchor drawn on the matched cell");
-            ImGui::SameLine();
+            textfit::flowNext(ImGui::CalcTextSize("00 x 00, anchor (00, 00)").x, ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x);
             ImGui::BeginGroup();
             ImGui::Text("%d x %d, anchor (%d, %d)", stamp.width, stamp.height, stamp.anchorX, stamp.anchorY);
             float weight = stamp.weight;
@@ -1330,10 +1397,15 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
             ImGui::PopID();
         }
         if (remove >= 0) editRule("Remove Stamp", id, [&](TileRule& r) { r.stamps.erase(r.stamps.begin() + remove); });
-        if (rule.stamps.empty()) ImGui::TextDisabled("Drag a rectangle on the sheet below to add a stamp.");
+        if (rule.stamps.empty()) textfit::wrappedDisabled("Drag a rectangle on the sheet below to add a stamp.");
     }
 
     // the sheet, as the Tileset Editor and the Tile Palette draw it
+    static const char* const zoomNames[] = {"1x", "2x", "3x", "4x"};
+    int zoomIndex = sheetZoom - 1;
+    ImGui::SetNextItemWidth(Theme::dpi(60.0f));
+    if (ImGui::Combo("Zoom##sheetZoom", &zoomIndex, zoomNames, IM_ARRAYSIZE(zoomNames))) sheetZoom = zoomIndex + 1;
+    const float zoom = (float)sheetZoom * pixel;
     const float cellW = (float)std::max(tileset->data->tileWidth, 1) * zoom;
     const float cellH = (float)std::max(tileset->data->tileHeight, 1) * zoom;
     const float gap = 1.0f;
@@ -1347,8 +1419,11 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
         tileSourceGrid(*tileset, source.id, cells, columns, rows);
         std::map<std::pair<int, int>, int32_t> at;
         for (const TileGridCell& c : cells) at[{c.col, c.row}] = c.id;
-        const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 size((float)columns * (cellW + gap), (float)rows * (cellH + gap));
+        // a sheet wider than the pane scrolls sideways by itself: the fields around it keep the pane's width
+        const bool scrolls = size.x > ImGui::GetContentRegionAvail().x;
+        if (scrolls) ImGui::BeginChild("##sheet", ImVec2(0.0f, size.y + ImGui::GetStyle().ScrollbarSize), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##tileSheet", ImVec2(std::max(size.x, 1.0f), std::max(size.y, 1.0f)));
         const bool hovered = ImGui::IsItemHovered();
         ImDrawList* list = ImGui::GetWindowDrawList();
@@ -1403,6 +1478,7 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
                 }
             }
         }
+        if (scrolls) ImGui::EndChild();
         ImGui::PopID();
     }
 }
@@ -1410,22 +1486,25 @@ void TileRulesWindow::drawTilePicker(const TileRule& rule) {
 void TileRulesWindow::drawRuleFilters(const TileRule& rule) {
     const int id = rule.id;
     const auto target = [&]() { return held.ruleId >= 0 ? held.ruleId : id; };
-    if (ImGui::CollapsingHeader("Matching###ruleMatching", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Matching###ruleMatching", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::PushItemWidth(trw::widthBeside("Every Offset"));
+        responsive::Flow flags;
+        flags.nextCheckbox("Stop");
         bool stop = rule.stop;
         if (ImGui::Checkbox("Stop##ruleStop", &stop)) {
             const bool value = stop;
             editRule("Set Rule Stop", id, [&](TileRule& r) { r.stop = value; });
         }
-        ImGui::SetItemTooltip("When it matches, no later rule adds tiles to the cell (R16)");
-        ImGui::SameLine();
+        ImGui::SetItemTooltip("When it matches, no later rule adds tiles to the cell");
         static const std::vector<std::string> mirrors = {"None", "X", "Y", "X and Y"};
         int mirror = (int)rule.mirror;
+        flags.next(trw::labelledWidth(Theme::dpi(90.0f), "Mirror"));
         ImGui::SetNextItemWidth(Theme::dpi(90.0f));
         if (trw::comboOf("Mirror##ruleMirror", &mirror, mirrors)) {
             const auto value = (TileRuleMirror)mirror;
             editRule("Set Rule Mirror", id, [&](TileRule& r) { r.mirror = value; });
         }
-        ImGui::SameLine();
+        flags.nextCheckbox("Rotate");
         bool rotate = rule.rotate;
         if (ImGui::Checkbox("Rotate##ruleRotate", &rotate)) {
             const bool value = rotate;
@@ -1483,8 +1562,10 @@ void TileRulesWindow::drawRuleFilters(const TileRule& rule) {
             }
             ImGui::Unindent();
         }
+        ImGui::PopItemWidth();
     }
-    if (ImGui::CollapsingHeader("Output###ruleOutput", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Output###ruleOutput", ImGuiTreeNodeFlags_DefaultOpen)) {
+        ImGui::PushItemWidth(trw::widthBeside("Every Offset"));
         int offset[2] = {rule.offsetX, rule.offsetY};
         if (heldField("Offset##ruleOffset", offset, 2, [&]() { ImGui::InputInt2("Offset##ruleOffset", offset); })) {
             const int x = offset[0], y = offset[1];
@@ -1512,7 +1593,8 @@ void TileRulesWindow::drawRuleFilters(const TileRule& rule) {
             const TileOutside value = trw::outsideAt(document, outside, true);
             editRule("Set Rule Outside", id, [&](TileRule& r) { r.outside = value; });
         }
-        ImGui::SetItemTooltip("How the pattern reads cells outside a Level's bounds (R15); Rule Layer's: the rule layer's setting");
+        ImGui::SetItemTooltip("How the pattern reads cells outside a Level's bounds; Rule Layer's: the rule layer's setting");
+        ImGui::PopItemWidth();
     }
 }
 
@@ -1525,32 +1607,36 @@ void TileRulesWindow::drawRuleEditor(const TileRule& rule) {
     ImGui::TextDisabled("salt %u", rule.salt);
     char nameBuffer[64];
     std::snprintf(nameBuffer, sizeof(nameBuffer), "%s", rule.name.c_str());
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    responsive::Flow head;
+    head.next(1.0f);
+    ImGui::SetNextItemWidth(trw::fieldFor(Theme::dpi(180.0f), "Name"));
     if (ImGui::InputTextWithHint("Name##ruleName", "(optional)", nameBuffer, sizeof(nameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)) {
         const std::string name = nameBuffer;
         editRule("Rename Rule", id, [&](TileRule& r) { r.name = name; });
     }
-    ImGui::SameLine();
+    head.nextCheckbox("Enabled");
     bool enabled = rule.enabled;
     if (ImGui::Checkbox("Enabled##ruleEnabledField", &enabled)) {
         const bool value = enabled;
         editRule(value ? "Enable Rule" : "Disable Rule", id, [&](TileRule& r) { r.enabled = value; });
     }
-    ImGui::SameLine();
+    head.nextButton("Delete Rule");
     if (ImGui::Button("Delete Rule##deleteRule")) {
         deleteSelection();
         return;
     }
 
-    if (ImGui::CollapsingHeader("Pattern###rulePattern", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Pattern###rulePattern", ImGuiTreeNodeFlags_DefaultOpen)) {
         drawPatternGrid(rule);
-        ImGui::SameLine();
+        // the values beside the grid, under it without room for their names
+        const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        if (right - ImGui::GetItemRectMax().x > responsive::em(9.0f)) ImGui::SameLine();
         ImGui::BeginGroup();
         drawPalette();
         ImGui::EndGroup();
-        ImGui::TextDisabled("Side %d (stored trimmed); the centre is the cell being tiled", rule.pattern.side);
+        textfit::wrappedDisabled(("Side " + std::to_string(rule.pattern.side) + " (stored trimmed); the centre is the cell being tiled").c_str());
     }
-    if (ImGui::CollapsingHeader("Tiles###ruleTiles", ImGuiTreeNodeFlags_DefaultOpen)) drawTilePicker(rule);
+    if (Theme::foldoutHeader("Tiles###ruleTiles", ImGuiTreeNodeFlags_DefaultOpen)) drawTilePicker(rule);
     drawRuleFilters(rule);
 }
 
@@ -1577,7 +1663,7 @@ void TileRulesWindow::uploadPreview(PreviewImage& image, const PixelImage& pixel
     image.texture.releaseData();
 }
 
-void TileRulesWindow::drawPreviewImage(PreviewImage& image, const TileRulesData& data, int layer, int value, int outer, const std::string& key, float maxWidth) {
+void TileRulesWindow::drawPreviewImage(PreviewImage& image, const TileRulesData& data, int layer, int value, int outer, const std::string& key, float maxWidth, float maxHeight) {
     if (image.key != key) {
         image.key = key;
         image.note.clear();
@@ -1598,15 +1684,16 @@ void TileRulesWindow::drawPreviewImage(PreviewImage& image, const TileRulesData&
         }
         uploadPreview(image, pixels);
     }
-    if (!image.note.empty()) ImGui::TextDisabled("%s", image.note.c_str());
+    if (!image.note.empty()) textfit::wrappedDisabled(image.note.c_str());
     TextureRender* render = image.texture.empty() ? nullptr : image.texture.getRender();
     if (!render || !render->isCreated() || image.width <= 0) return;
-    const float scale = std::min(1.0f, maxWidth / (float)image.width);
+    // whole steps up with the UI scale, any step down to fit
+    const float scale = std::min({tileUiScale(), maxWidth / (float)image.width, maxHeight / (float)std::max(image.height, 1)});
     ImGui::Image(Backend::getImGuiTexture(render), ImVec2((float)image.width * scale, (float)image.height * scale));
 }
 
 void TileRulesWindow::drawPreview() {
-    if (document.layers.empty() || !ImGui::CollapsingHeader("Preview###tileRulesPreview", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (document.layers.empty() || !Theme::foldoutHeader("Preview###tileRulesPreview", ImGuiTreeNodeFlags_DefaultOpen)) return;
     int preferred = 0;
     if (const TileRule* rule = selectedRulePtr()) {
         const TilePatternCell& centre = rule->pattern.at(rule->pattern.side / 2, rule->pattern.side / 2);
@@ -1616,7 +1703,7 @@ void TileRulesWindow::drawPreview() {
     const std::shared_ptr<const TilesetRuntime> tileset = layerTileset(selectedLayer);
     const std::string key = std::to_string(documentGeneration) + ":" + std::to_string(selectedLayer) + ":" + std::to_string(value) + ":" +
                             std::to_string(tileset ? tileset->generation : 0);
-    if (const TileValueDef* def = document.findValue(value)) ImGui::TextDisabled("The built-in sample in %s, solved by %s", def->name.c_str(), document.layers[(size_t)selectedLayer].name.c_str());
+    if (const TileValueDef* def = document.findValue(value)) textfit::wrappedDisabled(("The built-in sample in " + def->name + ", solved by " + document.layers[(size_t)selectedLayer].name).c_str());
     drawPreviewImage(preview, document, selectedLayer, value, 0, key, ImGui::GetContentRegionAvail().x);
     if (UIProbe::enabled()) UIProbe::item("tileRules.preview");
 }
@@ -1624,13 +1711,13 @@ void TileRulesWindow::drawPreview() {
 void TileRulesWindow::drawCoverage() {
     if (!hasCoverage) return;
     const std::string header = "Coverage: " + coverage.title + "###tileRulesCoverage";
-    if (!ImGui::CollapsingHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!Theme::foldoutHeader(header.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
     if (ImGui::SmallButton("Close##closeCoverage")) {
         clearCoverage();
         return;
     }
     ImGui::Text("%llu cell(s) hold a value", (unsigned long long)coverage.coverage.valueCells);
-    if (coverage.coverage.noTileForValue.empty()) ImGui::TextDisabled("Every value cell has a tile.");
+    if (coverage.coverage.noTileForValue.empty()) textfit::wrappedDisabled("Every value cell has a tile.");
     for (const tilerules::CoverageValue& value : coverage.coverage.noTileForValue) {
         const std::string title = value.name + ": " + std::to_string(value.count) + " cell(s) without a tile##coverageValue" + std::to_string(value.value);
         if (!ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
@@ -1645,7 +1732,7 @@ void TileRulesWindow::drawCoverage() {
     if (!coverage.coverage.missingTiles.empty()) {
         std::string ids;
         for (int32_t id : coverage.coverage.missingTiles) ids += (ids.empty() ? "" : ", ") + std::to_string(id);
-        ImGui::TextColored(Theme::Colors::WarningText, "Tiles the tileset lacks: %s", ids.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, ("Tiles the tileset lacks: " + ids).c_str());
     }
 }
 
@@ -1658,7 +1745,7 @@ void TileRulesWindow::drawDeleteModal() {
     }
     if (!EditorModal::begin("Delete?###TileRulesDelete", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     EditorModal::message(pendingMessage);
-    ImGui::PushTextWrapPos(Theme::dpi(420.0f));
+    ImGui::PushTextWrapPos(trw::dialogWidth());
     ImGui::TextUnformatted(pendingMessage.c_str());
     ImGui::PopTextWrapPos();
     if (EditorModal::button("Delete", "yes")) {
@@ -1689,7 +1776,9 @@ void TileRulesWindow::drawTemplateModal() {
     static const std::vector<std::string> kinds = {"Blob 47 (cr31 7x7)", "Blob 47 (Godot 12x4)", "Sides 16 (4x4)", "Block 3x3"};
     static const RuleTemplate kindOf[] = {RuleTemplate::Blob47, RuleTemplate::Blob47Godot, RuleTemplate::Sides16, RuleTemplate::Block3x3};
     EditorModal::message("Writes one group of rules from a block of tiles whose top-left tile is the origin, for a value and an optional outer value.");
+    ImGui::PushTextWrapPos(trw::dialogWidth());
     ImGui::TextUnformatted("One group of rules from a block of tiles whose top-left tile is the origin.");
+    ImGui::PopTextWrapPos();
     std::vector<std::string> values;
     for (const TileValueDef& def : document.values) values.push_back(def.name);
     std::vector<std::string> outers = {"(not the value)"};
@@ -1720,7 +1809,7 @@ void TileRulesWindow::drawTemplateModal() {
         const int group = trial.findGroup(selectedLayer, groupName);
         const TileRuleGroup& made = trial.layers[(size_t)selectedLayer].groups[(size_t)group];
         ImGui::Text("%d rule(s):", (int)made.rules.size());
-        ImGui::BeginChild("##templateRules", ImVec2(Theme::dpi(420.0f), Theme::dpi(96.0f)), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##templateRules", ImVec2(trw::dialogWidth(), Theme::dpi(96.0f)), ImGuiChildFlags_Borders);
         const float thumb = ImGui::GetTextLineHeight() * 1.6f;
         for (const TileRule& rule : made.rules) {
             const ImVec2 at = ImGui::GetCursorScreenPos();
@@ -1732,11 +1821,11 @@ void TileRulesWindow::drawTemplateModal() {
         ImGui::EndChild();
         const std::string key = std::to_string(documentGeneration) + ":" + std::to_string(templateKind) + ":" + std::to_string(templateOrigin) + ":" +
                                 std::to_string(options.value) + ":" + std::to_string(options.outer) + ":" + groupName;
-        drawPreviewImage(dialogPreview, trial, selectedLayer, options.value, options.outer, key, Theme::dpi(420.0f));
+        drawPreviewImage(dialogPreview, trial, selectedLayer, options.value, options.outer, key, trw::dialogWidth(), trw::dialogPreviewHeight());
         if (UIProbe::enabled()) UIProbe::item("tileRules.templatePreview");
     }
-    if (!problem.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", problem.c_str());
-    if (!templateError.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", templateError.c_str());
+    if (!problem.empty()) textfit::wrappedColored(Theme::Colors::WarningText, problem.c_str());
+    if (!templateError.empty()) textfit::wrappedColored(Theme::Colors::WarningText, templateError.c_str());
     ImGui::BeginDisabled(!ok);
     if (EditorModal::button("Write", "ok")) {
         std::vector<TilesetProblem> writeProblems;
@@ -1770,7 +1859,9 @@ void TileRulesWindow::drawTerrainModal() {
     }
     if (!EditorModal::begin("New Group from Terrain Set###TileRulesTerrain", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     EditorModal::message("Converts a blob or sides terrain set of the rule layer's tileset into one group: a rule per tile with peering data, each terrain drawn by a value.");
+    ImGui::PushTextWrapPos(trw::dialogWidth());
     ImGui::TextUnformatted("A rule per tile with peering data; each terrain becomes a value.");
+    ImGui::PopTextWrapPos();
     std::vector<std::string> sets;
     if (tileset && tileset->data) {
         for (const TerrainSetDef& set : tileset->data->terrainSets) sets.push_back(set.name);
@@ -1821,10 +1912,10 @@ void TileRulesWindow::drawTerrainModal() {
         ImGui::Text("%d rule(s)", group >= 0 ? (int)trial.layers[(size_t)selectedLayer].groups[(size_t)group].rules.size() : 0);
         std::string key = std::to_string(documentGeneration) + ":" + std::to_string(terrainSet) + ":" + terrainGroup;
         for (int v : terrainValues) key += ":" + std::to_string(v);
-        drawPreviewImage(dialogPreview, trial, selectedLayer, valueOfTerrain.empty() ? 0 : valueOfTerrain.front(), 0, key, Theme::dpi(420.0f));
+        drawPreviewImage(dialogPreview, trial, selectedLayer, valueOfTerrain.empty() ? 0 : valueOfTerrain.front(), 0, key, trw::dialogWidth(), trw::dialogPreviewHeight());
     }
-    if (!problem.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", problem.c_str());
-    if (!terrainError.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", terrainError.c_str());
+    if (!problem.empty()) textfit::wrappedColored(Theme::Colors::WarningText, problem.c_str());
+    if (!terrainError.empty()) textfit::wrappedColored(Theme::Colors::WarningText, terrainError.c_str());
     ImGui::BeginDisabled(!ok);
     if (EditorModal::button("Write", "ok")) {
         // the trial holds the new values and the group, made with the salts the preview showed
@@ -1859,7 +1950,9 @@ void TileRulesWindow::drawRemapModal() {
     }
     if (!EditorModal::begin("Duplicate and Remap###TileRulesRemap", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     EditorModal::message("Duplicates the selected group (or the whole rule layer) with each value mapped to another and every tile shifted by columns and rows of its sheet.");
+    ImGui::PushTextWrapPos(trw::dialogWidth());
     ImGui::TextUnformatted("A copy with values mapped and tiles shifted in their sheet (a second material laid out the same way).");
+    ImGui::PopTextWrapPos();
     if (shownGroup() >= 0) EditorModal::checkbox("Whole Rule Layer", "whole_layer", &remapWholeLayer);
     EditorModal::inputText("Name", "name", remapName, sizeof(remapName));
     EditorModal::inputInt("Shift Columns", "shift_x", &remapShiftX);
@@ -1896,10 +1989,10 @@ void TileRulesWindow::drawRemapModal() {
         std::string key = std::to_string(documentGeneration) + ":" + options.name + ":" + std::to_string(remapShiftX) + ":" + std::to_string(remapShiftY) + ":" +
                           (remapWholeLayer ? "L" : "G");
         for (int v : remapValues) key += ":" + std::to_string(v);
-        drawPreviewImage(dialogPreview, trial, previewLayer, ruleswindow::previewSampleValue(trial, previewLayer, 0), 0, key, Theme::dpi(420.0f));
+        drawPreviewImage(dialogPreview, trial, previewLayer, ruleswindow::previewSampleValue(trial, previewLayer, 0), 0, key, trw::dialogWidth(), trw::dialogPreviewHeight());
     }
-    if (!problem.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", problem.c_str());
-    if (!remapError.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", remapError.c_str());
+    if (!problem.empty()) textfit::wrappedColored(Theme::Colors::WarningText, problem.c_str());
+    if (!remapError.empty()) textfit::wrappedColored(Theme::Colors::WarningText, remapError.c_str());
     ImGui::BeginDisabled(!ok);
     if (EditorModal::button("Write", "ok")) {
         const TileRulesData result = trial;
@@ -1941,28 +2034,40 @@ void TileRulesWindow::show() {
     if (ImGui::Begin(WINDOW_NAME, &keepOpen)) {
         focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         if (!loaded) {
-            if (!loadError.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", loadError.c_str());
-            else ImGui::TextDisabled("Open a .tilerules from the Project window.");
+            responsive::emptyState(ICON_FA_TABLE_CELLS, loadError.empty() ? "No Tile Rules open" : "These Tile Rules could not be read",
+                                   loadError.empty() ? "Double-click a .tilerules in the Project window. Its Create > 2D menu makes one for a Tileset." : loadError.c_str());
         } else {
             drawToolbar();
             drawProblems();
-            ImGui::BeginChild("##TileRulesLeft", ImVec2(ImGui::GetContentRegionAvail().x * 0.48f, 0.0f), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
-            drawValues();
-            drawLayers();
-            drawRuleList();
-            ImGui::EndChild();
-            ImGui::SameLine();
-            ImGui::BeginChild("##TileRulesRight", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders);
-            // asked for by its button: on top, where its cells are in view
-            drawCoverage();
-            if (const TileRule* rule = selectedRulePtr()) {
-                const TileRule shown = *rule;
-                drawRuleEditor(shown);
-            } else {
-                drawGroupEditor();
+            const ImVec2 leastFirst(responsive::em(17.0f), responsive::em(12.0f));
+            const ImVec2 leastSecond(responsive::em(17.0f), responsive::em(12.0f));
+            const bool room = panelayout::beginRoom(leastFirst, leastSecond);
+            // the values, layers and rules, and the selected rule or group
+            panelayout::Panes& panes = panelayout::of(project, "tile_rules", {0.48f, 0});
+            // coverage was asked for by a button: its cells are in the second pane
+            if (showRulePane) panes.tab = 1;
+            showRulePane = false;
+            responsive::Split split("##TileRulesPanes", &panes.share, &panes.tab, "Rules", selectedRulePtr() ? "Rule" : "Group", leastFirst, leastSecond, 0.0f, ImGuiChildFlags_Borders, 0.48f);
+            if (split.beginFirst()) {
+                drawValues();
+                drawLayers();
+                drawRuleList();
             }
-            drawPreview();
-            ImGui::EndChild();
+            split.endFirst();
+            if (split.beginSecond()) {
+                // asked for by its button: on top, where its cells are in view
+                drawCoverage();
+                if (const TileRule* rule = selectedRulePtr()) {
+                    const TileRule shown = *rule;
+                    drawRuleEditor(shown);
+                } else {
+                    drawGroupEditor();
+                }
+                drawPreview();
+            }
+            split.endSecond();
+            panelayout::endRoom(room);
+            panelayout::store();
             drawDeleteModal();
             drawTemplateModal();
             drawTerrainModal();

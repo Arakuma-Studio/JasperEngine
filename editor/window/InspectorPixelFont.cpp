@@ -6,6 +6,8 @@
 // Neighbors, a whole-pixel Shadow Offset and a note of the scale. Each edit is one undo step.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
@@ -15,6 +17,8 @@
 #include "pixelart/BitmapFontPool.h"
 #include "pixelart/FontPixelReport.h"
 #include "subsystem/UISystem.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "Theme.h"
 
@@ -39,12 +43,20 @@ namespace {
         multi->setNoMerge();
     }
 
+    // the next button of a group: beside the last one, or on a new line at the panel's edge
+    void ipfNextButton(const char* label, float right){
+        const float gap = Theme::dpi(2.0f);
+        if (ImGui::GetItemRectMax().x + gap + textfit::buttonWidth(label) <= right)
+            ImGui::SameLine(0.0f, gap);
+    }
+
     // one row of TMP's alignment buttons: the selected one drawn pressed; the clicked value or -1
     int ipfAlignmentRow(const char* id, const char* const* labels, const char* const* tips, int count, int selected){
         int clicked = -1;
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         for (int i = 0; i < count; i++){
             if (i > 0)
-                ImGui::SameLine(0.0f, 2.0f);
+                ipfNextButton(labels[i], right);
             const bool on = i == selected;
             if (on)
                 ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyle().Colors[ImGuiCol_ButtonActive]);
@@ -57,14 +69,6 @@ namespace {
             ImGui::SetItemTooltip("%s", tips[i]);
         }
         return clicked;
-    }
-
-    void ipfLabel(const char* label){
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        ImGui::TableSetColumnIndex(1);
     }
 
 }
@@ -103,8 +107,9 @@ void editor::InspectorWindow::drawTextAnchor(ComponentType cpType, SceneProject*
         return value;
     };
     auto buttons = [&](const char* property, const AnchorButton* items, size_t count, int current){
+        const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
         for (size_t i = 0; i < count; i++){
-            if (i > 0) ImGui::SameLine(0.0f, 2.0f);
+            if (i > 0) ipfNextButton(items[i].label, right);
             const bool lit = items[i].value == current;
             if (lit) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
             const std::string id = std::string(items[i].label) + "##" + property;
@@ -118,9 +123,10 @@ void editor::InspectorWindow::drawTextAnchor(ComponentType cpType, SceneProject*
 
     separatorText("Anchor");
     beginTable(cpType, getLabelSize("Vertical"), "textalignment");
-    ipfLabel("Horizontal");
+    // stacked under their label before they would take a line each
+    inspectorrow::row("Horizontal", responsive::em(9.0f));
     buttons("anchorHorizontal", horizontal, 3, shared(&TextComponent::anchorHorizontal));
-    ipfLabel("Vertical");
+    inspectorrow::row("Vertical", responsive::em(12.0f));
     buttons("anchorVertical", vertical, 6, shared(&TextComponent::anchorVertical));
     endTable();
 }
@@ -133,14 +139,14 @@ void editor::InspectorWindow::drawTextComponent(ComponentType cpType, SceneProje
 
     // S93 R37: TextMeshPro's Alignment, two rows of buttons (each click one undo step)
     beginTable(cpType, getLabelSize("Outline Width"), "textalignment");
-    ipfLabel("Alignment");
+    inspectorrow::row("Alignment", responsive::em(8.0f));
     static const char* const horizontal[] = {ICON_FA_ALIGN_LEFT, ICON_FA_ALIGN_CENTER, ICON_FA_ALIGN_RIGHT, ICON_FA_ALIGN_JUSTIFY};
     static const char* const horizontalTips[] = {"Left", "Center", "Right", "Justified: wrapped lines fill the width (a paragraph's last line stays left)"};
     const int h = ipfAlignmentRow("textAlignH", horizontal, horizontalTips, 4, (int)text.horizontalAlignment);
     UIProbe::item("text.horizontalAlignment");
     if (h >= 0)
         ipfCommit<int>(project, sceneProject, entities, "horizontalAlignment", h);
-    ipfLabel("");
+    inspectorrow::row("", responsive::em(8.0f));
     static const char* const vertical[] = {ICON_FA_ARROWS_UP_TO_LINE, ICON_FA_GRIP_LINES, ICON_FA_ARROWS_DOWN_TO_LINE, ICON_FA_UNDERLINE};
     static const char* const verticalTips[] = {"Top", "Middle", "Bottom", "Baseline: the first line's baseline on the middle"};
     const int v = ipfAlignmentRow("textAlignV", vertical, verticalTips, 4, (int)text.verticalAlignment);
@@ -149,7 +155,7 @@ void editor::InspectorWindow::drawTextComponent(ComponentType cpType, SceneProje
         ipfCommit<int>(project, sceneProject, entities, "verticalAlignment", v);
     endTable();
     if (text.verticalAlignment != TextVerticalAlignment::TOP && !text.fixedHeight)
-        ImGui::TextDisabled("Vertical alignment needs a Fixed size Height");
+        inspectornotes::dim("Vertical alignment needs a Fixed size Height");
 
     if (!ipf::isBitmapFontPath(text.font[0]))
         return;
@@ -158,7 +164,7 @@ void editor::InspectorWindow::drawTextComponent(ComponentType cpType, SceneProje
     ipf::BitmapFontReport report;
     std::shared_ptr<ipf::BitmapFont> font = ipf::BitmapFontPool::get(text.font[0], &report);
     if (!font){
-        ImGui::TextColored(ImVec4(1, 0.45f, 0.35f, 1), ICON_FA_TRIANGLE_EXCLAMATION " %s does not load%s%s", text.font[0].c_str(),
+        inspectornotes::colored(ImVec4(1, 0.45f, 0.35f, 1), ICON_FA_TRIANGLE_EXCLAMATION " %s does not load%s%s", text.font[0].c_str(),
                            report.errors.empty() ? "" : ": ", report.errors.empty() ? "" : report.errors[0].message.c_str());
         return;
     }
@@ -168,19 +174,21 @@ void editor::InspectorWindow::drawTextComponent(ComponentType cpType, SceneProje
     beginTable(cpType, getLabelSize("Outline Width"), "pixelfont");
 
     // Font Size: a stepper over the multiples of the native size, "18 (9 x 2)"
-    ipfLabel("Font Size");
+    inspectorrow::row("Font Size", responsive::em(10.0f));
     char value[64];
     std::snprintf(value, sizeof(value), "%d (%d \xC3\x97 %d)", k * native, native, k);
+    const float sizeRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
     if (ImGui::Button("-##textPixelSizeDown") && k > 1)
         ipfCommit<unsigned int>(project, sceneProject, entities, "fontSize", (unsigned int)((k - 1) * native));
     ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(value);
     UIProbe::item("text.pixelFontSize");
     ImGui::SameLine();
     if (ImGui::Button("+##textPixelSizeUp") && k < 64)
         ipfCommit<unsigned int>(project, sceneProject, entities, "fontSize", (unsigned int)((k + 1) * native));
     if ((int)text.fontSize != k * native){
-        ImGui::SameLine();
+        textfit::flowNext(textfit::buttonWidth("Snap"), sizeRight);
         if (ImGui::SmallButton("Snap##textPixelSizeSnap"))
             ipfCommit<unsigned int>(project, sceneProject, entities, "fontSize", (unsigned int)(k * native));
         if (ImGui::IsItemHovered())
@@ -188,23 +196,20 @@ void editor::InspectorWindow::drawTextComponent(ComponentType cpType, SceneProje
     }
 
     // Outline Width: 0, 1 or 2 font pixels, and the Neighbors it grows through
-    ipfLabel("Outline Width");
+    inspectorrow::row("Outline Width", inspectorrow::need(inspectorrow::Field::Number));
     static const char* const widths[] = {"0", "1", "2"};
     int width = std::clamp(std::isfinite(text.outlineWidth) ? (int)std::lround(text.outlineWidth) : 0, 0, 2);
-    ImGui::SetNextItemWidth(-1);
     if (ImGui::Combo("##textPixelOutline", &width, widths, 3))
         ipfCommit<float>(project, sceneProject, entities, "outlineWidth", (float)width);
-    ipfLabel("Neighbors");
     static const char* const neighbors[] = {"4 (plus)", "8 (square)"};
+    inspectorrow::row("Neighbors", inspectorrow::needCombo(neighbors, 2));
     int neighbor = text.outlineNeighbors == 4 ? 0 : 1;
-    ImGui::SetNextItemWidth(-1);
-    if (ImGui::Combo("##textPixelNeighbors", &neighbor, neighbors, 2))
+    if (textfit::combo("##textPixelNeighbors", &neighbor, neighbors, 2))
         ipfCommit<int>(project, sceneProject, entities, "outlineNeighbors", neighbor == 0 ? 4 : 8);
 
     // Shadow Offset: whole font pixels (softness and dilate do not apply)
-    ipfLabel("Shadow Offset");
+    inspectorrow::row("Shadow Offset", inspectorrow::need(inspectorrow::Field::Vector2));
     int offset[2] = {(int)std::lround(text.shadowOffset.x), (int)std::lround(text.shadowOffset.y)};
-    ImGui::SetNextItemWidth(-1);
     if (ImGui::InputInt2("##textPixelShadowOffset", offset))
         ipfCommit<Vector2>(project, sceneProject, entities, "shadowOffset", Vector2((float)std::clamp(offset[0], -64, 64), (float)std::clamp(offset[1], -64, 64)));
 
@@ -214,6 +219,6 @@ void editor::InspectorWindow::drawTextComponent(ComponentType cpType, SceneProje
     const float unit = text.pixelUnit > 0.0f ? text.pixelUnit : (float)k;
     std::shared_ptr<UISystem> ui = sceneProject->scene->getSystem<UISystem>();
     const float device = unit * (ui ? ui->getTextRasterScale() : 1.0f);
-    ImGui::TextDisabled("Native %d px, scale x%d, %g device px per font pixel%s", native, k, std::round(device * 100.0f) / 100.0f,
+    inspectornotes::dim("Native %d px, scale x%d, %g device px per font pixel%s", native, k, std::round(device * 100.0f) / 100.0f,
                         font->getReport().partialAlphaShare > 0.0f ? " (partial alpha: set Alpha Cutoff)" : "");
 }

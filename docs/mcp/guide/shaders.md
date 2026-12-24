@@ -553,7 +553,10 @@ Manifest lines (library shaders and forks that declare them) beyond the basic on
   (else a colour property named `baseColor`). A shader with neither and no read of the
   material's base colour (`includes/base_color_fs.glsl`) shows no Mesh colour: a warning says so.
 - `// @texture <uniform> <default> linear`: the shader reads the image as data (a mask, a flow or
-  timing map), so an image bound to it imports with sRGB off. `lookup`: it reads texels exactly
+  timing map), so an image bound to it imports with sRGB off, and a `.hdr` or `.exr` arrives with the
+  file's values (a depth, position or motion map): no `pow(c.rgb, vec3(2.2))` on it. Without `linear` a
+  `.hdr` or `.exr` arrives display-encoded, and that `pow` gives linear colour.
+  `lookup`: it reads texels exactly
   (a palette or lookup table, `texelFetch` / `textureLod(..., 0)`), so the image imports lossless,
   without mipmaps.
 - `// @depth` with `<name>_depth.vert` / `<name>_depth.frag` beside a fork: its own depth

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "ScenesWindow.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "window/EditorModal.h"
 #include "Theme.h"
 #include "Out.h"
@@ -10,8 +12,6 @@
 
 namespace jasperengine::editor {
 
-static constexpr float scenesDialogWidth = 600.0f;
-static constexpr float scenesDialogHeight = 420.0f;
 static constexpr float scenesDialogButtonWidth = 120.0f;
 static constexpr ImGuiWindowFlags scenesNoScrollFlags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
@@ -70,18 +70,9 @@ void ScenesWindow::show() {
 
     ImGui::OpenPopup("Scenes in Build##ScenesModal");
 
-    ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImVec2 size(
-        std::min(Theme::dpi(scenesDialogWidth), viewport->WorkSize.x * 0.9f),
-        std::min(Theme::dpi(scenesDialogHeight), viewport->WorkSize.y * 0.9f)
-    );
-    ImGui::SetNextWindowSize(size, ImGuiCond_Always);
-
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoSavedSettings |
-                             ImGuiWindowFlags_Modal |
-                             ImGuiWindowFlags_NoResize |
-                             scenesNoScrollFlags;
+    // resizable; its size is kept with the project's working layout
+    responsive::dialogSize(ImVec2(46.0f, 34.0f), ImVec2(20.0f, 14.0f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_Modal | scenesNoScrollFlags;
 
     if (EditorModal::begin("Scenes in Build##ScenesModal", &m_isOpen, flags)) {
         if (!m_isOpen) {
@@ -150,14 +141,18 @@ void ScenesWindow::drawScenes() {
                 ImGui::TableNextColumn();
 
                 ImGui::BeginDisabled(locked);
-                ImGui::Checkbox(entry.path.generic_string().c_str(), &entry.included);
+                bool pathCut = false;
+                const std::string path = entry.path.generic_string();
+                const float pathRoom = ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - style.ItemInnerSpacing.x;
+                ImGui::Checkbox((responsive::middle(path, pathRoom, &pathCut) + "###" + path).c_str(), &entry.included);
                 ImGui::EndDisabled();
+                if (pathCut && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", path.c_str());
 
                 ImGui::TableNextColumn();
                 if (!usedBy.empty()) {
-                    ImGui::Text("Child of %s", usedBy.c_str());
+                    textfit::text(("Child of " + usedBy).c_str(), ImGui::GetContentRegionAvail().x);
                 } else if (locked) {
-                    ImGui::TextDisabled("%s", keptReason);
+                    textfit::wrappedDisabled(keptReason);
                 } else if (!entry.included && (entry.opened || (!entry.wasIncluded && entry.sceneId != NULL_PROJECT_SCENE))) {
                     ImGui::TextDisabled("Open, not in the build");
                 } else {

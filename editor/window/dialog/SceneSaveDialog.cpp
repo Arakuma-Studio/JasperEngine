@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SceneSaveDialog.h"
+#include "DialogFrame.h"
 #include "external/IconsFontAwesome6.h"
 #include "Backend.h"
 #include "Theme.h"
@@ -151,7 +152,10 @@ void SceneSaveDialog::show() {
     bool popupOpen = EditorModal::begin("Save Scene##SaveSceneModal", nullptr, flags);
 
     if (popupOpen) {
-        if (ImGui::BeginChild("DirectoryBrowser", editor::Theme::dpi(ImVec2(300, 200)), true)) {
+        dialogui::beginBody(28.0f);
+        // the folders give up height before the name and the buttons do
+        const float foldersHeight = std::min(editor::Theme::dpi(200.0f), std::max(ImGui::GetFontSize() * 5.0f, ImGui::GetMainViewport()->WorkSize.y - ImGui::GetFontSize() * 18.0f));
+        if (ImGui::BeginChild("DirectoryBrowser", ImVec2(0.0f, foldersHeight), true)) {
             static ImGuiTableFlags tableFlags = ImGuiTableFlags_Resizable;
 
             if (ImGui::BeginTable("DirectoryTree", 1, tableFlags)) {
@@ -199,6 +203,7 @@ void SceneSaveDialog::show() {
         ImGui::TextUnformatted("Scene Name");
         ImGui::SetNextItemWidth(-1);
         EditorModal::inputText("##fileName", "name", m_fileNameBuffer, sizeof(m_fileNameBuffer));
+        const bool enter = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
         UIProbe::item("sceneSave.name");
 
         const fs::path saveDir = fs::relative(m_selectedPath, m_projectPath);
@@ -213,7 +218,6 @@ void SceneSaveDialog::show() {
         if (problem.empty() && !fs::is_directory(m_selectedPath, folderError)) {
             problem = "The folder " + m_selectedPath + " does not exist.";
         }
-        const bool canSave = problem.empty();
 
         if (!problem.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
@@ -223,35 +227,22 @@ void SceneSaveDialog::show() {
         } else {
             std::error_code ec;
             if (fs::exists(fullPath, ec)) {
-                ImGui::TextColored(Theme::Colors::WarningText, "%s exists and will be replaced.", fileName.c_str());
+                textfit::wrappedColored(Theme::Colors::WarningText, (fileName + " exists and will be replaced.").c_str());
             }
         }
         EditorModal::error(problem);
 
-        ImGui::Separator();
-
-        // Unity-style button row: right-aligned, primary first
-        float buttonsWidth = 240.0f + ImGui::GetStyle().ItemSpacing.x;
-        ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - buttonsWidth));
-
-        ImGui::BeginDisabled(!canSave);
-        const bool savePressed = EditorModal::button("Save", "ok", ImVec2(120, 0));
-        UIProbe::item("sceneSave.save");
-        ImGui::EndDisabled();
+        dialogui::endBody();
+        const int pressed = dialogui::footer({{"Save", "ok"}, {"Cancel", "cancel"}}, problem, enter);
         bool finished = false;
-        if (savePressed && canSave) {
+        if (pressed == 0) {
             ImGui::CloseCurrentPopup();
             finishSave(fullPath);
             finished = true;
         }
-
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel", ImVec2(120, 0)) || m_cancelRequested ||
-            (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
-            if (!finished) {
-                ImGui::CloseCurrentPopup();
-                finishCancel();
-            }
+        if ((pressed == 1 || m_cancelRequested) && !finished) {
+            ImGui::CloseCurrentPopup();
+            finishCancel();
         }
 
         ImGui::EndPopup();

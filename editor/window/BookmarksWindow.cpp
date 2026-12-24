@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "BookmarksWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "window/HierarchyWindow.h"
 #include "window/ProjectWindow.h"
@@ -186,8 +187,9 @@ void BookmarksWindow::show() {
     const std::vector<Bookmark> list = project->getOrganisation().bookmarks();
     const BookmarkLookups lookups = Bookmarks::projectLookups(project);
     if (list.empty()) {
-        textfit::wrappedDisabled("Drag assets, folders, scenes or GameObjects here,");
-        textfit::wrappedDisabled("or use Add to Bookmarks in the Project window and the Hierarchy.");
+        const ImVec2 top = ImGui::GetCursorPos();
+        responsive::emptyState(ICON_FA_BOOKMARK, "No bookmarks", "Drag assets, folders, scenes or GameObjects here, or use Add to Bookmarks in the Project window and the Hierarchy.");
+        ImGui::SetCursorPos(top);
     }
 
     int removeIndex = -1;
@@ -201,16 +203,25 @@ void BookmarksWindow::show() {
         const bool missing = !target.found && !target.sceneClosed;
         ImGui::PushID(static_cast<int>(i));
         if (missing) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        const std::string label = std::string(kindIcon(bookmark.kind)) + "  " + bookmark.name + (missing ? "  (Missing)" : "");
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float buttonsWidth = missing ? textfit::buttonWidth("Locate") + textfit::buttonWidth("Remove") + spacing * 2.0f : 0.0f;
+        // (Missing) and the buttons before the end of the name
+        const float labelRoom = ImGui::GetContentRegionAvail().x - buttonsWidth;
+        const std::string icon = std::string(kindIcon(bookmark.kind)) + "  ";
+        std::string suffix = missing ? "  (Missing)" : "";
+        if (missing && labelRoom < responsive::em(11.0f)) suffix.clear();   // (greyed, with its buttons beside it)
+        const float nameRoom = labelRoom - ImGui::CalcTextSize((icon + suffix).c_str()).x;
+        const std::string label = icon + responsive::middle(bookmark.name, std::max(nameRoom, responsive::em(2.0f))) + suffix;
         if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick | ImGuiSelectableFlags_AllowOverlap)) {
             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) navigateIndex = static_cast<int>(i);
         }
         if (missing) ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) {
             const std::string where = target.path.empty() ? bookmark.path : target.path;
-            ImGui::SetTooltip("%s%s%s\nDouble-click to go there", where.c_str(),
+            ImGui::SetTooltip("%s\n%s%s%s%s", bookmark.name.c_str(), where.c_str(),
                               bookmark.kind == Bookmark::Kind::GameObject ? "\n" : "",
-                              bookmark.kind == Bookmark::Kind::GameObject ? bookmark.entityPath.c_str() : "");
+                              bookmark.kind == Bookmark::Kind::GameObject ? bookmark.entityPath.c_str() : "",
+                              missing ? "\nMissing: moved or deleted" : "\nDouble-click to go there");
         }
 
         // drag: an asset, folder or scene bookmark is the file itself (the Scene view and the
@@ -250,7 +261,7 @@ void BookmarksWindow::show() {
         }
 
         if (missing) {
-            ImGui::SameLine();
+            ImGui::SameLine(std::max(0.0f, ImGui::GetContentRegionMax().x - buttonsWidth + spacing));
             if (ImGui::SmallButton("Locate")) locateIndex = static_cast<int>(i);
             ImGui::SetItemTooltip("Show the folder it was last seen in");
             ImGui::SameLine();
@@ -259,6 +270,7 @@ void BookmarksWindow::show() {
         }
         if (ImGui::BeginPopupContextItem("##BookmarkMenu")) {
             if (ImGui::MenuItem("Go There", nullptr, false, !missing)) navigateIndex = static_cast<int>(i);
+            if (missing && ImGui::MenuItem("Locate")) locateIndex = static_cast<int>(i);
             if (ImGui::MenuItem("Remove")) removeIndex = static_cast<int>(i);
             ImGui::EndPopup();
         }

@@ -10,6 +10,8 @@
 
 #include "TitleDesignerWindow.h"
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -267,14 +269,20 @@ void TitleDesignerWindow::drawLibrary(float width, float height) {
     ImGui::SameLine();
     for (titledesigner::LibraryTab t : {titledesigner::LibraryTab::Looks, titledesigner::LibraryTab::ColorSchemes, titledesigner::LibraryTab::Templates}) {
         const char* label = t == titledesigner::LibraryTab::Looks ? "Looks" : t == titledesigner::LibraryTab::ColorSchemes ? "Color Schemes" : "Templates";
+        // (a narrow header keeps the tabs: the last one is cut before it leaves the row)
         if (t != titledesigner::LibraryTab::Looks) ImGui::SameLine(0, 10.0f * ImGui::GetFontSize() / 16.0f);
-        if (ImGui::Selectable(label, tab == t, 0, ImVec2(ImGui::CalcTextSize(label).x, 0))) {
+        const float tabWidth = std::max(1.0f, std::min(ImGui::CalcTextSize(label).x + 1.0f, ImGui::GetContentRegionAvail().x));
+        const std::string shown = textfit::line(label, tabWidth) + "###" + label;
+        if (ImGui::Selectable(shown.c_str(), tab == t, 0, ImVec2(tabWidth, 0))) {
             v.libraryTab = titledesigner::libraryTabName(t);
             tab = t;
         }
     }
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", applies.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    if (ImGui::GetContentRegionAvail().x > responsive::em(3.0f)) textfit::text(applies.c_str());
+    else ImGui::Dummy(ImVec2(0.0f, 0.0f));
+    ImGui::PopStyleColor();
     if (collapsed) {
         ImGui::EndChild();
         return;
@@ -287,13 +295,13 @@ void TitleDesignerWindow::drawLibrary(float width, float height) {
     };
     auto checkWidth = [](const char* label) { return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; };
     ImGui::SameLine();
-    wrap(160.0f);
+    wrap(Theme::dpi(160.0f));
     char buffer[128];
     std::snprintf(buffer, sizeof(buffer), "%s", v.libraryQuery.c_str());
     ImGui::SetNextItemWidth(Theme::dpi(160.0f));
     if (ImGui::InputTextWithHint("##libsearch", ICON_FA_MAGNIFYING_GLASS " Search", buffer, sizeof(buffer))) v.libraryQuery = buffer;
     ImGui::SameLine();
-    wrap(70.0f);
+    wrap(Theme::dpi(70.0f));
     ImGui::SetNextItemWidth(Theme::dpi(70.0f));
     const char* dims[] = {"All", "2D", "3D"};
     int dim = v.libraryDimension == "2d" ? 1 : v.libraryDimension == "3d" ? 2 : 0;
@@ -394,6 +402,10 @@ void TitleDesignerWindow::drawLibrary(float width, float height) {
     const float scale = ImGui::GetFontSize() / 16.0f;
     const ImVec2 tile = v.tileSize == "s" ? ImVec2(120, 68) : v.tileSize == "l" ? ImVec2(240, 135) : ImVec2(160, 90);
     const ImVec2 tileSize(tile.x * scale, tile.y * scale);
+    // what the window gives the library so a row of tiles is whole (TitleDesignerWindow.cpp)
+    // (whole pixels: a fraction carried from frame to frame would move the canvas, which renders at every size)
+    libraryRowHeight = std::ceil(std::floor(height) - std::floor(ImGui::GetContentRegionAvail().y) + tileSize.y + ImGui::GetStyle().ItemSpacing.y +
+                                 ImGui::GetStyle().ScrollbarSize);
     ImGui::BeginChild("##tiles", ImVec2(0, 0), false, ImGuiWindowFlags_HorizontalScrollbar);
     if (items.empty()) {
         ImGui::TextDisabled(tab == titledesigner::LibraryTab::Templates ? "No Templates in this project yet" : "Nothing here yet");

@@ -9,6 +9,8 @@
 // the lobe ("Set Clear Coat Roughness").
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 #include "util/TextFit.h"
 #include "component/TerrainComponent.h"
 
@@ -239,7 +241,7 @@ void editor::InspectorWindow::drawMaterialAsset(const std::filesystem::path& ass
         if (time != view.time || std::filesystem::file_size(asset, ec) != view.size) readMaterialAsset(asset);
     }
     if (!view.error.empty()) {
-        ImGui::TextColored(Theme::Colors::WarningText, "Cannot read this material: %s", view.error.c_str());
+        editor::inspectornotes::colored(Theme::Colors::WarningText, "Cannot read this material: %s", view.error.c_str());
     } else {
         const float previewSize = ImGui::GetFrameHeight() * 6;
         Texture preview = getMaterialPreview(edited(), "asset:" + asset.generic_string(), true, std::string());
@@ -371,7 +373,7 @@ void editor::InspectorWindow::drawMaterialVertexColorRows(ComponentType cpType, 
             vertexColor.b == VertexColorTarget::NONE)
         editor::textfit::wrappedDisabled("RGB tints the albedo (no colour channel is mapped)");
     if (entities.size() == 1 && !sub.hasVertexColor3 && !sub.hasVertexColor4)
-        ImGui::TextDisabled("This mesh has no vertex colours");
+        editor::inspectornotes::dim("This mesh has no vertex colours");
 }
 
 void editor::InspectorWindow::drawMaterialShadingModelRows(ComponentType cpType, SceneProject* sceneProject, const std::vector<Entity>& entities,
@@ -406,18 +408,18 @@ void editor::InspectorWindow::drawMaterialShadingModelRows(ComponentType cpType,
     };
 
     const ShadingModel current = hair ? ShadingModel::HAIR : ShadingModel::STANDARD;
-    if (propertyHeader("Shading Model", -1, !mixed && current != ShadingModel::STANDARD, settingsMaterial.child))
+    const std::string modelHelp = std::string("Standard: the metallic-roughness surface (and its Advanced Surface lobes). Hair: ") + lobeHelp(PbrLobe::HAIR);
+    if (propertyHeader("Shading Model", -1, !mixed && current != ShadingModel::STANDARD, settingsMaterial.child, false,
+                       inspectorrow::needCombo(modelNames, 2), modelHelp.c_str()))
         setModel(ShadingModel::STANDARD);
-    ImGui::SetNextItemWidth(-(ImGui::CalcTextSize("(?)").x + ImGui::GetStyle().ItemSpacing.x));
-    if (ImGui::BeginCombo("##shading_model", mixed ? "—" : modelNames[(int)current])){
+    if (inspectorrow::beginCombo("##shading_model", mixed ? "—" : modelNames[(int)current])){
         for (int m = 0; m < 2; m++){
             if (ImGui::Selectable(modelNames[m], !mixed && (int)current == m) && (mixed || (int)current != m))
                 setModel((ShadingModel)m);
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
-    helpMarker(std::string("Standard: the metallic-roughness surface (and its Advanced Surface lobes). Hair: ") + lobeHelp(PbrLobe::HAIR));
+    inspectorrow::help();
 
     if (hair && !mixed){
         RowSettings settings = settingsMaterial;
@@ -521,7 +523,7 @@ void editor::InspectorWindow::drawMaterialAdvancedSurfaceRows(ComponentType cpTy
     const std::vector<std::string> loaded = MaterialPbr::getDefinesFromBits(sub.litDefineBits);
     ImGui::Spacing();
     if (variant.defines.empty() && loaded.empty()){
-        ImGui::TextDisabled("Variant: builtin:lit (no extended lobes)");
+        editor::inspectornotes::dim("Variant: builtin:lit (no extended lobes)");
     }else{
         const std::vector<std::string>& shown = variant.defines.empty() ? loaded : variant.defines;
         // the variant asked for at the last load: built (drawn), still building (the plain
@@ -531,17 +533,17 @@ void editor::InspectorWindow::drawMaterialAdvancedSurfaceRows(ComponentType cpTy
             ShaderPool::isShaderBuildFailed(ShaderType::MESH, sub.shaderProperties, ShaderPool::registerCustomShader(reference));
         const bool building = !mesh->loaded || mesh->needReload || mesh->needVariantReload || (!loaded.empty() && sub.customShaderId == 0);
         const std::string status = failed ? "Failed (drawn with the plain variant, see the Console)" : building ? "Compiling..." : "Ready";
-        ImGui::TextDisabled("Variant: %s, %s", MaterialPbr::getVariantBasename(shown).c_str(), status.c_str());
+        editor::inspectornotes::dim("Variant: %s, %s", MaterialPbr::getVariantBasename(shown).c_str(), status.c_str());
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", ShaderReference::withFeatures(ShaderReference::BUILTIN_LIT, shown).c_str());
     }
     const int budget = MaterialPbr::MAX_EXTENSION_MAPS - (((sub.shaderProperties & (1u << 23)) != 0) ? 1 : 0);
-    ImGui::TextDisabled("Extension maps %d / %d", (int)variant.maps.size(), budget);
+    editor::inspectornotes::dim("Extension maps %d / %d", (int)variant.maps.size(), budget);
     if (!variant.droppedMaps.empty()){
         std::string dropped;
         for (const std::string& map : variant.droppedMaps)
             dropped += (dropped.empty() ? "" : ", ") + map;
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "Over the map budget, drawn with their factors: %s", dropped.c_str());
+        editor::inspectornotes::colored(ImVec4(1.0f, 0.75f, 0.2f, 1.0f), "Over the map budget, drawn with their factors: %s", dropped.c_str());
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("A variant binds at most %d extension maps (16 fragment textures on mobile and web). They are kept by priority: clear coat, specular, transmission, sheen, anisotropy, iridescence, clear coat normal.", MaterialPbr::MAX_EXTENSION_MAPS);
     }
@@ -551,6 +553,6 @@ void editor::InspectorWindow::drawMaterialAdvancedSurfaceRows(ComponentType cpTy
         std::string stripped;
         for (const std::string& map : mobile.strippedMaps)
             stripped += (stripped.empty() ? "" : ", ") + map;
-        ImGui::TextDisabled("Mobile and web (Reduced tier) leave out: %s", stripped.c_str());
+        editor::inspectornotes::dim("Mobile and web (Reduced tier) leave out: %s", stripped.c_str());
     }
 }

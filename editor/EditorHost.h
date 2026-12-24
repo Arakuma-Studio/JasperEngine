@@ -59,6 +59,9 @@ namespace jasperengine::editor {
         // what MCP's view of the alert adds: an agent answers with the shown value, so how to choose another
         std::string agentNote;
         bool value = true;
+        // the buttons' names where No does something too (respond_dialog's yes and no); Cancel is beside them then
+        std::string yesLabel = "Yes";
+        std::string noLabel = "No";
     };
 
     class EditorHost {
@@ -114,7 +117,8 @@ namespace jasperengine::editor {
 
         virtual void registerAlert(std::string title, std::string message);
         virtual void registerConfirmAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo = nullptr);
-        // Yes / No with a checkbox under the message; onYes gets its value (the base host: the default)
+        // Yes / No with a checkbox under the message (no label: none); onYes gets its value (the base host:
+        // the default). With an onNo the alert has a Cancel too, which does nothing
         virtual void registerCheckboxConfirmAlert(std::string title, std::string message, ConfirmCheckbox checkbox, std::function<void(bool)> onYes,
                                           std::function<void()> onNo = nullptr);
         virtual void registerThreeButtonAlert(std::string title, std::string message, std::function<void()> onYes, std::function<void()> onNo = nullptr, std::function<void()> onCancel = nullptr);

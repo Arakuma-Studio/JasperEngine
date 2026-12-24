@@ -39,7 +39,13 @@ namespace jasperengine {
     class Camera;
 }
 
+namespace jasperengine::editor::responsive {
+    class OverflowBar;
+}
+
 namespace jasperengine::editor {
+
+    class ViewOverlays;
 
     // the bindings of a Scene view command of the catalog as tooltips show them ("M", "Alt+H";
     // shortcuts/DefaultCommands.cpp), "" when unbound
@@ -203,6 +209,9 @@ namespace jasperengine::editor {
         // a measure end at (x, y): the surface (R16 order), the hit triangle's nearest corner
         // within 12 px (vertex), the grid (snap-to-grid)
         bool measurePoint(SceneProject& sceneProject, float x, float y, MeasureSnap snap, Vector3& point);
+        // the rulers are on and this view has them, and how thick they are
+        bool rulersShown(SceneProject& sceneProject) const;
+        static float rulerThickness();
         static bool rulersApply(const SceneProject& sceneProject, bool orthographicAxisView);
 
         // ---- visibility and pick lock (R22, R23)
@@ -215,10 +224,13 @@ namespace jasperengine::editor {
         // what a drop at (x, y) of the view lands on, ignoring `ignore` (the dragged preview)
         SceneSurfaceHit surfaceAt(SceneProject& sceneProject, float x, float y, std::span<const Entity> ignore, bool waitForBvh);
         // ---- ImGui (SceneViewToolbar.cpp)
-        // the R32 items after the view's existing ones, before post FX and Gizmos
-        void drawToolbar(SceneProject& sceneProject, float rightLimit);
+        // the R32 items after the view's existing ones, before post FX and Gizmos; what does not fit is
+        // in the bar's menu
+        void addTools(SceneProject& sceneProject, responsive::OverflowBar& bar);
+        // the Scene Camera popup, opened from its button, that menu or the Gizmos menu
+        void drawToolPopups(SceneProject& sceneProject);
         // over the active pane's view: the pill, rulers, measures, the "N hidden" banner
-        void drawOverlays(SceneProject& sceneProject, ImVec2 viewMin, ImVec2 viewSize, float engineScaleX, float engineScaleY);
+        void drawOverlays(SceneProject& sceneProject, ViewOverlays& overlays, ImVec2 viewMin, ImVec2 viewSize, float engineScaleX, float engineScaleY);
         // the shortcuts and tools that take the pointer (measure); true when the event is used
         bool handleInput(SceneProject& sceneProject, float x, float y, bool hovered, bool focused);
         // the Scene Camera rows (the camera popup; the Gizmos popup links here)
@@ -304,6 +316,10 @@ namespace jasperengine::editor {
         Project* project;
         std::map<uint32_t, Runtime> runtimes;
         uint32_t cameraPopupScene = NULL_PROJECT_SCENE;
+        ImVec2 cameraPopupAt = ImVec2(0.0f, 0.0f);   // under its button (0, 0: at the pointer)
+        void drawBookmarkItems(SceneProject& sceneProject, int slot);
+        void drawLayerItems(SceneProject& sceneProject);
+        void drawLayoutItems(SceneProject& sceneProject);
 
         Runtime& runtime(uint32_t sceneId);
         const Runtime* findRuntime(uint32_t sceneId) const;

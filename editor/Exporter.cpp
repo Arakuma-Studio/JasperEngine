@@ -121,6 +121,8 @@
 #include "texture/PsdLayerImport.h"
 #include "sprite/SpriteSheetSources.h"
 #include "asset/DepEdge.h"
+#include "export/LeftOutReferences.h"
+#include "serialization/CookedScene.h"
 #include "asset/ImportedAssets.h"
 #include "sprite/SpriteSheetPool.h"
 #include "util/StringUtils.h"
@@ -1601,6 +1603,7 @@ void editor::Exporter::runExport() {
     if (!writeDialogueSettings()) return;
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
+    warnLeftOutReferences(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -3296,7 +3299,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         if (!referrer.component.empty()) line += " > " + referrer.component;
                         line += "." + referrer.field + ": missing " + std::string(assetTypeName(group.expected)) + " " +
                                 group.lastPath + (group.guid.isNull() ? std::string() : " (GUID " + group.guid.str() + ")");
-                        missingBuildReferences.push_back(line);
+                        // (a path a source it does not use may have left behind: said, not a reason to stop)
+                        if (referrer.kind == DepEdgeKind::ComponentFile) Out::warning("%s", line.c_str());
+                        else missingBuildReferences.push_back(line);
                     }
                 }
             }
@@ -3365,7 +3370,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
                 // V1 R92: a painted target that no longer fits its mesh would draw without its colors. An
-                // unreadable Data file is a missing asset: Export Anyway warns of it as of a missing texture
+                // unreadable Data file is a missing asset: Allow Missing Assets warns of it as of a missing texture
                 std::vector<std::string> unreadableVertexColors;
                 const std::vector<std::string> vertexColorProblems =
                     vertexColorExportProblems(*project, config.allowMissingAssets ? &unreadableVertexColors : nullptr);
@@ -3626,7 +3631,7 @@ bool editor::Exporter::checkMissingAssets() {
         else Out::error("%s", line.c_str());
     }
     if (config.allowMissingAssets) {
-        Out::warning("Exporting with %zu missing asset reference(s) (Export Anyway)", missingBuildReferences.size());
+        Out::warning("Exporting with %zu missing asset reference(s) (Allow Missing Assets)", missingBuildReferences.size());
         return true;
     }
     // the first ones in the error itself: what an agent or a CI log reads of a failed export
@@ -4702,7 +4707,7 @@ void editor::Exporter::mapBuildReportAssets() {
             file.asset.clear();
             file.origin.clear();
             if (!file.source.empty()) {
-                file.asset = file.source;
+                file.asset = BuildReport::sourceAsset(file.source);
             } else if (file.path.rfind("assets/", 0) == 0) {
                 const std::string rel = file.path.substr(7);
                 if (fs::exists(assetsSrc / FileUtils::pathFromUtf8(rel), ec)) file.asset = rel;
@@ -5577,6 +5582,53 @@ bool editor::Exporter::planAssetStripping() {
             strippingPlan.keep(FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(linked)));
     }
     return true;
+}
+
+void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
+    if (!strippingPlan.referencedOnly() || leftOutAssets.empty()) return;
+    AssetIndex::Roots roots;
+    std::map<std::string, std::pair<std::string, std::string>> sources;   // a cooked file -> its source and name
+    std::set<std::string> leftOut;
+    std::promise<void> collected;
+    auto collectedFuture = collected.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([&]() {
+        try {
+            roots = project->getAssetRoots();
+            for (const SceneProject& scene : project->getScenes())
+                sources["scenes/" + std::to_string(scene.id) + ".jscn"] = {
+                    scene.filepath.empty() ? std::string() : FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(scene.filepath)), scene.name};
+            for (const cook::CookedPrefabInfo& prefab : cookedPrefabs) sources[prefab.file] = {prefab.name + ".prefab", prefab.name};
+            // what one bundle leaves out another holds: only what the whole project's plan leaves out is in none
+            std::optional<AssetStrippingPlan> whole;
+            if (strippingPlan.restricted()) whole = AssetStrippingPlan::make(*project);
+            const AssetStrippingPlan& plan = whole ? *whole : strippingPlan;
+            for (const BuildReportStripped& file : leftOutAssets)
+                if (plan.leftOutReason(file.path) == "unreferenced") leftOut.insert(file.path);
+            collected.set_value();
+        } catch (...) {
+            collected.set_exception(std::current_exception());
+        }
+    });
+    try {
+        collectedFuture.get();
+    } catch (const std::exception& e) {
+        Out::warning("Asset Stripping: what the build names and leaves out was not checked: %s", e.what());
+        return;
+    }
+    if (leftOut.empty()) return;
+    LeftOutReferences references(project->getProjectPath(), roots, leftOut);
+    for (const cook::CookedFileBytes& file : cookedFiles) {
+        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
+        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
+        ::jasperengine::cook::CookedFile cooked;
+        std::string error;
+        if (!cooked.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error)) continue;
+        const auto source = sources.find(file.relativePath);
+        references.addCooked(cooked.strings, source == sources.end() ? std::string() : source->second.first,
+                             source == sources.end() ? file.relativePath : source->second.second);
+    }
+    references.addDocuments(shippedAssets);
+    for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
 }
 
 bool editor::Exporter::leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute) {

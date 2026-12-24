@@ -66,6 +66,9 @@ namespace jasperengine::editor {
         bool rowsStale = true;
         int sortColumn = 2;
         bool sortAscending = false;
+        int categoriesOpen = -1;        // Size by Category: -1 as the height allows, else the user's 0 or 1
+        float filesShare = 0.6f;       // the tables' part of the window, and the pane shown when only one fits
+        int shownPane = 0;
         // Changes: the kinds shown
         bool showAdded = true, showRemoved = true, showGrown = true, showShrunk = true;
 

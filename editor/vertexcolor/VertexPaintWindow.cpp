@@ -17,6 +17,8 @@
 #include "pixelart/RgbaImage.h"
 #include "shortcuts/CommandCatalog.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "util/UIUtils.h"
 #include "vertexcolor/TextureAOBake.h"
@@ -63,7 +65,7 @@ namespace {
     }
 
     bool vpHeader(const char* label, bool open = true) {
-        return ImGui::CollapsingHeader(label, open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+        return Theme::foldoutHeader(label, open ? ImGuiTreeNodeFlags_DefaultOpen : 0);
     }
 
     bool vpAction(const char* label, float& lineWidth) {
@@ -583,8 +585,8 @@ void VertexPaintWindow::show() {
     drawToolStrip(sceneId);
     drawTargetRow(sceneId);
     drawMaterialWarnings(sceneId);
-    if (!tools.lastError().empty()) ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", tools.lastError().c_str());
-    else if (!tools.lastNotice().empty()) ImGui::TextDisabled("%s", tools.lastNotice().c_str());
+    if (!tools.lastError().empty()) textfit::wrappedColored(Theme::Colors::WarningText, (ICON_FA_TRIANGLE_EXCLAMATION " " + tools.lastError()).c_str());
+    else if (!tools.lastNotice().empty()) textfit::wrappedDisabled(tools.lastNotice().c_str());
     drawColor(sceneId);
     drawBrush();
     drawMasks(sceneId);
@@ -602,9 +604,10 @@ void VertexPaintWindow::drawToolStrip(uint32_t sceneId) {
                                                          ICON_FA_EYE_DROPPER};
     const float size = std::round(ImGui::GetFrameHeight() * 1.6f);
     const CommandCatalog& catalog = CommandCatalog::editor();
+    responsive::Flow flow;
     for (int i = 0; i < PAINT_TOOL_COUNT; i++) {
         const PaintTool tool = (PaintTool)i;
-        if (i > 0) ImGui::SameLine();
+        flow.next(size);
         const bool selected = tools.isArmedIn(sceneId) && tools.currentTool() == tool;
         ImGui::PushStyleColor(ImGuiCol_Button, selected ? Theme::Colors::ButtonActivated : ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
         const bool clicked = Widgets::iconButton((std::string("##vp_tool_") + paintToolName(tool)).c_str(), icons[i], ImVec2(size, size));
@@ -631,7 +634,7 @@ void VertexPaintWindow::drawTargetRow(uint32_t sceneId) {
         ImGui::TextWrapped("Select a Model or a Mesh in the Hierarchy to paint its vertex colors.");
         for (Entity entity : projectPtr->getSelectedEntities(sceneId)) {
             std::string why;
-            if (!canPaint(projectPtr, sceneId, entity, &why) && !why.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", why.c_str());
+            if (!canPaint(projectPtr, sceneId, entity, &why) && !why.empty()) textfit::wrappedColored(Theme::Colors::WarningText, why.c_str());
         }
         return;
     }
@@ -651,7 +654,11 @@ void VertexPaintWindow::drawTargetRow(uint32_t sceneId) {
     ImGui::TextUnformatted("Target");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::BeginCombo("##vp_target", preview)) {
+    bool cut = false;
+    const std::string shown = textfit::line(preview, ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x, &cut);
+    const bool open = ImGui::BeginCombo("##vp_target", shown.c_str());
+    if (cut && !open) ImGui::SetItemTooltip("%s", preview);
+    if (open) {
         if (ImGui::Selectable("All selected targets", tools.targetFilter < 0)) tools.targetFilter = -1;
         for (size_t i = 0; i < all.size(); i++) {
             if (ImGui::Selectable((nameOf(all[i]) + "##vp_target" + std::to_string(i)).c_str(), tools.targetFilter == (int)i)) tools.targetFilter = (int)i;
@@ -694,18 +701,25 @@ void VertexPaintWindow::drawColor(uint32_t sceneId) {
         vpRow(label);
         ui::ColorFieldOptions options;
         options.label = label;
-        options.width = ImGui::GetFrameHeight() * 2.5f;
+        // hex beside the swatch, RGBA after them or on a line of its own; the narrowest cell keeps the
+        // swatch and the hex (the Color window has every number)
+        const float room = ImGui::GetContentRegionAvail().x;
+        responsive::Flow flow;
+        options.width = std::min(ImGui::GetFrameHeight() * 2.5f, room);
+        flow.next(options.width);
         ui::colorField(id, value, options);
-        ImGui::SameLine();
         // R53: hex (sRGB) and numeric RGBA
         char hex[16];
         std::snprintf(hex, sizeof(hex), "%s", vc::toHex(value, value.w < 1.0f).c_str());
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        const float hexWidth = responsive::em(value.w < 1.0f ? 6.0f : 5.0f);
+        flow.next(hexWidth);
+        ImGui::SetNextItemWidth(flow.fieldWidth(hexWidth));
         if (ImGui::InputText((std::string(id) + "_hex").c_str(), hex, sizeof(hex), ImGuiInputTextFlags_EnterReturnsTrue)) {
             Vector4 parsed;
             if (vc::parseHex(hex, parsed)) value = parsed;
         }
-        ImGui::SameLine();
+        if (room < responsive::em(13.0f)) return;
+        flow.next(responsive::em(13.0f));
         ImGui::SetNextItemWidth(-1.0f);
         float rgba[4] = {value.x, value.y, value.z, value.w};
         if (ImGui::DragFloat4((std::string(id) + "_rgba").c_str(), rgba, 0.005f, 0.0f, 1.0f, "%.3f")) value = Vector4(rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -728,10 +742,15 @@ void VertexPaintWindow::drawColor(uint32_t sceneId) {
         const std::string tip = uses[(size_t)c].empty() ? std::string(kChannelLetters[c]) : uses[(size_t)c];
         if (vpToggle(label.c_str(), on, tip.c_str())) toggleChannel(s, c);
     }
+    // what the material reads from each channel, named with its letter
     std::string names;
-    for (int c = 0; c < 4; c++) names += (c ? " / " : "") + (uses[(size_t)c].empty() ? std::string("-") : uses[(size_t)c]);
-    ImGui::SameLine();
-    ImGui::TextDisabled("(%s)", names.c_str());
+    bool targetless = true;
+    for (int c = 0; c < 4; c++) {
+        if (uses[(size_t)c].empty()) continue;
+        targetless = false;
+        names += (names.empty() ? "" : ", ") + std::string(kChannelLetters[c]) + " " + uses[(size_t)c];
+    }
+    if (!targetless) textfit::wrappedDisabled(names.c_str());
 
     vpRow("Blend", "How the color meets the stored one (linear space)");
     int blend = (int)s.blend;
@@ -788,10 +807,10 @@ void VertexPaintWindow::drawBrush() {
     vpPercent("##vp_hardness", &s.hardness);
     vpRow("Falloff");
     int falloff = (int)s.falloff;
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+    if (s.falloff == vc::FalloffPreset::Custom && ImGui::GetContentRegionAvail().x > responsive::em(13.0f)) ImGui::SetNextItemWidth(responsive::em(7.0f));
     if (ImGui::Combo("##vp_falloff", &falloff, kFalloffNames, IM_ARRAYSIZE(kFalloffNames))) s.falloff = (vc::FalloffPreset)falloff;
     if (s.falloff == vc::FalloffPreset::Custom) {
-        ImGui::SameLine();
+        if (ImGui::GetContentRegionAvail().x > responsive::em(13.0f)) ImGui::SameLine();
         ui::CurveFieldOptions options;
         options.label = "Falloff";
         ui::curveField("##vp_falloff_curve", s.falloffCurve, options);
@@ -809,8 +828,10 @@ void VertexPaintWindow::drawBrush() {
     vpRow("Skip occluded", "Vertices hidden from the view are not painted");
     ImGui::Checkbox("##vp_occluded", &s.skipOccluded);
     vpRow("Pressure", "A pen's pressure scales the strength and/or the size");
+    responsive::Flow pressure;
+    pressure.nextCheckbox("Strength");
     ImGui::Checkbox("Strength##vp_pressure_strength", &s.pressureStrength);
-    ImGui::SameLine();
+    pressure.nextCheckbox("Size");
     ImGui::Checkbox("Size##vp_pressure_size", &s.pressureSize);
     vpRow("Stencil", "A grayscale texture, projected in world space (triplanar), multiplying the falloff");
     char path[512];
@@ -844,21 +865,27 @@ void VertexPaintWindow::drawMasks(uint32_t sceneId) {
     vpRow("Slope", "Degrees from up");
     ImGui::Checkbox("##vp_mask_slope", &m.slope);
     ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloatRange2("##vp_mask_slope_range", &m.slopeMin, &m.slopeMax, 0.5f, 0.0f, 180.0f, "%.0f deg");
     vpRow("Height", "World Y");
     ImGui::Checkbox("##vp_mask_height", &m.height);
     ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloatRange2("##vp_mask_height_range", &m.heightMin, &m.heightMax, 0.01f, -1e6f, 1e6f, "%.2f");
     vpRow("Curvature", "-1 concave .. 1 convex");
     ImGui::Checkbox("##vp_mask_curvature", &m.curvature);
     ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloatRange2("##vp_mask_curvature_range", &m.curvatureMin, &m.curvatureMax, 0.01f, -1.0f, 1.0f, "%.2f");
     vpRow("Channel", "Only where a channel's value is in the range");
+    responsive::Flow channelMask;
+    channelMask.nextCheckbox("");
     ImGui::Checkbox("##vp_mask_channel", &m.channel);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.0f);
+    channelMask.next(responsive::em(3.0f));
+    ImGui::SetNextItemWidth(responsive::em(3.0f));
     ImGui::Combo("##vp_mask_channel_index", &m.channelIndex, "R\0G\0B\0A\0");
-    ImGui::SameLine();
+    channelMask.next(responsive::em(8.0f));
+    ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloatRange2("##vp_mask_channel_range", &m.channelMin, &m.channelMax, 0.005f, 0.0f, 1.0f, "%.2f");
     vpRow("Invert");
     ImGui::Checkbox("##vp_mask_invert", &m.invert);
@@ -899,13 +926,14 @@ void VertexPaintWindow::drawSelection(uint32_t sceneId) {
     vpRow("Mode", "Vertex: shared values (smooth). Face and Corner: hard edges.");
     static const char* const modes[] = {"Vertex", "Face", "Corner"};
     static const char* const modeCommands[] = {"vertexPaint.mode.vertex", "vertexPaint.mode.face", "vertexPaint.mode.corner"};
+    responsive::Flow modeRow;
     for (int i = 0; i < 3; i++) {
-        if (i > 0) ImGui::SameLine();
+        modeRow.nextButton(modes[i]);
         if (vpToggle((std::string(modes[i]) + "##vp_mode").c_str(), (int)s.selectionMode == i, catalog.tooltip(modeCommands[i], modes[i]).c_str())) {
             tools.setSelectionMode(sceneId, (vc::ElementKind)i);
         }
     }
-    ImGui::SameLine();
+    modeRow.nextButton("X-Ray");
     if (vpToggle("X-Ray##vp_xray", s.xray, catalog.tooltip("vertexPaint.xray", "X-Ray: select through to hidden elements").c_str())) s.xray = !s.xray;
     vpRow("Drag", "What a drag of the Select tool draws");
     int shape = (int)s.selectShape;
@@ -916,43 +944,55 @@ void VertexPaintWindow::drawSelection(uint32_t sceneId) {
         {"All", "vertexPaint.select.all", Cmd::All}, {"None", "vertexPaint.select.none", Cmd::None}, {"Invert", "vertexPaint.select.invert", Cmd::Invert},
         {"Grow", "vertexPaint.select.grow", Cmd::Grow}, {"Shrink", "vertexPaint.select.shrink", Cmd::Shrink}, {"Linked", "vertexPaint.select.linked", Cmd::Linked},
     };
+    responsive::Flow selectRow;
     for (size_t i = 0; i < IM_ARRAYSIZE(buttons); i++) {
-        if (i > 0) ImGui::SameLine();
+        selectRow.nextSmallButton(buttons[i].label);
         if (ImGui::SmallButton(buttons[i].label)) tools.selectCommand(sceneId, buttons[i].cmd);
         ImGui::SetItemTooltip("%s", catalog.tooltip(buttons[i].command, buttons[i].label).c_str());
     }
+    // a command and the number it takes stay together
+    const auto withField = [](responsive::Flow& flow, const char* label, float fieldEms) {
+        flow.next(textfit::buttonWidth(label) + ImGui::GetStyle().ItemSpacing.x + responsive::em(fieldEms));
+    };
+    selectRow.breakRow();
+    withField(selectRow, "Flat Region", 4.0f);
     if (ImGui::SmallButton("Flat Region")) tools.selectCommand(sceneId, Cmd::FlatRegion);
     ImGui::SetItemTooltip("Adjacent faces within the angle of the clicked face: one side of a low-poly model");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+    ImGui::SetNextItemWidth(std::min(responsive::em(4.0f), ImGui::GetContentRegionAvail().x));
     ImGui::DragFloat("##vp_flat_angle", &s.flatRegionAngle, 0.5f, 0.0f, 180.0f, "%.0f deg");
-    ImGui::SameLine();
+    withField(selectRow, "Similar", 4.0f);
     if (ImGui::SmallButton("Similar")) tools.selectCommand(sceneId, Cmd::Similar);
     ImGui::SetItemTooltip("Elements of the selection's color, within the tolerance");
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+    ImGui::SetNextItemWidth(std::min(responsive::em(4.0f), ImGui::GetContentRegionAvail().x));
     ImGui::DragFloat("##vp_similar_tol", &s.similar.tolerance, 0.002f, 0.0f, 1.0f, "%.3f");
     vpRow("Similar ignores", "HSV parts Similar Color does not compare");
+    responsive::Flow ignores;
+    ignores.nextCheckbox("H");
     ImGui::Checkbox("H##vp_ign_h", &s.similar.ignoreH);
-    ImGui::SameLine();
+    ignores.nextCheckbox("S");
     ImGui::Checkbox("S##vp_ign_s", &s.similar.ignoreS);
-    ImGui::SameLine();
+    ignores.nextCheckbox("V");
     ImGui::Checkbox("V##vp_ign_v", &s.similar.ignoreV);
-    ImGui::SameLine();
+    ignores.next(responsive::em(5.0f));
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
     vpPercent("##vp_coverage", &s.similar.coverage);
     ImGui::SetItemTooltip("Coverage: the share of a face's corners that must match");
     vpRow("By Normal", "Faces within the angle of the clicked face's normal (up when none)");
     if (ImGui::SmallButton("Select##vp_by_normal")) tools.selectCommand(sceneId, Cmd::ByNormal);
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+    ImGui::SetNextItemWidth(std::min(responsive::em(4.0f), ImGui::GetContentRegionAvail().x));
     ImGui::DragFloat("##vp_normal_angle", &s.byNormalAngle, 0.5f, 0.0f, 180.0f, "%.0f deg");
     vpRow("By Channel Range");
+    responsive::Flow byRange;
+    withField(byRange, "Select", 3.0f);
     if (ImGui::SmallButton("Select##vp_by_range")) tools.selectCommand(sceneId, Cmd::ByChannelRange);
     ImGui::SameLine();
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.0f);
     ImGui::Combo("##vp_range_channel", &s.rangeChannel, "R\0G\0B\0A\0");
-    ImGui::SameLine();
+    byRange.next(responsive::em(8.0f));
+    ImGui::SetNextItemWidth(-1.0f);
     ImGui::DragFloatRange2("##vp_range", &s.rangeMin, &s.rangeMax, 0.005f, 0.0f, 1.0f, "%.2f");
     vpRow("Keep on exit", "The selection stays when the tool is put down");
     ImGui::Checkbox("##vp_pin", &s.pinSelection);
@@ -960,21 +1000,24 @@ void VertexPaintWindow::drawSelection(uint32_t sceneId) {
 
     const size_t count = tools.selectedCount(sceneId);
     ImGui::BeginDisabled(count == 0);
-    if (ImGui::Button((std::string(ICON_FA_FILL " Apply ") + catalog.bindingsText("vertexPaint.apply")).c_str())) tools.applyToSelection(sceneId, false);
+    responsive::Flow applyRow;
+    applyRow.nextButton(ICON_FA_FILL " Apply");
+    if (ImGui::Button(ICON_FA_FILL " Apply")) tools.applyToSelection(sceneId, false);
     UIProbe::item("vertexPaint.apply");
-    ImGui::SetItemTooltip("Face and Corner mode: hard edges. Vertex mode: shared values.");
-    ImGui::SameLine();
+    ImGui::SetItemTooltip("Color the selection (%s). Face and Corner mode: hard edges. Vertex mode: shared values.", catalog.bindingsText("vertexPaint.apply").c_str());
+    applyRow.nextButton("Gradient Across");
     if (ImGui::Button("Gradient Across")) tools.gradientAcross(sceneId);
     ImGui::SetItemTooltip("Primary to secondary along the selection's longest side");
-    ImGui::SameLine();
+    applyRow.nextButton("Copy Color");
     if (ImGui::Button("Copy Color")) {
         std::string hex;
         if (tools.copyColorFromSelection(sceneId, &hex)) ImGui::SetClipboardText(hex.c_str());
     }
     ImGui::SetItemTooltip("The selection's average into the primary color and the clipboard");
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s", selectionCountText(s.selectionMode, count).c_str());
+    const std::string counted = selectionCountText(s.selectionMode, count);
+    applyRow.nextText(counted.c_str());
+    ImGui::TextDisabled("%s", counted.c_str());
 }
 
 void VertexPaintWindow::drawColorsOnMesh(uint32_t sceneId) {
@@ -1057,22 +1100,26 @@ void VertexPaintWindow::drawView() {
     VertexPaintTools& tools = VertexPaintTools::get();
     VertexPaintSettings& s = tools.settings();
     const CommandCatalog& catalog = CommandCatalog::editor();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Show");
     static const char* const labels[] = {"RGB", "R", "G", "B", "A"};
     const SceneProject* scene = projectPtr->getSelectedScene();
     const bool vertexView = scene && scene->displaySettings.drawMode == ViewDrawMode::VERTEX_COLOR;
+    responsive::Flow show;
+    show.nextText("Show");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Show");
     for (int i = 0; i < 5; i++) {
-        ImGui::SameLine();
+        show.nextButton(labels[i]);
         const bool on = vertexView && (int)scene->displaySettings.vertexColorChannel == i;
         if (vpToggle((std::string(labels[i]) + "##vp_view").c_str(), on, i == 0 ? catalog.tooltip("vertexPaint.view.rgb", "RGB").c_str() : nullptr)) {
             tools.setViewChannel((ViewVertexColorChannel)i);
         }
     }
-    ImGui::SameLine();
+    show.nextButton("Off");
     if (vpToggle("Off##vp_view", !vertexView, "The Draw Mode the tool found (Shaded)")) tools.setViewOff();
+    show.breakRow();
+    show.nextCheckbox("Wire on selection");
     ImGui::Checkbox("Wire on selection", &s.wireOnSelection);
-    ImGui::SameLine();
+    show.nextCheckbox("Show affected vertices");
     ImGui::Checkbox("Show affected vertices", &s.showAffected);
 }
 
@@ -1643,6 +1690,7 @@ void VertexPaintWindow::drawDialog(uint32_t sceneId) {
     bool open = true;
     const std::string title = std::string("Vertex Paint: ") + dialogTitle(dialog) + "###VertexPaintDialog";
     ImGui::SetNextWindowSize(ImVec2(ImGui::GetFontSize() * 24.0f, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImGui::GetMainViewport()->WorkSize);
     if (!ImGui::Begin(title.c_str(), &open, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse)) {
         ImGui::End();
         if (!open && !job.running) dialog = Dialog::None;

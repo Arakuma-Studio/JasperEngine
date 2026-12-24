@@ -82,6 +82,7 @@ namespace jasperengine::editor {
         void selectTarget(const levelcheck::Finding& finding, bool frame);
         void drawToolbar();
         void drawFindings();
+        void drawFindingBlocks(const std::string& rule, std::string& fixId);
     };
 
 }

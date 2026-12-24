@@ -8,6 +8,9 @@
 // permission, is the model; its separate three-level generator flyout is not.
 
 #include "TitleDesignerWindow.h"
+#include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "Project.h"
 #include "external/IconsFontAwesome6.h"
@@ -82,7 +85,6 @@ void TitleDesignerWindow::drawAddPalette() {
     if (!target.layers.empty()) {
         ImGui::Text("Adds to \"%s\"", target.layers.size() > 1 ? (std::to_string(target.layers.size()) + " layers").c_str() : target.name.c_str());
         if (partsSelected) {
-            ImGui::SameLine();
             if (ImGui::RadioButton("Selected parts", addToParts)) addToParts = true;
             ImGui::SameLine();
             if (ImGui::RadioButton("Whole layer", !addToParts)) addToParts = false;
@@ -120,15 +122,33 @@ void TitleDesignerWindow::drawAddPalette() {
     for (const titledesigner::AddEntry* e : visible) addVisible.push_back(e->id);
     // fixed sizes: a popup sizes itself to its contents, so a child cannot fill it
     const float scale = ImGui::GetFontSize() / 16.0f;
-    const float listHeight = 340.0f * scale;
-    ImGui::BeginChild("##rail", ImVec2(210.0f * scale, listHeight), true);
-    if (ImGui::Selectable(("All (" + std::to_string(matched) + ")###railall").c_str(), addCategory.empty())) addCategory.clear();
-    for (const std::string& cat : categoryOrder) {
-        if (ImGui::Selectable((cat + " (" + std::to_string(counts[cat]) + ")###rail" + cat).c_str(), addCategory == cat)) addCategory = cat;
+    // within the screen: the list gives way first, then the rail is a drop-down over it
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 screen = ImGui::GetWindowViewport()->WorkSize;
+    const float room = screen.x * 0.94f - 2.0f * style.WindowPadding.x;
+    const float railWidth = 210.0f * scale;
+    const bool rail = room >= railWidth + 260.0f * scale;
+    const float listWidth = std::max(80.0f, std::min(440.0f * scale, rail ? room - railWidth - style.ItemSpacing.x : room));
+    const float listHeight = std::max(80.0f, std::min(340.0f * scale, screen.y * 0.9f - ImGui::GetFrameHeightWithSpacing() * 5.0f));
+    auto categories = [&] {
+        if (ImGui::Selectable(("All (" + std::to_string(matched) + ")###railall").c_str(), addCategory.empty())) addCategory.clear();
+        for (const std::string& cat : categoryOrder) {
+            if (ImGui::Selectable((cat + " (" + std::to_string(counts[cat]) + ")###rail" + cat).c_str(), addCategory == cat)) addCategory = cat;
+        }
+    };
+    if (rail) {
+        ImGui::BeginChild("##rail", ImVec2(railWidth, listHeight), true);
+        categories();
+        ImGui::EndChild();
+        ImGui::SameLine();
+    } else {
+        ImGui::SetNextItemWidth(listWidth);
+        if (ImGui::BeginCombo("##railcombo", addCategory.empty() ? "All categories" : addCategory.c_str())) {
+            categories();
+            ImGui::EndCombo();
+        }
     }
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##addlist", ImVec2(440.0f * scale, listHeight), true);
+    ImGui::BeginChild("##addlist", ImVec2(listWidth, listHeight), true);
     if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) addHighlight = std::min(addHighlight + 1, (int)visible.size() - 1);
     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) addHighlight = std::max(0, addHighlight - 1);
     const bool arrowed = ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow);
@@ -154,12 +174,13 @@ void TitleDesignerWindow::drawAddPalette() {
         // the note (or the description) and the cost badge on the row (S83 R41)
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float y = rowStart.y;
-        const float sideX = rowStart.x + (210.0f - (e.depth > 0 ? 14.0f : 0.0f)) * scale;
+        // (a narrow list has only the names: the highlighted one's description is under it)
+        const float sideX = rowStart.x + std::max((210.0f - (e.depth > 0 ? 14.0f : 0.0f)) * scale, ImGui::CalcTextSize(e.label.c_str()).x + 12.0f * scale);
         const float badgeX = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x - ImGui::CalcTextSize("C0").x - 6.0f * scale;
         // the side text stops short of the badge, whether or not this row has one (the column lines up)
         const std::string side = titledesigner::fitAddEntryText(!e.note.empty() ? e.note : e.description, badgeX - 8.0f * scale - sideX,
                                                  [](const std::string& text) { return ImGui::CalcTextSize(text.c_str()).x; });
-        dl->AddText(ImVec2(sideX, y), ImGui::GetColorU32(ImGuiCol_TextDisabled), side.c_str());
+        if (badgeX - sideX > 40.0f * scale) dl->AddText(ImVec2(sideX, y), ImGui::GetColorU32(ImGuiCol_TextDisabled), side.c_str());
         if (!e.cost.empty()) {
             titledesigner::CostBadge badge;
             badge.cls = e.cost;
@@ -174,7 +195,7 @@ void TitleDesignerWindow::drawAddPalette() {
     if (highlighted) {
         std::string footerText = highlighted->description;
         if (!highlighted->cost.empty()) footerText += "  (cost " + highlighted->cost + ")";
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 650.0f * scale);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + (rail ? railWidth + style.ItemSpacing.x + listWidth : listWidth));
         ImGui::TextUnformatted(footerText.c_str());
         ImGui::PopTextWrapPos();
     }

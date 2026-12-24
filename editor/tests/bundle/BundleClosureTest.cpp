@@ -263,6 +263,58 @@ namespace {
         }
     };
 
+    // minigame A's HUD holds Lua that names a texture and a module
+    class BundleDocumentLuaTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("scripts/games/a/spawn.lua", "return { 'ui/a_lua.html' }\n");
+            dir.write("assets/ui/a_lua.html", "<html><body><script type=\"text/lua\">\nlocal t = 'textures/a_lua.png'\nlocal m = require('games.a.hud')\n</script></body></html>\n");
+            dir.write("assets/textures/a_lua.png", "png");
+            dir.write("scripts/games/a/hud.lua", "return {}\n");
+        }
+    };
+
+    // each minigame's scene has a Video Player: A's clip is in the project, B's is not
+    class BundleVideoTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("assets/video/intro.webm", "webm");
+            dir.write("assets/video/unused.webm", "webm");
+            addPlayer("GameA.scene", "assets/video/intro.webm");
+            addPlayer("GameB.scene", "video/gone.webm");
+        }
+        void addPlayer(const std::string& file, const std::string& clip) {
+            std::string scene = dir.read(file);
+            const std::string components = "    components:\n";
+            const size_t at = scene.find(components);
+            ASSERT_NE(at, std::string::npos) << file;
+            scene.insert(at + components.size(), "      videoplayer:\n        clip: " + clip + "\n");
+            dir.write(file, scene);
+        }
+    };
+
+    // minigame A's script names a Dialogue and a model, which name a voice and a texture
+    class BundleNamedInsideTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("scripts/games/a/spawn.lua", "return { 'talk/a.dialogue', 'models/crate.obj' }\n");
+            dir.write("assets/talk/a.dialogue",
+                      "{\"formatVersion\": 1, \"kind\": \"dialogue\", \"kindVersion\": 1, \"nextId\": 2, \"nodes\": [{\"id\": \"n1\", \"type\": \"line\", "
+                      "\"params\": {\"text\": \"Halt!\", \"voice\": {\"guid\": \"\", \"path\": \"voices/line.wav\"}}}], \"edges\": []}\n");
+            dir.write("assets/voices/line.wav", "wav");
+            // no text names these: they ship in base, with what they name
+            dir.write("assets/talk/built.dialogue",
+                      "{\"formatVersion\": 1, \"kind\": \"dialogue\", \"kindVersion\": 1, \"nextId\": 2, \"nodes\": [{\"id\": \"n1\", \"type\": \"line\", "
+                      "\"params\": {\"text\": \"Pass.\", \"voice\": {\"guid\": \"\", \"path\": \"voices/built.wav\"}}}], \"edges\": []}\n");
+            dir.write("assets/voices/built.wav", "wav");
+            dir.write("assets/items/sword.dataasset", "{\"version\": 1, \"class\": \"ItemData\", \"values\": {\"icon\": {\"guid\": \"\", \"path\": \"items/sword.png\"}}}\n");
+            dir.write("assets/items/sword.png", "png");
+            dir.write("assets/models/crate.obj", "mtllib crate.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Wood\nf 1 2 3\n");
+            dir.write("assets/models/crate.mtl", "newmtl Wood\nmap_Kd tex/wood.png\n");
+            dir.write("assets/models/tex/wood.png", "png");
+        }
+    };
+
     // a scene whose prefab list names a prefab the project does not have
     class BundleClosureBrokenTest : public BundleClosureTest {
     protected:
@@ -561,6 +613,45 @@ TEST_F(BundleClosureBrokenTest, MissingReferenceOfABundleSceneIsAnError) {
     EXPECT_EQ(broken.errors[0].file, "Broken.scene");
     EXPECT_NE(broken.errors[0].message.find("prefabs/Gone.prefab"), std::string::npos) << broken.errors[0].message;
     EXPECT_TRUE(closure.find("minigame-a")->errors.empty());
+}
+
+TEST_F(BundleDocumentLuaTest, WhatADocumentsLuaNamesShipsWithIt) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    for (const char* file : {"assets/ui/a_lua.html", "assets/textures/a_lua.png", "scripts/games/a/hud.lua"}) EXPECT_EQ(fileOf(a, file).path, file);
+}
+
+TEST_F(BundleVideoTest, AVideoPlayersClipShipsWithItsSceneAndAMissingOneOnlyWarns) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    EXPECT_EQ(fileOf(a, "assets/video/intro.webm").path, "assets/video/intro.webm");
+    for (const BundleContents& bundle : closure.bundles) EXPECT_EQ(bundle.findFile("assets/video/unused.webm"), nullptr) << bundle.name;
+    for (const BundleDiagnostic& warning : a.warnings) EXPECT_NE(warning.code, "W-BUNDLE-MISSING-FILE") << "the clip is there: " << warning.message;
+    const BundleContents& b = *closure.find("minigame-b");
+    EXPECT_TRUE(b.errors.empty());
+    const auto warned = std::find_if(b.warnings.begin(), b.warnings.end(), [](const BundleDiagnostic& d) { return d.code == "W-BUNDLE-MISSING-FILE"; });
+    ASSERT_NE(warned, b.warnings.end());
+    EXPECT_EQ(warned->file, "GameB.scene");
+    EXPECT_NE(warned->message.find("video/gone.webm"), std::string::npos) << warned->message;
+}
+
+TEST_F(BundleNamedInsideTest, ADialoguesVoiceAndAnObjsTextureShipWithTheSceneThatReachesThem) {
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const BundleClosure closure = computeBundleClosure(*project, input());
+    const BundleContents& a = *closure.find("minigame-a");
+    for (const char* file : {"assets/talk/a.dialogue", "assets/voices/line.wav", "assets/models/crate.obj", "assets/models/tex/wood.png"}) EXPECT_EQ(fileOf(a, file).path, file);
+    for (const char* file : {"assets/talk/built.dialogue", "assets/voices/built.wav", "assets/items/sword.dataasset", "assets/items/sword.png"}) {
+        EXPECT_EQ(fileOf(closure.bundles.front(), file).path, file);
+        EXPECT_EQ(a.findFile(file), nullptr) << file;
+    }
 }
 
 TEST_F(BundleClosureTest, DeterministicUnderShuffledInputs) {

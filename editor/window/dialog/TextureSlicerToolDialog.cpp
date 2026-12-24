@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "TextureSlicerToolDialog.h"
+#include "DialogFrame.h"
+#include "SettingsCategoryList.h"
 #include "window/EditorModal.h"
 #include "Backend.h"
 #include "Theme.h"
@@ -262,7 +264,6 @@ void TextureSlicerToolDialog::show() {
 
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(isTileset ? 540.0f : 520.0f, 0), ImGuiCond_Once);
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
                              ImGuiWindowFlags_NoSavedSettings |
@@ -277,25 +278,17 @@ void TextureSlicerToolDialog::show() {
     }
     EditorModal::message(std::string("Slice the texture into ") + rectLabel + " (the preview shows them)");
 
-    auto beginInputTable = [](const char* id, float firstColumnWidth = 130.0f) {
-        if (ImGui::BeginTable(id, 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, firstColumnWidth);
-            ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-            return true;
-        }
-        return false;
-    };
+    dialogui::beginBody(34.0f);
+    auto beginInputTable = [](const char* id) { return settingsui::beginRowTable(id); };
 
     auto beginInputRow = [](const char* label, float inputWidth = 0.0f) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        ImGui::AlignTextToFramePadding();
+        if (!settingsui::rowsStacked()) ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted(label);
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(inputWidth > 0.0f ? inputWidth : 8.0f * ImGui::GetFontSize());
+        settingsui::valueColumn();
+        ImGui::SetNextItemWidth(settingsui::valueWidth(inputWidth > 0.0f ? inputWidth : 8.0f * ImGui::GetFontSize()));
     };
-
-    ImGui::Separator();
 
     if (m_sheetWidth > 0 && m_sheetHeight > 0) {
         ImGui::Text("%s size: %d x %d", isTileset ? "Texture" : "Sheet", m_sheetWidth, m_sheetHeight);
@@ -542,7 +535,10 @@ void TextureSlicerToolDialog::show() {
             ImGui::BeginTooltip();
             ImGui::Text("%d x %d", m_sheetWidth, m_sheetHeight);
             ImVec2 tooltipCanvasPos = ImGui::GetCursorScreenPos();
-            ImVec2 tooltipCanvasSize(static_cast<float>(m_sheetWidth), static_cast<float>(m_sheetHeight));
+            // the whole sheet at 1:1, or as much smaller as the screen asks
+            const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+            const float fit = std::min(1.0f, std::min(screen.x * 0.8f / static_cast<float>(m_sheetWidth), screen.y * 0.8f / static_cast<float>(m_sheetHeight)));
+            ImVec2 tooltipCanvasSize(static_cast<float>(m_sheetWidth) * fit, static_cast<float>(m_sheetHeight) * fit);
             drawPreview(tooltipCanvasPos, tooltipCanvasSize, ImGui::GetWindowDrawList());
             ImGui::Dummy(tooltipCanvasSize);
             ImGui::EndTooltip();
@@ -572,8 +568,10 @@ void TextureSlicerToolDialog::show() {
             int border[4] = {(int)edit.border.x, (int)edit.border.y, (int)edit.border.z, (int)edit.border.w};
             changed |= EditorModal::checkbox("Own Pivot", "own_pivot", &edit.hasPivot);
             ImGui::BeginDisabled(!edit.hasPivot);
+            ImGui::SetNextItemWidth(settingsui::valueWidth(ImGui::GetFontSize() * 12.0f, ImGui::CalcTextSize("Border L T R B").x));
             changed |= ImGui::DragInt2("Pivot (px)", pivot, 0.2f, 0, 4096);
             ImGui::EndDisabled();
+            ImGui::SetNextItemWidth(settingsui::valueWidth(ImGui::GetFontSize() * 12.0f, ImGui::CalcTextSize("Border L T R B").x));
             changed |= ImGui::DragInt4("Border L T R B", border, 0.2f, 0, 4096);
             if (changed) {
                 edit.pivot = Vector2((float)pivot[0], (float)pivot[1]);
@@ -586,17 +584,9 @@ void TextureSlicerToolDialog::show() {
         ImGui::TreePop();
     }
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // Buttons
-    // Unity-style button row: right-aligned, primary first
-    float buttonsWidth = 240.0f + ImGui::GetStyle().ItemSpacing.x;
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - buttonsWidth));
-
-    ImGui::BeginDisabled(m_previewRects.empty());
-    if (EditorModal::button("Slice", "yes", ImVec2(120, 0))) {
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Slice", "yes"}, {"Cancel", "cancel"}}, m_previewRects.empty() ? std::string("These values cut no ") + rectLabel + "." : std::string());
+    if (pressed == 0) {
         if (m_mode == Mode::TEXTURE_SHEET) {
             if (m_onApplySheet) m_onApplySheet(sheetSettings());
         } else if (m_onApply) {
@@ -605,11 +595,7 @@ void TextureSlicerToolDialog::show() {
         m_isOpen = false;
         ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();
-
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(120, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+    if (pressed == 1) {
         m_isOpen = false;
         if (m_onCancel) m_onCancel();
         ImGui::CloseCurrentPopup();

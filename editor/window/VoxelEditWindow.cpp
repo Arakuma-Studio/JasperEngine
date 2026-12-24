@@ -14,6 +14,8 @@
 #include "shortcuts/CommandCatalog.h"
 #include "subsystem/VoxelSystem.h"
 #include "util/FileDialogs.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/Util.h"
 #include "voxel/VoxelBrushTool.h"
 #include "voxel/VoxelMaterials.h"
@@ -24,7 +26,9 @@
 #include "voxel/VoxelVolumeOps.h"
 #include "window/ProjectWindow.h"
 #include "widget/ColorField.h"
+#include "widget/PanelRows.h"
 #include "widget/ColorPickerWindow.h"
+#include "window/VoxelCreateDialog.h"
 #include "window/Widgets.h"
 
 #include "imgui.h"
@@ -53,17 +57,6 @@ namespace {
         ImGui::PopStyleColor();
         ImGui::SetItemTooltip("%s", tooltip);
         return clicked;
-    }
-
-    // label on the left, field on the right, as the Terrain window's rows
-    void voxelPanelRow(const char* label, const char* tooltip = nullptr) {
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(label);
-        if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
-        ImGui::TableSetColumnIndex(1);
-        ImGui::SetNextItemWidth(-1);
     }
 
 }
@@ -200,7 +193,17 @@ void VoxelEditWindow::show() {
     SceneProject* sceneProject = project->getScene(sceneId);
     if (target == NULL_ENTITY || !sceneProject || !sceneProject->scene) {
         tool.disarm();
-        ImGui::TextWrapped("%s", project->isAnyScenePlaying() ? "Stop the scene to edit voxels." : "Select a Voxel Volume in the Hierarchy, or make one with GameObject > 3D Object > Voxel Volume.");
+        SceneProject* selected = project->getSelectedScene();
+        if (project->isAnyScenePlaying()) {
+            responsive::emptyState(ICON_FA_CUBES, "Stop Play to edit voxels", nullptr);
+        } else if (selected && selected->scene && selected->sceneType == SceneType::SCENE_3D) {
+            if (responsive::emptyState(ICON_FA_CUBES, "No Voxel Volume selected", "It is ground you can dig: caves, tunnels and overhangs. Select one in the Hierarchy, or make one.",
+                                       {"Create Voxel Volume..."}) == 0) {
+                VoxelCreateDialog::instance().open(project, selected->id, NULL_ENTITY);
+            }
+        } else {
+            responsive::emptyState(ICON_FA_CUBES, "No Voxel Volume selected", "Voxel Volumes are for 3D scenes: open one first.");
+        }
     } else {
         ImGui::TextWrapped(ICON_FA_CUBES "  %s", sceneProject->scene->getEntityName(target).c_str());
         drawVoxelProblemStrip(*project, *sceneProject, target);
@@ -214,7 +217,7 @@ void VoxelEditWindow::show() {
             ImGui::SameLine();
             if (ImGui::SmallButton("Cancel")) generation.cancel();
         }
-        if (ImGui::BeginTabBar("voxel_tabs")) {
+        if (ImGui::BeginTabBar("voxel_tabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
             if (ImGui::BeginTabItem("Brush")) {
                 drawBrushTab(*sceneProject);
                 ImGui::EndTabItem();
@@ -223,7 +226,9 @@ void VoxelEditWindow::show() {
                 drawMaterialsTab(*sceneProject);
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Overlays & Stats")) {
+            const bool viewOpen = ImGui::BeginTabItem("View");
+            ImGui::SetItemTooltip("The overlay over the volume in the Scene view, and the volume's numbers");
+            if (viewOpen) {
                 drawOverlaysTab(*sceneProject);
                 ImGui::EndTabItem();
             }
@@ -266,8 +271,9 @@ void VoxelEditWindow::drawBrushTab(SceneProject& sceneProject) {
         {VoxelTool::Paint, ICON_FA_PAINTBRUSH, "##voxel_paint", "Paint", "voxel.tool.paint"},
         {VoxelTool::Pick, ICON_FA_EYE_DROPPER, "##voxel_pick", "Pick", "voxel.tool.pick"},
     };
+    responsive::Flow toolRow;
     for (int i = 0; i < IM_ARRAYSIZE(tools); i++) {
-        if (i > 0) ImGui::SameLine();
+        toolRow.next(size);
         const bool selected = tool.isArmed() && brush.tool == tools[i].tool;
         const std::string tooltip = catalog.tooltip(tools[i].command, tools[i].name);
         if (voxelToolButton(tools[i].icon, tools[i].id, tooltip.c_str(), selected, buttonSize)) {
@@ -280,31 +286,31 @@ void VoxelEditWindow::drawBrushTab(SceneProject& sceneProject) {
     ImGui::TextDisabled("%s", voxelBrushLegend(catalog).c_str());
     ImGui::PopTextWrapPos();
 
-    if (!ImGui::BeginTable("voxel_brush", 2, ImGuiTableFlags_SizingStretchProp)) return;
-    voxelPanelRow("Shape");
+    if (!ui::beginPanelRows("voxel_brush", "Iterations")) return;
+    ui::panelRow("Shape");
     int shape = static_cast<int>(brush.shape);
     const char* shapes[] = {"Sphere", "Box", "Capsule (drag)", "Mesh", "Stamp"};
     if (ImGui::Combo("##shape", &shape, shapes, IM_ARRAYSIZE(shapes))) brush.shape = static_cast<VoxelBrushShape>(shape);
-    voxelPanelRow("Size", "Metres from the centre to the shape's edge ([ and ])");
+    ui::panelRow("Size", "Metres from the centre to the shape's edge ([ and ])");
     if (ImGui::DragFloat("##size", &brush.radius, 0.05f, 0.1f, 256.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) tool.adjustSize(1.0f);
-    voxelPanelRow("Blend", "Smooth-CSG radius in metres: rounds the join with what is there");
+    ui::panelRow("Blend", "Smooth-CSG radius in metres: rounds the join with what is there");
     ImGui::DragFloat("##blend", &brush.blend, 0.02f, 0.0f, 32.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
     if (brush.tool == VoxelTool::Smooth) {
-        voxelPanelRow("Amount");
+        ui::panelRow("Amount");
         ImGui::SliderFloat("##amount", &brush.amount, 0.0f, 1.0f, "%.2f");
-        voxelPanelRow("Iterations");
+        ui::panelRow("Iterations");
         ImGui::SliderInt("##iterations", &brush.iterations, 1, 8);
     }
     if (brush.tool == VoxelTool::Smooth || brush.tool == VoxelTool::Paint) {
-        voxelPanelRow("Falloff", "How soft the shape's edge is");
+        ui::panelRow("Falloff", "How soft the shape's edge is");
         ImGui::SliderFloat("##falloff", &brush.falloff, 0.0f, 1.0f, "%.2f");
     }
     if (brush.tool == VoxelTool::Paint) {
-        voxelPanelRow("Weight");
+        ui::panelRow("Weight");
         ImGui::SliderFloat("##weight", &brush.weight, 0.0f, 1.0f, "%.2f");
     }
     if (brush.tool == VoxelTool::Paint || brush.tool == VoxelTool::Add || brush.tool == VoxelTool::Pick) {
-        voxelPanelRow("Material", "The slot Add and Paint write; Alt+Click picks it from the surface");
+        ui::panelRow("Material", "The slot Add and Paint write; Alt+Click picks it from the surface");
         const VoxelVolumeComponent& component = sceneProject.scene->getComponent<VoxelVolumeComponent>(target);
         const std::string current = brush.material < static_cast<int>(component.materialSlots.size())
                                         ? std::to_string(brush.material) + ": " + component.materialSlots[static_cast<size_t>(brush.material)].name
@@ -320,7 +326,7 @@ void VoxelEditWindow::drawBrushTab(SceneProject& sceneProject) {
         }
     }
     if (brush.shape == VoxelBrushShape::Stamp) {
-        voxelPanelRow("Stamp", "A .voxelvolume whose surface is the shape: drop one here, or browse");
+        ui::panelRow("Stamp", "A .voxelvolume whose surface is the shape: drop one here, or browse");
         char name[256];
         std::snprintf(name, sizeof(name), "%s", stampPath.c_str());
         ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
@@ -346,10 +352,12 @@ void VoxelEditWindow::drawBrushTab(SceneProject& sceneProject) {
         }
     }
     if (brush.shape == VoxelBrushShape::Mesh) {
-        voxelPanelRow("Mesh", "The mesh of a GameObject, voxelized once");
+        ui::panelRow("Mesh", "The mesh of a GameObject, voxelized once");
         const std::string label = meshSource == NULL_ENTITY ? std::string("None") : sceneProject.scene->getEntityName(meshSource);
-        ImGui::TextUnformatted(label.c_str());
-        ImGui::SameLine();
+        responsive::Flow meshRow;
+        meshRow.nextText(label.c_str());
+        textfit::text(label.c_str());
+        meshRow.nextSmallButton("Use Selected");
         if (ImGui::SmallButton("Use Selected")) {
             const std::vector<Entity> selected = project->getSelectedEntities(sceneProject.id);
             std::shared_ptr<VoxelSystem> system = sceneProject.scene->findSystem<VoxelSystem>();
@@ -364,16 +372,15 @@ void VoxelEditWindow::drawBrushTab(SceneProject& sceneProject) {
         }
     }
     if (brush.shape == VoxelBrushShape::Mesh || brush.shape == VoxelBrushShape::Stamp) {
-        voxelPanelRow("Scale");
+        ui::panelRow("Scale");
         ImGui::DragFloat("##stamp_scale", &brush.stampScale, 0.01f, 0.01f, 64.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     }
     ImGui::EndTable();
 
     ImGui::SeparatorText("Presets");
-    bool first = true;
+    responsive::Flow presetRow;
     for (const VoxelBrushPreset& preset : voxelBrushPresets()) {
-        if (!first) ImGui::SameLine();
-        first = false;
+        presetRow.nextSmallButton(preset.name);
         if (ImGui::SmallButton(preset.name)) {
             applyVoxelBrushPreset(brush, preset);
             tool.arm(preset.tool);
@@ -388,14 +395,21 @@ void VoxelEditWindow::drawBrushTab(SceneProject& sceneProject) {
 void VoxelEditWindow::drawInfoStrip() {
     const VoxelCursorInfo& info = VoxelBrushTool::get().cursorInfo();
     if (!info.valid) {
-        ImGui::TextDisabled("Point at the volume in the Scene view.");
+        textfit::wrappedDisabled("Point at the volume in the Scene view.");
         return;
     }
-    ImGui::Text("Position  %.2f, %.2f, %.2f", info.position.x, info.position.y, info.position.z);
-    ImGui::Text("Value     %.3f m", info.value);
-    ImGui::Text("Material  %d%s", info.material.slot, info.material.weight > 0 ? (" + " + std::to_string(info.material.second) + " (" + std::to_string(info.material.weight * 100 / 255) + "%)").c_str() : "");
-    ImGui::Text("Stamp     %s%lld voxels", info.stampEstimated ? "up to " : "", static_cast<long long>(info.stampVoxels));
-    ImGui::Text("Memory    %s", panelMegabytes(info.memoryBytes).c_str());
+    if (!ui::beginPanelRows("voxel_info", "Position")) return;
+    ui::panelRow("Position");
+    ImGui::TextWrapped("%.2f, %.2f, %.2f", info.position.x, info.position.y, info.position.z);
+    ui::panelRow("Value", "Distance to the surface: negative inside solid, positive in air");
+    ImGui::TextWrapped("%.3f m", info.value);
+    ui::panelRow("Material");
+    ImGui::TextWrapped("%d%s", info.material.slot, info.material.weight > 0 ? (" + " + std::to_string(info.material.second) + " (" + std::to_string(info.material.weight * 100 / 255) + "%)").c_str() : "");
+    ui::panelRow("Stamp", "What a click changes");
+    ImGui::TextWrapped("%s%lld voxels", info.stampEstimated ? "up to " : "", static_cast<long long>(info.stampVoxels));
+    ui::panelRow("Memory");
+    ImGui::TextWrapped("%s", panelMegabytes(info.memoryBytes).c_str());
+    ImGui::EndTable();
 }
 
 void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
@@ -475,7 +489,9 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
     if (removingSlot == index) {
         ImGui::TextWrapped("Voxels use this slot. Replace it with:");
         const std::string current = std::to_string(replaceWith);
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+        responsive::Flow replaceRow;
+        replaceRow.next(responsive::em(6.0f));
+        ImGui::SetNextItemWidth(responsive::em(6.0f));
         if (ImGui::BeginCombo("##replace_with", current.c_str())) {
             for (int other = 0; other < static_cast<int>(component.materialSlots.size()); other++) {
                 if (other == index || isVoxelSlotEmpty(component.materialSlots[static_cast<size_t>(other)])) continue;
@@ -484,12 +500,12 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        replaceRow.nextButton("Replace With");
         const bool canReplace = replaceWith != index && replaceWith < static_cast<int>(component.materialSlots.size());
         ImGui::BeginDisabled(!canReplace);
         const bool replaceClicked = ImGui::Button("Replace With");
         ImGui::EndDisabled();
-        ImGui::SameLine();
+        replaceRow.nextButton("Cancel");
         const bool cancelClicked = ImGui::Button("Cancel");
         if (replaceClicked) {
             std::string error;
@@ -505,13 +521,13 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
     // the same fields, in the same order, as a Terrain Layer's (R62)
     if (slot.linkedTerrainLayer < 0 && ImGui::TreeNode("Layer")) {
         const TerrainSurfaceLayer& layer = slot.layer;
-        if (ImGui::BeginTable("voxel_slot_layer", 2, ImGuiTableFlags_SizingStretchProp)) {
+        if (ui::beginPanelRows("voxel_slot_layer", "Occlusion Strength")) {
             bool pbr = layer.pbr;
-            voxelPanelRow("Enable PBR", "Off blends only this slot's colour; on reads every map below");
+            ui::panelRow("Enable PBR", "Off blends only this slot's colour; on reads every map below");
             if (ImGui::Checkbox("##pbr", &pbr)) edit([&](VoxelMaterialSlot& next) { next.layer.pbr = pbr; }, false);
 
             const auto mapRow = [&](const char* label, Texture TerrainSurfaceLayer::*map) {
-                voxelPanelRow(label);
+                ui::panelRow(label);
                 ImGui::PushID(label);
                 const std::string path = (layer.*map).getPath(0);
                 char file[256];
@@ -543,7 +559,7 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
                 ImGui::PopID();
             };
             const auto factorRow = [&](const char* label, float TerrainSurfaceLayer::*factor, float maxValue) {
-                voxelPanelRow(label);
+                ui::panelRow(label);
                 ImGui::PushID(label);
                 float value = layer.*factor;
                 if (ImGui::SliderFloat("##factor", &value, 0.0f, maxValue, "%.2f", ImGuiSliderFlags_AlwaysClamp)) edit([&](VoxelMaterialSlot& next) { next.layer.*factor = value; }, true);
@@ -552,7 +568,7 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
 
             mapRow("Color", &TerrainSurfaceLayer::colorTexture);
             if (layer.pbr) {
-                voxelPanelRow("Tint", "Multiplies the slot's colour");
+                ui::panelRow("Tint", "Multiplies the slot's colour");
                 Vector4 tint = layer.colorFactor;
                 ui::ColorFieldOptions tintOptions;
                 tintOptions.alpha = false;
@@ -570,10 +586,10 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
                 factorRow("Occlusion Strength", &TerrainSurfaceLayer::occlusionStrength, 1.0f);
                 mapRow("Height", &TerrainSurfaceLayer::heightTexture);
             }
-            voxelPanelRow("UV Scale", "Multiplies the shared detail tiling for this slot alone");
+            ui::panelRow("UV Scale", "Multiplies the shared detail tiling for this slot alone");
             Vector2 uvScale = layer.uvScale;
             if (ImGui::DragFloat2("##uv_scale", &uvScale.x, 0.01f, 0.0f, 0.0f, "%.2f")) edit([&](VoxelMaterialSlot& next) { next.layer.uvScale = uvScale; }, true);
-            voxelPanelRow("UV Offset", "Shifts this slot inside its tile");
+            ui::panelRow("UV Offset", "Shifts this slot inside its tile");
             Vector2 uvOffset = layer.uvOffset;
             if (ImGui::DragFloat2("##uv_offset", &uvOffset.x, 0.01f, 0.0f, 0.0f, "%.2f")) edit([&](VoxelMaterialSlot& next) { next.layer.uvOffset = uvOffset; }, true);
             ImGui::EndTable();
@@ -587,7 +603,7 @@ void VoxelEditWindow::drawSlotRow(SceneProject& sceneProject, int index) {
 void VoxelEditWindow::drawMaterialsTab(SceneProject& sceneProject) {
     const VoxelVolumeComponent& component = sceneProject.scene->getComponent<VoxelVolumeComponent>(target);
     if (component.materialSlots.size() < static_cast<size_t>(voxel::MAX_SLOTS)) {
-        if (ImGui::Button(ICON_FA_PLUS " Add")) {
+        if (ImGui::Button(ICON_FA_PLUS " Add Material")) {
             std::string error;
             const int index = addVoxelMaterialSlot(project, sceneProject.id, target, "Slot " + std::to_string(component.materialSlots.size()), &error);
             if (index < 0) setStatus(error, true);
@@ -609,8 +625,9 @@ void VoxelEditWindow::drawOverlaysTab(SceneProject& sceneProject) {
     ImGui::SeparatorText("Overlay");
     VoxelOverlay current = getVoxelOverlay(target);
     int value = static_cast<int>(current);
+    responsive::Flow overlayRow;
     for (int i = 0; i < VOXEL_OVERLAY_COUNT; i++) {
-        if (i % 3 != 0) ImGui::SameLine();
+        overlayRow.nextCheckbox(voxelOverlayLabel(static_cast<VoxelOverlay>(i)));
         if (ImGui::RadioButton(voxelOverlayLabel(static_cast<VoxelOverlay>(i)), value == i)) setVoxelOverlay(target, static_cast<VoxelOverlay>(i));
     }
     if (current != VoxelOverlay::None) {
@@ -623,13 +640,14 @@ void VoxelEditWindow::drawOverlaysTab(SceneProject& sceneProject) {
     std::shared_ptr<VoxelSystem> system = sceneProject.scene->findSystem<VoxelSystem>();
     if (!system) return;
     const std::vector<VoxelStatsRow> rows = voxelStatsRows(system->getStats(target), project->getVoxelSettings());
-    if (ImGui::BeginTable("voxel_stats", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+    std::string longest;
+    for (const VoxelStatsRow& statsRow : rows) {
+        if (ImGui::CalcTextSize(statsRow.label.c_str()).x > ImGui::CalcTextSize(longest.c_str()).x) longest = statsRow.label;
+    }
+    if (ui::beginPanelRows("voxel_stats", longest.c_str(), ImGuiTableFlags_RowBg)) {
         for (const VoxelStatsRow& statsRow : rows) {
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::TextUnformatted(statsRow.label.c_str());
-            ImGui::TableSetColumnIndex(1);
-            ImGui::TextUnformatted(statsRow.value.c_str());
+            ui::panelRow(statsRow.label.c_str());
+            ImGui::TextWrapped("%s", statsRow.value.c_str());
         }
         ImGui::EndTable();
     }
@@ -640,10 +658,18 @@ void VoxelEditWindow::drawVolumeTab(SceneProject& sceneProject) {
     const std::shared_ptr<VoxelAsset> asset = system ? system->getAsset(target) : nullptr;
     if (asset && asset->store) {
         const voxel::VolumeDesc& desc = asset->store->desc();
-        ImGui::Text("File   %s%s", asset->path.c_str(), asset->dirty ? " *" : "");
-        ImGui::Text("Size   %d x %d x %d voxels at %.3f m", desc.dimensions.x, desc.dimensions.y, desc.dimensions.z, desc.voxelSize);
-        ImGui::Text("Base   %s", asset->generator.kind.c_str());
+        if (ui::beginPanelRows("voxel_file", "Base")) {
+            ui::panelRow("File", asset->dirty ? "Not saved yet: Save here, or save the scene" : nullptr);
+            responsive::pathText((asset->path + (asset->dirty ? " *" : "")).c_str());
+            ui::panelRow("Size");
+            ImGui::TextWrapped("%d x %d x %d voxels at %.3f m", desc.dimensions.x, desc.dimensions.y, desc.dimensions.z, desc.voxelSize);
+            ui::panelRow("Base", "What the volume was generated from: Regenerate builds it again");
+            ImGui::TextWrapped("%s", asset->generator.kind.c_str());
+            ImGui::EndTable();
+        }
     }
+    responsive::Flow buttons;
+    buttons.nextButton(ICON_FA_FLOPPY_DISK " Save");
     ImGui::BeginDisabled(!asset || !asset->store || !asset->dirty);
     if (ImGui::Button(ICON_FA_FLOPPY_DISK " Save")) {
         std::string error;
@@ -652,12 +678,12 @@ void VoxelEditWindow::drawVolumeTab(SceneProject& sceneProject) {
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Write the volume's file now. Saving the scene writes it too.");
-    ImGui::SameLine();
+    buttons.nextButton(ICON_FA_ARROWS_ROTATE " Regenerate");
     ImGui::BeginDisabled(!asset || !asset->store || generation.isRunning());
     if (ImGui::Button(ICON_FA_ARROWS_ROTATE " Regenerate")) startRegenerate(sceneProject.id, target);
     ImGui::SetItemTooltip("Build the base again from its source. Modified blocks stay.");
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    buttons.nextButton(ICON_FA_MOUNTAIN_SUN " Re-seed From Terrain");
     const bool terrainBase = asset && (asset->generator.kind == "terrain" || asset->generator.otherKind == "terrain");
     ImGui::BeginDisabled(!terrainBase);
     if (ImGui::Button(ICON_FA_MOUNTAIN_SUN " Re-seed From Terrain")) {
@@ -669,12 +695,17 @@ void VoxelEditWindow::drawVolumeTab(SceneProject& sceneProject) {
         if (blocks < 0) setStatus(error, true);
         else setStatus("Re-seeded " + std::to_string(blocks) + " blocks.", false);
     }
-    ImGui::SetItemTooltip("Discard modified blocks and take the terrain again. One undo step.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("%s", terrainBase ? "Discard modified blocks and take the terrain again. One undo step." : "Only for a volume generated from a Terrain");
+    }
     ImGui::Checkbox("Whole Volume", &reseedWhole);
     if (!reseedWhole) {
-        ImGui::DragInt3("Region Min", reseedMin, 1.0f, 0, 4096);
-        ImGui::DragInt3("Region Max", reseedMax, 1.0f, 0, 4096);
-        ImGui::SetItemTooltip("Voxels. It widens to whole blocks of the coarsest level.");
+        const char* regionTooltip = "Voxels. It widens to whole blocks of the coarsest level.";
+        responsive::Form form(7.0f, 11.0f);
+        form.row("Region Min", regionTooltip);
+        ImGui::DragInt3("##region_min", reseedMin, 1.0f, 0, 4096);
+        form.row("Region Max", regionTooltip);
+        ImGui::DragInt3("##region_max", reseedMax, 1.0f, 0, 4096);
     }
     ImGui::EndDisabled();
 }

@@ -169,6 +169,11 @@ async def test_path_tester_flow(ed: Editor):
 
 async def gizmos_menu(ed: Editor, ui: Ui, sid: int) -> None:
     await ui.click_item(f"##Gizmos{sid}")
+    # its sections fold, all but the first two; they stay as they were left
+    if await ui.find("Tile Bounds", frames=8) is None:
+        await ui.click_revealed("AI Navigation")
+    # (the rows can be under the menu's edge: the one after Color By brings it into view)
+    await ui.reveal("Steep Slopes")
     ed.check((await ui.find("##navcolorby")) is not None, "the Gizmos menu shows the AI Navigation rows")
 
 
@@ -182,7 +187,7 @@ async def set_color_by(ed: Editor, ui: Ui, sid: int, name: str) -> None:
 async def toggle_row(ed: Editor, ui: Ui, sid: int, label: str) -> None:
     await gizmos_menu(ed, ui, sid)
     # (the menu is taller than the editor window: its last rows scroll into view)
-    row = await ui.reveal("##    " + label)
+    row = await ui.reveal(label)
     await ui.click(ui.centre(row["rect"]))
     await ui.key("Escape")
 
@@ -231,17 +236,17 @@ async def test_overlay_goldens(ed: Editor):
     same, fraction, _ = pngdiff.compare(areas, back, max_fraction=0.002)
     ed.check(same, f"Color By Areas draws the area colours again ({fraction:.4f} differ)")
 
-    await toggle_row(ed, ui, sid, "Show Steep Slopes")
+    await toggle_row(ed, ui, sid, "Steep Slopes")
     data = await shot(ed, sid)
     same, fraction, _ = pngdiff.compare(areas, pngdiff.decode(data), max_fraction=0.002)
     ed.check(not same, f"Show Steep Slopes tints the cube's sides ({fraction:.4f} of the pixels differ)")
     images["navigation_slope.png"] = data
-    await toggle_row(ed, ui, sid, "Show Steep Slopes")
+    await toggle_row(ed, ui, sid, "Steep Slopes")
 
     # the tile labels are ImGui text over the view (not in the Scene view image): the evidence
-    await toggle_row(ed, ui, sid, "Show Tile Labels")
+    await toggle_row(ed, ui, sid, "Tile Labels")
     await ed.screenshot("editor", path=evidence(ed) / "navigation_tile_labels.png")
-    await toggle_row(ed, ui, sid, "Show Tile Labels")
+    await toggle_row(ed, ui, sid, "Tile Labels")
     for golden, data in images.items():
         check_golden(ed, golden, data)
 
@@ -309,6 +314,8 @@ async def test_grid_overlay_draws_exact_cells(ed: Editor):
     same, fraction, diff = pngdiff.compare(exact, drawn, max_fraction=0.002)
     if not same and diff:
         (evidence(ed) / "grid_cells_lod_diff.png").write_bytes(diff)
+        (evidence(ed) / "grid_cells_lod_on_actual.png").write_bytes(pngdiff.encode(drawn))
+        (evidence(ed) / "grid_cells_lod_off_actual.png").write_bytes(pngdiff.encode(exact))
     ed.check(same, f"the overlay with the scene's LOD on differs from it with LOD off in {fraction:.4f} of the pixels")
 
 

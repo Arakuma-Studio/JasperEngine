@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "tilemap/import/MapImportDialog.h"
+#include "window/dialog/DialogFrame.h"
 
 #include "Out.h"
 #include "Project.h"
 #include "window/EditorModal.h"
 #include "Theme.h"
+#include "util/TextFit.h"
 
 #include "imgui.h"
 
@@ -153,7 +155,7 @@ namespace jasperengine::editor::tilemapimport {
             }
             ImGui::TreePop();
         }
-        for (const std::string& warning : report.warnings) ImGui::TextColored(Theme::Colors::WarningText, "%s", warning.c_str());
+        for (const std::string& warning : report.warnings) textfit::wrappedColored(Theme::Colors::WarningText, warning.c_str());
     }
 
     void MapImportDialog::show() {
@@ -162,28 +164,34 @@ namespace jasperengine::editor::tilemapimport {
             opening = false;
         }
         if (!EditorModal::begin(kImportTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+        dialogui::beginBody(36.0f);
+        responsive::Form form(9.0f);
         ImGui::TextUnformatted(("Import " + fs::path(file).filename().generic_string()).c_str());
         ImGui::Separator();
         bool canImport = loaded;
+        std::string refused = loadError;
         if (!loaded) {
             EditorModal::error(loadError);
-            ImGui::TextColored(Theme::Colors::WarningText, "%s", loadError.c_str());
+            textfit::wrappedColored(Theme::Colors::WarningText, loadError.c_str());
         } else {
             EditorModal::checkbox("Linked", "linked", &linked);
             ImGui::SetItemTooltip("The map re-imports when the file changes; what the file owns is read-only meanwhile");
             if (plan.format == "ldtk") {
                 std::vector<std::string> levelOptions{"All Levels"};
                 levelOptions.insert(levelOptions.end(), levelNames.begin(), levelNames.end());
-                EditorModal::combo("Levels", "level", &level, levelOptions);
+                form.row("Levels");
+                EditorModal::combo("##Levels", "level", &level, levelOptions);
                 EditorModal::checkbox("Levels as Prefabs", "levels_as_prefabs", &levelsAsPrefabs);
                 ImGui::SetItemTooltip("Each Level a prefab beside the scene, placed as its instance");
-                EditorModal::combo("Auto-layers", "auto_layers", &autoLayers, {"Baked", "Rules"});
+                form.row("Auto-layers");
+                EditorModal::combo("##Auto-layers", "auto_layers", &autoLayers, {"Baked", "Rules"});
                 ImGui::SetItemTooltip("Baked: the file's tiles as they are. Rules: its rules as Tile Rules, so the art is generated");
             }
-            EditorModal::inputTextWithHint("Tilesets Folder", "tilesets_dir", "next to the map", tilesetsDir, sizeof(tilesetsDir));
-            if (!mapping.empty() && ImGui::BeginTable("##mapimport_mapping", 2, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_RowBg)) {
-                ImGui::TableSetupColumn("Object");
-                ImGui::TableSetupColumn("Prefab", ImGuiTableColumnFlags_WidthStretch);
+            form.row("Tilesets Folder");
+            EditorModal::inputTextWithHint("##Tilesets Folder", "tilesets_dir", "next to the map", tilesetsDir, sizeof(tilesetsDir));
+            if (!mapping.empty() && ImGui::BeginTable("##mapimport_mapping", 2, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+                ImGui::TableSetupColumn("Object", ImGuiTableColumnFlags_WidthStretch, 0.4f);
+                ImGui::TableSetupColumn("Prefab", ImGuiTableColumnFlags_WidthStretch, 0.6f);
                 ImGui::TableHeadersRow();
                 for (MappingRow& row : mapping) {
                     std::string hint;
@@ -195,7 +203,7 @@ namespace jasperengine::editor::tilemapimport {
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(row.identifier.c_str());
                     ImGui::TableNextColumn();
-                    ImGui::SetNextItemWidth(360.0f);
+                    ImGui::SetNextItemWidth(-1.0f);
                     const std::string label = "##prefab_" + row.identifier;
                     const std::string name = "prefab." + row.identifier;
                     EditorModal::inputTextWithHint(label.c_str(), name.c_str(), hint.c_str(), row.prefab, sizeof(row.prefab));
@@ -208,15 +216,16 @@ namespace jasperengine::editor::tilemapimport {
             else if (!problem.message.empty()) why = problem.message + (problem.fix.empty() ? std::string() : " (" + problem.fix + ")");
             if (!why.empty()) {
                 EditorModal::error(why);
-                ImGui::TextColored(Theme::Colors::WarningText, "%s", why.c_str());
+                textfit::wrappedColored(Theme::Colors::WarningText, why.c_str());
                 canImport = false;
+                refused = why;
             }
             ImGui::Separator();
             drawReport();
         }
-        ImGui::Separator();
-        ImGui::BeginDisabled(!canImport);
-        if (EditorModal::button("Import", "ok")) {
+        dialogui::endBody();
+        const int pressed = dialogui::footer({{"Import", "ok"}, {"Cancel", "cancel"}}, canImport ? std::string() : refused.empty() ? std::string("This file cannot be imported.") : refused);
+        if (pressed == 0) {
             const MapImportResult result = applyMapImport(plan, options());
             if (!result.ok) {
                 problem = result.problem;
@@ -226,9 +235,7 @@ namespace jasperengine::editor::tilemapimport {
                 ImGui::CloseCurrentPopup();
             }
         }
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        if (EditorModal::button("Cancel", "cancel")) ImGui::CloseCurrentPopup();
+        if (pressed == 1) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
 

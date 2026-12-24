@@ -7,6 +7,7 @@
 // components have reflection tables of their own).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
 #include "component/ImageComponent.h"
 #include "component/OnScreenControlComponents.h"
 #include "component/Transform.h"
@@ -102,7 +103,6 @@ void editor::InspectorWindow::drawOnScreenStickComponent(ComponentType cpType, S
     settingsVisibility.help = "Touch Devices Only hides it where System.isTouchDevice() is false (the Game view's Simulate Touch counts as touch). Touch Scheme: shown while the player is using touch (InputActions.currentScheme).";
     RowSettings settingsRange;
     settingsRange.stepSize = 0.01f;
-    settingsRange.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsDead = settingsRange;
     settingsDead.help = "|input| at or below this reads 0 (in radii of the base).";
     RowSettings settingsThreshold = settingsRange;
@@ -133,7 +133,7 @@ void editor::InspectorWindow::drawOnScreenStickComponent(ComponentType cpType, S
     // live state while playing
     if (entities.size() == 1 && project->isAnyScenePlaying()){
         if (const OnScreenStickComponent* stick = sceneProject->scene->findComponent<OnScreenStickComponent>(entities[0])){
-            ImGui::TextDisabled("Value (%.2f, %.2f)  %s", stick->value.x, stick->value.y,
+            editor::inspectornotes::dim("Value (%.2f, %.2f)  %s", stick->value.x, stick->value.y,
                                 stick->pressed ? ("held by pointer " + std::to_string(stick->pointerId)).c_str() : "released");
         }
     }
@@ -156,7 +156,6 @@ void editor::InspectorWindow::drawOnScreenButtonComponent(ComponentType cpType, 
     settingsValue.stepSize = 0.01f;
     settingsValue.floatMin = -1.0f;
     settingsValue.floatMax = 1.0f;
-    settingsValue.secondColSize = 6 * ImGui::GetFontSize();
     RowSettings settingsEnters;
     settingsEnters.help = "A finger already down that slides onto it presses it.";
     RowSettings settingsLeaves;
@@ -175,7 +174,7 @@ void editor::InspectorWindow::drawOnScreenButtonComponent(ComponentType cpType, 
 
     if (entities.size() == 1 && project->isAnyScenePlaying()){
         if (const OnScreenButtonComponent* control = sceneProject->scene->findComponent<OnScreenButtonComponent>(entities[0])){
-            ImGui::TextDisabled("%s", control->pressed ? ("Pressed by " + std::to_string(control->pointers.size()) + " pointer(s)").c_str() : "Released");
+            editor::inspectornotes::dim("%s", control->pressed ? ("Pressed by " + std::to_string(control->pointers.size()) + " pointer(s)").c_str() : "Released");
         }
     }
 }
@@ -194,7 +193,6 @@ void editor::InspectorWindow::drawTouchAreaComponent(ComponentType cpType, Scene
     settingsAction.suggestionsEmpty = noInputActions;
     RowSettings settingsSensitivity;
     settingsSensitivity.stepSize = 0.01f;
-    settingsSensitivity.secondColSize = 6 * ImGui::GetFontSize();
     settingsSensitivity.help = "Canvas pixels to action units; 0.1 is the default Mouse X/Y sensitivity, so a drag feels like the mouse.";
     RowSettings settingsVisibility;
     settingsVisibility.enumEntries = &entriesVisibility;
@@ -211,7 +209,7 @@ void editor::InspectorWindow::drawTouchAreaComponent(ComponentType cpType, Scene
 
     if (entities.size() == 1 && project->isAnyScenePlaying()){
         if (const TouchAreaComponent* area = sceneProject->scene->findComponent<TouchAreaComponent>(entities[0])){
-            ImGui::TextDisabled("%s", area->pressed ? ("Dragged by pointer " + std::to_string(area->pointerId)).c_str() : "Released");
+            editor::inspectornotes::dim("%s", area->pressed ? ("Dragged by pointer " + std::to_string(area->pointerId)).c_str() : "Released");
         }
     }
 }
@@ -250,7 +248,7 @@ void editor::InspectorWindow::drawRagdollComponent(ComponentType cpType, ScenePr
             if (sceneProject->scene->findComponent<RigidbodyComponent>(transforms->getEntity(i))) parts++;
         }
     }
-    ImGui::TextDisabled("%zu parts (Rigidbodies below the root)%s", parts, playing ? "" : "; the wizard makes them");
+    editor::inspectornotes::dim("%zu parts (Rigidbodies below the root)%s", parts, playing ? "" : "; Create Ragdoll makes them");
     if (!playing && entities.size() == 1){
         if (ImGui::Button(ICON_FA_PERSON_FALLING " Create Ragdoll...##ragdoll")){
             RagdollWizardDialog::instance().open(project, sceneProject->id, entities[0]);

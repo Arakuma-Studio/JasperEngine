@@ -113,6 +113,7 @@ namespace jasperengine::editor::recorder {
         std::string path;                 // "" when none
         std::string why;
         std::string h264;                 // the H.264 encoder picked ("" when none)
+        std::vector<std::string> h264Encoders;   // all it lists; one may still not work on this computer
         bool proRes = false;
     };
 
@@ -169,6 +170,9 @@ namespace jasperengine::editor::recorder {
         void setOnFinished(std::function<void(const Result&)> callback) { onFinished = std::move(callback); }
         // called (main thread) after each recorded frame with the frames recorded so far (MCP get_job)
         void setOnProgress(std::function<void(int64_t)> callback) { onProgress = std::move(callback); }
+        // called (main thread) once a second while a frame waits for its loads, with the frames
+        // recorded so far and what is loading (MCP get_job)
+        void setOnWaiting(std::function<void(int64_t, const std::string&)> callback) { onWaiting = std::move(callback); }
 
     private:
         struct Sink;
@@ -210,6 +214,7 @@ namespace jasperengine::editor::recorder {
         std::mutex mutex;
         std::function<void(const Result&)> onFinished;
         std::function<void(int64_t)> onProgress;
+        std::function<void(int64_t, const std::string&)> onWaiting;
         // the log's last id when it started: the errors logged since are the result's
         uint64_t logCursor = 0;
         // the last time a game frame ran: a recording no frame comes to fails (a held or paused app)
@@ -238,9 +243,13 @@ namespace jasperengine::editor::recorder {
         bool heldBeforeHold = false;
         bool settleGivenUp = false;
         std::chrono::steady_clock::time_point holdStart;
+        std::chrono::steady_clock::time_point waitingSaid;
         std::chrono::steady_clock::time_point settleStart;
 
         bool arm(const Settings& settings, bool fromPlayStart, std::string& error);
+        // one frame of the recording to come (current, width x height) through an encoder asked for by
+        // name: false with why and the others this FFmpeg has
+        bool encoderWorks(const std::string& encoder, std::string& error);
         // the size asked for against the output's: a downgrade when the limits changed it
         void noteSizeDowngrade(int gameWidth, int gameHeight, int maxTextureSize);
         void warnAboutFreeSpace();

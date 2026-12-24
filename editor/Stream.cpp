@@ -123,6 +123,44 @@ namespace {
         UISystem::StoredLayout stored;
     };
 
+    // While a whole scene is encoded: which prefab holds each GameObject, and which GameObjects are
+    // the scene's, looked up once. Asked per GameObject, each one walks every instance's members
+    // and the scene's list. An encode changes neither
+    class SceneEncodeIndex {
+    public:
+        SceneEncodeIndex(const editor::Project* project, const editor::SceneProject* sceneProject):
+                project(project), sceneProject(sceneProject), outer(current),
+                entities(sceneProject->entities.begin(), sceneProject->entities.end()) {
+            if (project) prefabPaths = project->getPrefabPathsForScene(sceneProject->id);
+            current = this;
+        }
+        ~SceneEncodeIndex() { current = outer; }
+        SceneEncodeIndex(const SceneEncodeIndex&) = delete;
+        SceneEncodeIndex& operator=(const SceneEncodeIndex&) = delete;
+
+        static std::filesystem::path prefabPathFor(const editor::Project* project, const editor::SceneProject* sceneProject, Entity entity) {
+            if (!current || current->project != project || current->sceneProject != sceneProject) {
+                return project->findPrefabPathFor(sceneProject->id, entity);
+            }
+            const auto found = current->prefabPaths.find(entity);
+            return found != current->prefabPaths.end() ? found->second : std::filesystem::path();
+        }
+
+        static bool inScene(const editor::SceneProject* sceneProject, Entity entity) {
+            if (current && current->sceneProject == sceneProject) return current->entities.count(entity) != 0;
+            return std::find(sceneProject->entities.begin(), sceneProject->entities.end(), entity) != sceneProject->entities.end();
+        }
+
+    private:
+        static thread_local SceneEncodeIndex* current;
+        const editor::Project* project;
+        const editor::SceneProject* sceneProject;
+        SceneEncodeIndex* outer;
+        std::unordered_map<Entity, std::filesystem::path> prefabPaths;
+        std::unordered_set<Entity> entities;
+    };
+    thread_local SceneEncodeIndex* SceneEncodeIndex::current = nullptr;
+
 }
 
 // The meaning of a key's property bits changed once since keys were written to files: MESH bit
@@ -5267,11 +5305,12 @@ YAML::Node editor::Stream::encodeSceneProject(const Project* project, const Scen
     // Every GameObject of the scene goes into the node, or nothing does: a save (or an autosave,
     // a Play snapshot) that would lose one fails, naming them, and the file stays as it was
     SavedEntitiesCheck check(sceneProject);
+    const SceneEncodeIndex index(project, sceneProject);
     YAML::Node entitiesNode;
     for (Entity entity : sceneProject->entities) {
         // Skip prefab children (they are stored in the prefab file)
         if (project) {
-            fs::path prefabPath = project->findPrefabPathFor(sceneProject->id, entity);
+            fs::path prefabPath = SceneEncodeIndex::prefabPathFor(project, sceneProject, entity);
             if (!prefabPath.empty()) {
                 const Prefab* prefab = project->getPrefab(prefabPath);
                 if (prefab && prefab->getRootEntity(sceneProject->id, entity) != entity) {
@@ -5567,6 +5606,21 @@ void collectSerializedEntities(const YAML::Node& entityNode, std::unordered_set<
 }
 
 void editor::Stream::decodeSceneProjectEntities(Project* project, SceneProject* sceneProject, const YAML::Node& node, Entity reservedBelow){
+    beginSceneProjectEntities(sceneProject, node, reservedBelow);
+    // the file holds no world values: computed once every GameObject (and Prefab instance) is in
+    WorldTransformScope worldTransforms(sceneProject->scene);
+    try {
+        for (const auto& entityNode : node["entities"]){
+            decodeSceneProjectEntity(project, sceneProject, entityNode);
+        }
+    } catch (...) {
+        sceneProject->reservedEntityIds.clear();
+        throw;
+    }
+    endSceneProjectEntities(sceneProject);
+}
+
+void editor::Stream::beginSceneProjectEntities(SceneProject* sceneProject, const YAML::Node& node, Entity reservedBelow){
     sceneProject->entities.clear();
     sceneProject->selectedEntities.clear();
     sceneProject->missingPrefabs.clear();
@@ -5596,17 +5650,13 @@ void editor::Stream::decodeSceneProjectEntities(Project* project, SceneProject* 
     }
     sceneProject->scene->setLastEntity(lastEntity);
     sceneProject->reservedEntityIds = std::move(serialized);
+}
 
-    // the file holds no world values: computed once every GameObject (and Prefab instance) is in
-    WorldTransformScope worldTransforms(sceneProject->scene);
-    try {
-        for (const auto& entityNode : entitiesNode){
-            decodeEntity(entityNode, sceneProject->scene, &sceneProject->entities, project, sceneProject);
-        }
-    } catch (...) {
-        sceneProject->reservedEntityIds.clear();
-        throw;
-    }
+void editor::Stream::decodeSceneProjectEntity(Project* project, SceneProject* sceneProject, const YAML::Node& entityNode){
+    decodeEntity(entityNode, sceneProject->scene, &sceneProject->entities, project, sceneProject);
+}
+
+void editor::Stream::endSceneProjectEntities(SceneProject* sceneProject){
     sceneProject->reservedEntityIds.clear();
 
     // Building a prefab instance over its prefab changes sizes and positions as an edit would, which
@@ -6266,8 +6316,7 @@ YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistr
         return path;
     };
 
-    bool hasCurrentEntity = !sceneProject ||
-        std::find(sceneProject->entities.begin(), sceneProject->entities.end(), entity) != sceneProject->entities.end();
+    bool hasCurrentEntity = !sceneProject || SceneEncodeIndex::inScene(sceneProject, entity);
 
     if (hasCurrentEntity) {
         fs::path currentPrefabPath = ignoreContainingPrefab ? fs::path{} : importedPrefabPath(entity);
@@ -6298,8 +6347,7 @@ YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistr
                     continue;
                 }
 
-                hasCurrentEntity = !sceneProject ||
-                    std::find(sceneProject->entities.begin(), sceneProject->entities.end(), currentEntity) != sceneProject->entities.end();
+                hasCurrentEntity = !sceneProject || SceneEncodeIndex::inScene(sceneProject, currentEntity);
                 if (hasCurrentEntity) {
                     // Past the branch: stop before encoding an entity outside it
                     auto parentIt = entityNodes.find(transform.parent);
@@ -6337,7 +6385,7 @@ YAML::Node editor::Stream::encodeEntityAux(const Entity entity, const EntityRegi
 
     fs::path prefabPath = prefabPathOverride;
     if (prefabPath.empty() && project && sceneProject) {
-        prefabPath = project->findPrefabPathFor(sceneProject->id, entity);
+        prefabPath = SceneEncodeIndex::prefabPathFor(project, sceneProject, entity);
     }
 
     if (!prefabPath.empty()) {

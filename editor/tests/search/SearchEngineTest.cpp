@@ -66,6 +66,26 @@ TEST(SearchEngine, ParsesPrefixScopes) {
     EXPECT_EQ(parseSearchQuery("  save ").text, "save");
 }
 
+TEST(SearchEngine, AMenuCommandThatSaysNothingAloneCarriesItsMenu) {
+    EXPECT_EQ(commandEntryLabel("3D", "File > New Scene"), "New Scene: 3D");
+    EXPECT_EQ(commandEntryLabel("UI", "New"), "New: UI");
+    EXPECT_EQ(commandEntryLabel("Save", "File"), "Save");
+    EXPECT_EQ(commandEntryLabel("3D", ""), "3D");
+}
+
+TEST(SearchEngine, WindowListsTheWindowsBeforeSettingsNamedSo) {
+    SearchSnapshot snapshot = sampleSnapshot();
+    snapshot.entries.push_back(searchEngineEntry(SearchKind::Setting, "setting:windowTitle", "Window Title"));
+    snapshot.entries.push_back(searchEngineEntry(SearchKind::Setting, "setting:windows", "Windows"));
+    snapshot.prepare();
+    for (const char* query : {"window", "windows"}) {
+        const std::vector<std::string> keys = searchEngineKeys(snapshot, SearchEngine::query(snapshot, query));
+        ASSERT_GE(keys.size(), 3u) << query;
+        EXPECT_TRUE(keys[0].starts_with("panel:")) << query << ": " << keys[0];
+        EXPECT_TRUE(keys[1].starts_with("panel:")) << query << ": " << keys[1];
+    }
+}
+
 TEST(SearchEngine, ScopesRanksRecents) {
     SearchSnapshot snapshot = sampleSnapshot();
 

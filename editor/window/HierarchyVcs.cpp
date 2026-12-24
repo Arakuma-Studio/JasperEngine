@@ -39,7 +39,7 @@ void editor::HierarchyWindow::showVcsToolbarToggle() {
     ImGui::SameLine();
 }
 
-void editor::HierarchyWindow::drawVcsRowOverlay(const TreeNode& node, const ImVec2& rowMin, const ImVec2& rowMax) {
+void editor::HierarchyWindow::drawVcsRowOverlay(const TreeNode& node, const ImVec2& rowMin, const ImVec2& rowMax, float labelEnd) {
     if (node.isChildScene) return;
     const vcs::VcsService& service = project->getVcs();
     if (!service.active()) return;
@@ -72,9 +72,8 @@ void editor::HierarchyWindow::drawVcsRowOverlay(const TreeNode& node, const ImVe
         if (view->fromDisk) tooltip += "\nShowing saved changes (the scene is too big to compare its unsaved edits)";
     }
     if (badge == vcs::Badge::None && lock != vcs::LockState::LockedByMe && lock != vcs::LockState::LockedByOther) return;
-    const std::string label = node.icon + "  " + node.name;
     const float size = ImGui::GetFontSize() * 0.8f;
-    const float x = rowMin.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(label.c_str()).x + ImGui::GetStyle().ItemInnerSpacing.x;
+    const float x = labelEnd + ImGui::GetStyle().ItemInnerSpacing.x;
     const ImVec2 pos(x, rowMin.y + (rowMax.y - rowMin.y - size) * 0.5f);
     const float width = vcs::drawBadges(ImGui::GetWindowDrawList(), pos, size, badge, lock);
     if (width > 0.0f && ImGui::IsMouseHoveringRect(pos, ImVec2(pos.x + width, pos.y + size)) && !ImGui::GetDragDropPayload()) {

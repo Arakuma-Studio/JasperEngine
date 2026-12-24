@@ -22,6 +22,7 @@
 // The OpenEngine layout presets (EditorApplication_LayoutPresets.cpp) gave the UX rules:
 // unique names on import, a prompt before leaving a modified layout, delete keeps the layout.
 
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -46,6 +47,8 @@ namespace jasperengine::editor {
         // The ini without the sections of document windows ([Window][###...]: ###Scene<id>,
         // ###<script path>, ###ImageViewer:<path>, ###PrefabMode), line endings normalised
         std::string filterDocumentWindows(const std::string& ini);
+        // The ini without the [Window][<name>] sections of the windows `drop` names
+        std::string filterWindows(const std::string& ini, const std::function<bool(const std::string& name)>& drop);
         // name, or "name (2)", "name (3)"... the first one existing (case-insensitively) lacks
         std::string uniqueName(const std::string& name, const std::vector<std::string>& existing);
         // A file name for a preset: lower case, runs of other characters as one '-'

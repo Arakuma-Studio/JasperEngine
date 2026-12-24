@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import struct
+import zlib
 
 from harness import Editor, find_key
-from shader_project import scene as project_scene, TEXTURE
+from htmlui_pixels import decode_png
+from shader_project import _chunk as chunk, scene as project_scene, TEXTURE
 
 EDITOR = {"create": True}
 CI = True
@@ -213,3 +216,88 @@ async def test_lua_colour_alpha_and_drawn_shader(ed: Editor):
         ed.check(close(got[M + "shaderParams"]["shadowColor"], [0, 0, 1, 1]), f"stored: {got!r}")
         for name in ("LuaLib", "LuaParticles", "LuaDrawn"):
             await ed.call("delete_entities", entities=[name])
+
+
+RAW_FRAGMENT = """#version 450
+// @shader mesh
+// @name "%(name)s"
+// @category "Tests"
+// @lighting none
+// @require uv1
+// @texture u_tex white %(hint)s
+uniform texture2D u_tex;
+uniform sampler u_tex_smp;
+in vec2 v_uv1;
+out vec4 g_finalColor;
+void main(){ g_finalColor = vec4(texture(sampler2D(u_tex, u_tex_smp), v_uv1).rgb, 1.0); }
+"""
+
+
+async def test_float_image_in_a_linear_slot(ed: Editor):
+    """#1466: a shader's `linear` slot reads a .hdr as the values the file has; the same image in a slot
+    without the hint stays display-encoded, both at once; a texture set from Lua takes its slot's version;
+    the scene and Lua name the image alone"""
+    assets = ed.project / "assets"
+    (assets / "raw").mkdir(parents=True, exist_ok=True)
+    for name, hint in (("rawlinear", "linear"), ("rawcolour", "")):
+        (assets / "raw" / f"{name}.frag").write_text(RAW_FRAGMENT % {"name": name, "hint": hint})
+        (assets / "raw" / f"{name}.vert").write_text('#version 450\n#include "includes/surface_vs.glsl"\n')
+    # 0.25 in the file: 64 of 255 as it is, 136 display-encoded (0.25^(1/2.2)); a grey PNG of 64
+    radiance = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 4\n"
+    (assets / "raw" / "flat.hdr").write_bytes(radiance + b"\x80\x80\x80\x7f" * 16)
+    (assets / "raw" / "flat.png").write_bytes(
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress((b"\0" + b"\x40" * 12) * 4)) + chunk(b"IEND", b""))
+    await ed.call("sync_files", paths=["assets/raw"])
+    slot = M + "shaderTextures.u_tex"
+    async with project_scene(ed, "test_float_image_in_a_linear_slot") as SCENE:
+        camera = find_key(await ed.call("create_entity", type="camera", name="View", position=[0, 0, 10]), "entity_id", "id")
+        await ed.call("set_main_camera", entity=camera)
+        tiles = [("Values", "rawlinear", "flat.hdr", 64), ("Encoded", "rawcolour", "flat.hdr", 136),
+                 ("Png", "rawlinear", "flat.png", 64), ("FromLua", "rawlinear", "flat.png", 64)]
+        for i, (name, shader, image, _) in enumerate(tiles):
+            made = await ed.call("create_entity", type="box", name=name, position=[-3 + 2 * i, 0, 0])
+            await ed.call("set_properties", entity=find_key(made, "entity_id", "id"),
+                          values={"mesh": {M + "shader": f"assets/raw/{shader}", slot: f"assets/raw/{image}"}})
+
+        async def shades() -> list:
+            """the red of each tile's middle"""
+            r = await ed.call_raw("screenshot", {"view": "game", "scene": SCENE, "max_width": 640})
+            ed.check(not r.is_error and r.images, f"no screenshot: {r.text[:300]}")
+            (ed.scratch.root / "linear-slot.png").write_bytes(r.images[0][0])
+            width, height, channels, rows = decode_png(r.images[0][0])
+            row = rows[height // 2]
+            # the camera looks down -z from 10 units with a vertical field of view of 0.75 radians
+            scale = height / 2 / (9.5 * 0.3936)
+            return [row[int(width / 2 + x * scale) * channels] for x in (-3, -1, 1, 3)]
+
+        async def settle(want: list, label: str):
+            got = []
+            for _ in range(40):
+                got = await shades()
+                if all(abs(g - w) <= 3 for g, w in zip(got, want)):
+                    return
+                await ed.call("wait", frames=10)
+            ed.check(False, f"{label}: {[t[0] for t in tiles]} show {got}, expected {want}")
+
+        await settle([t[3] for t in tiles], "edit mode")
+        # the file written again and moved: both versions follow. 0.5 is 128 as it is, 186 encoded
+        (assets / "raw" / "flat.hdr").write_bytes(radiance + b"\x80\x80\x80\x80" * 16)
+        await ed.call("sync_files", paths=["assets/raw/flat.hdr"])
+        await settle([128, 186, 64, 64], "the file written again")
+        await ed.call("move_asset", path="assets/raw/flat.hdr", to="assets/raw/moved.hdr")
+        (assets / "raw" / "moved.hdr").write_bytes(radiance + b"\x80\x80\x80\x7f" * 16)
+        await ed.call("sync_files", paths=["assets/raw/moved.hdr"])
+        await settle([t[3] for t in tiles], "the file moved and written again")
+        await ed.call("save_scene", scene=SCENE)
+        ed.check("fileValues" not in (ed.project / SCENE).read_text(), "the scene names the image, not its version")
+        await ed.call("play", action="start", scene=SCENE)
+        try:
+            got = await ed.call("eval_lua", code=(
+                "local o = object('FromLua', 'Mesh'); o:setShaderTexture('u_tex', 'assets/raw/moved.hdr'); "
+                "local e = object('Encoded', 'Mesh'); e:setShaderTexture('u_tex', 'assets/raw/flat.png'); "
+                "return o:getShaderTexture('u_tex'), object('Values', 'Mesh'):getShaderTexture('u_tex')"))
+            ed.check_eq(got["values"], ["assets/raw/moved.hdr", "assets/raw/moved.hdr"], "Lua reads the path back")
+            await settle([64, 64, 64, 64], "set from Lua")
+        finally:
+            await ed.call("play", action="stop")

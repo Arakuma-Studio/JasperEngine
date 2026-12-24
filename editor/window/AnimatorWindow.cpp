@@ -2,6 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 #include "AnimatorWindow.h"
+#include "AnimationUiSettings.h"
+#include "Theme.h"
+#include "command/CommandHandle.h"
+#include "command/type/AddComponentCmd.h"
+#include "command/type/PropertyCmd.h"
+#include "util/Responsive.h"
+#include "util/StringUtils.h"
 #include "util/TextFit.h"
 
 #include "shortcuts/CommandCatalog.h"
@@ -87,9 +94,75 @@ namespace{
         return fs::path(motion.clip.path).stem().string();
     }
 
+    // a combo's value cut to its box, for the next BeginCombo
+    std::string comboValue(const char* text, bool* cut){
+        return textfit::line(text, ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - 2.0f * ImGui::GetStyle().FramePadding.x, cut);
+    }
+
+    // fields with their labels at the right (the Inspector panels): the widest label stays whole
+    float labelledFieldWidth(const char* widestLabel){
+        const float label = ImGui::CalcTextSize(widestLabel).x + ImGui::GetStyle().ItemInnerSpacing.x;
+        return std::max(responsive::em(5.0f), ImGui::GetContentRegionAvail().x - label);
+    }
+
+    const char* parameterTypeLabel(AnimatorParameterType type){
+        switch (type){
+            case AnimatorParameterType::Float: return "Float";
+            case AnimatorParameterType::Int: return "Int";
+            case AnimatorParameterType::Bool: return "Bool";
+            default: return "Trigger";
+        }
+    }
+
+    std::string conditionSummary(const anim::ConditionDef& condition){
+        char number[32];
+        std::snprintf(number, sizeof(number), "%.4g", condition.threshold);
+        switch (condition.mode){
+            case AnimatorConditionMode::If: return condition.parameter;
+            case AnimatorConditionMode::IfNot: return "not " + condition.parameter;
+            case AnimatorConditionMode::Greater: return condition.parameter + " > " + number;
+            case AnimatorConditionMode::Less: return condition.parameter + " < " + number;
+            case AnimatorConditionMode::Equals: return condition.parameter + " = " + number;
+            case AnimatorConditionMode::NotEqual: return condition.parameter + " != " + number;
+        }
+        return condition.parameter;
+    }
+
+    // what a transition waits for, in one line
+    std::string transitionSummary(const anim::TransitionDef& transition){
+        std::string text;
+        for (const anim::ConditionDef& condition : transition.conditions) text += (text.empty() ? "" : " and ") + conditionSummary(condition);
+        if (text.empty()) text = transition.hasExitTime ? "at its exit time" : "no condition";
+        else if (transition.hasExitTime) text += ", at its exit time";
+        return text;
+    }
+
+    // a row dragged onto another one of the same list: the payload is its index
+    bool dragRow(const char* type, int index, const char* name, int& from, int& to){
+        if (ImGui::BeginDragDropSource()){
+            ImGui::SetDragDropPayload(type, &index, sizeof(index));
+            ImGui::TextUnformatted(name);
+            ImGui::EndDragDropSource();
+        }
+        bool dropped = false;
+        if (ImGui::BeginDragDropTarget()){
+            if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(type)){
+                from = *(const int*)payload->Data;
+                to = index;
+                dropped = from != to;
+            }
+            ImGui::EndDragDropTarget();
+        }
+        return dropped;
+    }
+
     bool comboEnum(const char* label, int& value, const std::vector<const char*>& names){
         bool changed = false;
-        if (ImGui::BeginCombo(label, value >= 0 && (size_t)value < names.size() ? names[(size_t)value] : "")){
+        bool cut = false;
+        const std::string shown = comboValue(value >= 0 && (size_t)value < names.size() ? names[(size_t)value] : "", &cut);
+        const bool open = ImGui::BeginCombo(label, shown.c_str());
+        if (cut && !open) ImGui::SetItemTooltip("%s", names[(size_t)value]);
+        if (open){
             for (size_t i = 0; i < names.size(); i++){
                 if (ImGui::Selectable(names[i], (int)i == value)){
                     value = (int)i;
@@ -104,7 +177,11 @@ namespace{
     // a parameter of `def` by name (empty: none), optionally of the number types only
     bool comboParameter(const char* label, const anim::ControllerDef& def, std::string& value, bool numbersOnly){
         bool changed = false;
-        if (ImGui::BeginCombo(label, value.empty() ? "(none)" : value.c_str())){
+        bool cut = false;
+        const std::string shown = comboValue(value.empty() ? "(none)" : value.c_str(), &cut);
+        const bool open = ImGui::BeginCombo(label, shown.c_str());
+        if (cut && !open) ImGui::SetItemTooltip("%s", value.c_str());
+        if (open){
             if (ImGui::Selectable("(none)", value.empty())){
                 value.clear();
                 changed = true;
@@ -951,6 +1028,7 @@ bool AnimatorWindow::selectPath(const std::string& path){
     if (takeIndexed(rest, "parameters", index)){
         // the Parameters tab
         leftTab = 1;
+        leftTabRequested = true;
         return index < (int)def.parameters.size();
     }
     int l = -1;
@@ -1242,71 +1320,171 @@ void AnimatorWindow::show(){
             else if (!(window->selection == before)) window->claimInspector();
         }
     } claimOnChange{this, before};
+    if (!paneLoaded){
+        // kept with the editor layout
+        paneLoaded = true;
+        const AnimationUiSettings& saved = AnimationUiSettings::get();
+        if (saved.animatorShare > 0.0f) paneShare = saved.animatorShare;
+        paneShown = saved.animatorPane;
+    }
     followSelection();
     updatePreview();
     drawToolbar();
     if (!document){
-        ImGui::Spacing();
-        ImGui::TextDisabled("%s", entity != NULL_ENTITY ? "The selected Animator has no controller: create one or pick a .controller."
-                                                        : "Select a GameObject with an Animator, or open an Animator Controller (.controller).");
+        drawEmptyState();
         ImGui::End();
         return;
     }
     syncToDocument();
     drawProblems();
-    const float leftWidth = 230.0f * ImGui::GetStyle().FontScaleMain;
-    ImGui::BeginChild("##animator_left", ImVec2(leftWidth, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_ResizeX);
-    if (ImGui::BeginTabBar("##animator_tabs")){
-        const bool layersTab = ImGui::BeginTabItem("Layers");
-        UIProbe::item("animator.tab.layers");
-        if (layersTab){
-            leftTab = 0;
-            drawLayers();
-            ImGui::EndTabItem();
+    if (paneShown){
+        // the graph is what the window is for: it keeps its room, or has a tab of its own
+        const float before = paneShare;
+        responsive::Split split("##animator_panes", &paneShare, &narrowTab, "Layers & Parameters", "Graph",
+                                ImVec2(responsive::em(16.0f), responsive::em(9.0f)), ImVec2(responsive::em(16.0f), responsive::em(12.0f)),
+                                0.0f, ImGuiChildFlags_Borders, DEFAULT_PANE_SHARE);
+        if (split.beginFirst()) drawPane();
+        split.endFirst();
+        if (split.beginSecond(ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) drawGraph();
+        split.endSecond();
+        if (paneShare != before){
+            AnimationUiSettings::get().animatorShare = paneShare;
+            AnimationUiSettings::save();
         }
-        const bool parametersTab = ImGui::BeginTabItem("Parameters");
-        UIProbe::item("animator.tab.parameters");
-        if (parametersTab){
-            leftTab = 1;
-            drawParameters();
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
+    }else{
+        ImGui::BeginChild("##animator_graph", ImVec2(0, 0), ImGuiChildFlags_None);
+        drawGraph();
+        ImGui::EndChild();
     }
-    ImGui::EndChild();
-    ImGui::SameLine();
-    ImGui::BeginChild("##animator_graph", ImVec2(0, 0), ImGuiChildFlags_None);
-    drawGraph();
-    ImGui::EndChild();
     ImGui::End();
     flush();
     if (!windowOpen) stopPreview();
 }
 
+void AnimatorWindow::drawPane(){
+    if (!ImGui::BeginTabBar("##animator_tabs")) return;
+    const bool selectTab = leftTabRequested;
+    leftTabRequested = false;
+    const bool layersTab = ImGui::BeginTabItem("Layers", nullptr, selectTab && leftTab == 0 ? ImGuiTabItemFlags_SetSelected : 0);
+    UIProbe::item("animator.tab.layers");
+    if (layersTab){
+        if (!selectTab) leftTab = 0;
+        drawLayers();
+        ImGui::EndTabItem();
+    }
+    const bool parametersTab = ImGui::BeginTabItem("Parameters", nullptr, selectTab && leftTab == 1 ? ImGuiTabItemFlags_SetSelected : 0);
+    UIProbe::item("animator.tab.parameters");
+    if (parametersTab){
+        if (!selectTab) leftTab = 1;
+        drawParameters();
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
+}
+
+void AnimatorWindow::openControllerDialog(){
+    const std::string path = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Animator Controllers", "controller");
+    if (!path.empty()) openController(path, sceneId, entity);
+}
+
+bool AnimatorWindow::createController(){
+    SceneProject* scene = project->getScene(sceneId);
+    if (!scene || !scene->scene || entity == NULL_ENTITY || !scene->scene->isEntityCreated(entity) || !scene->scene->findComponent<AnimatorComponent>(entity)) return false;
+    std::string stem = scene->scene->getEntityName(entity);
+    for (char& c : stem) if (std::string("/\\:*?\"<>|").find(c) != std::string::npos) c = '_';
+    if (stem.empty()) stem = "New Animator Controller";
+    fs::path file = project->getAssetsPath() / FileUtils::pathFromUtf8(stem + ".controller");
+    for (int n = 1; fs::exists(file); n++) file = project->getAssetsPath() / FileUtils::pathFromUtf8(stem + "_" + std::to_string(n) + ".controller");
+    std::string error;
+    const std::shared_ptr<AnimatorAssetDocument> created =
+        AnimatorAssetDocument::create(project, FileUtils::pathToUtf8(file), AnimatorAssetDocument::Kind::Controller, "Create Animator Controller", &error);
+    if (!created){
+        status = error;
+        return false;
+    }
+    CommandHandle::get(sceneId)->addCommandNoMerge(new PropertyCmd<AssetRef>(project, sceneId, entity, ComponentType::AnimatorComponent, "controller",
+                                                                             project->makeAssetRef(created->assetPath(), AssetPathBase::Assets)));
+    status.clear();
+    openController(created->assetPath(), sceneId, entity);
+    pinned = false;
+    return true;
+}
+
+void AnimatorWindow::drawEmptyState(){
+    SceneProject* scene = project->getScene(sceneId);
+    const bool bound = scene && scene->scene && entity != NULL_ENTITY && scene->scene->isEntityCreated(entity) && scene->scene->findComponent<AnimatorComponent>(entity);
+    if (bound){
+        const std::string title = scene->scene->getEntityName(entity) + " has an Animator without a controller";
+        const bool stopped = scene->playState == ScenePlayState::STOPPED;
+        if (!stopped){
+            responsive::emptyState(ICON_FA_DIAGRAM_PROJECT, title.c_str(), "Stop the scene to give it one.");
+            return;
+        }
+        const int pressed = responsive::emptyState(ICON_FA_DIAGRAM_PROJECT, title.c_str(),
+                                                   "A controller holds the states it plays, their transitions and its parameters.", {"Create Controller", "Open..."});
+        UIProbe::item("animator.empty");
+        if (pressed == 0) createController();
+        if (pressed == 1) openControllerDialog();
+        return;
+    }
+    // one selected GameObject without an Animator: the first step
+    SceneProject* current = project->getSelectedScene();
+    const std::vector<Entity> selected = current && current->scene ? project->getSelectedEntities(current->id) : std::vector<Entity>();
+    if (selected.size() == 1 && current->playState == ScenePlayState::STOPPED && current->scene->isEntityCreated(selected[0]) &&
+        !current->scene->findComponent<AnimatorComponent>(selected[0])){
+        const std::string title = current->scene->getEntityName(selected[0]) + " has no Animator";
+        const int pressed = responsive::emptyState(ICON_FA_DIAGRAM_PROJECT, title.c_str(), "An Animator plays the states of an Animator Controller.",
+                                                   {"Add Animator", "Open Controller..."});
+        if (pressed == 0) CommandHandle::get(current->id)->addCommandNoMerge(new AddComponentCmd(project, current->id, selected[0], ComponentType::AnimatorComponent));
+        if (pressed == 1) openControllerDialog();
+        return;
+    }
+    if (responsive::emptyState(ICON_FA_DIAGRAM_PROJECT, "No Animator Controller open", "Select a GameObject with an Animator, or open a controller file.",
+                               {"Open Controller..."}) == 0) openControllerDialog();
+}
+
 void AnimatorWindow::drawToolbar(){
     const std::string name = document ? fs::path(document->projectPath()).filename().string() : std::string("(no controller)");
-    ImGui::TextUnformatted(ICON_FA_DIAGRAM_PROJECT);
-    ImGui::SameLine();
-    ImGui::TextUnformatted(name.c_str());
+    const std::string title = std::string(ICON_FA_DIAGRAM_PROJECT " ") + name;
+    responsive::Flow row;
+    const float titleWidth = row.fieldWidth(std::min(ImGui::CalcTextSize(title.c_str()).x + 1.0f, responsive::em(22.0f)));
+    row.next(titleWidth);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(responsive::middle(title, titleWidth).c_str());
     UIProbe::item("animator.path");
     if (document) ImGui::SetItemTooltip("%s", document->projectPath().c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Open...")){
-        const std::string path = FileDialogs::openFileDialogFiltered(project->getAssetsPath().string(), "Animator Controllers", "controller");
-        if (!path.empty()) openController(path, sceneId, entity);
-    }
+    row.nextButton("Open...");
+    if (ImGui::Button("Open...")) openControllerDialog();
     UIProbe::item("animator.open");
+    if (document){
+        row.nextButton(ICON_FA_TABLE_COLUMNS);
+        if (paneShown) ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+        const bool toggle = ImGui::Button(ICON_FA_TABLE_COLUMNS "##animator_pane");
+        if (paneShown) ImGui::PopStyleColor();
+        ImGui::SetItemTooltip(paneShown ? "Hide Layers and Parameters: the graph takes the whole window" : "Show Layers and Parameters");
+        UIProbe::item("animator.pane");
+        if (toggle){
+            paneShown = !paneShown;
+            AnimationUiSettings::get().animatorPane = paneShown;
+            AnimationUiSettings::save();
+        }
+    }
     SceneProject* scene = project->getScene(sceneId);
     AnimatorComponent* animator = scene && scene->scene && entity != NULL_ENTITY && scene->scene->isEntityCreated(entity) ?
                                   scene->scene->findComponent<AnimatorComponent>(entity) : nullptr;
     if (animator){
-        ImGui::SameLine();
-        ImGui::TextDisabled("on %s", scene->scene->getEntityName(entity).c_str());
-        ImGui::SameLine();
+        const std::string on = "on " + scene->scene->getEntityName(entity);
+        const float onWidth = row.fieldWidth(std::min(ImGui::CalcTextSize(on.c_str()).x + 1.0f, responsive::em(14.0f)));
+        row.next(onWidth);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        textfit::text(on.c_str(), onWidth);
+        ImGui::PopStyleColor();
+        row.nextCheckbox("Pin");
         ImGui::Checkbox("Pin", &pinned);
         ImGui::SetItemTooltip("Keep showing this Animator whatever is selected");
         if (scene->playState == ScenePlayState::STOPPED && document){
-            ImGui::SameLine();
+            row.nextCheckbox("Preview");
             bool previewing = previewToken != 0;
             if (ImGui::Checkbox("Preview", &previewing)){
                 if (previewing) startPreview();
@@ -1315,9 +1493,9 @@ void AnimatorWindow::drawToolbar(){
             UIProbe::item("animator.preview");
             ImGui::SetItemTooltip("Plays the controller on the Animator in edit mode (the scene is put back when it stops)");
             if (previewing){
-                ImGui::SameLine();
+                row.nextCheckbox("Pause");
                 ImGui::Checkbox("Pause", &previewPaused);
-                ImGui::SameLine();
+                row.nextCheckbox("Compare");
                 bool compare = comparing;
                 if (ImGui::Checkbox("Compare", &compare)) setCompare(compare);
                 UIProbe::item("animator.compare");
@@ -1326,8 +1504,8 @@ void AnimatorWindow::drawToolbar(){
         }
     }
     if (!status.empty()){
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.95f, 0.75f, 0.3f, 1.0f), "%s", status.c_str());
+        const std::string line = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + status;
+        textfit::wrappedColored(Theme::Colors::WarningText, line.c_str());
     }
     ImGui::Separator();
 }
@@ -1343,8 +1521,8 @@ void AnimatorWindow::drawProblems(){
     const std::vector<anim::MeshSpaceWarning> meshSpace = meshSpaceProblems();
     const size_t count = problemCache.size() + meshSpace.size();
     if (count == 0) return;
-    const std::string header = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(count) + " problem(s)###animator_problems";
-    if (ImGui::CollapsingHeader(header.c_str())){
+    const std::string header = std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + std::to_string(count) + (count == 1 ? " problem" : " problems") + "###animator_problems";
+    if (Theme::foldoutHeader(header.c_str())){
         UIProbe::item("animator.problems");
         ImGui::BeginChild("##animator_problem_list", ImVec2(0, std::min(6.0f, (float)count) * ImGui::GetTextLineHeightWithSpacing() + 4.0f));
         for (size_t i = 0; i < meshSpace.size(); i++){
@@ -1354,6 +1532,7 @@ void AnimatorWindow::drawProblems(){
             ImGui::SetItemTooltip("Turns on Mesh Space Rotation on the layer (one undo step)");
             ImGui::SameLine();
             if (ImGui::Selectable(meshSpace[i].message.c_str(), false)) inspect("layers[" + std::to_string(meshSpace[i].layer) + "]");
+            ImGui::SetItemTooltip("%s", meshSpace[i].message.c_str());
             ImGui::PopID();
         }
         for (size_t i = 0; i < problemCache.size(); i++){
@@ -1362,6 +1541,7 @@ void AnimatorWindow::drawProblems(){
             const std::string line = warning.path.empty() ? warning.message : warning.path + ": " + warning.message;
             // a click selects the item (and shows it in the Inspector)
             if (ImGui::Selectable(line.c_str(), false)) inspect(warning.path);
+            ImGui::SetItemTooltip("%s", line.c_str());
             ImGui::PopID();
         }
         ImGui::EndChild();
@@ -1373,12 +1553,27 @@ void AnimatorWindow::drawLayers(){
     anim::AnimatorInstance* live = liveInstance();
     if (ImGui::Button("+ Layer")) addLayer("New Layer");
     UIProbe::item("animator.addLayer");
+    ImGui::SetItemTooltip("Add a layer: it plays over the ones above it in this list");
+    int from = -1, to = -1;
     for (size_t l = 0; l < def.layers.size(); l++){
+        const anim::LayerDef& entry = def.layers[l];
         ImGui::PushID((int)l);
-        const bool selected = (int)l == layer;
-        std::string label = def.layers[l].name;
-        if (live && l < live->layers.size()) label += "  (" + std::to_string((int)std::lround(live->getLayerWeight((int)l) * 100)) + "%)";
-        if (ImGui::Selectable(label.c_str(), selected)) setLayer((int)l);
+        // at the right end: its weight (the running one while it plays) and how it blends
+        std::string facts;
+        if (!entry.mask.path.empty()) facts += ICON_FA_PERSON " ";
+        if (entry.blending == AnimatorLayerBlending::Additive) facts += "+ ";
+        const float weight = live && l < live->layers.size() ? live->getLayerWeight((int)l) : l == 0 ? 1.0f : entry.weight;
+        facts += std::to_string((int)std::lround(weight * 100)) + "%";
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float room = ImGui::GetContentRegionAvail().x;
+        const float factsWidth = ImGui::CalcTextSize(facts.c_str()).x;
+        const std::string shown = textfit::line(entry.name, room - factsWidth - ImGui::GetStyle().ItemSpacing.x);
+        if (ImGui::Selectable(shown.c_str(), (int)l == layer)) setLayer((int)l);
+        ImGui::GetWindowDrawList()->AddText(ImVec2(at.x + room - factsWidth, at.y), ImGui::GetColorU32(ImGuiCol_TextDisabled), facts.c_str());
+        if (dragRow("animator_layer_row", (int)l, entry.name.c_str(), from, to)) {}
+        ImGui::SetItemTooltip("%s: %s, weight %.2f%s%s\nDrag to reorder; right-click for more", entry.name.c_str(),
+                              entry.blending == AnimatorLayerBlending::Additive ? "Additive" : "Override", weight,
+                              entry.mask.path.empty() ? "" : ", mask ", entry.mask.path.c_str());
         if (ImGui::BeginPopupContextItem("##layer_menu")){
             if (ImGui::MenuItem("Move Up", nullptr, false, l > 0)) moveLayer((int)l, (int)l - 1);
             if (ImGui::MenuItem("Move Down", nullptr, false, l + 1 < def.layers.size())) moveLayer((int)l, (int)l + 1);
@@ -1387,12 +1582,13 @@ void AnimatorWindow::drawLayers(){
         }
         ImGui::PopID();
     }
+    if (from >= 0 && to >= 0 && from != to) moveLayer(from, to);
 }
 
 void AnimatorWindow::drawParameters(){
     anim::ControllerDef def = working();
     anim::AnimatorInstance* live = liveInstance();
-    if (ImGui::Button("+")) ImGui::OpenPopup("##add_parameter");
+    if (ImGui::Button("+ Parameter")) ImGui::OpenPopup("##add_parameter");
     UIProbe::item("animator.addParameter");
     if (ImGui::BeginPopup("##add_parameter")){
         if (ImGui::MenuItem("Float")) addParameter("New Float", AnimatorParameterType::Float);
@@ -1401,16 +1597,46 @@ void AnimatorWindow::drawParameters(){
         if (ImGui::MenuItem("Trigger")) addParameter("New Trigger", AnimatorParameterType::Trigger);
         ImGui::EndPopup();
     }
+    if (def.parameters.empty()){
+        textfit::wrappedDisabled("Parameters are the values scripts set and transitions test: a speed, a jump trigger.");
+        return;
+    }
+    // a long list gets a search field; a short one keeps its rows
+    std::string filter;
+    if (def.parameters.size() >= 8){
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint("##parameter_search", ICON_FA_MAGNIFYING_GLASS " Search", parameterSearch, sizeof(parameterSearch));
+        filter = StringUtils::toLowerAscii(parameterSearch);
+    }
+    int from = -1, to = -1, remove = -1, shown = 0;
+    if (!ImGui::BeginTable("##parameters", 4, ImGuiTableFlags_SizingFixedFit)) return;
+    ImGui::TableSetupColumn("##type", ImGuiTableColumnFlags_WidthFixed, responsive::em(1.0f));
+    ImGui::TableSetupColumn("##name", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableSetupColumn("##value", ImGuiTableColumnFlags_WidthFixed, responsive::em(3.4f));
+    ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth(ICON_FA_XMARK));
     for (size_t i = 0; i < def.parameters.size(); i++){
         const anim::ParameterDef& p = def.parameters[i];
+        if (!filter.empty() && StringUtils::toLowerAscii(p.name).find(filter) == std::string::npos) continue;
+        shown++;
         ImGui::PushID((int)i);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        const char* type = parameterTypeLabel(p.type);
+        ImGui::AlignTextToFramePadding();
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::Selectable(std::string(type, 1).c_str());
+        ImGui::PopStyleColor();
+        dragRow("animator_parameter_row", (int)i, p.name.c_str(), from, to);
+        ImGui::SetItemTooltip("%s. Drag to reorder", type);
+        ImGui::TableNextColumn();
         // the name: renamed on Enter (conditions and trees follow)
         char buffer[128];
         std::snprintf(buffer, sizeof(buffer), "%s", p.name.c_str());
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (ImGui::InputText("##name", buffer, sizeof(buffer), ImGuiInputTextFlags_EnterReturnsTrue)) renameParameter(p.name, buffer);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetItemTooltip("%s (%s)\nEnter renames it, in the conditions and blend trees too", p.name.c_str(), type);
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-FLT_MIN);
         if (live){
             // the running value: edited live (not saved)
             const int index = live->findParameter(p.name);
@@ -1450,20 +1676,34 @@ void AnimatorWindow::drawParameters(){
                     changed = true;
                 }
             }else{
-                ImGui::TextDisabled("trigger");
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled("-");
+                ImGui::SetItemTooltip("A trigger: a script sets it, the transition that uses it clears it");
             }
             if (changed) stage(full, "Set Parameter " + p.name);
         }
         UIProbe::item("animator.parameter." + std::to_string(i) + ".value");
-        ImGui::SameLine();
-        if (ImGui::SmallButton(ICON_FA_XMARK)){
-            removeParameter(def.parameters[i].name);
-            ImGui::PopID();
-            break;
-        }
+        ImGui::TableNextColumn();
+        if (ImGui::Button(ICON_FA_XMARK)) remove = (int)i;
+        ImGui::SetItemTooltip("Delete %s, and the conditions that test it", p.name.c_str());
         ImGui::PopID();
     }
+    ImGui::EndTable();
+    if (shown == 0) textfit::wrappedDisabled("No parameter matches the search.");
+    if (remove >= 0) removeParameter(def.parameters[(size_t)remove].name);
+    else if (from >= 0 && to >= 0) moveParameter(from, to);
 }
+
+bool AnimatorWindow::moveParameter(int from, int to){
+    syncToDocument();
+    anim::ControllerDef def = working();
+    if (from < 0 || to < 0 || (size_t)from >= def.parameters.size() || (size_t)to >= def.parameters.size() || from == to) return false;
+    const anim::ParameterDef moved = def.parameters[(size_t)from];
+    def.parameters.erase(def.parameters.begin() + from);
+    def.parameters.insert(def.parameters.begin() + to, moved);
+    return commit(def, "Move Parameter " + moved.name);
+}
+
 
 void AnimatorWindow::drawGraph(){
     anim::ControllerDef def = working();
@@ -1472,25 +1712,52 @@ void AnimatorWindow::drawGraph(){
         textfit::wrappedDisabled("The controller has no layer: add one in the Layers tab.");
         return;
     }
-    // breadcrumb
+    // the view's tools at the right, the breadcrumb in the room left of them
     {
-        const std::string layerName = def.layers[(size_t)layer].name;
-        if (ImGui::SmallButton(layerName.c_str())){
-            machinePath.clear();
+        const ImVec2 start = ImGui::GetCursorScreenPos();
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const std::string zoomText = std::to_string((int)std::lround(canvas.getZoom() * 100.0f)) + "%";
+        const float zoomWidth = ImGui::CalcTextSize("100%").x;
+        const float tools = textfit::buttonWidth(ICON_FA_MAGNIFYING_GLASS) + textfit::buttonWidth(ICON_FA_EXPAND) + zoomWidth + 3.0f * spacing;
+        ImGui::SetCursorScreenPos(ImVec2(start.x + std::max(0.0f, ImGui::GetContentRegionAvail().x - tools + spacing), start.y));
+        if (ImGui::SmallButton(ICON_FA_MAGNIFYING_GLASS "##find_state")){
+            stateSearch[0] = 0;
+            ImGui::OpenPopup("##animator_find_state");
+        }
+        ImGui::SetItemTooltip("Find a state of this layer");
+        UIProbe::item("animator.find");
+        drawFindState(def);
+        ImGui::SameLine();
+        if (ImGui::SmallButton(ICON_FA_EXPAND "##fit")) canvas.frame({});
+        ImGui::SetItemTooltip("Frame every state");
+        UIProbe::item("animator.fit");
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", zoomText.c_str());
+        ImGui::SetItemTooltip("Zoom: the mouse wheel, at the pointer. The middle mouse button (or Alt+drag) pans");
+        ImGui::SetCursorScreenPos(start);
+        responsive::Flow crumbs(tools);
+        auto crumb = [&](const std::string& name){
+            const std::string shown = textfit::line(name, crumbs.fieldWidth(responsive::em(16.0f)) - 2.0f * ImGui::GetStyle().FramePadding.x);
+            crumbs.nextSmallButton(shown.c_str());
+            const bool pressed = ImGui::SmallButton(shown.c_str());
+            if (shown != name) ImGui::SetItemTooltip("%s", name.c_str());
+            return pressed;
+        };
+        int open = -1;
+        if (crumb(def.layers[(size_t)layer].name)) open = 0;
+        for (size_t i = 0; i < machinePath.size(); i++){
+            crumbs.nextText(">");
+            ImGui::TextDisabled(">");
+            ImGui::PushID((int)i);
+            if (crumb(machinePath[i])) open = (int)i + 1;
+            ImGui::PopID();
+        }
+        if (open >= 0){
+            machinePath.resize((size_t)open);
+            machine = machineOf(def);
             selection = Selection();
             canvas.frame({});
-        }
-        for (size_t i = 0; i < machinePath.size(); i++){
-            ImGui::SameLine();
-            ImGui::TextDisabled(">");
-            ImGui::SameLine();
-            ImGui::PushID((int)i);
-            if (ImGui::SmallButton(machinePath[i].c_str())){
-                machinePath.resize(i + 1);
-                selection = Selection();
-                canvas.frame({});
-            }
-            ImGui::PopID();
+            if (!machine) return;
         }
     }
     anim::AnimatorInstance* live = liveInstance();
@@ -1619,6 +1886,10 @@ void AnimatorWindow::drawGraph(){
         links.push_back(link);
     }
 
+    if (frameRequest){
+        frameRequest = false;
+        canvas.frameSelected(nodes);
+    }
     GraphCanvas::Result result = canvas.draw("##animator_canvas", nodes, links);
     UIProbe::item("animator.canvas");
     // the nodes' screen rects (UI tests click them)
@@ -1766,6 +2037,46 @@ void AnimatorWindow::drawGraph(){
     drawContextMenus();
 }
 
+void AnimatorWindow::frameSelected(){
+    frameRequest = true;
+}
+
+void AnimatorWindow::drawFindState(const anim::ControllerDef& def){
+    if (!ImGui::BeginPopup("##animator_find_state")) return;
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(responsive::em(18.0f));
+    const bool enter = ImGui::InputTextWithHint("##state_search", ICON_FA_MAGNIFYING_GLASS " State", stateSearch, sizeof(stateSearch), ImGuiInputTextFlags_EnterReturnsTrue);
+    const std::string filter = StringUtils::toLowerAscii(stateSearch);
+    ImGui::BeginChild("##states", ImVec2(responsive::em(18.0f), responsive::em(14.0f)));
+    std::string picked;
+    // every state of the layer, with the sub-state machines it is in
+    std::function<void(const anim::StateMachineDef&, const std::string&, const std::string&)> list = [&](const anim::StateMachineDef& machine, const std::string& path, const std::string& prefix){
+        for (size_t i = 0; i < machine.states.size(); i++){
+            const std::string name = prefix + machine.states[i].name;
+            if (!filter.empty() && StringUtils::toLowerAscii(name).find(filter) == std::string::npos) continue;
+            const std::string item = path + "states[" + std::to_string(i) + "]";
+            ImGui::PushID(item.c_str());
+            // (a Selectable draws half a spacing past its size: the list has no padding)
+            const float room = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 0.5f;
+            if (ImGui::Selectable(responsive::middle(name, room).c_str(), false, 0, ImVec2(room, 0.0f)) || (enter && picked.empty())) picked = item;
+            ImGui::SetItemTooltip("%s", name.c_str());
+            ImGui::PopID();
+        }
+        for (size_t i = 0; i < machine.subMachines.size(); i++){
+            list(machine.subMachines[i], path + "sub_state_machines[" + std::to_string(i) + "].", prefix + machine.subMachines[i].name + " / ");
+        }
+    };
+    const std::string root = "layers[" + std::to_string(layer) + "].state_machine.";
+    if ((size_t)layer < def.layers.size()) list(def.layers[(size_t)layer].machine, root, "");
+    ImGui::EndChild();
+    if (!picked.empty()){
+        inspect(picked);
+        frameRequest = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
 void AnimatorWindow::drawContextMenus(){
     anim::ControllerDef def = working();
     anim::StateMachineDef* machine = machineOf(def);
@@ -1897,8 +2208,9 @@ bool AnimatorWindow::drawSelectionInspector(){
 void AnimatorWindow::drawLayerInspector(anim::ControllerDef& def){
     if (layer < 0 || (size_t)layer >= def.layers.size()) return;
     anim::LayerDef& l = def.layers[(size_t)layer];
-    ImGui::Text(ICON_FA_LAYER_GROUP " Layer  %s", l.name.c_str());
+    textfit::text((std::string(ICON_FA_LAYER_GROUP " Layer  ") + l.name).c_str());
     ImGui::Separator();
+    ImGui::PushItemWidth(labelledFieldWidth("Montage Slot"));
     bool changed = false;
     char name[128];
     std::snprintf(name, sizeof(name), "%s", l.name.c_str());
@@ -1959,7 +2271,7 @@ void AnimatorWindow::drawLayerInspector(anim::ControllerDef& def){
     }
     if (l.meshSpaceRotation && !meshSpaceOff){
         ImGui::Indent();
-        ImGui::TextDisabled("%s", meshSpaceAppliesLine(boundInstance(), l.name).c_str());
+        textfit::wrappedDisabled(meshSpaceAppliesLine(boundInstance(), l.name).c_str());
         UIProbe::item("animator.layer.meshSpaceApplies");
         ImGui::Unindent();
     }
@@ -1970,12 +2282,14 @@ void AnimatorWindow::drawLayerInspector(anim::ControllerDef& def){
         changed = true;
     }
     ImGui::SetItemTooltip("Montages of this slot play on this layer (Default: the base layer without a slot)");
+    ImGui::PopItemWidth();
     if (changed) stage(def, "Edit Layer " + l.name);
 }
 
 void AnimatorWindow::drawStateInspector(anim::ControllerDef& def, anim::StateDef& state){
-    ImGui::Text(ICON_FA_SQUARE " State  %s", state.name.c_str());
+    textfit::text((std::string(ICON_FA_SQUARE " State  ") + state.name).c_str());
     ImGui::Separator();
+    ImGui::PushItemWidth(labelledFieldWidth("Variation Parameter"));
     bool changed = false;
     std::string undo = "Edit State " + state.name;
     char name[128];
@@ -2054,22 +2368,38 @@ void AnimatorWindow::drawStateInspector(anim::ControllerDef& def, anim::StateDef
     }
     // humanoid playback (the one retarget path, S21 §12): Unity's state Mirror and Foot IK, and
     // upstream's Retarget (its clips retargeted whatever the Animator's Retarget)
+    responsive::Flow humanoid;
+    humanoid.nextCheckbox("Retarget");
     if (ImGui::Checkbox("Retarget", &state.retarget)) changed = true;
     UIProbe::item("animator.state.retarget");
     ImGui::SetItemTooltip("Play its clips retargeted from their source model, even with the Animator's Retarget Off");
-    ImGui::SameLine();
+    humanoid.nextCheckbox("Mirror");
     if (ImGui::Checkbox("Mirror", &state.mirror)) changed = true;
     UIProbe::item("animator.state.mirror");
     ImGui::SetItemTooltip("Humanoid playback: left and right swapped (needs a humanoid avatar)");
-    ImGui::SameLine();
+    ImGui::PopItemWidth();
+    humanoid.nextCheckbox("Foot IK");
     if (ImGui::Checkbox("Foot IK", &state.footIK)) changed = true;
     UIProbe::item("animator.state.footIK");
     ImGui::SetItemTooltip("Humanoid playback: the feet reach the clip's foot goals (needs a humanoid avatar)");
     ImGui::SeparatorText("Transitions");
+    ImGui::SetItemTooltip("The first one in the list that can be taken wins: drag to reorder");
+    if (state.transitions.empty()) textfit::wrappedDisabled("None: right-click the state in the Animator window and pick Make Transition.");
+    int from = -1, to = -1;
     for (size_t t = 0; t < state.transitions.size(); t++){
+        anim::TransitionDef& transition = state.transitions[t];
         ImGui::PushID((int)t);
-        const std::string label = state.name + " -> " + state.transitions[t].to + (state.transitions[t].mute ? "  (muted)" : "");
-        if (ImGui::Selectable(label.c_str(), false)){
+        bool on = !transition.mute;
+        if (ImGui::Checkbox("##on", &on)){
+            transition.mute = !on;
+            undo = std::string(on ? "Unmute" : "Mute") + " Transition " + state.name + " -> " + transition.to;
+            changed = true;
+        }
+        ImGui::SetItemTooltip(on ? "On: clear to mute it (it is never taken)" : "Muted: it is never taken");
+        ImGui::SameLine();
+        const std::string label = state.name + " -> " + transition.to + (transition.mute ? "  (muted)" : "");
+        ImGui::AlignTextToFramePadding();
+        if (ImGui::Selectable(responsive::middle(label, ImGui::GetContentRegionAvail().x).c_str(), false)){
             Selection next;
             next.kind = SelectionKind::Transition;
             next.list = ListKind::State;
@@ -2077,7 +2407,16 @@ void AnimatorWindow::drawStateInspector(anim::ControllerDef& def, anim::StateDef
             next.index = (int)t;
             selection = next;
         }
+        dragRow("animator_transition_row", (int)t, label.c_str(), from, to);
+        ImGui::SetItemTooltip("%s\nWhen: %s\nClick to edit it; drag to reorder: the first one that can be taken wins", label.c_str(), transitionSummary(transition).c_str());
         ImGui::PopID();
+    }
+    if (from >= 0 && to >= 0 && from != to && (size_t)from < state.transitions.size()){
+        const anim::TransitionDef moved = state.transitions[(size_t)from];
+        state.transitions.erase(state.transitions.begin() + from);
+        state.transitions.insert(state.transitions.begin() + to, moved);
+        undo = "Reorder Transitions of " + state.name;
+        changed = true;
     }
     if (changed) stage(def, undo);
     if (!renameTo.empty()){
@@ -2113,13 +2452,13 @@ bool AnimatorWindow::drawVariations(anim::ControllerDef& def, anim::StateDef& st
     ImGui::SeparatorText("Variations");
     UIProbe::item("animator.state.variations");
     ImGui::BeginDisabled(tree);
-    if (tree) ImGui::TextDisabled("Clip variations only: a Blend Tree state ignores them");
+    if (tree) textfit::wrappedDisabled("Clip variations only: a Blend Tree state ignores them");
     int moveFrom = -1, moveTo = -1, remove = -1;
     if (!state.variations.empty() && ImGui::BeginTable("##variations", 4, ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("##grip", ImGuiTableColumnFlags_WidthFixed, 18.0f);
+        ImGui::TableSetupColumn("##grip", ImGuiTableColumnFlags_WidthFixed, responsive::em(1.2f));
         ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthStretch, 3.0f);
         ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, 22.0f);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth(ICON_FA_XMARK));
         for (size_t i = 0; i < state.variations.size(); i++){
             anim::StateVariationDef& variation = state.variations[i];
             ImGui::PushID((int)i);
@@ -2275,14 +2614,14 @@ bool AnimatorWindow::drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef&
     if (!compiled->trees.empty() && !parameters.empty()) anim::blendTreeWeights(*compiled, compiled->trees[0], parameters.data(), weights.data());
 
     if (ImGui::BeginTable("##children", tree.type == BlendTreeType::Simple1D || tree.type == BlendTreeType::Direct ? 5 : 6,
-                          ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("Motion");
+                          ImGuiTableFlags_Borders | ImGuiTableFlags_SizingStretchSame)){
+        ImGui::TableSetupColumn("Motion", ImGuiTableColumnFlags_WidthStretch, 2.0f);
         if (tree.type == BlendTreeType::Simple1D) ImGui::TableSetupColumn("Threshold");
         else if (tree.type == BlendTreeType::Direct) ImGui::TableSetupColumn("Parameter");
         else { ImGui::TableSetupColumn("Pos X"); ImGui::TableSetupColumn("Pos Y"); }
         ImGui::TableSetupColumn("Speed");
-        ImGui::TableSetupColumn("Mirror");
-        ImGui::TableSetupColumn("");
+        ImGui::TableSetupColumn("Mirror", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, textfit::buttonWidth(ICON_FA_XMARK));
         ImGui::TableHeadersRow();
         for (size_t c = 0; c < tree.children.size(); c++){
             anim::BlendChildDef& child = tree.children[c];
@@ -2291,7 +2630,12 @@ bool AnimatorWindow::drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef&
             ImGui::TableNextColumn();
             const std::string label = child.motion.isTree() ? std::string("(Blend Tree)") : (child.motion.clip.empty() ? std::string("(drop a clip)") : motionLabel(child.motion));
             const float w = c < weights.size() ? weights[c] : 0.0f;
-            ImGui::Text("%s  %.0f%%", label.c_str(), w * 100.0f);
+            char percent[16];
+            std::snprintf(percent, sizeof(percent), "%.0f%%", w * 100.0f);
+            // the weight stays; the name gives way, whole in the tooltip
+            const float nameRoom = ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(percent).x - ImGui::GetStyle().ItemInnerSpacing.x;
+            ImGui::Text("%s %s", textfit::line(label, nameRoom).c_str(), percent);
+            ImGui::SetItemTooltip("%s: weight %s", label.c_str(), percent);
             if (ImGui::BeginDragDropTarget()){
                 if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
                     std::vector<std::string> dropped = Util::getStringsFromPayload(payload);
@@ -2342,7 +2686,7 @@ bool AnimatorWindow::drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef&
         tree.children.push_back(child);
         changed = true;
     }
-    ImGui::SameLine();
+    if (tree.children.size() < anim::MAX_BLEND_CHILDREN) textfit::flowNext(textfit::buttonWidth(twoD ? "Compute Positions" : "Compute Thresholds"), ImGui::GetCurrentWindow()->WorkRect.Max.x);
     if (ImGui::Button(twoD ? "Compute Positions" : "Compute Thresholds")){
         // from each clip's root motion: its speed (1D) or its velocity on the ground (2D)
         for (anim::BlendChildDef& child : tree.children){
@@ -2375,7 +2719,7 @@ bool AnimatorWindow::drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef&
 
     // the weights: 1D curves, 2D samples with the parameter point and weight rings
     if (!compiled->trees.empty() && tree.type != BlendTreeType::Direct && !tree.children.empty()){
-        const ImVec2 size(ImGui::GetContentRegionAvail().x, 140.0f);
+        const ImVec2 size(ImGui::GetContentRegionAvail().x, Theme::dpi(140.0f));
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##tree_view", size);
         ImDrawList* list = ImGui::GetWindowDrawList();
@@ -2434,11 +2778,12 @@ bool AnimatorWindow::drawBlendTree(anim::ControllerDef& def, anim::BlendTreeDef&
 }
 
 void AnimatorWindow::drawTransitionInspector(anim::ControllerDef& def, anim::TransitionDef& t, const std::string& from){
-    ImGui::Text(ICON_FA_ARROW_RIGHT " Transition  %s -> %s", from.c_str(), t.to.c_str());
+    ImGui::TextWrapped(ICON_FA_ARROW_RIGHT " Transition  %s -> %s", from.c_str(), t.to.c_str());
     UIProbe::item("animator.transition.title");
     ImGui::Separator();
     bool changed = false;
     const bool entry = selection.list == ListKind::Entry || selection.list == ListKind::Exit;
+    ImGui::PushItemWidth(labelledFieldWidth("Interruption Source"));
     changed |= ImGui::Checkbox("Mute", &t.mute);
     if (selection.list == ListKind::AnyState) changed |= ImGui::Checkbox("Can Transition To Self", &t.canTransitionToSelf);
     if (!entry){
@@ -2456,33 +2801,41 @@ void AnimatorWindow::drawTransitionInspector(anim::ControllerDef& def, anim::Tra
         }
         changed |= ImGui::Checkbox("Ordered Interruption", &t.orderedInterruption);
     }
+    ImGui::PopItemWidth();
     ImGui::SeparatorText("Conditions");
     for (size_t c = 0; c < t.conditions.size(); c++){
         anim::ConditionDef& condition = t.conditions[c];
         ImGui::PushID((int)c);
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.4f);
+        // parameter, test, value, and the delete button in one column at the right end
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float removeWidth = textfit::buttonWidth(ICON_FA_XMARK);
+        const float rowStart = ImGui::GetCursorPosX();
+        const float fields = ImGui::GetContentRegionAvail().x - removeWidth - spacing;
+        ImGui::SetNextItemWidth(fields * 0.4f);
         changed |= comboParameter("##parameter", def, condition.parameter, false);
         const int p = def.findParameter(condition.parameter);
         const AnimatorParameterType type = p >= 0 ? def.parameters[(size_t)p].type : AnimatorParameterType::Float;
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        const float left = fields * 0.6f - spacing;
+        const bool compares = type == AnimatorParameterType::Float || type == AnimatorParameterType::Int;
+        ImGui::SetNextItemWidth(compares ? left * 0.55f - spacing : left);
         if (type == AnimatorParameterType::Float){
             int mode = condition.mode == AnimatorConditionMode::Less ? 1 : 0;
             if (comboEnum("##mode", mode, {"Greater", "Less"})){ condition.mode = mode ? AnimatorConditionMode::Less : AnimatorConditionMode::Greater; changed = true; }
             ImGui::SameLine();
-            ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::SetNextItemWidth(left * 0.45f);
             changed |= ImGui::DragFloat("##threshold", &condition.threshold, 0.01f);
         }else if (type == AnimatorParameterType::Int){
             int mode = condition.mode == AnimatorConditionMode::Less ? 1 : (condition.mode == AnimatorConditionMode::Equals ? 2 :
                        (condition.mode == AnimatorConditionMode::NotEqual ? 3 : 0));
-            if (comboEnum("##mode", mode, {"Greater", "Less", "Equals", "NotEqual"})){
+            if (comboEnum("##mode", mode, {"Greater", "Less", "Equals", "Not Equal"})){
                 const AnimatorConditionMode modes[] = {AnimatorConditionMode::Greater, AnimatorConditionMode::Less, AnimatorConditionMode::Equals, AnimatorConditionMode::NotEqual};
                 condition.mode = modes[mode];
                 changed = true;
             }
             ImGui::SameLine();
             int v = (int)std::lround(condition.threshold);
-            ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+            ImGui::SetNextItemWidth(left * 0.45f);
             if (ImGui::DragInt("##threshold", &v)){
                 condition.threshold = (float)v;
                 changed = true;
@@ -2494,8 +2847,10 @@ void AnimatorWindow::drawTransitionInspector(anim::ControllerDef& def, anim::Tra
             condition.mode = AnimatorConditionMode::If;
             ImGui::TextDisabled("(trigger)");
         }
-        ImGui::SameLine();
-        if (ImGui::SmallButton(ICON_FA_XMARK)){
+        ImGui::SameLine(rowStart + fields + spacing);
+        const bool removeCondition = ImGui::Button(ICON_FA_XMARK);
+        ImGui::SetItemTooltip("Delete this condition");
+        if (removeCondition){
             t.conditions.erase(t.conditions.begin() + (long)c);
             changed = true;
             ImGui::PopID();
@@ -2503,7 +2858,13 @@ void AnimatorWindow::drawTransitionInspector(anim::ControllerDef& def, anim::Tra
         }
         ImGui::PopID();
     }
+    if (t.conditions.empty()){
+        textfit::wrappedDisabled(entry ? "No condition: it is always taken." : t.hasExitTime ? "No condition: it is taken at its Exit Time."
+                                       : "No condition and no Exit Time: it is never taken.");
+    }
+    ImGui::BeginDisabled(def.parameters.empty());
     const bool addCondition = ImGui::Button("+ Condition");
+    ImGui::EndDisabled();
     UIProbe::item("animator.transition.add_condition");
     if (addCondition && !def.parameters.empty()){
         anim::ConditionDef condition;
@@ -2513,7 +2874,7 @@ void AnimatorWindow::drawTransitionInspector(anim::ControllerDef& def, anim::Tra
         t.conditions.push_back(condition);
         changed = true;
     }
-    if (def.parameters.empty()) ImGui::TextDisabled("Add parameters in the Animator window to make conditions.");
+    if (def.parameters.empty()) textfit::wrappedDisabled("Conditions test parameters: add one in the Animator window's Parameters tab.");
 
     // a scrub of the blend on the previewed Animator (between two states of this machine)
     anim::StateMachineDef* machine = machineOf(def);

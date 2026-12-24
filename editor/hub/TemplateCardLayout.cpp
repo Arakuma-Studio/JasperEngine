@@ -7,27 +7,30 @@
 #include "util/TextFit.h"
 
 #include <algorithm>
+#include <cmath>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 
 namespace {
 
-    // the picture's size (16:9), in unscaled pixels
-    constexpr float kTemplateCardWidth = 240.0f;
-    constexpr float kTemplatePictureHeight = 135.0f;
+    // a card's wanted and largest width, in unscaled pixels; its picture is 16:9
+    constexpr float kTemplateCardWidth = 230.0f;
+    constexpr float kTemplateCardWidest = 280.0f;
 
 }
 
 hub::TemplateCardGrid hub::layoutTemplateCards(const std::vector<TemplateCardText>& cards, float width) {
     TemplateCardGrid grid;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float cardWidth = Theme::dpi(kTemplateCardWidth);
-    const float pictureHeight = Theme::dpi(kTemplatePictureHeight);
+    // as many as fit, stretched over the row; one alone is never wider than the page
+    const float wanted = Theme::dpi(kTemplateCardWidth);
+    const int columns = std::max(1, (int)((width + style.ItemSpacing.x) / (wanted + style.ItemSpacing.x)));
+    const float cardWidth = std::floor(std::clamp((width - (float)(columns - 1) * style.ItemSpacing.x) / (float)columns, 1.0f, Theme::dpi(kTemplateCardWidest)));
+    const float pictureHeight = std::floor(cardWidth * 9.0f / 16.0f);
     const ImVec2 padding(Theme::dpi(8.0f), Theme::dpi(6.0f));
     const float lineHeight = ImGui::GetTextLineHeight();
-    const float textWidth = cardWidth - 2.0f * padding.x;
-    const int columns = std::max(1, (int)((width + style.ItemSpacing.x) / (cardWidth + style.ItemSpacing.x)));
+    const float textWidth = std::max(1.0f, cardWidth - 2.0f * padding.x);
 
     grid.cards.resize(cards.size());
     float rowTop = 0.0f;

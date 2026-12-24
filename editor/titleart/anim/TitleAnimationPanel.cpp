@@ -3,6 +3,7 @@
 
 #include "TitleAnimationPanel.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "TitleAnimChecks.h"
@@ -1018,26 +1019,28 @@ namespace {
         p.settings->save();
     }
 
-    // the next item beside the last, or on a new row when `width` does not fit (a narrow window)
-    void flow(float width){
-        ImGui::SameLine();
-        if (ImGui::GetContentRegionAvail().x < width) ImGui::NewLine();
+    // a field and its label at the right, which move to the next row together
+    float labelled(float width, const char* label){
+        return width + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
     }
 
     void drawToolbar(Panel& p, TitleDesignerState& state, const ta::TitleAnimation* a){
+        // (a row at a time: in a narrow window what does not fit starts the next one)
+        responsive::Flow row;
+        row.next(0.0f);
         drawAnimationSelector(p, state, a);
-        ImGui::SameLine();
+        row.nextButton(ICON_FA_PLAY);
         if (ImGui::Button(p.playing ? ICON_FA_PAUSE : ICON_FA_PLAY) && a){
             p.playing = !p.playing;
             p.previewing = true;
         }
-        ImGui::SameLine();
+        row.nextButton(ICON_FA_STOP);
         if (ImGui::Button(ICON_FA_STOP)) stopPreview(p);
-        ImGui::SameLine();
+        row.nextCheckbox("Loop");
         ImGui::Checkbox("Loop", &p.loopPreview);
         const int fps = a ? fpsOf(p, *a) : 30;
         auto step = [&](const char* label, double delta){
-            ImGui::SameLine();
+            row.nextSmallButton(label);
             if (ImGui::SmallButton(label) && a){
                 p.time = std::max(0.0, snapTitleKeyTime(p.time + delta, fps));
                 p.previewing = true;
@@ -1047,23 +1050,24 @@ namespace {
         step(ICON_FA_CHEVRON_LEFT "##prevframe", -1.0 / fps);
         step(ICON_FA_CHEVRON_RIGHT "##nextframe", 1.0 / fps);
         step(ICON_FA_FORWARD_STEP "##end", 1e6);
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(70.0f));
+        const float timeWidth = responsive::em(4.5f);
+        row.next(timeWidth);
+        ImGui::SetNextItemWidth(timeWidth);
         double shown = p.frames ? std::round(p.time * fps) : p.time;
         if (ImGui::InputDouble("##time", &shown, 0.0, 0.0, p.frames ? "%.0f" : "%.3f")){
             p.time = std::max(0.0, p.frames ? shown / fps : shown);
             p.previewing = true;
         }
-        ImGui::SameLine();
+        row.nextCheckbox("Frames");
         ImGui::Checkbox("Frames", &p.frames);
-        ImGui::SameLine();
+        row.nextButton(ICON_FA_CIRCLE " Record");
         ImGui::PushStyleColor(ImGuiCol_Button, p.record ? ImVec4(0.75f, 0.15f, 0.15f, 1.0f) : ImGui::GetStyleColorVec4(ImGuiCol_Button));
         if (ImGui::Button(ICON_FA_CIRCLE " Record") && a){
             p.record = !p.record;
             if (p.record) p.previewing = true;
         }
         ImGui::PopStyleColor();
-        ImGui::SameLine();
+        row.nextButton("Add Preset");
         if (ImGui::Button("Add Preset")) ImGui::OpenPopup("##presets");
         if (ImGui::BeginPopup("##presets")){
             drawPresetMenu(p, state);
@@ -1072,7 +1076,7 @@ namespace {
             state.clearPreview();
             p.hoveredPreset.clear();
         }
-        ImGui::SameLine();
+        row.nextCheckbox("Onion");
         if (ImGui::Checkbox("Onion", &p.onion)) savePreferences(p);
         if (ImGui::BeginPopupContextItem("##onionoptions")){
             if (p.settings){
@@ -1083,10 +1087,11 @@ namespace {
             }
             ImGui::EndPopup();
         }
-        ImGui::SameLine();
+        row.nextCheckbox("Curves");
         ImGui::Checkbox("Curves", &p.curves);
-        flow(150.0f);
-        ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+        const float modeWidth = responsive::em(7.0f);
+        row.next(modeWidth);
+        ImGui::SetNextItemWidth(modeWidth);
         static const char* const modes[] = {"Exact", "Baked", "Realtime", "Glyph Atlas"};
         static const char* const ids[] = {"exact", "baked", "realtime", "glyph_atlas"};
         int current = 0;
@@ -1095,7 +1100,7 @@ namespace {
             p.previewAs = ids[current];
             savePreferences(p);
         }
-        ImGui::SameLine();
+        row.nextSmallButton(ICON_FA_VOLUME_XMARK);
         if (ImGui::SmallButton(p.muted ? ICON_FA_VOLUME_XMARK "##mute" : ICON_FA_VOLUME_HIGH "##mute")){
             p.muted = !p.muted;
             savePreferences(p);
@@ -1114,7 +1119,7 @@ namespace {
                     inputs.renderUs = p.renderUs;
                 }
                 const std::string summary = estimateAnimCost(state.shown(), *compiled, *plan, inputs).summary();
-                flow(ImGui::CalcTextSize(summary.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f);
+                row.nextSmallButton(summary.c_str());
                 const ImVec4 color = plan->tracks.empty() ? ImVec4(0.45f, 0.75f, 0.45f, 1.0f) : ImVec4(0.8f, 0.7f, 0.3f, 1.0f);
                 ImGui::PushStyleColor(ImGuiCol_Text, color);
                 if (ImGui::SmallButton(summary.c_str())) p.status = "Run check_title with checks=[\"anim\"] for details";
@@ -1129,54 +1134,57 @@ namespace {
             op["values"][key] = value;
             commit(p, state, tt::Json::array({op}), undo);
         };
+        responsive::Flow row;
+        const float number = responsive::em(3.6f), choice = responsive::em(6.4f);
+        row.nextCheckbox("Auto");
         bool autoDuration = a.duration < 0.0f;
         if (ImGui::Checkbox("Auto", &autoDuration)) setValue("duration", autoDuration ? -1.0 : p.duration, "Duration");
-        ImGui::SameLine();
         if (!autoDuration){
             float d = a.duration;
-            ImGui::SetNextItemWidth(Theme::dpi(55.0f));
+            row.next(labelled(number, "Duration"));
+            ImGui::SetNextItemWidth(number);
             if (ImGui::InputFloat("Duration", &d, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("duration", d, "Duration");
-            ImGui::SameLine();
         }
-        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+        row.next(labelled(choice, "Wrap"));
+        ImGui::SetNextItemWidth(choice);
         static const char* const wraps[] = {"Once", "Loop", "Ping Pong"};
         int wrap = (int)a.wrap;
         if (ImGui::Combo("Wrap", &wrap, wraps, 3)) setValue("wrap", ta::animWrapName((ta::AnimWrap)wrap), "Wrap");
-        ImGui::SameLine();
         if (a.wrap != ta::AnimWrap::Once){
             float loopStart = a.loopStart;
-            ImGui::SetNextItemWidth(Theme::dpi(55.0f));
+            row.next(labelled(number, "Loop Start"));
+            ImGui::SetNextItemWidth(number);
             if (ImGui::InputFloat("Loop Start", &loopStart, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("loop_start", loopStart, "Loop Start");
-            ImGui::SameLine();
         }
-        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
+        row.next(labelled(choice, "Role"));
+        ImGui::SetNextItemWidth(choice);
         static const char* const roles[] = {"Custom", "Intro", "Idle", "Emphasis", "Win", "Outro"};
         int role = (int)a.role;
         if (ImGui::Combo("Role", &role, roles, 6)) setValue("role", ta::animRoleName((ta::AnimRole)role), "Role");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(Theme::dpi(100.0f));
+        row.next(labelled(choice, "Next"));
+        ImGui::SetNextItemWidth(choice);
         if (ImGui::BeginCombo("Next", a.next.empty() ? "None" : a.next.c_str())){
             if (ImGui::Selectable("None", a.next.empty())) setValue("next", "", "Next");
             for (const ta::TitleAnimation& other : p.set.animations)
                 if (other.name != a.name && ImGui::Selectable(other.name.c_str(), other.name == a.next)) setValue("next", other.name, "Next");
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
+        row.nextCheckbox("Overlay");
         bool overlay = a.overlay;
         if (ImGui::Checkbox("Overlay", &overlay)) setValue("overlay", overlay, "Overlay");
-        ImGui::SameLine();
         float speed = a.speed;
-        ImGui::SetNextItemWidth(Theme::dpi(50.0f));
+        row.next(labelled(number, "Speed"));
+        ImGui::SetNextItemWidth(number);
         if (ImGui::InputFloat("Speed", &speed, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("speed", speed, "Speed");
-        flow(120.0f);
-        ImGui::SetNextItemWidth(Theme::dpi(50.0f));
+        row.next(labelled(number, "Flip FPS"));
+        ImGui::SetNextItemWidth(number);
         float flipFps = a.flipbook.fps;
         if (ImGui::InputFloat("Flip FPS", &flipFps, 0.0f, 0.0f, "%.0f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("flipbook.fps", flipFps, "Flipbook FPS");
-        flow(130.0f);
-        ImGui::SetNextItemWidth(Theme::dpi(50.0f));
+        row.next(labelled(number, "Flip Scale"));
+        ImGui::SetNextItemWidth(number);
         float flipScale = a.flipbook.scale;
         if (ImGui::InputFloat("Flip Scale", &flipScale, 0.0f, 0.0f, "%.2f") && ImGui::IsItemDeactivatedAfterEdit()) setValue("flipbook.scale", flipScale, "Flipbook Scale");
-        flow(110.0f);
+        row.nextCheckbox("Prerender");
         bool prerender = a.rerender == ta::RerenderPolicy::Prerender;
         if (ImGui::Checkbox("Prerender", &prerender)) setValue("rerender", prerender ? "prerender" : "live", "Realtime Policy");
     }

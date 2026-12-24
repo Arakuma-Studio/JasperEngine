@@ -250,6 +250,11 @@ namespace jasperengine::editor {
         std::string panelFocus;                    // focus_window's `panel`
         bool libraryOverlay = false;
         bool narrowPanelsOpen = false;
+        // what this frame's window has room for (R3)
+        bool tinyLayout = false;                   // one region at a time
+        bool compact = false;                      // the view options are the toolbar's View menu
+        bool shortWindow = false;                  // no bottom panel opens by itself
+        bool strip = false;                        // closed panels have no header: the View menu opens them
 
         // ---- Layers ----
         std::string renaming;                      // a layer id being renamed
@@ -387,6 +392,7 @@ namespace jasperengine::editor {
         std::string libraryHover;                  // hovered tile id
         double libraryHoverSince = 0.0;
         ImVec2 libraryHoverMouse = ImVec2(-1e9f, -1e9f);
+        float libraryRowHeight = 0.0f;   // the library with one whole row of tiles, as last drawn
         bool libraryHoverMoved = false;
         int libraryHighlight = -1;
         double lastLibraryClick = 0.0;
@@ -531,6 +537,8 @@ namespace jasperengine::editor {
         bool panelOpen(const titledesigner::PanelDef& panel) const;
         void drawPanels(float height);
         void drawToolbar();
+        void drawViewOptions(const std::function<void(const char* label, float width)>& place);
+        void drawPanelToggles();
         void drawReadOnlyBanner();
         void drawStatusBar();
         void drawSideColumn(float width, float height);

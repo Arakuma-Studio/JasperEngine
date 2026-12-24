@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "InputActionsWindow.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Engine.h"
@@ -141,6 +142,39 @@ namespace {
         return InputActions::getControlDisplayName(binding.path, binding.requiredMods) + "  (" + binding.path + ")";
     }
 
+    // a pane's title, cut before the buttons its caller draws next, at the pane's right edge
+    void paneHeader(const char* title, float buttonsWidth){
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        ImGui::AlignTextToFramePadding();
+        textfit::text(title, std::max(1.0f, ImGui::GetContentRegionAvail().x - buttonsWidth - spacing));
+        if (buttonsWidth <= 0.0f) return;
+        ImGui::SameLine();
+        ImGui::SetCursorPosX(right - buttonsWidth);
+    }
+
+    // A property that is on or off: its label in the label column, or beside the box where the rows stack or it would be cut
+    bool toggleRow(responsive::Form& form, const char* label, const char* tooltip, bool* value){
+        // (0.45: the most of the row Form gives a label)
+        const bool fits = ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemInnerSpacing.x <= ImGui::GetContentRegionAvail().x * 0.45f;
+        if (form.isStacked() || !fits){
+            const bool changed = ImGui::Checkbox(label, value);
+            if (tooltip) ImGui::SetItemTooltip("%s", tooltip);
+            return changed;
+        }
+        form.row(label, tooltip);
+        return ImGui::Checkbox((std::string("##") + label).c_str(), value);
+    }
+
+    // a tree row whose text ends with an ellipsis at the pane's edge, whole in its tooltip
+    bool paneTreeNode(const char* id, ImGuiTreeNodeFlags flags, const std::string& text){
+        bool cut = false;
+        const std::string shown = textfit::line(text, ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing(), &cut);
+        const bool open = ImGui::TreeNodeEx(id, flags, "%s", shown.c_str());
+        if (cut) ImGui::SetItemTooltip("%s", text.c_str());
+        return open;
+    }
+
 }
 
 InputActionsWindow::InputActionsWindow(Project* project): project(project) {
@@ -269,32 +303,53 @@ void InputActionsWindow::show(){
     drawToolbar();
 
     if (file.empty()){
-        textfit::wrappedDisabled("Open an .inputactions asset (double-click it in the Project window), or:");
-        if (ImGui::Button(ICON_FA_PLUS " New Input Actions Asset")) createAsset();
+        if (responsive::emptyState(ICON_FA_GAMEPAD, "No Input Actions asset open",
+                                   "It names what the player does (Jump, Move) and binds keys, gamepads and touch to it. Double-click an .inputactions asset in the Project window, or make one.",
+                                   {ICON_FA_PLUS " New Input Actions Asset"}) == 0) createAsset();
     }else if (!loadError.empty()){
-        ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "%s", loadError.c_str());
+        textfit::wrappedColored(Theme::Colors::ErrorText, loadError.c_str());
         if (ImGui::Button("Reload")) reload();
     }else if (tab == 1){
         drawDebug();
-    }else if (ImGui::BeginTable("##InputActionsPanes", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)){
-        ImGui::TableSetupColumn("Action Maps", ImGuiTableColumnFlags_WidthStretch, 0.25f);
-        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthStretch, 0.4f);
-        ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthStretch, 0.35f);
-        ImGui::TableNextRow();
-        ImGui::TableSetColumnIndex(0);
-        drawMaps();
-        ImGui::TableSetColumnIndex(1);
-        drawActions();
-        ImGui::TableSetColumnIndex(2);
-        drawProperties();
-        ImGui::EndTable();
+    }else{
+        const float statusHeight = status.empty() ? 0.0f
+            : ImGui::CalcTextSize(status.c_str(), nullptr, false, ImGui::GetContentRegionAvail().x).y + ImGui::GetStyle().ItemSpacing.y * 2.0f + 1.0f;
+        drawPanes(statusHeight);
     }
     if (!status.empty()){
         ImGui::Separator();
-        ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%s", status.c_str());
+        textfit::wrappedColored(Theme::Colors::WarningText, status.c_str());
     }
     deleteRequested = false;   // nothing the pane it was for could delete
     ImGui::End();
+}
+
+// Unity's three panes where they fit; else the maps as a list above the actions and the properties,
+// which stack or take turns under tabs
+void InputActionsWindow::drawPanes(float bottomReserve){
+    if (ImGui::GetContentRegionAvail().x >= responsive::em(52.0f)){
+        const ImVec2 size(0.0f, std::max(1.0f, ImGui::GetContentRegionAvail().y - bottomReserve));
+        if (!ImGui::BeginTable("##InputActionsPanes", 3, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, size)) return;
+        ImGui::TableSetupColumn("Action Maps", ImGuiTableColumnFlags_WidthStretch, 0.22f);
+        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthStretch, 0.38f);
+        ImGui::TableSetupColumn("Properties", ImGuiTableColumnFlags_WidthStretch, 0.40f);
+        ImGui::TableNextRow(ImGuiTableRowFlags_None, size.y);
+        ImGui::TableSetColumnIndex(0);
+        drawMaps(bottomReserve);
+        ImGui::TableSetColumnIndex(1);
+        drawActions(bottomReserve);
+        ImGui::TableSetColumnIndex(2);
+        drawProperties(bottomReserve);
+        ImGui::EndTable();
+        return;
+    }
+    drawMapPicker();
+    responsive::Split split("##InputActionsSplit", &paneShare, &paneTab, "Actions", "Properties", ImVec2(responsive::em(14.0f), responsive::em(8.0f)),
+                            ImVec2(responsive::em(17.0f), responsive::em(9.0f)), bottomReserve, ImGuiChildFlags_Borders, 0.45f);
+    if (split.beginFirst()) drawActions(0.0f);
+    split.endFirst();
+    if (split.beginSecond()) drawProperties(0.0f);
+    split.endSecond();
 }
 
 bool InputActionsWindow::canDelete() const{
@@ -305,20 +360,28 @@ bool InputActionsWindow::canDelete() const{
 }
 
 void InputActionsWindow::drawToolbar(){
+    responsive::Flow flow;
     if (!file.empty()){
-        ImGui::TextUnformatted(file.filename().string().c_str());
-        ImGui::SameLine();
+        const std::string name = file.filename().string();
+        flow.nextText(name.c_str());
+        ImGui::AlignTextToFramePadding();
+        responsive::pathText(name.c_str());
     }
     const bool playing = project->isAnyScenePlaying();
+    flow.nextCheckbox("Asset");
     if (ImGui::RadioButton("Asset", tab == 0)) tab = 0;
-    ImGui::SameLine();
+    flow.nextCheckbox("Debug");
     ImGui::BeginDisabled(!playing);
     if (ImGui::RadioButton("Debug", tab == 1)) tab = 1;
     ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", playing ? "What every action reads now" : "Enter Play mode to see what every action reads");
     if (!playing && tab == 1) tab = 0;
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(160.0f));
-    if (ImGui::BeginCombo("Group", groupFilter.empty() ? "All Control Schemes" : groupFilter.c_str())){
+    flow.next(Theme::dpi(160.0f));
+    ImGui::SetNextItemWidth(flow.fieldWidth(Theme::dpi(160.0f)));
+    const bool schemesOpen = ImGui::BeginCombo("##Group", groupFilter.empty() ? "All Control Schemes" : groupFilter.c_str());
+    if (!schemesOpen) ImGui::SetItemTooltip("Show the bindings of one control scheme only");
+    if (schemesOpen){
         if (ImGui::Selectable("All Control Schemes", groupFilter.empty())) groupFilter.clear();
         std::set<std::string> groups(std::begin(GROUPS), std::end(GROUPS));
         for (const InputActionMapDesc& map : asset.maps)
@@ -333,9 +396,7 @@ void InputActionsWindow::drawToolbar(){
     ImGui::Separator();
 }
 
-void InputActionsWindow::drawMaps(){
-    ImGui::TextUnformatted("Action Maps");
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - Theme::dpi(40.0f));
+void InputActionsWindow::drawMapButtons(){
     if (ImGui::SmallButton(ICON_FA_PLUS "##AddMap")){
         std::string name = "New Map";
         for (int n = 2; asset.findMap(name); n++) name = "New Map " + std::to_string(n);
@@ -343,11 +404,10 @@ void InputActionsWindow::drawMaps(){
         add["name"] = name;
         if (commit(add)){
             selectedMap = name;
-            renamingMap = name;
-            std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", name.c_str());
-            renameFocus = true;
+            startMapRename(name);
         }
     }
+    ImGui::SetItemTooltip("Add an action map: a set of actions turned on and off together (Gameplay, Menu)");
     ImGui::SameLine();
     ImGui::BeginDisabled(asset.findMap(InputManagerFormat::MAP_NAME) != nullptr);
     if (ImGui::SmallButton(ICON_FA_GAMEPAD "##AddInputManager")){
@@ -357,40 +417,106 @@ void InputActionsWindow::drawMaps(){
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Add the Input Manager map: Unity's default axes and buttons (Horizontal, Vertical, Fire1-3, Jump, "
                           "Mouse X/Y, Mouse ScrollWheel, Submit, Cancel), read by Input.getAxis / getButton");
-    ImGui::BeginChild("##Maps", ImVec2(0, 0), ImGuiChildFlags_None);
+}
+
+void InputActionsWindow::startMapRename(const std::string& name){
+    renamingMap = name;
+    std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", name.c_str());
+    renameFocus = true;
+}
+
+// The text field a map's name turns into; it takes the next item's width
+void InputActionsWindow::drawMapRename(const std::string& name){
+    if (renameFocus){
+        ImGui::SetKeyboardFocusHere();
+        renameFocus = false;
+    }
+    if (!ImGui::InputText("##RenameMap", renameBuffer, sizeof(renameBuffer), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll) &&
+        !ImGui::IsItemDeactivated()) return;
+    const std::string oldName = name;   // (a commit reloads the list it may point into)
+    const std::string newName = renameBuffer;
+    if (!newName.empty() && newName != oldName){
+        InputJson rename = op("rename");
+        rename["map"] = oldName;
+        rename["name"] = newName;
+        if (commit(rename)) selectedMap = newName;
+    }
+    renamingMap.clear();
+}
+
+// Rename, Duplicate and Delete of a map; true when Delete was picked
+bool InputActionsWindow::drawMapMenuItems(const std::string& map){
+    if (ImGui::MenuItem("Rename")) startMapRename(map);
+    if (ImGui::MenuItem("Duplicate")){
+        InputJson duplicate = op("duplicate");
+        duplicate["map"] = map;
+        commit(duplicate);
+    }
+    return ImGui::MenuItem("Delete");
+}
+
+// The action maps as a list in one row, for a panel without room for their pane
+void InputActionsWindow::drawMapPicker(){
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float buttons = textfit::buttonWidth(ICON_FA_PLUS) + textfit::buttonWidth(ICON_FA_GAMEPAD) + textfit::buttonWidth(ICON_FA_ELLIPSIS_VERTICAL) +
+                          style.ItemSpacing.x * 3.0f;
+    ImGui::SetNextItemWidth(std::max(responsive::em(4.0f), ImGui::GetContentRegionAvail().x - buttons));
+    if (!renamingMap.empty() && asset.findMap(renamingMap)){
+        drawMapRename(renamingMap);
+    }else{
+        const bool open = ImGui::BeginCombo("##MapPicker", asset.maps.empty() ? "No action maps" : selectedMap.empty() ? "Select an action map" : selectedMap.c_str());
+        if (!open) ImGui::SetItemTooltip("The action map shown below");
+        if (open){
+            for (const InputActionMapDesc& map : asset.maps){
+                const std::string label = map.name + (map.enabled ? "" : "  (off)") + (map.exclusive ? "  " ICON_FA_LOCK : "");
+                if (ImGui::Selectable(label.c_str(), selectedMap == map.name)){
+                    selectedMap = map.name;
+                    selectedAction.clear();
+                    selectedBinding.clear();
+                }
+            }
+            ImGui::EndCombo();
+        }
+    }
+    ImGui::SameLine();
+    drawMapButtons();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(selectedMap.empty());
+    if (ImGui::SmallButton(ICON_FA_ELLIPSIS_VERTICAL "##MapMore")) ImGui::OpenPopup("##MapMoreMenu");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Rename, duplicate or delete this action map");
+    bool remove = false;
+    if (ImGui::BeginPopup("##MapMoreMenu")){
+        remove = drawMapMenuItems(std::string(selectedMap));
+        ImGui::EndPopup();
+    }
+    if (remove){
+        InputJson edit = op("remove");
+        edit["map"] = selectedMap;
+        commit(edit);
+    }
+}
+
+void InputActionsWindow::drawMaps(float bottomReserve){
+    paneHeader("Action Maps", textfit::buttonWidth(ICON_FA_PLUS) + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(ICON_FA_GAMEPAD));
+    drawMapButtons();
+    ImGui::BeginChild("##Maps", ImVec2(0, -bottomReserve), ImGuiChildFlags_None);
     std::string pendingDelete;
     for (size_t i = 0; i < asset.maps.size(); i++){
         const InputActionMapDesc& map = asset.maps[i];
         ImGui::PushID((int)i);
         if (renamingMap == map.name){
-            if (renameFocus){
-                ImGui::SetKeyboardFocusHere();
-                renameFocus = false;
-            }
             ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputText("##RenameMap", renameBuffer, sizeof(renameBuffer), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll) ||
-                ImGui::IsItemDeactivated()){
-                const std::string newName = renameBuffer;
-                if (!newName.empty() && newName != map.name){
-                    InputJson rename = op("rename");
-                    rename["map"] = map.name;
-                    rename["name"] = newName;
-                    if (commit(rename)) selectedMap = newName;
-                }
-                renamingMap.clear();
-            }
+            drawMapRename(map.name);
         }else{
             const std::string label = map.name + (map.enabled ? "" : "  (off)") + (map.exclusive ? "  " ICON_FA_LOCK : "");
-            if (ImGui::Selectable(label.c_str(), selectedMap == map.name)){
+            const std::string shown = textfit::line(label, ImGui::GetContentRegionAvail().x) + "###Map";
+            if (ImGui::Selectable(shown.c_str(), selectedMap == map.name, ImGuiSelectableFlags_NoPadWithHalfSpacing)){
                 selectedMap = map.name;
                 selectedAction.clear();
                 selectedBinding.clear();
             }
-            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)){
-                renamingMap = map.name;
-                std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", map.name.c_str());
-                renameFocus = true;
-            }
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) startMapRename(map.name);
             if (ImGui::BeginDragDropSource()){
                 const int index = (int)i;
                 ImGui::SetDragDropPayload("JE_INPUT_MAP", &index, sizeof(index));
@@ -410,17 +536,8 @@ void InputActionsWindow::drawMaps(){
                 ImGui::EndDragDropTarget();
             }
             if (ImGui::BeginPopupContextItem("##MapMenu")){
-                if (ImGui::MenuItem("Rename")){
-                    renamingMap = map.name;
-                    std::snprintf(renameBuffer, sizeof(renameBuffer), "%s", map.name.c_str());
-                    renameFocus = true;
-                }
-                if (ImGui::MenuItem("Duplicate")){
-                    InputJson duplicate = op("duplicate");
-                    duplicate["map"] = map.name;
-                    commit(duplicate);
-                }
-                if (ImGui::MenuItem("Delete")) pendingDelete = map.name;
+                const std::string name = map.name;
+                if (drawMapMenuItems(name)) pendingDelete = name;
                 ImGui::EndPopup();
             }
         }
@@ -442,14 +559,13 @@ void InputActionsWindow::drawMaps(){
     ImGui::EndChild();
 }
 
-void InputActionsWindow::drawActions(){
+void InputActionsWindow::drawActions(float bottomReserve){
     InputActionMapDesc* map = asset.findMap(selectedMap);
-    ImGui::TextUnformatted("Actions");
+    paneHeader("Actions", map ? textfit::buttonWidth(ICON_FA_PLUS) + ImGui::GetStyle().ItemSpacing.x + textfit::buttonWidth(ICON_FA_CARET_DOWN) : 0.0f);
     if (!map){
-        ImGui::TextDisabled("Select or add an action map.");
+        textfit::wrappedDisabled(asset.maps.empty() ? "Add an action map with + first." : "Select an action map.");
         return;
     }
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - Theme::dpi(40.0f));
     if (ImGui::SmallButton(ICON_FA_PLUS "##AddAction")){
         std::string name = "New Action";
         auto taken = [&](const std::string& candidate){
@@ -469,11 +585,14 @@ void InputActionsWindow::drawActions(){
         map = asset.findMap(selectedMap);
         if (!map) return;
     }
+    ImGui::SetItemTooltip("Add an action: something the player does (Jump, Move)");
     ImGui::SameLine();
     const bool hasAction = !selectedAction.empty() && asset.findAction(selectedAction);
     ImGui::BeginDisabled(!hasAction);
     if (ImGui::SmallButton(ICON_FA_CARET_DOWN "##AddBinding")) ImGui::OpenPopup("##AddBindingMenu");
     ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", hasAction ? "Add a binding to the selected action" : "Select an action to add a binding to it");
     if (ImGui::BeginPopup("##AddBindingMenu")){
         const std::string target = selectedAction;
         if (ImGui::MenuItem("Add Binding")){
@@ -500,9 +619,12 @@ void InputActionsWindow::drawActions(){
             commit(add);
         }
         ImGui::EndPopup();
+        map = asset.findMap(selectedMap);   // (an edit above reloaded the asset)
+        if (!map) return;
     }
 
-    ImGui::BeginChild("##Actions", ImVec2(0, 0), ImGuiChildFlags_None);
+    ImGui::BeginChild("##Actions", ImVec2(0, -bottomReserve), ImGuiChildFlags_None);
+    if (map->actions.empty()) textfit::wrappedDisabled("No actions yet: add one with +.");
     InputJson pending;     // one structural edit per frame, after the tree is drawn
     for (size_t a = 0; a < map->actions.size(); a++){
         const InputActionDesc& action = map->actions[a];
@@ -530,7 +652,7 @@ void InputActionsWindow::drawActions(){
             open = true;
         }else{
             const std::string label = action.name + "  [" + inputActionTypeName(action.type) + "]";
-            open = ImGui::TreeNodeEx("##Action", flags, "%s", label.c_str());
+            open = paneTreeNode("##Action", flags, label);
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()){
                 selectedAction = path;
                 selectedBinding.clear();
@@ -583,7 +705,7 @@ void InputActionsWindow::drawActions(){
                 if (binding.isComposite()) bindingFlags |= ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen;
                 else bindingFlags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
                 if (selectedBinding == binding.id) bindingFlags |= ImGuiTreeNodeFlags_Selected;
-                const bool bindingOpen = ImGui::TreeNodeEx("##Binding", bindingFlags, "%s", bindingLabel(binding).c_str());
+                const bool bindingOpen = paneTreeNode("##Binding", bindingFlags, bindingLabel(binding));
                 if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()){
                     selectedAction = path;
                     selectedBinding = binding.id;
@@ -622,7 +744,7 @@ void InputActionsWindow::drawActions(){
                         ImGuiTreeNodeFlags partFlags = ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
                         if (selectedBinding == desc.id) partFlags |= ImGuiTreeNodeFlags_Selected;
                         const std::string label = part + ": " + (desc.path.empty() ? std::string("<No Binding>") : bindingLabel(desc));
-                        ImGui::TreeNodeEx("##Part", partFlags, "%s", label.c_str());
+                        paneTreeNode("##Part", partFlags, label);
                         if (ImGui::IsItemClicked()){
                             selectedAction = path;
                             selectedBinding = desc.id;
@@ -663,88 +785,98 @@ void InputActionsWindow::drawActions(){
     }
 }
 
-void InputActionsWindow::drawProperties(){
-    ImGui::TextUnformatted("Properties");
+void InputActionsWindow::drawProperties(float bottomReserve){
+    paneHeader("Properties", 0.0f);
     ImGui::Separator();
-    ImGui::BeginChild("##Properties", ImVec2(0, 0), ImGuiChildFlags_None);
+    ImGui::BeginChild("##Properties", ImVec2(0, -bottomReserve), ImGuiChildFlags_None);
     if (!selectedBinding.empty()){
-        if (const InputBindingDesc* binding = asset.findBinding(selectedBinding)){
+        if (const InputBindingDesc* found = asset.findBinding(selectedBinding)){
+            // a copy: an edit below reloads the asset it lives in
+            const InputBindingDesc binding = *found;
             bool isPart = true;
             for (const InputActionMapDesc& map : asset.maps)
                 for (const InputActionDesc& action : map.actions)
                     for (const InputBindingDesc& top : action.bindings)
                         if (top.id == selectedBinding) isPart = false;
-            drawBindingProperties(*binding, isPart);
+            drawBindingProperties(binding, isPart);
         }
     }else if (!selectedAction.empty()){
-        if (const InputActionDesc* action = asset.findAction(selectedAction)) drawActionProperties(*action);
+        if (const InputActionDesc* action = asset.findAction(selectedAction)) drawActionProperties(InputActionDesc(*action));
     }else if (const InputActionMapDesc* map = asset.findMap(selectedMap)){
-        drawMapProperties(*map);
+        drawMapProperties(InputActionMapDesc(*map));
+    }else{
+        textfit::wrappedDisabled("Select an action map, an action or a binding to edit it.");
     }
     ImGui::EndChild();
 }
 
 void InputActionsWindow::drawMapProperties(const InputActionMapDesc& map){
-    ImGui::Text("Action Map: %s", map.name.c_str());
+    ImGui::TextWrapped("Action Map: %s", map.name.c_str());
     auto setValue = [&](const char* key, InputJson value){
         InputJson set = op("set");
         set["map"] = map.name;
         set["values"] = {{key, value}};
         commit(set);
     };
+    responsive::Form form(12.0f, 9.5f);
     int priority = map.priority;
-    if (ImGui::InputInt("Priority", &priority) && priority != map.priority) setValue("priority", priority);
-    ImGui::SetItemTooltip("Maps are read highest first; a control one uses is unavailable to the lower ones.");
-    bool enabled = map.enabled;
-    if (ImGui::Checkbox("Enabled At Start", &enabled)) setValue("enabled", enabled);
-    bool consume = map.consume;
-    if (ImGui::Checkbox("Consume Controls", &consume)) setValue("consume", consume);
-    bool exclusive = map.exclusive;
-    if (ImGui::Checkbox("Exclusive", &exclusive)) setValue("exclusive", exclusive);
-    ImGui::SetItemTooltip("Enabled, it blocks every lower map (a modal menu).");
-    bool ignoreUI = map.ignoreWhenUIConsumes;
-    if (ImGui::Checkbox("Ignore When UI Consumes", &ignoreUI)) setValue("ignore_when_ui_consumes", ignoreUI);
+    form.row("Priority", "Maps are read highest first; a control one uses is unavailable to the lower ones.");
+    if (ImGui::InputInt("##Priority", &priority) && priority != map.priority) setValue("priority", priority);
+    const auto toggle = [&](const char* label, const char* tooltip, const char* key, bool value){
+        if (toggleRow(form, label, tooltip, &value)) setValue(key, value);
+    };
+    toggle("Enabled At Start", "Off: a script turns the map on when the game needs it.", "enabled", map.enabled);
+    toggle("Consume Controls", "A control this map uses is not read by the maps of lower priority.", "consume", map.consume);
+    toggle("Exclusive", "Enabled, it blocks every lower map (a modal menu).", "exclusive", map.exclusive);
+    toggle("Ignore When UI Consumes", "A click or key the UI took does not reach this map's actions.", "ignore_when_ui_consumes", map.ignoreWhenUIConsumes);
 }
 
 void InputActionsWindow::drawActionProperties(const InputActionDesc& action){
-    ImGui::Text("Action: %s", action.name.c_str());
+    ImGui::TextWrapped("Action: %s", action.name.c_str());
     auto setValue = [&](const char* key, InputJson value){
         InputJson set = op("set");
         set["action"] = selectedAction;
         set["values"] = {{key, value}};
         commit(set);
     };
+    responsive::Form form(11.0f, 9.5f);
     const char* types[] = {"Button", "Axis", "Vector2"};
     int type = static_cast<int>(action.type);
-    if (ImGui::Combo("Action Type", &type, types, 3)) setValue("type", inputActionTypeName(static_cast<InputActionType>(type)));
+    form.row("Action Type");
+    if (ImGui::Combo("##Action Type", &type, types, 3)) setValue("type", inputActionTypeName(static_cast<InputActionType>(type)));
     char description[256];
     std::snprintf(description, sizeof(description), "%s", action.description.c_str());
-    ImGui::InputText("Description", description, sizeof(description));
+    form.row("Description", "For you and settings screens (the Input Manager's); the game does not read it.");
+    ImGui::InputText("##Description", description, sizeof(description));
     if (ImGui::IsItemDeactivatedAfterEdit() && action.description != description) setValue("description", std::string(description));
-    ImGui::SetItemTooltip("For you and settings screens (the Input Manager's); the game does not read it.");
     float pressPoint = action.pressPoint;
-    ImGui::SliderFloat("Press Point", &pressPoint, 0.01f, 1.0f, "%.2f");
+    form.row("Press Point", "How far an analog control goes before the action counts as pressed.");
+    ImGui::SliderFloat("##Press Point", &pressPoint, 0.01f, 1.0f, "%.2f");
     if (ImGui::IsItemDeactivatedAfterEdit()) setValue("press_point", pressPoint);
     float holdTime = action.holdTime;
-    ImGui::DragFloat("Hold Time", &holdTime, 0.01f, 0.0f, 10.0f, "%.2f s");
+    form.row("Hold Time", "0: performed on press. Else performed after holding this long.");
+    ImGui::DragFloat("##Hold Time", &holdTime, 0.01f, 0.0f, 10.0f, "%.2f s");
     if (ImGui::IsItemDeactivatedAfterEdit()) setValue("hold_time", std::max(0.0f, holdTime));
-    ImGui::SetItemTooltip("0: performed on press. Else performed after holding this long.");
     if (action.type != InputActionType::BUTTON){
         bool own = action.deadzone.has_value();
-        if (ImGui::Checkbox("Override Deadzone", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
-        if (own){
+        if (toggleRow(form, "Override Deadzone", "Off: Project Settings > Input's.", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
+        if (own && action.deadzone){
             float deadzone = *action.deadzone;
-            ImGui::SliderFloat("Deadzone", &deadzone, 0.0f, 0.95f, "%.2f");
+            form.row("Deadzone", "Smaller magnitudes read 0.");
+            ImGui::SliderFloat("##Deadzone", &deadzone, 0.0f, 0.95f, "%.2f");
             if (ImGui::IsItemDeactivatedAfterEdit()) setValue("deadzone", deadzone);
         }
     }
 }
 
 void InputActionsWindow::drawModifiers(const char* label, const char* key, const std::string& bindingId, int mods){
-    ImGui::TextUnformatted(label);
     ImGui::PushID(key);
+    responsive::Form form(11.0f, 9.5f);
+    form.row(label);
+    responsive::Flow flow;
+    ImGui::BeginGroup();   // a second row starts under the first, beside the label
     for (int i = 0; i < 4; i++){
-        ImGui::SameLine();
+        flow.nextCheckbox(modifierLabels[i]);
         bool on = (mods & modifierBits[i]) != 0;
         if (ImGui::Checkbox(modifierLabels[i], &on)){
             InputJson names = InputJson::array();
@@ -758,17 +890,27 @@ void InputActionsWindow::drawModifiers(const char* label, const char* key, const
             commit(set);
         }
     }
+    ImGui::EndGroup();
     ImGui::PopID();
 }
 
 void InputActionsWindow::drawPathField(const InputBindingDesc& binding){
-    ImGui::TextUnformatted("Path");
-    ImGui::SameLine();
-    const std::string shown = binding.path.empty() ? std::string("<No Binding>") : binding.path;
-    if (ImGui::Button((shown + "##PathButton").c_str())) ImGui::OpenPopup("##PathPicker");
-    ImGui::SameLine();
+    responsive::Form form(11.0f, 9.5f);
+    form.row("Path", "The control that triggers the action");
     const bool listening = listeningBinding == binding.id;
-    if (ImGui::Button(listening ? "Listening... (Esc)" : "Listen")){
+    const char* listenLabel = listening ? "Listening... (Esc)" : "Listen";
+    const std::string shown = binding.path.empty() ? std::string("<No Binding>") : InputActions::getControlDisplayName(binding.path, binding.requiredMods);
+    ImGui::BeginGroup();
+    responsive::Flow flow;
+    const float listenWidth = textfit::buttonWidth(listenLabel) + ImGui::GetStyle().ItemSpacing.x;
+    const float room = ImGui::GetContentRegionAvail().x;
+    // the control takes what Listen leaves, or its own line
+    const float pathWidth = std::min(std::max(textfit::buttonWidth(shown.c_str()), responsive::em(6.0f)), room - listenWidth >= responsive::em(6.0f) ? room - listenWidth : room);
+    flow.next(pathWidth);
+    if (textfit::button((shown + "##PathButton").c_str(), ImVec2(pathWidth, 0.0f))) ImGui::OpenPopup("##PathPicker");
+    ImGui::SetItemTooltip("Pick the control from a list");
+    flow.nextButton(listenLabel);
+    if (ImGui::Button(listenLabel)){
         if (listening){
             listeningBinding.clear();
         }else{
@@ -778,15 +920,16 @@ void InputActionsWindow::drawPathField(const InputBindingDesc& binding){
         }
     }
     ImGui::SetItemTooltip("The next key, mouse button or gamepad control becomes the binding's path.");
-    if (!binding.path.empty())
-        ImGui::TextDisabled("%s", InputActions::getControlDisplayName(binding.path, binding.requiredMods).c_str());
+    if (!binding.path.empty()) textfit::wrappedDisabled(binding.path.c_str());
+    ImGui::EndGroup();
     drawPathPicker(binding.id);
 }
 
 void InputActionsWindow::drawPathPicker(const std::string& bindingId){
     if (!ImGui::BeginPopup("##PathPicker")) return;
     ImGui::SetNextItemWidth(Theme::dpi(220.0f));
-    ImGui::InputTextWithHint("##PathFilter", "Search", pathFilter, sizeof(pathFilter));
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputTextWithHint("##PathFilter", "Search every device", pathFilter, sizeof(pathFilter));
     auto choose = [&](const std::string& path){
         InputJson set = op("set");
         set["binding"] = bindingId;
@@ -794,13 +937,28 @@ void InputActionsWindow::drawPathPicker(const std::string& bindingId){
         commit(set);
         ImGui::CloseCurrentPopup();
     };
-    for (const char* device : {"Keyboard", "Mouse", "Gamepad", "Touch"}){
+    const auto pathItem = [&](const std::string& path){
+        const std::string label = InputActions::getControlDisplayName(path, 0) + "  (" + path + ")";
+        if (!containsText(label, pathFilter)) return false;
+        if (ImGui::MenuItem(label.c_str())) choose(path);
+        return true;
+    };
+    const char* const devices[] = {"Keyboard", "Mouse", "Gamepad", "Touch"};
+    if (pathFilter[0]){
+        // what matches on any device, in one list
+        bool any = false;
+        if (ImGui::BeginChild("##PathResults", ImVec2(std::min(responsive::em(22.0f), ImGui::GetMainViewport()->WorkSize.x * 0.8f), responsive::em(14.0f)))){
+            for (const char* device : devices)
+                for (const std::string& path : pickerPaths(device)) any = pathItem(path) || any;
+            if (!any) textfit::wrappedDisabled("No control has that name.");
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+        return;
+    }
+    for (const char* device : devices){
         if (ImGui::BeginMenu(device)){
-            for (const std::string& path : pickerPaths(device)){
-                if (!containsText(path, pathFilter)) continue;
-                const std::string label = InputActions::getControlDisplayName(path, 0) + "  (" + path + ")";
-                if (ImGui::MenuItem(label.c_str())) choose(path);
-            }
+            for (const std::string& path : pickerPaths(device)) pathItem(path);
             ImGui::EndMenu();
         }
     }
@@ -824,33 +982,36 @@ void InputActionsWindow::drawProcessors(const InputBindingDesc& binding){
         set["values"] = {{key, value}};
         commit(set);
     };
-    if (!ImGui::CollapsingHeader("Processors##BindingProcessors", ImGuiTreeNodeFlags_DefaultOpen)) return;
-    ImGui::Indent();
+    if (!Theme::foldoutHeader("Processors##BindingProcessors", ImGuiTreeNodeFlags_DefaultOpen)) return;
     // the processors shape analog controls; keys, buttons, the mouse and touch pass through
     const InputControlKind kind = InputControlPath::parse(binding.path).kind;
     if (kind != InputControlKind::GAMEPAD_AXIS && kind != InputControlKind::GAMEPAD_STICK && kind != InputControlKind::VIRTUAL)
-        ImGui::TextDisabled("%s", "Not used by this control: the processors shape gamepad sticks, axes and virtual controls.");
+        textfit::wrappedDisabled("Not used by this control: the processors shape gamepad sticks, axes and virtual controls.");
+    responsive::Form form(11.0f, 9.5f);
     bool own = binding.deadzone.has_value();
-    if (ImGui::Checkbox("Override Deadzone", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
-    ImGui::SetItemTooltip("The inner deadzone (Unity's Stick Deadzone Min): smaller magnitudes read 0. Off: the action's, else Project Settings > Input's.");
-    if (own){
+    if (toggleRow(form, "Override Deadzone", "The inner deadzone (Unity's Stick Deadzone Min): smaller magnitudes read 0. Off: the action's, else Project Settings > Input's.", &own)) setValue("deadzone", own ? InputJson(InputActions::getDefaultDeadzone()) : InputJson());
+    // (a value turned on this frame is in the asset now, in this copy from the next)
+    if (own && binding.deadzone){
         float deadzone = *binding.deadzone;
-        ImGui::SliderFloat("Deadzone Min", &deadzone, 0.0f, 0.95f, "%.2f");
+        form.row("Deadzone Min");
+        ImGui::SliderFloat("##Deadzone Min", &deadzone, 0.0f, 0.95f, "%.2f");
         if (ImGui::IsItemDeactivatedAfterEdit()) setValue("deadzone", deadzone);
     }
     bool outer = binding.deadzoneMax.has_value();
-    if (ImGui::Checkbox("Outer Deadzone", &outer)) setValue("deadzone_max", outer ? InputJson(0.95f) : InputJson());
-    ImGui::SetItemTooltip("Unity's Stick Deadzone Max: a magnitude at or past it reads 1, so a stick that never reaches its rim still gives full.");
-    if (outer){
+    if (toggleRow(form, "Outer Deadzone", "Unity's Stick Deadzone Max: a magnitude at or past it reads 1, so a stick that never reaches its rim still gives full.", &outer)) setValue("deadzone_max", outer ? InputJson(0.95f) : InputJson());
+    if (outer && binding.deadzoneMax){
         float max = *binding.deadzoneMax;
-        ImGui::SliderFloat("Deadzone Max", &max, 0.05f, 1.0f, "%.2f");
+        form.row("Deadzone Max");
+        ImGui::SliderFloat("##Deadzone Max", &max, 0.05f, 1.0f, "%.2f");
         if (ImGui::IsItemDeactivatedAfterEdit()) setValue("deadzone_max", max);
     }
 
     const InputResponseCurve curve = binding.responseCurve ? *binding.responseCurve : InputResponseCurve();
     static const char* const CURVES[] = {"Linear", "Quadratic", "Cubic", "Smooth", "Exponent"};
     const int current = (int)curve.preset;
-    if (ImGui::BeginCombo("Response Curve", CURVES[current])){
+    form.row("Response Curve", "How the magnitude past the deadzones maps to the value (the direction is kept): Quadratic and Cubic give "
+                          "fine aim near the centre, Smooth eases both ends, Exponent any power.");
+    if (ImGui::BeginCombo("##Response Curve", CURVES[current])){
         for (int i = 0; i < 5; i++){
             if (!ImGui::Selectable(CURVES[i], i == current) || i == current) continue;
             if (i == (int)InputResponsePreset::LINEAR) setValue("response_curve", InputJson());
@@ -859,31 +1020,32 @@ void InputActionsWindow::drawProcessors(const InputBindingDesc& binding){
         }
         ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("How the magnitude past the deadzones maps to the value (the direction is kept): Quadratic and Cubic give "
-                          "fine aim near the centre, Smooth eases both ends, Exponent any power.");
     if (curve.preset == InputResponsePreset::EXPONENT){
         float exponent = curve.exponent;
-        ImGui::DragFloat("Exponent", &exponent, 0.05f, InputResponseCurve::MIN_EXPONENT, InputResponseCurve::MAX_EXPONENT, "%.2f",
+        form.row("Exponent");
+        ImGui::DragFloat("##Exponent", &exponent, 0.05f, InputResponseCurve::MIN_EXPONENT, InputResponseCurve::MAX_EXPONENT, "%.2f",
                          ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit()) setValue("response_curve", exponent);
     }
 
     bool accelerate = binding.lookAcceleration.has_value();
-    if (ImGui::Checkbox("Look Acceleration", &accelerate))
+    if (toggleRow(form, "Look Acceleration", "Held past the threshold, the value is multiplied by a factor that grows to Max Multiplier over Ramp Time "
+                          "(unscaled seconds); under the threshold the factor is 1 again at once.", &accelerate))
         setValue("look_acceleration", accelerate ? InputJson::object() : InputJson());
-    ImGui::SetItemTooltip("Held past the threshold, the value is multiplied by a factor that grows to Max Multiplier over Ramp Time "
-                          "(unscaled seconds); under the threshold the factor is 1 again at once.");
-    if (accelerate){
+    if (accelerate && binding.lookAcceleration){
         const InputLookAcceleration& acceleration = *binding.lookAcceleration;
         auto setAcceleration = [&](float threshold, float rampTime, float maxMultiplier){
             setValue("look_acceleration", InputJson{{"threshold", threshold}, {"ramp_time", rampTime}, {"max_multiplier", maxMultiplier}});
         };
         float threshold = acceleration.threshold, rampTime = acceleration.rampTime, maxMultiplier = acceleration.maxMultiplier;
-        ImGui::SliderFloat("Threshold", &threshold, 0.05f, 1.0f, "%.2f");
+        form.row("Threshold");
+        ImGui::SliderFloat("##Threshold", &threshold, 0.05f, 1.0f, "%.2f");
         if (ImGui::IsItemDeactivatedAfterEdit()) setAcceleration(threshold, acceleration.rampTime, acceleration.maxMultiplier);
-        ImGui::DragFloat("Ramp Time", &rampTime, 0.01f, 0.0f, 10.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
+        form.row("Ramp Time");
+        ImGui::DragFloat("##Ramp Time", &rampTime, 0.01f, 0.0f, 10.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit()) setAcceleration(acceleration.threshold, rampTime, acceleration.maxMultiplier);
-        ImGui::DragFloat("Max Multiplier", &maxMultiplier, 0.05f, 1.0f, 100.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        form.row("Max Multiplier");
+        ImGui::DragFloat("##Max Multiplier", &maxMultiplier, 0.05f, 1.0f, 100.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
         if (ImGui::IsItemDeactivatedAfterEdit()) setAcceleration(acceleration.threshold, acceleration.rampTime, maxMultiplier);
     }
 
@@ -892,10 +1054,9 @@ void InputActionsWindow::drawProcessors(const InputBindingDesc& binding){
         Vector2 raw, processed;
         float multiplier = 1.0f;
         if (InputActions::getBindingValues(binding.id, raw, processed, multiplier))
-            ImGui::TextDisabled("Raw (%.3f, %.3f) -> Processed (%.3f, %.3f)%s", raw.x, raw.y, processed.x, processed.y,
-                                multiplier > 1.0f ? (" x" + std::to_string(multiplier).substr(0, 4)).c_str() : "");
+            ImGui::TextWrapped("Raw (%.3f, %.3f), processed (%.3f, %.3f)%s", raw.x, raw.y, processed.x, processed.y,
+                               multiplier > 1.0f ? (" x" + std::to_string(multiplier).substr(0, 4)).c_str() : "");
     }
-    ImGui::Unindent();
 }
 
 void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, bool isPart){
@@ -905,19 +1066,24 @@ void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, 
         set["values"] = {{key, value}};
         commit(set);
     };
-    ImGui::Text("%s  #%s", binding.isComposite() ? (binding.composite == InputCompositeType::DPAD_2D ? "2D Vector Composite" : "1D Axis Composite")
-                                                 : (isPart ? "Composite Part" : "Binding"), binding.id.c_str());
+    ImGui::TextWrapped("%s", binding.isComposite() ? (binding.composite == InputCompositeType::DPAD_2D ? "2D Vector Composite" : "1D Axis Composite")
+                                                   : (isPart ? "Composite Part" : "Binding"));
+    ImGui::SetItemTooltip("Id %s: what a script or a saved rebinding names it by", binding.id.c_str());
+    responsive::Form form(11.0f, 9.5f);
     if (!binding.isComposite())
         drawPathField(binding);
     else{
         bool normalize = binding.normalize;
-        if (binding.composite == InputCompositeType::DPAD_2D && ImGui::Checkbox("Normalize", &normalize)) setValue("normalize", normalize);
+        if (binding.composite == InputCompositeType::DPAD_2D){
+            if (toggleRow(form, "Normalize", "Diagonals are as fast as straight lines.", &normalize)) setValue("normalize", normalize);
+        }
     }
     float scale = binding.scale;
-    ImGui::DragFloat("Scale", &scale, 0.01f, -100.0f, 100.0f, "%.2f");
+    form.row("Scale");
+    ImGui::DragFloat("##Scale", &scale, 0.01f, -100.0f, 100.0f, "%.2f");
     if (ImGui::IsItemDeactivatedAfterEdit()) setValue("scale", scale);
     bool invert = binding.invert;
-    if (ImGui::Checkbox("Invert", &invert)) setValue("invert", invert);
+    if (toggleRow(form, "Invert", nullptr, &invert)) setValue("invert", invert);
     if (!binding.isComposite()){
         drawProcessors(binding);
         drawModifiers("Required Modifiers", "required_mods", binding.id, binding.requiredMods);
@@ -927,37 +1093,41 @@ void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, 
         // the pad its gamepad controls read (the Input Manager's per-entry gamepad)
         int gamepad = binding.gamepad;
         const std::string padLabel = gamepad < 0 ? std::string("The map's") : "Gamepad " + std::to_string(gamepad);
-        if (ImGui::BeginCombo("Gamepad", padLabel.c_str())){
+        form.row("Gamepad", "The gamepad (0-15) its gamepad controls read; the map's: the pad the map reads (any by default).");
+        if (ImGui::BeginCombo("##Gamepad", padLabel.c_str())){
             if (ImGui::Selectable("The map's", gamepad < 0)) setValue("gamepad", -1);
             for (int pad = 0; pad < 16; pad++){
                 if (ImGui::Selectable(("Gamepad " + std::to_string(pad)).c_str(), gamepad == pad)) setValue("gamepad", pad);
             }
             ImGui::EndCombo();
         }
-        ImGui::SetItemTooltip("The gamepad (0-15) its gamepad controls read; the map's: the pad the map reads (any by default).");
         // Unity's Input Manager smoothing (Key or Mouse Button entries)
         bool smoothed = binding.smoothing.has_value();
-        if (ImGui::Checkbox("Input Manager Smoothing", &smoothed))
+        if (toggleRow(form, "Input Manager Smoothing", "Unity's Gravity, Sensitivity, Dead and Snap: the value moves to the target at Sensitivity/s and back to 0 "
+                              "at Gravity/s (0: at once), below Dead it reads 0, Snap jumps through 0 on a reversal.", &smoothed))
             setValue("smoothing", smoothed ? InputJson{{"gravity", 3.0f}, {"sensitivity", 3.0f}, {"dead", 0.001f}} : InputJson());
-        ImGui::SetItemTooltip("Unity's Gravity, Sensitivity, Dead and Snap: the value moves to the target at Sensitivity/s and back to 0 "
-                              "at Gravity/s (0: at once), below Dead it reads 0, Snap jumps through 0 on a reversal.");
-        if (smoothed){
+        if (smoothed && binding.smoothing){
             const InputSmoothing& smoothing = *binding.smoothing;
             float gravity = smoothing.gravity, sensitivity = smoothing.sensitivity, dead = smoothing.dead;
             bool snap = smoothing.snap;
-            ImGui::DragFloat("Gravity", &gravity, 0.1f, 0.0f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Gravity");
+            ImGui::DragFloat("##Gravity", &gravity, 0.1f, 0.0f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemDeactivatedAfterEdit()) setValue("gravity", gravity);
-            ImGui::DragFloat("Sensitivity", &sensitivity, 0.1f, 0.0f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Sensitivity");
+            ImGui::DragFloat("##Sensitivity", &sensitivity, 0.1f, 0.0f, 1000.0f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemDeactivatedAfterEdit()) setValue("sensitivity", sensitivity);
-            ImGui::DragFloat("Dead", &dead, 0.001f, 0.0f, 0.999f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+            form.row("Dead");
+            ImGui::DragFloat("##Dead", &dead, 0.001f, 0.0f, 0.999f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
             if (ImGui::IsItemDeactivatedAfterEdit()) setValue("dead", dead);
-            if (ImGui::Checkbox("Snap", &snap)) setValue("snap", snap);
+            if (toggleRow(form, "Snap", nullptr, &snap)) setValue("snap", snap);
         }
         // another control of a role (an Input Manager entry's button lists)
         if (binding.isComposite()){
-            ImGui::TextUnformatted("Add a part");
+            form.row("Add a part", "Several parts of a role: any of them actuates it (the larger magnitude counts).");
+            ImGui::BeginGroup();
+            responsive::Flow parts;
             for (const std::string& role : inputCompositeParts(binding.composite)){
-                ImGui::SameLine();
+                parts.nextSmallButton((ICON_FA_PLUS " " + role).c_str());
                 if (ImGui::SmallButton((ICON_FA_PLUS " " + role).c_str())){
                     InputJson add = op("add_part");
                     add["binding"] = binding.id;
@@ -966,12 +1136,14 @@ void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, 
                     commit(add);
                 }
             }
-            ImGui::SetItemTooltip("Several parts of a role: any of them actuates it (the larger magnitude counts).");
+            ImGui::EndGroup();
         }
-        ImGui::TextUnformatted("Control Schemes");
+        form.row("Control Schemes", "The devices this binding belongs to; none: every scheme.");
+        ImGui::BeginGroup();
+        responsive::Flow schemes;
         for (const char* group : GROUPS){
             bool on = binding.inGroup(group);
-            ImGui::SameLine();
+            schemes.nextCheckbox(group);
             if (ImGui::Checkbox(group, &on)){
                 InputJson groups = InputJson::array();
                 for (const std::string& existing : binding.groups)
@@ -980,6 +1152,7 @@ void InputActionsWindow::drawBindingProperties(const InputBindingDesc& binding, 
                 setValue("groups", groups);
             }
         }
+        ImGui::EndGroup();
     }
 }
 
@@ -1072,15 +1245,19 @@ void InputActionsWindow::drawDebug(){
         textfit::wrappedDisabled("The game has no input actions loaded (Project Settings > Input, or InputActions.load).");
         return;
     }
-    ImGui::Text("Playing with %s%s", InputActions::getAssetPath().c_str(), InputActions::isRebinding() ? "  (rebinding)" : "");
+    ImGui::TextWrapped("Playing with %s%s", InputActions::getAssetPath().c_str(), InputActions::isRebinding() ? "  (rebinding)" : "");
     // the input scheme: what the game treats as the device in use (bindings of the others dimmed below)
     const int pad = InputSchemeTracker::getLastGamepad();
     const std::string padText = pad >= 0 ? std::string(InputSchemeTracker::familyName(InputSchemeTracker::getGamepadFamily())) + " (id " + std::to_string(pad) + ")"
                                          : std::string("none");
-    ImGui::Text("Scheme: %s \xC2\xB7 Pointer: %s \xC2\xB7 Pad: %s", InputSchemeTracker::groupName(InputSchemeTracker::getCurrent()),
+    ImGui::TextWrapped("Scheme: %s \xC2\xB7 Pointer: %s \xC2\xB7 Pad: %s", InputSchemeTracker::groupName(InputSchemeTracker::getCurrent()),
                 InputSchemeTracker::groupName(InputSchemeTracker::getPointer()), padText.c_str());
-    if (!ImGui::BeginTable("##InputDebug", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY))
+    // too narrow for seven columns: it scrolls sideways, the action's name staying in view
+    const float inner = responsive::tableInnerWidth(responsive::em(56.0f));
+    if (!ImGui::BeginTable("##InputDebug", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | (inner > 0.0f ? ImGuiTableFlags_ScrollX : 0),
+                           ImVec2(0.0f, 0.0f), inner))
         return;
+    ImGui::TableSetupScrollFreeze(1, 1);
     ImGui::TableSetupColumn("Action");
     ImGui::TableSetupColumn("Value");
     ImGui::TableSetupColumn("Phase");

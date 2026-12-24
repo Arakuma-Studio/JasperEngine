@@ -95,7 +95,7 @@ namespace jasperengine::editor{
         void drawNodeThumbnail(const graph::Node& node, ImDrawList* drawList, ImVec2 min, ImVec2 max) override;
         bool hasPreviewPane() const override { return true; }
         void drawPreviewPane() override;
-        void drawToolbarExtras() override;
+        void drawToolbarExtras(responsive::Flow& row) override;
         void collectProblems(std::vector<Problem>& problems) const override;
         void documentChanged() override;
         void documentClosed() override;

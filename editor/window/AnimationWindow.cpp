@@ -4,6 +4,9 @@
 #include "AnimationWindow.h"
 #include "util/TextFit.h"
 #include "AnimationWindowClip.h"
+#include "AnimationToolbar.h"
+#include "AnimationUiSettings.h"
+#include "util/Responsive.h"
 #include "widget/CanvasNavigation.h"
 
 #include "imgui_internal.h"
@@ -93,6 +96,11 @@ struct TimelineMetrics {
     float resizeEdgeZone;
 };
 
+// the property column this frame: the width the user chose, held back in a narrow panel (show())
+float shownEntityLabel = 210.0f;
+constexpr float kDefaultEntityLabel = 210.0f;
+constexpr float kMinEntityLabel = 90.0f;
+
 TimelineMetrics timelineMetrics() {
     const float s = editor::Theme::dpiScale();
     TimelineMetrics m;
@@ -100,7 +108,7 @@ TimelineMetrics timelineMetrics() {
     m.rulerHeight = 22.0f * s;
     m.trackHeight = 26.0f * s;
     m.trackPadding = 2.0f * s;
-    m.labelWidth = 210.0f * s;
+    m.labelWidth = std::floor(shownEntityLabel * s);
     m.trackEndPadding = 32.0f * s;
     m.minBlockWidth = 10.0f * s;
     m.tickMajor = 10.0f * s;
@@ -114,8 +122,8 @@ TimelineMetrics timelineMetrics() {
     m.blockRounding = 3.0f * s;
     m.selectionThickness = 2.0f * s;
     m.keyMarkerRadius = 5.0f * s;
-    m.keyHitRadius = 7.0f * s;
-    m.resizeEdgeZone = 5.0f * s;
+    m.keyHitRadius = 10.0f * s;
+    m.resizeEdgeZone = 8.0f * s;
     return m;
 }
 
@@ -332,7 +340,30 @@ std::string editor::AnimationWindow::alignActionProblem(int align, float* time) 
     return std::string();
 }
 
+void editor::AnimationWindow::frameTimeline(bool selectedOnly){
+    SceneProject* sceneProject = project->getScene(selectedSceneId);
+    if (!sceneProject || !sceneProject->scene || selectedEntity == NULL_ENTITY) return;
+    Scene* scene = sceneProject->scene;
+    const AnimationComponent* anim = scene->findComponent<AnimationComponent>(selectedEntity);
+    if (!anim) return;
+    float from = 0.0f, to = getAnimationDuration(*anim, scene);
+    if (selectedOnly && selectedFrameIndex >= 0 && selectedFrameIndex < (int)anim->actions.size()) {
+        const ActionFrame& frame = anim->actions[(size_t)selectedFrameIndex];
+        from = frame.startTime;
+        to = from + effectiveFrameDuration(frame, scene);
+    }
+    if (to - from < 0.05f) to = from + 1.0f;
+    // the margin the end of the track list already has, on both sides
+    const float margin = 24.0f * Theme::dpiScale();
+    pixelsPerSecond = std::clamp((timelineWidth - 2.0f * margin) / (to - from), minPixelsPerSecond, maxPixelsPerSecond);
+    scrollX = std::max(0.0f, from * pixelsPerSecond - margin);
+}
+
 bool editor::AnimationWindow::runAudioActionCommand(std::string_view id, bool run){
+    if (id == "animation.frameSelected" || id == "animation.frameAll"){
+        if (run) frameTimeline(id == "animation.frameSelected");
+        return selectedEntity != NULL_ENTITY && !clipModeActive;
+    }
     SceneProject* sceneProject = project->getScene(selectedSceneId);
     const bool editable = sceneProject && sceneProject->scene && selectedEntity != NULL_ENTITY &&
                           sceneProject->scene->findComponent<AnimationComponent>(selectedEntity) && !isPreviewing &&
@@ -1840,63 +1871,17 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
 
     float maxTime = sceneIsStopped ? std::max(kAuthoringMaxTime, clipDuration) : clipDuration;
 
-    // Preview: evaluate the clip in the Scene view without playing it (Unity's Preview toggle)
-    {
-        const bool previewOn = isPreviewing;
-        ImGui::BeginDisabled(!sceneIsStopped || (!previewOn && !canPreview));
-        if (previewOn) {
-            ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
-        }
-        if (ImGui::Button("Preview##anim_preview")) {
-            if (previewOn) {
-                isPlaying = false;
-                stopPreview(scene, sceneProject, true);
-            } else {
-                finishTimelineDrag(scene, sceneProject, true);
-                seekPreview(scene, sceneProject, currentTime);
-            }
-        }
-        if (previewOn) {
-            ImGui::PopStyleColor();
-        }
-        ImGui::EndDisabled();
-        ImGui::SetItemTooltip(previewOn ? "Stop previewing and restore the scene"
-                                        : "Preview the clip at the playhead in the Scene view");
-    }
-    ImGui::SameLine();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float gap = style.ItemSpacing.x;
+    auto button = [](const char* label){ return textfit::buttonWidth(label); };
+    AnimationToolbar bar;
 
+    const float previewWidth = button("Preview") + gap + button(ICON_FA_DIAMOND "+");
     // Add Keyframe (snapshot): key every track reached by the playhead with its target's
     // current transform values or lattice offsets (single undo step). A scrub creates a paused
     // preview, which is safe to snapshot; only active playback is blocked.
     bool hasSnapshotTarget = hasSnapshotTracks(scene, anim);
     bool canSnapshot = sceneIsStopped && !isPlaying && hasSnapshotTarget;
-    ImGui::BeginDisabled(!canSnapshot);
-    if (ImGui::Button(ICON_FA_DIAMOND "+##anim_snapshot")) {
-        snapshotTracks(scene, sceneProject, anim);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-        if (!sceneIsStopped) {
-            ImGui::SetTooltip("Add Keyframe is only available while the scene is stopped.");
-        } else if (isPlaying) {
-            ImGui::SetTooltip("Pause or stop animation playback to add keyframes.");
-        } else if (!hasSnapshotTarget) {
-            ImGui::SetTooltip("Add Keyframe: no keyframe tracks under the playhead");
-        } else if (holdingEndPose) {
-            ImGui::SetTooltip("Add Keyframe (%.2fs): the preview can only evaluate through %.2fs, so the GameObject\n"
-                              "is holding the clip's end pose. Adjust the pose before adding the keyframe if you want\n"
-                              "different values at this later time.", currentTime, clipDuration);
-        } else {
-            ImGui::SetTooltip("Add Keyframe (%.2fs): store the current position, rotation, scale or lattice\n"
-                              "offsets of every track reached by the playhead as keyframes at this time.\n"
-                              "Right-click the timeline to key a single track or channel.", currentTime);
-        }
-    }
-    ImGui::SameLine();
-
-    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-    ImGui::SameLine();
-
     // Key navigation: clip start, previous key, play, next key, clip end
     std::vector<float> keyTimes = {0.0f, clipDuration};
     for (const ActionFrame& frame : toolbarClipAnim.actions) {
@@ -1926,101 +1911,165 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
         if (nextKey < 0.0f && t > currentTime + kKeyTimeEpsilon) nextKey = t;
     }
 
-    if (ImGui::Button(ICON_FA_BACKWARD_FAST "##anim_first")) jumpTo(0.0f);
-    ImGui::SetItemTooltip("Go to the beginning of the clip");
-    ImGui::SameLine();
-    ImGui::BeginDisabled(previousKey < 0.0f);
-    if (ImGui::Button(ICON_FA_BACKWARD_STEP "##anim_prev_key")) jumpTo(previousKey);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Go to the previous keyframe");
-    ImGui::SameLine();
-
-    // Play/Pause
-    if (isPlaying) {
-        if (ImGui::Button(ICON_FA_PAUSE "##anim_pause")) {
+    auto togglePlayback = [&]() {
+        if (isPlaying) {
             isPlaying = false;
+            return;
         }
-    } else {
-        ImGui::BeginDisabled(sceneIsStopped && !canPreview);
-        if (ImGui::Button(ICON_FA_PLAY "##anim_play")) {
-            finishTimelineDrag(scene, sceneProject, true);
-            playbackFollowSuspended = false;
-            isPlaying = true;
-            if (sceneIsStopped && !isPreviewing) {
-                currentTime = 0;
-                startPreview(scene);
-            } else if (sceneIsStopped && isPreviewing) {
-                ActionComponent& action = sceneProject->scene->getComponent<ActionComponent>(selectedEntity);
-                if (action.state == ActionState::Stopped) {
-                    seekPreview(scene, sceneProject, 0.0f);
-                }
+        finishTimelineDrag(scene, sceneProject, true);
+        playbackFollowSuspended = false;
+        isPlaying = true;
+        if (sceneIsStopped && !isPreviewing) {
+            currentTime = 0;
+            startPreview(scene);
+        } else if (sceneIsStopped && isPreviewing) {
+            ActionComponent& action = sceneProject->scene->getComponent<ActionComponent>(selectedEntity);
+            if (action.state == ActionState::Stopped) {
+                seekPreview(scene, sceneProject, 0.0f);
             }
         }
-        ImGui::EndDisabled();
-        if (sceneIsStopped && !canPreview && ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Preview needs an Action component on the Animation's GameObject.");
-        }
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(nextKey < 0.0f);
-    if (ImGui::Button(ICON_FA_FORWARD_STEP "##anim_next_key")) jumpTo(nextKey);
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Go to the next keyframe");
-    ImGui::SameLine();
-    if (ImGui::Button(ICON_FA_FORWARD_FAST "##anim_last")) jumpTo(clipDuration);
-    ImGui::SetItemTooltip("Go to the end of the clip");
-    ImGui::SameLine();
-
-    // Stop
-    ImGui::BeginDisabled(!isPlaying && !isPreviewing);
-    if (ImGui::Button(ICON_FA_STOP "##anim_stop")) {
-        isPlaying = false;
-        currentTime = 0;
+    };
+    auto togglePreview = [&]() {
         if (isPreviewing) {
+            isPlaying = false;
             stopPreview(scene, sceneProject, true);
-        }
-        selectedFrameIndex = prePlaySelectedFrameIndex;
-        prePlaySelectedFrameIndex = -1;
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Stop and go back to the first frame");
-    ImGui::SameLine();
-
-    // Time display. The field scrubs the timeline clip (the blend target during a
-    // transition preview), so its range must come from that clip too.
-    ImGui::SetNextItemWidth(Theme::dpi(64.0f));
-    if (ImGui::DragFloat("##anim_time", &currentTime, 0.01f, 0.0f, maxTime, "%.2fs")) {
-        if (sceneIsStopped && canPreview) {
-            seekPreview(scene, sceneProject, currentTime);
         } else {
-            currentTime = std::max(0.0f, std::min(currentTime, maxTime));
+            finishTimelineDrag(scene, sceneProject, true);
+            seekPreview(scene, sceneProject, currentTime);
         }
-    }
-    ImGui::SameLine();
+    };
+    bar.add(previewWidth, 90, [&]() {
+        // Preview: evaluate the clip in the Scene view without playing it (Unity's Preview toggle)
+        {
+            const bool previewOn = isPreviewing;
+            ImGui::BeginDisabled(!sceneIsStopped || (!previewOn && !canPreview));
+            if (previewOn) {
+                ImGui::PushStyleColor(ImGuiCol_Button, Theme::Colors::ButtonActivated);
+            }
+            if (ImGui::Button("Preview##anim_preview")) togglePreview();
+            if (previewOn) {
+                ImGui::PopStyleColor();
+            }
+            ImGui::EndDisabled();
+            ImGui::SetItemTooltip(previewOn ? "Stop previewing and restore the scene"
+                                            : "Preview the clip at the playhead in the Scene view");
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!canSnapshot);
+        if (ImGui::Button(ICON_FA_DIAMOND "+##anim_snapshot")) {
+            snapshotTracks(scene, sceneProject, anim);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            if (!sceneIsStopped) {
+                ImGui::SetTooltip("Add Keyframe is only available while the scene is stopped.");
+            } else if (isPlaying) {
+                ImGui::SetTooltip("Pause or stop animation playback to add keyframes.");
+            } else if (!hasSnapshotTarget) {
+                ImGui::SetTooltip("Add Keyframe: no keyframe tracks under the playhead");
+            } else if (holdingEndPose) {
+                ImGui::SetTooltip("Add Keyframe (%.2fs): the preview can only evaluate through %.2fs, so the GameObject\n"
+                                  "is holding the clip's end pose. Adjust the pose before adding the keyframe if you want\n"
+                                  "different values at this later time.", currentTime, clipDuration);
+            } else {
+                ImGui::SetTooltip("Add Keyframe (%.2fs): store the current position, rotation, scale or lattice\n"
+                                  "offsets of every track reached by the playhead as keyframes at this time.\n"
+                                  "Right-click the timeline to key a single track or channel.", currentTime);
+            }
+        }
+    }, [&]() {
+        if (ImGui::MenuItem("Preview", nullptr, isPreviewing, sceneIsStopped && (isPreviewing || canPreview))) togglePreview();
+        if (ImGui::MenuItem("Add Keyframe", nullptr, false, canSnapshot)) snapshotTracks(scene, sceneProject, anim);
+    });
 
-    // Speed
-    ImGui::SetNextItemWidth(Theme::dpi(48.0f));
-    ImGui::DragFloat("##anim_speed", &playbackSpeed, 0.01f, 0.01f, 10.0f, "%.1fx");
-    ImGui::SetItemTooltip("Playback speed");
-    ImGui::SameLine();
+    const float transportWidth = button(ICON_FA_BACKWARD_FAST) + button(ICON_FA_BACKWARD_STEP) + button(ICON_FA_PLAY) + button(ICON_FA_FORWARD_STEP) +
+                                 button(ICON_FA_FORWARD_FAST) + button(ICON_FA_STOP) + 5.0f * gap;
+    bar.add(transportWidth, 100, [&]() {
+        if (ImGui::Button(ICON_FA_BACKWARD_FAST "##anim_first")) jumpTo(0.0f);
+        ImGui::SetItemTooltip("Go to the beginning of the clip");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(previousKey < 0.0f);
+        if (ImGui::Button(ICON_FA_BACKWARD_STEP "##anim_prev_key")) jumpTo(previousKey);
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Go to the previous keyframe");
+        ImGui::SameLine();
 
-    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-    ImGui::SameLine();
+        // Play/Pause
+        if (isPlaying) {
+            if (ImGui::Button(ICON_FA_PAUSE "##anim_pause")) {
+                isPlaying = false;
+            }
+        } else {
+            ImGui::BeginDisabled(sceneIsStopped && !canPreview);
+            if (ImGui::Button(ICON_FA_PLAY "##anim_play")) togglePlayback();
+            ImGui::EndDisabled();
+            if (sceneIsStopped && !canPreview && ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("Preview needs an Action component on the Animation's GameObject.");
+            }
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(nextKey < 0.0f);
+        if (ImGui::Button(ICON_FA_FORWARD_STEP "##anim_next_key")) jumpTo(nextKey);
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Go to the next keyframe");
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_FORWARD_FAST "##anim_last")) jumpTo(clipDuration);
+        ImGui::SetItemTooltip("Go to the end of the clip");
+        ImGui::SameLine();
+
+        // Stop
+        ImGui::BeginDisabled(!isPlaying && !isPreviewing);
+        if (ImGui::Button(ICON_FA_STOP "##anim_stop")) {
+            isPlaying = false;
+            currentTime = 0;
+            if (isPreviewing) {
+                stopPreview(scene, sceneProject, true);
+            }
+            selectedFrameIndex = prePlaySelectedFrameIndex;
+            prePlaySelectedFrameIndex = -1;
+        }
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Stop and go back to the first frame");
+    }, [&]() {
+        if (ImGui::MenuItem(isPlaying ? "Pause" : "Play", nullptr, false, isPlaying || !sceneIsStopped || canPreview)) togglePlayback();
+        if (ImGui::MenuItem("Go to Start")) jumpTo(0.0f);
+        if (ImGui::MenuItem("Go to End")) jumpTo(clipDuration);
+    });
+
+    bar.add(Theme::dpi(64.0f) + gap + Theme::dpi(48.0f), 70, [&]() {
+        // Time display. The field scrubs the timeline clip (the blend target during a
+        // transition preview), so its range must come from that clip too.
+        ImGui::SetNextItemWidth(Theme::dpi(64.0f));
+        if (ImGui::DragFloat("##anim_time", &currentTime, 0.01f, 0.0f, maxTime, "%.2fs")) {
+            if (sceneIsStopped && canPreview) {
+                seekPreview(scene, sceneProject, currentTime);
+            } else {
+                currentTime = std::max(0.0f, std::min(currentTime, maxTime));
+            }
+        }
+        ImGui::SameLine();
+
+        // Speed
+        ImGui::SetNextItemWidth(Theme::dpi(48.0f));
+        ImGui::DragFloat("##anim_speed", &playbackSpeed, 0.01f, 0.01f, 10.0f, "%.1fx");
+        ImGui::SetItemTooltip("Playback speed");
+    }, [&]() {
+        if (!ImGui::BeginMenu("Playback Speed")) return;
+        for (float speed : {0.1f, 0.25f, 0.5f, 1.0f, 2.0f}) {
+            char label[16];
+            snprintf(label, sizeof(label), "%gx", speed);
+            if (ImGui::MenuItem(label, nullptr, playbackSpeed == speed)) playbackSpeed = speed;
+        }
+        ImGui::EndMenu();
+    });
 
     // Clip dropdown: every Animation in the scene
     auto animations = scene->getComponentArray<AnimationComponent>();
     std::string currentLabel = getAnimationEntityLabel(selectedEntity, scene);
 
-    float textWidth = ImGui::CalcTextSize(currentLabel.c_str()).x;
-    float arrowWidth = ImGui::GetFrameHeight();
-    float padding = ImGui::GetStyle().FramePadding.x * 2.0f;
-    float minWidth = 150.0f;
-    float desiredWidth = textWidth + arrowWidth + padding + 10.0f;
-
-    ImGui::SetNextItemWidth(std::max(minWidth, desiredWidth));
-    const bool comboOpen = ImGui::BeginCombo("##anim_entity_combo", currentLabel.c_str());
-    if (!comboOpen) UIProbe::item("entity.animationCombo");   // (open: the popup is the current window)
-    if (comboOpen) {
+    const float comboWidth = std::min(std::max(Theme::dpi(150.0f), ImGui::CalcTextSize(currentLabel.c_str()).x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f + Theme::dpi(10.0f)),
+                                      std::max(Theme::dpi(120.0f), std::min(ImGui::GetContentRegionAvail().x, Theme::dpi(300.0f))));
+    auto drawAnimationChoices = [&]() {
         // the selected GameObject's clips (its Animation Player's states) and Create New Clip...
         const std::vector<Entity> sceneSelection = project->getSelectedEntities(sceneProject->id);
         if (!sceneSelection.empty() && clipMode->drawEntityModeEntries(sceneProject, sceneSelection.front())) {
@@ -2042,20 +2091,26 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
             }
             ImGui::PopID();
         }
-        ImGui::EndCombo();
-    }
-    ImGui::SetItemTooltip("Animation clip");
-    ImGui::SameLine();
-
-    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-    ImGui::SameLine();
+    };
+    bar.add(comboWidth, 95, [&]() {
+        ImGui::SetNextItemWidth(comboWidth);
+        const std::string shownLabel = textfit::line(currentLabel, comboWidth - ImGui::GetFrameHeight() - style.FramePadding.x * 2.0f);
+        const bool comboOpen = ImGui::BeginCombo("##anim_entity_combo", shownLabel.c_str());
+        if (!comboOpen) UIProbe::item("entity.animationCombo");   // (open: the popup is the current window)
+        if (comboOpen) {
+            drawAnimationChoices();
+            ImGui::EndCombo();
+        }
+        ImGui::SetItemTooltip("Animation clip: %s", currentLabel.c_str());
+    }, [&]() {
+        if (!ImGui::BeginMenu((currentLabel + "###anim_entity_menu").c_str())) return;
+        drawAnimationChoices();
+        ImGui::EndMenu();
+    });
 
     // Transition preview: crossfade the playing clip into another over its Fade time
     // (authored per-animation as "Fade time" in the Inspector panel). Lets you see the
     // blend that Model::playAnimation produces at runtime.
-    ImGui::Text("Blend to:");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(editor::Theme::dpi(120.0f));
     std::string targetLabel = "(select)";
     if (transitionTarget == selectedEntity) {
         transitionTarget = NULL_ENTITY; // can't blend a clip into itself
@@ -2067,64 +2122,95 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
             transitionTarget = NULL_ENTITY;
         }
     }
-    if (ImGui::BeginCombo("##anim_blend_target", targetLabel.c_str())) {
-        auto blendAnims = scene->getComponentArray<AnimationComponent>();
-        for (int i = 0; i < (int)blendAnims->size(); i++) {
-            Entity blendEntity = blendAnims->getEntity(i);
-            if (blendEntity == selectedEntity) continue;
-            std::string blendLabel = getAnimationEntityLabel(blendEntity, scene);
-            bool blendSelected = (blendEntity == transitionTarget);
-            ImGui::PushID((int)blendEntity);
-            if (ImGui::Selectable(blendLabel.c_str(), blendSelected)) {
-                transitionTarget = blendEntity;
-            }
-            if (blendSelected) {
-                ImGui::SetItemDefaultFocus();
-            }
-            ImGui::PopID();
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::SameLine();
-
     bool canBlend = isPreviewing && transitionTarget != NULL_ENTITY &&
                     transitionTarget != selectedEntity &&
                     scene->isEntityCreated(transitionTarget) &&
                     canPreviewEntity(transitionTarget, scene);
-    ImGui::BeginDisabled(!canBlend);
-    if (ImGui::Button(ICON_FA_RIGHT_LEFT "##anim_blend_go")) {
-        triggerTransitionPreview(scene, sceneProject);
-    }
-    ImGui::EndDisabled();
-    if (ImGui::IsItemHovered()) {
-        if (!isPreviewing) {
-            ImGui::SetTooltip("Play an animation first, then crossfade to the selected clip.");
-        } else if (transitionTarget == NULL_ENTITY) {
-            ImGui::SetTooltip("Select a clip to blend into.");
-        } else {
-            float ft = scene->findComponent<AnimationComponent>(transitionTarget)
-                ? scene->getComponent<AnimationComponent>(transitionTarget).defaultFadeTime : 0.0f;
-            ImGui::SetTooltip("Crossfade from the playing clip to the selected clip over its Fade time (%.2fs).", ft);
+    bar.add(ImGui::CalcTextSize("Blend to:").x + Theme::dpi(120.0f) + button(ICON_FA_RIGHT_LEFT) + 2.0f * gap, 20, [&]() {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Blend to:");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(Theme::dpi(120.0f));
+        const std::string shownTarget = textfit::line(targetLabel, Theme::dpi(120.0f) - ImGui::GetFrameHeight() - style.FramePadding.x * 2.0f);
+        if (ImGui::BeginCombo("##anim_blend_target", shownTarget.c_str())) {
+            auto blendAnims = scene->getComponentArray<AnimationComponent>();
+            for (int i = 0; i < (int)blendAnims->size(); i++) {
+                Entity blendEntity = blendAnims->getEntity(i);
+                if (blendEntity == selectedEntity) continue;
+                std::string blendLabel = getAnimationEntityLabel(blendEntity, scene);
+                bool blendSelected = (blendEntity == transitionTarget);
+                ImGui::PushID((int)blendEntity);
+                if (ImGui::Selectable(blendLabel.c_str(), blendSelected)) {
+                    transitionTarget = blendEntity;
+                }
+                if (blendSelected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
         }
-    }
-    ImGui::SameLine();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!canBlend);
+        if (ImGui::Button(ICON_FA_RIGHT_LEFT "##anim_blend_go")) {
+            triggerTransitionPreview(scene, sceneProject);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered()) {
+            if (!isPreviewing) {
+                ImGui::SetTooltip("Play an animation first, then crossfade to the selected clip.");
+            } else if (transitionTarget == NULL_ENTITY) {
+                ImGui::SetTooltip("Select a clip to blend into.");
+            } else {
+                float ft = scene->findComponent<AnimationComponent>(transitionTarget)
+                    ? scene->getComponent<AnimationComponent>(transitionTarget).defaultFadeTime : 0.0f;
+                ImGui::SetTooltip("Crossfade from the playing clip to the selected clip over its Fade time (%.2fs).", ft);
+            }
+        }
+    }, [&]() {
+        if (ImGui::BeginMenu("Blend to")) {
+            auto blendAnims = scene->getComponentArray<AnimationComponent>();
+            for (int i = 0; i < (int)blendAnims->size(); i++) {
+                const Entity blendEntity = blendAnims->getEntity(i);
+                if (blendEntity == selectedEntity) continue;
+                ImGui::PushID((int)blendEntity);
+                if (ImGui::MenuItem(getAnimationEntityLabel(blendEntity, scene).c_str(), nullptr, blendEntity == transitionTarget)) transitionTarget = blendEntity;
+                ImGui::PopID();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Crossfade Now", nullptr, false, canBlend)) triggerTransitionPreview(scene, sceneProject);
+    });
 
-    ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-    ImGui::SameLine();
+    bar.add(Theme::dpi(90.0f) + gap + button(ICON_FA_EXPAND), 30, [&]() {
+        // Zoom
+        ImGui::SetNextItemWidth(Theme::dpi(90.0f));
+        ImGui::SliderFloat("##anim_zoom", &pixelsPerSecond, minPixelsPerSecond, maxPixelsPerSecond, ICON_FA_MAGNIFYING_GLASS " %.0f");
+        ImGui::SetItemTooltip("Zoom (pixels per second). Mouse wheel over the time ruler zooms too.");
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_EXPAND "##anim_fit")) frameTimeline(false);
+        ImGui::SetItemTooltip("Frame the whole clip (A); the selected block: F");
+    }, [&]() {
+        if (ImGui::MenuItem("Frame Selected", nullptr, false, selectedFrameIndex >= 0)) frameTimeline(true);
+        if (ImGui::MenuItem("Frame All")) frameTimeline(false);
+    });
 
-    // Zoom
-    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
-    ImGui::SliderFloat("##anim_zoom", &pixelsPerSecond, minPixelsPerSecond, maxPixelsPerSecond, ICON_FA_MAGNIFYING_GLASS " %.0f");
-    ImGui::SetItemTooltip("Zoom (pixels per second). Mouse wheel over the time ruler zooms too.");
-    ImGui::SameLine();
+    const float snapWidth = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Snap").x + (snapToGrid ? gap + Theme::dpi(50.0f) : 0.0f);
+    bar.add(snapWidth, 40, [&]() {
+        // Snap
+        ImGui::Checkbox("Snap", &snapToGrid);
+        if (snapToGrid) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(editor::Theme::dpi(50.0f));
+            ImGui::DragFloat("##snap_int", &snapInterval, 0.01f, 0.01f, 1.0f, "%.2f");
+        }
+    }, [&]() {
+        if (ImGui::MenuItem("Snap", nullptr, snapToGrid)) snapToGrid = !snapToGrid;
+    });
 
-    // Snap
-    ImGui::Checkbox("Snap", &snapToGrid);
-    ImGui::SameLine();
-    if (snapToGrid) {
-        ImGui::SetNextItemWidth(editor::Theme::dpi(50.0f));
-        ImGui::DragFloat("##snap_int", &snapInterval, 0.01f, 0.01f, 1.0f, "%.2f");
-    }
+    const TimelineMetrics metrics = timelineMetrics();
+    bar.draw(metrics.rulerHeight + 3.0f * (metrics.trackHeight + metrics.trackPadding) + ImGui::GetFrameHeight());
+    if (clipModeActive) return;     // the dropdown opened a clip
 
     if (selectedFrameIndex >= 0 && selectedFrameIndex < (int)anim.actions.size()) {
         ActionFrame& frame = anim.actions[selectedFrameIndex];
@@ -2136,26 +2222,9 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
         snprintf(infoBuf, sizeof(infoBuf), "Frame %d | Track %u | Start %.2fs | Duration %.2fs%s | %s",
                  selectedFrameIndex, laneOf(anim, (size_t)selectedFrameIndex), frame.startTime, frameDur, autoTag, actionLabel.c_str());
 
-        float infoWidth = ImGui::CalcTextSize(infoBuf).x;
-        float cursorX = ImGui::GetCursorPosX();
-        float inlinePadding = 24.0f;
-        bool fitsInline = (width - cursorX) > (infoWidth + inlinePadding);
-
-        if (fitsInline) {
-            ImGui::SameLine();
-            ImGui::SeparatorEx(ImGuiSeparatorFlags_Vertical);
-            ImGui::SameLine();
-
-            float minInfoX = ImGui::GetCursorPosX();
-            float alignedInfoX = width - infoWidth;
-            if (alignedInfoX > minInfoX) {
-                ImGui::SetCursorPosX(alignedInfoX);
-            }
-        } else {
-            ImGui::Spacing();
-        }
-
-        ImGui::TextDisabled("%s", infoBuf);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextUnformatted(textfit::line(infoBuf, width).c_str());
+        ImGui::PopStyleColor();
         if (ImGui::IsItemHovered()) {
             ImGui::SetTooltip("Frame %d\nTrack: %u\nStart: %.2fs\nDuration: %.2fs%s\nAction: %s",
                               selectedFrameIndex, laneOf(anim, (size_t)selectedFrameIndex), frame.startTime, frameDur, autoTag, actionLabel.c_str());
@@ -2165,7 +2234,7 @@ void editor::AnimationWindow::drawToolbar(float width, AnimationComponent& anim,
     // Transient keying warnings (e.g. key skipped)
     if (!keyNotice.empty()) {
         if (ImGui::GetTime() - keyNoticeAt < 4.0) {
-            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION " %s", keyNotice.c_str());
+            textfit::wrappedColored(Theme::Colors::WarningText, (std::string(ICON_FA_TRIANGLE_EXCLAMATION " ") + keyNotice).c_str());
         } else {
             keyNotice.clear();
         }
@@ -2533,7 +2602,7 @@ bool editor::AnimationWindow::drawTracks(ImVec2 canvasPos, ImVec2 canvasSize, fl
                                              trackY + (trackHeight - buttonHeight) * 0.5f));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
             ImGui::BeginDisabled(isPreviewing || !allowSelection);
-            if (ImGui::Button("Add Property##anim_add_property", ImVec2(buttonWidth, buttonHeight))) {
+            if (textfit::button("Add Property##anim_add_property", ImVec2(buttonWidth, buttonHeight))) {
                 addPropertyRequested = true;
             }
             ImGui::EndDisabled();
@@ -2567,10 +2636,15 @@ bool editor::AnimationWindow::drawTracks(ImVec2 canvasPos, ImVec2 canvasSize, fl
             label += " (+" + std::to_string(frameCount - 1) + ")";
         }
         const float textY = trackY + (trackHeight - ImGui::GetFontSize()) * 0.5f;
+        bool labelCut = false;
         drawList->PushClipRect(ImVec2(canvasPos.x, trackY), ImVec2(canvasPos.x + labelWidth - metrics.textPad, trackY + trackHeight), true);
         drawList->AddText(ImVec2(canvasPos.x + metrics.textPad * 3.0f, textY),
-                          rowSelected ? IM_COL32(255, 255, 255, 255) : IM_COL32(210, 210, 210, 255), label.c_str());
+                          rowSelected ? IM_COL32(255, 255, 255, 255) : IM_COL32(210, 210, 210, 255),
+                          textfit::line(label, labelWidth - metrics.textPad * 4.0f, &labelCut).c_str());
         drawList->PopClipRect();
+        if (labelCut && ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(canvasPos.x, trackY), ImVec2(canvasPos.x + labelWidth - 8.0f * metrics.scale, trackY + trackHeight))) {
+            ImGui::SetTooltip("%s", label.c_str());
+        }
     }
 
     // 2. Draw blocks
@@ -2748,11 +2822,12 @@ bool editor::AnimationWindow::drawTracks(ImVec2 canvasPos, ImVec2 canvasSize, fl
             }
 
             // Interaction: click to select, drag to move/resize
-            float edgeZone = metrics.resizeEdgeZone;
+            // (a short block keeps a middle to drag it by)
+            float edgeZone = std::min(metrics.resizeEdgeZone, (blockEnd - blockStart) / 3.0f);
             ImVec2 blockMin(visStart, blockTop);
             ImVec2 blockMax(visEnd, blockBot);
             ImGui::SetCursorScreenPos(blockMin);
-            ImGui::InvisibleButton(("frame_" + std::to_string(i)).c_str(),
+            ImGui::InvisibleButton(("##frame_" + std::to_string(i)).c_str(),
                                    ImVec2(blockMax.x - blockMin.x, blockMax.y - blockMin.y));
             // UI tests drag a frame where the layout puts it
             UIProbe::item("entity.frame." + std::to_string(i));
@@ -3314,7 +3389,10 @@ void editor::AnimationWindow::show() {
         }
         selectedEntity = NULL_ENTITY;
         selectedSceneId = 0;
-        editor::textfit::wrappedDisabled("No Animation in this scene. Select a GameObject to create an Animation Clip for it, or add an Animation component.");
+        if (isWindowVisible && responsive::emptyState(ICON_FA_FILM, "Nothing to animate yet", "Select a GameObject to create an Animation Clip for it, or open one.",
+                                                      {"Open Clip..."}) == 0) {
+            clipModeActive = clipMode->openClipDialog(sceneProject);
+        }
         ImGui::End();
         if (wasOpen && !windowOpen) {
             setOpen(false);
@@ -3457,14 +3535,16 @@ void editor::AnimationWindow::show() {
         // The blend target may never have been selected here, so its frames (all
         // track 0 when created via the engine API) can still be stacked on one lane.
         autoAssignTracks(*displayAnim, sceneProject);
-        ImGui::TextDisabled(ICON_FA_RIGHT_LEFT " Timeline: %s (transition preview)",
-                            getAnimationEntityLabel(displayEntity, scene).c_str());
+        textfit::wrappedDisabled((std::string(ICON_FA_RIGHT_LEFT " Timeline: ") + getAnimationEntityLabel(displayEntity, scene) + " (transition preview)").c_str());
     }
 
     // The tracks live in their own vertical-scrolling viewport. The horizontal
     // scrollbar is drawn in the parent below it, so reaching the last track is
     // never required to pan through time.
     ImVec2 timelineAvailable = ImGui::GetContentRegionAvail();
+    const float savedLabel = AnimationUiSettings::get().entityLabelWidth;
+    shownEntityLabel = std::clamp(savedLabel > 0.0f ? savedLabel : kDefaultEntityLabel, kMinEntityLabel,
+                                  std::max(kMinEntityLabel, timelineAvailable.x * 0.45f / Theme::dpiScale()));
     const TimelineMetrics metrics = timelineMetrics();
     const float labelWidth = metrics.labelWidth;
     constexpr float scrollbarGap = 1.0f;
@@ -3558,6 +3638,7 @@ void editor::AnimationWindow::show() {
         trackViewportFlags |= ImGuiWindowFlags_NoScrollWithMouse;
     }
 
+    timelineWidth = std::max(1.0f, timelineAvailable.x - labelWidth);
     ImGui::BeginChild("##animation_timeline_vertical", ImVec2(timelineAvailable.x, viewportHeight),
                       ImGuiChildFlags_None, trackViewportFlags);
 
@@ -3614,6 +3695,21 @@ void editor::AnimationWindow::show() {
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     drawList->AddRectFilled(canvasPos, ImVec2(canvasPos.x + canvasSize.x, canvasPos.y + canvasSize.y),
                             IM_COL32(30, 30, 30, 255));
+
+    // The property column's splitter: the last pixels of the column, so a press on it never scrubs
+    {
+        const float grab = 8.0f * metrics.scale;
+        ImGui::SetCursorScreenPos(ImVec2(canvasPos.x + labelWidth - grab, canvasPos.y));
+        ImGui::InvisibleButton("##anim_label_splitter", ImVec2(grab, canvasSize.y));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+        if (ImGui::IsItemActive() && ImGui::GetIO().MouseDelta.x != 0.0f) {
+            const float wanted = (ImGui::GetIO().MousePos.x + grab * 0.5f - canvasPos.x) / metrics.scale;
+            AnimationUiSettings::get().entityLabelWidth = std::clamp(wanted, kMinEntityLabel, 900.0f);
+        }
+        if (ImGui::IsItemDeactivated()) AnimationUiSettings::save();
+        ImGui::SetItemTooltip("Drag to resize the property column");
+        ImGui::SetCursorScreenPos(canvasPos);
+    }
 
     drawTimeRuler(canvasPos, canvasSize, timeStart, timeEnd);
     bool mouseOverFrame = drawTracks(canvasPos, canvasSize, timeStart, *displayAnim, sceneProject,

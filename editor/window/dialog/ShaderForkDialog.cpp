@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ShaderForkDialog.h"
+#include "DialogFrame.h"
 #include "Theme.h"
 #include "util/TextFit.h"
 #include "window/EditorModal.h"
@@ -107,7 +108,6 @@ void ShaderForkDialog::show() {
     ImGui::OpenPopup(popupName);
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
     ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(380, 0), ImVec2(650, ImGui::GetMainViewport()->WorkSize.y * 0.9f));
 
     ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings |
@@ -124,6 +124,7 @@ void ShaderForkDialog::show() {
     const std::string title = m_librarySource.empty()
         ? std::string("Fork the built-in ") + shaderTypeName(m_shaderType) + " shader"
         : "Fork " + m_librarySource;
+    dialogui::beginBody(32.0f);
     ImGui::TextUnformatted(title.c_str());
     EditorModal::message(title);
     ImGui::Separator();
@@ -131,7 +132,7 @@ void ShaderForkDialog::show() {
     if (!Util::isInsidePath(std::filesystem::path(m_selectedPath), m_projectPath))
         m_selectedPath = m_projectPath.string();
 
-    if (ImGui::BeginChild("ShaderForkDirBrowser", Theme::dpi(ImVec2(360, 200)), true)) {
+    if (ImGui::BeginChild("ShaderForkDirBrowser", ImVec2(0.0f, Theme::dpi(200.0f)), true)) {
         if (ImGui::BeginTable("ShaderForkDirTree", 1, ImGuiTableFlags_Resizable)) {
             ImGui::TableNextRow();
             ImGui::TableSetColumnIndex(0);
@@ -189,9 +190,9 @@ void ShaderForkDialog::show() {
         } else if (m_forkIncludes) {
             ImGui::TextDisabled("  %zu include files under %s/",
                 preview.includeFiles.size(), preview.forkDir.c_str());
-            if (ImGui::BeginChild("ShaderForkIncludePreview", ImVec2(0, 110), true)) {
+            if (ImGui::BeginChild("ShaderForkIncludePreview", ImVec2(0, Theme::dpi(110.0f)), true)) {
                 for (const std::string& include : preview.includeFiles)
-                    ImGui::TextUnformatted(include.c_str());
+                    responsive::pathText(include.c_str());
             }
             ImGui::EndChild();
         }
@@ -200,23 +201,15 @@ void ShaderForkDialog::show() {
         EditorModal::error(preview.error);
     }
 
-    ImGui::Separator();
-
-    // Unity-style button row: right-aligned, primary first
-    float buttonsWidth = 240.0f + ImGui::GetStyle().ItemSpacing.x;
-    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), ImGui::GetWindowContentRegionMax().x - buttonsWidth));
-
-    ImGui::BeginDisabled(!preview.valid);
-    if (EditorModal::button("Create", "yes", ImVec2(120, 0)) || (enterPressed && preview.valid)) {
+    dialogui::endBody();
+    const int pressed = dialogui::footer({{"Create", "yes"}, {"Cancel", "cancel"}}, preview.valid ? std::string() : preview.error, enterPressed);
+    if (pressed == 0) {
         if (m_onCreate)
             m_onCreate(directory, name, m_forkIncludes);
         m_isOpen = false;
         ImGui::CloseCurrentPopup();
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (EditorModal::button("Cancel", "cancel", ImVec2(120, 0)) ||
-        (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+    if (pressed == 1) {
         m_isOpen = false;
         if (m_onCancel)
             m_onCancel();

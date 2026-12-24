@@ -17,6 +17,7 @@
 #include "pool/TexturePool.h"
 #include "texture/CookedTextures.h"
 #include "util/AssetDatabase.h"
+#include "util/TestJobHold.h"
 
 #include "stb_image.h"
 
@@ -125,6 +126,10 @@ bool editor::isEditorDecodedTexture(const std::string& path){
     return extension == ".tif" || extension == ".tiff" || extension == ".psb";
 }
 
+bool editor::isExrTexture(const std::string& path){
+    return cookLowerExtension(path) == ".exr";
+}
+
 bool editor::isTextureSource(const std::string& path){
     const std::string extension = cookLowerExtension(path);
     return isCookableTexture(path) || extension == ".svg" || extension == ".ktx2";
@@ -138,7 +143,7 @@ TextureProjectSettings editor::textureProjectSettingsOf(const Project& project){
     return settings;
 }
 
-std::vector<std::string> editor::projectTextureSources(const Project& project, bool cookableOnly){
+std::vector<std::string> editor::projectTextureSources(const Project& project, bool cookableOnly, bool withExr){
     std::vector<std::string> paths;
     const fs::path assets = project.getAssetsPath().lexically_normal();
     // an earlier export left in the project ships nothing, its cooks neither (Exporter: W-EXPORT-FOLDER-SKIPPED)
@@ -149,9 +154,9 @@ std::vector<std::string> editor::projectTextureSources(const Project& project, b
             return;
         if (exports.contains(project.getProjectPath() / info.path))
             return;
-        // an .exr has an identity, but no export ever cooked one, and a file nothing loads must
-        // not start costing an old project cook time, or stop its export when it cannot be read
-        if (cookLowerExtension(info.path) == ".exr")
+        // an export cooks only the .exr files something uses (TextureExport::gather): one nothing loads
+        // must not cost a cook, or stop the export when it cannot be read
+        if (!withExr && isExrTexture(info.path))
             return;
         const std::string relative = (project.getProjectPath() / info.path).lexically_normal().lexically_relative(assets).generic_string();
         if (relative.empty() || relative == "." || relative.rfind("..", 0) == 0)
@@ -183,6 +188,17 @@ bool editor::gatherTextureInputs(Project& project, const std::string& assetPath,
             out.settings = std::move(inferred);
     }
     return true;
+}
+
+YAML::Node editor::importSettingsToEdit(Project& project, const std::string& assetPath, bool infer){
+    const YAML::Node stored = SetAssetMetaCmd::read((project.getAssetsPath() / fs::path(assetPath)).lexically_normal(), TextureImportSettings::metaKey);
+    YAML::Node node = stored && stored.IsMap() ? YAML::Clone(stored) : YAML::Node(YAML::NodeType::Map);
+    TextureCookInputs inputs;
+    if (infer && node.size() == 0 && gatherTextureInputs(project, assetPath, inputs))
+        node = inputs.settings.serialize();
+    if (!node["version"])
+        node["version"] = TextureImportSettings::currentVersion;
+    return node;
 }
 
 bool editor::looksLikePixelArt(const fs::path& absolute, const std::string& assetPath){
@@ -777,6 +793,10 @@ size_t TextureCookQueue::pendingShownReplacements(std::string* describe) const{
     return count;
 }
 
+bool TextureCookQueue::isCookingForShown() const{
+    return cooksOnWorkers > 0 && pendingShownReplacements() > 0;
+}
+
 bool TextureCookQueue::isBusy() const{
     std::lock_guard<std::mutex> lock(mutex);
     if (!running.empty() || !swaps.empty() || !metaWrites.empty() || !rereads.empty())
@@ -969,7 +989,14 @@ void TextureCookQueue::startJobs(){
         options.gate = jobs::GateClass::Heavy;
         options.name = "texture-cook";
         TextureCookCache* cookCache = &cache;
-        job->task = jobs::submit([job, cookCache](){
+        job->task = jobs::submit([this, job, cookCache, projectRoot = project->getProjectPath()](){
+            struct OnWorker {
+                std::atomic<int>& cooks;
+                explicit OnWorker(std::atomic<int>& counter) : cooks(counter) { cooks++; }
+                ~OnWorker() { cooks--; }
+            } onWorker(cooksOnWorkers);
+            while (testTextureCookHeld(projectRoot) && !job->cancel)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
             TextureCookRequest request = makeTextureCookRequest(job->inputs, job->project, job->family);
             request.step.memo = job->stepMemo;
             request.uncompressedPreview = job->uncompressedPreview;
@@ -1507,6 +1534,7 @@ void TextureBatchCook::run(TextureCookCache& cache, const TextureProjectSettings
                 item.result.error = "cancelled";
             }else{
                 TextureCookRequest request = makeTextureCookRequest(found->second, project, item.family);
+                request.fileValues = item.fileValues;
                 {
                     std::lock_guard<std::mutex> lock(batchMutex);
                     auto shared = sharedSteps.find(item.assetPath);

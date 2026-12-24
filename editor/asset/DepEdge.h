@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -42,7 +43,9 @@ namespace jasperengine::editor {
         ModelUri,           // a glTF's external buffer/image URI
         TitleArtAsset,      // a font, image, SVG or map a .titleart reads (field: its JSON path)
         TitleArtOutput,     // a .titleart's baked PNG (field: outputs[i])
-        VisualEffectAsset   // an emitter, title, texture, video, shake or sound a .vfx names (field: its JSON path)
+        VisualEffectAsset,  // an emitter, title, texture, video, shake or sound a .vfx names (field: its JSON path)
+        ComponentFile       // a field that names a file by path alone (a Video Player's clip, a Dialogue
+                            // line's voice): a build warns when it is missing, and is not stopped
     };
 
     const char* depEdgeKindName(DepEdgeKind kind);
@@ -68,6 +71,12 @@ namespace jasperengine::editor {
         std::string component;    // "MeshComponent" (empty outside components)
         uint32_t line = 0;        // text edges: the line of the reference
         AssetType expected = AssetType::Unknown;
+        // A texture of an open scene or prefab, whose file may not say yet what TextureTypeInference
+        // reads there: which components that decide a texture's type its GameObject has (componentsOf's
+        // names) and the shader its `@texture` line is in. Never stored
+        bool open = false;
+        std::vector<std::string> openComponents;
+        std::string openShader;
 
         bool operator==(const DepEdge& other) const {
             return referrer == other.referrer && target == other.target && targetPath == other.targetPath &&

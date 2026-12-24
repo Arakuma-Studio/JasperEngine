@@ -70,6 +70,21 @@ namespace jasperengine::editor {
         // Re-reads the referrers the changes touched (synchronously: one file is cheap)
         void update(const std::vector<AssetDatabase::Change>& changes);
         void updateReferrer(const std::string& projectRelativePath);
+        // A referrer's file read on any thread, then put in place on the main thread: a background
+        // save's worker reads the file it wrote, whose parse was most of the save's end for a large
+        // scene (#1431). The put reads the file again when it changed since, or is not that asset
+        struct ReadFile {
+            std::string path;
+            Guid guid;
+            AssetType type = AssetType::Unknown;
+            bool read = false;
+            uint64_t size = 0;
+            int64_t writeTime = 0;
+            std::vector<DepEdge> edges;
+            std::vector<RuntimePath> runtimePaths;
+        };
+        ReadFile readFile(const std::string& projectRelativePath, AssetType type, const Guid& guid) const;
+        void putReferrer(ReadFile&& file);
 
         // Edges into an asset (by GUID, its sub-assets included; or by path for path edges),
         // following referrers transitively when asked (who uses the material that uses this
@@ -90,6 +105,8 @@ namespace jasperengine::editor {
         std::vector<RuntimePath> runtimePathsOf(const Guid& referrer) const;
         // The scripts' runtime-built paths (not the broad ones) that may name `targetPath`, up to `limit`; `total` counts them all
         std::vector<RuntimePathMatch> runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const;
+        // Whether a script's runtime-built path, a broad one included, may name `targetPath`
+        bool anyRuntimePathTo(const std::string& targetPath) const;
 
         // The path of a referrer (project.yaml for projectReferrer())
         std::string referrerPath(const Guid& referrer) const;
@@ -102,6 +119,9 @@ namespace jasperengine::editor {
         static std::vector<DepEdge> extractFile(const AssetDatabase& database, const std::filesystem::path& projectPath,
                                                 const Roots& roots, const std::string& relativePath, AssetType type,
                                                 const Guid& referrer, std::vector<RuntimePath>* runtimePaths = nullptr);
+        // An assets-relative field given a project-relative path ("assets/x"), as a loaded scene takes
+        // it (#998): the edge gets the asset's GUID, or, for a file with none (a video), its path
+        static void followDoubledAssetsDir(const AssetDatabase& database, DepEdge& edge);
         // A hint relative to a base root -> project-relative (and back)
         static std::string toProjectRelative(const Roots& roots, AssetPathBase base, const std::string& hint);
         static std::string fromProjectRelative(const Roots& roots, AssetPathBase base, const std::string& projectRelative);

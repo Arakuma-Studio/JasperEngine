@@ -63,6 +63,13 @@ unchanged project give the same bytes.
 
 The project's own CMake build (its `CMakeLists.txt` opened in an IDE) reads what the editor cooks
 into `.jasperengine/cooked/` whenever a scene is saved: `game.json`, `scenes/` and `prefabs/`.
+`save_scene` and the command line cook the scene as they save it. A save from the editor (Ctrl+S,
+File > Save) leaves the cook to the pass the editor runs over the next frames (the `cook_scenes`
+job), from the file the save wrote. Until the pass ends, a build started from the IDE can miss that
+scene. The pass waits while Play runs or an export is in progress, and holds a scene while a prefab
+it uses keeps changing; cancelling it leaves the scene out until the next pass or the session's end.
+A quit or a project switch cooks what is left, from the saved files, and a script build cooks what
+it needs itself.
 
 ## What a build checks
 
@@ -375,9 +382,13 @@ jasperengine-editor build --project MyGame --platform web --json   # build_repor
   shipped before.
 - **Referenced Only** (new projects): what the build's scenes reference, followed through the
   prefabs, materials, shaders, models, UI documents and stylesheets, animation, particle and
-  sound assets they use; what project settings name (the window icon, the audio mixer); every
+  sound assets they use, and the files a component names by path (a Video Player's clip, or a URL
+  that is a file of the project; an Animator's replacement clips; the image or font of a Title Art
+  override), the voices of a Dialogue's lines and the textures of an OBJ model's `.mtl`; what a Data
+  Asset or a Dialogue names (they always ship); what project settings name (the window icon, the audio mixer); every
   file a string literal in a Lua or C++ source, or a JSON data file, names by path
-  (`Texture("ui/logo.png")` keeps `ui/logo.png`); and **Always Include**. An FBX ships its
+  (`Texture("ui/logo.png")` keeps `ui/logo.png`), and one in the Lua of a UI document
+  (`<script type="text/lua">`) that ships; and **Always Include**. An FBX ships its
   import only when something reaches it, and Play and the export import only those.
 
 A folder in Project Settings > Editor > **Excluded Folders** never ships either, under any mode: the
@@ -389,6 +400,30 @@ Lua scripts, shader sources, scenes and data files always ship whole. **Always I
 folders; a plain folder path names everything below it). Exclude From Build applies under both
 modes and wins over Always Include. The Project window's context menu adds or removes the
 selection with **Exclude From Build** and **Always Include in Build** (each one undo step).
+
+A font only Realtime Title Art documents use ships as a subset, under both modes, and the whole
+font stays out. It ships whole too when a component names it (a Title Art override included), when
+a shipped document no scene places reads it, when a path a script builds may name it (see below),
+or when Always Include names it: add it there if only C++, a data file or a path joined across
+functions names it. The export log says when a whole font is left out.
+
+**What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
+result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
+Asset Stripping leaves out of this build". The build reads the strings of the scenes and prefabs as it
+cooked them and the text documents it ships (every JSON file, whatever its extension, and HTML, RML, CSS,
+RCSS, CSV, TSV, XML, SVG and MTL), so in those it needs no list of the fields that hold a path. Add the file
+to Always Include, or clear the reference. It does not see:
+
+- a path a script puts together while the game runs (below), nor a string of a script itself: that one keeps
+  its file;
+- what a shipped `.material` names (YAML), nor a text file of another kind (`.obj`, `.fnt`, `.tmx`, `.txt`,
+  a shader);
+- what a binary file names (`.glb`, `.fbx`, `.mesh`, `.navmesh`, `.navgrid`, `.voxelvolume`, `.vcolors`,
+  `.lightbake`);
+- a path with a space in HTML, CSS, CSV, XML or MTL, which it reads as two words. In JSON, scenes and prefabs
+  it sees one.
+
+Under Exclude From Build nothing warns: leaving the file out was asked for.
 
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):

@@ -7,6 +7,12 @@
 // its tempo with Detect and Use (S39 R18), Provenance, labels, and Audition through the engine's
 // own AudioClipSource.
 #include "InspectorWindow.h"
+#include "AudioClipText.h"
+#include "ImporterFields.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "EditorHost.h"
@@ -51,6 +57,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// at 100% UI scale
 constexpr float WAVEFORM_HEIGHT = 96.0f;
 constexpr float SPECTROGRAM_HEIGHT = 128.0f;
 constexpr float HANDLE_HALF_WIDTH = 5.0f;
@@ -99,6 +106,19 @@ struct ClipView {
     std::shared_ptr<Detection> detection;
 };
 
+// A row of the clip's settings: its label left of the field, and the field found by that label
+bool settingRow(const char* label, inspectorrow::Field field, const char* help = nullptr) {
+    return inspectorrow::row(label, inspectorrow::need(field), help);
+}
+
+bool settingCombo(const char* label, int* index, const char* const* names, int count, const char* help = nullptr) {
+    settingRow(label, inspectorrow::Field::Text, help);
+    const bool changed = textfit::combo((std::string("##") + label).c_str(), index, names, count);
+    inspectornotes::answersTo(label);
+    inspectorrow::help();
+    return changed;
+}
+
 // Compression Format, Quality and Sample Rate Setting: Default edits the clip's own values (unset: the
 // project's platform default), a platform tab its block, whose values win only with its override on
 void drawCookSettings(const Project* project, ClipView& view) {
@@ -134,18 +154,21 @@ void drawCookSettings(const Project* project, ClipView& view) {
     const ResolvedAudioCook inherited =
         resolveAudioCook(view.cookTab > 0 ? view.edited.cook : AudioCookValues(), AudioCookPlatform(), view.cookTab > 0 ? projectDefault : AudioCookValues());
     ImGui::BeginDisabled(!enabled);
+    inspectorrow::beginTable("##AudioCookRows", ImGui::CalcTextSize("Compression Format").x);
     {
         const std::string inheritedLabel = view.cookTab == 0 ? std::string("Project Default") : std::string("Inherit (") + audioCompressionLabel(inherited.compression) + ")";
         const char* labels[] = {inheritedLabel.c_str(), "Original", "Vorbis"};
         int index = values->compression ? (int)*values->compression + 1 : 0;
-        if (ImGui::Combo("Compression Format", &index, labels, 3)) {
+        if (settingCombo("Compression Format", &index, labels, 3,
+                         "Original ships the file as it is. Vorbis ships it as Ogg Vorbis at the same path, unless that is not smaller. "
+                         "Inherit: the project's Import Defaults (Project Settings > Audio).")) {
             values->compression = index == 0 ? std::optional<AudioCompression>() : std::optional<AudioCompression>((AudioCompression)(index - 1));
         }
-        ImGui::SetItemTooltip("Original ships the file as it is. Vorbis ships it as Ogg Vorbis at the same path, unless that is not smaller. "
-                              "Inherit: the project's Import Defaults (Project Settings > Audio).");
     }
     {
         bool own = values->quality.has_value();
+        inspectorrow::row("Quality", inspectorrow::need(inspectorrow::Field::Slider) + ImGui::GetFrameHeightWithSpacing(),
+                          "libvorbis's quality x 100, not Unity's scale. Built-in 40.");
         if (ImGui::Checkbox("##AudioCookQualityOwn", &own)) {
             if (own) values->quality = inherited.quality;
             else values->quality.reset();
@@ -154,8 +177,10 @@ void drawCookSettings(const Project* project, ClipView& view) {
         ImGui::SameLine();
         ImGui::BeginDisabled(!own);
         int quality = values->quality.value_or(inherited.quality);
-        if (ImGui::SliderInt("Quality", &quality, 0, 100) && own) values->quality = quality;
-        ImGui::SetItemTooltip("libvorbis's quality x 100, not Unity's scale. Built-in 40.");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::SliderInt("##Quality", &quality, 0, 100) && own) values->quality = quality;
+        inspectornotes::answersTo("Quality");
+        inspectorrow::help();
         ImGui::EndDisabled();
     }
     {
@@ -163,12 +188,12 @@ void drawCookSettings(const Project* project, ClipView& view) {
             view.cookTab == 0 ? std::string("Project Default") : std::string("Inherit (") + sampleRateSettingLabel(inherited.sampleRateSetting) + ")";
         const char* labels[] = {inheritedLabel.c_str(), "Preserve Sample Rate", "Optimize Sample Rate", "Override Sample Rate"};
         int index = values->sampleRateSetting ? (int)*values->sampleRateSetting + 1 : 0;
-        if (ImGui::Combo("Sample Rate Setting", &index, labels, 4)) {
+        if (settingCombo("Sample Rate Setting", &index, labels, 4,
+                         "Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band (music: "
+                         "22050 Hz at least). Override takes Sample Rate. Neither raises a rate.")) {
             values->sampleRateSetting =
                 index == 0 ? std::optional<SampleRateSetting>() : std::optional<SampleRateSetting>((SampleRateSetting)(index - 1));
         }
-        ImGui::SetItemTooltip("Optimize takes the lowest rate whose lost content stays 60 dB under the clip's strongest band (music: "
-                              "22050 Hz at least). Override takes Sample Rate. Neither raises a rate.");
     }
     // Sample Rate means something only under Override Sample Rate (Unity shows it only then): on the
     // Default tab, when any platform resolves to it
@@ -187,16 +212,17 @@ void drawCookSettings(const Project* project, ClipView& view) {
         for (const std::string& text : texts) labels.push_back(text.c_str());
         int index = 0;
         if (values->sampleRate) index = (int)(std::find(rates.begin(), rates.end(), *values->sampleRate) - rates.begin()) + 1;
-        if (ImGui::Combo("Sample Rate", &index, labels.data(), (int)labels.size())) {
+        if (settingCombo("Sample Rate", &index, labels.data(), (int)labels.size(),
+                         "The rate Override Sample Rate takes; unused by the other settings.")) {
             values->sampleRate = index == 0 ? std::optional<unsigned int>() : std::optional<unsigned int>(rates[(size_t)index - 1]);
         }
-        ImGui::SetItemTooltip("The rate Override Sample Rate takes; unused by the other settings.");
     }
     ImGui::EndDisabled();
+    inspectorrow::endTable();
     ImGui::EndDisabled();
     const ResolvedAudioCook resolved = view.edited.resolveCook(shownPlatform, projectDefault);
     if (view.cookTab > 0) {
-        ImGui::TextDisabled("%s exports: %s", audioPlatformLabel(shownPlatform),
+        inspectornotes::dim("%s exports: %s", audioPlatformLabel(shownPlatform),
                             resolved.compression == AudioCompression::Original ? "the file as it is" : resolved.canonical().c_str());
     }
     ImGui::TreePop();
@@ -384,11 +410,9 @@ double numberOf(const nlohmann::json& parent, const char* group, const char* key
 }
 
 void row(const char* name, const std::string& value) {
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    ImGui::TextDisabled("%s", name);
-    ImGui::TableNextColumn();
-    ImGui::TextUnformatted(value.c_str());
+    inspectorrow::row(name, inspectorrow::need(inspectorrow::Field::Text));
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s", value.c_str());
 }
 
 std::string dbText(double value, const char* unit) {
@@ -401,13 +425,41 @@ std::string dbText(double value, const char* unit) {
 bool textField(const char* label, std::string& value, bool readOnly = false) {
     char buffer[512];
     std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::TextDisabled("%s", label);
-    ImGui::SetNextItemWidth(-1.0f);
+    settingRow(label, inspectorrow::Field::Text);
     std::string id = std::string("##") + label;
     const bool changed = ImGui::InputText(id.c_str(), buffer, sizeof(buffer), readOnly ? ImGuiInputTextFlags_ReadOnly : 0);
     if (changed) value = buffer;
     return changed;
+}
+
+
+bool hasUnappliedEdits(const ClipView& view) {
+    return !view.asset.empty() && (!(view.edited == view.stored) || view.editedProvenance.values != view.storedProvenance.values);
+}
+
+// Apply: the changed sections as one undo step of the project; false: the settings are not valid,
+// nothing is written. A section that could not be written (the file is read-only, another program
+// keeps it) ends it there: what is not on disk stays as edited, to apply again
+bool applyEdits(Project* project, ClipView& view) {
+    std::string problem;
+    if (!view.edited.validate(problem)) return false;
+    const bool settings = !(view.edited == view.stored), provenance = view.editedProvenance.values != view.storedProvenance.values;
+    project->refreshAssetDatabase(true);
+    CommandHistory* history = project->getProjectCommandHistory();
+    const fs::path asset = project->normalizeToProjectRelative(view.asset);
+    const size_t mark = history->mark();
+    if (settings && !history->addCommandNoMerge(new SetAssetMetaCmd(project, asset, AudioImportSettings::metaKey, view.edited.toYaml()))) return true;
+    const AudioProvenance edited = view.editedProvenance;
+    const bool written = !provenance || history->addCommandNoMerge(new SetAssetMetaCmd(project, asset, AudioProvenance::metaKey, edited.toYaml()));
+    history->groupSince(mark, settings && provenance && written ? "Set Import Settings and Provenance (" + FileUtils::pathToUtf8(asset.filename()) + ")" : std::string());
+    reloadSections(view);
+    if (!written) view.editedProvenance = edited;
+    return true;
+}
+
+void revertEdits(ClipView& view) {
+    view.edited = view.stored;
+    view.editedProvenance = view.storedProvenance;
 }
 
 } // namespace
@@ -418,6 +470,33 @@ void editor::InspectorWindow::requestAudioClipDetectTempo() {
 
 void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
     ClipView& view = clipView();
+    // the other importers' prompt: unapplied settings are not dropped by a click on another clip
+    Project* const owner = project;
+    ImporterPrompt::add(&view, {[&view, owner]() {
+                                    std::error_code ec;
+                                    return hasUnappliedEdits(view) && owner->isInsideAssetsPath(view.asset) && fs::exists(view.asset, ec);
+                                },
+                                [&view]() { return FileUtils::pathToUtf8(view.asset.filename()); },
+                                [&view, owner]() {
+                                    // (invalid settings are dropped: the prompt's Apply leaves the clip)
+                                    if (!applyEdits(owner, view)) {
+                                        view.edited = view.stored;
+                                        applyEdits(owner, view);
+                                    }
+                                },
+                                [&view]() { revertEdits(view); }});
+    static fs::path promptedFor;
+    if (view.asset != asset && ImporterPrompt::hasPending() && hasUnappliedEdits(view)) {
+        if (promptedFor != asset) {
+            promptedFor = asset;
+            ImporterPrompt::guard(nullptr);
+        }
+        // the clip with the edits stays shown until they are applied or reverted
+        const fs::path edited = view.asset;
+        drawAudioClipAsset(edited);
+        return;
+    }
+    if (view.asset == asset && !hasUnappliedEdits(view)) promptedFor.clear();
     if (view.asset != asset) {
         stopAudition(view);
         view.pictureTexture.destroy();
@@ -436,6 +515,12 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
     }
 
     drawAssetHeader(ICON_FA_VOLUME_HIGH, asset, "Audio Clip");
+    // why Apply waits, beside it
+    std::string problem;
+    const bool valid = view.edited.validate(problem);
+    problem = audiocliptext::settingNames(problem);
+    const char* const waits = valid ? nullptr : problem.c_str();
+    importer::beginBody(FileUtils::pathToGenericUtf8(asset), waits);
     const std::string id = FileUtils::pathToGenericUtf8(project->normalizeToAssetsRelative(asset));
     const ClipDefects::Result analysis = ClipDefects::get(project, id);
     const AudioWaveform::Result wave = AudioWaveform::get(project, asset);
@@ -455,10 +540,29 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
     }
 
     // -- the picture
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::Button(view.showSpectrogram ? "Waveform" : "Spectrogram")) view.showSpectrogram = !view.showSpectrogram;
+    responsive::Flow listen;
+    const bool auditioning = view.voice != 0 && AudioSystem::isInited() && AudioSystem::getSoloud().isValidVoiceHandle(view.voice);
+    const char* auditionLabel = auditioning ? ICON_FA_STOP " Stop" : ICON_FA_PLAY " Audition";
+    listen.nextButton(auditionLabel);
+    if (ImGui::Button(auditionLabel)) {
+        if (auditioning) {
+            stopAudition(view);
+        } else {
+            std::string error;
+            if (!startAudition(project, view, numbers.momentaryMax, error)) Backend::getApp().registerAlert("Audition", error);
+        }
+    }
+    ImGui::SetItemTooltip("%s", auditioning ? "Stop" : "Play the clip with the settings below, applied or not");
+    // the button follows the voice to its end
+    if (auditioning) getEditorHost().enqueueMainThreadTask([]() {});
+    listen.nextCheckbox("Match Loudness");
+    ImGui::Checkbox("Match Loudness", &view.matchLoudness);
+    ImGui::SetItemTooltip("Audition at one loudness, to compare clips");
+    const char* pictureLabel = view.showSpectrogram ? "Waveform" : "Spectrogram";
+    listen.nextButton(pictureLabel);
+    if (ImGui::Button(pictureLabel)) view.showSpectrogram = !view.showSpectrogram;
     const float width = std::max(64.0f, ImGui::GetContentRegionAvail().x);
-    const float height = view.showSpectrogram ? SPECTROGRAM_HEIGHT : WAVEFORM_HEIGHT;
+    const float height = Theme::dpi(view.showSpectrogram ? SPECTROGRAM_HEIGHT : WAVEFORM_HEIGHT);
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->AddRectFilled(origin, ImVec2(origin.x + width, origin.y + height), ImGui::GetColorU32(ImGuiCol_FrameBg));
@@ -546,13 +650,14 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
         {6, "##audio.handle.loop_end", view.edited.loopEndMs, view.edited.loopEndMs >= 0.0, loopColour},
     };
     if (fileMs > 0.0) {
+        const float halfWidth = Theme::dpi(HANDLE_HALF_WIDTH);
         for (const Handle& handle : handles) {
             if (!handle.shown) continue;
             const float x = xOfMs(handle.ms);
             draw->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + height), handle.colour, 2.0f);
             // whole inside the picture, at the edges too: a trim of 0 still has its grip
-            ImGui::SetCursorScreenPos(ImVec2(std::clamp(x - HANDLE_HALF_WIDTH, origin.x, origin.x + width - HANDLE_HALF_WIDTH * 2.0f), origin.y));
-            ImGui::InvisibleButton(handle.probe, ImVec2(HANDLE_HALF_WIDTH * 2.0f, height));
+            ImGui::SetCursorScreenPos(ImVec2(std::clamp(x - halfWidth, origin.x, origin.x + width - halfWidth * 2.0f), origin.y));
+            ImGui::InvisibleButton(handle.probe, ImVec2(halfWidth * 2.0f, height));
             if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
             if (ImGui::IsItemActive()) {
                 view.dragging = handle.id;
@@ -574,7 +679,7 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
     ImGui::Dummy(ImVec2(width, 0.0f));
 
     // -- the measurements and the notes
-    if (ImGui::BeginTable("##audio-measures", 2, ImGuiTableFlags_SizingStretchProp)) {
+    if (inspectorrow::beginTable("##audio-measures", ImGui::CalcTextSize("Loudness").x)) {
         if (analysis.pending) {
             row("Analysis", "measuring...");
         } else if (analysis.item.is_object()) {
@@ -588,13 +693,13 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
         } else {
             row("Analysis", analysis.error);
         }
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
     if (analysis.notes.is_array() && !analysis.notes.empty()) {
         ImGui::PushTextWrapPos(0.0f);
         for (const nlohmann::json& note : analysis.notes) {
             ImGui::PushID(note.value("id", std::string()).c_str());
-            ImGui::TextColored(Theme::Colors::WarningText, "%s", note.value("text", std::string()).c_str());
+            ImGui::TextColored(Theme::Colors::WarningText, "%s", audiocliptext::settingNames(note.value("text", std::string())).c_str());
             const auto fix = note.find("fix");
             if (fix != note.end() && fix->is_object() && !fix->empty() && ImGui::SmallButton("Add Click-Safe Fades")) {
                 ClipDefects::addClickSafeFades(project, asset, *fix);
@@ -605,47 +710,61 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
     }
 
     // -- Import Settings
-    if (ImGui::CollapsingHeader("Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (Theme::foldoutHeader("Import Settings", ImGuiTreeNodeFlags_DefaultOpen)) {
         if (!view.readError.empty()) {
-            ImGui::TextColored(Theme::Colors::WarningText, "%s", view.readError.c_str());
+            inspectornotes::colored(Theme::Colors::WarningText, "%s", view.readError.c_str());
         }
         const std::vector<SoundTypes::SoundType>& types = SoundTypes::all();
         const std::string typeLabel = view.edited.type.empty() ? std::string("None") : view.edited.type;
-        if (ImGui::BeginCombo("Type", typeLabel.c_str())) {
+        inspectorrow::beginTable("##AudioImportRows", ImGui::CalcTextSize("Force To Mono").x);
+        settingRow("Type", inspectorrow::Field::Text);
+        if (inspectorrow::beginCombo("##Type", typeLabel)) {
             if (ImGui::Selectable("None", view.edited.type.empty())) view.edited.type.clear();
             for (const SoundTypes::SoundType& type : types) {
                 if (ImGui::Selectable(type.name, view.edited.type == type.name)) view.edited.type = type.name;
             }
             ImGui::EndCombo();
         }
+        inspectornotes::answersTo("Type");
         // how sources whose Load Type is Auto, free voices, events and music hold the clip (S97 REQ-16)
         {
             static const char* const loadTypeLabels[] = {"Auto", "Decompress On Load", "Compressed In Memory", "Streaming"};
             int loadType = (int)view.edited.loadType;
-            if (ImGui::Combo("Load Type", &loadType, loadTypeLabels, IM_ARRAYSIZE(loadTypeLabels))) view.edited.loadType = (AudioLoadType)loadType;
-            ImGui::SetItemTooltip("Auto streams files of 1 MiB and more and decodes smaller ones. An Audio Source's own Load Type wins.");
+            if (settingCombo("Load Type", &loadType, loadTypeLabels, IM_ARRAYSIZE(loadTypeLabels),
+                             "Auto streams files of 1 MiB and more and decodes smaller ones. An Audio Source's own Load Type wins."))
+                view.edited.loadType = (AudioLoadType)loadType;
         }
         auto dragField = [](const char* label, double& value, double low, double high, const char* format) {
-            ImGui::DragScalar(label, ImGuiDataType_Double, &value, 0.25f, &low, &high, format, ImGuiSliderFlags_AlwaysClamp);
+            const std::string id = std::string("##") + label;
+            inspectorrow::labelDrags(id.c_str());
+            ImGui::DragScalar(id.c_str(), ImGuiDataType_Double, &value, 0.25f, &low, &high, format, ImGuiSliderFlags_AlwaysClamp);
+            inspectornotes::answersTo(label);
         };
-        dragField("Gain", view.edited.gainDb, AudioImportSettings::GAIN_MIN_DB, AudioImportSettings::GAIN_MAX_DB, "%.1f dB");
+        auto dragRow = [&dragField](const char* label, double& value, double low, double high, const char* format) {
+            settingRow(label, inspectorrow::Field::Number);
+            dragField(label, value, low, high, format);
+        };
+        dragRow("Gain", view.edited.gainDb, AudioImportSettings::GAIN_MIN_DB, AudioImportSettings::GAIN_MAX_DB, "%.1f dB");
         auto trimField = [&](const char* label, const char* autoLabel, AudioImportSettings::Trim& trim) {
             bool automatic = trim.automatic;
+            inspectorrow::row(label, inspectorrow::need(inspectorrow::Field::Number) + ImGui::GetFrameHeightWithSpacing() + ImGui::CalcTextSize("Auto ").x);
             if (ImGui::Checkbox(autoLabel, &automatic)) {
                 trim.automatic = automatic;
                 if (automatic) trim.ms = 0.0;
             }
+            ImGui::SetItemTooltip("Trim the silence at this end");
             ImGui::SameLine();
+            ImGui::SetNextItemWidth(-1.0f);
             ImGui::BeginDisabled(trim.automatic);
             dragField(label, trim.ms, 0.0, std::max(fileMs, 1.0), "%.1f ms");
             ImGui::EndDisabled();
         };
         trimField("Trim Head", "Auto##head", view.edited.trimHead);
         trimField("Trim Tail", "Auto##tail", view.edited.trimTail);
-        dragField("Fade In", view.edited.fadeInMs, 0.0, AudioImportSettings::FADE_MAX_MS, "%.1f ms");
-        dragField("Fade Out", view.edited.fadeOutMs, 0.0, AudioImportSettings::FADE_MAX_MS, "%.1f ms");
-        dragField("Loop Start", view.edited.loopStartMs, -1.0, std::max(fileMs, 1.0), view.edited.loopStartMs < 0.0 ? "Trimmed Start" : "%.1f ms");
-        dragField("Loop End", view.edited.loopEndMs, -1.0, std::max(fileMs, 1.0), view.edited.loopEndMs < 0.0 ? "Trimmed End" : "%.1f ms");
+        dragRow("Fade In", view.edited.fadeInMs, 0.0, AudioImportSettings::FADE_MAX_MS, "%.1f ms");
+        dragRow("Fade Out", view.edited.fadeOutMs, 0.0, AudioImportSettings::FADE_MAX_MS, "%.1f ms");
+        dragRow("Loop Start", view.edited.loopStartMs, -1.0, std::max(fileMs, 1.0), view.edited.loopStartMs < 0.0 ? "Trimmed Start" : "%.1f ms");
+        dragRow("Loop End", view.edited.loopEndMs, -1.0, std::max(fileMs, 1.0), view.edited.loopEndMs < 0.0 ? "Trimmed End" : "%.1f ms");
 
         // -- Force To Mono: what a stereo file costs and how it pans as a positional sound
         const AudioImportSettings::Channels channels = AudioImportSettings::Channels::fromAnalysis(analysis.item);
@@ -653,50 +772,58 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
         ImGui::BeginDisabled(monoFile);
         static const char* const forceToMonoLabels[] = {"Off", "On", "Auto"};
         int forceToMono = (int)view.edited.forceToMono;
-        if (ImGui::Combo("Force To Mono", &forceToMono, forceToMonoLabels, IM_ARRAYSIZE(forceToMonoLabels))) {
+        if (settingCombo("Force To Mono", &forceToMono, forceToMonoLabels, IM_ARRAYSIZE(forceToMonoLabels))) {
             view.edited.forceToMono = (AudioImportSettings::ForceToMono)forceToMono;
         }
         ImGui::EndDisabled();
         if (monoFile) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("(the file is mono)");
+            inspectorrow::noteRow();
+            inspectornotes::dim("The file is mono");
         } else if (view.edited.forceToMono == AudioImportSettings::ForceToMono::Auto) {
             const std::string hint = channels.autoHint();
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", !hint.empty() ? hint.c_str() : analysis.pending ? "(measuring the stereo width...)" : "(stereo width not measured)");
+            inspectorrow::noteRow();
+            inspectornotes::dim("%s", !hint.empty() ? hint.c_str() : analysis.pending ? "(measuring the stereo width...)" : "(stereo width not measured)");
         }
 
         // -- how exports ship it: the clip's values (Default) and each platform's override, as Unity's tabs
+        inspectorrow::endTable();
         drawCookSettings(project, view);
+        inspectorrow::beginTable("##AudioMusicRows", ImGui::CalcTextSize("Beats per Bar").x);
 
         // -- tempo: beat 1 from the file's start, before the trims
         AudioImportSettings::Music& music = view.edited.music;
         const double bpmBefore = music.bpm;
-        dragField("BPM", music.bpm, 0.0, AudioImportSettings::BPM_MAX, music.bpm <= 0.0 ? "None" : "%.2f");
+        dragRow("BPM", music.bpm, 0.0, AudioImportSettings::BPM_MAX, music.bpm <= 0.0 ? "None" : "%.2f");
         // 0 is no tempo: a drag up from it starts at the lowest tempo, a drag down below that ends it
         if (music.bpm > 0.0 && music.bpm < AudioImportSettings::BPM_MIN) music.bpm = bpmBefore <= 0.0 ? AudioImportSettings::BPM_MIN : 0.0;
         if (music.bpm <= 0.0) music = AudioImportSettings::Music();
         ImGui::BeginDisabled(music.bpm <= 0.0);
-        ImGui::DragInt("Beats per Bar", &music.beatsPerBar, 0.05f, 1, AudioImportSettings::BEATS_PER_BAR_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
-        dragField("First Beat", music.firstBeatMs, 0.0, std::max(fileMs, 1.0), "%.1f ms");
+        settingRow("Beats per Bar", inspectorrow::Field::Number);
+        ImGui::DragInt("##Beats per Bar", &music.beatsPerBar, 0.05f, 1, AudioImportSettings::BEATS_PER_BAR_MAX, "%d", ImGuiSliderFlags_AlwaysClamp);
+        inspectornotes::answersTo("Beats per Bar");
+        dragRow("First Beat", music.firstBeatMs, 0.0, std::max(fileMs, 1.0), "%.1f ms");
         ImGui::EndDisabled();
+        inspectorrow::endTable();
 
         const bool detecting = view.detection && !view.detection->done;
+        responsive::Flow detect;
+        const char* detectLabel = detecting ? "Detecting..." : "Detect";
+        detect.nextButton(detectLabel);
         ImGui::BeginDisabled(detecting);
-        if (ImGui::Button(detecting ? "Detecting..." : "Detect")) startDetection(project, view);
+        if (ImGui::Button(detectLabel)) startDetection(project, view);
         ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Find the BPM and the first beat of the music in this file; nothing changes until Use");
         if (view.detection && view.detection->done) {
             const AudioMusicGrid::Grid& grid = view.detection->grid;
             if (!view.detection->error.empty()) {
-                ImGui::SameLine();
-                ImGui::TextColored(Theme::Colors::WarningText, "%s", view.detection->error.c_str());
+                inspectornotes::colored(Theme::Colors::WarningText, "%s", view.detection->error.c_str());
             } else if (grid.hasTempo()) {
-                ImGui::SameLine();
+                detect.nextButton("Use");
                 if (ImGui::Button("Use")) useGrid(project, view, grid.candidates[0]);
                 if (!grid.confident && grid.candidates.size() > 1) {
-                    ImGui::SameLine();
                     char alternative[64];
                     std::snprintf(alternative, sizeof(alternative), "Use %.2f BPM", grid.candidates[1].bpm);
+                    detect.nextButton(alternative);
                     if (ImGui::Button(alternative)) useGrid(project, view, grid.candidates[1]);
                 }
             }
@@ -706,25 +833,10 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
                 ImGui::PopTextWrapPos();
             }
         }
-
-        std::string problem;
-        const bool valid = view.edited.validate(problem);
-        if (!valid) ImGui::TextColored(Theme::Colors::WarningText, "%s", problem.c_str());
-        const bool changed = !(view.edited == view.stored);
-        ImGui::BeginDisabled(!changed || !valid);
-        if (ImGui::Button("Apply")) {
-            project->refreshAssetDatabase(true);
-            auto* command = new SetAssetMetaCmd(project, project->normalizeToProjectRelative(asset), AudioImportSettings::metaKey, view.edited.toYaml());
-            command->setNoMerge();
-            if (project->getProjectCommandHistory()->addCommand(command)) reloadSections(view);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Revert")) view.edited = view.stored;
-        ImGui::EndDisabled();
     }
 
     // -- Provenance
-    if (ImGui::CollapsingHeader("Provenance")) {
+    if (Theme::foldoutHeader("Provenance")) {
         const bool builtin = view.storedProvenance.values.contains("builtin");
         const bool readOnly = builtin && !view.editBuiltin;
         struct Field {
@@ -733,6 +845,7 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
         };
         const Field fields[] = {{"Licence", "licence"}, {"Licence URL", "licence_url"}, {"Author", "author"},
                                 {"Attribution", "attribution"}, {"Source", "source"}, {"URL", "url"}};
+        inspectorrow::beginTable("##AudioProvenanceRows", ImGui::CalcTextSize("Licence URL").x);
         for (const Field& field : fields) {
             std::string value = view.editedProvenance.text(field.key);
             if (textField(field.label, value, readOnly)) {
@@ -740,44 +853,25 @@ void editor::InspectorWindow::drawAudioClipAsset(const fs::path& asset) {
                 else view.editedProvenance.values[field.key] = value;
             }
         }
+        inspectorrow::endTable();
         if (builtin) {
             const nlohmann::json& source = view.storedProvenance.values["builtin"];
-            ImGui::TextDisabled("Built-in: %s %s", source.value("set", std::string()).c_str(), source.value("id", std::string()).c_str());
+            inspectornotes::dim("Built-in: %s %s", source.value("set", std::string()).c_str(), source.value("id", std::string()).c_str());
             if (readOnly && ImGui::SmallButton("Edit")) view.editBuiltin = true;
         }
-        const bool changed = view.editedProvenance.values != view.storedProvenance.values;
-        ImGui::BeginDisabled(!changed);
-        if (ImGui::Button("Apply##provenance")) {
-            project->refreshAssetDatabase(true);
-            auto* command = new SetAssetMetaCmd(project, project->normalizeToProjectRelative(asset), AudioProvenance::metaKey, view.editedProvenance.toYaml());
-            command->setNoMerge();
-            if (project->getProjectCommandHistory()->addCommand(command)) reloadSections(view);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Revert##provenance")) view.editedProvenance = view.storedProvenance;
-        ImGui::EndDisabled();
     }
 
     // -- Labels: edited in the Project window's Asset Labels; shown here
     if (analysis.item.is_object() && analysis.item.contains("labels")) {
         std::string labels;
         for (const nlohmann::json& label : analysis.item["labels"]) labels += (labels.empty() ? "" : ", ") + label.get<std::string>();
-        ImGui::TextDisabled("Labels: %s", labels.c_str());
+        inspectornotes::dim("Labels: %s", labels.c_str());
     }
+    importer::endBody();
 
-    // -- Audition
-    ImGui::Separator();
-    const bool auditioning = view.voice != 0 && AudioSystem::isInited() && AudioSystem::getSoloud().isValidVoiceHandle(view.voice);
-    if (ImGui::Button(auditioning ? ICON_FA_STOP " Stop" : ICON_FA_PLAY " Audition")) {
-        if (auditioning) {
-            stopAudition(view);
-        } else {
-            std::string error;
-            if (!startAudition(project, view, numbers.momentaryMax, error)) Backend::getApp().registerAlert("Audition", error);
-        }
+    switch (importer::footer(hasUnappliedEdits(view), valid, waits)) {
+        case importer::Footer::Revert: revertEdits(view); break;
+        case importer::Footer::Apply: applyEdits(project, view); break;
+        case importer::Footer::None: break;
     }
-    ImGui::SameLine();
-    ImGui::Checkbox("Match Loudness", &view.matchLoudness);
-    // the button follows the voice to its end
-    if (auditioning) getEditorHost().enqueueMainThreadTask([]() {});
 }

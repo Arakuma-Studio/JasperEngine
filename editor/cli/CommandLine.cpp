@@ -16,6 +16,7 @@
 #include "CommandLine.h"
 #include "log/Logger.h"
 #include "io/AtomicFile.h"
+#include "io/FileData.h"
 #include "navigation/NavigationFindings.h"
 #include "util/FileUtils.h"
 
@@ -2219,7 +2220,8 @@ void printCheckUsage(const std::string& commandName) {
         << "      --ui                 HTML/CSS UI documents: the compatibility diagnostics (dropped or rewritten\n"
         << "                           constructs, missing or remote files) with file:line:col, code and fix.\n"
         << "      --textures           Textures: import problems (a reference that does not fit the texture's\n"
-        << "                           type, a size block formats cannot take, a format the data does not fit)\n"
+        << "                           type, a size block formats cannot take, a format the data does not fit,\n"
+        << "                           an .hdr or .exr whose stored settings have no type)\n"
         << "                           and synthesized textures (PNGs with a jasper.synthesis recipe) whose\n"
         << "                           sources changed or went missing since (regenerate them).\n"
         << "      --anims              Animation clips (.anim): the format, with line:col for JSON errors and the\n"
@@ -3066,8 +3068,11 @@ VideoCheck checkVideoPlayers(const fs::path& root) {
                 }
                 continue;
             }
-            const fs::path video = fs::path(value).is_absolute() ? jasperengine::editor::FileUtils::pathFromUtf8(value) : (assets / jasperengine::editor::FileUtils::pathFromUtf8(value)).lexically_normal();
+            fs::path video = fs::path(value).is_absolute() ? jasperengine::editor::FileUtils::pathFromUtf8(value) : (assets / jasperengine::editor::FileUtils::pathFromUtf8(value)).lexically_normal();
             std::error_code ec;
+            // "assets/video/a.webm" plays as "video/a.webm" (VideoSourceFactory::create)
+            if (const std::string stripped = jasperengine::FileData::withoutAssetsFolder(value); !stripped.empty() && !fs::is_regular_file(video, ec))
+                video = (assets / jasperengine::editor::FileUtils::pathFromUtf8(stripped)).lexically_normal();
             if (!fs::is_regular_file(video, ec)) {
                 check.findings.push_back({"videos", rel, 0, 0, "warning", "a Video Player's " + std::string(url ? "url" : "clip") + " '" + value +
                                           "' is not in the project", "video-missing"});

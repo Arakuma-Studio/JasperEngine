@@ -114,13 +114,15 @@ loaded a model in the background while that file exists, so what else loads the 
 committed while that file exists, up to 60 s, after removing `<path>.armed`; with `<path>.cancel` it holds until a cancel of the
 thumbnail work begins, then commits twice, as a step whose warmup committed first does (`test_model_texture_bind.py`).
 `JASPER_TEST_JOB_HOLD=<project-relative file>` keeps a VAT bake, a texture synthesis and a sprite atlas build from finishing while that file exists, so a test cancels one or outlasts a timeout on any machine (`test_bake_vertex_animation.py`, `test_synthesize_texture_tool.py`, `test_sprite_atlas.py`).
+`JASPER_TEST_TEXTURE_COOK_HOLD=<project-relative file>` keeps the editor's texture cooks at work while that file exists (`test_recorder_integrity.py`).
 `JASPER_TEST_TRANSITION_TWIN_SKEW=<coverage>` shifts the CPU evaluation a transition capture's `transition_edges` compares the frames with, for the lint's red path (`tools/mcp/tests/test_contact_sheet.py`).
 `JASPER_TEST_STAGING_HOLD=<path>` holds a Project Hub import or template copy with part of its files in
 its staging folder while that file exists, after creating `<path>.held`: the tests kill the editor
 there (`CrashLeftovers.*` in `editor/tests/hub/HubTest.cpp`, `tools/mcp/tests/test_crash_leftovers.py`).
 `JASPER_UI_LAYOUT_AUDIT=<file>` has the editor write, each time they change, the layout findings of its last frame
-(`editor/util/UiLayoutAudit.h`): text drawn over other text, text cut off by its box and labels wider than their
-widget, read from the frame's glyphs and ImGui's label hooks; a UI sweep opens each surface at several UI scales and
+(`editor/util/UiLayoutAudit.h`): text drawn over other text, text cut off by its box, labels wider than their
+widget, values cut to their field, widgets past their panel's or column's edge and windows off the screen, read from the
+frame's glyphs and ImGui's hooks (the first report is written even when it is clean: no file means it did not run); a UI sweep opens each surface at several UI scales and
 window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAuditTest.cpp`).
 
 ### HTML UI, MCP, smoke, web
@@ -1979,7 +1981,8 @@ it; the next run's `changes` reads it.
   is never read as a build error: a passing test that prints an expected `error: ...` is no failure.
 - **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
   `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
-  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), saved when the test fails on the
+  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the `*_diff.png` and
+  `*_actual.png` the test wrote to its scratch directory when an image comparison failed, saved when the test fails on the
   file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
   The comment names them under the failure. Its excerpt leaves out the lines the audio backends print on a
   runner with no sound card (ALSA, JACK: `tools/ci/report.py` `AUDIO_NOISE_RE`, one line counts them) and,
@@ -2073,8 +2076,11 @@ PR or in the queue, about 100 in the nightly).
   builder), which the run's jobs share; elsewhere on a `docker-container` builder of the job's own
   (the `docker` driver cannot read a registry cache).
   `images.yml` pushes zstd layers, which unpack about 4 times as fast as gzip (Docker 23 or later
-  pulls them; `JASPER_DOCKER_IMAGE=<ref>` needs one locally); tags pushed before that stay gzip until
-  the weekly rebuild.
+  pulls them; `JASPER_DOCKER_IMAGE=<ref>` needs one locally).
+  A published tag is never replaced: the weekly rebuild shows base image and apt drift and goes to
+  `:latest` only. One tag with two compiler packages made every ccache entry miss on the machines that
+  pulled the newer one. The next change of `docker/` takes the updates in, under a new tag; for an
+  urgent one, run `images.yml` by hand with `replace`.
 - **Editor install** (artifact `editor-install`, from `linux` to `mcp` and `smoke`; the nightly's
   `nightly-editor-install`): `tools/ci/editor_install.sh pack` leaves out the folders the install copies
   unchanged from the checkout (the Title Art HDRIs, fonts and thumbnails, the sound library: half the

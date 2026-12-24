@@ -6,6 +6,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
+#include "util/Responsive.h"
 #include "animation/AnimationClipDocument.h"
 #include "animation/ClipConverters.h"
 #include "animation/ModelSubClips.h"
@@ -74,14 +75,17 @@ void HumanoidConvertDialog::draw(Project* project){
     if (!EditorModal::begin("Convert to Humanoid Clip###HumanoidConvert", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
     EditorModal::message("Convert " + s.source + " to a humanoid clip.");
     EditorModal::error(s.error);
-    ImGui::TextUnformatted(s.source.c_str());
-    ImGui::TextColored(Theme::Colors::SubtleText, "A humanoid clip plays on any humanoid character (its rotations are relative to\n"
+    const float content = std::min(responsive::em(30.0f), ImGui::GetMainViewport()->WorkSize.x - responsive::em(3.0f));
+    const float field = content - ImGui::GetStyle().ItemInnerSpacing.x - ImGui::CalcTextSize("Source model").x;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + content);
+    responsive::pathText(s.source.c_str(), content);
+    ImGui::TextColored(Theme::Colors::SubtleText, "A humanoid clip plays on any humanoid character (its rotations are relative to "
                        "the neutral pose of the rig it was made on).");
-    ImGui::SetNextItemWidth(Theme::dpi(360.0f));
+    ImGui::SetNextItemWidth(field);
     EditorModal::pathField("model", s.model, sizeof(s.model));
-    ImGui::InputText("Source model", s.model, sizeof(s.model));
+    ImGui::InputTextWithHint("Source model", "models/character.gltf", s.model, sizeof(s.model));
     ImGui::SetItemTooltip("The model (asset-relative .gltf / .glb / .fbx) whose rig the clip was made on; its .humanoid Avatar applies");
-    ImGui::SetNextItemWidth(Theme::dpi(360.0f));
+    ImGui::SetNextItemWidth(field);
     EditorModal::pathField("output", s.output, sizeof(s.output));
     ImGui::InputText("Output", s.output, sizeof(s.output));
     ImGui::SetItemTooltip("The new .anim (project-relative)");
@@ -90,6 +94,7 @@ void HumanoidConvertDialog::draw(Project* project){
         ImGui::SetItemTooltip("The Animation Player entry plays the new clip (one scene undo step with the file)");
     }
     if (!s.error.empty()) ImGui::TextColored(Theme::Colors::ErrorText, "%s", s.error.c_str());
+    ImGui::PopTextWrapPos();
     ImGui::BeginDisabled(s.model[0] == '\0' || s.output[0] == '\0');
     if (EditorModal::button("Convert", "ok")){
         ClipActionResult result;
@@ -104,6 +109,9 @@ void HumanoidConvertDialog::draw(Project* project){
         }
     }
     ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) && (s.model[0] == '\0' || s.output[0] == '\0')){
+        ImGui::SetTooltip("%s", s.model[0] == '\0' ? "Type the model the clip was made on" : "Type the file to write");
+    }
     ImGui::SameLine();
     if (EditorModal::button("Cancel", "cancel")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();

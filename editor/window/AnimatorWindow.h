@@ -71,6 +71,8 @@ namespace jasperengine::editor{
         bool isOpen() const { return windowOpen; }
         bool isFocused() const { return windowFocused; }
         void requestFocus();
+        // Frame Selected: the graph's view on the selected states, all without a selection
+        void frameSelected();
 
         // the window on a controller (and an Animator using it when entity is set)
         void openController(const std::string& path, uint32_t sceneId, Entity entity);
@@ -121,6 +123,7 @@ namespace jasperengine::editor{
         bool renameState(const std::string& from, const std::string& to);
         bool renameParameter(const std::string& from, const std::string& to);
         bool removeParameter(const std::string& name);
+        bool moveParameter(int from, int to);
         bool renameLayer(int index, const std::string& name);
         bool moveLayer(int from, int to);
         bool removeLayer(int index);
@@ -207,6 +210,17 @@ namespace jasperengine::editor{
         int inspectorFrame = -10;
         GraphCanvas canvas;
         int leftTab = 0;
+        bool leftTabRequested = false;
+        // the Layers / Parameters pane: beside the graph, over it, or a tab each in a narrow window
+        // (AnimationUiSettings keeps its share and whether it shows)
+        static constexpr float DEFAULT_PANE_SHARE = 0.22f;
+        float paneShare = DEFAULT_PANE_SHARE;
+        int narrowTab = 1;
+        bool paneShown = true;
+        bool paneLoaded = false;
+        bool frameRequest = false;
+        char parameterSearch[64] = {};
+        char stateSearch[64] = {};
         std::string status;
         uint64_t documentRevision = 0;
         ImVec2 contextPosition;
@@ -253,6 +267,12 @@ namespace jasperengine::editor{
         bool editable() const;
 
         void drawToolbar();
+        void drawEmptyState();
+        void openControllerDialog();
+        // a new .controller in Assets, assigned to the window's Animator (one step each)
+        bool createController();
+        void drawPane();
+        void drawFindState(const anim::ControllerDef& def);
         void drawProblems();
         void drawLayers();
         void drawParameters();

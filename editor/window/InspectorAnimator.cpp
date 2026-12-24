@@ -8,6 +8,9 @@
 // transform paths) and an Animation Montage (clip, slot, blends, the section bar, events).
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "Backend.h"
@@ -114,10 +117,10 @@ namespace{
         ImGui::PopStyleColor();
     }
 
-    void warningText(const std::string& text){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION);
-        ImGui::SameLine();
-        ImGui::TextWrapped("%s", text.c_str());
+    // a problem of a controller, placed by the names its author gave (its file's keys otherwise)
+    std::string problemText(const ClipWarning& warning, const anim::ControllerDef* def){
+        const std::string place = def ? animlayersui::controllerPlace(*def, warning.path) : warning.path;
+        return place.empty() ? warning.message : place + ": " + warning.message;
     }
 
     bool isAncestorOrSelf(Scene* scene, Entity ancestor, Entity entity){
@@ -178,19 +181,27 @@ void editor::InspectorWindow::drawAnimatorLive(const anim::AnimatorDebugSnapshot
     const ImVec4 warning(1.0f, 0.55f, 0.25f, 1.0f);
     if (!snapshot.ik.empty()){
         ImGui::SeparatorText("IK (live)");
-        if (ImGui::BeginTable("##animator_ik_live", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)){
+        const float room = ImGui::GetContentRegionAvail().x;
+        if (ImGui::BeginTable("##animator_ik_live", 5, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg | ImGuiTableFlags_Hideable)){
             ImGui::TableSetupColumn("Constraint");
             ImGui::TableSetupColumn(anim::findAnimatorDebugField("weight")->label);
             ImGui::TableSetupColumn(anim::findAnimatorDebugField("reach_error_mm")->label);
             ImGui::TableSetupColumn("State");
             ImGui::TableSetupColumn("");
+            // in a narrow Inspector the detail goes on a line of its own under the row; narrower, the
+            // state leaves too: the row's tooltip has it
+            const bool beside = room >= responsive::em(26.0f);
+            ImGui::TableSetColumnEnabled(4, beside);
+            ImGui::TableSetColumnEnabled(3, room >= responsive::em(19.0f));
             ImGui::TableHeadersRow();
             for (size_t i = 0; i < snapshot.ik.size(); i++){
                 const anim::AnimatorDebugIK& ik = snapshot.ik[i];
                 const std::string n = std::to_string(i);
                 ImGui::TableNextRow();
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(i % 2 ? ImGuiCol_TableRowBgAlt : ImGuiCol_TableRowBg));
                 ImGui::TableSetColumnIndex(0);
                 cell(ik.name + "  " + anim::animatorIKTypeLabel(ik.type), "ik_name_" + n);
+                ImGui::SetItemTooltip("%s: %s", ik.name.c_str(), anim::animatorIKStateLabel(ik).c_str());
                 ImGui::TableSetColumnIndex(1);
                 cell(anim::formatAnimatorDebugField("weight", ik.weight), "ik_weight_" + n);
                 ImGui::TableSetColumnIndex(2);
@@ -198,12 +209,23 @@ void editor::InspectorWindow::drawAnimatorLive(const anim::AnimatorDebugSnapshot
                 cell(anim::formatAnimatorDebugField("reach_error_mm", ik.reachErrorMm), "ik_reach_" + n, missed ? &warning : nullptr);
                 ImGui::TableSetColumnIndex(3);
                 cell(anim::animatorIKStateLabel(ik), "ik_state_" + n);
-                ImGui::TableSetColumnIndex(4);
-                if (ik.type == AnimatorIKType::FootIK){
-                    cell(std::string(anim::findAnimatorDebugField("pelvis_offset_mm")->label) + " " + anim::formatAnimatorDebugField("pelvis_offset_mm", ik.pelvisOffsetMm), "ik_detail_" + n);
-                }else if (ik.type == AnimatorIKType::FootLock && ik.locked){
-                    cell(std::string(anim::findAnimatorDebugField("lock_drift_mm")->label) + " " + anim::formatAnimatorDebugField("lock_drift_mm", ik.lockDriftMm), "ik_detail_" + n);
+                const char* detail = ik.type == AnimatorIKType::FootIK ? "pelvis_offset_mm"
+                                   : ik.type == AnimatorIKType::FootLock && ik.locked ? "lock_drift_mm" : nullptr;
+                if (!detail) continue;
+                const std::string text = std::string(anim::findAnimatorDebugField(detail)->label) + " " +
+                                         anim::formatAnimatorDebugField(detail, ik.type == AnimatorIKType::FootIK ? ik.pelvisOffsetMm : ik.lockDriftMm);
+                if (beside){
+                    ImGui::TableSetColumnIndex(4);
+                    cell(text, "ik_detail_" + n);
+                    continue;
                 }
+                ImGui::TableNextRow();
+                ImGui::TableSetColumnIndex(0);
+                // across the columns, in the row's own stripe
+                ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(i % 2 ? ImGuiCol_TableRowBgAlt : ImGuiCol_TableRowBg));
+                ImGui::TablePushBackgroundChannel();
+                cell(text, "ik_detail_" + n);
+                ImGui::TablePopBackgroundChannel();
             }
             ImGui::EndTable();
         }
@@ -221,7 +243,7 @@ void editor::InspectorWindow::drawAnimatorLive(const anim::AnimatorDebugSnapshot
             field("slide_mm_s", snapshot.slideMmS, "rm_slide", snapshot.sliding ? &warning : nullptr);
             if (snapshot.sliding) ImGui::SetItemTooltip("A foot in contact moves faster than %.0f mm/s: match the move speed to Foot Speed, or add a Foot Lock", anim::kAnimatorSlideWarningMmS);
         }else{
-            ImGui::TextDisabled("Foot contact: none (no Foot IK or Foot Lock constraint)");
+            inspectornotes::dim("Foot contact: none (no Foot IK or Foot Lock constraint)");
         }
     }
 }
@@ -241,18 +263,21 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
 
     // the controller: open it, or make one
     const float width = ImGui::GetContentRegionAvail().x;
-    const float half = (width - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    AnimationPlayerComponent* player = scene->findComponent<AnimationPlayerComponent>(entity);
+    const char* newLabel = player && !player->clips.empty() ? ICON_FA_PLUS " New from Player" : ICON_FA_PLUS " New Controller";
+    const char* const buttons[] = {ICON_FA_DIAGRAM_PROJECT " Open Animator", newLabel};
+    // side by side, or a line each when a label would not fit
+    const float half = textfit::equalButtonWidth(buttons, 2);
     ImGui::BeginDisabled(!hooks.openController || animator->controller.path.empty());
-    if (ImGui::Button(ICON_FA_DIAGRAM_PROJECT " Open Animator", ImVec2(half, 0))){
+    if (ImGui::Button(ICON_FA_DIAGRAM_PROJECT " Open Animator", ImVec2(half > 0.0f ? half : width, 0))){
         hooks.openController(project, sceneProject->id, entity, animator->controller.path);
     }
     ImGui::EndDisabled();
     UIProbe::item("animator.openWindow");
     ImGui::SetItemTooltip("Edit the controller in Window > Animation > Animator (it follows this Animator)");
-    ImGui::SameLine();
-    AnimationPlayerComponent* player = scene->findComponent<AnimationPlayerComponent>(entity);
+    if (half > 0.0f) ImGui::SameLine();
     ImGui::BeginDisabled(!stopped);
-    if (ImGui::Button(player && !player->clips.empty() ? ICON_FA_PLUS " New from Player" : ICON_FA_PLUS " New Controller", ImVec2(half, 0))){
+    if (ImGui::Button(newLabel, ImVec2(half > 0.0f ? half : width, 0))){
         // a .controller in Assets (one project step) assigned to the Animator (one scene step)
         std::string error;
         const std::string path = uniqueAssetPath(project, scene->getEntityName(entity), ".controller");
@@ -288,11 +313,11 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
         std::shared_ptr<const PoseRigInfo> rig;
         if (!modelComponent.filename.empty()) rig = PoseRigProvider::forModelFile(project, project->resolveAssetPath(modelComponent.filename));
         if (rig && rig->rig){
-            ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), ICON_FA_CHECK);
+            inspectornotes::colored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), ICON_FA_CHECK);
             ImGui::SameLine();
             ImGui::TextWrapped("Humanoid (%s)", fs::path(modelComponent.filename).filename().string().c_str());
         }else{
-            ImGui::TextDisabled("Generic%s%s", rig && !rig->error.empty() ? ": " : "", rig ? rig->error.c_str() : "");
+            inspectornotes::dim("Generic%s%s", rig && !rig->error.empty() ? ": " : "", rig ? rig->error.c_str() : "");
         }
         ImGui::BeginDisabled(!hooks.configureAvatar || !stopped);
         if (ImGui::Button(ICON_FA_PERSON " Configure Avatar...", ImVec2(width, 0))){
@@ -304,12 +329,19 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
     }
 
     // problems and the running states
+    auto drawDiagnostics = [&](const std::vector<ClipWarning>& diagnostics){
+        if (diagnostics.empty()) return;
+        std::string openError;
+        std::shared_ptr<AnimatorAssetDocument> document = AnimatorAssetDocument::open(project, animator->controller.path, &openError);
+        const bool named = document && document->loadError().empty();
+        for (const ClipWarning& warning : diagnostics) inspectornotes::warning(problemText(warning, named ? &document->controller() : nullptr));
+    };
     if (animator->runtime){
         const anim::AnimatorInstance& runtime = *animator->runtime;
-        if (!runtime.controllerError.empty()) warningText(runtime.controllerError);
-        if (!runtime.bindError.empty()) warningText(runtime.bindError);
+        if (!runtime.controllerError.empty()) inspectornotes::warning(runtime.controllerError);
+        if (!runtime.bindError.empty()) inspectornotes::warning(runtime.bindError);
         if (runtime.controller){
-            for (const ClipWarning& warning : runtime.controller->diagnostics) warningText(warning.path.empty() ? warning.message : warning.path + ": " + warning.message);
+            drawDiagnostics(runtime.controller->diagnostics);
         }
         // Mesh Space Rotation (docs/specs/mesh-space-rotation.md R29): proposed on the bound rig,
         // never turned on but by Fix (one undo step on the controller asset)
@@ -320,7 +352,7 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
                                                             meshSpaceWarnings(document->controller(), runtime) : std::vector<anim::MeshSpaceWarning>();
             for (const anim::MeshSpaceWarning& warning : meshSpace){
                 ImGui::PushID(warning.layer);
-                warningText(warning.message);
+                inspectornotes::warning(warning.message);
                 if (ImGui::Button("Fix")){
                     anim::ControllerDef def = document->controller();
                     anim::LayerDef& layer = def.layers[(size_t)warning.layer];
@@ -340,10 +372,10 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
                 if (runtime.isInTransition((int)l)){
                     line += "  " ICON_FA_ARROW_RIGHT " " + runtime.nextState((int)l).fullPath;
                 }
-                ImGui::TextUnformatted(line.c_str());
+                ImGui::TextWrapped("%s", line.c_str());
             }
             if (const anim::AnimatorMontageRun* montage = runtime.activeMontage()){
-                ImGui::Text(ICON_FA_FILM " %s  %.2f s", fs::path(montage->path).filename().string().c_str(), montage->time);
+                ImGui::TextWrapped(ICON_FA_FILM " %s  %.2f s", fs::path(montage->path).filename().string().c_str(), montage->time);
             }
         }
         const bool previewed = PreviewOwner::ownerOf(sceneProject->id, entity).token != 0;
@@ -355,8 +387,8 @@ void editor::InspectorWindow::drawAnimatorComponent(ComponentType cpType, SceneP
     }else if (!animator->controller.path.empty() && stopped){
         std::string error;
         std::shared_ptr<const anim::CompiledController> compiled = AnimatorAssetPool::controller(animator->controller.path, &error);
-        if (!compiled) warningText(error);
-        else for (const ClipWarning& warning : compiled->diagnostics) warningText(warning.path.empty() ? warning.message : warning.path + ": " + warning.message);
+        if (!compiled) inspectornotes::warning(error);
+        else drawDiagnostics(compiled->diagnostics);
     }
     if (disabled) ImGui::BeginDisabled(true);
 }
@@ -380,7 +412,8 @@ bool editor::InspectorWindow::drawAnimatorAsset(const fs::path& asset){
         errorText(document->loadError());
         return true;
     }
-    for (const ClipWarning& warning : document->warnings()) warningText(warning.path.empty() ? warning.message : warning.path + ": " + warning.message);
+    for (const ClipWarning& warning : document->warnings())
+        inspectornotes::warning(problemText(warning, kind == AnimatorAssetDocument::Kind::Controller ? &document->controller() : nullptr));
     if (kind == AnimatorAssetDocument::Kind::Controller) drawControllerAsset(document);
     else if (kind == AnimatorAssetDocument::Kind::Mask) drawMaskAsset(document);
     else drawMontageAsset(document);
@@ -391,7 +424,7 @@ bool editor::InspectorWindow::drawAnimatorAsset(const fs::path& asset){
 void editor::InspectorWindow::drawControllerAsset(const std::shared_ptr<AnimatorAssetDocument>& document){
     const anim::ControllerDef& def = document->controller();
     if (document->converted()){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_CIRCLE_INFO " %s", document->dialect() == anim::AnimatorFileDialect::UpstreamVersion1 ?
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_CIRCLE_INFO " %s", document->dialect() == anim::AnimatorFileDialect::UpstreamVersion1 ?
                            "Upstream's version 1 controller: read converted, the next edit saves it as version 2" :
                            "A version 1 controller: read converted, the next edit saves it as version 2");
     }
@@ -404,9 +437,10 @@ void editor::InspectorWindow::drawControllerAsset(const std::shared_ptr<Animator
     UIProbe::item("asset.controller.open");
 
     ImGui::SeparatorText("Parameters");
-    if (def.parameters.empty()) ImGui::TextDisabled("(none)");
+    if (def.parameters.empty()) inspectornotes::dim("(none)");
     for (const anim::ParameterDef& p : def.parameters){
-        ImGui::BulletText("%s  %s", p.name.c_str(), anim::parameterTypeName(p.type));
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s  %s", p.name.c_str(), anim::parameterTypeName(p.type));
     }
     ImGui::SeparatorText("Layers");
     std::function<size_t(const anim::StateMachineDef&)> count = [&](const anim::StateMachineDef& m){
@@ -415,7 +449,8 @@ void editor::InspectorWindow::drawControllerAsset(const std::shared_ptr<Animator
         return n;
     };
     for (const anim::LayerDef& layer : def.layers){
-        ImGui::BulletText("%s  %zu state(s)  %s%s%s", layer.name.c_str(), count(layer.machine), anim::layerBlendingName(layer.blending),
+        ImGui::Bullet();
+        ImGui::TextWrapped("%s  %zu state(s)  %s%s%s", layer.name.c_str(), count(layer.machine), anim::layerBlendingName(layer.blending),
                           layer.mask.path.empty() ? "" : "  mask ", layer.mask.path.c_str());
     }
     // the validation (unknown or mistyped parameters, missing targets, clips that do not load,
@@ -431,10 +466,10 @@ void editor::InspectorWindow::drawControllerAsset(const std::shared_ptr<Animator
     });
     ImGui::SeparatorText("Problems");
     if (problems.empty()){
-        ImGui::TextColored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), ICON_FA_CHECK " None");
+        inspectornotes::colored(ImVec4(0.45f, 0.85f, 0.45f, 1.0f), ICON_FA_CHECK " None");
     }else{
         UIProbe::item("asset.controller.problems");
-        for (const ClipWarning& warning : problems) warningText(warning.path.empty() ? warning.message : warning.path + ": " + warning.message);
+        for (const ClipWarning& warning : problems) inspectornotes::warning(problemText(warning, &def));
     }
     drawAnimatorAssetUsers(document->projectPath(), false);
 }
@@ -444,7 +479,7 @@ void editor::InspectorWindow::drawMaskAsset(const std::shared_ptr<AnimatorAssetD
     bool changed = false;
     std::string undo = "Edit Avatar Mask";
     if (document->converted()){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_CIRCLE_INFO " %s", document->dialect() == anim::AnimatorFileDialect::UpstreamVersion1 ?
+        inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_CIRCLE_INFO " %s", document->dialect() == anim::AnimatorFileDialect::UpstreamVersion1 ?
                            "Upstream's version 1 mask: read converted, the next edit saves it as version 2" :
                            "A version 1 mask: read converted, the next edit saves it as version 2");
     }
@@ -528,14 +563,18 @@ void editor::InspectorWindow::drawMaskAsset(const std::shared_ptr<AnimatorAssetD
         ImGui::EndTable();
     }
     bool rootHierarchy = mask.rootHierarchy;
-    if (ImGui::Checkbox("Root covers the hierarchy above the hips", &rootHierarchy)){
+    const bool rootChanged = ImGui::Checkbox("##mask_root_hierarchy", &rootHierarchy);
+    inspectornotes::answersTo("Root covers the hierarchy above the hips");
+    UIProbe::item("asset.mask.rootHierarchy");
+    ImGui::SetItemTooltip("On: the masked GameObject and the transforms between it and the hips (an armature) take the Root weight; "
+                          "off: they take the default. Root motion always takes the Root weight.");
+    ImGui::SameLine();
+    ImGui::TextWrapped("Root covers the hierarchy above the hips");
+    if (rootChanged){
         mask.rootHierarchy = rootHierarchy;
         changed = true;
         undo = "Mask Root Hierarchy";
     }
-    UIProbe::item("asset.mask.rootHierarchy");
-    ImGui::SetItemTooltip("On: the masked GameObject and the transforms between it and the hips (an armature) take the Root weight "
-                          "(upstream's rule); off: they take the default. Root motion always takes the Root weight.");
     if (mask.usesHumanoid() && ImGui::SmallButton("Unset Every Part##mask_unset_parts")){
         for (std::optional<float>& part : mask.bodyParts) part.reset();
         changed = true;
@@ -544,18 +583,19 @@ void editor::InspectorWindow::drawMaskAsset(const std::shared_ptr<AnimatorAssetD
 
     // the transform paths: every node of the preview model, ticked, weighted, with children
     ImGui::SeparatorText("Transforms");
-    ImGui::TextDisabled("Paths below the masked GameObject; a listed path counts with its weight (its descendants too with Children), "
+    inspectornotes::dim("Paths below the masked GameObject; a listed path counts with its weight (its descendants too with Children), "
                         "the others follow the body parts and the default.");
     char buffer[512];
     std::snprintf(buffer, sizeof(buffer), "%s", mask.previewModel.c_str());
     ImGui::SetNextItemWidth(-1);
-    if (ImGui::InputTextWithHint("##mask_model", "Preview model: drop a model or prefab to list its nodes", buffer, sizeof(buffer),
+    if (ImGui::InputTextWithHint("##mask_model", "Drop a model to list its nodes", buffer, sizeof(buffer),
                                  ImGuiInputTextFlags_EnterReturnsTrue)){
         mask.previewModel = buffer;
         changed = true;
         undo = "Mask Preview Model";
     }
     UIProbe::item("asset.mask.previewModel");
+    ImGui::SetItemTooltip("Preview model: a model or a prefab whose nodes are listed below");
     if (ImGui::BeginDragDropTarget()){
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")){
             std::vector<std::string> dropped = Util::getStringsFromPayload(payload);
@@ -575,9 +615,9 @@ void editor::InspectorWindow::drawMaskAsset(const std::shared_ptr<AnimatorAssetD
             for (const std::string& path : preview.paths){
                 if (std::find(paths.begin(), paths.end(), path) == paths.end()) paths.push_back(path);
             }
-            if (mask.usesHumanoid() && !preview.humanoid.valid) warningText("Not humanoid (" + preview.humanoid.error + "): the body parts do not apply to it");
+            if (mask.usesHumanoid() && !preview.humanoid.valid) inspectornotes::warning("Not humanoid (" + preview.humanoid.error + "): the body parts do not apply to it");
         }else{
-            warningText(preview.error);
+            inspectornotes::warning(preview.error);
         }
     }
     std::sort(paths.begin(), paths.end());
@@ -585,7 +625,7 @@ void editor::InspectorWindow::drawMaskAsset(const std::shared_ptr<AnimatorAssetD
                           ImVec2(0, std::min(Theme::dpi(320.0f), ImGui::GetFrameHeightWithSpacing() * (float)(paths.size() + 1))))){
         ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
         ImGui::TableSetupColumn("Path");
-        ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(70.0f));
+        ImGui::TableSetupColumn("Weight", ImGuiTableColumnFlags_WidthFixed, responsive::em(4.5f));
         ImGui::TableSetupColumn("Children", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
         for (size_t i = 0; i < paths.size(); i++){
             ImGui::PushID((int)i);
@@ -603,9 +643,9 @@ void editor::InspectorWindow::drawMaskAsset(const std::shared_ptr<AnimatorAssetD
             ImGui::SetItemTooltip("Shift-click: the path and everything below it");
             ImGui::TableNextColumn();
             const size_t depth = (size_t)std::count(paths[i].begin(), paths[i].end(), '/');
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (float)depth * ImGui::GetStyle().IndentSpacing * 0.5f);
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::min((float)depth * ImGui::GetStyle().IndentSpacing * 0.5f, ImGui::GetContentRegionAvail().x * 0.4f));
             const size_t slash = paths[i].rfind('/');
-            ImGui::TextUnformatted(slash == std::string::npos ? paths[i].c_str() : paths[i].c_str() + slash + 1);
+            textfit::text(slash == std::string::npos ? paths[i].c_str() : paths[i].c_str() + slash + 1);
             ImGui::SetItemTooltip("%s", paths[i].c_str());
             ImGui::TableNextColumn();
             if (index >= 0){
@@ -640,7 +680,7 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
     const float label = getLabelSize("Blend Out Ease");
 
     beginTable(ComponentType::AnimatorComponent, label, "montage_asset");
-    propertyHeader("Clip");
+    propertyHeader("Clip", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text));
     char clip[512];
     std::snprintf(clip, sizeof(clip), "%s", montage.clip.path.c_str());
     ImGui::SetNextItemWidth(-1);
@@ -664,7 +704,7 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
         ImGui::EndDragDropTarget();
     }
     ImGui::SetItemTooltip("An .anim or a model clip (model.gltf#Attack); drop an .anim from the Project window");
-    propertyHeader("Slot");
+    propertyHeader("Slot", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text));
     char slot[128];
     std::snprintf(slot, sizeof(slot), "%s", montage.slot.c_str());
     ImGui::SetNextItemWidth(-1);
@@ -674,7 +714,7 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
         undo = "Set Montage Slot";
     }
     ImGui::SetItemTooltip("The controller layer whose Montage Slot is this plays it (Default: the base layer)");
-    propertyHeader("Rate");
+    propertyHeader("Rate", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Number));
     ImGui::SetNextItemWidth(-1);
     if (ImGui::DragFloat("##montage_rate", &montage.rate, 0.01f, 0.01f, 10.0f, "%.2f")){ changed = true; undo = "Set Montage Rate"; }
     // the ease names a montage blend takes (AnimationClipIO's easeName table)
@@ -684,13 +724,13 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
         "expo_in", "expo_out", "expo_in_out", "circ_in", "circ_out", "circ_in_out", "elastic_in", "elastic_out", "elastic_in_out",
         "back_in", "back_out", "back_in_out", "bounce_in", "bounce_out", "bounce_in_out"};
     auto blendRows = [&](const char* title, anim::MontageBlendDef& blend){
-        propertyHeader(std::string(title) + " Time");
+        propertyHeader(std::string(title) + " Time", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Number));
         ImGui::SetNextItemWidth(-1);
         if (ImGui::DragFloat((std::string("##") + title + "_time").c_str(), &blend.time, 0.01f, 0.0f, 10.0f, "%.2f s")){
             changed = true;
             undo = std::string("Set ") + title;
         }
-        propertyHeader(std::string(title) + " Ease");
+        propertyHeader(std::string(title) + " Ease", -1, false, false, false, inspectorrow::need(inspectorrow::Field::Text));
         ImGui::SetNextItemWidth(-1);
         if (ImGui::BeginCombo((std::string("##") + title + "_ease").c_str(), blend.ease.c_str())){
             for (const char* name : eases){
@@ -713,7 +753,7 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
         std::string error;
         std::shared_ptr<const AnimationClip> loaded = AnimationClipPool::getOrLoad(montage.clip.path, &error);
         if (loaded) length = loaded->getLength();
-        else warningText(error);
+        else inspectornotes::warning(error);
     }
     ImGui::SeparatorText("Sections");
     if (length > 0.0f && !montage.sections.empty()){
@@ -729,15 +769,16 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
             const ImVec2 b(origin.x + end * barWidth, origin.y + barHeight);
             list->AddRectFilled(a, b, colors[i % 4]);
             list->PushClipRect(a, b, true);
-            list->AddText(ImVec2(a.x + 4.0f, a.y + ImGui::GetStyle().FramePadding.y), IM_COL32(235, 235, 235, 255), montage.sections[i].name.c_str());
+            list->AddText(ImVec2(a.x + Theme::dpi(4.0f), a.y + ImGui::GetStyle().FramePadding.y), IM_COL32(235, 235, 235, 255), montage.sections[i].name.c_str());
             list->PopClipRect();
         }
         for (const anim::MontageEventDef& event : montage.events){
             const float x = origin.x + std::clamp(event.time / length, 0.0f, 1.0f) * barWidth;
-            list->AddTriangleFilled(ImVec2(x - 4.0f, origin.y + barHeight + 7.0f), ImVec2(x + 4.0f, origin.y + barHeight + 7.0f),
+            const float mark = Theme::dpi(4.0f);
+            list->AddTriangleFilled(ImVec2(x - mark, origin.y + barHeight + mark * 1.75f), ImVec2(x + mark, origin.y + barHeight + mark * 1.75f),
                                     ImVec2(x, origin.y + barHeight), IM_COL32(230, 200, 80, 255));
         }
-        ImGui::Dummy(ImVec2(barWidth, barHeight + 8.0f));
+        ImGui::Dummy(ImVec2(barWidth, barHeight + Theme::dpi(8.0f)));
         ImGui::SetItemTooltip("%.2f s", length);
     }
     for (size_t i = 0; i < montage.sections.size(); i++){
@@ -762,8 +803,8 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
-        if (ImGui::BeginCombo("##next", section.next.empty() ? "(end)" : section.next.c_str())){
+        ImGui::SetNextItemWidth(-textfit::buttonWidth(ICON_FA_XMARK) - ImGui::GetStyle().ItemSpacing.x);
+        if (inspectorrow::beginCombo("##next", section.next.empty() ? std::string("(end)") : section.next)){
             if (ImGui::Selectable("(end)", section.next.empty())){ section.next.clear(); changed = true; undo = "Set Next Section"; }
             for (const anim::MontageSectionDef& other : montage.sections){
                 if (ImGui::Selectable(other.name.c_str(), section.next == other.name)){
@@ -816,13 +857,13 @@ void editor::InspectorWindow::drawMontageAsset(const std::shared_ptr<AnimatorAss
         ImGui::SameLine();
         char function[128];
         std::snprintf(function, sizeof(function), "%s", event.function.c_str());
-        ImGui::SetNextItemWidth(-ImGui::GetFrameHeight() - ImGui::GetStyle().ItemSpacing.x);
+        ImGui::SetNextItemWidth(-textfit::buttonWidth(ICON_FA_XMARK) - ImGui::GetStyle().ItemSpacing.x);
         if (ImGui::InputText("##function", function, sizeof(function), ImGuiInputTextFlags_EnterReturnsTrue) && function[0]){
             event.function = function;
             changed = true;
             undo = "Set Montage Event Function";
         }
-        if (!event.args.empty()) ImGui::SetItemTooltip("%zu argument(s) (edit_montage sets them)", event.args.size());
+        if (!event.args.empty()) ImGui::SetItemTooltip("Called with %zu argument(s)", event.args.size());
         ImGui::SameLine();
         if (ImGui::SmallButton(ICON_FA_XMARK)){
             montage.events.erase(montage.events.begin() + (long)i);

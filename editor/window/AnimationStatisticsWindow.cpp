@@ -13,6 +13,8 @@
 #include "component/AnimationPlayerComponent.h"
 #include "pool/AnimationClipPool.h"
 #include "util/FileUtils.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "util/UIProbe.h"
 #include "window/ProjectWindow.h"
 
@@ -109,25 +111,54 @@ void AnimationStatisticsWindow::finishScan() {
         row.users = findClipUsers(project, row.clip.display).size();
         row.loaded = AnimationClipPool::get(row.clip.reference) != nullptr;
     }
-    std::stable_sort(rows.begin(), rows.end(), [](const anim::ClipStatRow& a, const anim::ClipStatRow& b) {
-        return a.report.runtimeBytes > b.report.runtimeBytes;
-    });
+    sortRows(rows, sortColumn, sortDescending);
+}
+
+void AnimationStatisticsWindow::sortRows(std::vector<anim::ClipStatRow>& rows, Column column, bool descending) {
+    auto less = [column](const anim::ClipStatRow& a, const anim::ClipStatRow& b) {
+        switch (column) {
+            case Column::Clip: return a.name < b.name;
+            case Column::Source: return a.source < b.source;
+            case Column::Length: return a.report.lengthSeconds < b.report.lengthSeconds;
+            case Column::Tracks: return a.report.tracks < b.report.tracks;
+            case Column::Keys: return a.report.keys < b.report.keys;
+            case Column::Memory: return a.report.runtimeBytes < b.report.runtimeBytes;
+            case Column::MaxError: return a.maxErrorMm.value_or(-1.0) < b.maxErrorMm.value_or(-1.0);
+            case Column::Users: return a.users < b.users;
+            case Column::Loaded: return a.loaded < b.loaded;
+        }
+        return false;
+    };
+    std::stable_sort(rows.begin(), rows.end(), [&](const anim::ClipStatRow& a, const anim::ClipStatRow& b) { return descending ? less(b, a) : less(a, b); });
 }
 
 void AnimationStatisticsWindow::drawTable(uint64_t budgetBytes) {
-    const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable;
-    if (!ImGui::BeginTable("animation_statistics", 9, flags)) return;
-    ImGui::TableSetupScrollFreeze(0, 1);
-    ImGui::TableSetupColumn("Clip");
-    ImGui::TableSetupColumn("Source");
-    ImGui::TableSetupColumn(anim::findClipReportField("length_s")->label);
-    ImGui::TableSetupColumn(anim::findClipReportField("tracks")->label);
-    ImGui::TableSetupColumn(anim::findClipReportField("keys")->label);
-    ImGui::TableSetupColumn(anim::findClipReportField("runtime_bytes")->label);
-    ImGui::TableSetupColumn(anim::findClipReportField("max_error_mm")->label);
-    ImGui::TableSetupColumn("Users");
-    ImGui::TableSetupColumn("Loaded");
+    ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable | ImGuiTableFlags_Sortable;
+    // names at the left take the free width; the numbers are as wide as they are. Narrower than all
+    // of them it scrolls sideways, the clip's name staying in view
+    const float number = responsive::em(5.6f);
+    const float needed = responsive::em(10.0f) + responsive::em(9.0f) + 7.0f * number;
+    const float inner = responsive::tableInnerWidth(needed);
+    if (inner > 0.0f) flags |= ImGuiTableFlags_ScrollX;
+    if (!ImGui::BeginTable("animation_statistics", 9, flags, ImVec2(0.0f, 0.0f), inner)) return;
+    ImGui::TableSetupScrollFreeze(inner > 0.0f ? 1 : 0, 1);
+    const ImGuiTableColumnFlags figure = ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_PreferSortDescending;
+    ImGui::TableSetupColumn("Clip", ImGuiTableColumnFlags_WidthStretch, 1.1f);
+    ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+    ImGui::TableSetupColumn(anim::findClipReportField("length_s")->label, figure, number);
+    ImGui::TableSetupColumn(anim::findClipReportField("tracks")->label, figure, number);
+    ImGui::TableSetupColumn(anim::findClipReportField("keys")->label, figure, number);
+    ImGui::TableSetupColumn(anim::findClipReportField("runtime_bytes")->label, figure | ImGuiTableColumnFlags_DefaultSort, number);
+    ImGui::TableSetupColumn(anim::findClipReportField("max_error_mm")->label, figure, number);
+    ImGui::TableSetupColumn("Users", figure, number);
+    ImGui::TableSetupColumn("Loaded", figure, number);
     ImGui::TableHeadersRow();
+    if (ImGuiTableSortSpecs* specs = ImGui::TableGetSortSpecs(); specs && specs->SpecsDirty && specs->SpecsCount > 0) {
+        sortColumn = (Column)specs->Specs[0].ColumnIndex;
+        sortDescending = specs->Specs[0].SortDirection == ImGuiSortDirection_Descending;
+        sortRows(rows, sortColumn, sortDescending);
+        specs->SpecsDirty = false;
+    }
     for (size_t i = 0; i < rows.size(); i++) {
         const anim::ClipStatRow& row = rows[i];
         if (!anim::clipStatRowShown(row, (anim::ClipStatFilter)filter, budgetBytes)) continue;
@@ -135,14 +166,16 @@ void AnimationStatisticsWindow::drawTable(uint64_t budgetBytes) {
         const std::string id = std::to_string(i);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
-        const bool clicked = ImGui::Selectable((row.name + "##stat_clip_" + row.clip.display).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
+        const bool clicked = ImGui::Selectable((textfit::line(row.name, ImGui::GetContentRegionAvail().x) + "##stat_clip_" + row.clip.display).c_str(), false, ImGuiSelectableFlags_AllowDoubleClick);
         if (clicked && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             anim::SubClipReference parts;
             const std::string file = anim::parseSubClipReference(row.clip.display, parts) ? parts.model : row.clip.display;
             Backend::getApp().getProjectWindow()->revealAsset(project->getProjectPath() / FileUtils::pathFromUtf8(file));
         }
         ImGui::SetItemTooltip("%s\nDouble-click selects its file in the Project window", row.clip.display.c_str());
-        cell(row.source, "stat_source_" + id);
+        ImGui::TableNextColumn();
+        ImGui::Selectable((responsive::middle(row.source, ImGui::GetContentRegionAvail().x) + "##stat_source_" + id).c_str(), false, 0, ImVec2(ImGui::GetContentRegionAvail().x, 0.0f));
+        ImGui::SetItemTooltip("%s", row.source.c_str());
         if (!row.report.ok) {
             ImGui::TableNextColumn();
             ImGui::TextColored(Theme::Colors::ErrorText, "%s", row.report.error.c_str());
@@ -179,12 +212,15 @@ void AnimationStatisticsWindow::show() {
     if (ImGui::Button(scope == 0 ? ICON_FA_MAGNIFYING_GLASS " Scan project##stat_scan" : ICON_FA_MAGNIFYING_GLASS " Scan open scenes##stat_scan")) startScan();
     ImGui::EndDisabled();
     UIProbe::item("animationStatistics.scan");
-    ImGui::SameLine();
+    responsive::Flow row;
+    row.breakRow();
+    auto labelled = [&row](const char* label, float field) { return row.next(field + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label, nullptr, true).x); };
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + Theme::dpi(130.0f) + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Scope").x <=
+        ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
     ImGui::SetNextItemWidth(Theme::dpi(130.0f));
     const char* const scopes[] = {"Project", "Open scenes"};
     ImGui::Combo("Scope##stat_scope", &scope, scopes, 2);
     if (scan) {
-        ImGui::SameLine();
         ImGui::TextDisabled("%zu of %zu clips...", scan->finished.load(), scan->count.load());
         ImGui::SameLine();
         if (ImGui::SmallButton("Cancel##stat_cancel")) {
@@ -192,16 +228,20 @@ void AnimationStatisticsWindow::show() {
         }
     }
 
-    ImGui::SetNextItemWidth(Theme::dpi(180.0f));
+    const float searchWidth = row.fieldWidth(Theme::dpi(180.0f));
+    row.next(searchWidth);
+    ImGui::SetNextItemWidth(searchWidth);
     ImGui::InputTextWithHint("##stat_search", "Search", search, sizeof(search));
-    ImGui::SameLine();
+    row.next(ImGui::CalcTextSize("Show").x + ImGui::GetStyle().ItemSpacing.x + Theme::dpi(120.0f));
+    ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Show");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(Theme::dpi(120.0f));
     ImGui::Combo("##stat_filter", &filter, kFilters, 4);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(Theme::dpi(110.0f));
+    labelled("Budget per clip", Theme::dpi(90.0f));
+    ImGui::SetNextItemWidth(Theme::dpi(90.0f));
     ImGui::DragFloat("Budget per clip##stat_budget", &budgetKB, 1.0f, 1.0f, 1024.0f * 1024.0f, "%.0f KB", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SetItemTooltip("Over budget lists the clips that take more memory than this");
     const uint64_t budgetBytes = (uint64_t)(budgetKB * 1024.0f);
 
     const anim::ClipStatTotals totals = anim::clipStatTotals(rows);
@@ -210,13 +250,32 @@ void AnimationStatisticsWindow::show() {
                              "   Loaded now " + anim::formatClipField("runtime_bytes", (double)totals.loadedBytes) +
                              "   Unused " + anim::formatClipField("tracks", (double)totals.unusedClips) + (totals.unusedClips == 1 ? " clip (" : " clips (") +
                              anim::formatClipField("runtime_bytes", (double)totals.unusedBytes) + ")";
-    ImGui::Selectable((line + "##stat_totals").c_str(), false);
-    if (filter == (int)anim::ClipStatFilter::Unused) {
-        ImGui::TextColored(Theme::Colors::WarningText, "Unused means no Animation Player in an open scene lists it. Scripts can name clips: check before you delete one.");
+    // broken between its figures where the panel is narrower than the line
+    std::string shown;
+    {
+        const float room = ImGui::GetContentRegionAvail().x;
+        std::string current;
+        for (size_t at = 0; at < line.size();) {
+            const size_t gap = line.find("   ", at);
+            const std::string part = line.substr(at, gap == std::string::npos ? std::string::npos : gap - at);
+            const std::string joined = current.empty() ? part : current + "   " + part;
+            if (!current.empty() && ImGui::CalcTextSize(joined.c_str()).x > room) {
+                shown += current + "\n";
+                current = part;
+            } else {
+                current = joined;
+            }
+            at = gap == std::string::npos ? line.size() : gap + 3;
+        }
+        shown += current;
     }
-    for (const std::string& note : notes) ImGui::TextColored(Theme::Colors::SubtleText, "%s", note.c_str());
+    if (!rows.empty()) ImGui::Selectable((shown + "##stat_totals").c_str(), false);
+    if (filter == (int)anim::ClipStatFilter::Unused) {
+        textfit::wrappedColored(Theme::Colors::WarningText, "Unused means no Animation Player in an open scene lists it. Scripts can name clips: check before you delete one.");
+    }
+    for (const std::string& note : notes) textfit::wrappedColored(Theme::Colors::SubtleText, note.c_str());
     if (rows.empty() && !scan) {
-        ImGui::TextDisabled("Scan to list what every clip costs.");
+        if (responsive::emptyState(ICON_FA_FILM, "No clips listed yet", "A scan lists what every animation clip costs: its keys, memory, error and users.", {"Scan"}) == 0) startScan();
     } else {
         drawTable(budgetBytes);
     }

@@ -119,6 +119,7 @@ namespace jasperengine{
         static void commit();
         // frames committed so far: work that may run once per frame keys on it
         static uint64_t getFrameCount();
+        static void setFrameCountForTesting(uint64_t count);
         // cached on the first call after setup (defaults before it)
         static const RenderFeatures& getFeatures();
         // whether the swapchain's depth buffer has a stencil plane: every platform asks for one,
@@ -269,8 +270,10 @@ namespace jasperengine{
 
         static void scheduleCleanup(void (*cleanupFunc)(void* cleanupData), void* cleanupData, int32_t numFramesToDefer = 0);
         // cleanupFunc runs once every command queued so far, from any thread, has run (at once when
-        // none waits): the bytes a creation queued on the loading thread reads stay until then
+        // none waits). The queue has its own copy of what it uploads (SokolRenderCommand::data)
         static void scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupData), void* cleanupData);
+        // cleanupFunc runs after a later frame's queue, never now: a cleanup that has to try again
+        static void scheduleCleanupLater(void (*cleanupFunc)(void* cleanupData), void* cleanupData);
         static void addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data);
     };
 }

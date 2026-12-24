@@ -118,6 +118,8 @@ namespace jasperengine::editor{
         // (clip mode's root, else `fallback`) they join its Animation Player (added when it has
         // none; one scene undo step, clips it lists already are reused) and the first opens as
         // its state; with none the first opens target-less
+        // a clip file picked in a dialog, opened as one dropped on the window is; whether a clip is open
+        bool openClipDialog(SceneProject* sceneProject);
         bool dropClips(SceneProject* sceneProject, Entity fallback, const std::vector<std::string>& paths, std::string* error);
         // something to show without a selection: a clip opened target-less
         bool hasTargetlessClip() const;
@@ -202,7 +204,15 @@ namespace jasperengine::editor{
         float curvesTrackpadZoom = 0.0f;
         float curvesTrackpadPanY = 0.0f;
         bool showFrames = true;
+        static constexpr float MIN_LABEL_WIDTH = 110.0f;
         float labelWidth = 320.0f;          // unscaled; the splitter resizes it
+        // what the last draw gave the columns: a narrow panel holds them back
+        float shownLabelWidth = 320.0f;
+        float shownValueWidth = 0.0f;
+        // the property search: the sheet's rows and the curve list show the matches
+        char rowSearch[64] = {};
+        std::string rowFilter;              // rowSearch in lower case
+        char clipSearch[64] = {};
         std::set<std::string> expanded;     // "path|channel" of unfolded rows
 
         // key selection by identity, resolved into refs and a per-track mask when the document
@@ -421,11 +431,17 @@ namespace jasperengine::editor{
         bool startPreview(SceneProject* sceneProject, std::string* error);
 
         void drawToolbar(SceneProject* sceneProject);
-        void drawClipCombo(SceneProject* sceneProject);
+        void drawClipCombo(SceneProject* sceneProject, float width);
+        void drawClipChoices(SceneProject* sceneProject);
+        // what the clip dropdown shows: the state, else the file; a lock on a read-only one
+        std::string clipTitle() const;
+        float clipComboWidth() const;
         void drawBanners(SceneProject* sceneProject);
         void drawEmptyState(SceneProject* sceneProject);
         void drawSheet(SceneProject* sceneProject, bool focused);
         void drawRuler(ImDrawList* drawList, ImVec2 origin, float width, float height);
+        // a track row's name in `room` pixels, cut where it says least
+        std::string rowText(const Row& row, float room) const;
         void drawRowLabel(const Row& row, size_t index, ImVec2 pos, float width, float height);
         void drawValueField(const Row& row, ImVec2 pos, float width, float height);
         void drawKeyContextMenu();

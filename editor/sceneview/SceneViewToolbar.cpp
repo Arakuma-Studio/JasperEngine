@@ -8,6 +8,7 @@
 // License, NOTICE.md); the widgets are ours.
 
 #include "SceneViewController.h"
+#include "util/Responsive.h"
 #include "util/TextFit.h"
 
 #include "AppSettings.h"
@@ -21,6 +22,7 @@
 #include "render/SceneRender.h"
 #include "sceneview/SceneViewVisibility.h"
 #include "widget/CanvasNavigation.h"
+#include "window/ViewOverlays.h"
 #include "window/Widgets.h"
 
 #include "imgui_internal.h"
@@ -87,66 +89,47 @@ namespace {
 
 void SceneViewController::openCameraSettings(uint32_t sceneId){
     cameraPopupScene = sceneId;
+    cameraPopupAt = ImVec2(0.0f, 0.0f);
 }
 
 void SceneViewController::drawCameraSettings(SceneProject& sceneProject){
     SceneCameraSettings settings = sceneProject.viewState.camera;
     bool changed = false;
     bool finished = false;
+    auto edited = [&changed, &finished](bool now){
+        changed |= now;
+        finished |= ImGui::IsItemDeactivatedAfterEdit();
+    };
     ImGui::TextUnformatted("Scene Camera");
     ImGui::Separator();
-    if (ImGui::BeginTable("##SceneCameraRows", 2, ImGuiTableFlags_SizingStretchProp)){
-        ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(140.0f));
-        ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthFixed, Theme::dpi(160.0f));
-        auto row = [](const char* label){
-            ImGui::TableNextRow();
-            ImGui::TableSetColumnIndex(0);
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(label);
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(-1);
-        };
-        row("Field of View");
-        changed |= ImGui::SliderFloat("##fov", &settings.fieldOfView, SceneCameraSettings::MIN_FOV, SceneCameraSettings::MAX_FOV, "%.0f\xC2\xB0");
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        row("Dynamic Clipping");
-        changed |= ImGui::Checkbox("##dynamicClipping", &settings.dynamicClipping);
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::SetItemTooltip("Near and far follow the distance to the target");
-        ImGui::BeginDisabled(settings.dynamicClipping);
-        row("Near");
-        changed |= ImGui::DragFloat("##near", &settings.nearClip, 0.01f, 0.001f, 1000.0f, "%.3f");
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        row("Far");
-        changed |= ImGui::DragFloat("##far", &settings.farClip, 1.0f, 1.0f, 1000000.0f, "%.0f");
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::EndDisabled();
-        row("Camera Speed");
-        changed |= ImGui::DragFloat("##speed", &settings.speed, 0.05f, SceneCameraSettings::MIN_SPEED, SceneCameraSettings::MAX_SPEED, "%.2f",
-                                    ImGuiSliderFlags_Logarithmic);
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::SetItemTooltip("Fly speed (right mouse + WASD); the wheel changes it while flying");
-        row("Speed Min");
-        changed |= ImGui::DragFloat("##speedMin", &settings.speedMin, 0.01f, SceneCameraSettings::MIN_SPEED, SceneCameraSettings::MAX_SPEED, "%.2f",
-                                    ImGuiSliderFlags_Logarithmic);
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        row("Speed Max");
-        changed |= ImGui::DragFloat("##speedMax", &settings.speedMax, 1.0f, SceneCameraSettings::MIN_SPEED, SceneCameraSettings::MAX_SPEED, "%.1f",
-                                    ImGuiSliderFlags_Logarithmic);
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        row("Shift Multiplier");
-        changed |= ImGui::DragFloat("##shift", &settings.shiftMultiplier, 0.05f, 1.0f, 20.0f, "%.2f");
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        row("Camera Acceleration");
-        changed |= ImGui::Checkbox("##acceleration", &settings.acceleration);
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::SetItemTooltip("The fly ramps from 25%% to full speed over 0.6 s");
-        row("Camera Easing");
-        changed |= ImGui::Checkbox("##easing", &settings.easing);
-        finished |= ImGui::IsItemDeactivatedAfterEdit();
-        ImGui::SetItemTooltip("Frame, axis views and bookmarks move over 0.25 s");
-        ImGui::EndTable();
-    }
+    responsive::Form form(11.0f, 7.0f);
+    // the one people come for first, as a slider between the two limits below
+    form.row("Camera Speed", "Fly speed (right mouse + WASD); the wheel changes it while flying");
+    edited(ImGui::SliderFloat("##speed", &settings.speed, settings.speedMin, std::max(settings.speedMax, settings.speedMin), "%.2f",
+                              ImGuiSliderFlags_Logarithmic));
+    form.row("Speed Min");
+    edited(ImGui::DragFloat("##speedMin", &settings.speedMin, 0.01f, SceneCameraSettings::MIN_SPEED, SceneCameraSettings::MAX_SPEED, "%.2f",
+                            ImGuiSliderFlags_Logarithmic));
+    form.row("Speed Max");
+    edited(ImGui::DragFloat("##speedMax", &settings.speedMax, 1.0f, SceneCameraSettings::MIN_SPEED, SceneCameraSettings::MAX_SPEED, "%.1f",
+                            ImGuiSliderFlags_Logarithmic));
+    form.row("Shift Multiplier", "How much faster the fly goes with Shift held");
+    edited(ImGui::DragFloat("##shift", &settings.shiftMultiplier, 0.05f, 1.0f, 20.0f, "%.2f"));
+    form.row("Camera Acceleration", "The fly ramps from 25% to full speed over 0.6 s");
+    edited(ImGui::Checkbox("##acceleration", &settings.acceleration));
+    form.row("Camera Easing", "Frame, axis views and bookmarks move over 0.25 s");
+    edited(ImGui::Checkbox("##easing", &settings.easing));
+    ImGui::Separator();
+    form.row("Field of View");
+    edited(ImGui::SliderFloat("##fov", &settings.fieldOfView, SceneCameraSettings::MIN_FOV, SceneCameraSettings::MAX_FOV, "%.0f\xC2\xB0"));
+    form.row("Dynamic Clipping", "Near and Far follow the distance to the target");
+    edited(ImGui::Checkbox("##dynamicClipping", &settings.dynamicClipping));
+    ImGui::BeginDisabled(settings.dynamicClipping);
+    form.row("Near", settings.dynamicClipping ? "Set by Dynamic Clipping" : nullptr);
+    edited(ImGui::DragFloat("##near", &settings.nearClip, 0.01f, 0.001f, 1000.0f, "%.3f"));
+    form.row("Far", settings.dynamicClipping ? "Set by Dynamic Clipping" : nullptr);
+    edited(ImGui::DragFloat("##far", &settings.farClip, 1.0f, 1.0f, 1000000.0f, "%.0f"));
+    ImGui::EndDisabled();
     if (ImGui::Button("Reset")){
         settings = SceneCameraSettings();
         changed = true;
@@ -160,295 +143,302 @@ void SceneViewController::drawCameraSettings(SceneProject& sceneProject){
     }
 }
 
-void SceneViewController::drawToolbar(SceneProject& sceneProject, float rightLimit){
+// what a click on a bookmark's button, or its entry of the overflow menu, offers
+void SceneViewController::drawBookmarkItems(SceneProject& sceneProject, int slot){
     SceneViewState& state = sceneProject.viewState;
     Runtime& rt = runtime(sceneProject.id);
+    const CameraBookmark& bookmark = state.bookmarks[(size_t)slot];
+    std::string error;
+    if (bookmark.defined && slot > 0 && ImGui::BeginMenu("Rename")){
+        if (rt.renameSlot != slot){
+            rt.renameSlot = slot;
+            std::snprintf(rt.renameBuffer, sizeof(rt.renameBuffer), "%s", bookmark.name.c_str());
+        }
+        if (ImGui::InputText("##rename", rt.renameBuffer, sizeof(rt.renameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)){
+            renameBookmark(sceneProject, slot, rt.renameBuffer, error);
+            rt.renameSlot = -1;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::MenuItem("Overwrite")){
+        storeBookmark(sceneProject, slot, error);
+    }
+    if (ImGui::MenuItem(slot == 0 ? "Reset" : "Delete", nullptr, false, bookmark.defined)){
+        deleteBookmark(sceneProject, slot, error);
+    }
+}
+
+void SceneViewController::drawLayerItems(SceneProject& sceneProject){
+    SceneLayerFilter filter = sceneProject.viewState.layerFilter;
+    bool changed = false;
+    if (ImGui::Selectable("Everything", filter.visible == LAYER_MASK_EVERYTHING && filter.pickable == LAYER_MASK_EVERYTHING,
+                          ImGuiSelectableFlags_DontClosePopups)){
+        filter.visible = LAYER_MASK_EVERYTHING;
+        filter.pickable = LAYER_MASK_EVERYTHING;
+        changed = true;
+    }
+    if (ImGui::Selectable("Nothing", filter.visible == LAYER_MASK_NOTHING, ImGuiSelectableFlags_DontClosePopups)){
+        filter.visible = LAYER_MASK_NOTHING;
+        changed = true;
+    }
+    ImGui::Separator();
+    for (int layer = 0; layer < 32; layer++){
+        const std::string name = TagManager::layerToName(layer);
+        if (name.empty()){
+            continue;
+        }
+        const uint32_t bit = 1u << layer;
+        const bool visible = (filter.visible & bit) != 0;
+        const bool pickable = (filter.pickable & bit) != 0;
+        ImGui::PushID(layer);
+        if (ImGui::SmallButton(visible ? ICON_FA_EYE : ICON_FA_EYE_SLASH)){
+            filter.visible ^= bit;
+            changed = true;
+        }
+        ImGui::SetItemTooltip(visible ? "Shown in the Scene view (click to hide)" : "Hidden in the Scene view (click to show)");
+        ImGui::SameLine();
+        if (ImGui::SmallButton(pickable ? ICON_FA_LOCK_OPEN : ICON_FA_LOCK)){
+            filter.pickable ^= bit;
+            changed = true;
+        }
+        ImGui::SetItemTooltip(pickable ? "Pickable (click to lock)" : "Locked: drawn, never picked (click to unlock)");
+        ImGui::SameLine();
+        ImGui::Text("%d  %s", layer, name.c_str());
+        ImGui::PopID();
+    }
+    if (changed){
+        setLayerFilter(sceneProject, filter.visible, filter.pickable);
+    }
+}
+
+void SceneViewController::drawLayoutItems(SceneProject& sceneProject){
+    for (SceneViewLayout layout : {SceneViewLayout::SINGLE, SceneViewLayout::SPLIT, SceneViewLayout::QUAD}){
+        const char* name = layout == SceneViewLayout::SINGLE ? "Single" : (layout == SceneViewLayout::SPLIT ? "Split (Persp | Top)" : "Quad (Top, Front, Side, Persp)");
+        if (ImGui::MenuItem(name, nullptr, sceneProject.viewState.layout == layout)){
+            setLayout(sceneProject, layout);
+        }
+    }
+}
+
+// the tools are drawn after this returns (OverflowBar::draw): they keep copies of what they show
+void SceneViewController::addTools(SceneProject& sceneProject, responsive::OverflowBar& bar){
+    const SceneViewState& state = sceneProject.viewState;
     const bool is3D = sceneProject.sceneType == SceneType::SCENE_3D;
     const std::string sid = std::to_string(sceneProject.id);
-    const float spacing = ImGui::GetStyle().ItemSpacing.x;
-    SceneViewSettings appSettings = AppSettings::getSceneViewSettings();
 
     // ---- bookmarks strip: Home, the stored slots, +
-    ImGui::SameLine(0, Theme::dpi(10.0f));
     for (int slot = 0; slot < SceneViewState::BOOKMARK_SLOTS; slot++){
-        const CameraBookmark& bookmark = state.bookmarks[(size_t)slot];
-        if (slot > 0 && !bookmark.defined){
+        if (slot > 0 && !state.bookmarks[(size_t)slot].defined){
             continue;
         }
         const std::string label = (slot == 0 ? std::string(ICON_FA_HOUSE) : std::to_string(slot)) + "##Bookmark" + std::to_string(slot) + "_" + sid;
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x * 0.6f, ImGui::GetStyle().FramePadding.y));
-        const bool pressed = ImGui::Button(label.c_str());
-        ImGui::PopStyleVar();
-        std::string error;
-        if (pressed){
-            if (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper){
-                storeBookmark(sceneProject, slot, error);
-            }else{
-                recallBookmark(sceneProject, slot, error);
-            }
-        }
-        if (ImGui::BeginItemTooltip()){
-            ImGui::TextUnformatted(bookmarkName(state, slot).c_str());
-            if (bookmark.defined){
-                ImGui::TextDisabled("%s", bookmark.pose.orthographic ? "Orthographic" : "Perspective");
-                if (Texture* preview = bookmarkPreview(sceneProject, slot)){
-                    Widgets::image(Backend::getImGuiTexture(preview->getRender()),
-                                   Theme::dpi(ImVec2((float)BOOKMARK_PREVIEW_WIDTH, (float)BOOKMARK_PREVIEW_HEIGHT)));
-                }
-            }else{
-                ImGui::TextDisabled("Default view");
-            }
-            textfit::wrappedDisabled("Click: go there. Ctrl+click: store the view here.");
-            if (slot > 0){
-                const std::string number = std::to_string(slot);
-                const std::string recall = sceneViewShortcut(("sceneView.recallBookmark" + number).c_str());
-                const std::string store = sceneViewShortcut(("sceneView.storeBookmark" + number).c_str());
-                if (!recall.empty() || !store.empty()){
-                    ImGui::TextDisabled("%s%s%s", recall.empty() ? "" : (recall + " recalls").c_str(), !recall.empty() && !store.empty() ? ", " : "",
-                                        store.empty() ? "" : (store + " stores").c_str());
+        bar.add(buttonWidth(label.c_str()), slot == 0 ? 50 : 49 - slot, [this, &sceneProject, slot, label, sid](){
+            const SceneViewState& state = sceneProject.viewState;
+            const CameraBookmark& bookmark = state.bookmarks[(size_t)slot];
+            const bool pressed = ImGui::Button(label.c_str());
+            std::string error;
+            if (pressed){
+                if (ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeySuper){
+                    storeBookmark(sceneProject, slot, error);
+                }else{
+                    recallBookmark(sceneProject, slot, error);
                 }
             }
-            ImGui::EndTooltip();
-        }
-        const std::string menuId = "BookmarkMenu" + std::to_string(slot) + "_" + sid;
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)){
-            ImGui::OpenPopup(menuId.c_str());
-        }
-        if (ImGui::BeginPopup(menuId.c_str())){
-            if (bookmark.defined && slot > 0 && ImGui::BeginMenu("Rename")){
-                if (rt.renameSlot != slot){
-                    rt.renameSlot = slot;
-                    std::snprintf(rt.renameBuffer, sizeof(rt.renameBuffer), "%s", bookmark.name.c_str());
+            if (ImGui::BeginItemTooltip()){
+                ImGui::TextUnformatted(bookmarkName(state, slot).c_str());
+                if (bookmark.defined){
+                    ImGui::TextDisabled("%s", bookmark.pose.orthographic ? "Orthographic" : "Perspective");
+                    if (Texture* preview = bookmarkPreview(sceneProject, slot)){
+                        Widgets::image(Backend::getImGuiTexture(preview->getRender()),
+                                       Theme::dpi(ImVec2((float)BOOKMARK_PREVIEW_WIDTH, (float)BOOKMARK_PREVIEW_HEIGHT)));
+                    }
+                }else{
+                    ImGui::TextDisabled("Default view");
                 }
-                if (ImGui::InputText("##rename", rt.renameBuffer, sizeof(rt.renameBuffer), ImGuiInputTextFlags_EnterReturnsTrue)){
-                    renameBookmark(sceneProject, slot, rt.renameBuffer, error);
-                    rt.renameSlot = -1;
-                    ImGui::CloseCurrentPopup();
+                textfit::wrappedDisabled("Click: go there. Ctrl+click: store the view here. Right-click: more.");
+                if (slot > 0){
+                    const std::string number = std::to_string(slot);
+                    const std::string recall = sceneViewShortcut(("sceneView.recallBookmark" + number).c_str());
+                    const std::string store = sceneViewShortcut(("sceneView.storeBookmark" + number).c_str());
+                    if (!recall.empty() || !store.empty()){
+                        ImGui::TextDisabled("%s%s%s", recall.empty() ? "" : (recall + " recalls").c_str(), !recall.empty() && !store.empty() ? ", " : "",
+                                            store.empty() ? "" : (store + " stores").c_str());
+                    }
                 }
+                ImGui::EndTooltip();
+            }
+            const std::string menuId = "BookmarkMenu" + std::to_string(slot) + "_" + sid;
+            if (ImGui::IsItemClicked(ImGuiMouseButton_Right)){
+                ImGui::OpenPopup(menuId.c_str());
+            }
+            if (ImGui::BeginPopup(menuId.c_str())){
+                drawBookmarkItems(sceneProject, slot);
+                ImGui::EndPopup();
+            }
+        }, [this, &sceneProject, slot](){
+            const std::string name = "Bookmark: " + bookmarkName(sceneProject.viewState, slot) + "##BookmarkItem" + std::to_string(slot);
+            if (ImGui::BeginMenu(name.c_str())){
+                const std::string recall = slot > 0 ? sceneViewShortcut(("sceneView.recallBookmark" + std::to_string(slot)).c_str()) : std::string();
+                std::string error;
+                if (ImGui::MenuItem("Go There", recall.c_str())) recallBookmark(sceneProject, slot, error);
+                drawBookmarkItems(sceneProject, slot);
                 ImGui::EndMenu();
             }
-            if (ImGui::MenuItem("Overwrite")){
-                storeBookmark(sceneProject, slot, error);
-            }
-            if (ImGui::MenuItem(slot == 0 ? "Reset" : "Delete", nullptr, false, bookmark.defined)){
-                deleteBookmark(sceneProject, slot, error);
-            }
-            ImGui::EndPopup();
-        }
-        ImGui::SameLine(0, Theme::dpi(2.0f));
+        });
     }
     {
         int freeSlot = -1;
         for (int slot = 1; slot < SceneViewState::BOOKMARK_SLOTS && freeSlot < 0; slot++){
             if (!state.bookmarks[(size_t)slot].defined) freeSlot = slot;
         }
-        ImGui::BeginDisabled(freeSlot < 0);
-        if (ImGui::Button((std::string(ICON_FA_PLUS) + "##BookmarkAdd" + sid).c_str())){
-            std::string error;
-            storeBookmark(sceneProject, freeSlot, error);
-        }
-        ImGui::EndDisabled();
         const std::string storeKey = freeSlot > 0 ? sceneViewShortcut(("sceneView.storeBookmark" + std::to_string(freeSlot)).c_str()) : std::string();
-        ImGui::SetItemTooltip("Store this view as a camera bookmark%s", storeKey.empty() ? "" : (" (" + storeKey + ")").c_str());
+        const std::string label = std::string(ICON_FA_PLUS) + "##BookmarkAdd" + sid;
+        bar.add(buttonWidth(label.c_str()), 38, [this, &sceneProject, freeSlot, storeKey, label](){
+            ImGui::BeginDisabled(freeSlot < 0);
+            if (ImGui::Button(label.c_str())){
+                std::string error;
+                storeBookmark(sceneProject, freeSlot, error);
+            }
+            ImGui::EndDisabled();
+            if (freeSlot > 0) ImGui::SetItemTooltip("Store this view as a camera bookmark%s", storeKey.empty() ? "" : (" (" + storeKey + ")").c_str());
+            else ImGui::SetItemTooltip("Every bookmark is taken: overwrite or delete one with a right click");
+        }, [this, &sceneProject, freeSlot, storeKey](){
+            if (ImGui::MenuItem("Store View as Bookmark", storeKey.c_str(), false, freeSlot > 0)){
+                std::string error;
+                storeBookmark(sceneProject, freeSlot, error);
+            }
+        });
     }
 
-    // ---- the middle items, or a ... menu when they do not fit
-    struct Item {
-        std::string label;
-        float width;
-    };
-    const std::string layoutLabel = std::string(ICON_FA_TABLE_CELLS_LARGE " ") + ICON_FA_CARET_DOWN + "##Layout" + sid;
-    const std::string projectionLabel = std::string(isOrthographic(sceneProject) ? "Iso" : "Persp") + "##Projection" + sid;
-    const std::string layersLabel = std::string("Layers ") + ICON_FA_CARET_DOWN + "##Layers" + sid;
-    const std::string measureLabel = std::string(ICON_FA_RULER) + "##Measure" + sid;
-    const std::string rulersLabel = std::string(ICON_FA_RULER_COMBINED) + "##Rulers" + sid;
-    const std::string exactLabel = std::string(ICON_FA_CROSSHAIRS) + "##ExactPick" + sid;
-    const std::string alignLabel = std::string(ICON_FA_ARROWS_DOWN_TO_LINE) + "##Align" + sid;
-    const std::string cameraLabel = std::string(ICON_FA_CAMERA) + "##SceneCamera" + sid;
-    // the Path Tester (S75 R25), in scenes with a NavMesh Surface or a Nav Grid
-    const std::string pathTesterLabel = std::string(ICON_FA_ROUTE) + "##PathTester" + sid;
-    const bool hasNavigation = sceneProject.scene && (sceneProject.scene->getComponentArray<NavMeshSurfaceComponent>()->size() > 0 ||
-                                                      sceneProject.scene->getComponentArray<NavGridComponent>()->size() > 0);
-    NavPathTester& pathTester = NavPathTester::get();
-    const std::string pathTesterShortcut = sceneViewShortcut("navigation.pathTester");
-    const std::string pathTesterTooltip = std::string("Path Tester: Shift+click sets the start, click the end, drag a handle to move it (") +
-                                          (pathTesterShortcut.empty() ? "" : pathTesterShortcut + "; ") + "Esc ends it)";
-    float middle = 0.0f;
-    for (const std::string* label : {&layoutLabel, &projectionLabel, &layersLabel, &measureLabel, &rulersLabel, &exactLabel, &alignLabel}){
-        middle += buttonWidth(label->c_str()) + spacing;
-    }
-    if (hasNavigation){
-        middle += buttonWidth(pathTesterLabel.c_str()) + spacing;
-    }
-    const float cameraWidth = buttonWidth(cameraLabel.c_str()) + spacing;
-    ImGui::SameLine(0, Theme::dpi(8.0f));
-    const bool overflow = ImGui::GetCursorPosX() + middle + cameraWidth > rightLimit;
-
-    const std::string layersPopup = "LayersPopup" + sid;
-    const std::string layoutPopup = "LayoutPopup" + sid;
-    auto drawLayersMenu = [&](){
-        SceneLayerFilter filter = state.layerFilter;
-        bool changed = false;
-        if (ImGui::Selectable("Everything", filter.visible == LAYER_MASK_EVERYTHING && filter.pickable == LAYER_MASK_EVERYTHING,
-                              ImGuiSelectableFlags_DontClosePopups)){
-            filter.visible = LAYER_MASK_EVERYTHING;
-            filter.pickable = LAYER_MASK_EVERYTHING;
-            changed = true;
-        }
-        if (ImGui::Selectable("Nothing", filter.visible == LAYER_MASK_NOTHING, ImGuiSelectableFlags_DontClosePopups)){
-            filter.visible = LAYER_MASK_NOTHING;
-            changed = true;
-        }
-        ImGui::Separator();
-        for (int layer = 0; layer < 32; layer++){
-            const std::string name = TagManager::layerToName(layer);
-            if (name.empty()){
-                continue;
-            }
-            const uint32_t bit = 1u << layer;
-            const bool visible = (filter.visible & bit) != 0;
-            const bool pickable = (filter.pickable & bit) != 0;
-            ImGui::PushID(layer);
-            if (ImGui::SmallButton(visible ? ICON_FA_EYE : ICON_FA_EYE_SLASH)){
-                filter.visible ^= bit;
-                changed = true;
-            }
-            ImGui::SetItemTooltip(visible ? "Shown in the Scene view (click to hide)" : "Hidden in the Scene view (click to show)");
-            ImGui::SameLine();
-            if (ImGui::SmallButton(pickable ? ICON_FA_LOCK_OPEN : ICON_FA_LOCK)){
-                filter.pickable ^= bit;
-                changed = true;
-            }
-            ImGui::SetItemTooltip(pickable ? "Pickable (click to lock)" : "Locked: drawn, never picked (click to unlock)");
-            ImGui::SameLine();
-            ImGui::Text("%d  %s", layer, name.c_str());
-            ImGui::PopID();
-        }
-        if (changed){
-            setLayerFilter(sceneProject, filter.visible, filter.pickable);
-        }
-    };
-    auto drawLayoutMenu = [&](){
-        for (SceneViewLayout layout : {SceneViewLayout::SINGLE, SceneViewLayout::SPLIT, SceneViewLayout::QUAD}){
-            const char* name = layout == SceneViewLayout::SINGLE ? "Single" : (layout == SceneViewLayout::SPLIT ? "Split (Persp | Top)" : "Quad (Top, Front, Side, Persp)");
-            if (ImGui::MenuItem(name, nullptr, state.layout == layout)){
-                setLayout(sceneProject, layout);
-            }
-        }
-    };
-    const std::string measureShortcut = sceneViewShortcut("sceneView.measure");
-    auto measureTooltip = std::string("Measure: drag from A to B (") + (measureShortcut.empty() ? "" : measureShortcut + "; ") +
-                          "V snaps to vertices, Shift shows the deltas)";
-
-    if (!overflow){
-        if (is3D){
-            if (ImGui::Button(layoutLabel.c_str())) ImGui::OpenPopup(layoutPopup.c_str());
+    if (is3D){
+        const std::string layoutLabel = std::string(ICON_FA_TABLE_CELLS_LARGE " ") + ICON_FA_CARET_DOWN + "##Layout" + sid;
+        bar.add(buttonWidth(layoutLabel.c_str()), 41, [this, &sceneProject, layoutLabel, sid](){
+            const std::string popup = "LayoutPopup" + sid;
+            if (ImGui::Button(layoutLabel.c_str())) ImGui::OpenPopup(popup.c_str());
             ImGui::SetItemTooltip("Layout: Single, Split, Quad");
-            if (ImGui::BeginPopup(layoutPopup.c_str())){
-                drawLayoutMenu();
+            if (ImGui::BeginPopup(popup.c_str())){
+                drawLayoutItems(sceneProject);
                 ImGui::EndPopup();
             }
-            ImGui::SameLine();
+        }, [this, &sceneProject](){
+            if (ImGui::BeginMenu("Layout")){
+                drawLayoutItems(sceneProject);
+                ImGui::EndMenu();
+            }
+        });
+        const std::string projectionLabel = std::string(isOrthographic(sceneProject) ? "Iso" : "Persp") + "##Projection" + sid;
+        bar.add(buttonWidth(projectionLabel.c_str()), 42, [this, &sceneProject, projectionLabel](){
             ImGui::BeginDisabled(isAxisLocked(sceneProject));
             if (ImGui::Button(projectionLabel.c_str())) toggleProjection(sceneProject);
             ImGui::EndDisabled();
             ImGui::SetItemTooltip("Perspective / Orthographic (also: click the view gizmo's cube)");
-            ImGui::SameLine();
-        }
-        if (ImGui::Button(layersLabel.c_str())) ImGui::OpenPopup(layersPopup.c_str());
+        }, [this, &sceneProject](){
+            if (ImGui::MenuItem("Orthographic (Iso)", nullptr, isOrthographic(sceneProject), !isAxisLocked(sceneProject))) toggleProjection(sceneProject);
+        });
+    }
+    const std::string layersLabel = std::string("Layers ") + ICON_FA_CARET_DOWN + "##Layers" + sid;
+    bar.add(buttonWidth(layersLabel.c_str()), 43, [this, &sceneProject, layersLabel, sid](){
+        const std::string popup = "LayersPopup" + sid;
+        if (ImGui::Button(layersLabel.c_str())) ImGui::OpenPopup(popup.c_str());
         ImGui::SetItemTooltip("Layers: what the Scene view shows (eye) and picks (lock)");
-        if (ImGui::BeginPopup(layersPopup.c_str())){
-            drawLayersMenu();
+        if (ImGui::BeginPopup(popup.c_str())){
+            drawLayerItems(sceneProject);
             ImGui::EndPopup();
         }
-        ImGui::SameLine();
-        if (toggleButton(measureLabel.c_str(), rt.measuring, (measureTooltip + "; right-click: Clear Measures").c_str())){
-            setMeasuring(sceneProject, !rt.measuring);
+    }, [this, &sceneProject](){
+        if (ImGui::BeginMenu("Layers")){
+            drawLayerItems(sceneProject);
+            ImGui::EndMenu();
         }
-        const std::string measureMenu = "MeasureMenu" + sid;
-        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup(measureMenu.c_str());
-        if (ImGui::BeginPopup(measureMenu.c_str())){
-            if (ImGui::MenuItem("Measure", measureShortcut.empty() ? nullptr : measureShortcut.c_str(), rt.measuring)) setMeasuring(sceneProject, !rt.measuring);
-            if (ImGui::MenuItem("Clear Measures", nullptr, false, !state.measures.empty())) clearMeasures(sceneProject);
+    });
+
+    const std::string measureShortcut = sceneViewShortcut("sceneView.measure");
+    const bool measuring = runtime(sceneProject.id).measuring;
+    auto measureItems = [this, &sceneProject, measureShortcut](){
+        const bool on = runtime(sceneProject.id).measuring;
+        if (ImGui::MenuItem("Measure", measureShortcut.c_str(), on)) setMeasuring(sceneProject, !on);
+        if (ImGui::MenuItem("Clear Measures", nullptr, false, !sceneProject.viewState.measures.empty())) clearMeasures(sceneProject);
+    };
+    const std::string measureLabel = std::string(ICON_FA_RULER) + "##Measure" + sid;
+    // (a tool that takes the clicks stays in sight while it is on)
+    bar.add(buttonWidth(measureLabel.c_str()), measuring ? 92 : 46, [this, &sceneProject, measureLabel, measureShortcut, measureItems, sid](){
+        const bool on = runtime(sceneProject.id).measuring;
+        const std::string tooltip = std::string("Measure: drag from A to B (") + (measureShortcut.empty() ? "" : measureShortcut + "; ") +
+                                    "V snaps to vertices, Shift shows the deltas; Esc ends it); right-click: Clear Measures";
+        if (toggleButton(measureLabel.c_str(), on, tooltip.c_str())) setMeasuring(sceneProject, !on);
+        const std::string menu = "MeasureMenu" + sid;
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup(menu.c_str());
+        if (ImGui::BeginPopup(menu.c_str())){
+            measureItems();
             ImGui::EndPopup();
         }
-        ImGui::SameLine();
-        if (toggleButton(rulersLabel.c_str(), appSettings.rulers, "Rulers (2D, UI and orthographic axis views)")){
-            appSettings.rulers = !appSettings.rulers;
-            AppSettings::setSceneViewSettings(appSettings);
-        }
-        ImGui::SameLine();
-        if (toggleButton(exactLabel.c_str(), appSettings.exactPick, "Exact Pick: a click selects what is under it, not its prefab or model root")){
-            appSettings.exactPick = !appSettings.exactPick;
-            AppSettings::setSceneViewSettings(appSettings);
-        }
-        if (is3D){
-            ImGui::SameLine();
-            if (toggleButton(alignLabel.c_str(), appSettings.alignToSurface, "Align to Surface: drops turn their up axis onto the surface (also Alt while dragging)")){
-                appSettings.alignToSurface = !appSettings.alignToSurface;
-                AppSettings::setSceneViewSettings(appSettings);
-            }
-        }
-        if (hasNavigation){
-            ImGui::SameLine();
-            if (toggleButton(pathTesterLabel.c_str(), pathTester.isActive(sceneProject.id), pathTesterTooltip.c_str())){
-                pathTester.toggle(sceneProject);
-            }
-        }
-    }else{
-        const std::string morePopup = "SceneViewMore" + sid;
-        if (ImGui::Button((std::string(ICON_FA_ELLIPSIS) + "##More" + sid).c_str())) ImGui::OpenPopup(morePopup.c_str());
-        ImGui::SetItemTooltip("More Scene view tools");
-        if (ImGui::BeginPopup(morePopup.c_str())){
-            if (is3D){
-                if (ImGui::BeginMenu("Layout")){
-                    drawLayoutMenu();
-                    ImGui::EndMenu();
-                }
-                if (ImGui::MenuItem(isOrthographic(sceneProject) ? "Perspective" : "Orthographic (Iso)", nullptr, false, !isAxisLocked(sceneProject))){
-                    toggleProjection(sceneProject);
-                }
-            }
-            if (ImGui::BeginMenu("Layers")){
-                drawLayersMenu();
-                ImGui::EndMenu();
-            }
-            if (ImGui::MenuItem("Measure", measureShortcut.empty() ? nullptr : measureShortcut.c_str(), rt.measuring)) setMeasuring(sceneProject, !rt.measuring);
-            if (ImGui::MenuItem("Rulers", nullptr, appSettings.rulers)){
-                appSettings.rulers = !appSettings.rulers;
-                AppSettings::setSceneViewSettings(appSettings);
-            }
-            if (ImGui::MenuItem("Exact Pick", nullptr, appSettings.exactPick)){
-                appSettings.exactPick = !appSettings.exactPick;
-                AppSettings::setSceneViewSettings(appSettings);
-            }
-            if (is3D && ImGui::MenuItem("Align to Surface", nullptr, appSettings.alignToSurface)){
-                appSettings.alignToSurface = !appSettings.alignToSurface;
-                AppSettings::setSceneViewSettings(appSettings);
-            }
-            if (hasNavigation && ImGui::MenuItem("Path Tester", pathTesterShortcut.empty() ? nullptr : pathTesterShortcut.c_str(),
-                                                 pathTester.isActive(sceneProject.id))){
-                pathTester.toggle(sceneProject);
-            }
-            ImGui::Separator();
-            if (ImGui::MenuItem("Clear Measures", nullptr, false, !state.measures.empty())) clearMeasures(sceneProject);
-            ImGui::EndPopup();
-        }
+    }, measureItems);
+
+    // a view option kept in the editor's settings, as a lit button or a checked entry
+    auto addSetting = [&bar, &sid](const char* icon, const char* id, const char* name, const char* tooltip, int priority, bool SceneViewSettings::* value){
+        const std::string label = std::string(icon) + "##" + id + sid;
+        auto flip = [value](){
+            SceneViewSettings settings = AppSettings::getSceneViewSettings();
+            settings.*value = !(settings.*value);
+            AppSettings::setSceneViewSettings(settings);
+        };
+        bar.add(buttonWidth(label.c_str()), priority, [label, tooltip, value, flip](){
+            if (toggleButton(label.c_str(), AppSettings::getSceneViewSettings().*value, tooltip)) flip();
+        }, [name, tooltip, value, flip](){
+            if (ImGui::MenuItem(name, nullptr, AppSettings::getSceneViewSettings().*value)) flip();
+            ImGui::SetItemTooltip("%s", tooltip);
+        });
+    };
+    addSetting(ICON_FA_RULER_COMBINED, "Rulers", "Rulers", "Rulers (2D, UI and orthographic axis views)", 30, &SceneViewSettings::rulers);
+    addSetting(ICON_FA_CROSSHAIRS, "ExactPick", "Exact Pick", "Exact Pick: a click selects what is under it, not its prefab or model root", 29,
+               &SceneViewSettings::exactPick);
+    if (is3D){
+        addSetting(ICON_FA_ARROWS_DOWN_TO_LINE, "Align", "Align to Surface",
+                   "Align to Surface: drops turn their up axis onto the surface (also Alt while dragging)", 28, &SceneViewSettings::alignToSurface);
     }
 
-    // ---- Scene Camera
+    // the Path Tester (S75 R25), in scenes with a NavMesh Surface or a Nav Grid
+    if (sceneProject.scene && (sceneProject.scene->getComponentArray<NavMeshSurfaceComponent>()->size() > 0 ||
+                               sceneProject.scene->getComponentArray<NavGridComponent>()->size() > 0)){
+        const std::string label = std::string(ICON_FA_ROUTE) + "##PathTester" + sid;
+        const std::string shortcut = sceneViewShortcut("navigation.pathTester");
+        bar.add(buttonWidth(label.c_str()), NavPathTester::get().isActive(sceneProject.id) ? 92 : 45, [&sceneProject, label, shortcut](){
+            const std::string tooltip = std::string("Path Tester: Shift+click sets the start, click the end, drag a handle to move it (") +
+                                        (shortcut.empty() ? "" : shortcut + "; ") + "Esc ends it)";
+            if (toggleButton(label.c_str(), NavPathTester::get().isActive(sceneProject.id), tooltip.c_str())) NavPathTester::get().toggle(sceneProject);
+        }, [&sceneProject, shortcut](){
+            if (ImGui::MenuItem("Path Tester", shortcut.c_str(), NavPathTester::get().isActive(sceneProject.id))) NavPathTester::get().toggle(sceneProject);
+        });
+    }
+
+    // ---- Scene Camera (its popup: drawToolPopups, wherever it is opened from)
     if (is3D){
-        ImGui::SameLine();
-        const std::string popup = "SceneCameraPopup" + sid;
-        if (ImGui::Button(cameraLabel.c_str()) || cameraPopupScene == sceneProject.id){
-            cameraPopupScene = NULL_PROJECT_SCENE;
-            ImGui::OpenPopup(popup.c_str());
-        }
-        ImGui::SetItemTooltip("Scene Camera: Field of View, clipping, speed, easing");
-        if (ImGui::BeginPopup(popup.c_str())){
-            drawCameraSettings(sceneProject);
-            ImGui::EndPopup();
-        }
+        const std::string label = std::string(ICON_FA_CAMERA) + "##SceneCamera" + sid;
+        bar.add(buttonWidth(label.c_str()), 52, [this, &sceneProject, label](){
+            if (ImGui::Button(label.c_str())){
+                openCameraSettings(sceneProject.id);
+                cameraPopupAt = ImVec2(ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y);
+            }
+            ImGui::SetItemTooltip("Scene Camera: Camera Speed %.3g (the wheel changes it while flying), Field of View, clipping, easing",
+                                  sceneProject.viewState.camera.speed);
+        }, [this, &sceneProject](){
+            if (ImGui::MenuItem("Scene Camera\xE2\x80\xA6")) openCameraSettings(sceneProject.id);
+        });
+    }
+}
+
+void SceneViewController::drawToolPopups(SceneProject& sceneProject){
+    if (sceneProject.sceneType != SceneType::SCENE_3D) return;
+    const std::string popup = "SceneCameraPopup" + std::to_string(sceneProject.id);
+    if (cameraPopupScene == sceneProject.id){
+        cameraPopupScene = NULL_PROJECT_SCENE;
+        ImGui::OpenPopup(popup.c_str());
+    }
+    popupUnder(cameraPopupAt, responsive::em(21.0f));
+    if (ImGui::BeginPopup(popup.c_str())){
+        drawCameraSettings(sceneProject);
+        ImGui::EndPopup();
     }
 }
 
@@ -563,9 +553,11 @@ bool SceneViewController::beginPane(SceneProject& sceneProject, int slot){
     ImGui::SetCursorPos(ImVec2(origin.x + min.x, origin.y + min.y));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
     ImGui::BeginChild(("Pane" + std::to_string(pane)).c_str(), size, ImGuiChildFlags_None, flags);
-    ImGui::BeginChild("Header", ImVec2(0.0f, ImGui::GetFrameHeight()), ImGuiChildFlags_None, flags);
+    ImGui::BeginChild("Header", ImVec2(0.0f, ImGui::GetTextLineHeight()), ImGuiChildFlags_None, flags);
     drawPaneHeader(sceneProject, pane);
     ImGui::EndChild();
+    // the view right under it
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y);
     ImGui::BeginChild("View", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, flags);
     if (pane == state.activePane){
         return true;
@@ -586,7 +578,16 @@ void SceneViewController::endPane(SceneProject& sceneProject, int slot){
 
 // ---- overlays
 
-void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMin, ImVec2 viewSize, float engineScaleX, float engineScaleY){
+bool SceneViewController::rulersShown(SceneProject& sceneProject) const{
+    const bool orthoAxis = sceneProject.sceneType == SceneType::SCENE_3D && isOrthographic(sceneProject) && viewAxis(sceneProject) != SceneViewAxis::FREE;
+    return AppSettings::getSceneViewSettings().rulers && rulersApply(sceneProject, orthoAxis);
+}
+
+float SceneViewController::rulerThickness(){
+    return Theme::dpi(18.0f);
+}
+
+void SceneViewController::drawOverlays(SceneProject& sceneProject, ViewOverlays& overlays, ImVec2 viewMin, ImVec2 viewSize, float engineScaleX, float engineScaleY){
     if (!sceneProject.sceneRender || viewSize.x <= 0.0f || viewSize.y <= 0.0f){
         return;
     }
@@ -631,9 +632,8 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
     }
 
     // ---- rulers
-    const bool orthoAxis = is3D && isOrthographic(sceneProject) && viewAxis(sceneProject) != SceneViewAxis::FREE;
-    if (AppSettings::getSceneViewSettings().rulers && rulersApply(sceneProject, orthoAxis)){
-        const float thickness = Theme::dpi(18.0f);
+    if (rulersShown(sceneProject)){
+        const float thickness = rulerThickness();
         const ImU32 background = IM_COL32(30, 30, 34, 210);
         const ImU32 tick = IM_COL32(200, 200, 200, 255);
         const ImU32 cursor = IM_COL32(255, 200, 40, 255);
@@ -706,15 +706,11 @@ void SceneViewController::drawOverlays(SceneProject& sceneProject, ImVec2 viewMi
         std::string text = hidden > 0 ? std::to_string(hidden) + " hidden" : std::string("Layers hidden");
         if (hidden > 0 && layersHidden) text += ", layers hidden";
         text += "  (click: show all)";
-        const ImVec2 textSize = ImGui::CalcTextSize(text.c_str());
-        const ImVec2 pad = Theme::dpi(ImVec2(8.0f, 3.0f));
-        const ImVec2 at(viewMin.x + (viewSize.x - textSize.x) * 0.5f - pad.x, viewMin.y + Theme::dpi(6.0f));
-        const ImVec2 end(at.x + textSize.x + pad.x * 2.0f, at.y + textSize.y + pad.y * 2.0f);
-        const bool hovered = ImGui::IsMouseHoveringRect(at, end) && ImGui::IsWindowHovered();
-        drawList->AddRectFilled(at, end, hovered ? IM_COL32(120, 90, 20, 235) : IM_COL32(90, 70, 20, 220), Theme::dpi(6.0f));
-        drawList->AddText(ImVec2(at.x + pad.x, at.y + pad.y), IM_COL32(255, 230, 160, 255), text.c_str());
-        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)){
-            showAll(sceneProject);
+        if (const auto rect = drawOverlayText(drawList, overlays, OverlayAnchor::TopCentre, text, IM_COL32(255, 230, 160, 255), IM_COL32(90, 70, 20, 220))){
+            if (rect->contains(io.MousePos) && ImGui::IsWindowHovered()){
+                drawList->AddRect(rect->min, rect->max, IM_COL32(255, 230, 160, 200), Theme::dpi(4.0f));
+                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) showAll(sceneProject);
+            }
         }
     }
 

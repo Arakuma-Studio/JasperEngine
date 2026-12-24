@@ -7,6 +7,7 @@
 // edit is one scene undo step.
 
 #include "InspectorWindow.h"
+#include "InspectorRows.h"
 
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
@@ -48,7 +49,7 @@ void editor::InspectorWindow::drawPoseFrameRateRow(ComponentType cpType, ScenePr
     };
 
     prefabRowProperty = "poseFrameRate";
-    if (propertyHeader("Pose Frame Rate", -1, current != 0.0f)){
+    if (propertyHeader("Pose Frame Rate", -1, current != 0.0f, false, false, inspectorrow::need(inspectorrow::Field::Text))){
         set(0.0f);
     }
     const int choice = poseFrameRateChoice(current);
@@ -94,7 +95,6 @@ void editor::InspectorWindow::drawShakerPixelRows(ComponentType cpType, ScenePro
     snapSettings.help = "Rounds the shake to whole art pixels (the Pixel Perfect Camera's grid, else screen pixels) and drops the roll.";
     RowSettings tickSettings;
     tickSettings.help = "The shake moves only on ticks of 1 / Tick Rate seconds (0: every frame), counted on the shake's clock.";
-    tickSettings.secondColSize = 6 * ImGui::GetFontSize();
     if (perspective){
         const char* reason = "A perspective (3D) camera has no pixel grid: Pixel Snap and Tick Rate act on 2D shakers only.";
         snapSettings.help = reason;

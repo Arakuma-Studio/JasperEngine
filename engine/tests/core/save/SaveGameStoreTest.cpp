@@ -30,6 +30,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -226,8 +227,16 @@ TEST_F(SaveGameStoreTest, CrashAtEveryWriteStepLeavesAReadableSlot){
 }
 
 TEST_F(SaveGameStoreTest, CoalescesWrites){
-    testsupport::SingleBackgroundSlot background;
-    store.setHold(true);
+    ASSERT_FALSE(jobs::system().isSingleThreaded());
+    // A write a flush did itself leaves its job in the store's queue, ahead of the writes below: the
+    // queue sends its next job to the Background lane only once that one ended, behind whatever is
+    // there by then, so no marker job tells when these have landed
+    {
+        testsupport::SingleBackgroundSlot slot;
+        testsupport::WorkerBlocker busy(jobs::system(), jobs::Lane::Background);
+        ASSERT_TRUE(writeAndFlush("slot1", R"({"i":-1})").ok());
+        store.setHold(true);
+    }
     const size_t writesBefore = store.fileWrites();
     auto order = std::make_shared<std::vector<std::pair<int, bool>>>();
     for (int i = 0; i < 100; i++){
@@ -237,12 +246,12 @@ TEST_F(SaveGameStoreTest, CoalescesWrites){
         ASSERT_TRUE(error.ok()) << error.message;
     }
     store.setHold(false);
-    // Land the first snapshot, then the coalesced one it dispatches. A flush
-    // could run both inline and hide a stalled worker.
-    background.drain();
-    jobs::drainMainQueue();
-    background.drain();
-    jobs::drainMainQueue();
+    // Until the writes' own completions have run: the first snapshot lands, then the coalesced one it
+    // dispatches. A flush could run both inline and hide a stalled worker.
+    const auto start = std::chrono::steady_clock::now();
+    while (order->size() < 100u && testsupport::elapsedMs(start) < testsupport::hangGuardSeconds() * 1000.0){
+        if (jobs::drainMainQueue() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     jobs::drainMainQueue();
     ASSERT_EQ(order->size(), 100u);
     EXPECT_EQ(store.fileWrites() - writesBefore, 2u) << "the first snapshot and the last";
@@ -252,7 +261,7 @@ TEST_F(SaveGameStoreTest, CoalescesWrites){
     }
     store.unload();
     EXPECT_EQ(readJson("slot1"), R"({"i":99})");
-    EXPECT_EQ(storeFileNames(dir.path() / "saves"), (std::vector<std::string>{"slot1.g1.jsave", "slot1.g2.jsave"}));
+    EXPECT_EQ(storeFileNames(dir.path() / "saves"), (std::vector<std::string>{"slot1.g1.jsave", "slot1.g2.jsave", "slot1.g3.jsave"}));
 }
 
 TEST_F(SaveGameStoreTest, NamespaceWriteKeepsOtherNamespaces){

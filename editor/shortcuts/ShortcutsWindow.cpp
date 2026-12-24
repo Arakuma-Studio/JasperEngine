@@ -5,6 +5,8 @@
 
 #include "Out.h"
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "search/SearchScorer.h"
 #include "shortcuts/ShortcutOverrides.h"
@@ -181,7 +183,9 @@ void ShortcutsWindow::drawTable() {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Command", ImGuiTableColumnFlags_WidthStretch, 1.4f);
     ImGui::TableSetupColumn("Shortcut", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-    ImGui::TableSetupColumn("Context", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+    // where it works: said in the command's tooltip when the table has no room for it
+    const bool contexts = ImGui::GetContentRegionAvail().x >= responsive::em(30.0f);
+    ImGui::TableSetupColumn("Context", ImGuiTableColumnFlags_WidthStretch | (contexts ? 0 : ImGuiTableColumnFlags_Disabled), 0.8f);
     if (!reference) ImGui::TableSetupColumn("##Reset", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
     ImGui::TableHeadersRow();
 
@@ -204,30 +208,35 @@ void ShortcutsWindow::drawTable() {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted(def.name.c_str());
+        std::string context = shortcutContextName(def.context);
+        for (ShortcutContext extra : def.alsoIn) context += std::string(", ") + shortcutContextName(extra);
+        ImGui::TextUnformatted(textfit::line(def.name, ImGui::GetContentRegionAvail().x).c_str());
         if (ImGui::IsItemHovered()) {
             const std::string path = catalog.menuPath(def.id);
-            ImGui::SetTooltip("%s%s%s%s", def.id.c_str(), path.empty() ? "" : ("\n" + path).c_str(),
+            ImGui::SetTooltip("%s\n%s%s%s%s%s", def.name.c_str(), def.id.c_str(), path.empty() ? "" : ("\n" + path).c_str(),
+                              contexts ? "" : ("\nWorks in: " + context).c_str(),
                               def.description.empty() ? "" : "\n", def.description.c_str());
         }
 
         ImGui::TableNextColumn();
         if (def.readOnly) {
-            ImGui::TextDisabled("%s", def.gesture.c_str());
-            ImGui::SetItemTooltip("A reference row: this gesture is not rebindable");
+            ImGui::TextDisabled("%s", textfit::line(def.gesture, ImGui::GetContentRegionAvail().x).c_str());
+            ImGui::SetItemTooltip("%s\nA reference row: this gesture is not rebindable", def.gesture.c_str());
         } else if (reference) {
-            ImGui::TextUnformatted(catalog.bindingsText(def.id).c_str());
+            textfit::text(catalog.bindingsText(def.id).c_str(), ImGui::GetContentRegionAvail().x);
         } else {
             // a button per binding (a click captures), then + for one more
             const int slots = static_cast<int>(chords.size());
+            const float cellRight = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
             for (int slot = 0; slot <= std::min(slots, 1); slot++) {
-                if (slot > 0) ImGui::SameLine();
                 const bool listening = captureId == def.id && captureSlot == slot && !conflictPending;
                 std::string text;
                 if (listening) text = captured.empty() ? "Press a key..." : captured.format(mac) + "  (Enter)";
                 else if (slot < slots) text = chords[slot].format(mac);
                 else text = slots == 0 ? "None" : "+";
                 ImGui::PushID(slot);
+                // a second binding goes under the first in a narrow column
+                if (slot > 0) textfit::flowNext(textfit::buttonWidth(text.c_str()), cellRight);
                 if (listening) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
                 if (ImGui::Button(text.c_str())) {
                     if (listening) endCapture(!captured.empty());
@@ -252,10 +261,11 @@ void ShortcutsWindow::drawTable() {
             }
         }
 
-        ImGui::TableNextColumn();
-        std::string context = shortcutContextName(def.context);
-        for (ShortcutContext extra : def.alsoIn) context += std::string(", ") + shortcutContextName(extra);
-        ImGui::TextDisabled("%s", context.c_str());
+        if (ImGui::TableNextColumn()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            textfit::text(context.c_str(), ImGui::GetContentRegionAvail().x);
+            ImGui::PopStyleColor();
+        }
 
         if (!reference) {
             ImGui::TableNextColumn();
@@ -298,9 +308,30 @@ void ShortcutsWindow::show() {
             !ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
             endCapture(!captured.empty());
         }
-        ImGui::SetNextItemWidth(Theme::dpi(260.0f));
+        // the groups as a list beside the table, or in a narrow window as a combo over it
+        std::vector<std::string> groups;
+        for (const CommandDef& def : catalog.commands()) {
+            if (std::find(groups.begin(), groups.end(), def.group) == groups.end()) groups.push_back(def.group);
+        }
+        const bool listed = ImGui::GetContentRegionAvail().x >= responsive::em(44.0f);
+        responsive::Flow row;
+        const float searchWidth = row.fieldWidth(Theme::dpi(260.0f));
+        row.next(searchWidth);
+        ImGui::SetNextItemWidth(searchWidth);
         ImGui::InputTextWithHint("##ShortcutSearch", "Search commands and keys", searchBuffer, sizeof(searchBuffer));
-        ImGui::SameLine();
+        if (!listed) {
+            const float comboWidth = row.fieldWidth(responsive::em(11.0f));
+            row.next(comboWidth);
+            ImGui::SetNextItemWidth(comboWidth);
+            if (ImGui::BeginCombo("##ShortcutGroup", group.empty() ? "All groups" : group.c_str())) {
+                if (ImGui::Selectable("All groups", group.empty())) group.clear();
+                for (const std::string& name : groups) {
+                    if (ImGui::Selectable(name.c_str(), group == name)) group = name;
+                }
+                ImGui::EndCombo();
+            }
+        }
+        row.nextButton(reference ? "Edit Shortcuts..." : "Reset All to Default");
         if (reference) {
             if (ImGui::Button("Edit Shortcuts...")) reference = false;
             ImGui::SetItemTooltip("Edit > Shortcuts...: rebind them");
@@ -311,21 +342,17 @@ void ShortcutsWindow::show() {
             }
             ImGui::SetItemTooltip("Every command back to its default shortcut");
         }
-        ImGui::TextDisabled("%s", catalog.isMac() ? "Cmd is the Command key." : "Shortcuts follow the keyboard layout's letters.");
+        textfit::wrappedDisabled(catalog.isMac() ? "Cmd is the Command key." : "Shortcuts follow the keyboard layout's letters.");
 
-        // the groups, then the table
-        const float listWidth = Theme::dpi(150.0f);
-        ImGui::BeginChild("##ShortcutGroups", ImVec2(listWidth, 0.0f), ImGuiChildFlags_Borders);
-        if (ImGui::Selectable("All", group.empty())) group.clear();
-        std::vector<std::string> groups;
-        for (const CommandDef& def : catalog.commands()) {
-            if (std::find(groups.begin(), groups.end(), def.group) == groups.end()) groups.push_back(def.group);
+        if (listed) {
+            ImGui::BeginChild("##ShortcutGroups", ImVec2(Theme::dpi(150.0f), 0.0f), ImGuiChildFlags_Borders);
+            if (ImGui::Selectable("All", group.empty())) group.clear();
+            for (const std::string& name : groups) {
+                if (ImGui::Selectable(name.c_str(), group == name)) group = name;
+            }
+            ImGui::EndChild();
+            ImGui::SameLine();
         }
-        for (const std::string& name : groups) {
-            if (ImGui::Selectable(name.c_str(), group == name)) group = name;
-        }
-        ImGui::EndChild();
-        ImGui::SameLine();
         ImGui::BeginChild("##ShortcutRows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None);
         drawTable();
         ImGui::EndChild();

@@ -6,6 +6,10 @@
 // and the AudioSource rows that play one.
 
 #include "InspectorWindow.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 
 #include "Backend.h"
 #include "Out.h"
@@ -142,7 +146,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
     SoundEventDef def;
     std::string error;
     if (!SoundEventDocument::read(asset, def, &error)) {
-        ImGui::TextColored(Theme::Colors::WarningText, "Cannot read this Sound Event: %s", error.c_str());
+        inspectornotes::colored(Theme::Colors::WarningText, "Cannot read this Sound Event: %s", error.c_str());
         return;
     }
 
@@ -158,17 +162,8 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
     };
 
     float labelSize = getLabelSize("Cooldown (ms)");
-    if (ImGui::BeginTable("sound_event_values", 2, ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelSize);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
-        auto row = [](const char* label) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(label);
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(-1);
-        };
+    if (inspectorrow::beginTable("sound_event_values", labelSize)) {
+        auto row = [](const char* label) { inspectorrow::row(label, inspectorrow::need(inspectorrow::Field::Text)); };
 
         row("Mode");
         static const char* modes[] = {"Random", "Shuffle", "Sequence", "Layer"};
@@ -206,7 +201,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
 
         row("Output");
         const std::string shown = def.outputGroupName.empty() ? "(the source's)" : def.outputGroupName;
-        if (ImGui::BeginCombo("##output", shown.c_str())) {
+        if (inspectorrow::beginCombo("##output", shown)) {
             if (ImGui::Selectable("(the source's)", def.outputGroupName.empty())) {
                 SoundEventDef changed = def;
                 changed.outputGroupId.clear();
@@ -264,7 +259,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
             save(changed, "Set Sound Event Loop");
         }
         row("Type");
-        if (ImGui::BeginCombo("##type", def.type.empty() ? "(none)" : def.type.c_str())) {
+        if (inspectorrow::beginCombo("##type", def.type.empty() ? std::string("(none)") : def.type)) {
             if (ImGui::Selectable("(none)", def.type.empty())) {
                 SoundEventDef changed = def;
                 changed.type.clear();
@@ -282,8 +277,9 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         row("Labels");
         std::vector<std::string> labels;
         AssetLabels::readFileLabels(asset, false, labels);
-        ImGui::TextDisabled("%s", labels.empty() ? "(none: set them in the Project window's bar)" : AssetLabels::formatList(labels).c_str());
-        ImGui::EndTable();
+        inspectornotes::dim("%s", labels.empty() ? "(none)" : AssetLabels::formatList(labels).c_str());
+        ImGui::SetItemTooltip("Set them in the Project window's bar");
+        inspectorrow::endTable();
     }
 
     // the 3D override
@@ -294,15 +290,9 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         else changed.spatial.reset();
         save(changed, "Set Sound Event 3D Settings");
     }
-    if (def.spatial && ImGui::BeginTable("sound_event_spatial", 2, ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelSize);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    if (def.spatial && inspectorrow::beginTable("sound_event_spatial", labelSize)) {
         auto field = [&](const char* label, const char* id, float SoundEventSpatial::*member, float low, float high) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextUnformatted(label);
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(-1);
+            inspectorrow::row(label, inspectorrow::need(inspectorrow::Field::Number));
             float value = (*def.spatial).*member;
             if (ImGui::DragFloat(id, &value, 0.05f, low, high, "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
                 SoundEventDef changed = def;
@@ -315,19 +305,15 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         field("Max Distance", "##max", &SoundEventSpatial::maxDistance, 0.001f, 100000.0f);
         field("Rolloff", "##rolloff", &SoundEventSpatial::rolloff, 0.0f, 100.0f);
         field("Doppler", "##doppler", &SoundEventSpatial::doppler, 0.0f, 10.0f);
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted("Attenuation");
-        ImGui::TableNextColumn();
-        ImGui::SetNextItemWidth(-1);
+        inspectorrow::row("Attenuation", inspectorrow::need(inspectorrow::Field::Text));
         static const char* attenuations[] = {"None", "Inverse Distance", "Linear Distance", "Exponential Distance"};
         int attenuation = (int)def.spatial->attenuation;
-        if (ImGui::Combo("##attenuation", &attenuation, attenuations, 4)) {
+        if (textfit::combo("##attenuation", &attenuation, attenuations, 4)) {
             SoundEventDef changed = def;
             changed.spatial->attenuation = (AudioSourceAttenuation)attenuation;
             save(changed, "Set Sound Event 3D Settings");
         }
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
 
     // scattered round the listener (docs/specs/ambience-zones.md R19)
@@ -347,17 +333,10 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         ImGui::SetTooltip("Played by Audio.play or an Ambience Zone, it keeps firing its picks at random intervals and places round "
                           "the listener until stopped (in XY in a 2D scene). An Audio Source plays one pick.");
     }
-    if (def.scatter && ImGui::BeginTable("sound_event_scatter", 2, ImGuiTableFlags_SizingFixedFit)) {
-        ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, labelSize);
-        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+    if (def.scatter && inspectorrow::beginTable("sound_event_scatter", labelSize)) {
         auto range = [&](const char* label, const char* id, float SoundEventScatter::*fieldMin, float SoundEventScatter::*fieldMax, float low,
                          float high, const char* format) {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(label);
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemWidth(-1);
+            inspectorrow::row(label, inspectorrow::need(inspectorrow::Field::Vector2));
             float a = (*def.scatter).*fieldMin, b = (*def.scatter).*fieldMax;
             if (ImGui::DragFloatRange2(id, &a, &b, 0.05f, low, high, format, format, ImGuiSliderFlags_AlwaysClamp)) {
                 SoundEventDef changed = def;
@@ -370,7 +349,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         range("Interval (s)", "##scatterInterval", &SoundEventScatter::intervalMin, &SoundEventScatter::intervalMax, 0.05f, 600.0f, "%.2f");
         range("Radius", "##scatterRadius", &SoundEventScatter::radiusMin, &SoundEventScatter::radiusMax, 0.0f, 10000.0f, "%.1f");
         range("Height", "##scatterHeight", &SoundEventScatter::heightMin, &SoundEventScatter::heightMax, -1000.0f, 1000.0f, "%.1f");
-        ImGui::EndTable();
+        inspectorrow::endTable();
     }
 
     separatorText("Clips");
@@ -378,18 +357,40 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
     for (int i = 0; i < (int)def.clips.size(); i++) {
         const SoundEventClip& clip = def.clips[i];
         ImGui::PushID(i);
-        if (ImGui::SmallButton(ICON_FA_XMARK)) remove = i;
-        ImGui::SameLine();
+        // the clip by its name, then what moves and removes it at the right end of the line
+        const std::string& path = clip.clip.path;
+        const size_t slash = path.find_last_of('/');
+        const float icon = textfit::buttonWidth(ICON_FA_ARROW_UP) + ImGui::GetStyle().ItemSpacing.x;
+        const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+        ImGui::AlignTextToFramePadding();
+        responsive::pathText(slash == std::string::npos ? path.c_str() : path.c_str() + slash + 1,
+                             std::max(1.0f, ImGui::GetContentRegionAvail().x - icon * 3.0f));
+        ImGui::SetItemTooltip("%s", path.c_str());
+        ImGui::SameLine(right - icon * 3.0f + ImGui::GetStyle().ItemSpacing.x);
         ImGui::BeginDisabled(i == 0);
-        if (ImGui::SmallButton(ICON_FA_ARROW_UP)) up = i;
+        if (ImGui::Button(ICON_FA_ARROW_UP)) up = i;
         ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Move up");
         ImGui::SameLine();
-        ImGui::TextUnformatted(clip.clip.path.c_str());
+        ImGui::BeginDisabled(i + 1 == (int)def.clips.size());
+        if (ImGui::Button(ICON_FA_ARROW_DOWN)) up = i + 1;
+        ImGui::EndDisabled();
+        ImGui::SetItemTooltip("Move down");
+        ImGui::SameLine();
+        if (ImGui::Button(ICON_FA_XMARK)) remove = i;
+        ImGui::SetItemTooltip("Remove from the event");
         // a music event's sections repeat their loop region `loops` times (S39 R3)
         const bool music = def.type == "music";
-        const float width = ImGui::GetContentRegionAvail().x / (music ? 5.0f : 4.0f) - ImGui::GetStyle().ItemSpacing.x;
-        auto value = [&](const char* id, const char* format, float SoundEventClip::*member, float low, float high, const char* undo, bool same) {
-            if (same) ImGui::SameLine();
+        const int fields = music ? 5 : 4;
+        // on one line while each keeps its digits and unit, else two to a line
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float room = ImGui::GetContentRegionAvail().x;
+        const float one = (room - gap * (float)(fields - 1)) / (float)fields;
+        const int perLine = one >= ImGui::CalcTextSize("weight 1.00").x + 2.0f * ImGui::GetStyle().FrameBorderSize ? fields : 2;
+        const float width = perLine == fields ? one : (room - gap) * 0.5f;
+        int placed = 0;
+        auto value = [&](const char* id, const char* format, float SoundEventClip::*member, float low, float high, const char* undo, const char* tooltip) {
+            if (placed++ % perLine) ImGui::SameLine();
             ImGui::SetNextItemWidth(width);
             float current = clip.*member;
             if (ImGui::DragFloat(id, &current, 0.05f, low, high, format, ImGuiSliderFlags_AlwaysClamp)) {
@@ -398,18 +399,20 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
                 save(changed, undo, (std::string(id) + std::to_string(i)).c_str());
             }
             dragged();
+            ImGui::SetItemTooltip("%s", tooltip);
         };
         ImGui::BeginDisabled(def.mode != SoundEventMode::Random);
-        value("##weight", "weight %.2f", &SoundEventClip::weight, 0.0f, 1000.0f, "Set Sound Event Clip Weight", false);
+        value("##weight", "weight %.2f", &SoundEventClip::weight, 0.0f, 1000.0f, "Set Sound Event Clip Weight",
+              def.mode == SoundEventMode::Random ? "Weight: how often this clip is picked, against the others" : "Weight: only for the Random mode");
         ImGui::EndDisabled();
-        value("##db", "%.1f dB", &SoundEventClip::volumeDb, -60.0f, 12.0f, "Set Sound Event Clip Volume", true);
-        value("##st", "%.2f st", &SoundEventClip::pitchSemitones, -24.0f, 24.0f, "Set Sound Event Clip Pitch", true);
-        value("##ms", "%.0f ms", &SoundEventClip::delayMs, 0.0f, 2000.0f, "Set Sound Event Clip Delay", true);
+        value("##db", "%.1f dB", &SoundEventClip::volumeDb, -60.0f, 12.0f, "Set Sound Event Clip Volume", "Volume");
+        value("##st", "%.2f st", &SoundEventClip::pitchSemitones, -24.0f, 24.0f, "Set Sound Event Clip Pitch", "Pitch, in semitones");
+        value("##ms", "%.0f ms", &SoundEventClip::delayMs, 0.0f, 2000.0f, "Set Sound Event Clip Delay", "Delay before it starts");
         if (music) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(width);
+            if (placed++ % perLine) ImGui::SameLine();
+            ImGui::SetNextItemWidth(perLine == fields ? width : room);
             int loops = clip.loops;
-            if (ImGui::DragInt("##loops", &loops, 0.1f, 0, 1000, loops == 0 ? "loops until advanced" : "loops %d", ImGuiSliderFlags_AlwaysClamp)) {
+            if (ImGui::DragInt("##loops", &loops, 0.1f, 0, 1000, loops == 0 ? "Loops until advanced" : "Loops %d", ImGuiSliderFlags_AlwaysClamp)) {
                 SoundEventDef changed = def;
                 changed.clips[i].loops = loops;
                 save(changed, "Set Sound Event Clip Loops", ("##loops" + std::to_string(i)).c_str());
@@ -428,7 +431,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
         std::swap(changed.clips[up], changed.clips[up - 1]);
         save(changed, "Reorder Sound Event Clips");
     }
-    ImGui::Button("Drop audio clips or Sound Events here", ImVec2(-1, 0));
+    textfit::button("Drop audio clips or Sound Events here", ImVec2(-1, 0));
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("resource_files")) {
             SoundEventDef changed = def;
@@ -466,28 +469,30 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
     problems.insert(problems.end(), view.analysis.begin(), view.analysis.end());
     if (!problems.empty()) {
         separatorText("Problems");
-        for (const std::string& problem : problems) ImGui::TextColored(Theme::Colors::WarningText, "%s", problem.c_str());
+        for (const std::string& problem : problems) inspectornotes::colored(Theme::Colors::WarningText, "%s", problem.c_str());
     }
 
     separatorText("Audition");
     const bool layer = def.mode == SoundEventMode::Layer;
+    responsive::Flow listen;
+    listen.nextButton("Match Levels");
     ImGui::BeginDisabled(layer || def.clips.empty() || view.matching != nullptr);
     if (ImGui::Button("Match Levels")) view.wantMatch = true;
     UIProbe::item("soundEvent.matchLevels");
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    listen.nextButton("Audition x8");
     ImGui::BeginDisabled(def.clips.empty() || view.audition != nullptr);
     if (ImGui::Button("Audition x8")) view.wantAudition = true;
     UIProbe::item("soundEvent.audition");
     ImGui::EndDisabled();
     if (view.playing >= 0) {
-        ImGui::SameLine();
+        listen.nextButton(ICON_FA_STOP);
         if (ImGui::Button(ICON_FA_STOP "##audition_stop")) stopAuditionVoice(view);
     }
     // the playlist as the game plays it: through the music system, its sections handed over gaplessly
     const std::string eventPath = project->normalizeToAssetsRelative(asset).generic_string();
     const bool previewing = MusicPlayer::isPreview() && MusicPlayer::current() == eventPath;
-    ImGui::SameLine();
+    listen.nextButton(previewing ? ICON_FA_STOP " Stop Music" : "Play as Music");
     ImGui::BeginDisabled(layer || def.clips.empty() || project->isAnyScenePlaying());
     if (ImGui::Button(previewing ? ICON_FA_STOP " Stop Music" : "Play as Music")) view.wantMusic = true;
     UIProbe::item("soundEvent.playAsMusic");
@@ -558,16 +563,21 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
     }
     advanceAudition(view);
     if (view.audition && view.audition->done) {
-        if (!view.audition->error.empty()) ImGui::TextColored(Theme::Colors::WarningText, "%s", view.audition->error.c_str());
+        if (!view.audition->error.empty()) inspectornotes::colored(Theme::Colors::WarningText, "%s", view.audition->error.c_str());
         const std::vector<SoundEventRender::Rendition>& renditions = view.audition->renditions;
         for (int i = 0; i < (int)renditions.size(); i++) {
             std::string clips;
             for (const SoundEventRender::Voice& voice : renditions[i].voices) clips += (clips.empty() ? "" : ", ") + fs::path(voice.clip).filename().string();
-            const std::string line = std::to_string(i + 1) + ". " + clips;
-            if (ImGui::Selectable((line + "##rendition" + std::to_string(i)).c_str(), view.playing == i)) playAuditionVoice(view, i);
+            char loudness[32];
+            std::snprintf(loudness, sizeof(loudness), "%.1f LUFS", renditions[i].lufs);
+            const float loudnessWidth = ImGui::CalcTextSize(loudness).x + ImGui::GetStyle().ItemSpacing.x;
+            const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - loudnessWidth);
+            const std::string line = textfit::line(std::to_string(i + 1) + ". " + clips, width);
+            if (ImGui::Selectable((line + "##rendition" + std::to_string(i)).c_str(), view.playing == i, 0, ImVec2(width, 0.0f))) playAuditionVoice(view, i);
             UIProbe::item("soundEvent.rendition." + std::to_string(i));
+            ImGui::SetItemTooltip("%s", clips.c_str());
             ImGui::SameLine();
-            ImGui::TextDisabled("%.1f LUFS", renditions[i].lufs);
+            ImGui::TextDisabled("%s", loudness);
         }
     }
 }
@@ -580,17 +590,14 @@ void editor::InspectorWindow::drawAudioEventRows(ComponentType cpType, SceneProj
     propertyRow(RowPropertyType::Asset, cpType, "event", "Event", sceneProject, entities);
 
     // Play On, as checkbox chips
-    ImGui::TableNextRow();
-    ImGui::TableNextColumn();
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Play On");
-    ImGui::TableNextColumn();
+    inspectorrow::row("Play On", responsive::em(16.0f));
     struct Chip { uint32_t flag; const char* label; };
     static constexpr Chip chips[] = {{AudioPlayOn_UIClick, "UI Click"}, {AudioPlayOn_UIPress, "UI Press"}, {AudioPlayOn_UIHover, "UI Hover"},
                                      {AudioPlayOn_Collision2D, "Collision 2D"}, {AudioPlayOn_Collision3D, "Collision 3D"},
                                      {AudioPlayOn_Sensor2D, "Sensor 2D"}, {AudioPlayOn_Sensor3D, "Sensor 3D"}};
-    const float right = ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX();
+    responsive::Flow triggers;
     for (const Chip& chip : chips) {
+        triggers.nextCheckbox(chip.label);
         bool on = (first.playOn & chip.flag) != 0;
         if (ImGui::Checkbox(chip.label, &on)) {
             auto* multi = new MultiPropertyCmd();
@@ -600,8 +607,6 @@ void editor::InspectorWindow::drawAudioEventRows(ComponentType cpType, SceneProj
             }
             CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(multi);
         }
-        const float next = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize("Collision 2D").x + 2.0f * ImGui::GetFontSize();
-        if (&chip != &chips[6] && next < right + ImGui::GetWindowPos().x) ImGui::SameLine();
     }
 
     const bool collisions = first.playOn & (AudioPlayOn_Collision2D | AudioPlayOn_Collision3D);
@@ -632,7 +637,7 @@ void editor::InspectorWindow::drawAudioEventRows(ComponentType cpType, SceneProj
     // what will not work as set up
     if (entities.size() == 1) {
         const Entity entity = entities.front();
-        auto warn = [](const std::string& text) { ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", text.c_str()); };
+        auto warn = [](const std::string& text) { inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s", text.c_str()); };
         if (!first.event.empty()) {
             if (!first.filename.empty()) warn("Both an Event and an Audio Clip are set: the Event plays.");
             SoundEventDef def;

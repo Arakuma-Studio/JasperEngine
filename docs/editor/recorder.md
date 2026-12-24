@@ -27,14 +27,22 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
 - **Take** goes up after each recording.
 - Movies: **Format** MP4 (H.264) or MOV (ProRes 422 HQ, when your FFmpeg has `prores_ks`),
   **Quality** Low/Medium/High (CRF 28/23/18 for libx264; a bitrate for hardware encoders),
-  **Capture Audio**.
+  **Capture Audio**. An MP4 also has:
+  - **Encoder**: Auto, or one your FFmpeg has: `h264_nvenc` encodes on an NVIDIA card and leaves the
+    CPU to the game. FFmpeg lists encoders this computer may not have the hardware for, so one frame
+    is encoded first: when that fails the recording does not start, and the message says why and names
+    the others. It never records with another one.
+  - **Constant Quality**: the encoder's CRF / CQ, 1 (best, largest) to 51, in place of Quality; 0 is
+    off. libx264, h264_nvenc, h264_qsv and h264_amf take it.
+  - **Chroma**: 4:2:0, or 4:4:4, which keeps the colour of thin lines and text (libx264 and
+    h264_nvenc; many players and phones show only 4:2:0).
 
 The settings are the project's (`.jasperengine/user/recorder.yaml`).
 
 ## FFmpeg
 
 Movies are encoded by **your** FFmpeg: the editor pipes the frames to it and links no codec.
-It uses `JASPER_FFMPEG`, Preferences > External Tools > FFmpeg, or `ffmpeg` on `PATH`. The
+It uses `JASPER_FFMPEG`, Preferences > External Tools > FFmpeg, or `ffmpeg` on `PATH`. Auto's
 H.264 encoder is the first present of libx264, h264_videotoolbox, h264_mf, h264_nvenc, h264_qsv,
 h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled with the reason
 (**Open Preferences...**, **Look Again**). Image sequences always work.
@@ -57,7 +65,8 @@ h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled w
 - No frame shows a stand-in: a frame drawn while a shader, pipeline, texture or model was still
   loading is drawn again with the game held (in game time: the recording's clock does not move)
   until one is drawn with everything ready. A load that finishes nothing for 120 s fails the
-  recording, naming it. Objects that never report loaded are waited for 6 s once, with a warning.
+  recording, naming it; a texture that is still cooking is waited for however long it takes, and
+  `record_game`'s job names it meanwhile. Objects that never report loaded are waited for 6 s once, with a warning.
 - At the end the Console says "Recorded N frames to <path>", and `<output>.recording.json` holds
   `{frames, fps, width, height, encoder, scene, take, startFrame, warnings}`.
 - Play ending before the Frame Interval or Time Interval does (a script error stops it, or you do)
@@ -94,5 +103,5 @@ jasperengine-editor call --project MyGame record_game --frames 90 --format mp4 -
 ```
 
 `record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `width`/`height`, `format`
-(png, mp4, mov), `quality`, `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
+(png, mp4, mov), `quality`, `encoder`, `constant_quality`, `chroma` (420, 444), `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
 and returns the sidecar with the files (`jasper://docs/editor-tools`).

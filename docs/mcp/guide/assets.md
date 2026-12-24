@@ -206,7 +206,7 @@ converts to and from a path string, so existing code keeps working.
 
 The exporter resolves every reference to its current path, so the game loads by path. A
 build whose scenes, or the prefabs and materials they use, reference missing assets fails and
-lists each reference. Use "Export Anyway" in Build Settings, `--allow-missing-assets` on the
+lists each reference. Use "Allow Missing Assets" in Build Settings, `--allow-missing-assets` on the
 command line, or `allow_missing_assets` for `build_project` to build anyway. The build ships
 `assetmap.bin` (every asset's GUID, its former GUIDs and its sub-assets, mapped to paths) for
 the `Asset` Lua API. It is loaded on the first query and costs nothing until then. Metas and

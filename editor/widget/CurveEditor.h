@@ -72,6 +72,7 @@ namespace jasperengine::editor::ui {
         curveops::CurveRange range;
         bool hasRange = false;
         curveops::View view;
+        float barRowsHeight = 0.0f;
         bool framed = false;
         std::vector<curveops::KeyRef> selection;
 

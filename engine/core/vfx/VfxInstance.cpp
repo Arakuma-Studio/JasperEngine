@@ -617,6 +617,22 @@ namespace {
                 layerStates[layer].hidden = hidden;
         }
 
+        void releaseGpu() override{
+            for (VfxiLayer& layer : layerStates){
+                if (layer.surface)
+                    layer.surface->release();
+                if (layer.ribbon)
+                    layer.ribbon->release();
+                if (layer.emitter)
+                    vfxiReleaseParticleRender(layer.emitter->state.render);
+                if (layer.video)
+                    layer.video->releaseGpu();
+            }
+            bakedLayer.release();
+            if (ownRamp)
+                ownRamp->release();
+        }
+
         void drawVfx(vfx::VfxDrawContext& context) override{
             for (VfxiLayer& layer : layerStates)
                 layer.emitterLoading = false;

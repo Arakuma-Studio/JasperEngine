@@ -2288,6 +2288,11 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::takeOpenChange
     return std::exchange(openChanges, {});
 }
 
+std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::takeOpenMoves() {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    return std::exchange(openMoves, {});
+}
+
 std::vector<fs::path> editor::AssetDatabase::takeTemporaryFiles() {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     return std::move(temporaryFiles);
@@ -2311,6 +2316,7 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     std::map<std::string, Entry> cached;
     const bool sessionCache = loadCache(cached);
     openChanges.clear();
+    openMoves.clear();
 
     std::vector<std::string> assets, metas;
     temporaryFiles.clear();
@@ -2486,12 +2492,18 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     // import, as when it arrives with the project open: a refresh reports it Added. A cached
     // asset found at another path moved, it is not new
     if (sessionCache && !readOnly) {
-        std::unordered_set<Guid> cachedGuids;
-        for (const auto& [k, entry] : cached) cachedGuids.insert(entry.guid);
+        std::unordered_map<Guid, const std::string*> cachedGuids;
+        for (const auto& [k, entry] : cached) cachedGuids.emplace(entry.guid, &entry.path);
         for (const auto& [k, entry] : byPath) {
-            if (cached.count(k) || cachedGuids.count(entry.guid)) continue;
-            openChanges.push_back({Change::Type::Added, entry.guid.str(), entry.path, {}});
+            const auto known = cachedGuids.find(entry.guid);
+            if (known == cachedGuids.end()) {
+                if (!cached.count(k)) openChanges.push_back({Change::Type::Added, entry.guid.str(), entry.path, {}});
+            } else if (*known->second != entry.path) {
+                openMoves.push_back({Change::Type::Moved, entry.guid.str(), entry.path, *known->second});
+            }
         }
+    } else if (!readOnly) {
+        for (const auto& [k, entry] : byPath) openMoves.push_back({Change::Type::Moved, entry.guid.str(), entry.path, {}});
     }
 
     // a warm open that found everything as the cache describes it writes nothing
@@ -3059,6 +3071,18 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolve(const Guid& gui
     return atHint;
 }
 
+namespace {
+
+    // The characters to take out of "assets/assets/x" for "assets/x"; 0: the path names the folder once
+    size_t doubledAssetsDirLength(const fs::path& assetsDir, const std::string& path) {
+        std::string dir = assetsDir.lexically_normal().generic_string();
+        while (!dir.empty() && dir.back() == '/') dir.pop_back();
+        if (dir.empty() || dir == "." || path.compare(0, dir.size() * 2 + 2, dir + "/" + dir + "/") != 0) return 0;
+        return dir.size() + 1;
+    }
+
+}
+
 editor::AssetDatabase::Resolution editor::AssetDatabase::resolveInAssetsDir(const std::string& hint) const {
     std::lock_guard<std::recursive_mutex> lock(mutex);
     return hint.empty() || assetsDir.empty() ? Resolution() : lookupPath((assetsDir / FileUtils::pathFromUtf8(hint)).generic_string());
@@ -3066,16 +3090,22 @@ editor::AssetDatabase::Resolution editor::AssetDatabase::resolveInAssetsDir(cons
 
 editor::AssetDatabase::Resolution editor::AssetDatabase::resolveDoubledAssetsDir(const std::string& path, AssetType expected) const {
     std::lock_guard<std::recursive_mutex> lock(mutex);
-    std::string dir = assetsDir.lexically_normal().generic_string();
-    while (!dir.empty() && dir.back() == '/') dir.pop_back();
-    if (dir.empty() || dir == "." || path.compare(0, dir.size() * 2 + 2, dir + "/" + dir + "/") != 0 || lookupPath(path).found()) {
+    const size_t doubled = doubledAssetsDirLength(assetsDir, path);
+    if (doubled == 0 || lookupPath(path).found()) {
         return Resolution();
     }
-    Resolution found = lookupPath(path.substr(dir.size() + 1));
+    Resolution found = lookupPath(path.substr(doubled));
     if (found.found() && expected != AssetType::Unknown && found.type != expected && found.type != AssetType::SubAsset) {
         return Resolution();
     }
     return found;
+}
+
+std::string editor::AssetDatabase::withoutDoubledAssetsDir(const std::string& path) const {
+    std::lock_guard<std::recursive_mutex> lock(mutex);
+    const size_t doubled = doubledAssetsDirLength(assetsDir, path);
+    std::error_code ec;
+    return doubled == 0 || fs::exists(projectPath / FileUtils::pathFromUtf8(path), ec) ? path : path.substr(doubled);
 }
 
 std::vector<editor::AssetDatabase::OrphanMeta> editor::AssetDatabase::getOrphanMetas() const {

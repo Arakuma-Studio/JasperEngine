@@ -28,15 +28,31 @@ namespace jasperengine::editor::settingsui {
     // for several settings (visible when any of them matches)
     bool beginRow(const char* key);
     bool beginRow(std::initializer_list<const char*> keys);
+    // Whether beginRow would show it, without beginning it
+    bool rowShown(const char* key);
     // A foldout or sub-heading of the current page: false when the search hides all its rows
     bool sectionVisible(const char* section);
+
+    // The platform whose rows the page shows ("Desktop"; "" every platform), until endPage: a row whose
+    // label ends in another one, "Optimize Mesh (Web)", is hidden, and the shown ones drop the ending
+    // their tab already says. A search looks in every platform and keeps the whole labels
+    void setPlatform(const std::string& platform);
+    // The platform of a pending reveal's row ("" when none): the page shows its tab
+    std::string pendingRevealPlatform();
+    // A pending reveal's row is under this foldout of the page: it opens
+    bool revealingSection(const char* section);
+
+    // Tests: the keys of the rows drawn from now on go into `into`, the labels of rows drawn without a
+    // beginRow of their own into `unregistered` (null: no more)
+    void recordRows(std::set<std::string>* into, std::set<std::string>* unregistered = nullptr);
 
     // Build Profiles R20: the keys the active profile changes in builds, for the page being drawn
     // (endPage clears them); their rows' labels carry a marker saying so
     void setBuildProfileOverrides(const std::string& profile, std::set<std::string> keys);
 
-    // The current row's label, the search's matches highlighted (a revealed row flashes)
-    void rowLabel(const char* label);
+    // The current row's label, the search's matches highlighted (a revealed row flashes). `reserve`:
+    // the room kept after it (the reset arrow)
+    void rowLabel(const char* label, float reserve = 0.0f);
     // Highlights for any text of the row (the matched part of a section title too)
     void highlightedText(const char* text);
 

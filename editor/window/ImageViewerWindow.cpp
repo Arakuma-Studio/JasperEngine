@@ -6,6 +6,8 @@
 #include "Backend.h"
 #include "widget/CanvasNavigation.h"
 #include "Theme.h"
+#include "util/Responsive.h"
+#include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
 #include "Log.h"
 #include "Project.h"
@@ -185,7 +187,7 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
         ImGui::Spacing();
         ImGui::TextWrapped("%s", instance.loadError.c_str());
         ImGui::Spacing();
-        ImGui::TextDisabled("%s", resolveFilepath(instance.filepath).string().c_str());
+        responsive::pathText(resolveFilepath(instance.filepath).string().c_str(), 0.0f, true);
         return;
     }
 
@@ -233,12 +235,18 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
     }
     ImGui::SetItemTooltip("Actual size (1:1)");
 
+    char scaleText[32], sizeText[64];
+    snprintf(scaleText, sizeof(scaleText), "%.0f%%", instance.lastDisplayScale * 100.0f);
+    snprintf(sizeText, sizeof(sizeText), "%.0f x %.0f", imageWidth, imageHeight);
     ImGui::SameLine();
-    ImGui::Text("%.0f%%", instance.lastDisplayScale * 100.0f);
-    ImGui::SameLine();
-    ImGui::TextDisabled("%.0f x %.0f", imageWidth, imageHeight);
+    textfit::text(scaleText);
+    // the size goes under the buttons in a narrow window
+    const float right = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+    const bool ownLine = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + ImGui::CalcTextSize(sizeText).x > right;
+    if (!ownLine) ImGui::SameLine();
+    ImGui::TextDisabled("%s", sizeText);
 
-    ImGui::SetCursorPosY(toolbarRowY + ImGui::GetTextLineHeightWithSpacing());
+    if (!ownLine) ImGui::SetCursorPosY(toolbarRowY + ImGui::GetTextLineHeightWithSpacing());
 
     ImVec2 canvasSize = ImGui::GetContentRegionAvail();
     canvasSize.x = std::max(canvasSize.x, 1.0f);
@@ -364,11 +372,16 @@ void editor::ImageViewerWindow::drawImage(Instance& instance) {
             }
         }
 
+        // from 200% on every pixel shows as a square: pixel art is not blurred
+        const ImGuiPlatformIO& platform = ImGui::GetPlatformIO();
+        const bool squares = displayScale >= 2.0f && platform.DrawCallback_SetSamplerNearest && platform.DrawCallback_SetSamplerLinear;
+        if (squares) drawList->AddCallback(platform.DrawCallback_SetSamplerNearest, nullptr);
         drawList->AddImage(
             Backend::getImGuiTexture(render),
             imageMin,
             imageMax
         );
+        if (squares) drawList->AddCallback(platform.DrawCallback_SetSamplerLinear, nullptr);
         drawList->AddRect(imageMin, imageMax, ImGui::GetColorU32(ImGuiCol_Border));
     }
 

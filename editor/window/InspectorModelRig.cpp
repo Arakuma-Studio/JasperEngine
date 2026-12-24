@@ -7,6 +7,9 @@
 // Configuration window) and the human scale.
 
 #include "InspectorWindow.h"
+#include "util/Responsive.h"
+#include "InspectorNotes.h"
+#include "InspectorRows.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -29,11 +32,10 @@ using namespace jasperengine;
 namespace fs = std::filesystem;
 
 void editor::InspectorWindow::drawModelRig(ComponentType cpType, SceneProject* sceneProject, Entity entity){
-    (void)cpType;
     const ModelComponent* model = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
     if (!model || model->filename.empty() || model->bonesIdMapping.empty()) return;
     ImGui::PushID("ModelRig");
-    if (!ImGui::CollapsingHeader("Rig", ImGuiTreeNodeFlags_None)){
+    if (!Theme::foldoutHeader("Rig")){
         ImGui::PopID();
         return;
     }
@@ -43,10 +45,9 @@ void editor::InspectorWindow::drawModelRig(ComponentType cpType, SceneProject* s
     const bool humanoid = overrides.isHumanoid();
 
     // Animation Type: the sidecar as it is, its animation_type changed (one project step)
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Animation Type");
-    ImGui::SameLine(getLabelSize("Animation Type") + ImGui::GetStyle().ItemSpacing.x * 2.0f);
-    ImGui::SetNextItemWidth(Theme::dpi(140.0f));
+    beginTable(cpType, getLabelSize("Animation Type"), "rig");
+    const char* const types[] = {"Generic", "Humanoid"};
+    inspectorrow::row("Animation Type", inspectorrow::needCombo(types, 2));
     ImGui::BeginDisabled(sceneProject->playState != ScenePlayState::STOPPED);
     if (ImGui::BeginCombo("##AnimationType", humanoid ? "Humanoid" : "Generic")){
         int chosen = -1;
@@ -65,6 +66,7 @@ void editor::InspectorWindow::drawModelRig(ComponentType cpType, SceneProject* s
     }
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Unity's Rig > Animation Type, stored in %s.humanoid", FileUtils::pathToUtf8(FileUtils::pathFromUtf8(model->filename.path).filename()).c_str());
+    endTable();
 
     // the Avatar's status chip (the Pose window's colours)
     int slots = 0;
@@ -73,27 +75,32 @@ void editor::InspectorWindow::drawModelRig(ComponentType cpType, SceneProject* s
         const int fingers = info->extra.mappedCount(0, pose::HUMAN_FINGER_BONE_COUNT);
         const int eyes = info->extra.mappedCount(pose::extraIndex(pose::HumanExtraBone::LeftEye), 2);
         const bool jaw = !info->extra.bones[(size_t)pose::extraIndex(pose::HumanExtraBone::Jaw)].empty();
-        ImGui::TextColored(Theme::Colors::SubtleText, ICON_FA_BONE " Humanoid %d/22 · fingers %d/30 · eyes %d%s", slots, fingers, eyes, jaw ? " · jaw" : "");
+        editor::inspectornotes::colored(Theme::Colors::SubtleText, ICON_FA_BONE " Humanoid %d/22 · fingers %d/30 · eyes %d%s", slots, fingers, eyes, jaw ? " · jaw" : "");
         std::string tooltip;
         for (const std::string& note : info->notes) tooltip += note + "\n";
         if (!tooltip.empty()) ImGui::SetItemTooltip("%s", tooltip.c_str());
     }else{
         std::string missing;
         for (const std::string& slot : info->missing) missing += (missing.empty() ? "" : ", ") + slot;
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s",
+        editor::inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " %s",
                            missing.empty() ? "Not a humanoid" : ("Missing: " + missing).c_str());
         ImGui::SetItemTooltip("%s", info->error.c_str());
     }
     if (!info->extraError.empty()){
-        ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Hands & Head: %s", info->extraError.c_str());
+        editor::inspectornotes::colored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Hands & Head: %s", info->extraError.c_str());
     }
+    responsive::Flow avatar;
+    avatar.nextButton("Configure Avatar...");
     if (ImGui::Button("Configure Avatar...")){
         Backend::getApp().openAvatarWindow(sceneProject->id, entity);
     }
     ImGui::SetItemTooltip("Map the humanoid bones, fingers, eyes and jaw; twist corrections; preview the neutral pose and a test clip");
     if (info->rig){
-        ImGui::SameLine();
-        ImGui::TextColored(Theme::Colors::SubtleText, "Human scale %.3f", info->rig->humanScale());
+        char scale[48];
+        std::snprintf(scale, sizeof(scale), "Human scale %.3f", info->rig->humanScale());
+        avatar.nextText(scale);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(Theme::Colors::SubtleText, "%s", scale);
         ImGui::SetItemTooltip("The neutral hips height / 0.95: humanoid clips scale the hips motion and the foot goals by it");
     }
     ImGui::PopID();

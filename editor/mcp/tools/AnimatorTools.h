@@ -23,6 +23,7 @@ namespace jasperengine {
 }
 
 namespace jasperengine::anim {
+    class AnimatorInstance;
     struct ControllerDef;
 }
 
@@ -40,6 +41,10 @@ namespace jasperengine::editor::mcp {
 }
 
 namespace jasperengine::editor::mcp::animator_tools {
+
+    // After AnimatorSystem::preview() refused: only because the Animator's models or clips are
+    // (re)loading, not for its controller or another Animator owning its bones
+    bool bindPending(const anim::AnimatorInstance* instance);
 
     // get_animation {mask[, root]}: the mask (default, body_parts, root_hierarchy, paths,
     // preview_model), its warnings and users; with root the weight of every entity the root's

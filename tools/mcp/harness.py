@@ -34,7 +34,8 @@ Environment:
     JASPER_MCP_CRASH_DIR  a directory: each editor's crash reports are copied there as it closes
                      (save_crash_reports; CI: tools/ci/mcp_shard.sh, as the shard's scratch dirs die with its container)
     JASPER_MCP_LOG_DIR  a directory: the tail of editor.log and editor.stderr.log of each failed test's
-                     editor, in a folder named by the test (save_failed_logs; CI: tools/ci/mcp_shard.sh)
+                     editor, with the image comparisons the test wrote beside them, in a folder named by
+                     the test (save_failed_logs; CI: tools/ci/mcp_shard.sh)
     JASPER_MCP_URL   when set, Editor() with no project/url attaches to this URL instead
     JASPER_MCP_PERF_SLACK   the factor wall-clock budgets are enforced with (over_budget); unset
                      or 0: budgets are printed only (the benchmark run sets it, docs/testing.md)
@@ -461,6 +462,10 @@ LOG_TAIL_BYTES = 256 * 1024
 SAVED_LOG_BYTES = 16 * 1024 * 1024
 # the logs a failed test's folder holds, under names that no build-log parser takes for its own
 FAILED_LOGS = {"editor.log": "editor-log.txt", "editor.stderr.log": "editor-stderr.txt"}
+# and the images a test writes to the scratch root when a comparison fails: <name>_diff.png, <name>_actual.png
+FAILED_IMAGE = re.compile(r"[_.-](diff|actual)\.png$")
+FAILED_IMAGE_BYTES = 4 * 1024 * 1024
+FAILED_IMAGES = 6
 
 
 def _folder_name(label: str) -> str:
@@ -469,8 +474,9 @@ def _folder_name(label: str) -> str:
 
 def save_failed_logs(root: Path, dest: Path, test: str) -> Path | None:
     """Copies the last LOG_TAIL_BYTES of the editor.log and editor.stderr.log in an editor's scratch
-    root to dest/<test>/ (FAILED_LOGS names them), with test.txt naming the test; nothing once dest holds
-    SAVED_LOG_BYTES. Returns the folder it made."""
+    root to dest/<test>/ (FAILED_LOGS names them), with test.txt naming the test and the newest
+    FAILED_IMAGES images of a failed comparison (FAILED_IMAGE) of at most FAILED_IMAGE_BYTES each;
+    nothing once dest holds SAVED_LOG_BYTES. Returns the folder it made."""
     logs = [(root / name, saved) for name, saved in FAILED_LOGS.items() if (root / name).is_file()]
     if not logs:
         return None
@@ -492,6 +498,9 @@ def save_failed_logs(root: Path, dest: Path, test: str) -> Path | None:
         if size > LOG_TAIL_BYTES:
             data = b"[harness: the last %d of %d bytes]\n" % (len(data), size) + data
         (out / saved).write_bytes(data)
+    images = [p for p in root.iterdir() if p.is_file() and FAILED_IMAGE.search(p.name) and p.stat().st_size <= FAILED_IMAGE_BYTES]
+    for image in sorted(images, key=lambda p: p.stat().st_mtime)[-FAILED_IMAGES:]:
+        shutil.copyfile(image, out / image.name)
     print(f"[harness] editor logs saved: {out}", file=sys.stderr)
     return out
 

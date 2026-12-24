@@ -28,6 +28,7 @@
 #include "subsystem/UISystem.h"
 #include "texture/Framebuffer.h"
 #include "texture/Texture.h"
+#include "texture/TextureCookQueue.h"
 #include "util/FileUtils.h"
 #include "util/GraphicUtils.h"
 #include "vcs/ProcessExec.h"
@@ -297,7 +298,8 @@ struct RecorderSession::Sink {
         }
         vcs::ProcessSpec spec;
         spec.exe = ffmpeg;
-        spec.args = movieArguments(encoder, settings.format, settings.quality, width, height, settings.frameRate, video);
+        spec.args = movieArguments(encoder, settings.format, settings.quality, width, height, settings.frameRate, video,
+                                   settings.constantQuality, settings.chroma);
         vcs::ProcessStream::Callbacks callbacks;
         callbacks.stderrLine = [this](const std::string& line) {
             std::lock_guard<std::mutex> lock(mutex);
@@ -701,6 +703,7 @@ void RecorderSession::refreshFfmpeg() {
             const vcs::ProcessResult probed = vcs::runProcess(spec);
             const std::vector<std::string> encoders = parseEncoders(probed.out);
             info.h264 = pickH264(encoders);
+            info.h264Encoders = h264Encoders(encoders);
             info.proRes = hasProRes(encoders);
             if (info.h264.empty()) info.why = "this FFmpeg has no H.264 encoder (libx264, h264_videotoolbox, h264_mf, h264_nvenc, ...)";
         }
@@ -743,6 +746,26 @@ void RecorderSession::onPlayStarting(const Settings& settings) {
     if (active() || !settings.recordOnPlay) return;
     std::string error;
     if (!arm(settings, true, error)) Out::warning("Record on Play: %s", error.c_str());
+}
+
+bool RecorderSession::encoderWorks(const std::string& encoder, std::string& error) {
+    vcs::ProcessSpec spec;
+    spec.exe = ffmpegInfo.path;
+    spec.args = encoderTestArguments(encoder, current, width, height);
+    spec.stdinData.assign((size_t)width * (size_t)height * 4, '\0');
+    spec.timeoutMs = 20000;
+    // (runProcess never runs on the main thread: S29 R24)
+    const vcs::ProcessResult ran = std::async(std::launch::async, [&spec]() { return vcs::runProcess(spec); }).get();
+    if (ran.ok()) return true;
+    std::string others;
+    for (const std::string& name : ffmpegInfo.h264Encoders) {
+        if (name != encoder) others += (others.empty() ? "" : ", ") + name;
+    }
+    // (the first line says why, the later ones what failed after it)
+    const std::string why = ran.message();
+    error = encoder + " does not encode this movie on this computer (" + why.substr(0, why.find('\n')) + "). " +
+            (others.empty() ? std::string("This FFmpeg has no other H.264 encoder") : "This FFmpeg also has: " + others);
+    return false;
 }
 
 bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::string& error) {
@@ -791,9 +814,13 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
             return false;
         }
         sink->ffmpeg = ffmpegInfo.path;
-        sink->encoder = current.format == Format::Mov ? std::string("prores_ks") : ffmpegInfo.h264;
-        // pickH264's first choice (CRF quality control); the others take a bitrate
-        if (current.format == Format::Mp4 && sink->encoder != "libx264")
+        sink->encoder = current.format == Format::Mov ? std::string("prores_ks") : chooseH264(current, ffmpegInfo.h264Encoders, error);
+        if (sink->encoder.empty() || (current.format == Format::Mp4 && current.encoder != "auto" && !encoderWorks(sink->encoder, error))) {
+            sink.reset();
+            return false;
+        }
+        // pickH264's first choice (CRF quality control); the others take a bitrate. One asked for is no downgrade
+        if (current.format == Format::Mp4 && current.encoder == "auto" && sink->encoder != "libx264")
             working.downgrades.push_back({"encoder", "libx264", sink->encoder, "this FFmpeg has no libx264"});
     }
     // audio is the deterministic driver's, from the scene's start: only a recording that starts with Play has it
@@ -1050,7 +1077,7 @@ void RecorderSession::captureFrame() {
         holdingFrame = true;
         heldBeforeHold = Engine::isSimulationHeld();
         Engine::setSimulationHeld(true);
-        holdStart = settleStart = Clock::now();
+        holdStart = settleStart = waitingSaid = Clock::now();
         return;
     }
     recordFrame();
@@ -1063,14 +1090,19 @@ void RecorderSession::releaseHold() {
 }
 
 // The limits of a hold. Loads may take long, but one that finishes nothing for kLoadLimit fails the
-// recording naming it (a screenshot does the same: never a stand-in). The rest stops being waited
+// recording naming it (a screenshot does the same: never a stand-in); a texture cook at work is
+// progress, however long it takes (one big texture may need minutes). The rest stops being waited
 // for after kSettleLimit, with a warning: objects that report loaded late or never do not stop a
 // recording, and the frames after this one do not wait for them again.
 void RecorderSession::checkHold(const FrameMarks& before) {
     const Clock::time_point now = Clock::now();
-    if (before.created != drawn.created || before.textureEpoch != drawn.textureEpoch) holdStart = now;
+    if (before.created != drawn.created || before.textureEpoch != drawn.textureEpoch || TextureCookQueue::get().isCookingForShown()) holdStart = now;
     if (!drawn.assetsIdle || !before.assetsIdle) {
         settleStart = now;
+        if (onWaiting && now - waitingSaid >= std::chrono::seconds(1)) {
+            waitingSaid = now;
+            if (const std::string loading = describeLoading(); !loading.empty()) onWaiting(recorded, loading);
+        }
         const auto limit = sink->faults.holdLimitMs >= 0 ? std::chrono::milliseconds(sink->faults.holdLimitMs)
                                                          : std::chrono::duration_cast<std::chrono::milliseconds>(kLoadLimit);
         if (now - holdStart > limit) {
@@ -1159,6 +1191,7 @@ void RecorderSession::update() {
             }
             startWarning.clear();
             onProgress = nullptr;
+            onWaiting = nullptr;
             if (onFinished) {
                 auto callback = std::move(onFinished);
                 onFinished = nullptr;
