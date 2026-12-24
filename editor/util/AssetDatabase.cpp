@@ -80,6 +80,7 @@ namespace {
     }
 
     constexpr int databaseCacheVersion = 1;
+    constexpr uint64_t maxHashedVideoBytes = 64ull << 20;
 
     // A top-level key line: a key at column 0, which in block style YAML is a key of the
     // document's own map (a block scalar's lines are indented)
@@ -3557,6 +3558,9 @@ void editor::AssetDatabase::hashOne(const std::string& relative) {
         full = projectPath / it->second.path;
         time = it->second.writeTime;
         size = it->second.size;
+        // reading gigabytes of video for a hash would hold the disk for minutes after a project opens; a
+        // video that lost its .meta is told by its name and size (adoptOrphans)
+        if (it->second.type == AssetType::Video && size > maxHashedVideoBytes) return;
     }
     uint64_t hash = 0;
     if (!ContentHash::ofFile(full, hash)) {

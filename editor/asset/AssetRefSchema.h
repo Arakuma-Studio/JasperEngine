@@ -53,7 +53,7 @@ namespace jasperengine::editor {
         GuidSibling,    // "<key>: path" + "guid: guid" in the same map (a Vertex Animator's .vat)
         PathOnly,       // "<key>: path" + "<key>Guid: guid" of a plain string that holds no GUID in memory
                         // (PathOnlyGuids), or "<model>#<clip>" + the model's GUID where a clip is expected; a
-                        // URL or an absolute path names no asset, and a video has no GUID
+                        // URL or an absolute path names no asset
         TypedPath       // PathOnly beside "type: image" or "type: font" (a Title Art Renderer's
                         // override); beside another type the value is no path
     };

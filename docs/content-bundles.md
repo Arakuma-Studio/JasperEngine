@@ -79,7 +79,9 @@ of the project settings, so the settings a bundle was exported with always find 
 
 Files no bundle reaches follow Asset Stripping: with **Ship All Assets** they go to `base`; with
 **Referenced Only** they ship nowhere, except the files that mode never strips (Lua, data files,
-files of no asset type such as an OBJ's `.mtl`), which stay in `base`. So under Ship All Assets,
+`.physicsmaterial` and `.shake` files, files of no asset type such as an OBJ's `.mtl`), which stay
+in `base`. `base` has every `.physicsmaterial` and `.shake`, also those a bundle holds, so a script
+in `base` can load one by a path the analysis cannot see. So under Ship All Assets,
 every model, texture or sound a minigame loads by a path the analysis cannot see stays in the
 build, and so does every file nothing uses: to make the build smaller with bundles, use
 Referenced Only, and give each bundle the files its code loads by a built path (Extra Paths). Exclude From Build applies to every bundle and wins: a file a bundle needs

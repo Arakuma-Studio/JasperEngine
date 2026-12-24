@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "animation/ModelSubClips.h"
 #include "asset/AssetMap.h"
+#include "util/Util.h"
 
 #include <filesystem>
 #include <mutex>
@@ -43,6 +44,7 @@ namespace {
 
 std::string PathOnlyGuids::fileOf(const std::string& value, AssetType& expected, std::string& clip) {
     if (value.find("://") != std::string::npos || std::filesystem::path(value).is_absolute()) return std::string();
+    if (expected == AssetType::ShakePreset && !Util::isShakePresetFile(value)) return std::string();
     anim::SubClipReference sub;
     if (expected != AssetType::AnimationClip || !anim::parseSubClipReference(value, sub)) return value;
     expected = AssetType::Model;
@@ -93,6 +95,52 @@ std::string PathOnlyGuids::resolved(const std::string& value, const Guid& guid, 
         }
     }
     return withFile(current, clip);
+}
+
+YAML::Node PathOnlyGuids::stored(const Guid& guid, const std::string& value, AssetType expected) {
+    if (expected != AssetType::Video && expected != AssetType::PhysicsMaterial && expected != AssetType::ShakePreset) return YAML::Node(guid.str());
+    YAML::Node pair(YAML::NodeType::Map);
+    pair.SetStyle(YAML::EmitterStyle::Flow);
+    pair["guid"] = guid.str();
+    pair["path"] = value;
+    return pair;
+}
+
+Guid PathOnlyGuids::storedGuid(const YAML::Node& stored, const std::string& value) {
+    if (!stored) return Guid();
+    if (stored.IsScalar()) return Guid::parse(stored.Scalar());
+    if (!stored.IsMap()) return Guid();
+    const YAML::Node guid = stored["guid"];
+    const YAML::Node path = stored["path"];
+    return guid && guid.IsScalar() && path && path.IsScalar() && path.Scalar() == value ? Guid::parse(guid.Scalar()) : Guid();
+}
+
+void PathOnlyGuids::encode(YAML::Node& node, const std::string& key, const std::string& value, AssetType expected) {
+    const Guid guid = forValue(value, expected);
+    if (!guid.isNull()) node[key + "Guid"] = stored(guid, value, expected);
+}
+
+std::string PathOnlyGuids::decode(const YAML::Node& node, const std::string& key, const std::string& value, AssetType expected, const std::string& field) {
+    return resolved(value, storedGuid(node[key + "Guid"], value), expected, field);
+}
+
+void PathOnlyGuids::encode(YAML::Node& node, const std::string& key, const std::vector<std::string>& values, AssetType expected) {
+    YAML::Node guids(YAML::NodeType::Sequence);
+    bool any = false;
+    for (const std::string& value : values) {
+        const Guid guid = forValue(value, expected);
+        any |= !guid.isNull();
+        guids.push_back(guid.isNull() ? YAML::Node(std::string()) : stored(guid, value, expected));
+    }
+    if (any) node[key + "Guid"] = guids;
+}
+
+void PathOnlyGuids::decode(const YAML::Node& node, const std::string& key, std::vector<std::string>& values, AssetType expected, const std::string& field) {
+    const YAML::Node guids = node[key + "Guid"];
+    if (!guids || !guids.IsSequence()) return;
+    for (size_t i = 0; i < values.size() && i < guids.size(); i++) {
+        values[i] = resolved(values[i], storedGuid(guids[i], values[i]), expected, field);
+    }
 }
 
 Guid PathOnlyGuids::known(const std::string& file) {

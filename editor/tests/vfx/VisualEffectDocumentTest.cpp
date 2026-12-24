@@ -424,8 +424,8 @@ TEST_F(VisualEffectDocumentTest, IndexFindsEveryAssetFieldKind) {
         {"layers.sparks.effect", "assets/refs/sparks.particles", AssetType::ParticleEffect},
         {"layers.blade.patternTexture", "assets/refs/noise.png", AssetType::Texture},
         {"layers.word.title", "assets/refs/zan.titleart", AssetType::TitleArt},
-        {"layers.card.source", "assets/refs/burst.webm", AssetType::Unknown},
-        {"layers.hit.shakePreset", "assets/refs/hit.shake", AssetType::Unknown},
+        {"layers.card.source", "assets/refs/burst.webm", AssetType::Video},
+        {"layers.hit.shakePreset", "assets/refs/hit.shake", AssetType::ShakePreset},
     };
     for (const Expected& e : expected) {
         const DepEdge* edge = edgeOf(e.field);

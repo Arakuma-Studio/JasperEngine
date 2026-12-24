@@ -7,6 +7,8 @@
 #include "asset/Guid.h"
 #include "util/AssetDatabase.h"
 
+#include "yaml-cpp/yaml.h"
+
 #include <string>
 #include <vector>
 
@@ -20,7 +22,7 @@ namespace jasperengine::editor {
     // remembered, for a file that is not there.
     class PathOnlyGuids {
     public:
-        // The file a value names: "" for a URL or an absolute path (no asset), the model of a "<model>#<clip>"
+        // The file a value names: "" for a URL, an absolute path or a built-in shake preset's name (no asset), the model of a "<model>#<clip>"
         // where a clip is expected (its clip in `clip`, and `expected` a model)
         static std::string fileOf(const std::string& value, AssetType& expected, std::string& clip);
         // The value with another file, its clip kept
@@ -32,6 +34,17 @@ namespace jasperengine::editor {
         // a path that names another asset, as in every reference (Project::resolveRegistryAssetRefs), and that
         // is said once; `field` names the field in the message
         static std::string resolved(const std::string& value, const Guid& guid, AssetType expected, const std::string& field);
+
+        // "<key>Guid" beside "<key>: value" in a YAML map: the GUID, or {guid, path} for a video, a physics
+        // material or a shake preset. Components have those directly, and there an older editor keeps the key it
+        // does not know while it writes another path: the GUID counts only for the path it was written with
+        static YAML::Node stored(const Guid& guid, const std::string& value, AssetType expected);
+        static Guid storedGuid(const YAML::Node& stored, const std::string& value);
+        static void encode(YAML::Node& node, const std::string& key, const std::string& value, AssetType expected);
+        static std::string decode(const YAML::Node& node, const std::string& key, const std::string& value, AssetType expected, const std::string& field);
+        // A list of paths: "<key>Guid" is a list too, written when one of them has a GUID
+        static void encode(YAML::Node& node, const std::string& key, const std::vector<std::string>& values, AssetType expected);
+        static void decode(const YAML::Node& node, const std::string& key, std::vector<std::string>& values, AssetType expected, const std::string& field);
 
         // The GUID a component's path stands for: of the file that moved away from it (MovedScope), else what was
         // last read or written for it; null when nothing said so

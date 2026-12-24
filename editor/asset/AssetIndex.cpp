@@ -76,7 +76,8 @@ namespace {
     // 11: a Title Art Renderer's image and font overrides
     // 12: a Dialogue line's voice
     // 13: the GUID beside a plain path (PathOnlyGuids)
-    constexpr int indexCacheVersion = 13;
+    // 14: videos, physics materials and shake presets are assets
+    constexpr int indexCacheVersion = 14;
 
     std::string indexExtension(const std::string& path) {
         std::string ext = fs::path(path).extension().string();
@@ -668,12 +669,13 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                         AssetType expected = AssetType::Unknown;
                         switch (field.assetKind) {
                             case vfx::AssetKind::Texture: expected = AssetType::Texture; break;
-                            case vfx::AssetKind::TextureOrVideo: expected = Util::isImageFile(path) ? AssetType::Texture : AssetType::Unknown; break;
+                            case vfx::AssetKind::TextureOrVideo: expected = Util::isImageFile(path) ? AssetType::Texture : AssetType::Video; break;
                             case vfx::AssetKind::TitleArt: expected = AssetType::TitleArt; break;
                             case vfx::AssetKind::Particles: expected = AssetType::ParticleEffect; break;
                             case vfx::AssetKind::SoundEvent: expected = AssetType::SoundEvent; break;
-                            // videos and .shake presets have no asset type: path edges
-                            case vfx::AssetKind::Video: case vfx::AssetKind::Shake: case vfx::AssetKind::None: break;
+                            case vfx::AssetKind::Video: expected = AssetType::Video; break;
+                            case vfx::AssetKind::Shake: expected = Util::isShakePresetFile(path) ? AssetType::ShakePreset : AssetType::Unknown; break;
+                            case vfx::AssetKind::None: break;
                         }
                         addVfxRef(path, std::string(), expected, prefix + field.key);
                     }
