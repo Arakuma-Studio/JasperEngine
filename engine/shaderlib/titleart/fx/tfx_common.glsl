@@ -93,14 +93,12 @@ vec3 tfx_worley(vec2 p, float seed) {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             vec2 c = i + vec2(x, y);
-            precise vec2 so = c + seed * 17.13;
-            vec2 o = hash22(so);
+            vec2 o = hash22(c + seed * 17.13);
             float d = length(c + o - p);
             if (d < f1) {
                 f2 = f1;
                 f1 = d;
-                precise vec2 si = c + seed * 3.7;
-                id = hash12(si);
+                id = hash12(c + seed * 3.7);
             } else if (d < f2) {
                 f2 = d;
             }

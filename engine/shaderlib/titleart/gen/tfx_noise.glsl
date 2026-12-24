@@ -6,18 +6,19 @@
 #ifndef TITLEART_GEN_TFX_NOISE_GLSL
 #define TITLEART_GEN_TFX_NOISE_GLSL
 
-// `precise`: a compiler that reorders or contracts this arithmetic makes other bits, so another hash
-// (OpenGL's did, Vulkan's did not: a title drew other cells on each). The dot product is written out
-// because glslang does not carry `precise` to one. A seed made with a multiply-add is `precise` too.
+// The dot product is written out: as `dot`, OpenGL and Vulkan gave its last bits another value
+// and the hash turned that into another cell
 float hash12(vec2 p) {
-    precise vec3 p3 = fract(vec3(p.xyx) * .1031);
-    p3 += p3.x * (p3.y + 33.33) + p3.y * (p3.z + 33.33) + p3.z * (p3.x + 33.33);
+    vec3 p3 = fract(vec3(p.xyx) * .1031);
+    vec3 m = p3 * (p3.yzx + 33.33);
+    p3 += m.x + m.y + m.z;
     return fract((p3.x + p3.y) * p3.z);
 }
 
 vec2 hash22(vec2 p) {
-    precise vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
-    p3 += p3.x * (p3.y + 33.33) + p3.y * (p3.z + 33.33) + p3.z * (p3.x + 33.33);
+    vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973));
+    vec3 m = p3 * (p3.yzx + 33.33);
+    p3 += m.x + m.y + m.z;
     return fract((p3.xx + p3.yz) * p3.zy);
 }
 

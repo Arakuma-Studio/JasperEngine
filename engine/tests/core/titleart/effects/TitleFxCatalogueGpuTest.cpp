@@ -127,10 +127,7 @@ namespace {
         Rgba8Image golden;
         ASSERT_TRUE(readImage(path, golden)) << "no golden " << path.string() << " (JASPER_TEST_UPDATE_GOLDEN=1 writes it)";
         const PixelStats stats = compareImages(golden, image);
-        // GLSL ES 3.00 has no `precise`: a seed's last bits may differ there, which moves a drip by part
-        // of a pixel and its edge by a little more than elsewhere
-        const double maxDiff = std::string(HeadlessContext::getBackendName()) == "gles3" ? 64 : 48;
-        const bool ok = stats.max <= maxDiff && stats.mean <= 0.25 && stats.fractionOver8 <= 0.001;
+        const bool ok = stats.max <= 48 && stats.mean <= 0.25 && stats.fractionOver8 <= 0.001;
         if (!ok) {
             const std::filesystem::path actual = std::filesystem::path(getOutputDirectory()) / ("titleart-fx-" + name + ".actual.png");
             std::filesystem::create_directories(actual.parent_path());

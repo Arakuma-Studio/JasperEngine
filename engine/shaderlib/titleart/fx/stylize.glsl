@@ -317,10 +317,8 @@ vec4 tfx_holographic() {
         vec2 i = floor(q);
         vec2 f = q - i - 0.5 - (hash22(i + seed) - 0.5) * 0.5;
         float star = max(1.0 - abs(f.x * f.y) * 90.0 - length(f) * 3.0, 0.0);
-        precise vec2 si = i + seed * 2.1;
-        precise vec2 sj = i + seed * 7.7;
-        sparkle = star * star * step(0.55, hash12(si));
-        shift = hash12(sj) * 0.4;
+        sparkle = star * star * step(0.55, hash12(i + seed * 2.1));
+        shift = hash12(i + seed * 7.7) * 0.4;
     }
     // the view: the tilt plus where on the canvas the point lies (a sheet seen under one light)
     vec3 V = normalize(vec3(tilt * 0.9 + c / max(ta.p[4].w, 1.0) * 0.5, 1.0));

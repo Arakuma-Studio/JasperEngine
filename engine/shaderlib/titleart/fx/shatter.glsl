@@ -26,8 +26,7 @@ const float TFX_FAR = 1.0e5;
 // canvas centre target px), p7.x = the highlight width canvas px
 
 float tfx_sh(float a, float b) {
-    precise vec2 s = vec2(a * 1.731 + ta.p[6].x * 0.917, b * 3.117 + ta.p[6].x * 0.311);
-    return hash12(s);
+    return hash12(vec2(a * 1.731 + ta.p[6].x * 0.917, b * 3.117 + ta.p[6].x * 0.311));
 }
 
 // the layout box: the layer box, canvas px y up, padded by 16 and snapped outward to 32
