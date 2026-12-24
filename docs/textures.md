@@ -23,7 +23,10 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
 ## Source formats
 
 - png, jpg, tga, bmp, gif, psd, hdr: stb_image. A psd gives its flattened (merged) image.
-- exr: tinyexr, in the editor only; a float source, imported as `hdr`.
+- exr: tinyexr, in the editor only; a float source, imported as `hdr`. An export cooks the ones a
+  scene, prefab, material or other asset refers to, a string of a script or JSON file names, or
+  Always Include matches; the rest stay out. A path a script builds counts when it names a folder
+  below the assets folder (docs/shipping.md); any other needs Always Include.
 - tif, tiff: the editor's baseline TIFF reader (`editor/texture/TiffReader.h`). It reads the
   first image of the file, stored in strips or tiles, uncompressed or LZW, Deflate or PackBits
   (Predictor 2 too), 8 or 16 bits per sample, grey or RGB with an optional alpha (premultiplied

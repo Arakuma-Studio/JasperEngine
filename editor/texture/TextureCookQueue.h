@@ -57,6 +57,8 @@ namespace jasperengine::editor {
     bool isTextureSource(const std::string& path);
     // Sources only the editor decodes (.tif, .tiff, .psb: S94 F50): a game reads their cooks, never them
     bool isEditorDecodedTexture(const std::string& path);
+    // An .exr: only the editor reads one, a game only its cook
+    bool isExrTexture(const std::string& path);
 
     struct TextureCookState {
         TextureCookStatus status = TextureCookStatus::None;
@@ -93,7 +95,7 @@ namespace jasperengine::editor {
     // The project's settings with its TextureStrategy (a cook input, R31)
     TextureProjectSettings textureProjectSettingsOf(const Project& project);
     // Every texture source of the project, asset-relative (cookable ones only when asked). The .exr files,
-    // which no export cooks unless something uses them, only withExr
+    // which an export cooks only when something uses them (TextureExport::gather), only withExr
     std::vector<std::string> projectTextureSources(const Project& project, bool cookableOnly, bool withExr = false);
     // A texture added while Pixel Art Mode is on (S42 R1): its inferred settings written now rather
     // than at its first cook, with pixelArt: true when it infers to sprite or UI, or when nothing
