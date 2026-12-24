@@ -426,7 +426,7 @@ TEST(TextureDataPoolThreadsGpu, TheRenderQueuesCleanupsComeFromAnotherThreadDuri
     strand.join();
     for (int frame = 0; frame < 8; frame++)
         SystemRender::executeQueue();
-    EXPECT_EQ(ran.load(), 200 * 32) << "the last batch's too, though no batch follows it";
+    EXPECT_EQ(ran.load(), 200 * 32);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
