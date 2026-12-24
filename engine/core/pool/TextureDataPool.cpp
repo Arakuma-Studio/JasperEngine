@@ -465,11 +465,25 @@ bool TextureDataPool::isCpuRead(const std::string& id){
     return cpuReaders().counts.count(id) > 0;
 }
 
-void TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+namespace {
+    std::shared_mutex& pixelReadMutex(){
+        static std::shared_mutex* mutex = new std::shared_mutex();
+        return *mutex;
+    }
+}
+
+TextureDataPool::PixelReadScope::PixelReadScope(): lock(pixelReadMutex()){
+}
+
+bool TextureDataPool::releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id){
+    // (never waited for: the reader may be copying a large image)
+    std::unique_lock<std::shared_mutex> reads(pixelReadMutex(), std::try_to_lock);
+    if (!reads.owns_lock())
+        return false;
     std::lock_guard<std::mutex> lock(entriesMutex());
-    if (cpuReaders().counts.count(id))
-        return;
-    TextureData::cleanupTexture(&data->at(face));
+    if (!cpuReaders().counts.count(id))
+        TextureData::cleanupTexture(&data->at(face));
+    return true;
 }
 
 void TextureDataPool::setEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data){

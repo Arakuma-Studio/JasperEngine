@@ -18,6 +18,7 @@
 #include <functional>
 
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <atomic>
 #include <string>
@@ -193,8 +194,17 @@ namespace jasperengine{
         // reader load again and again. Under entriesMutex; any thread.
         static void setCpuReader(const void* holder, const std::string& id);
         static bool isCpuRead(const std::string& id);
-        // releasePixels, unless a CPU reader holds the id now
-        static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);
+        // releasePixels, unless a CPU reader holds the id now. False, with nothing released, while a
+        // loading thread is inside a PixelReadScope: to be asked again later
+        static bool releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);
+        // A thread under Engine::AsyncThreadScope that makes a GPU texture of an entry's pixels: from the look
+        // whether they are there to the queue's copy of them, no release takes them away
+        class PixelReadScope {
+        public:
+            PixelReadScope();
+        private:
+            std::shared_lock<std::shared_mutex> lock;
+        };
         // Inserts an already-built face array without copying it (used to hand pre-decoded model
         // textures to the pool). No-op if the id is already cached with pixels. Main-thread only.
         static void put(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);

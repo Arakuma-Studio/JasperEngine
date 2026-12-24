@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <unordered_set>
 
 #include "SokolCmdQueue.h"
@@ -203,6 +205,8 @@ void SokolCmdQueue::run_backlog(uint64_t budget)
 	{
 		run_command(command);
 	}
+	// what they uploaded is the GPU's now
+	m_run.clear();
 	m_last_frame_bytes.store(bytes, std::memory_order_relaxed);
 	m_frame_upload_bytes.store(bytes, std::memory_order_relaxed);
 	m_deferred.store(m_backlog.size(), std::memory_order_relaxed);
@@ -424,11 +428,34 @@ void SokolCmdQueue::wait_for_flush()
 	}
 }
 
+// The command's own copy of what it uploads. Without the memory for one it reads the caller's
+void SokolCmdQueue::own_data(SokolRenderCommand& command, sg_range* ranges, size_t count)
+{
+	size_t total = 0;
+	for (size_t i = 0; i < count; i++)
+		total += ranges[i].ptr ? ranges[i].size : 0;
+	if (total == 0)
+		return;
+	command.data = std::shared_ptr<void>(std::malloc(total), std::free);
+	if (!command.data)
+		return;
+	uint8_t* to = static_cast<uint8_t*>(command.data.get());
+	for (size_t i = 0; i < count; i++)
+	{
+		if (!ranges[i].ptr || ranges[i].size == 0)
+			continue;
+		std::memcpy(to, ranges[i].ptr, ranges[i].size);
+		ranges[i].ptr = to;
+		to += ranges[i].size;
+	}
+}
+
 sg_buffer SokolCmdQueue::add_command_make_buffer(const sg_buffer_desc& desc)
 {
 	SokolRenderCommand& command = push_command(SokolRenderCommand::TYPE::MAKE_BUFFER);
 
 	command.make_buffer.desc = desc;
+	own_data(command, &command.make_buffer.desc.data, 1);
 	if (desc.label)
 		std::snprintf(command.allocLabel, sizeof(command.allocLabel), "%s", desc.label);
 #if JASPERENGINE_PROFILER
@@ -447,6 +474,7 @@ sg_image SokolCmdQueue::add_command_make_image(const sg_image_desc& desc)
 	SokolRenderCommand& command = push_command(SokolRenderCommand::TYPE::MAKE_IMAGE);
 
 	command.make_image.desc = desc;
+	own_data(command, command.make_image.desc.data.mip_levels, SG_MAX_MIPMAPS);
 	if (desc.label)
 		std::snprintf(command.allocLabel, sizeof(command.allocLabel), "%s", desc.label);
 #if JASPERENGINE_PROFILER
@@ -560,6 +588,7 @@ void SokolCmdQueue::add_command_update_buffer(sg_buffer buffer, const sg_range& 
 
 	command.update_buffer.buffer = buffer;
 	command.update_buffer.data = data;
+	own_data(command, &command.update_buffer.data, 1);
 }
 
 void SokolCmdQueue::add_command_update_image(sg_image image, const sg_image_data& data)
@@ -568,6 +597,7 @@ void SokolCmdQueue::add_command_update_image(sg_image image, const sg_image_data
 
 	command.update_image.image = image;
 	command.update_image.data = data;
+	own_data(command, command.update_image.data.mip_levels, SG_MAX_MIPMAPS);
 }
 
 void SokolCmdQueue::add_command_begin_pass(const sg_pass& pass)

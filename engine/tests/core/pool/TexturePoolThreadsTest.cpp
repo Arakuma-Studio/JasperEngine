@@ -500,4 +500,57 @@ TEST(TextureDataPoolThreadsGpu, AMainThreadUploadKeepsThePixelsAQueuedUploadOfTh
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// A loading thread between its look at the pool's pixels and the queue's copy of them: the main thread's
+// upload of the same image doesn't release them, and lets them go in a later frame (#1439)
+TEST(TextureDataPoolThreadsGpu, AMainThreadUploadLeavesThePixelsALoadingThreadIsReading){
+    JASPER_REQUIRE_GPU();
+    const std::string id = "fx-asyncown-read-image";
+    {
+        unsigned char* pixels = static_cast<unsigned char*>(std::calloc(4, 1));
+        Texture loaded;
+        loaded.setData(id, TextureData(1, 1, 4, ColorFormat::RGBA, 4, pixels));
+        TextureData& pooled = loaded.getData();
+        if (pooled.getData() == pixels)
+            pooled.setDataOwned(true);
+        else
+            std::free(pixels);
+    }
+    const auto pixelsKept = [&id]() {
+        std::shared_ptr<std::array<TextureData, 6>> pooled = TextureDataPool::get(id);
+        return pooled && pooled->at(0).hasPixels();
+    };
+    std::atomic<bool> reading{false};
+    std::atomic<bool> finish{false};
+    std::thread strand([&]() {
+        TextureDataPool::PixelReadScope scope;
+        reading.store(true);
+        while (!finish.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    while (!reading.load())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    Texture onMain;
+    onMain.setId(id);
+    TextureRender* made = onMain.getRender(nullptr);
+    EXPECT_TRUE(made && made->isCreated());
+    // (without a batch a frame runs no cleanup)
+    const auto frames = []() {
+        for (int frame = 0; frame < 4; frame++){
+            SystemRender::commitQueue();
+            SystemRender::executeQueue();
+        }
+    };
+    frames();
+    EXPECT_TRUE(pixelsKept()) << "the strand may be copying them";
+    finish.store(true);
+    strand.join();
+    frames();
+    EXPECT_FALSE(pixelsKept());
+
+    onMain.destroy();
+    TextureDataPool::remove(id);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace TexturePoolThreadsTest_cpp
