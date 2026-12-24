@@ -492,6 +492,87 @@ async def test_camera_projection(ed: Editor):
     ed.check(middle(faded, 2) == middle(plain, 2), f"one that faces the camera keeps the image: {middle(faded, 2)[:3]}")
 
 
+async def test_camera_projection_depth(ed: Editor):
+    """Hide Occluded Surfaces of library:camera_projection (#1511): with a depth image from the projecting camera,
+    what a block hid from it takes Outside and the rest keeps the image, a floor seen at a low angle included.
+    The expected pixels come from casting the same rays against the scene's boxes here."""
+    await new_scene(ed, "CameraProjectionDepth")
+    await without_sky(ed)
+    boxes = [([0, -0.5, 0], [60, 1, 60]), ([0, 0, -7.5], [60, 60, 1]), ([0, 1, 0], [2, 2, 2])]  # floor, wall, block
+    projector, lens, far, bias = [0.0, 3.0, 6.0], math.tan(math.radians(25)), 20.0, 0.1
+
+    def cast(origin, ray) -> float:
+        """how many times `ray` reaches the nearest box (infinity: none)"""
+        nearest = math.inf
+        for centre, scale in boxes:
+            enter, leave = 0.0, math.inf
+            for axis in range(3):
+                low, high = (centre[axis] + side * scale[axis] / 2 - origin[axis] for side in (-1, 1))
+                if abs(ray[axis]) < 1e-9:
+                    if low > 0 or high < 0:
+                        leave = -1.0
+                    continue
+                enter, leave = max(enter, min(low / ray[axis], high / ray[axis])), min(leave, max(low / ray[axis], high / ray[axis]))
+            if enter <= leave:
+                nearest = min(nearest, enter)
+        return nearest
+
+    # the projecting camera looks along -Z: a ray of depth 1 per pixel of a square image
+    size, plate, depths = 128, bytearray(), bytearray()
+    for y in range(size):
+        for x in range(size):
+            ray = [((x + 0.5) / size * 2 - 1) * lens, (1 - (y + 0.5) / size * 2) * lens, -1.0]
+            plate += bytes((40, 40 + x, 40 + y, 255))
+            depths += bytes((round(min(cast(projector, ray) / far, 1) * 255),) * 3 + (255,))
+    image = write_project_png(ed, "textures/plate_square.png", pngdiff.encode(size, size, bytes(plate)))
+    depth_image = write_project_png(ed, "textures/plate_depth.png", pngdiff.encode(size, size, bytes(depths)))
+    await ed.call("sync_files")
+
+    made = [await make_entity(ed, name, "box", position=centre, scale=scale) for name, (centre, scale) in zip(("Floor", "Wall", "Block"), boxes)]
+    await ed.call("set_properties", entities=made, values={"mesh": {M + "shader": "library:camera_projection"}})
+    # an image's first use decides how it is compressed, and the slots of a shader are known from the saved scene
+    await ed.call("save_scene", scene=STATE["scene"])
+    cam = await scene_camera(ed)
+
+    async def view(position, yaw, hide: bool) -> tuple:
+        await ed.call("set_properties", entity=cam, values={
+            "transform": {"position": position, "rotation": {"euler": [0, yaw, 0]}}, "camera": {"useTarget": False, "yfov": math.radians(50)}})
+        textures = {M + "shaderTextures.u_baseTexture": image, **({M + "shaderTextures.u_depthTexture": depth_image} if hide else {})}
+        await ed.call("set_properties", entities=made, values={"mesh": {**textures, M + "shaderFeatures": {"DEPTH_TEST": hide},
+            M + "shaderParams": {"projectorPosition": projector, "fieldOfView": 50, "aspect": 1, "outsideColor": [1, 0, 0, 1],
+                                 **({"depthAtZero": 0, "depthAtOne": far, "depthBias": bias} if hide else {})}}})
+        await ready_variant(ed, made[0])
+        return await shot(ed)
+
+    def compare(img, position, yaw, hide: bool) -> tuple[float, float]:
+        """(the share of pixels in the projector's frame that it did not see, the share of all that show the wrong one)"""
+        width, height, rgba = img
+        turn, framed, hidden, wrong, total = math.radians(yaw), 0, 0, 0, 0
+        for y in range(2, height, 4):
+            for x in range(2, width, 4):
+                sx, sy = ((x + 0.5) / width * 2 - 1) * lens * width / height, (1 - (y + 0.5) / height * 2) * lens
+                ray = [sx * math.cos(turn) - math.sin(turn), sy, -sx * math.sin(turn) - math.cos(turn)]
+                reach = cast(position, ray)
+                if reach == math.inf:
+                    continue  # past the wall's end
+                point = [position[i] + ray[i] * reach - projector[i] for i in range(3)]
+                away = -point[2]
+                inside = away > 0 and max(abs(point[0]), abs(point[1])) < away * lens
+                seen = inside and cast(projector, [value / away for value in point]) + bias >= away
+                framed, hidden, total = framed + inside, hidden + (inside and not seen), total + 1
+                at = (y * width + x) * 4
+                red = rgba[at] > 200 and rgba[at + 1] < 30 and rgba[at + 2] < 30
+                wrong += red == (seen if hide else inside)
+        return hidden / framed, wrong / total
+
+    for label, position, yaw in (("the projecting camera", projector, 0), ("the right", [5.0, 3.0, 6.0], 30)):
+        hidden, wrong = compare(await view(position, yaw, True), position, yaw, True)
+        ed.check(wrong < 0.02, f"from {label}: {wrong:.4f} of the pixels wrong, {hidden:.3f} of the frame hidden from the projector")
+        plain = compare(await view(position, yaw, False), position, yaw, False)[1]
+        ed.check(plain < 0.02, f"from {label}, without the depth image: {plain:.4f} of the pixels wrong")
+    ed.check(hidden > 0.1, f"the block hides a part of what the second view shows: {hidden:.3f}")
+
+
 async def test_spec_aa_shimmer(ed: Editor):
     """Specular AA: small, very smooth metal spheres under the sun on black, the camera panning
     by a fraction of a pixel per frame. A sphere's normal turns by degrees from one pixel to the
