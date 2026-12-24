@@ -21,6 +21,7 @@
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
+#include "asset/AssetIndex.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureTypeInference.h"
@@ -337,6 +338,42 @@ TEST(TextureMetaOnOpen, OnlyAFirstUseWritesAndAReopenWritesNothing){
     EXPECT_EQ(edited.rfind(second.at("assets/ui/unity_unused.png.meta"), 0), 0u) << edited;
     EXPECT_EQ(edited.find("metaVersion"), std::string::npos) << edited;
     EXPECT_EQ(metaOnOpenImporter(edited)["maxSize"].as<int>(0), 256) << edited;
+}
+
+// #1466: two GameObjects of one scene name an image in the same field, one through a shader whose slot is
+// `linear` and one through a shader whose slot is a colour: the image needs both versions
+TEST(TextureMetaOnOpen, AFloatImageOfTwoObjectsNeedsWhatEachReads){
+    if (!Out::memorySinkId()) Out::startLogging();
+    jasperengine::test::TestTempDir dir{"two-objects-hdr"};
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/textures", dir.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    metaOnOpenWrite(dir.path() / "project.yaml", metaOnOpenRead(dir.path() / "project.yaml") + "  - filepath: Two.scene\n");
+    for (const char* name : {"both", "data", "colour"}) fs::copy_file(dir.path() / "assets/textures/sky.hdr", dir.path() / "assets/textures" / (std::string(name) + ".hdr"));
+    for (const char* name : {"data", "colour"}){
+        metaOnOpenWrite(dir.path() / "assets" / "shaders" / (std::string(name) + ".vert"), "// a fork of the unlit shader\n");
+        metaOnOpenWrite(dir.path() / "assets" / "shaders" / (std::string(name) + ".frag"),
+                        std::string("// @texture u_map white \"Map\"") + (std::string(name) == "data" ? " linear\n" : "\n"));
+    }
+    auto entity = [](int id, const std::string& shader, const std::string& image){
+        return "  - type: Entity\n    entity: " + std::to_string(id) + "\n    name: E" + std::to_string(id) + "\n    components:\n"
+               "      transform:\n        position: [0, 0, 0]\n        rotation: [1, 0, 0, 0]\n        scale: [1, 1, 1]\n"
+               "      mesh:\n        submeshes:\n          - material:\n              shader: assets/shaders/" + shader + "\n"
+               "              shaderTextures:\n                u_map: {textureType: 2D, source: path, path: textures/" + image + ".hdr, minFilter: linear, "
+               "magFilter: linear, wrapU: repeat, wrapV: repeat, releaseDataAfterLoad: true}\n";
+    };
+    metaOnOpenWrite(dir.path() / "Two.scene",
+                    "id: 2\nname: Two\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\nentities:\n" +
+                    entity(1001, "data", "both") + entity(1002, "colour", "both") + entity(1003, "data", "data") + entity(1004, "colour", "colour"));
+    std::unique_ptr<Project> project = metaOnOpenOpen(dir.path());
+    ASSERT_TRUE(project);
+    project->getAssetIndex().waitUntilReady();
+    const struct { const char* image; bool fileValues, encoded; } cases[] = {{"both", true, true}, {"data", true, false}, {"colour", false, true}};
+    for (const auto& c : cases){
+        const TextureInference found = TextureTypeInference::infer(*project, std::string("assets/textures/") + c.image + ".hdr");
+        EXPECT_FALSE(found.uses.empty()) << c.image;
+        EXPECT_EQ(found.needsFileValues, c.fileValues) << c.image;
+        EXPECT_EQ(found.needsEncoded, c.encoded) << c.image;
+    }
+    metaOnOpenClose(project);
 }
 
 // #1127: a sprite's own image infers sprite; the other textures its material's shader samples

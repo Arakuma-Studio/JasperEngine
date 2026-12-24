@@ -105,6 +105,8 @@ namespace jasperengine::editor {
         std::vector<RuntimePath> runtimePathsOf(const Guid& referrer) const;
         // The scripts' runtime-built paths (not the broad ones) that may name `targetPath`, up to `limit`; `total` counts them all
         std::vector<RuntimePathMatch> runtimePathsTo(const std::string& targetPath, size_t limit, size_t& total) const;
+        // Whether a script's runtime-built path, a broad one included, may name `targetPath`
+        bool anyRuntimePathTo(const std::string& targetPath) const;
 
         // The path of a referrer (project.yaml for projectReferrer())
         std::string referrerPath(const Guid& referrer) const;
