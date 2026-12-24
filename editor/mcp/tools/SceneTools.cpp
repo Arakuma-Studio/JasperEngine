@@ -621,12 +621,19 @@ void saveSceneTool(const CallPtr& call) {
         }
         Json data = {{"saved", saved}, {"skipped", skipped}, {"failed", failed}, {"refused", refused}};
         if (migrated) data["prefabs_upgraded"] = upgradedPrefabs;
-        const std::string text = "Saved " + std::to_string(saved.size()) + " scene(s)" +
+        std::string text = "Saved " + std::to_string(saved.size()) + " scene(s)" +
             (migrated ? " and " + std::to_string(upgradedPrefabs.size()) + " prefab(s) read in an older format" : std::string()) +
             (skipped.empty() ? std::string() : ", skipped " + std::to_string(skipped.size()) + " untitled") +
             (failed.empty() ? std::string() : ", " + std::to_string(failed.size()) + " failed") +
             (refused.empty() ? std::string() : ", refused " + std::to_string(refused.size()) +
                 " that did not load completely (allow_data_loss=true writes them anyway)") + ".";
+        // which and why: a client may show the text alone
+        constexpr size_t mostNamed = 5;
+        for (size_t i = 0; i < std::min(failed.size(), mostNamed); i++) {
+            const Json& item = failed[i];
+            text += "\nNot saved: " + item.value("name", item.value("path", std::string())) + ": " + item.value("error", std::string());
+        }
+        if (failed.size() > mostNamed) text += "\nAnd " + std::to_string(failed.size() - mostNamed) + " more (failed).";
         if (!refused.empty()) data["code"] = "degraded_document";
         if (!failed.empty() || !refused.empty()) call->fail(text, data);
         else call->ok(text, data);

@@ -604,3 +604,21 @@ async def test_project_file_changed_outside(ed: Editor):
     await ed.call("open_project", path=str(ed.project), unsaved="save")
     ed.check("name: Fourth" in scene_file.read_text(), "open_project unsaved=save writes the scene")
     ed.check_eq((await ed.call("get_project_summary"))["name"], "TheirsFourth", "and reads their project.yaml")
+    ed.check((ed.project / ".jasperengine" / "user" / "editor.lock").exists(), "the project is still locked")
+    again = await ed.call_raw("open_project", {"path": str(ed.project)})
+    ed.check("already open" in again.text, f"nothing left to read: {again.text[:300]}")
+    await ed.call("open_scene", scene="Level.scene")
+    await ed.call("create_entity", name="Fifth", scene="Level")
+    saved = await ed.call("save_project")
+    ed.check("project.yaml was not written" not in str(saved.get("next", "")), f"the next save writes it: {saved}")
+    ed.check("name: Fifth" in scene_file.read_text(), f"with the scene: {saved}")
+    ed.check("name: TheirsFourth" in project_file.read_text(), "and their settings")
+
+    # their file is checked as any project's: folders outside the project are not opened over MCP
+    good = project_file.read_text()
+    crafted = yaml.safe_load(good)
+    crafted["assetsDir"] = "../.."
+    project_file.write_text(yaml.safe_dump(crafted))
+    r = await ed.call_raw("open_project", {"path": str(ed.project), "unsaved": "discard"})
+    ed.check(r.is_error and "outside the project folder" in r.text, f"refused: {r.text[:300]}")
+    project_file.write_text(good)
