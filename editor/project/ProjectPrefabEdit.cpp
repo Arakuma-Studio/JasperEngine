@@ -711,6 +711,21 @@ bool editor::Project::canAddToPrefab(uint32_t sceneId, Entity entity, const std:
         return true;
     }
     Scene* scene = sceneProject->scene;
+    // Below the instance's root only while its parent is missing (Prefab::Instance::unusedParents): there is
+    // no place for it in the prefab now
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    if (transform && transform->parent != NULL_ENTITY && scene->findComponent<PrefabComponent>(transform->parent)) {
+        for (const PrefabInstanceLevel& level : getInstanceLevels(sceneProject, transform->parent)) {
+            if (!level.instance->unusedParents.count(entity)) {
+                continue;
+            }
+            if (reason) {
+                *reason = "'" + scene->getEntityName(entity) + "' cannot go into " + target.generic_string() + ": the GameObject it was added to is not in " +
+                    level.path.generic_string() + " now. Move it below another GameObject first, or bring that one back";
+            }
+            return false;
+        }
+    }
     const std::string forbidden = target.lexically_normal().generic_string();
     // Whether the prefab at path is target or holds it: its nested instances' prefabs and, for a
     // variant, its bases, at any depth

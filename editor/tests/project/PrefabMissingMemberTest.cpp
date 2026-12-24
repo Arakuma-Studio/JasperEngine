@@ -358,7 +358,9 @@ TEST_F(PrefabMissingMember, EditsOfTheInstanceMeanwhile) {
         ASSERT_NE(command, nullptr);
         ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(command));
         EXPECT_EQ(instance().find(kept) != std::string::npos, edit.keeps);
-        EXPECT_EQ(YAML::Dump(project->encodePrefabNode(ENEMY)).find(kept), std::string::npos) << "never in the prefab";
+        const std::string prefab = YAML::Dump(project->encodePrefabNode(ENEMY));
+        EXPECT_EQ(prefab.find(kept), std::string::npos) << "never in the prefab";
+        EXPECT_EQ(prefab.find("name: Hat"), std::string::npos) << "its place in the prefab is not known now";
         CommandHandle::get(sceneId())->undo();
         ASSERT_NO_FATAL_FAILURE(save());
         EXPECT_EQ(text(MAIN), there) << "undone";

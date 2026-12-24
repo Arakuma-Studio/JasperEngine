@@ -4236,7 +4236,8 @@ namespace jasperengine::editor{
         bool canInstantiatePrefabIn(uint32_t sceneId, const std::filesystem::path& prefabPath);
         // Whether a GameObject (with its branch) may go into the prefab at target (add_to_prefab,
         // an added GameObject applied): not when an instance in the branch is of target or of a
-        // prefab holding it, at any depth (the prefab would contain itself)
+        // prefab holding it, at any depth (the prefab would contain itself), nor while the GameObject it was
+        // added to is not in the prefab
         bool canAddToPrefab(uint32_t sceneId, Entity entity, const std::filesystem::path& target, std::string* reason = nullptr);
         // Once a frame: Auto Save (when the user is not in the middle of an edit), changes the
         // asset got from outside the stage, the stage root kept single, lost contexts
