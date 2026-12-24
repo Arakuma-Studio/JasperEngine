@@ -12,6 +12,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "io/Data.h"
+#include "io/ContentFiles.h"
 #include "io/FileData.h"
 #include "thread/ResourceProgress.h"
 #include "render/SystemRender.h"
@@ -556,6 +557,35 @@ size_t TextureDataPool::getPendingReplacementCount(std::string* describe){
     return counter ? counter(describe) : 0;
 }
 
+namespace {
+    // A build that ships neither the asked version of a float image nor its source: its other version (an
+    // image nothing seen by the build names, loaded by a script or a bundle). Said once per image, with
+    // what ships both; the file's values wanted by a slot are said where it binds, with the shader's name
+    // (Texture::isMissingFileValues)
+    bool findOtherVersion(const std::string& path, CookedTextureEntry& entry){
+        const std::string clean = TextureData::parseSvgScalePath(path);
+        if (!TextureData::isFloatImagePath(clean) || CookedTextures::hasProvider())
+            return false;
+        const bool wantsValues = TextureData::isFileValuesPath(path);
+        if (!CookedTextures::find(wantsValues ? clean : TextureData::buildFileValuesPath(clean), entry))
+            return false;
+        // the source ships too (Ship Source): read as the version asked for
+        std::string extension = clean.substr(clean.rfind('.'));
+        std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
+        if ((extension == ".hdr" || TextureData::hasFloatDecoder(extension)) && ContentFiles::exists(CookedTextures::normalize(clean)))
+            return false;
+        if (!wantsValues){
+            static std::mutex warnedMutex;
+            static std::set<std::string> warned;
+            std::lock_guard<std::mutex> lock(warnedMutex);
+            if (warned.insert(clean).second)
+                Log::warn("Texture %s: the build has only its file values, for a shader's linear slot, so it shows too dark here. "
+                          "Add it to Always Include to ship both versions", clean.c_str());
+        }
+        return true;
+    }
+}
+
 std::vector<CookedTextureEntry> TextureDataPool::findCooked(const std::array<std::string, 6>& paths, size_t numFaces){
     std::vector<CookedTextureEntry> entries;
     bool singleFile = !paths[0].empty();
@@ -565,7 +595,7 @@ std::vector<CookedTextureEntry> TextureDataPool::findCooked(const std::array<std
     for (size_t f = 0; f < files; f++){
         CookedTextureEntry entry;
         if (paths[f].empty() || TextureData::hasSvgExtension(TextureData::parseSvgScalePath(paths[f]).c_str()) ||
-            !CookedTextures::find(paths[f], entry))
+            (!CookedTextures::find(paths[f], entry) && !findOtherVersion(paths[f], entry)))
             return {};
         // a single-file cube is cooked as a cube; six files as six 2D faces
         if ((singleFile && numFaces == 6) != (entry.faces == 6))
@@ -606,6 +636,8 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     else if (Engine::getTextureStrategy() == TextureStrategy::RESIZE)
         processing.strategy = TextureSizeStrategy::Resize;
 
+    processing.fileValues = TextureData::isFileValuesPath(path);
+
     std::vector<const TextureData*> faces;
     for (size_t f = 0; f < numFaces; f++)
         faces.push_back(&data[f]);
@@ -619,7 +651,7 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
 
     // CPU readers of a float or normal cube (IBL) read a 256 px RGBA8 copy
     std::shared_ptr<std::array<TextureData,6>> cpuCopy;
-    if (numFaces == 6 && prepared.layout != PreparedTexture::Layout::RGBA8){
+    if (numFaces == 6 && prepared.layout != PreparedTexture::Layout::RGBA8 && !prepared.fileValues){
         cpuCopy = std::make_shared<std::array<TextureData,6>>();
         int level = 0;
         while (level + 1 < prepared.levelCount() && std::max(prepared.faces[0][level].width, prepared.faces[0][level].height) > 256)
@@ -664,7 +696,7 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     out.setLogicalSize(prepared.logicalWidth, prepared.logicalHeight);
     uint32_t flags = (prepared.hasAlpha ? TEXTURE_FLAG_ALPHA : 0) | (numFaces == 6 ? TEXTURE_FLAG_CUBE : 0) |
                      (prepared.layout == PreparedTexture::Layout::RG8 ? TEXTURE_FLAG_NORMAL_RG : 0) |
-                     (prepared.layout == PreparedTexture::Layout::RGBAF ? TEXTURE_FLAG_DISPLAY_ENCODED : 0) |
+                     (prepared.layout == PreparedTexture::Layout::RGBAF && !prepared.fileValues ? TEXTURE_FLAG_DISPLAY_ENCODED : 0) |
                      (cpuReadable ? TEXTURE_FLAG_CPU_READABLE : 0);
     out.setFlags(flags);
     out.setDroppedLevels(0, out.getLevels().empty() ? 1 : (int)out.getLevels().size());

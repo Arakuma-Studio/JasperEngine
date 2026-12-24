@@ -181,6 +181,7 @@ Texture::Texture(const Texture& rhs){
     svgScale = rhs.svgScale;
     alphaBorder = rhs.alphaBorder;
     alphaBorderAuto = rhs.alphaBorderAuto;
+    fileValues = rhs.fileValues;
     syncCpuReader();
 }
 
@@ -212,6 +213,7 @@ Texture& Texture::operator=(const Texture& rhs){
         svgScale = rhs.svgScale;
         alphaBorder = rhs.alphaBorder;
         alphaBorderAuto = rhs.alphaBorderAuto;
+        fileValues = rhs.fileValues;
         syncCpuReader();
     }
 
@@ -219,10 +221,13 @@ Texture& Texture::operator=(const Texture& rhs){
 }
 
 bool Texture::operator == ( const Texture& rhs ) const{
+    // (the version of a float image is the slot's word, not the reference's)
+    const bool sameId = isFileValues() == rhs.isFileValues() ? id == rhs.id
+                      : TextureData::parseSvgScalePath(id) == TextureData::parseSvgScalePath(rhs.id);
     return (
         framebuffer == rhs.framebuffer &&
         type == rhs.type &&
-        id == rhs.id &&
+        sameId &&
         paths[0] == rhs.paths[0] &&
         paths[1] == rhs.paths[1] &&
         paths[2] == rhs.paths[2] &&
@@ -366,7 +371,7 @@ void Texture::setCubeMap(const std::string& path){
     this->needLoad = true;
     this->svgScale = 1.0f;
 
-    this->id = "cube|" + path;
+    this->id = buildSourceId();
     syncCpuReader();
     this->render = TexturePool::get(getRenderId());
 }
@@ -396,7 +401,7 @@ void Texture::setCubePath(size_t index, const std::string& path){
     this->needLoad = true;
     this->svgScale = 1.0f;
 
-    this->id = buildCubeTextureId(paths);
+    this->id = buildSourceId();
     syncCpuReader();
     this->render = TexturePool::get(getRenderId());
 }
@@ -432,7 +437,7 @@ void Texture::setCubePaths(const std::string& front, const std::string& back,
     this->needLoad = true;
     this->svgScale = 1.0f;
 
-    this->id = buildCubeTextureId(paths);
+    this->id = buildSourceId();
     syncCpuReader();
     this->render = TexturePool::get(getRenderId());
 }
@@ -519,7 +524,20 @@ std::string Texture::buildPathTextureId() const {
     if (isAlphaBorderFixed() && !pathId.empty()) {
         pathId += ALPHA_BORDER_SUFFIX;
     }
-    return pathId;
+    return isFileValues() ? TextureData::buildFileValuesPath(pathId) : pathId;
+}
+
+std::string Texture::buildSourceId() const {
+    if (type != TextureType::TEXTURE_CUBE)
+        return buildPathTextureId();
+    const std::string cubeId = paths[1].empty() ? "cube|" + paths[0] : buildCubeTextureId(paths);
+    return isFileValues() ? TextureData::buildFileValuesPath(cubeId) : cubeId;
+}
+
+std::string Texture::poolPath(size_t face) const {
+    if (TextureData::hasSvgExtension(paths[face].c_str()))
+        return TextureData::buildSvgScalePath(paths[face], svgScale);
+    return isFileValues() && !paths[face].empty() ? TextureData::buildFileValuesPath(paths[face]) : paths[face];
 }
 
 void Texture::adoptPoolData(std::shared_ptr<std::array<TextureData,6>> pooled) const {
@@ -602,12 +620,11 @@ TextureLoadResult Texture::loadPixels(bool deferAstc) {
 
     if (loadFromPath) {
         // The loader receives the scale re-encoded as the "?svgScale=N" suffix it already
-        // parses; paths[] itself stays a clean filesystem path.
+        // parses (and a float image's version, "?fileValues"); paths[] itself stays a clean
+        // filesystem path.
         std::array<std::string, 6> aPaths;
         for (int f = 0; f < 6; f++) {
-            aPaths[f] = TextureData::hasSvgExtension(paths[f].c_str())
-                ? TextureData::buildSvgScalePath(paths[f], svgScale)
-                : paths[f];
+            aPaths[f] = poolPath(f);
         }
         result = TextureDataPool::loadFromFile(id, aPaths, numFaces, isAlphaBorderFixed(), deferAstc);
         if (result && result.data) {
@@ -1139,6 +1156,30 @@ void Texture::reloadAlphaBorder(bool wasFixed){
     needLoad = true;
     keepShownRender(std::move(previous));
     render = TexturePool::get(getRenderId());
+}
+
+void Texture::setFileValues(bool fileValues){
+    const bool was = isFileValues();
+    this->fileValues = fileValues;
+    if (was == isFileValues()){
+        return;
+    }
+
+    std::unique_ptr<ShownRender> previous = takeShownRender();
+    destroy();
+    id = buildSourceId();
+    syncCpuReader();
+    needLoad = true;
+    keepShownRender(std::move(previous));
+    render = TexturePool::get(getRenderId());
+}
+
+bool Texture::isFileValues() const{
+    return fileValues && loadFromPath && TextureData::isFloatImagePath(paths[0]);
+}
+
+bool Texture::isMissingFileValues() const{
+    return isFileValues() && data && (data->at(0).getFlags() & TEXTURE_FLAG_DISPLAY_ENCODED);
 }
 
 TextureWrap Texture::getWrapV() const{

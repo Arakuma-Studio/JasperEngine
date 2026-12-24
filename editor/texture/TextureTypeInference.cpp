@@ -255,6 +255,10 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
 
     if (endsWith(field, "normalTexture")){
         slots.push_back(TextureSlot::Normal);
+    }else if (endsWith(field, "patternTexture") && context.referrerPath && lowerExtensionOf(context.referrerPath(edge.referrer)) == ".vfx"){
+        // a Visual Effect layer's pattern: the vfx shaders' slots are `linear`
+        slots.push_back(TextureSlot::Color);
+        slots.push_back(TextureSlot::FileValues);
     }else if (endsWith(field, "occlusionTexture")){
         slots.push_back(TextureSlot::Occlusion);
     }else if (endsWith(field, "metallicRoughnessTexture") || endsWith(field, "roughnessTexture") ||
@@ -310,7 +314,7 @@ std::vector<TextureSlot> TextureTypeInference::manifestTextureSlots(const Shader
         slots.push_back(TextureSlot::LinearData);
     else
         slots.push_back(TextureSlot::Color);
-    if (texture.linear && texture.defaultTexture != ShaderTextureDefault::NORMAL)
+    if (texture.readsFileValues())
         slots.push_back(TextureSlot::FileValues);
     if (texture.cube)
         slots.push_back(TextureSlot::Cube);

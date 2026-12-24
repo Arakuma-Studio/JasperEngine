@@ -1534,6 +1534,7 @@ void TextureBatchCook::run(TextureCookCache& cache, const TextureProjectSettings
                 item.result.error = "cancelled";
             }else{
                 TextureCookRequest request = makeTextureCookRequest(found->second, project, item.family);
+                request.fileValues = item.fileValues;
                 {
                     std::lock_guard<std::mutex> lock(batchMutex);
                     auto shared = sharedSteps.find(item.assetPath);

@@ -72,6 +72,8 @@ namespace jasperengine{
             TextureAlphaBorder alphaBorder;
             // what AUTO means here, set by the system that draws the texture
             bool alphaBorderAuto;
+            // the slot that draws it reads a float image's own values, set by the system that binds it
+            bool fileValues = false;
 
             // The GPU texture of the image shown before a reload pointed this Texture at another
             // file (setPath, setSvgScale, the alpha border), kept while that one loads: the
@@ -89,6 +91,9 @@ namespace jasperengine{
             TextureLoadResult loadPixels(bool deferAstc);
 
             void reloadAlphaBorder(bool wasFixed);
+            // the id of the source paths, and their pool path (an SVG's scale, a float image's version)
+            std::string buildSourceId() const;
+            std::string poolPath(size_t face) const;
             // after a sampler change: lets go of the texture of the previous pool key
             void releaseSamplerRender(const std::string& previousRenderId);
             // Takes the pool's entry when it was replaced since `data` was taken: O(1), and
@@ -253,6 +258,14 @@ namespace jasperengine{
 
             void setAlphaBorderAuto(bool fix);
             bool isAlphaBorderFixed() const;
+
+            // A shader's `@texture ... linear` slot reads a .hdr or .exr as the values the file has, not
+            // display-encoded (another pool entry: one image in both kinds of slot is two GPU textures).
+            // No effect on other images. The slot decides, each time it binds; never stored.
+            void setFileValues(bool fileValues);
+            bool isFileValues() const;
+            // it wants the file's values and what loaded is display-encoded: a build that has only that version
+            bool isMissingFileValues() const;
 
             // ---- Pixel writes (docs/specs/texture-pixel-writes.md), Unity's Texture2D.SetPixel(s)
             // and Apply. Texels are RGBA8, (0, 0) the bottom-left one; a channel v is stored as the
