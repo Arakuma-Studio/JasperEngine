@@ -63,6 +63,15 @@ async def test_scene_lifecycle(ed: Editor):
     ed.check((ed.project / "scenes/SavedAs.scene").is_file(), "project undo restores the saved scene")
 
 
+async def test_open_scene_selects_an_open_scene(ed: Editor):
+    """The scene open_scene selected stays selected in the next frames, whichever Scene tab had the focus (#1595)."""
+    first, second = await scene(ed, "SelectFirst"), await scene(ed, "SelectSecond")
+    for sid, name in ((first, "SelectFirst"), (second, "SelectSecond"), (first, "SelectFirst")):
+        await ed.call("open_scene", scene=f"scenes/{name}.scene")
+        ed.check_eq((await ed.call("get_project_summary"))["selected_scene_id"], sid, f"open_scene {name} selects it")
+        ed.check_eq((await ed.call("create_entity", name="Here"))["scene_id"], sid, "a call without scene works on it")
+
+
 async def test_scene_settings(ed: Editor):
     sid = await scene(ed, "Settings")
     schema = (await ed.call("get_scene_settings", scene=sid, detail=True))["schema"]

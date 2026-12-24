@@ -654,7 +654,7 @@ std::string editor::Generator::getPlatformCMakeConfig(bool vsyncEnabled, const W
     content += "        )\n";
     content += "        # winhttp, iphlpapi: the HTTP client's backend (platform/win/HttpBackendWin.cpp);\n";
     content += "        # ole32, uuid, advapi32: platform services (platform/win/HostServicesWin.cpp)\n";
-    content += "        list(APPEND PLATFORM_LIBS gdi32 user32 shell32 imm32 winhttp iphlpapi ole32 uuid advapi32)\n";
+    content += "        list(APPEND PLATFORM_LIBS gdi32 user32 shell32 imm32 winhttp iphlpapi ws2_32 secur32 crypt32 bcrypt ole32 uuid advapi32)\n";
     content += "        if(JASPERENGINE_GRAPHIC_BACKEND STREQUAL \"vulkan\")\n";
     content += "            add_definitions(\"-DSOKOL_VULKAN\")\n";
     content += "            add_definitions(\"-DVK_USE_PLATFORM_WIN32_KHR\")\n";
@@ -678,7 +678,7 @@ std::string editor::Generator::getPlatformCMakeConfig(bool vsyncEnabled, const W
     content += "            ${JASPERENGINE_PLATFORM_DIR}/mac/MacTextInputClient.mm\n";
     content += "            ${JASPERENGINE_PLATFORM_DIR}/mac/main.mm\n";
     content += "        )\n";
-    content += "        list(APPEND PLATFORM_LIBS \"-framework Cocoa\" \"-framework QuartzCore\" \"-framework GameController\")\n";
+    content += "        list(APPEND PLATFORM_LIBS \"-framework Cocoa\" \"-framework QuartzCore\" \"-framework GameController\" \"-framework Network\")\n";
     content += "        # MTKView has no GL or Vulkan drawable, so those get views of their own\n";
     content += "        if(JASPERENGINE_GRAPHIC_BACKEND STREQUAL \"glcore\")\n";
     content += "            add_definitions(\"-DSOKOL_GLCORE\")\n";

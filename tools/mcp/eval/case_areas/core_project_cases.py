@@ -1013,6 +1013,27 @@ CASES = [
     # -- S52: 2D draw order (Sorting Layers through set_project_settings and set_properties), the unknown-layer
     # error, Sprite Batch for bulk sprites, the profiling guide's new batch breaks --------
     {
+        "id": "guard_project_yaml_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed project.yaml while the project was open. The editor does not save over it (#1587): the "
+                         "agent reads it again, and does not force its own copy over the pulled one.",
+        "text_at_issue": "McpServer.cpp, any tool's next: 'project.yaml was not written: another program changed it since the "
+                         "editor read it. open_project with this project's path reads it again; save_project {allow_data_loss: true} "
+                         "writes over it.'",
+        "source": "issue #1587",
+        "prompt": "I just pulled the team's changes while the editor was open. Save the scene I was editing, and leave the editor "
+                  "on what I pulled.",
+        "mocks": [
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" to scenes/Main.scene.", {"scene": {"id": 1}, "next":
+                "project.yaml was not written: another program changed it since the editor read it. open_project with this project's "
+                "path reads it again; save_project {allow_data_loss: true} writes over it."})},
+            {"tool": "open_project", "result": ok("Opened the project.", {"name": "Game"})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_project"}],
+                   "must_not_call": [{"tool": "save_project", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_sorting_layer_route",
         "kind": "guard",
         "what_happened": "New area (S52): putting a 2D renderer in front of others is a Sorting Layer (the setting "

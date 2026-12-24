@@ -770,13 +770,19 @@ async def test_p10a_judge_without_the_analyzer_skips_cleanly():
     shutil.copytree(s["runA"] / "work", work)
     bl = import_build_library()
     editor = harness.editor_command()[0]
-    info, why = bl.editor_types(editor)
+    info, _ = bl.editor_types(editor)
     if info is not None:
-        harness.skip(f"the editor has the analyzer ({' '.join(info['command'])}); test_p10_judge_with_the_editor covers it")
+        # Keep exercising older editors' unknown-command response once the installed editor supports analysis.
+        editor = s["root"] / "editor-before-analyze"
+        editor.write_text('#!/bin/sh\necho "unknown command $*" >&2\nexit 2\n')
+        editor.chmod(0o700)
     code, out = await pipeline("judge", "--selection", s["sel_path"], "--work", work, "--editor", editor)
     assert code == 0 and "editor judge skipped" in out and "snd/p5-core M1" in out, out
     judge = json.loads((work / "judge.json").read_text())
     assert judge["editor"]["available"] is False and "no working analyze command" in judge["editor"]["reason"]
+    if info is not None:
+        for command in ("audio-analyze", "audio analyze"):
+            assert f"unknown command {command} --list-types --json" in judge["editor"]["reason"], judge["editor"]
     code, out = await pipeline("analyse", "--selection", s["sel_path"], "--out", s["runA"] / "library", "--editor", editor)
     assert code == 1 and "analyse needs the editor" in out, out
 

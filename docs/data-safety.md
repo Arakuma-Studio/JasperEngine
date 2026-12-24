@@ -20,8 +20,17 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   and `scene-dump`'s `save` op and `--save` (exit 1). A complete file whose Transform order splits
   a branch is written with a console warning. Members of a prefab instance whose root is written
   are in the prefab file, not the scene's.
+- **A prefab another program is writing is not written over.** Saving a scene also brings its
+  prefabs of an older format to the current one. One whose file changed since it was read is read
+  again first; one that is empty, cut or gone at that moment is left as it is, with a warning that
+  names it, and its instances follow when the whole file arrives.
 - **Read-only files are not written over.** Git LFS and Perforce lock files by making them
   read-only; the save fails with "the file is read-only (is it locked by version control?)".
+- **An empty or changed `project.yaml` is not written over.** A `project.yaml` that is empty or
+  holds no settings (another program is still writing it) is not opened: the error names the file.
+  One another program changed after the project opened is not saved over either: the Scene view's
+  bar asks **Reload** or **Keep Mine** first. Scenes saved meanwhile are written; only
+  `project.yaml` waits.
 - **One editor per project.** Opening a project another editor has open shows
   *"MyGame" is already open in another JasperEngine editor (PID 4242 on host "ws1", since 09:12).*
   with **Cancel** and **Open Anyway**. The lock is `.jasperengine/user/editor.lock`; the

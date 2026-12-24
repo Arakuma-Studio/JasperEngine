@@ -263,7 +263,13 @@ TEST_F(ParticleSystemElementTest, FramesWithParticlesAreAlwaysDrawn){
     SceneFixture fixture;
     UIDocument document = fixture.addDocument("ui/p.html");
     ASSERT_TRUE(fixture.waitUntilLoaded());
-    GpuEnvironment::drawFrames(4);
+    // the first particle comes after 1/60 s of real time, however many frames that takes
+    bool live = false;
+    for (int i = 0; i < 2000 && !live; i++){
+        GpuEnvironment::drawFrames(1);
+        live = (document.getRenderStats().liveSources & RmlRenderer::LIVE_PARTICLES) != 0;
+    }
+    ASSERT_TRUE(live) << "the stream never had a particle";
     for (int i = 0; i < 4; i++){
         GpuEnvironment::drawFrames(1);
         const HtmlUIRenderStats stats = document.getRenderStats();
