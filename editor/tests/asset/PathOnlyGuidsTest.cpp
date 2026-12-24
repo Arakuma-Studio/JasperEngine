@@ -16,6 +16,7 @@
 #include "asset/AssetOps.h"
 #include "asset/MissingAssetTracker.h"
 #include "command/CommandHandle.h"
+#include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/AnimatorComponent.h"
@@ -23,7 +24,10 @@
 #include "component/VideoPlayerComponent.h"
 #include "cook/SceneCooker.h"
 #include "export/AssetStripping.h"
+#include "mcp/McpValues.h"
+#include "reflect/Reflect.h"
 #include "serialization/CookedScene.h"
+#include "util/EntityClipboard.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -38,6 +42,7 @@ namespace PathOnlyGuidsTest_cpp {
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
+using namespace jasperengine::editor::mcp;
 using jasperengine::editor::test::FileOpsProjectTest;
 namespace fs = std::filesystem;
 
@@ -377,6 +382,83 @@ TEST_F(PathOnlyGuids, ABuildFollowsAFileRenamedWhileItsSceneIsClosed) {
         EXPECT_EQ(played->clipOverrides[0].replacement, "anim/Quick.anim");
     }
     EXPECT_TRUE(cooked);
+}
+
+namespace {
+
+    // A path inside a list: the list, the path's field below an element, a value of it and another file of its kind
+    struct PathList {
+        ComponentType type;
+        std::string list;
+        std::string field;
+        std::string value;
+        std::string path;
+    };
+    const std::vector<PathList> PATH_LISTS = {
+        {ComponentType::AnimatorComponent, "clipOverrides", "original", "/0/original", "anim/Other.anim"},
+        {ComponentType::AnimatorComponent, "clipOverrides", "replacement", "/0/replacement", "anim/Other.anim"},
+        {ComponentType::TitleArtRendererComponent, "overrides", "text", "/0/text", "textures/other.png"},
+        {ComponentType::AnimationPlayerComponent, "clips", "clip", "/0/clip", "anim/Other.anim"},
+    };
+
+    void addPathLists(const reflect::StructDesc& desc, const std::string& at, bool inList, std::set<std::string>& out) {
+        for (const reflect::FieldDesc& field : desc.fields) {
+            const bool list = field.kind == reflect::Kind::Array;
+            const bool path = field.assetForm == reflect::AssetForm::PathOnly || field.assetForm == reflect::AssetForm::TypedPath ||
+                              field.assetForm == reflect::AssetForm::ClipEntry;
+            if (path && (inList || list)) out.insert(at + "." + field.yamlKey);
+            if (field.structDesc) addPathLists(*field.structDesc, at + "." + field.yamlKey, inList || list, out);
+        }
+    }
+
+}
+
+// get_entity detail="yaml" shows the GUIDs, so a list an agent reads and sets again has them
+TEST_F(PathOnlyGuids, AListReadBackIsTakenByMcpAndItsNewPathWins) {
+    std::set<std::string> covered, lists;
+    for (const PathList& entry : PATH_LISTS) covered.insert(std::string(reflect::find(entry.type)->key) + "." + entry.list + "." + entry.field);
+    for (const reflect::ComponentDesc* desc : reflect::all()) addPathLists(desc->body, desc->key, false, lists);
+    EXPECT_EQ(lists, covered) << "a new list of paths needs its row in PATH_LISTS";
+
+    dir.write("assets/anim/Other.anim", clip(OTHER_GUID));
+    dir.write("assets/textures/other.png", "other");
+    project->refreshAssetDatabase(true);
+    AnimationPlayerComponent player;
+    player.clips.resize(1);
+    player.clips[0].clip = "models/hero.gltf#Walk";
+    scene()->addComponent<AnimationPlayerComponent>(GAME, player);
+
+    const auto read = [&](ComponentType type) { return McpValues::yamlToJson(EntityClipboard::encodeComponent(scene(), GAME, type)); };
+    const auto set = [&](ComponentType type, const std::string& property, const Json& value) {
+        std::vector<McpValues::Change> changes;
+        std::string error;
+        MultiPropertyCmd multi;
+        const Json values = {{reflect::find(type)->key, {{property, value}}}};
+        EXPECT_TRUE(McpValues::parseChanges(values, changes, error) &&
+                    McpValues::appendChangeCommands(project.get(), project->getScene(1), {GAME}, changes, multi, error) && multi.execute())
+            << values.dump() << ": " << error;
+    };
+    for (const PathList& entry : PATH_LISTS) {
+        SCOPED_TRACE(entry.list + entry.value);
+        const Json before = read(entry.type);
+        ASSERT_TRUE(before.contains(entry.list)) << before.dump();
+        Json list = before[entry.list];
+        const Json::json_pointer value(entry.value);
+        ASSERT_TRUE(list.contains(value)) << list.dump();
+        ASSERT_NE(list.dump().find(entry.field.substr(entry.field.rfind('.') + 1) + "Guid"), std::string::npos) << list.dump();
+        set(entry.type, entry.list, list);
+        EXPECT_EQ(read(entry.type), before);
+        list[value] = entry.path;
+        set(entry.type, entry.list, list);
+        EXPECT_EQ(read(entry.type)[entry.list].at(value), entry.path);
+        set(entry.type, entry.list, before[entry.list]);
+        EXPECT_EQ(read(entry.type), before);
+    }
+    // another list of the component: the clips go through the same edit
+    const Json clips = read(ComponentType::AnimationPlayerComponent)["clips"];
+    set(ComponentType::AnimationPlayerComponent, "layers", Json::array({Json{{"name", "Base Layer"}}, Json{{"name", "Upper"}}}));
+    EXPECT_EQ(read(ComponentType::AnimationPlayerComponent)["layers"].size(), 2u);
+    EXPECT_EQ(read(ComponentType::AnimationPlayerComponent)["clips"], clips);
 }
 
 }  // namespace PathOnlyGuidsTest_cpp
