@@ -10,6 +10,7 @@
 
 #include "asset/FileOpsTestProject.h"
 #include "support/EditorTestSupport.h"
+#include "support/PosixCompat.h"
 
 #include "Catalog.h"
 #include "Project.h"
