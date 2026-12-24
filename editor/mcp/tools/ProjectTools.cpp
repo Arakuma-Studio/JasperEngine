@@ -718,6 +718,8 @@ void saveProjectTool(const CallPtr& call) {
     // documents that did not load completely are written only when the agent accepts the loss
     const bool allowDataLoss = args.value("allow_data_loss", false);
     const DegradedSavePolicy policy = allowDataLoss ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse;
+    // another program's project.yaml (Project::saveProjectFile) is written over then too
+    if (allowDataLoss) project->keepProjectFile();
     Json saved;
     Json refused;
     std::string error;
@@ -727,8 +729,6 @@ void saveProjectTool(const CallPtr& call) {
         call->fail(refused.is_object() ? error + " Pass allow_data_loss=true to write anyway." : error, data);
         return;
     }
-    // another program's project.yaml (Project::saveProjectFile) is written over then too
-    if (allowDataLoss) project->keepProjectFile();
     const LoadReport& projectReport = project->getProjectLoadReport();
     if (projectReport.dropped() > 0) {
         if (!allowDataLoss) {
@@ -758,7 +758,11 @@ void saveProjectTool(const CallPtr& call) {
         ok = project->saveProject(false);
     }
     if (!ok) {
-        call->fail("Could not write the project file (see the console).", Json{{"saved", saved}});
+        call->fail(project->isProjectFileReplaced()
+                       ? "The scenes were saved, project.yaml was not: another program changed it since it was read. open_project with this "
+                         "project's path reads it again; save_project {allow_data_loss: true} writes over it."
+                       : "Could not write the project file (see the console).",
+                   Json{{"saved", saved}});
         return;
     }
     if (ctx.projectWindow()) ctx.projectWindow()->refreshCurrentDirectory();

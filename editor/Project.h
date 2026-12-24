@@ -3032,6 +3032,8 @@ namespace jasperengine::editor{
         // project.yaml; refused (RefusedDegraded) while its load report has dropped issues,
         // and (Failed) while the file on disk is another program's (keepProjectFile accepts it)
         bool saveProjectFile(DegradedSavePolicy policy = DegradedSavePolicy::Refuse, SaveResult* outcome = nullptr);
+        // Another program changed project.yaml since this session read or wrote it: saves leave it alone
+        bool isProjectFileReplaced() const;
         // Keep Mine: the next save writes over project.yaml as it is on disk now
         void keepProjectFile();
         // Per-user editor state (.jasperengine/user/workspace.yaml), never project.yaml

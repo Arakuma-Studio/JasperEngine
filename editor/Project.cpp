@@ -8704,6 +8704,19 @@ bool editor::Project::saveProject(bool userCalled, std::function<void()> callbac
     return saveret;
 }
 
+bool editor::Project::isProjectFileReplaced() const {
+    if (projectFileSha1.empty()) {
+        return false;
+    }
+    const std::string onDisk = DocumentFiles::fileSha1(projectPath / "project.yaml");
+    return !onDisk.empty() && onDisk != projectFileSha1;
+}
+
+bool editor::Project::saveProjectAfterScene() {
+    ensureStartScene();
+    return saveProject() || isProjectFileReplaced();
+}
+
 void editor::Project::keepProjectFile() {
     if (!projectPath.empty()) {
         projectFileSha1 = DocumentFiles::fileSha1(projectPath / "project.yaml");
@@ -8742,14 +8755,11 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
 
     // another program wrote it since this session read or wrote it: the user chooses (the Scene
     // view's bar), this save does not replace what they have not seen
-    if (policy == DegradedSavePolicy::Refuse && !projectFileSha1.empty()) {
-        const std::string onDisk = DocumentFiles::fileSha1(projectPath / "project.yaml");
-        if (!onDisk.empty() && onDisk != projectFileSha1) {
-            HotReloadService::get().noteProjectFileChange();
-            Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
-                         "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
-            return false;
-        }
+    if (policy == DegradedSavePolicy::Refuse && isProjectFileReplaced()) {
+        HotReloadService::get().noteProjectFileChange();
+        Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+                     "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
+        return false;
     }
 
     // project.yaml is about to point to the asset an older editor's Input Manager actions became:
@@ -9684,8 +9694,7 @@ bool editor::Project::saveSceneToPath(uint32_t sceneId, const std::filesystem::p
         return false;
     }
 
-    ensureStartScene();
-    return saveProject();
+    return saveProjectAfterScene();
 }
 
 void editor::Project::ensureStartScene() {
@@ -10792,8 +10801,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                                            (prepared->written.ok() ? std::string(": the file was written.") : std::string(".")));
                 }
                 if (success) {
-                    ensureStartScene();
-                    success = saveProject();
+                    success = saveProjectAfterScene();
                 }
             } catch (const std::exception& e) {
                 success = false;
