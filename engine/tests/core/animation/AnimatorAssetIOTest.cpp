@@ -131,6 +131,33 @@ TEST(AnimatorAssetIO, ControllerRoundTripIsStable){
     EXPECT_NE(second.find("\"x_tool\": {\"a\":1}"), std::string::npos) << "unknown keys are written back";
 }
 
+// #1532: the `model` of a model's clip is kept as it was read, and an older file gets none. A path changed by
+// hand beside it wins: the GUID is of the path it was written with
+TEST(AnimatorAssetIO, AModelClipsModelGuidIsKept){
+    const std::string guid = "5f0a6c1e2d3b4a59876e5d4c3b2a2001";
+    const auto montage = [](const std::string& more){
+        return "{\"format\": \"jasperengine.montage\", \"version\": 1, \"clip\": {\"path\": \"models/hero.gltf#Walk\"" + more + "}}";
+    };
+    const auto model = [](const std::string& path, const std::string& id){
+        return ", \"model\": {\"path\": \"" + path + "\", \"guid\": \"" + id + "\"}";
+    };
+    MontageParseResult parsed = parseMontage(montage(model("models/hero.gltf", guid)));
+    ASSERT_TRUE(parsed.ok) << parsed.error.toString();
+    EXPECT_EQ(parsed.data.clip.currentModelGuid(), guid);
+    EXPECT_TRUE(parsed.data.clip.guid.empty()) << "an .anim's GUID, which the model's is not";
+    EXPECT_NE(writeMontage(parsed.data).find(model("models/hero.gltf", guid)), std::string::npos);
+    EXPECT_EQ(writeMontage(parseMontage(montage("")).data).find("\"model\""), std::string::npos);
+    for (const char* other : {"models/villain.gltf", "models/hero.glt", "models/hero.gltf#Walk", ""}){
+        parsed = parseMontage(montage(model(other, guid)));
+        EXPECT_EQ(parsed.data.clip.path, "models/hero.gltf#Walk");
+        EXPECT_EQ(parsed.data.clip.currentModelGuid(), "") << other;
+        EXPECT_EQ(writeMontage(parsed.data).find("\"model\""), std::string::npos) << other;
+    }
+    parsed = parseMontage(montage(model("models/hero.gltf", "hero")));
+    EXPECT_TRUE(parsed.data.clip.currentModelGuid().empty());
+    EXPECT_FALSE(parsed.warnings.empty());
+}
+
 // Mesh Space Rotation's layer key (docs/specs/mesh-space-rotation.md R42, R43, AC16): written only
 // when on, so old controllers re-save byte for byte with no version bump; kept on layer 0 and
 // Additive layers (the runtime ignores it there); and an older build, to which the key is

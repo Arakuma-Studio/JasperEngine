@@ -720,7 +720,10 @@ YAML::Node editor::Stream::encodeTerrainSurfaceLayer(const TerrainSurfaceLayer& 
     if (layer.hexRotation != TerrainSurfaceLayer().hexRotation) node["hexRotation"] = YamlNumbers::text(finiteOr(layer.hexRotation, 1.0f));
     if (layer.cliffProjection != TerrainCliffProjection::AUTO) node["cliffProjection"] = std::string(StreamSchema::terrainCliffProjection().toString(layer.cliffProjection));
     // docs/specs/physics-gameplay-volumes.md R20: written only when set
-    if (!layer.physicsMaterial.empty()) node["physicsMaterial"] = layer.physicsMaterial;
+    if (!layer.physicsMaterial.empty()) {
+        node["physicsMaterial"] = layer.physicsMaterial;
+        PathOnlyGuids::encode(node, "physicsMaterial", layer.physicsMaterial, AssetType::PhysicsMaterial);
+    }
     return node;
 }
 
@@ -748,7 +751,8 @@ TerrainSurfaceLayer editor::Stream::decodeTerrainSurfaceLayer(const YAML::Node& 
     if (node["hexTiling"]) layer.hexTiling = YamlNumbers::as<bool>(node["hexTiling"]);
     layer.hexRotation = std::clamp(decodeFinite(node["hexRotation"], layer.hexRotation), 0.0f, 1.0f);
     if (node["cliffProjection"]) layer.cliffProjection = decodeEnum(node, "cliffProjection", StreamSchema::terrainCliffProjection());
-    if (node["physicsMaterial"] && node["physicsMaterial"].IsScalar()) layer.physicsMaterial = node["physicsMaterial"].as<std::string>();
+    if (node["physicsMaterial"] && node["physicsMaterial"].IsScalar())
+        layer.physicsMaterial = PathOnlyGuids::decode(node, "physicsMaterial", node["physicsMaterial"].as<std::string>(), AssetType::PhysicsMaterial, "Terrain.surfaceLayers.physicsMaterial");
     return layer;
 }
 
@@ -1556,6 +1560,7 @@ YAML::Node editor::Stream::encodeRigidbody2DComponent(const Rigidbody2DComponent
     node["autoInertia"] = body.autoInertia;
     node["inertia"] = body.inertia;
     node["material"] = body.material;
+    PathOnlyGuids::encode(node, "material", body.material, AssetType::PhysicsMaterial);
     // S96 WP-C: written only when set
     if (body.attachToParentBody) {
         node["attachToParentBody"] = true;
@@ -1575,6 +1580,7 @@ YAML::Node editor::Stream::encodeRigidbody2DComponent(const Rigidbody2DComponent
         shapeNode["restitution"] = collider.restitution;
         if (!collider.material.empty()) {
             shapeNode["material"] = collider.material;
+            PathOnlyGuids::encode(shapeNode, "material", collider.material, AssetType::PhysicsMaterial);
         }
         shapeNode["sensor"] = collider.sensor;
         shapeNode["enableHitEvents"] = collider.enableHitEvents;
@@ -1631,7 +1637,7 @@ Rigidbody2DComponent editor::Stream::decodeRigidbody2DComponent(const YAML::Node
     if (node["autoInertia"]) body.autoInertia = YamlNumbers::as<bool>(node["autoInertia"]);
     if (node["inertia"]) body.inertia = YamlNumbers::as<float>(node["inertia"]);
     // keys written only when set: absent is the default, also over an existing component
-    body.material = node["material"] ? node["material"].as<std::string>() : std::string();
+    body.material = node["material"] ? PathOnlyGuids::decode(node, "material", node["material"].as<std::string>(), AssetType::PhysicsMaterial, "Rigidbody2D.material") : std::string();
     body.attachToParentBody = node["attachToParentBody"] ? YamlNumbers::as<bool>(node["attachToParentBody"]) : false;
 
     if (node["colliders"]) {
@@ -1668,7 +1674,7 @@ Rigidbody2DComponent editor::Stream::decodeRigidbody2DComponent(const YAML::Node
             if (shapeNode["density"]) collider.density = YamlNumbers::as<float>(shapeNode["density"]);
             if (shapeNode["friction"]) collider.friction = YamlNumbers::as<float>(shapeNode["friction"]);
             if (shapeNode["restitution"]) collider.restitution = YamlNumbers::as<float>(shapeNode["restitution"]);
-            collider.material = shapeNode["material"] ? shapeNode["material"].as<std::string>() : std::string();
+            collider.material = shapeNode["material"] ? PathOnlyGuids::decode(shapeNode, "material", shapeNode["material"].as<std::string>(), AssetType::PhysicsMaterial, "Rigidbody2D.colliders.material") : std::string();
             collider.materialInstance.reset();
             collider.ownsMaterialInstance = false;
             if (shapeNode["sensor"]) collider.sensor = YamlNumbers::as<bool>(shapeNode["sensor"]);
@@ -1726,6 +1732,7 @@ YAML::Node editor::Stream::encodeRigidbodyComponent(const RigidbodyComponent& bo
     node["waterDrag"] = body.waterDrag;
     node["waterAngularDrag"] = body.waterAngularDrag;
     node["material"] = body.material;
+    PathOnlyGuids::encode(node, "material", body.material, AssetType::PhysicsMaterial);
     node["linearDamping"] = body.linearDamping;
     node["angularDamping"] = body.angularDamping;
     node["maxLinearVelocity"] = body.maxLinearVelocity;
@@ -1794,6 +1801,7 @@ YAML::Node editor::Stream::encodeRigidbodyComponent(const RigidbodyComponent& bo
         shapeNode["isTrigger"] = collider.isTrigger;
         if (!collider.material.empty()) {
             shapeNode["material"] = collider.material;
+            PathOnlyGuids::encode(shapeNode, "material", collider.material, AssetType::PhysicsMaterial);
         }
         // docs/specs/physics-gameplay-volumes.md R19: written only when set
         if (!collider.physicsMaterials.empty()) {
@@ -1802,6 +1810,7 @@ YAML::Node editor::Stream::encodeRigidbodyComponent(const RigidbodyComponent& bo
                 partsNode.push_back(path);
             }
             shapeNode["physicsMaterials"] = partsNode;
+            PathOnlyGuids::encode(shapeNode, "physicsMaterials", collider.physicsMaterials, AssetType::PhysicsMaterial);
         }
         if (collider.receiver != NULL_ENTITY) {
             shapeNode["receiver"] = collider.receiver;
@@ -1848,7 +1857,7 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
     if (node["waterDrag"]) body.waterDrag = YamlNumbers::as<float>(node["waterDrag"]);
     if (node["waterAngularDrag"]) body.waterAngularDrag = YamlNumbers::as<float>(node["waterAngularDrag"]);
     // the Rigidbody fields; a scene saved before them gets what Jolt used (the struct defaults)
-    if (node["material"]) body.material = node["material"].as<std::string>();
+    if (node["material"]) body.material = PathOnlyGuids::decode(node, "material", node["material"].as<std::string>(), AssetType::PhysicsMaterial, "Rigidbody.material");
     if (node["linearDamping"]) body.linearDamping = YamlNumbers::as<float>(node["linearDamping"]);
     if (node["angularDamping"]) body.angularDamping = YamlNumbers::as<float>(node["angularDamping"]);
     if (node["maxLinearVelocity"]) body.maxLinearVelocity = YamlNumbers::as<float>(node["maxLinearVelocity"]);
@@ -1940,11 +1949,12 @@ RigidbodyComponent editor::Stream::decodeRigidbodyComponent(const YAML::Node& no
             if (shapeNode["sourceEntity"]) collider.sourceEntity = YamlNumbers::as<Entity>(shapeNode["sourceEntity"]);
             if (shapeNode["samplesSize"]) collider.samplesSize = YamlNumbers::as<unsigned int>(shapeNode["samplesSize"]);
             if (shapeNode["isTrigger"]) collider.isTrigger = YamlNumbers::as<bool>(shapeNode["isTrigger"]);
-            if (shapeNode["material"]) collider.material = shapeNode["material"].as<std::string>();
+            if (shapeNode["material"]) collider.material = PathOnlyGuids::decode(shapeNode, "material", shapeNode["material"].as<std::string>(), AssetType::PhysicsMaterial, "Rigidbody.colliders.material");
             if (shapeNode["physicsMaterials"] && shapeNode["physicsMaterials"].IsSequence()) {
                 for (const YAML::Node& path : shapeNode["physicsMaterials"]) {
                     collider.physicsMaterials.push_back(path.IsScalar() ? path.as<std::string>() : std::string());
                 }
+                PathOnlyGuids::decode(shapeNode, "physicsMaterials", collider.physicsMaterials, AssetType::PhysicsMaterial, "Rigidbody.colliders.physicsMaterials");
             }
             if (shapeNode["receiver"]) collider.receiver = YamlNumbers::as<Entity>(shapeNode["receiver"]);
 

@@ -11,6 +11,7 @@
 #include "PrefabStage.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/AssetRefSchema.h"
+#include "asset/PathOnlyGuids.h"
 #include "util/Util.h"
 #include "util/EntityClipboard.h"
 
@@ -266,11 +267,29 @@ namespace {
             }
             case AssetRefShape::PathOnly:
             case AssetRefShape::TypedPath: {
+                if (index >= 0) {
+                    YAML::Node list = parent[key];
+                    if (!list || !list.IsSequence() || static_cast<size_t>(index) >= list.size()) {
+                        error = "the file has no " + target.locator;
+                        return false;
+                    }
+                    const std::string value = clear ? std::string() : hint;
+                    list[static_cast<size_t>(index)] = value;
+                    YAML::Node guids = parent[key + "Guid"];
+                    if (!guids || !guids.IsSequence() || guids.size() != list.size()) {
+                        guids.reset(YAML::Node(YAML::NodeType::Sequence));
+                        for (size_t i = 0; i < list.size(); i++) guids.push_back(std::string());
+                    }
+                    guids[static_cast<size_t>(index)] = clear || newRef.guid.isNull() ? YAML::Node(std::string()) : PathOnlyGuids::stored(newRef.guid, value, row->expected);
+                    parent[key + "Guid"] = guids;
+                    break;
+                }
                 anim::SubClipReference sub;
                 const bool subClip = row->expected == AssetType::AnimationClip && parent[key] && parent[key].IsScalar() &&
                                      anim::parseSubClipReference(parent[key].as<std::string>(), sub);
                 parent[key] = clear ? std::string() : subClip ? anim::formatSubClipReference(hint, sub.clip) : hint;
-                if (!clear && !newRef.guid.isNull()) parent[key + "Guid"] = newRef.guid.str(); else parent.remove(key + "Guid");
+                if (!clear && !newRef.guid.isNull()) parent[key + "Guid"] = PathOnlyGuids::stored(newRef.guid, parent[key].as<std::string>(), row->expected);
+                else parent.remove(key + "Guid");
                 break;
             }
             case AssetRefShape::Shader: {

@@ -154,17 +154,20 @@ async def test_an_unscoped_stall_names_its_frame_phase():
     async with Editor(create=True, name="Crash Phase CI", env={"JASPER_TEST_FRAME_DELAY_MS": "1500"}, stderr_events=True) as ed:
         await ed.call("set_hang_watchdog", threshold_ms=1000)
         line = re.compile(r"JASPERENGINE HANG: .*\(phase: Frame Start, busy: none\) report=(\S+)")
-        found: list[str] = []
+        reports: list[str] = []
 
         def reported(text):
-            found[:] = [m.group(1) for m in map(line.search, text.splitlines()) if m]
-            return bool(found)
+            # a report written as its frame's hold ends finds the main thread awake, with no wait to name:
+            # the next frame brings another
+            reports[:] = [Path(m.group(1)).read_text(errors="replace") for m in map(line.search, text.splitlines()) if m]
+            return any("main_thread_syscall: " in report for report in reports)
 
         try:
             await asyncio.wait_for(ed.wait_for_stderr(reported), 120)
         except asyncio.TimeoutError:
-            ed.fail("no Frame Start hang: " + "\n".join(l for l in ed.stderr_text().splitlines() if "JASPERENGINE HANG" in l))
-        text = Path(found[0]).read_text(errors="replace")
+            ed.fail(f"no Frame Start hang that says where the main thread waits, {len(reports)} without it: "
+                    + (reports[-1] if reports else "\n".join(l for l in ed.stderr_text().splitlines() if "JASPERENGINE HANG" in l)))
+        text = next(report for report in reports if "main_thread_syscall: " in report)
         ed.check("phase: Frame Start" in text, f"the frame's phase: {text}")
         ed.check(re.search(r"main_thread_cpu_ms: \d+ \(\d+% of the stall: waiting\)", text), f"it waited: {text}")
         ed.check("main_thread: tid " in text and "main_thread_syscall: " in text, f"what the OS says of it: {text}")

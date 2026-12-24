@@ -61,6 +61,12 @@ TEST_F(AssetTypeTest, NamesRoundTripEveryValue) {
     EXPECT_EQ(assetTypeFromName("visual_effect"), AssetType::VisualEffect);
     EXPECT_EQ(static_cast<int>(AssetType::PostProcessingProfile), 47) << "the numbers are a file format: append only";
     EXPECT_EQ(assetTypeFromName("post_processing_profile"), AssetType::PostProcessingProfile);
+    EXPECT_EQ(static_cast<int>(AssetType::Video), 48) << "the numbers are a file format: append only";
+    EXPECT_EQ(static_cast<int>(AssetType::PhysicsMaterial), 49) << "the numbers are a file format: append only";
+    EXPECT_EQ(static_cast<int>(AssetType::ShakePreset), 50) << "the numbers are a file format: append only";
+    EXPECT_EQ(assetTypeFromName("video"), AssetType::Video);
+    EXPECT_EQ(assetTypeFromName("physics_material"), AssetType::PhysicsMaterial);
+    EXPECT_EQ(assetTypeFromName("shake"), AssetType::ShakePreset);
     EXPECT_EQ(assetTypeFromName("nothing"), AssetType::Unknown);
 }
 

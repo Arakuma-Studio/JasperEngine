@@ -301,7 +301,7 @@ bool animlayersui::createControllerFile(Project* project, uint32_t sceneId, Enti
     commands.push_back(new PropertyCmd<bool>(project, sceneId, entity, ComponentType::AnimatorComponent, "enabled", player.enabled));
     if (player.enabled) commands.push_back(new PropertyCmd<bool>(project, sceneId, entity, ComponentType::AnimationPlayerComponent, "enabled", false));
     ClipActionResult result;
-    return ClipSceneActions::runStep(project, sceneId, {{controllerPath, anim::writeController(data)}}, std::move(commands), NULL_ENTITY, result, error);
+    return ClipSceneActions::runStep(project, sceneId, {{controllerPath, AnimatorAssetDocument::textOf(data)}}, std::move(commands), NULL_ENTITY, result, error);
 }
 
 // ---- coverage ----

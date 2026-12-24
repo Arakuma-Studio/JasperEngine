@@ -706,8 +706,9 @@ void editor::Project::relinkAnimatorFiles(const std::vector<AssetDatabase::Chang
         const std::string name = move.path.string();
         if (Util::isAnimationClipFile(name) || Util::isAvatarMaskFile(name)) {
             files[move.guid] = (projectPath / move.path).lexically_normal();
-        } else if (!move.oldPath.empty() && Util::isModelFile(name)) {
-            models[normalizeToAssetsRelative(projectPath / move.oldPath).generic_string()] = normalizeToAssetsRelative(projectPath / move.path).generic_string();
+        } else if (Util::isModelFile(name)) {
+            files[move.guid] = (projectPath / move.path).lexically_normal();
+            if (!move.oldPath.empty()) models[normalizeToAssetsRelative(projectPath / move.oldPath).generic_string()] = normalizeToAssetsRelative(projectPath / move.path).generic_string();
         }
     }
     const std::vector<fs::path> written = AnimatorAssetDocument::relinkGuids(this, files, models);

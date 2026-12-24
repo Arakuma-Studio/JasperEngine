@@ -150,6 +150,9 @@ const char* reflect::assetKindName(AssetKind kind) {
         case AssetKind::MapSource: return "map_source";
         case AssetKind::VisualEffect: return "visual_effect";
         case AssetKind::PostProcessingProfile: return "post_processing_profile";
+        case AssetKind::Video: return "video";
+        case AssetKind::PhysicsMaterial: return "physics_material";
+        case AssetKind::ShakePreset: return "shake";
     }
     return "";
 }

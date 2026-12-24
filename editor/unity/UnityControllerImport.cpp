@@ -6,6 +6,7 @@
 #include "UnityYaml.h"
 
 #include "Project.h"
+#include "animation/AnimatorAssetDocument.h"
 #include "command/type/WriteFilesCmd.h"
 #include "util/ProjectFileWrites.h"
 
@@ -797,7 +798,7 @@ AssetImportResult importUnityAnimationAsset(const AssetImportOptions& options) {
     for (const ClipWarning& w : warnings) session.note("normalized", w.path + ": " + w.message);
     reader.def.guid = anim::generateClipGuid();
     reader.def.unknownKeys.push_back({"source", Json{{"kind", "unity"}, {"path", unityPath}}.dump()});
-    result.files.insert(result.files.begin(), {options.dest, anim::writeController(reader.def)});
+    result.files.insert(result.files.begin(), {options.dest, AnimatorAssetDocument::textOf(reader.def)});
     result.report = {{"source", unityPath}, {"kind", "controller"}, {"path", destRelative}, {"parameters", reader.def.parameters.size()},
                      {"layers", reader.def.layers.size()}, {"states", reader.states}, {"clips", session.clips}, {"masks", session.masks},
                      {"unmapped", session.unmapped}, {"notes", session.notes}};

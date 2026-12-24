@@ -64,7 +64,10 @@ namespace jasperengine::editor::reflect {
         TileRules,      // a .tilerules (docs/specs/S106-level-design.md R10: a Tilemap Layer's Tile Rules)
         MapSource,      // a Tiled or LDtk map (.tmj, .tmx, .ldtk; S106 R143: a Map Import's source)
         VisualEffect,   // a .vfx (docs/specs/VFX-visual-effects.md R24)
-        PostProcessingProfile   // a .postprofile (docs/specs/scene-rendering-controls.md R2)
+        PostProcessingProfile,  // a .postprofile (docs/specs/scene-rendering-controls.md R2)
+        Video,          // a video file
+        PhysicsMaterial,    // a .physicsmaterial
+        ShakePreset     // a .shake
     };
 
     // How a field holds an asset reference (editor/asset/AssetRefSchema generates its table from the

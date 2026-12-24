@@ -1,7 +1,8 @@
 """S26 with real input (xdotool in the harness's Xvfb, 1600x900, default layout), checked through
 MCP: Ctrl+wheel cycling (AC8), a collapsed Hierarchy group as the pick root (AC8), H / Alt+H / L
-(AC15), F with Camera Easing off (AC14), Alt+F, the view gizmo's cube toggling Persp/Iso (AC11),
-a prefab dropped on a tilted plane and a drop refused while the surface's BVH builds (AC10), a
+(AC15), F with Camera Easing off (AC14), Alt+F, the camera's mouse drags, the view gizmo's cube
+toggling Persp/Iso (AC11), a prefab dropped on a tilted plane and a drop refused while the
+surface's BVH builds (AC10), a
 click waiting for a BVH with its status text (R33), camera bookmark shortcuts (AC12) and the pane
 under the pointer becoming the active one (R20).
 
@@ -217,6 +218,31 @@ async def test_frame_keys(ed: Editor):
     cam = await camera(ed, sid)
     ed.check(abs(cam["target"][0] - 10) < 1.0 and abs(cam["target"][2] + 10) < 1.0, f"Alt+F frames both boxes: {cam['target']}")
     await ed.call("set_scene_camera", scene=sid, camera_settings={"easing": True})
+
+
+async def test_drags_pan_zoom_and_orbit(ed: Editor):
+    """A middle drag pans (Shift too), Ctrl + middle drag zooms and Alt + left drag orbits."""
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await new_scene(ed, "CameraDrags")
+    await cube(ed, sid, "Box", (0, 0, 0))
+    rect, _ = await view(ed, sid)
+    for button, modifier, does in (("2", None, "pans"), ("2", "shift", "pans"), ("2", "ctrl", "zooms"), ("1", "alt", "orbits")):
+        gesture = f"{modifier or 'plain'} + button {button}"
+        await ed.call("set_scene_camera", scene=sid, position=[0, 0, 10], target=[0, 0, 0])
+        before = await camera(ed, sid)
+        await ui.drag(uv(ui, rect, 0.4, 0.6), uv(ui, rect, 0.5, 0.7), button=button, modifier=modifier)
+        after = await camera(ed, sid)
+        moved, turned = ([a - b for a, b in zip(after[k], before[k])] for k in ("position", "target"))
+        print(f"{gesture}: position {moved}, target {turned}", flush=True)
+        if does == "pans":
+            # the view follows the pointer right and down, so the camera goes left and up
+            ed.check(moved[0] < -0.1 and moved[1] > 0.1, f"{gesture} moves the camera against the drag: {moved}")
+            ed.check(all(abs(a - b) < 1e-2 for a, b in zip(moved, turned)), f"{gesture} pans, the view does not turn: {moved}, {turned}")
+        elif does == "zooms":
+            ed.check(abs(moved[2]) > 0.1 and max(abs(moved[0]), abs(moved[1])) < 1e-2, f"{gesture} moves along the view: {moved}")
+        else:
+            ed.check(max(map(abs, turned)) < 1e-2 and abs(moved[0]) > 0.1, f"{gesture} turns around the pivot: {moved}, {turned}")
 
 
 async def test_gizmo_cube_toggles_projection(ed: Editor):

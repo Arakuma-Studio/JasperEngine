@@ -44,7 +44,7 @@ namespace jasperengine::editor {
         TitleArtAsset,      // a font, image, SVG or map a .titleart reads (field: its JSON path)
         TitleArtOutput,     // a .titleart's baked PNG (field: outputs[i])
         VisualEffectAsset,  // an emitter, title, texture, video, shake or sound a .vfx names (field: its JSON path)
-        ComponentFile       // a field that names a file by path alone (a Video Player's clip, a Dialogue
+        ComponentFile       // a field that stores a plain path (a Video Player's clip, a Dialogue
                             // line's voice): a build warns when it is missing, and is not stopped
     };
 
