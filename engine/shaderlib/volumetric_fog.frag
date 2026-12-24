@@ -30,13 +30,16 @@
 // the composite reads (includes/height_fog.glsl, FOG_SLICES). Each tile marches from the camera to its
 // slice's distance whatever the surfaces, in steps every slice shares and without the jitter: no
 // denoise follows, and a noise of these large texels would show as blotches on smoke. The sun's
-// shadow taps lie along each step instead, so a narrow shaft is not stepped over.
+// shadow taps lie along each step instead, so a narrow shaft is not stepped over. The atlas' last row
+// (horizonRing[3].w) holds the sun's shadow behind the volumetric distance (farSlices).
 
 #define ATMOSPHERE_BLUE_NOISE
 #define MAX_FOG_STEPS 64
 #define MAX_FOG_VOLUMES 8
 #define MAX_FOG_LIGHTS 4
 #define MAX_SLICE_SUN_TAPS 4
+#define MAX_FAR_SLICES 16
+#define FOG_SLICE_MARCH
 
 in vec2 v_texcoord;
 out vec4 frag_color;
@@ -209,20 +212,71 @@ float farSunlight(vec3 origin, vec3 dir, float surface, float nearTransmittance,
     return max(lit + previousTransmittance - wholeTransmittance, 0.0);
 }
 
+// the sun's visibility over a part of a ray of the fog slices: sunTaps taps along it
+float sliceSunVisibility(vec3 origin, vec3 dir, float t0, float t1, int sunTaps){
+    float visibility = 0.0;
+    for (int i = 0; i < MAX_SLICE_SUN_TAPS; i++){
+        if (i >= sunTaps)
+            break;
+        visibility += sampleDirectionalShadow1(origin + dir * mix(t0, t1, (float(i) + 0.5) / float(sunTaps)));
+    }
+    return visibility / float(sunTaps);
+}
+
+// A tile of the slices' far row: what share of the analytic fog's opacity from the volumetric distance to
+// the end of each of its 4 parts the sun lights (heightFogFarSunlight reads it, includes/height_fog.glsl). The
+// parts are longer than the near steps, so they take the most taps on every tier
+vec4 farSlices(vec3 origin, vec3 dir, float column){
+    float start = volFog.target.w;
+    float end = heightFog.horizonRing[3].w;
+    float depth = heightFogOpticalDepth(origin, dir, start, end);
+    int first = int(column * FOG_SLICE_COLUMNS + 0.5);
+    vec3 unused;
+    float startTransmittance;
+    heightFogSegment(origin, dir, 0.0, start, unused, startTransmittance);
+    vec4 shares = vec4(1.0);
+    float lit = 0.0;
+    float previous = start;
+    float previousTransmittance = startTransmittance;
+    for (int k = 0; k < MAX_FAR_SLICES; k++){
+        if (k >= first + 4)
+            break;
+        float u = float(k + 1) / FOG_FAR_SLICES;
+        float part = depth > 1e-3 ? min(-log(max(1.0 - u * (1.0 - exp(-depth)), 1e-6)) / depth, 1.0) : u;
+        float next = mix(start, end, part);
+        float transmittance;
+        heightFogSegment(origin, dir, 0.0, next, unused, transmittance);
+        float visibility = sliceSunVisibility(origin, dir, previous, next, MAX_SLICE_SUN_TAPS);
+        lit += (previousTransmittance - transmittance) * visibility;
+        float opacity = startTransmittance - transmittance;
+        float share = opacity > 1e-5 ? clamp(lit / opacity, 0.0, 1.0) : visibility;
+        shares = mix(shares, vec4(share), vec4(equal(ivec4(k - first), ivec4(0, 1, 2, 3))));
+        previous = next;
+        previousTransmittance = transmittance;
+    }
+    return shares;
+}
+
 void main(){
     float slices = volFog.fogEmissive.w;
     // the part of the volumetric distance this texel marches: 1, else its slice's (4 tiles a row)
     float slice = 1.0;
     vec2 uv = atmosphereFragmentUV(volFog.target.xy);
+    vec2 tile = vec2(0.0);
     if (slices > 0.5){
-        vec2 position = gl_FragCoord.xy * volFog.target.xy * vec2(4.0, slices * 0.25);
-        vec2 tile = floor(position);
+        vec2 position = gl_FragCoord.xy * volFog.target.xy * vec2(FOG_SLICE_COLUMNS, heightFogSliceRows(slices));
+        tile = floor(position);
         uv = atmosphereTargetUV(position - tile);
-        slice = (tile.y * 4.0 + tile.x + 1.0) / slices;
+        slice = (tile.y * FOG_SLICE_COLUMNS + tile.x + 1.0) / slices;
     }
     vec3 origin;
     vec3 dir;
     atmosphereCameraRay(heightFog.invViewProjection, uv, origin, dir);
+    int sunTaps = int(volFog.depthInfo.w + 0.5);
+    if (slice > 1.0){
+        frag_color = farSlices(origin, dir, tile.x);
+        return;
+    }
 
     // the surface behind this texel (its farthest, atmosphere_depth.frag): the sky is past any distance
     float linear = slices > 0.5 ? 1.0 : decodeDepth(textureLod(sampler2D(u_depthTexture, u_depth_smp), gl_FragCoord.xy * volFog.target.xy, 0.0));
@@ -237,7 +291,6 @@ void main(){
     float jitter = slices > 0.5 ? 0.0 : atmosphereBlueNoise();
     float noiseIntensity = volFog.noise.x;
     int volumes = int(volFog.noise.z);
-    int sunTaps = int(volFog.depthInfo.w + 0.5);
     // the two sun taps' offset: 1.5 shadow texels either side, turned by a second static blue
     // noise value (the tile read half a tile over, so it is not the step jitter)
     vec2 sunTapOffset = vec2(0.0);
@@ -294,13 +347,7 @@ void main(){
 
         float visibility = 1.0;
         if (slices > 0.5 && sunTaps > 0){
-            visibility = 0.0;
-            for (int i = 0; i < MAX_SLICE_SUN_TAPS; i++){
-                if (i >= sunTaps)
-                    break;
-                visibility += sampleDirectionalShadow1(origin + dir * mix(t0, t1, (float(i) + 0.5) / float(sunTaps)));
-            }
-            visibility /= float(sunTaps);
+            visibility = sliceSunVisibility(origin, dir, t0, t1, sunTaps);
         }else if (sunTaps > 1)
             visibility = sampleDirectionalShadow2(p, sunTapOffset);
         else if (sunTaps > 0)

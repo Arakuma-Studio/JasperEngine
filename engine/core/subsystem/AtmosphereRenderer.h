@@ -392,6 +392,7 @@ namespace jasperengine{
         // the fog slices of the pass and their count
         TextureRender* passFogSlices = nullptr;
         int passFogSliceCount = 0;
+        float passFogSliceEnd = 0.0f;
         height_fog_t passFog;
         volumetric_fog_t fogBlock;
         clouds_t cloudsBlock;
@@ -414,6 +415,9 @@ namespace jasperengine{
         void fillClouds(clouds_t& block, const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier,
                         bool skyMap, float cameraAltitudeFade);
         void renderDepth(Framebuffer& target, TextureRender* sceneDepth, int factor, const CameraComponent& camera, float volumetricDistance);
+        // how far behind the volumetric distance the sun's shadow reaches into the fog of the pass (0: not
+        // at all, or no light shafts): the end of the fog slices' far row
+        float fogSliceEnd(const CameraComponent& camera) const;
         // the volumetric fog of the pass, and with `slices` its fog slices
         void renderFog(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier, bool slices);
         void renderScreenClouds(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);

@@ -611,6 +611,11 @@ The `gpuMs` value is present when S15 timings exist.
   its near part as the composite does (`FOG_SLICES` in `includes/height_fog.glsl`).
   The pass runs only for a pass whose view holds something that reads it; no reader, Low, Off
   or a fog that is not volumetric: no pass, target or variant.
+  - Past `volumetricDistance` (#1529) the atlas has a fifth row, only while the sun's shadow reaches behind that
+    distance: 4 tiles of 4 channels, the lit share of the analytic fog's opacity up to the end of each of 16 parts
+    (equal opacity in a uniform medium, the shadow distance along the view's corners their end), 4 sun
+    taps a part. A fragment there adds the fog colour's part and the sun's by that share. Behind the last part, and without
+    that row, the sun lights it all, as the opaque surfaces there.
   - Variants: the define `FOG_SLICES` of a mesh shader's reference ('Fs' of the Lit's), 'Fsl' of PARTICLES (bit
     16) and UI (bit 8). An export of a scene with a volumetric height fog ships both states, as the quality or a
     script can change them, and none for a shader that does not reach the include. A build
@@ -623,15 +628,14 @@ The `gpuMs` value is present when S15 timings exist.
     A fallback by a few taps of the shadow map was tried and dropped: slower than the slices and without lights or volumes.
   - Known limits. Within about a metre before a narrow curtain of light a surface takes some of its light
     (26/255 at most in the worst scene measured), and behind it the light varies by up to 6/255 at High and
-    11/255 at Medium with the depth, which can show as rings on a large surface. Low keeps the analytic
-    fog. Past `volumetricDistance` these surfaces take the sunlit analytic fog.
+    11/255 at Medium with the depth, which can show as rings on a large surface. Low keeps the analytic fog.
     On Vulkan a batch of sprites is missing for a frame or two after a switch to or from Medium and High, until the
     pipeline of its new variant is ready. A switch of Volumetric already had that gap; it is longer now (on one machine 8 or
     9 frames off and 6 on, 4 or 5 and 2 before). GL and GLES3 miss none on a quality switch, one on Volumetric's.
   - A dark outline in the shade shows the limit of MSAA 4x above (one marched value per pixel): in the light
     shafts scene the samples of its box in the pixels they share are up to 19/255 off, 1 elsewhere. An outline without any
     fog shows the same 19 without the slices, so they are not its cause: the sunlit outline hid it.
-  - Cost. Memory, fixed whatever the resolution: 1.84 MB at High, 1.18 at Medium. Time: more than the 12 to
+  - Cost. Memory, fixed whatever the resolution: 1.84 MB at High, 1.18 at Medium; 2.30 and 1.47 with the fifth row. Time: more than the 12 to
     15 % of the fog's the plan computed. On the software renderer at 1280 x 720 the pass takes 37 % of the
     fog's time at High (104 of 278 ms) and 43 % at Medium (74 of 174). An unlit full-screen layer costs 5.4 ms, 2.9 without, a
     lit one 114 and 113. No real GPU and no phone was timed; those numbers say nothing of their ratio.

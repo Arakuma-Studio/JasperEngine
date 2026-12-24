@@ -1609,8 +1609,11 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
     for (const Drawable& drawable : drawables){
         drawable.show(true);
         const std::vector<uint8_t> unlit = picture(false);
-        for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+        // marched past them, and only to the middle of the way (#1529)
+        for (const auto& [quality, distance] : {std::pair(AtmosphereQuality::MEDIUM, 40.0f), std::pair(AtmosphereQuality::HIGH, 40.0f),
+                                                std::pair(AtmosphereQuality::MEDIUM, 4.0f), std::pair(AtmosphereQuality::HIGH, 4.0f)}){
             Engine::setAtmosphereQuality(quality);
+            fog.setVolumetricDistance(distance);
             const std::vector<uint8_t> shadowed = picture(true);
             EXPECT_TRUE(ranFogSlices(info())) << drawable.name;
             size_t covered = 0;
@@ -1627,10 +1630,10 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
                 }
             }
             const double mean = covered ? sum / (double)covered : 255.0;
-            std::printf("[atmosphere] sealed room %s, %s: %zu pixels, mean difference to the unlit fog %.2f\n", AtmosphereTiers::getName(quality),
-                        drawable.name, covered, mean);
+            std::printf("[atmosphere] sealed room %s, %.0f m marched, %s: %zu pixels, mean difference to the unlit fog %.2f\n",
+                        AtmosphereTiers::getName(quality), distance, drawable.name, covered, mean);
             EXPECT_GE(covered, 50u) << drawable.name;
-            EXPECT_LE(mean, 3.0) << drawable.name << " " << AtmosphereTiers::getName(quality);
+            EXPECT_LE(mean, 3.0) << drawable.name << " " << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
         }
         drawable.show(false);
     }
@@ -1678,20 +1681,100 @@ TEST_F(AtmosphereGpu, TheFogSlicesFollowTheDepth){
         GpuEnvironment::drawFrames(2);
         return readAtmosphereTarget();
     };
-    for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
-        Engine::setAtmosphereQuality(quality);
-        for (float distance : {2.5f, 7.0f, 12.0f, 24.0f}){
-            const std::vector<uint8_t> opaque = at(distance, false);
-            const std::vector<uint8_t> blended = at(distance, true);
-            int largest = 0;
-            for (size_t i = 0; i < opaque.size(); i++)
-                largest = std::max(largest, std::abs((int)opaque[i] - (int)blended[i]));
-            const double mean = atmosphereMeanDifference(opaque, blended);
-            std::printf("[atmosphere] curtain %s, pane at %.1f m: blended against opaque mean %.2f, largest %d\n", AtmosphereTiers::getName(quality),
-                        distance, mean, largest);
-            EXPECT_LE(mean, 6.0) << AtmosphereTiers::getName(quality) << " " << distance;
-            EXPECT_LE(largest, 16) << AtmosphereTiers::getName(quality) << " " << distance;
+    // the curtain within the marched distance, and behind it (#1529). There an opaque surface has few jittered
+    // taps for it, so what is right is the opaque one marched through, at High
+    for (float marched : {40.0f, 4.0f}){
+        for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+            const std::string name = std::string(AtmosphereTiers::getName(quality)) + ", " + std::to_string((int)marched) + " m marched";
+            for (float distance : {2.5f, 7.0f, 12.0f, 24.0f}){
+                Engine::setAtmosphereQuality(marched < distance ? AtmosphereQuality::HIGH : quality);
+                fog.setVolumetricDistance(marched < distance ? 40.0f : marched);
+                const std::vector<uint8_t> opaque = at(distance, false);
+                Engine::setAtmosphereQuality(quality);
+                fog.setVolumetricDistance(marched);
+                const std::vector<uint8_t> blended = at(distance, true);
+                if (marched < distance)
+                    std::printf("[atmosphere] curtain %s, an opaque pane there against one marched through: mean %.2f\n", name.c_str(),
+                                atmosphereMeanDifference(opaque, at(distance, false)));
+                int largest = 0;
+                for (size_t i = 0; i < opaque.size(); i++)
+                    largest = std::max(largest, std::abs((int)opaque[i] - (int)blended[i]));
+                const double mean = atmosphereMeanDifference(opaque, blended);
+                std::printf("[atmosphere] curtain %s, pane at %.1f m: blended against opaque mean %.2f, largest %d\n", name.c_str(), distance, mean, largest);
+                EXPECT_LE(mean, 6.0) << name << " " << distance;
+                // (behind the marched distance the parts are longer than the curtain is wide)
+                EXPECT_LE(largest, marched < distance ? 24 : 16) << name << " " << distance;
+            }
         }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A blended sheet of water under a long roof, seen from 5 m above it: dark up to the end of the shadows and lit
+// from there on, with no seam where the marched fog ends.
+TEST_F(AtmosphereGpu, ABlendedSurfaceShowsNoSeamAtTheVolumetricDistance){
+    JASPER_REQUIRE_GPU();
+    box(Vector3(0.0f, 12.0f, -100.0f), Vector3(400.0f, 1.0f, 300.0f), Vector3(0.1f, 0.1f, 0.1f));
+    Primitive& water = box(Vector3(0.0f, 3.0f, -100.0f), Vector3(400.0f, 0.02f, 300.0f), Vector3(0.0f, 0.0f, 0.0f));
+    water.setReceiveLights(false);
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.0f, -1.0f, 0.0f);
+    sun.setIntensity(1.0f);
+    sun.setShadows(true);
+    sun.setShadowDistance(60.0f);
+    scene.setGlobalIllumination(0.0f, Vector3(0.0f, 0.0f, 0.0f));
+    camera.setPosition(0.0f, 8.0f, 0.0f);
+    camera.setTarget(0.0f, 4.0f, -40.0f);
+    camera.setFarClip(400.0f);
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.0f, 0.0f, 0.0f);
+    fog.setAttenuationDistance(80.0f);
+    fog.setBaseHeight(50.0f);
+    fog.setMaximumHeight(100.0f);
+    fog.setDirectionalInscattering(0.5f);
+    fog.setAnisotropy(0.0f);
+    fog.setSkyFill(false);
+    fog.setVolumetric(true);
+    const int width = (int)GpuEnvironment::target().getWidth();
+    const int height = (int)GpuEnvironment::target().getHeight();
+    auto picture = [&](bool blended, float marched, const std::string& name){
+        water.setTransparent(blended);
+        water.setColor(0.0f, 0.0f, 0.0f, blended ? 0.998f : 1.0f);
+        fog.setVolumetricDistance(marched);
+        EXPECT_TRUE(render());
+        GpuEnvironment::drawFrames(2);
+        const std::vector<uint8_t> image = readAtmosphereTarget();
+        writePng(getOutputDirectory() + "/atmosphere_water_" + name + ".png", image, width, height);
+        return image;
+    };
+    int x = 0, y = 0;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(project(camera, Vector3(0.0f, 3.0f, -200.0f), x, y));
+    for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+        const std::string name = AtmosphereTiers::getName(quality);
+        Engine::setAtmosphereQuality(quality);
+        const std::vector<uint8_t> opaque = picture(false, 15.0f, name + "_opaque");
+        const std::vector<uint8_t> blended = picture(true, 15.0f, name + "_blended");
+        const std::vector<uint8_t> through = picture(false, 250.0f, name + "_marched_through");
+        // the rows of the water alone
+        double mean = 0.0;
+        double meanThrough = 0.0;
+        int largest = 0;
+        for (size_t i = (size_t)(y + 1) * width * 4; i < opaque.size(); i++){
+            const int difference = std::abs((int)opaque[i] - (int)blended[i]);
+            largest = std::max(largest, difference);
+            mean += difference;
+            meanThrough += std::abs((int)through[i] - (int)blended[i]);
+        }
+        const double bytes = (double)(opaque.size() - (size_t)(y + 1) * width * 4);
+        std::printf("[atmosphere] water %s, 15 m marched: blended against opaque mean %.2f, largest %d; against an opaque one marched through mean %.2f\n",
+                    name.c_str(), mean / bytes, largest, meanThrough / bytes);
+        EXPECT_GT(atmosphereLuminance(blended, x - 8, y + 1, 16, 4), 60.0) << "lit past the shadows";
+        EXPECT_LE(mean / bytes, 2.0) << name;
+        EXPECT_LE(meanThrough / bytes, 3.0) << name;
+        EXPECT_LE(largest, 24) << name;
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -1771,6 +1854,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
     Light sun(&scene);
     Fog fog(&scene);
     sealedRoom(sun, fog);
+    sun.setShadowDistance(60.0f);
     fog.setVolumetric(true);
     ASSERT_TRUE(render());
     EXPECT_FALSE(ranFogSlices(info())) << "opaque surfaces only";
@@ -1779,9 +1863,12 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
     Primitive& pane = box(Vector3(0.0f, 1.0f, -3.0f), Vector3(4.0f, 3.0f, 0.05f), Vector3(1.0f, 1.0f, 1.0f));
     pane.setColor(0.3f, 0.3f, 0.35f, 0.8f);
     pane.setTransparent(true);
-    const std::pair<AtmosphereQuality, size_t> bytes[] = {{AtmosphereQuality::HIGH, 640 * 360 * 8}, {AtmosphereQuality::MEDIUM, 512 * 288 * 8}};
-    for (const auto& [quality, slices] : bytes){
+    // a fifth row of tiles only where the sun's shadow reaches behind the marched distance
+    struct Atlas { AtmosphereQuality quality; float distance; size_t bytes; };
+    for (const auto& [quality, distance, slices] : {Atlas{AtmosphereQuality::HIGH, 40.0f, 640 * 450 * 8}, Atlas{AtmosphereQuality::HIGH, 300.0f, 640 * 360 * 8},
+                                                    Atlas{AtmosphereQuality::MEDIUM, 300.0f, 512 * 288 * 8}, Atlas{AtmosphereQuality::MEDIUM, 40.0f, 512 * 360 * 8}}){
         Engine::setAtmosphereQuality(quality);
+        fog.setVolumetricDistance(distance);
         pane.setPosition(0.0f, 1.0f, -3.0f);
         ASSERT_TRUE(render());
         GpuEnvironment::drawFrames(2);
