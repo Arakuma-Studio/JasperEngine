@@ -629,7 +629,7 @@ void ModelClipSettingsView::addSelectedToAnimator(const std::string& controller)
         return;
     }
     anim::normalizeController(def);
-    auto* command = new WriteFilesCmd({{target, anim::writeController(def)}}, [project = project](const std::vector<fs::path>& paths){
+    auto* command = new WriteFilesCmd({{target, AnimatorAssetDocument::textOf(def)}}, [project = project](const std::vector<fs::path>& paths){
         ProjectFileWrites::filesWritten(project, paths);
     });
     command->setName(undoName);
