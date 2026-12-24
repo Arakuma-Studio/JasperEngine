@@ -9,7 +9,7 @@
 // sky's horizon in the Sky colour mode, or in the Lit colour mode albedo * ambient + emissive,
 // the sun colour then albedo * sun: AtmosphereMath::litLight) plus the sun's light scattered by a
 // Henyey-Greenstein lobe: L = fogColor + sunColor * inscattering * 4 pi HG(g, cos) * visibility
-// (visibility the sun's shadow in the volumetric march, 1 elsewhere). A part [t0, t1] of a ray
+// (visibility the sun's shadow where the volumetric fog runs, 1 elsewhere). A part [t0, t1] of a ray
 // lets T = exp(-optical depth) through (capped by the max opacity) and adds S = L (1 - T).
 //
 // The closed-form optical depth follows SanielX/Height-Fog (MIT) as OpenEngine ported it
@@ -35,7 +35,7 @@ uniform u_fs_heightFog {
     vec4 sunColor_skyFillSin;         // rgb main light colour * intensity (linear), w sin(sky fill angle), 0 = no fill
     vec4 horizonRing[4];              // rgb the sky's horizon at azimuths +Z, +X, -Z, -X (Sky colour mode);
                                       // [0].w the most the sky fill takes (0 = none), [1].w 1: the pass's
-                                      // volumetric fog adds the sun's share of its near part (heightFogApply)
+                                      // volumetric fog adds the sun's share of the whole ray (heightFogApply)
 } heightFog;
 
 const float HEIGHT_FOG_LN_1000 = 6.907755279;
@@ -152,18 +152,13 @@ vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
     float d = length(toSurface);
     if (d <= 1e-6)
         return color;
-    vec3 dir = toSurface / d;
     vec3 scattering;
     float transmittance;
-    heightFogSegment(origin, dir, 0.0, d, scattering, transmittance);
-    // The volumetric fog knows where the sun reaches and adds its light over the near part itself:
-    // light added later is exact, while light taken off an 8-bit colour again leaves its rounding
-    if (heightFog.horizonRing[1].w > 0.5){
-        vec3 nearScattering;
-        float nearTransmittance;
-        heightFogSegment(origin, dir, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), nearScattering, nearTransmittance);
-        scattering = max(scattering - heightFogSunInscatter(dir) * (1.0 - nearTransmittance), vec3(0.0));
-    }
+    heightFogSegment(origin, toSurface / d, 0.0, d, scattering, transmittance);
+    // The volumetric fog knows where the sun reaches and adds its light itself, near and far: light
+    // added later is exact, while light taken off an 8-bit colour again leaves its rounding
+    if (heightFog.horizonRing[1].w > 0.5)
+        scattering = heightFogColor(toSurface / d) * (1.0 - transmittance);
     return color * transmittance + scattering;
 }
 
