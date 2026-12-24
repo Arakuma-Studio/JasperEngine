@@ -639,7 +639,11 @@ TEST_F(PrefabImportTemplatesTest, ClosedScenesWithAHolderEachCookAsTheScriptBuil
     ASSERT_NO_FATAL_FAILURE(makeClosedScene("Second", RIGHT_PREFAB));
     removeCooked();
     bool together = false;
-    runPass([&]() { together = together || (project->getPrefab(LEFT_PREFAB) && project->getPrefab(RIGHT_PREFAB)); });
+    runPass([&]() {
+        const Project::CookProgress progress = project->getCookProgress();
+        if (!progress.active || progress.done >= progress.total) return;   // (the bakes load both)
+        together = together || (project->getPrefab(LEFT_PREFAB) && project->getPrefab(RIGHT_PREFAB));
+    });
     EXPECT_FALSE(together) << "one is unloaded before the other loads";
     Parts passed;
     addCooked("", passed);
