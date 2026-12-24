@@ -94,11 +94,11 @@ namespace jasperengine::editor {
         // so its texture's uses infer it again. Decided on that reference alone.
         static bool isSuperseded(const TextureImportSettings& stored, const TextureInference& current, const std::string& fileName);
 
-        // One edge, classified. `componentsOf` gives the component names of an entity of a
-        // referrer file (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`
+        // One edge, classified. `componentsOf` gives the component names of an entity of
+        // the edge's referrer (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`
         // of a uniform (manifestTextureSlots) for the shader the edge's material uses.
         struct EdgeContext {
-            std::function<std::set<std::string>(const Guid& referrer, uint64_t entity)> componentsOf;
+            std::function<std::set<std::string>(const DepEdge& edge, uint64_t entity)> componentsOf;
             std::function<std::vector<TextureSlot>(const DepEdge& edge, const std::string& uniform)> shaderTextureKind;
             std::function<std::vector<TextureSlot>(const DepEdge& edge)> modelSlots;   // glTF image uses
             std::function<std::string(const Guid& referrer)> referrerPath;          // project-relative

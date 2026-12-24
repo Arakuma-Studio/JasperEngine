@@ -270,7 +270,7 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
         // splat weights: data, filtered per channel; a terrain a game paints reads them on the CPU
         // (T1 R77, R85)
         slots.push_back(TextureSlot::LinearData);
-        if (parts.hasEntity && context.componentsOf && context.componentsOf(edge.referrer, parts.entity).count(TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK))
+        if (parts.hasEntity && context.componentsOf && context.componentsOf(edge, parts.entity).count(TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK))
             slots.push_back(TextureSlot::CpuReadable);
     }else if (parts.component == "LightComponent" && parts.field == "spotMask"){
         slots.push_back(TextureSlot::CpuReadable);
@@ -287,7 +287,7 @@ std::vector<TextureSlot> TextureTypeInference::classify(const DepEdge& edge, con
     // the image a sprite, tilemap or particle entity draws: its Mesh's base colour. Its other
     // textures (a shader's noise or mask, an emissive map) are what their slots say (#1127)
     if (parts.component == "MeshComponent" && parts.hasEntity && context.componentsOf && endsWith(parts.field, "material.baseColorTexture")){
-        const std::set<std::string> components = context.componentsOf(edge.referrer, parts.entity);
+        const std::set<std::string> components = context.componentsOf(edge, parts.entity);
         static const std::string sprite = Catalog::getComponentName(ComponentType::SpriteComponent, true);
         static const std::string tilemap = Catalog::getComponentName(ComponentType::TilemapComponent, true);
         static const std::string particles = Catalog::getComponentName(ComponentType::ParticleSystemComponent, true);
@@ -485,8 +485,11 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
         return it->second;
     };
     EdgeContext context;
-    context.componentsOf = [&](const Guid& referrer, uint64_t entity) -> std::set<std::string> {
-        const ReferrerFile& file = referrerFile(referrer);
+    context.componentsOf = [&](const DepEdge& edge, uint64_t entity) -> std::set<std::string> {
+        // an open document answers from memory: its file may not have the GameObject yet
+        if (edge.open)
+            return {edge.openComponents.begin(), edge.openComponents.end()};
+        const ReferrerFile& file = referrerFile(edge.referrer);
         auto found = file.components.find(entity);
         return found == file.components.end() ? std::set<std::string>() : found->second;
     };
@@ -499,6 +502,10 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
             }
             return {};
         };
+        if (edge.open){
+            const std::vector<TextureSlot> slots = edge.openShader.empty() ? std::vector<TextureSlot>() : slotsOf(ShaderManifests::get(edge.openShader));
+            return slots.empty() ? std::vector<TextureSlot>{TextureSlot::Color} : slots;
+        }
         // the shader of the same material or component, as its value names it (the reference the
         // manifest registry takes: a library shader, a fork's base, "vert|frag" or a .frag)
         const std::string prefix = edge.field.substr(0, edge.field.rfind("shaderTextures"));

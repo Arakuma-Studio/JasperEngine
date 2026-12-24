@@ -17,8 +17,13 @@
 
 #include "command/CommandHistory.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "component/TerrainComponent.h"
+#include "component/Transform.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
+#include "texture/TextureTypeInference.h"
 #include "Log.h"
 #include "Out.h"
 #include "util/PngWriter.h"
@@ -448,6 +453,57 @@ TEST(TextureMetaOnOpen, SpriteShaderTexturesInferByTheirManifest){
     for (const jasperengine::LogEntry& entry : jasperengine::Log::getEntries(0, jasperengine::logLevelBit(jasperengine::LogLevel::Error), logBefore)){
         EXPECT_EQ(entry.message.find("has no manifest to read"), std::string::npos) << entry.message;
     }
+}
+
+// An open scene's textures infer from what it holds, not from its file: a GameObject, a shader or a component the
+// scene has not saved counts (a `linear` slot's data was cooked as colour, with loss)
+TEST(TextureMetaOnOpen, AnUnsavedScenesTexturesInferByWhatItHolds){
+    ensureEngine();
+    jasperengine::test::TestTempDir dir{"meta-unsaved-scene"};
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/textures", dir.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    metaOnOpenWrite(dir.path() / "assets" / "shaders" / "fx.vert", "// a fork of the mesh shader\n");
+    metaOnOpenWrite(dir.path() / "assets" / "shaders" / "fx.frag",
+                    "// @texture u_dataTexture white \"Data\" linear\n"
+                    "// @texture u_tintTexture white \"Tint\"\n");
+    for (const char* name : {"data.png", "tint.png", "sheet.png", "splat.png"})
+        metaOnOpenPng(dir.path() / "assets" / "ui" / name);
+
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    project.refreshAssetDatabase(true);
+    std::string error;
+    const uint32_t sceneId = project.createSceneNow("Unsaved", SceneType::SCENE_3D, "Unsaved.scene", false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(sceneId, NULL_PROJECT_SCENE) << error;
+    project.getAssetIndex().waitUntilReady();
+
+    Scene* scene = project.getScene(sceneId)->scene;
+    const Entity entity = scene->createEntity();
+    scene->addComponent<Transform>(entity);
+    scene->addComponent<MeshComponent>(entity);
+    MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
+    mesh.numSubmeshes = 1;
+    Material& material = mesh.submeshes[0].material;
+    material.baseColorTexture.setPath("ui/sheet.png");
+    material.shaderTextures.emplace_back("u_dataTexture", Texture("ui/data.png"));
+    material.shaderTextures.emplace_back("u_tintTexture", Texture("ui/tint.png"));
+    scene->addComponent<TerrainComponent>(entity);
+    scene->getComponent<TerrainComponent>(entity).blendMaps.emplace_back("ui/splat.png");
+
+    auto infer = [&](const char* name){ return TextureTypeInference::infer(project, std::string("assets/ui/") + name); };
+    EXPECT_FALSE(infer("data.png").uses.empty()) << "the open scene's reference";
+    EXPECT_FALSE(infer("data.png").linear) << "no shader yet";
+    EXPECT_EQ(infer("sheet.png").type, TextureImportType::Default);
+    EXPECT_FALSE(infer("splat.png").cpuReadable);
+
+    material.shader = "assets/shaders/fx";
+    scene->addComponent<SpriteComponent>(entity);
+    scene->getComponent<TerrainComponent>(entity).allowRuntimeEdits = true;
+    EXPECT_TRUE(infer("data.png").linear) << "@texture ... linear";
+    EXPECT_FALSE(infer("tint.png").linear);
+    EXPECT_EQ(infer("sheet.png").type, TextureImportType::Sprite);
+    EXPECT_TRUE(infer("splat.png").cpuReadable);
+    closeProject(project);
 }
 
 }  // namespace SetAssetMetaCmdTest_cpp

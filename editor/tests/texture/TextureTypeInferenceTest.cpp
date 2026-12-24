@@ -84,7 +84,7 @@ TEST(TextureTypeInference, ComponentSlots){
 TEST(TextureTypeInference, SpritesFromTheirEntity){
     TextureTypeInference::EdgeContext context;
     const std::string sprite = Catalog::getComponentName(ComponentType::SpriteComponent, true);
-    context.componentsOf = [sprite](const Guid&, uint64_t entity){
+    context.componentsOf = [sprite](const DepEdge&, uint64_t entity){
         return entity == 7 ? std::set<std::string>{"Transform", "MeshComponent", sprite} : std::set<std::string>{"MeshComponent"};
     };
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:7/MeshComponent.submeshes[0].material.baseColorTexture", context), TextureSlot::Sprite));
@@ -96,7 +96,7 @@ TEST(TextureTypeInference, SpritesFromTheirEntity){
 TEST(TextureTypeInference, ASpritesOtherTexturesAreNotSprites){
     TextureTypeInference::EdgeContext context;
     const std::string sprite = Catalog::getComponentName(ComponentType::SpriteComponent, true);
-    context.componentsOf = [sprite](const Guid&, uint64_t){ return std::set<std::string>{"transform", "mesh", sprite}; };
+    context.componentsOf = [sprite](const DepEdge&, uint64_t){ return std::set<std::string>{"transform", "mesh", sprite}; };
     context.shaderTextureKind = [](const DepEdge&, const std::string& uniform){
         if (uniform == "u_noise") return std::vector<TextureSlot>{TextureSlot::LinearData};
         if (uniform == "u_ramp") return std::vector<TextureSlot>{TextureSlot::Sprite};
@@ -123,7 +123,7 @@ TEST(TextureTypeInference, ASpritesOtherTexturesAreNotSprites){
 // cook them as data the GPU alone reads
 TEST(TextureTypeInference, RuntimeEditedTerrainBlendMapsStayReadable){
     TextureTypeInference::EdgeContext context;
-    context.componentsOf = [](const Guid&, uint64_t entity){
+    context.componentsOf = [](const DepEdge&, uint64_t entity){
         return entity == 3 ? std::set<std::string>{"TerrainComponent", TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK}
                            : std::set<std::string>{"TerrainComponent"};
     };
