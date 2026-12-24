@@ -2575,26 +2575,17 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 Backend::disableMouseCursor();
             }
             if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) {
-                if (ImGui::IsKeyDown(ImGuiMod_Shift) || axisLocked) {
-                    // the move cursor while the view pans
-                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-                    camera->slide(-0.01 * mouseDelta.x * distanceScaleFactor);
-                    camera->slideUp(0.01 * mouseDelta.y * distanceScaleFactor);
-                } else if (ImGui::IsKeyDown(ImGuiMod_Ctrl)) {
+                if (ImGui::IsKeyDown(ImGuiMod_Ctrl) && !ImGui::IsKeyDown(ImGuiMod_Shift) && !axisLocked) {
                     if (orthographicView) {
                         viewController->orthoZoom(*sceneProject, 0.05f * mouseDelta.y);
                     } else {
                         sceneRender3D->zoomCamera(-0.1f * mouseDelta.y * distanceScaleFactor);
                     }
                 } else {
-                    camera->rotatePosition(-0.1 * mouseDelta.x);
-                    camera->elevatePosition(0.1 * mouseDelta.y);
-
-                    // Restore up vector after orbit (fixes Y-snap leaving Z as up)
-                    Vector3 dir = camera->getWorldDirection().normalize();
-                    if (std::abs(dir.y) < 0.99f && camera->getUp() != Vector3(0, 1, 0)) {
-                        camera->setUp(0, 1, 0);
-                    }
+                    // the move cursor while the view pans
+                    ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+                    camera->slide(-0.01 * mouseDelta.x * distanceScaleFactor);
+                    camera->slideUp(0.01 * mouseDelta.y * distanceScaleFactor);
                 }
             }
         }
@@ -2618,8 +2609,8 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             camera->slideUp(0.01 * mouseDelta.y * distanceScaleFactor);
         }
 
-        // Trackpad: a two-finger drag pans as Shift + middle drag, Alt/Option + two-finger drag orbits as a
-        // middle drag, the rotate gesture turns the view around its pivot (not while flying)
+        // Trackpad: a two-finger drag pans as a middle drag, Alt/Option + two-finger drag orbits as an
+        // Alt + left drag, the rotate gesture turns the view around its pivot (not while flying)
         if (!walkingMode) {
             if (nav.panX != 0.0f || nav.panY != 0.0f) {
                 camera->slide(-0.01 * nav.panX * distanceScaleFactor);
