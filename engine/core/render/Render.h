@@ -558,7 +558,8 @@ namespace jasperengine{
         PIP_ZPREPASS_MSAA = 1 << 14,
         // a fullscreen pass into one face and mip level of an RGBA8 colour texture, no depth
         // attachment, no blending (CameraRender::startRenderPass(TextureRender*, face, mip):
-        // the reflection probe prefilter)
+        // the reflection probe prefilter), or into an RGBA8 target of FramebufferDepth::NONE (the
+        // scene-colour copy)
         PIP_RTT_COLORONLY = 1 << 15,
         // PIP_DEPTH with a second RGBA8 attachment: the depth pre-pass that also writes the
         // view-space normals Cavity reads (S100 R2, DEPTH 'Cvn' programs only)

@@ -255,6 +255,8 @@ namespace jasperengine{
         // the scene fog is a height fog (u_fs_heightFog says so to the fogged meshes); the meshes need depth
         // programs for the atmosphere's depth pre-pass
         bool hasHeightFog() const { return heightFogActive; }
+        // it is volumetric and the quality marches it: the main camera's pass needs a target it can read
+        bool hasVolumetricFog() const { return volumetricFogActive; }
         bool needsDepthPrograms() const { return depthPrograms; }
 
         // the per-pass block of the height fog (also the sky fill's and the passes'): the
@@ -275,9 +277,13 @@ namespace jasperengine{
         float renderPassTargets(PassPlan& plan, const CameraComponent& camera, const Transform& cameraTransform,
                                 TextureRender* sceneDepth, bool forcedDepth, unsigned int width, unsigned int height);
         // inside the colour pass, after the opaque queue: the sky composite, then the
-        // volumetric composite, for the pass's pipeline type and its viewport
-        void drawComposites(const PassPlan& plan, PipelineType pipelineType, int msaaSamples, const Rect& viewport,
-                            unsigned int targetHeight, bool flipped, const CameraComponent& camera, const Transform& cameraTransform);
+        // volumetric composite, for the pass's pipeline type and its viewport. With `sceneColor`,
+        // the full-size copy of that viewport taken between the two, the volumetric fog replaces
+        // the analytic one in linear light; without (a target that cannot be read) by blending,
+        // which leaves part of the analytic fog where the volumetric one is in shadow
+        void drawSkyComposite(const PassPlan& plan, PipelineType pipelineType, int msaaSamples, const Transform& cameraTransform);
+        void drawVolumetricComposite(const PassPlan& plan, PipelineType pipelineType, int msaaSamples, const Rect& viewport,
+                                     unsigned int targetHeight, bool flipped, const CameraComponent& camera, TextureRender* sceneColor);
 
         // the atmosphere passes a scene with a height fog (volumetric or not) and clouds can draw, as
         // exports ship them (ShaderVariantCollector)
@@ -335,6 +341,7 @@ namespace jasperengine{
         // the scene, as update() found it
         bool fogPresent = false;
         bool heightFogActive = false;
+        bool volumetricFogActive = false;
         bool depthPrograms = false;
         FogComponent* fog = nullptr;
         VolumetricCloudsComponent* clouds = nullptr;

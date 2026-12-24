@@ -291,6 +291,7 @@ void AtmosphereRenderer::update(double dt, FogComponent* fogLook){
         clouds = &cloudsArray->getComponentFromIndex(0);
 
     depthPrograms = (heightFogActive && fog->volumetric) || clouds;
+    volumetricFogActive = heightFogActive && fog->volumetric && AtmosphereTiers::apply(viewQuality(), fog->qualityOverride) != AtmosphereQuality::OFF;
 
     // the Local Volumetric Fog volumes, in world space (only volumetric fog reads them)
     volumes.clear();
@@ -1216,8 +1217,7 @@ void AtmosphereRenderer::bindPostColor(ObjectRender& render, ShaderData& data){
     bindTexture(render, data, "u_postColorLut", rs->currentPostColorLut());
 }
 
-void AtmosphereRenderer::drawComposites(const PassPlan& plan, PipelineType pipelineType, int msaaSamples, const Rect& viewport,
-                                        unsigned int targetHeight, bool flipped, const CameraComponent& camera, const Transform& cameraTransform){
+void AtmosphereRenderer::drawSkyComposite(const PassPlan& plan, PipelineType pipelineType, int msaaSamples, const Transform& cameraTransform){
     AtmosphereViewTargets& targets = rs->rv().atmosphere;
     PipelineState state;
     state.target = targetFormatFor(pipelineType, msaaSamples);
@@ -1255,6 +1255,14 @@ void AtmosphereRenderer::drawComposites(const PassPlan& plan, PipelineType pipel
         }
         notePass(PASS_LABELS[5]);
     }
+}
+
+void AtmosphereRenderer::drawVolumetricComposite(const PassPlan& plan, PipelineType pipelineType, int msaaSamples, const Rect& viewport,
+                                                 unsigned int targetHeight, bool flipped, const CameraComponent& camera, TextureRender* sceneColor){
+    AtmosphereViewTargets& targets = rs->rv().atmosphere;
+    PipelineState state;
+    state.target = targetFormatFor(pipelineType, msaaSamples);
+    state.depthWrite = false;
 
     if ((plan.volumetricFog || plan.screenClouds) && passSceneDepth){
         Program& program = programs[PROGRAM_VOLUMETRIC_COMPOSITE];
@@ -1276,17 +1284,22 @@ void AtmosphereRenderer::drawComposites(const PassPlan& plan, PipelineType pipel
         block.fogSize = plan.volumetricFog ? size(fogTarget) : Vector4(1.0f, 1.0f, 1.0f, 1.0f);
         block.cloudsSize = plan.screenClouds ? size(cloudsTarget) : Vector4(1.0f, 1.0f, 1.0f, 1.0f);
         block.params = Vector4(plan.volumetricFog ? 1.0f : 0.0f, plan.screenClouds ? 1.0f : 0.0f, targets.compressed ? 1.0f : 0.0f, 0.0f);
-        block.depthInfo = Vector4(1.0f / std::max(camera.farClip, 1e-3f), 0.0f, 0.0f, 0.0f);
+        block.depthInfo = Vector4(1.0f / std::max(camera.farClip, 1e-3f), viewport.getX(), rowStart, 0.0f);
         inverseProjectionRows(camera, block.inverseProjectionZ, block.inverseProjectionW);
         state.depthCompare = CompareFunc::ALWAYS;
-        // the subtract pass, then the blend pass (volumetric_composite.frag)
-        for (int composite = 0; composite < 2; composite++){
-            block.params.w = (float)composite;
-            state.blend = composite == 0 ? BlendMode::SUBTRACT_PREMULTIPLIED : BlendMode::PREMULTIPLIED;
+        // with a copy of the target the replace pass alone, else the subtract pass, then the
+        // blend pass (volumetric_composite.frag)
+        static const BlendMode BLENDS[] = {BlendMode::SUBTRACT_PREMULTIPLIED, BlendMode::PREMULTIPLIED, BlendMode::NONE};
+        for (int composite = sceneColor ? 2 : 0; composite < (sceneColor ? 3 : 2); composite++){
+            // multisampled: the samples of a pixel keep their differences (volumetric_composite.frag)
+            const bool samples = composite == 2 && msaaSamples > 1;
+            block.params.w = samples ? 3.0f : (float)composite;
+            state.blend = samples ? BlendMode::PREMULTIPLIED : BLENDS[composite];
             if (!program.render.beginDraw(state))
                 break;
             ShaderData& data = program.shader->shaderData;
             bindTexture(program.render, data, "u_depthTexture", passSceneDepth);
+            bindTexture(program.render, data, "u_sceneColorTexture", sceneColor ? sceneColor : &RenderSystem::emptyBlack);
             if (plan.volumetricFog){
                 bindTexture(program.render, data, "u_fogTexture", &fogTarget.getRender().getColorTexture());
                 bindTexture(program.render, data, "u_fogDepth", &targets.depth[fogDepthLevel].getRender().getColorTexture());
