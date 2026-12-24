@@ -193,7 +193,8 @@ namespace jasperengine{
         // the height fog of the pass (includes/height_fog.glsl, the fogged mesh variants)
         int slotFSHeightFog = -1;
         // the volumetric fog's slices (FOG_SLICES, what draws after that fog)
-        std::pair<int, int> slotFogSlices = {-1, -1};
+        // (short: they fit in the struct's padding, and a mesh holds several of these a submesh)
+        std::pair<int16_t, int16_t> slotFogSlices = {int16_t(-1), int16_t(-1)};
         // the global shader values (ShaderGlobals: u_vs_globals / u_fs_globals and texture
         // globals), packed once per change and shared by the programs with the same block
         int slotVSGlobals = -1;
@@ -227,7 +228,7 @@ namespace jasperengine{
             slotFSBlurredScene = -1;
             slotBlurredScene = {-1, -1};
             slotFSHeightFog = -1;
-            slotFogSlices = {-1, -1};
+            slotFogSlices = {int16_t(-1), int16_t(-1)};
             slotVSGlobals = -1;
             slotFSGlobals = -1;
             vsGlobals.reset();

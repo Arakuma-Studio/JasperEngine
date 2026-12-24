@@ -5667,7 +5667,8 @@ bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, Sh
         render.addTexture(bindings.slotBlurredScene, ShaderStageType::FRAGMENT, &emptyBlack);
     // the height fog's block of the pass (a fogged variant of a height fog scene)
     bindings.slotFSHeightFog = shaderData.getUniformBlockIndexByName("u_fs_heightFog");
-    bindings.slotFogSlices = shaderData.getTextureIndexByName("u_fogSlices");
+    const std::pair<int, int> fogSlices = shaderData.getTextureIndexByName("u_fogSlices");
+    bindings.slotFogSlices = {(int16_t)fogSlices.first, (int16_t)fogSlices.second};
     if (bindings.slotFogSlices.first != -1)
         render.addTexture(bindings.slotFogSlices, ShaderStageType::FRAGMENT, &emptyBlack);
 
