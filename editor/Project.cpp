@@ -6282,24 +6282,24 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
         return false;
     };
     if (isAnyScenePlaying()) return fail("A scene is playing: stop it to reload a file from disk.");
+    if (const PrefabStage* stage = getPrefabStage(sceneId)) {
+        // Prefab Mode: the stage is left without saving and opened on the file again, its asset with it
+        const fs::path asset = stage->assetPath;
+        const uint32_t contextSceneId = stage->contextSceneId;
+        const Entity contextRoot = stage->contextRoot;
+        if (const Prefab* prefab = getPrefab(asset); prefab && (prefab->isModified || prefabFileDiffers(asset)) && !reloadPrefabFile(asset)) {
+            return fail("Cannot reload " + asset.generic_string() + ": its file cannot be read (see the Console).");
+        }
+        bool opened = false;
+        closePrefabStages(getPrefabStageDepth(sceneId) - 1, [&](bool closed) {
+            opened = closed && openPrefabStage(asset, contextSceneId, contextRoot);
+        }, 2);
+        return opened || fail("Cannot reload " + asset.generic_string() + ": Prefab Mode did not open it again (see the Console).");
+    }
     SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject || sceneProject->filepath.empty()) return fail("The scene has no file to reload.");
     fs::path fullPath = sceneProject->filepath;
     if (fullPath.is_relative()) fullPath = getProjectPath() / fullPath;
-
-    if (const PrefabStage* stage = getPrefabStage(sceneId)) {
-        // Prefab Mode: the stage is left without saving and opened on the file again, its asset with it
-        const fs::path asset = stage->assetPath;
-        if (const Prefab* prefab = getPrefab(asset); prefab && (prefab->isModified || prefabFileDiffers(asset)) && !reloadPrefabFile(asset)) {
-            return fail("Cannot reload " + asset.generic_string() + ": its file cannot be read (see the Console).");
-        }
-        const fs::path prefab = fullPath;
-        const size_t depth = getPrefabStageDepth(sceneId);
-        closePrefabStages(depth > 0 ? depth - 1 : 0, [this, prefab](bool closed) {
-            if (closed) openPrefabStage(prefab);
-        }, 2);
-        return true;
-    }
 
     // read it first: a file that does not parse leaves the open copy as it is
     try {
@@ -9340,6 +9340,12 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
 
     refusedSaves.erase(sceneId);
     if (!sceneProject->filepath.empty()) {
+        // (first: Reload may bring the whole file)
+        if (refuseReplacedSceneFile(*sceneProject, sceneProject->filepath)) {
+            refusedSaves.insert(sceneId);
+            if (callback) callback(false);
+            return;
+        }
         if (isSceneSaveGated(sceneProject)) {
             // never through the default alerts: the host decides (a modal in the editor,
             // Refuse when headless)
@@ -9438,17 +9444,34 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
     return target.lexically_normal() == (getProjectPath() / sceneProject->filepath).lexically_normal();
 }
 
+bool editor::Project::isSceneFileAsRead(const SceneProject& sceneProject) const {
+    const std::string& read = sceneProject.diskSha1;
+    std::string bytes;
+    if (read.empty() || !DocumentFiles::readBytes(getProjectPath() / sceneProject.filepath, bytes)) {
+        return false;
+    }
+    if (DocumentFiles::sha1(bytes) == read) {
+        return true;
+    }
+    // Other line endings alone (git's, another editor's) are no change: a save keeps those the file has
+    std::string lf, crlf;
+    for (size_t i = 0; i < bytes.size(); i++) {
+        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
+        if (bytes[i] == '\n') crlf += '\r';
+        lf += bytes[i];
+        crlf += bytes[i];
+    }
+    return DocumentFiles::sha1(lf) == read || DocumentFiles::sha1(crlf) == read;
+}
+
 bool editor::Project::refuseReplacedSceneFile(const SceneProject& sceneProject, const fs::path& path) {
     if (sceneProject.filepath.empty() || sceneProject.diskSha1.empty()) {
         return false;
     }
     const fs::path file = (getProjectPath() / sceneProject.filepath).lexically_normal();
-    if ((getProjectPath() / path).lexically_normal() != file) {
-        return false; // Save As
-    }
-    const std::string onDisk = DocumentFiles::fileSha1(file);
-    if (onDisk.empty() || onDisk == sceneProject.diskSha1) {
-        return false; // (one that is gone is written again)
+    std::error_code ec;
+    if ((getProjectPath() / path).lexically_normal() != file || !fs::exists(file, ec) || isSceneFileAsRead(sceneProject)) {
+        return false; // (Save As writes another file, and one that is gone is written again)
     }
     HotReloadService::get().noteExternalChange(sceneProject.id);
     refusedChangedSaves++;

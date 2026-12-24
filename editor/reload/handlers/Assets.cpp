@@ -60,13 +60,22 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
             continue;
         }
         for (SceneProject* sceneProject : ctx.project.getScenesAndPrefabStages()) {
-            if (!sceneProject->scene || sceneProject->filepath.empty()) continue;
-            if (rel(ctx.project, sceneProject->filepath) != relative) continue;
+            // (a stage has no scene file: its asset's)
+            PrefabStage* stage = ctx.project.getPrefabStage(sceneProject->id);
+            const fs::path& file = stage ? stage->assetPath : sceneProject->filepath;
+            if (!sceneProject->scene || file.empty() || rel(ctx.project, file) != relative) continue;
+            if (!stage && ctx.project.isSceneFileAsRead(*sceneProject)) {
+                scenes.erase(sceneProject->id); // (a branch switched there and back)
+                continue;
+            }
             scenes.insert(sceneProject->id);
-            if (ctx.project.isPrefabStage(sceneProject->id)) {
+            if (stage) {
+                // one without changes takes the file in the next frame, and nothing is asked
+                stage->lastSyncCheck = {};
                 ctx.result.notes.push_back(relative + " changed on disk but Prefab Mode has it open: unsaved changes there are not "
-                                           "written until the Scene view's Reload or Keep Mine; prefab_mode {action: \"close\", unsaved: "
-                                           "\"discard\"} takes the file. Edit scenes and prefabs with the editor tools instead.");
+                                           "written until the Scene view's Reload or Keep Mine; " +
+                                           HotReloadService::prefabFileCalls(ctx.project, *stage) + ". Edit scenes and prefabs with the "
+                                           "editor tools instead.");
                 continue;
             }
             ctx.result.notes.push_back(relative + " changed on disk but the editor has its old copy open, and does not save that over the "

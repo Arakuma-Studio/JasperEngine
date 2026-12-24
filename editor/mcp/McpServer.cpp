@@ -1664,11 +1664,12 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             project->getRefusedChangedSaves() != refusedChangedSaves) {
             for (const SceneProject* open : project->getScenesAndPrefabStages()) {
                 if (!HotReloadService::get().hasExternalChange(open->id)) continue;
-                const bool stage = project->isPrefabStage(open->id);
-                addAgentHint(result, FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(open->filepath)) +
+                const PrefabStage* stage = project->getPrefabStage(open->id);
+                const std::filesystem::path& file = stage ? stage->assetPath : open->filepath;
+                addAgentHint(result, FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(file)) +
                                      " was not written: another program changed its file. " +
-                                     (stage ? "prefab_mode {action: \"close\", unsaved: \"discard\"}" : "open_scene with unsaved: \"discard\"") +
-                                     " takes the file; " + (stage ? "prefab_mode {action: \"save\", " : "save_scene {") +
+                                     (stage ? HotReloadService::prefabFileCalls(*project, *stage) + "; prefab_mode {action: \"save\", "
+                                            : "open_scene with unsaved: \"discard\" takes the file; save_scene {") +
                                      "allow_data_loss: true} writes over it.");
             }
         }

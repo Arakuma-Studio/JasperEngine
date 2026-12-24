@@ -513,6 +513,7 @@ protected:
     AnsweringHost host;
     HostScope scope{host};
     HotReloadService& bar = HotReloadService::get();
+    std::string ours;
     std::string theirs;
 
     void SetUp() override {
@@ -522,7 +523,8 @@ protected:
         ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
         bar.startWatching(*project);
         project->setPrefabAutoSave(false);
-        theirs = text(ENEMY);
+        ours = text(ENEMY);
+        theirs = ours;
         const std::string body = "name: Body\n";
         ASSERT_NE(theirs.find(body), std::string::npos);
         theirs.replace(theirs.find(body), body.size(), "name: Torso\n");
@@ -595,6 +597,29 @@ TEST_P(PrefabStageFileChanged, TheAnswerForThePrefabIsTheStages) {
     bar.reloadPrefabFromDisk(ENEMY);
     EXPECT_EQ(host.asked, 1);
     expectTheirs();
+}
+
+// A branch switched there and back: the file is the one the stage came from
+TEST_P(PrefabStageFileChanged, TheOldContentsAgainLeaveNothingToAsk) {
+    watcherSeesIt();
+    project->updatePrefabStages(false);
+    ASSERT_TRUE(bar.hasExternalChange(id()));
+
+    dir.write(ENEMY, ours);
+    watcherSeesIt();
+    project->updatePrefabStages(false);
+    EXPECT_FALSE(asks());
+    EXPECT_EQ(host.asked, 0);
+    EXPECT_TRUE(project->savePrefabStage(id()));
+    expectMine();
+}
+
+// The asset stays the one the stage came from, but the file is not that
+TEST_P(PrefabStageFileChanged, AFileThatCannotBeReadStillAsks) {
+    dir.write(ENEMY, ours.substr(0, ours.size() / 2));
+    watcherSeesIt();
+    project->updatePrefabStages(false);
+    EXPECT_TRUE(bar.hasExternalChange(id()));
 }
 
 TEST_P(PrefabStageFileChanged, AutoSaveWaitsForTheAnswer) {

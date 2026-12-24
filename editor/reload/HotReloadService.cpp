@@ -1010,6 +1010,13 @@ void HotReloadService::reloadPrefabFromDisk(const fs::path& prefab) {
         });
 }
 
+std::string HotReloadService::prefabFileCalls(const Project& project, const PrefabStage& stage) {
+    const Prefab* prefab = project.getPrefab(stage.assetPath);
+    return std::string("prefab_mode {action: \"close\", unsaved: \"discard\"}") +
+           // (with changes made from a scene too, the asset keeps those)
+           (prefab && prefab->isModified ? ", then open_scene with a scene that uses it and unsaved: \"discard\"," : "") + " takes the file";
+}
+
 void HotReloadService::keepMinePrefab(const fs::path& prefab) {
     if (!project) return;
     if (const uint32_t stage = prefabStageOf(*project, prefab); stage != NULL_PROJECT_SCENE) keepMine(stage);

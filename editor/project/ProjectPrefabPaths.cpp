@@ -353,6 +353,8 @@ void editor::Project::applyAssetChanges(const std::vector<AssetDatabase::Change>
                 replacedPrefabs.insert(change.path);
                 Out::warning("Prefab \"%s\" changed on disk but has unsaved changes in the editor: choose Reload or Keep Mine in the "
                     "Scene view. Until then it is not saved.", change.path.string().c_str());
+            } else {
+                replacedPrefabs.erase(change.path); // (the file is what was read again: nothing to ask)
             }
             continue;
         }

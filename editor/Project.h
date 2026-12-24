@@ -3816,6 +3816,8 @@ namespace jasperengine::editor{
         void keepPrefabFile(const std::filesystem::path& filepath);
         // The next save of the scene writes over its file as it is now, whoever wrote it
         void keepSceneFile(uint32_t sceneId);
+        // The scene's file is what this session read or wrote last (its line endings aside)
+        bool isSceneFileAsRead(const SceneProject& sceneProject) const;
         // Once a frame: one whose changes were undone follows its file again
         void updateReplacedPrefabs();
         // How many saves left such a file alone (an MCP call reports its own)

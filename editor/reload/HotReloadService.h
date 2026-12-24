@@ -22,6 +22,7 @@
 namespace jasperengine::editor {
 
     class Project;
+    struct PrefabStage;
     class EditorHost;
     using mcp::Json;
 
@@ -158,6 +159,8 @@ namespace jasperengine::editor {
         // Prefab Mode is answered with its stage
         void reloadPrefabFromDisk(const std::filesystem::path& prefab);
         void keepMinePrefab(const std::filesystem::path& prefab);
+        // The MCP calls that choose for a prefab open in Prefab Mode: "... takes the file"
+        static std::string prefabFileCalls(const Project& project, const PrefabStage& stage);
         void reloadProjectFile();
         void keepMineProjectFile();
         // a save found it changed (nothing watches the files, or not yet)

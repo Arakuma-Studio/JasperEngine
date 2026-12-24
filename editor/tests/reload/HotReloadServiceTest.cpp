@@ -476,6 +476,15 @@ TEST_F(HotReloadServiceTests, ASaveOfASceneChangedOnDiskWaitsForTheAnswer) {
         EXPECT_FALSE(service.hasExternalChange(id));
     }
 
+    // a branch switched there and back
+    const std::string ours = text();
+    for (const std::string& content : {theirs, ours}) {
+        hotReloadServiceWriteText(file, content);
+        service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+        EXPECT_EQ(service.hasExternalChange(id), content == theirs);
+    }
+    EXPECT_TRUE(project.saveSceneNow(id));
+
     hotReloadServiceWriteText(file, theirs);
     EXPECT_TRUE(project.saveSceneToPath(id, "scenes/Copy.scene")) << "Save As leaves it alone";
     EXPECT_EQ(text(), theirs);
