@@ -236,10 +236,18 @@ protected:
         return host.runUntil(result->first) && result->second;
     }
 
-    // the scene's file without the ids of its instances' members (a member the cut file lacks comes
-    // back with another)
+    // the scene's file with its instances' members, and the references to them, by the prefab's ids
+    // instead of the scene's (a member the cut file lacks comes back with another of those)
     std::string sceneFile() const {
-        return std::regex_replace(text(MAIN.string()), std::regex("\\[[0-9]+, [0-9]+\\]"), "[member]");
+        std::string file = text(MAIN.string());
+        const std::regex pair("\\[([0-9]+), ([0-9]+)\\]");
+        std::vector<std::pair<std::string, std::string>> members;
+        for (std::sregex_iterator it(file.begin(), file.end(), pair), end; it != end; ++it) members.emplace_back((*it)[1], (*it)[2]);
+        file = std::regex_replace(file, pair, "[$1, member]");
+        for (const auto& [registry, local] : members) {
+            file = std::regex_replace(file, std::regex("value: " + local + "\n"), "value: member " + registry + "\n");
+        }
+        return file;
     }
 
     std::string upTo(const std::string& mark) const {

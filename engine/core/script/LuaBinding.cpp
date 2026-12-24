@@ -1118,7 +1118,7 @@ void LuaBinding::configureProjectLuaLoader() {
     lua_pushcfunction(L, moduleLoader);
     lua_rawseti(L, -2, 1);
 
-    lua_pop(L, 1);
+    lua_pop(L, 2);
 
     if (luaViewsInstalled) setLuaViewLoadedMeta(L, true);
 }
@@ -2169,9 +2169,6 @@ void LuaBinding::logFromLua(lua_State* L, LogLevel level, const LogCategory& cat
 void LuaBinding::registerHelpersFunctions(lua_State *L){
     lua_pushcfunction(L, luaPrint);
     lua_setglobal(L, "print");
-
-    // Event helper table
-    lua_newtable(L);
 
     lua_pushcfunction(L, luaRegisterEvent);
     lua_setglobal(L, "RegisterEvent");
