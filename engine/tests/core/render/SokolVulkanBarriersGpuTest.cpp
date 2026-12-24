@@ -111,7 +111,7 @@ TEST(SokolVulkanBarriersGpu, AClearOfOnePartOfAnImageKeepsTheRest){
         desc.label = "vulkan-discard";
         const sg_image image = sg_make_image(&desc);
         ASSERT_EQ(sg_query_image_state(image), SG_RESOURCESTATE_VALID);
-        layoutBeforeClear(image, c, 0, 0);
+        EXPECT_EQ(layoutBeforeClear(image, c, 0, 0), VK_IMAGE_LAYOUT_UNDEFINED) << "nothing drawn yet: there is no layout to keep";
         const VkImageLayout before = layoutBeforeClear(image, c, c.slice, c.level);
         EXPECT_EQ(before, c.mayDiscard ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         sg_destroy_image(image);
