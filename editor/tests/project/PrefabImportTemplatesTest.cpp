@@ -43,6 +43,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 namespace jasperengine::editor {
@@ -50,6 +51,10 @@ namespace jasperengine::editor {
     class PrefabImportTemplatesTestAccess {
     public:
         static void setOff(bool off) { PrefabImportTemplates::off = off; }
+        // as when this prefab was unloaded and the allocator gave its registry's address to another
+        static void setRegistryAddress(PrefabImportTemplates& templates, const std::filesystem::path& path, const EntityRegistry* registry) {
+            templates.entries.at(path).registry = registry;
+        }
     };
 
 }
@@ -89,6 +94,9 @@ namespace {
     };
 
     const char* UNKNOWN_PREFAB = "prefabs/Unknown.prefab";
+    // two holders alike but for where each has its nested Wheel, the same GameObject in both
+    const char* LEFT_PREFAB = "prefabs/Left.prefab";
+    const char* RIGHT_PREFAB = "prefabs/Right.prefab";
 
     class PrefabImportTemplatesTest : public FileOpsProjectTest {
     protected:
@@ -96,6 +104,13 @@ namespace {
 
         void prepare() override {
             dir.write("CMakeLists.txt", "# the project's build\n");
+            for (const auto& [path, guid, x] : {std::tuple(LEFT_PREFAB, "e1e1e1e1e1e1e1e1e1e1e1e1e1e00011", "-5"),
+                                                std::tuple(RIGHT_PREFAB, "e2e2e2e2e2e2e2e2e2e2e2e2e2e00012", "50")}) {
+                std::string holder = dir.read("prefabs/Enemy.prefab");
+                replaceOnce(holder, "guid: e0e0e0e0e0e0e0e0e0e0e0e0e0e00001", std::string("guid: ") + guid);
+                replaceOnce(holder, "position: [0, -1, 0]", std::string("position: [") + x + ", -1, 0]");
+                dir.write(path, holder);
+            }
             dir.write("assets/physics/Ice.physicsmaterial", "{\"format\": \"jasperengine.physicsmaterial\", \"version\": 1}\n");
         }
 
@@ -371,6 +386,17 @@ namespace {
             return built;
         }
 
+        // a closed scene with one instance of `prefab`, and nothing else that keeps it loaded
+        void makeClosedScene(const std::string& name, const std::string& prefab) {
+            std::string error;
+            sceneId = project->createSceneNow(name, SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+            ASSERT_NE(sceneProject(), nullptr) << error;
+            instantiate(prefab);
+            ASSERT_TRUE(project->saveSceneNow(sceneId, name + ".scene", &error)) << error;
+            ASSERT_TRUE(project->closeSceneNow(sceneId, UnsavedChoice::Discard, &error)) << error;
+            ASSERT_EQ(project->getPrefab(prefab), nullptr);
+        }
+
         // what the editor makes of Varied.scene, in one session of its own
         Parts session(bool eachInstanceDecoded) {
             const EachInstanceDecoded decoded(eachInstanceDecoded);
@@ -466,7 +492,7 @@ TEST_F(PrefabImportTemplatesSlow, WhatACopyCouldNotMakeIsDecodedForEachInstance)
     }
     const Prefab* unknown = project->getPrefab(UNKNOWN_PREFAB);
     ASSERT_NE(unknown, nullptr);
-    const auto asset = templates.find(unknown->registry.get());
+    const auto asset = templates.forAsset(UNKNOWN_PREFAB, *unknown, project->getAssetDatabase().getVersion());
     ASSERT_NE(asset, nullptr);
     for (Entity entity : {1001, 1002, 1003}) {
         ASSERT_TRUE(asset->has(entity));
@@ -485,7 +511,7 @@ TEST_F(PrefabImportTemplatesSlow, WhatACopyCouldNotMakeIsDecodedForEachInstance)
 
     const Prefab* kinds = project->getPrefab("prefabs/Kinds.prefab");
     ASSERT_NE(kinds, nullptr);
-    const auto kindsAsset = templates.find(kinds->registry.get());
+    const auto kindsAsset = templates.forAsset("prefabs/Kinds.prefab", *kinds, project->getAssetDatabase().getVersion());
     ASSERT_NE(kindsAsset, nullptr);
     std::set<ComponentType> copied;
     std::set<ComponentType> decoded;
@@ -588,6 +614,94 @@ TEST_F(PrefabImportTemplatesTest, AFileMovedBetweenStepsIsBakedByItsNewPath) {
         ASSERT_TRUE(AssetOps::move(*project, abs("assets/physics/Ice.physicsmaterial"), abs("assets/physics/Snow.physicsmaterial")).ok);
     });
     EXPECT_TRUE(std::any_of(built.begin(), built.end(), [](const auto& file) { return file.second.find("physics/Snow.physicsmaterial") != std::string::npos; }));
+}
+
+// A prefab unloaded with its last scene leaves its registry's address free, and the next one loaded
+// can get it: a nested root then took its place from the GameObject of the same id of the other
+TEST_F(PrefabImportTemplatesTest, AHolderAtAnUnloadedOnesAddressKeepsItsOwnValues) {
+    std::string error;
+    sceneId = project->createSceneNow("Holders", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(sceneProject(), nullptr) << error;
+    instantiate(RIGHT_PREFAB);
+    const Prefab* right = project->getPrefab(RIGHT_PREFAB);
+    ASSERT_NE(right, nullptr);
+    PrefabImportTemplates templates;
+    const PrefabImportTemplates::Use use(templates);
+    EXPECT_EQ(scene()->getComponent<Transform>(below(instantiate(LEFT_PREFAB), "Wheel")).position.x, -5.0f);
+    PrefabImportTemplatesTestAccess::setRegistryAddress(templates, LEFT_PREFAB, right->registry.get());
+    EXPECT_EQ(scene()->getComponent<Transform>(below(instantiate(RIGHT_PREFAB), "Wheel")).position.x, 50.0f);
+}
+
+// The same through a pass: neither holder is loaded when it starts, and the first goes with its scene
+TEST_F(PrefabImportTemplatesTest, ClosedScenesWithAHolderEachCookAsTheScriptBuildDoes) {
+    ASSERT_NO_FATAL_FAILURE(makeClosedScene("First", LEFT_PREFAB));
+    ASSERT_NO_FATAL_FAILURE(makeClosedScene("Second", RIGHT_PREFAB));
+    removeCooked();
+    bool together = false;
+    runPass([&]() { together = together || (project->getPrefab(LEFT_PREFAB) && project->getPrefab(RIGHT_PREFAB)); });
+    EXPECT_FALSE(together) << "one is unloaded before the other loads";
+    Parts passed;
+    addCooked("", passed);
+    removeCooked();
+    project->prepareScriptBuild();
+    Parts built;
+    addCooked("", built);
+    ASSERT_GE(built.size(), 4u);
+    for (const auto& [file, bytes] : built) {
+        EXPECT_TRUE(passed.count(file) && passed.at(file) == bytes) << file;
+    }
+}
+
+// Templates are of one load of a prefab, whatever address and counts the next one gets, and a load
+// that finds the same content is no change of it
+TEST_F(PrefabImportTemplatesTest, APrefabReadAgainGetsTemplatesOfItsOwnAndCountsAsNoChange) {
+    const YAML::Node file = YAML::Load(dir.read(LEFT_PREFAB));
+    Prefab first;
+    first.loadRegistry(file);
+    Prefab second;
+    second.loadRegistry(file);
+    PrefabImportTemplates templates;
+    const auto ofFirst = templates.forAsset(LEFT_PREFAB, first, 1);
+    EXPECT_EQ(templates.forAsset(LEFT_PREFAB, first, 1), ofFirst);
+    PrefabImportTemplatesTestAccess::setRegistryAddress(templates, LEFT_PREFAB, second.registry.get());
+    const auto ofSecond = templates.forAsset(LEFT_PREFAB, second, 1);
+    EXPECT_NE(ofSecond, ofFirst);
+    EXPECT_EQ(templates.getRestarts(LEFT_PREFAB), 0u);
+    second.contentVersion++;
+    EXPECT_NE(templates.forAsset(LEFT_PREFAB, second, 1), ofSecond);
+    EXPECT_EQ(templates.getRestarts(LEFT_PREFAB), 1u);
+}
+
+// More closed scenes than a prefab may change times in a pass, each unloading it at its end: the
+// last one's instance is still made ready ahead, a GameObject a step
+TEST_F(PrefabImportTemplatesTest, APrefabUnloadedBetweenScenesIsMadeReadyInTheLastOneToo) {
+    constexpr size_t SCENES = 20;
+    constexpr size_t PARTS = 20;
+    std::string error;
+    sceneId = project->createSceneNow("Source", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(sceneProject(), nullptr) << error;
+    const Entity big = create("Big", EntityCreationType::GAMEOBJECT);
+    for (size_t i = 0; i < PARTS; i++) create("Part" + std::to_string(i), EntityCreationType::GAMEOBJECT, big);
+    makePrefab(big, "prefabs/Big.prefab");
+    ASSERT_TRUE(project->saveSceneNow(sceneId, "Source.scene", &error)) << error;
+    ASSERT_TRUE(project->closeSceneNow(sceneId, UnsavedChoice::Discard, &error)) << error;
+    for (size_t i = 1; i < SCENES; i++) ASSERT_NO_FATAL_FAILURE(makeClosedScene("Closed" + std::to_string(i), "prefabs/Big.prefab"));
+
+    removeCooked();
+    const OneNodeAStep budget;
+    std::map<size_t, size_t> steps;   // by how many scenes were done
+    size_t unloaded = 0;
+    size_t scenes = 0;
+    runPass([&]() {
+        const Project::CookProgress progress = project->getCookProgress();
+        if (!progress.active) return;
+        scenes = progress.total;
+        if (steps[progress.done]++ == 0) unloaded += project->getPrefab("prefabs/Big.prefab") == nullptr;
+        while (project->getCookProgress().reading) std::this_thread::yield();
+    });
+    ASSERT_GE(scenes, SCENES);
+    EXPECT_GE(unloaded, SCENES - 1);
+    EXPECT_GT(steps[scenes - 1], PARTS);
 }
 
 }  // namespace PrefabImportTemplatesTest_cpp

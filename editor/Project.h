@@ -4138,12 +4138,13 @@ namespace jasperengine::editor{
         // The local root of the instance nested in `instance` a nested data entry is for
         Entity findNestedLocalRoot(SceneProject* sceneProject, const Prefab& prefab, const Prefab::Instance& instance, const PrefabInstanceData& entry);
         // Import internals: a holding prefab's data for the instance rooted at nestedRoot
-        // (values in the holder's ids, made local by holderMap; the root's from the holder's
-        // registry entity holderEntity when given), and the scene's data and added
-        // GameObjects for an instance tree
+        // (values in the holder's ids, made local by holderMap; the root's from the holder's own
+        // GameObject for it, holderRoot, when given), and the scene's data and added GameObjects
+        // for an instance tree
         // (level: the prefab of the instance at that root, for a variant's base levels)
+        struct HolderRoot;
         void applyHolderData(SceneProject* sceneProject, Entity nestedRoot, const PrefabInstanceData& data, const std::unordered_map<Entity, Entity>& holderMap,
-            const EntityRegistry* holderRegistry, Entity holderEntity, bool skipRoot, size_t depth = 0, const std::filesystem::path& level = {});
+            const HolderRoot* holderRoot, bool skipRoot, size_t depth = 0, const std::filesystem::path& level = {});
         void applySceneData(SceneProject* sceneProject, Entity instanceRoot, const PrefabInstanceData& data, size_t depth = 0,
             const std::filesystem::path& level = {});
         void decodeSceneAddedGameObjects(SceneProject* sceneProject, std::vector<Entity>* entities, Entity instanceRoot, const PrefabInstanceData& data,

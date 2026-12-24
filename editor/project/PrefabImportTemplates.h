@@ -86,9 +86,8 @@ namespace jasperengine::editor {
         // The templates of a prefab as it is now. assetsVersion (AssetDatabase::getVersion): the decode
         // turns a reference's GUID into the asset's path of now
         std::shared_ptr<Asset> forAsset(const std::filesystem::path& path, const Prefab& prefab, uint64_t assetsVersion);
-        // the one of a registry, nullptr when nothing imported it yet
-        std::shared_ptr<Asset> find(const EntityRegistry* registry) const;
-        // times a prefab had changed since its templates were made
+        // times a prefab's content had changed since its templates were made (one unloaded and read
+        // back as it was has not)
         unsigned getRestarts(const std::filesystem::path& path) const;
 
         // a GameObject with nothing, in a registry of its own, valid until the next call
@@ -123,12 +122,12 @@ namespace jasperengine::editor {
         static bool off;
 
         struct Entry {
-            const Prefab* prefab = nullptr;
+            uint64_t loadId = 0;   // (an address can be another prefab's by now)
             const EntityRegistry* registry = nullptr;
             uint64_t modifiedSets = 0;
             uint64_t contentVersion = 0;
             uint64_t assetsVersion = 0;
-            std::string diskSha1;   // a prefab loaded again can get the same address and counts
+            std::string diskSha1;
             std::shared_ptr<Asset> asset;
             unsigned restarts = 0;
         };

@@ -534,8 +534,16 @@ Entity editor::Project::findNestedLocalRoot(SceneProject* sceneProject, const Pr
     return NULL_ENTITY;
 }
 
+// The holder's GameObject that is a nested instance's root. `templates`: the holder's in the import
+// that calls, nullptr outside one
+struct editor::Project::HolderRoot {
+    const EntityRegistry* registry;
+    Entity entity;
+    PrefabImportTemplates::Asset* templates;
+};
+
 void editor::Project::applyHolderData(SceneProject* sceneProject, Entity nestedRoot, const PrefabInstanceData& data,
-        const std::unordered_map<Entity, Entity>& holderMap, const EntityRegistry* holderRegistry, Entity holderEntity, bool skipRoot, size_t depth,
+        const std::unordered_map<Entity, Entity>& holderMap, const HolderRoot* holderRoot, bool skipRoot, size_t depth,
         const std::filesystem::path& level) {
     std::filesystem::path path;
     Prefab::Instance* found = findInstanceAt(sceneProject, nestedRoot, level, &path);
@@ -559,18 +567,16 @@ void editor::Project::applyHolderData(SceneProject* sceneProject, Entity nestedR
 
     // The root: what the holder overrides of it are the holder's own values of its nested
     // root (its registry entity, references made local), with the root's default overrides
-    if (!skipRoot && holderRegistry && holderEntity != NULL_ENTITY && holderRegistry->isEntityCreated(holderEntity)) {
+    if (!skipRoot && holderRoot && holderRoot->registry->isEntityCreated(holderRoot->entity)) {
         PrefabObjectOverrides overrides;
         auto entry = data.objects.find(registryRoot);
         if (entry != data.objects.end()) {
             overrides = entry->second.overrides;
         }
-        PrefabImportTemplates* templates = PrefabImportTemplates::current();
-        const std::shared_ptr<PrefabImportTemplates::Asset> holderTemplates = templates ? templates->find(holderRegistry) : nullptr;
-        const PrefabImportTemplates::Object* holderObject = holderTemplates ? &holderTemplates->object(holderEntity) : nullptr;
+        const PrefabImportTemplates::Object* holderObject = holderRoot->templates ? &holderRoot->templates->object(holderRoot->entity) : nullptr;
         const bool fromTemplate = holderObject && holderObject->plain;
         std::optional<Scratch> decodedValues;
-        Scratch& values = fromTemplate ? templates->emptyScratch() : decodedValues.emplace();
+        Scratch& values = fromTemplate ? PrefabImportTemplates::current()->emptyScratch() : decodedValues.emplace();
         if (fromTemplate) {
             // most nested roots override nothing but their placement: only that then. Any other
             // component is read (or encoded) with the GameObject's other components at hand
@@ -582,9 +588,9 @@ void editor::Project::applyHolderData(SceneProject* sceneProject, Entity nestedR
                 return type != ComponentType::PrefabComponent && (!placementOnly || hasRootDefaultOverrides(type));
             });
         } else {
-            Signature signature = holderRegistry->getSignature(holderEntity);
-            signature.reset(holderRegistry->getComponentId<PrefabComponent>());
-            values.takeComponents(holderRegistry, holderEntity, signature);
+            Signature signature = holderRoot->registry->getSignature(holderRoot->entity);
+            signature.reset(holderRoot->registry->getComponentId<PrefabComponent>());
+            values.takeComponents(holderRoot->registry, holderRoot->entity, signature);
         }
         remapEntityProperties(values.registry.get(), {values.entity}, holderMap);
         for (ComponentType type : Catalog::findComponents(values.registry.get(), values.entity)) {
@@ -624,7 +630,7 @@ void editor::Project::applyHolderData(SceneProject* sceneProject, Entity nestedR
     // this level overrides of the base's root, as a holder's of a nested root)
     for (const auto& [entry, local, nestedPath] : nested) {
         if (local != NULL_ENTITY) {
-            applyHolderData(sceneProject, local, *entry, holderMap, nullptr, NULL_ENTITY, false, depth + 1, nestedPath);
+            applyHolderData(sceneProject, local, *entry, holderMap, nullptr, false, depth + 1, nestedPath);
         }
     }
 }
@@ -1487,7 +1493,8 @@ std::vector<Entity> editor::Project::importPrefab(SceneProject* sceneProject, st
             continue; // a Missing Prefab: its root keeps this prefab's values as decoded
         }
         PrefabInstanceData* data = nestedAssetLayer(prefab, filepath, member.registryEntity, member.localEntity, sceneProject);
-        applyHolderData(sceneProject, member.localEntity, *data, registryToLocal, registry, member.registryEntity, false, 0, nestedPaths[n]);
+        const HolderRoot holderRoot{registry, member.registryEntity, templates.get()};
+        applyHolderData(sceneProject, member.localEntity, *data, registryToLocal, &holderRoot, false, 0, nestedPaths[n]);
     }
     for (size_t n = 0; n < nestedRoots.size(); n++) {
         const Prefab::EntityMember& member = nestedRoots[n];
@@ -1538,7 +1545,7 @@ std::vector<Entity> editor::Project::importPrefab(SceneProject* sceneProject, st
             }
             const std::unordered_map<Entity, Entity> holderMap = getPrefabReferenceMap(sceneProject->id, links[j].instanceRoot, links[j].path);
             // the root keeps its current values (below)
-            applyHolderData(sceneProject, rootEntity, *layer, holderMap, nullptr, NULL_ENTITY, true, 0, filepath);
+            applyHolderData(sceneProject, rootEntity, *layer, holderMap, nullptr, true, 0, filepath);
         }
     }
 
@@ -1908,7 +1915,7 @@ void editor::Project::applyLayersAbove(SceneProject* sceneProject, Entity instan
             const PrefabComponent* component = sceneProject->scene->findComponent<PrefabComponent>(nested.localEntity);
             const PrefabInstanceData* entry = layer->findNested(nested.registryEntity, component ? component->path : std::string());
             if (entry) {
-                applyHolderData(sceneProject, nested.localEntity, *entry, holderMap, nullptr, NULL_ENTITY, false, 0,
+                applyHolderData(sceneProject, nested.localEntity, *entry, holderMap, nullptr, false, 0,
                     instancePathAt(*prefab, nested.registryEntity));
             }
         }
@@ -2072,8 +2079,9 @@ std::vector<editor::Prefab::EntityMember> editor::Project::instantiatePrefabBran
     }
     for (const Prefab::EntityMember& member : nestedRoots) {
         if (findInstanceRootedAt(sceneProject, member.localEntity)) {
+            const HolderRoot holderRoot{registry, member.registryEntity, nullptr};
             applyHolderData(sceneProject, member.localEntity, *nestedAssetLayer(*prefab, filepath, member.registryEntity, NULL_ENTITY, nullptr),
-                registryToLocal, registry, member.registryEntity, false, 0, instancePathAt(*prefab, member.registryEntity));
+                registryToLocal, &holderRoot, false, 0, instancePathAt(*prefab, member.registryEntity));
         } else {
             for (ComponentType type : Catalog::findComponents(scene, member.localEntity)) {
                 remapEntityPropertiesInComponent(scene, member.localEntity, type, {}, registryToLocal);

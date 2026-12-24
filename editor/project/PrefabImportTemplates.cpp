@@ -273,21 +273,14 @@ namespace jasperengine::editor {
     std::shared_ptr<PrefabImportTemplates::Asset> PrefabImportTemplates::forAsset(const std::filesystem::path& path, const Prefab& prefab,
             uint64_t assetsVersion) {
         Entry& entry = entries[path];
-        const bool same = entry.asset && !off && entry.prefab == &prefab && entry.registry == prefab.registry.get() &&
-            entry.modifiedSets == prefab.isModified.setCount() && entry.contentVersion == prefab.contentVersion &&
+        const bool sameContent = entry.modifiedSets == prefab.isModified.setCount() && entry.contentVersion == prefab.contentVersion &&
             entry.assetsVersion == assetsVersion && entry.diskSha1 == prefab.diskSha1;
-        if (!same) {
-            entry = {&prefab, prefab.registry.get(), prefab.isModified.setCount(), prefab.contentVersion, assetsVersion, prefab.diskSha1,
-                     std::make_shared<Asset>(prefab), entry.asset ? entry.restarts + 1 : 0};
+        if (!entry.asset || off || !sameContent || entry.loadId != prefab.loadId || entry.registry != prefab.registry.get()) {
+            const unsigned restarts = entry.restarts + (entry.asset && !sameContent ? 1 : 0);
+            entry = {prefab.loadId, prefab.registry.get(), prefab.isModified.setCount(), prefab.contentVersion, assetsVersion, prefab.diskSha1,
+                     std::make_shared<Asset>(prefab), restarts};
         }
         return entry.asset;
-    }
-
-    std::shared_ptr<PrefabImportTemplates::Asset> PrefabImportTemplates::find(const EntityRegistry* registry) const {
-        for (const auto& [path, entry] : entries) {
-            if (entry.registry == registry) return entry.asset;
-        }
-        return nullptr;
     }
 
     unsigned PrefabImportTemplates::getRestarts(const std::filesystem::path& path) const {
