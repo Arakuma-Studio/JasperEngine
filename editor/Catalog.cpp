@@ -65,6 +65,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <set>
 
 namespace {
 
@@ -482,6 +483,13 @@ bool editor::Catalog::mayHoldReferences(EntityRegistry* registry, Entity entity,
         // A line renderer lists its lines only with a component: one with a line
         LineRendererComponent lines;
         lines.lines.resize(1);
+        // what the Mesh case reads: the material's textures, and its extended maps (MaterialPbr::getMap)
+        static const std::set<std::string> materialTextures = {
+            "baseColorTexture", "emissiveTexture", "metallicRoughnessTexture", "occlusionTexture", "normalTexture",
+            "pbr.clearcoat.map", "pbr.clearcoat.normalMap", "pbr.specular.map", "pbr.transmission.map", "pbr.sheen.map",
+            "pbr.anisotropy.map", "pbr.iridescence.map", "pbr.hair.flowMap",
+        };
+        const std::string material = "submeshes[].material.";
         for (ComponentType type : {ComponentType::Transform, ComponentType::SpriteComponent, ComponentType::MeshComponent,
                                    ComponentType::LineRendererComponent}) {
             for (const auto& [name, property] : getProperties(type, type == ComponentType::LineRendererComponent ? &lines : nullptr)) {
@@ -489,9 +497,7 @@ bool editor::Catalog::mayHoldReferences(EntityRegistry* registry, Entity entity,
                     return false;
                 }
                 if (property.type == PropertyType::Texture && (type != ComponentType::MeshComponent ||
-                        (name != "submeshes[].material.baseColorTexture" && name != "submeshes[].material.emissiveTexture" &&
-                         name != "submeshes[].material.metallicRoughnessTexture" && name != "submeshes[].material.occlusionTexture" &&
-                         name != "submeshes[].material.normalTexture"))) {
+                        name.compare(0, material.size(), material) != 0 || !materialTextures.count(name.substr(material.size())))) {
                     return false;
                 }
             }
@@ -526,6 +532,12 @@ bool editor::Catalog::mayHoldReferences(EntityRegistry* registry, Entity entity,
                         &material.metallicRoughnessTexture, &material.occlusionTexture, &material.normalTexture}) {
                     // Most are empty: no id to parse ("camera|<e>" or "fluid|<e>")
                     if (!texture->getId().empty() && CameraTextureLink::isLinkTexture(*texture)) {
+                        return true;
+                    }
+                }
+                for (int map = 0; map < static_cast<int>(PbrMap::COUNT); map++) {
+                    const Texture& texture = MaterialPbr::getMap(material.pbr.get(), static_cast<PbrMap>(map));
+                    if (!texture.getId().empty() && CameraTextureLink::isLinkTexture(texture)) {
                         return true;
                     }
                 }
