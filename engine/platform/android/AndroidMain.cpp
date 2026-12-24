@@ -4,11 +4,17 @@
 #include <game-activity/native_app_glue/android_native_app_glue.h>
 
 #include <android/log.h>
+#include <android/native_window.h>
 #include <errno.h>
 #include <jni.h>
 #include <string.h>
 #include <unistd.h>
 
+#include <chrono>
+#include <mutex>
+#include <vector>
+
+#include "LifecycleWaits.h"
 #include "NativeEngine.h"
 #include "util/EngineRunGuard.h"
 
@@ -44,15 +50,55 @@ namespace {
     // (android_app_set_activity_state), so a frame stuck in the GPU driver (a swap waiting on a
     // slow GPU) held the UI thread past the window's focus loss, and Android raised an ANR
     // (#1274). The wait guarded nothing: the glue releases the UI thread as soon as the command is
-    // read, before NativeEngine pauses, and the window stays valid until onSurfaceDestroyed, whose
-    // wait is kept. The command keeps its place in the pipe, ahead of the stop and the window's end.
+    // read, before NativeEngine pauses, and the window stays valid until onSurfaceDestroyed, which
+    // waits. The command keeps its place in the pipe, ahead of the stop and the window's end.
     void postPauseWithoutWaiting(GameActivity* activity) {
         auto* app = static_cast<struct android_app*>(activity->instance);
-        const int8_t cmd = APP_CMD_PAUSE;
-        if (TEMP_FAILURE_RETRY(write(app->msgwrite, &cmd, sizeof(cmd))) != sizeof(cmd)) {
+        if (!jasperengine::android::postCommand(app, APP_CMD_PAUSE)) {
             __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "could not post the pause to the native thread: %s",
                                 strerror(errno));
         }
+    }
+
+    std::mutex keptWindowsMutex;
+    std::vector<ANativeWindow*> keptWindows;
+
+    void logLateGame(const char* callback, std::chrono::steady_clock::time_point start) {
+        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+        __android_log_print(ANDROID_LOG_WARN, "JasperEngine",
+                            "[android] %s waited %d ms for the game, which is in a long frame, and went on without it",
+                            callback, static_cast<int>(waited.count()));
+    }
+
+    // Android has disconnected the window by then: what a late frame draws or swaps on it fails with an
+    // EGL error, and the reference kept here holds its memory
+    void endWindowWithLimit(GameActivity* activity, ANativeWindow* window) {
+        const auto start = std::chrono::steady_clock::now();
+        const bool ended = jasperengine::android::endWindow(
+            static_cast<struct android_app*>(activity->instance), APP_CMD_TERM_WINDOW,
+            jasperengine::android::LIFECYCLE_WAIT_LIMIT, [window] {
+                ANativeWindow_acquire(window);
+                std::lock_guard<std::mutex> lock(keptWindowsMutex);
+                keptWindows.push_back(window);
+            });
+        if (!ended) logLateGame("surfaceDestroyed", start);
+    }
+
+    void stopWithLimit(GameActivity* activity) {
+        const auto start = std::chrono::steady_clock::now();
+        if (!jasperengine::android::stopActivity(static_cast<struct android_app*>(activity->instance), APP_CMD_STOP,
+                                                 jasperengine::android::LIFECYCLE_WAIT_LIMIT))
+            logLateGame("onStop", start);
+    }
+
+    void saveStateWithLimit(GameActivity* activity, SaveInstanceStateRecallback recallback, void* context) {
+        const auto start = std::chrono::steady_clock::now();
+        if (!jasperengine::android::saveState(
+                static_cast<struct android_app*>(activity->instance), APP_CMD_SAVE_STATE,
+                jasperengine::android::LIFECYCLE_WAIT_LIMIT, [recallback, context](const char* data, size_t size) {
+                    recallback(data, static_cast<int>(size), context);
+                }))
+            logLateGame("onSaveInstanceState", start);
     }
 
     // An instance without the engine until it is destroyed (MainActivity recreates it once the
@@ -80,6 +126,13 @@ namespace {
 
 }
 
+void jasperengine::android::releaseKeptWindows() {
+    std::lock_guard<std::mutex> lock(keptWindowsMutex);
+    for (ANativeWindow* window : keptWindows)
+        ANativeWindow_release(window);
+    keptWindows.clear();
+}
+
 // MainActivity.endProcessNative: the end of the process of a game that quit (End Process On Quit),
 // once its engine run has ended. _exit, not exit: no C++ static destructor runs (a native game's
 // global Scene, while the system's and the libraries' threads still live), no Java shutdown hook;
@@ -90,9 +143,13 @@ Java_com_jaspergameengine_jasperengine_MainActivity_endProcessNative(JNIEnv*, jc
 }
 
 void android_main(struct android_app* app) {
-    // before this thread reads APP_CMD_START, which onStart waits for: onPause, after onStart on the
-    // UI thread, reads the callback this thread wrote
+    // before this thread reads APP_CMD_START, which onStart waits for: the callbacks after onStart on
+    // the UI thread read what this thread wrote. onStart keeps the glue's wait for that, and so that a
+    // return to the game finds the commands of its last exit read.
     app->activity->callbacks->onPause = postPauseWithoutWaiting;
+    app->activity->callbacks->onNativeWindowDestroyed = endWindowWithLimit;
+    app->activity->callbacks->onStop = stopWithLimit;
+    app->activity->callbacks->onSaveInstanceState = saveStateWithLimit;
     if (engineDeferred(app)) {
         __android_log_print(ANDROID_LOG_INFO, "JasperEngine",
                             "engine run deferred: another MainActivity instance holds the engine (this one starts it once that run has ended)");

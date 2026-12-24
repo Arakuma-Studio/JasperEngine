@@ -292,7 +292,8 @@ bool WebServe::serve(const fs::path& folder, std::string& error) {
     }
     for (int port = FIRST_PORT; port <= LAST_PORT; port++) {
 #ifdef _WIN32
-        WebSocketFd s = ::WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+        // (overlapped, or stop() waits for the accept() in progress: McpTransportHttp::start)
+        WebSocketFd s = ::WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT);
 #elif defined(SOCK_CLOEXEC)
         WebSocketFd s = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
 #else

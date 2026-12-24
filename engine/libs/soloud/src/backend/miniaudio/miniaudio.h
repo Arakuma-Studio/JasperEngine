@@ -31205,6 +31205,9 @@ static ma_result ma_init_pa_mainloop_and_pa_context__pulse(ma_context* pContext,
     result = ma_result_from_pulse(((ma_pa_context_connect_proc)pContext->pulse.pa_context_connect)((ma_pa_context*)pPulseContext, pServerName, (tryAutoSpawn) ? MA_PA_CONTEXT_NOFLAGS : MA_PA_CONTEXT_NOAUTOSPAWN, NULL));
     if (result != MA_SUCCESS) {
         ma_log_postf(ma_context_get_log(pContext), MA_LOG_LEVEL_ERROR, "[PulseAudio] Failed to connect PulseAudio context.");
+        /* JasperEngine patch: the context goes with its main loop, or its memory and its descriptor stay */
+        ((ma_pa_context_disconnect_proc)pContext->pulse.pa_context_disconnect)((ma_pa_context*)pPulseContext);
+        ((ma_pa_context_unref_proc)pContext->pulse.pa_context_unref)((ma_pa_context*)pPulseContext);
         ((ma_pa_mainloop_free_proc)pContext->pulse.pa_mainloop_free)((ma_pa_mainloop*)(pMainLoop));
         return result;
     }
@@ -31213,6 +31216,9 @@ static ma_result ma_init_pa_mainloop_and_pa_context__pulse(ma_context* pContext,
     result = ma_wait_for_pa_context_to_connect__pulse(pContext, pMainLoop, pPulseContext);
     if (result != MA_SUCCESS) {
         ma_log_postf(ma_context_get_log(pContext), MA_LOG_LEVEL_ERROR, "[PulseAudio] Waiting for connection failed.");
+        /* JasperEngine patch: as above */
+        ((ma_pa_context_disconnect_proc)pContext->pulse.pa_context_disconnect)((ma_pa_context*)pPulseContext);
+        ((ma_pa_context_unref_proc)pContext->pulse.pa_context_unref)((ma_pa_context*)pPulseContext);
         ((ma_pa_mainloop_free_proc)pContext->pulse.pa_mainloop_free)((ma_pa_mainloop*)(pMainLoop));
         return result;
     }
@@ -33294,9 +33300,7 @@ static ma_result ma_context_uninit__jack(ma_context* pContext)
     ma_free(pContext->jack.pClientName, &pContext->allocationCallbacks);
     pContext->jack.pClientName = NULL;
 
-#ifndef MA_NO_RUNTIME_LINKING
-    ma_dlclose(ma_context_get_log(pContext), pContext->jack.jackSO);
-#endif
+    /* JasperEngine patch: libjack stays loaded (ma_context_init__jack) */
 
     return MA_SUCCESS;
 }
@@ -33397,9 +33401,10 @@ static ma_result ma_context_init__jack(ma_context* pContext, const ma_context_co
         ma_result result = ma_context_open_client__jack(pContext, &pDummyClient);
         if (result != MA_SUCCESS) {
             ma_free(pContext->jack.pClientName, &pContext->allocationCallbacks);
-        #ifndef MA_NO_RUNTIME_LINKING
-            ma_dlclose(ma_context_get_log(pContext), pContext->jack.jackSO);
-        #endif
+            /*
+            JasperEngine patch: libjack stays loaded, here and in ma_context_uninit__jack. It makes three thread keys each time it is loaded
+            and frees none, so a program that starts the audio a few hundred times ran out of the 1024 a process has, and crashed in it.
+            */
             return MA_NO_BACKEND;
         }
 
