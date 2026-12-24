@@ -363,6 +363,7 @@ namespace {
             std::string level = dir.read("Level2.scene");
             const std::string list = "\nentities:\n";
             ASSERT_NE(level.find(list), std::string::npos);
+            level.insert(level.find(list) + 1, "  - path: prefabs/Spare.prefab\n    guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005\n");   // (its prefabs:, before)
             level.insert(level.find(list) + list.size(), farCollider(1903, 300) + spareInstance(1904));
             dir.write("Level2.scene", level + farCollider(1901, 100) + farCollider(1902, 200));
         }
@@ -513,7 +514,8 @@ TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
     std::mutex mutex;
     std::vector<bool> onCaller;
     const Logger::SinkId sink = Logger::addSink(std::make_unique<CallbackSink>("prefab-read-thread", [&](const LogRecord& record) {
-        if (std::string_view(record.text).find("Particle System of SpareSparks") != std::string_view::npos) {
+        // (a load's own report names the prefab project-relative, without this)
+        if (std::string_view(record.text).find("Spare.prefab: Particle System of SpareSparks") != std::string_view::npos) {
             std::lock_guard<std::mutex> lock(mutex);
             onCaller.push_back(std::this_thread::get_id() == caller);
         }
@@ -535,6 +537,8 @@ TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
         std::lock_guard<std::mutex> lock(mutex);
         EXPECT_EQ(onCaller, (std::vector<bool>{false, false})) << "read for the scene, and changed for the bake, on jobs";
     }
+    EXPECT_FALSE(fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) << "Level2 is stale since its prefab changed";
+    runPass(decodes);
     const std::map<std::string, std::string> passed = cooked();
     EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
 }
