@@ -565,7 +565,10 @@ The `gpuMs` value is present when S15 timings exist.
   (RGBA8, no depth plane), so with the fog's targets and the noise Low takes 12.3 MB (budget 4) and
   Medium 20.6 (16); High, 20.6 too, stays under its 24. `get_atmosphere_info`'s `vramBytes` leaves
   the copy out: it is a scene input, shared with refraction. An exported
-  game whose camera draws to the swapchain is redirected to a target with depth-stencil. Past the
+  game whose camera draws to the swapchain is redirected to a target with depth-stencil: about 25 MB
+  at 1080p with the copy (computed), on top of the fog's targets. The copy's target is made before
+  the surfaces are drawn; where it cannot be, they keep the sun's share and the blended draws run.
+  Past the
   marched distance the analytic fog still has no shadows: a closed place longer than
   `volumetricDistance` ends in a grey patch (#1529). The block's
   `start_handoff_maxDist_inscatter.y` is `start_volumetric_maxDist_inscatter.y`: the distance the

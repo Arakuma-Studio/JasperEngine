@@ -23786,8 +23786,11 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // composite is drawn in the 3D passes, after their opaque queue)
     bool fogReadsColor = atmospherePlan.volumetricFog && offscreenTarget && sceneInputTargetWidth && sortsByDistance(camera);
     if (fogReadsColor){
+        // decided whole before the surfaces are drawn: without the copy's target they keep the sun's
+        // light the blended composite takes off
         loadSceneColorCopy();
-        fogReadsColor = sceneColorCopyLoaded;
+        fogReadsColor = sceneColorCopyLoaded
+            && ensureSceneInputTarget(true, (unsigned int)sceneInputViewport.getWidth(), (unsigned int)sceneInputViewport.getHeight());
     }
 
     // S57's contact shadows (the main camera): the mask from the pass's packed depth, an

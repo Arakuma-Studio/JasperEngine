@@ -367,6 +367,25 @@ TEST_F(AtmosphereGpu, VolumetricFogHandsOffToTheAnalyticFog){
         EXPECT_LE(difference, 2.0) << AtmosphereTiers::getName(quality);
     }
 
+    // multisampled: the composite reads the resolved colour and writes every sample
+    PostProcessingSettings multisampled;
+    multisampled.msaaSamples = 4;
+    scene.setPostProcessing(multisampled);
+    fog.setVolumetric(false);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> analyticSamples = readAtmosphereTarget();
+    EXPECT_GT(atmosphereMeanDifference(analytic, analyticSamples), 0.0) << "MSAA smooths the buildings' edges";
+    fog.setVolumetric(true);
+    for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+        Engine::setAtmosphereQuality(quality);
+        ASSERT_TRUE(render());
+        EXPECT_TRUE(info().volumetricActive) << AtmosphereTiers::getName(quality);
+        const double difference = atmosphereMeanDifference(analyticSamples, readAtmosphereTarget());
+        std::printf("[atmosphere] handoff MSAA 4x %s: mean difference %.3f\n", AtmosphereTiers::getName(quality), difference);
+        EXPECT_LE(difference, 2.0) << AtmosphereTiers::getName(quality) << " MSAA 4x";
+    }
+    scene.setPostProcessing(PostProcessingSettings());
+
     // the Lit colour mode hands off the same (docs/specs/S101-vapor.md R12, AC17): the march scatters
     // the untinted light by the albedo and adds the emissive, as the analytic fog has them folded
     Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
@@ -532,8 +551,8 @@ TEST_F(AtmosphereGpu, LightShafts){
 
 // A sealed room the sun does not reach: its volumetric fog takes nothing of the sun, so the picture is
 // the one of an analytic fog without inscattering. The surfaces took the sunlit analytic fog when they
-// were drawn, and the composite has to take all of it off again (#1464), in the plain encoding and
-// under a tone curve.
+// were drawn, and the composite has to take all of it off again (#1464), in the plain encoding, under a
+// tone curve and multisampled.
 TEST_F(AtmosphereGpu, ShadowedFogKeepsNoSunlight){
     JASPER_REQUIRE_GPU();
     const Vector3 grey(0.25f, 0.22f, 0.2f);
@@ -564,8 +583,11 @@ TEST_F(AtmosphereGpu, ShadowedFogKeepsNoSunlight){
     PostProcessingSettings curve;
     curve.tonemap = TonemapMode::ACES;
     curve.exposure = 0.5f;
-    for (const bool graded : {false, true}){
-        scene.setPostProcessing(graded ? curve : PostProcessingSettings());
+    PostProcessingSettings multisampled;
+    multisampled.msaaSamples = 4;
+    const std::pair<const char*, PostProcessingSettings> cases[] = {{"", PostProcessingSettings()}, {" graded", curve}, {" MSAA 4x", multisampled}};
+    for (const auto& [name, settings] : cases){
+        scene.setPostProcessing(settings);
         fog.setVolumetric(false);
         fog.setDirectionalInscattering(0.0f);
         ASSERT_TRUE(render());
@@ -583,10 +605,8 @@ TEST_F(AtmosphereGpu, ShadowedFogKeepsNoSunlight){
             const std::vector<uint8_t> shadowed = readAtmosphereTarget();
             const double difference = atmosphereMeanDifference(unlit, shadowed);
             std::printf("[atmosphere] sealed room %s%s: mean difference to the unlit fog %.3f\n", AtmosphereTiers::getName(quality),
-                        graded ? " graded" : "", difference);
-            EXPECT_LE(difference, 3.0) << AtmosphereTiers::getName(quality) << (graded ? " graded" : "");
-            writePng(getOutputDirectory() + "/atmosphere_sealed_" + AtmosphereTiers::getName(quality) + (graded ? "_graded" : "") + ".png", shadowed,
-                     (int)GpuEnvironment::target().getWidth(), (int)GpuEnvironment::target().getHeight());
+                        name, difference);
+            EXPECT_LE(difference, 3.0) << AtmosphereTiers::getName(quality) << name;
         }
     }
     EXPECT_NO_ENGINE_ERRORS();
@@ -644,6 +664,75 @@ TEST_F(AtmosphereGpu, TheSceneColourIsCopiedOnlyForAMarchedFog){
     EXPECT_EQ(renderSystem().getSceneInputDetails().colorCopies, 2u);
     EXPECT_EQ(renderSystem().getSceneInputDetails().targets, 2u) << "both copies in one target";
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // every free image of the device's pool (a TextureRender is a handle: it frees nothing by itself)
+    struct PoolFiller{
+        std::vector<TextureRender> images;
+        PoolFiller(){
+            uint8_t texel[4] = {255, 255, 255, 255};
+            void* data[1] = {texel};
+            size_t size[1] = {sizeof(texel)};
+            for (int i = 0; i < Engine::getGpuResourceLimits().images; i++){
+                TextureRender image;
+                if (!image.createTexture("fill", 1, 1, ColorFormat::RGBA, TextureType::TEXTURE_2D, 1, data, size, TextureFilter::NEAREST,
+                                         TextureFilter::NEAREST, TextureWrap::REPEAT, TextureWrap::REPEAT) || !image.isCreated())
+                    break;
+                images.push_back(image);
+            }
+        }
+        ~PoolFiller(){
+            while (!images.empty())
+                freeOne();
+        }
+        void freeOne(){
+            images.back().destroyTexture();
+            images.pop_back();
+        }
+    };
+
+}
+
+// The copy's target can fail to be made (no video memory left, a full pool). The surfaces must then keep
+// the sun's light in their fog, which the blended composite takes off: with one more free image at a time,
+// whatever could not be made, the unshadowed volumetric fog looks like the analytic one.
+TEST_F(AtmosphereGpu, AFogWithoutItsColourCopyIsNotDarker){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    buildValley(sun);
+    Fog fog(&scene);
+    valleyFog(fog);
+    camera.setPosition(0.0f, 14.0f, 30.0f);
+    camera.setTarget(0.0f, 0.0f, -60.0f);
+    camera.setFarClip(3000.0f);
+    // the programs are loaded once, then the targets go again
+    Engine::setAtmosphereQuality(AtmosphereQuality::LOW);
+    fog.setVolumetric(true);
+    ASSERT_TRUE(render());
+    fog.setVolumetric(false);
+    GpuEnvironment::drawFrames((int)RenderSystem::UNDRAWN_RELEASE_FRAMES + 5);
+    ASSERT_EQ(renderSystem().getSceneInputDetails().targets, 0u);
+    const std::vector<uint8_t> analytic = readAtmosphereTarget();
+
+    PoolFiller filler;
+    ASSERT_GT(filler.images.size(), 20u);
+
+    fog.setVolumetric(true);
+    bool withoutCopy = false, withCopy = false;
+    for (int freed = 0; freed < 20 && !withCopy; freed++){
+        GpuEnvironment::drawFrames(3);
+        const bool marched = info().volumetricActive;
+        withCopy = marched && renderSystem().getSceneInputDetails().colorCopies > 0;
+        withoutCopy = withoutCopy || (marched && !withCopy);
+        const double difference = atmosphereMeanDifference(analytic, readAtmosphereTarget());
+        std::printf("[atmosphere] %d free images: marched %d, copied %d, mean difference %.3f\n", freed, marched, withCopy, difference);
+        EXPECT_LE(difference, 2.0) << freed << " free images, marched " << marched << ", copied " << withCopy;
+        filler.freeOne();
+    }
+    EXPECT_TRUE(withoutCopy) << "the fog was marched while its copy could not be made";
+    EXPECT_TRUE(withCopy);
 }
 
 TEST_F(AtmosphereGpu, LocalVolumetricFog){
