@@ -817,6 +817,35 @@ bool editor::Project::prefabFileDiffers(const std::filesystem::path& filepath) c
     return DocumentFiles::fileSha1(getProjectPath() / filepath) != prefab->diskSha1;
 }
 
+bool editor::Project::readPrefabIfChanged(const std::filesystem::path& filepath) {
+    if (!prefabFileDiffers(filepath)) {
+        return true;
+    }
+    for (const auto& [sceneId, instances] : getPrefab(filepath)->instances) {
+        const SceneProject* sceneProject = getScene(sceneId);
+        if (sceneProject && sceneProject->playState == ScenePlayState::SAVING) {
+            return false;
+        }
+    }
+    prefabFileCache.erase(getProjectPath() / filepath);
+    refreshPrefabInstances(filepath, true);
+    if (prefabFileDiffers(filepath)) {
+        return false;
+    }
+    Out::info("Prefab \"%s\" changed on disk: read again before the save.", filepath.generic_string().c_str());
+    return true;
+}
+
+std::vector<std::filesystem::path> editor::Project::prefabsSavedWith(uint32_t sceneId) const {
+    std::vector<std::filesystem::path> paths;
+    for (const auto& [filepath, prefab] : prefabAssets) {
+        if (prefab.instances.count(sceneId) && (prefab.isModified || prefab.needsUpgrade)) {
+            paths.push_back(filepath);
+        }
+    }
+    return paths;
+}
+
 editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy) {
     // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
     assetDatabase.writeMissingMetas();
@@ -826,16 +855,16 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
     }
     // Without an edit of the user the save only brings the file to the current version: never over
     // what another program wrote since it was read
-    if (!prefab->isModified && prefab->needsUpgrade && prefabFileDiffers(filepath)) {
-        prefabFileCache.erase(getProjectPath() / filepath);
-        refreshPrefabInstances(filepath, true);
-        prefab = getPrefab(filepath);
-        if (!prefab || prefabFileDiffers(filepath)) {
+    if (!prefab->isModified && prefab->needsUpgrade) {
+        if (!readPrefabIfChanged(filepath)) {
             Out::warning("Prefab \"%s\" not upgraded: its file changed on disk and cannot be read now. The file was left as it is.",
                          filepath.generic_string().c_str());
             return SaveResult::Failed;
         }
-        Out::info("Prefab \"%s\" changed on disk: read again before the save.", filepath.generic_string().c_str());
+        prefab = getPrefab(filepath);
+        if (!prefab) {
+            return SaveResult::Failed;
+        }
         if (!prefab->needsUpgrade) {
             return SaveResult::Saved;
         }

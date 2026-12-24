@@ -11,6 +11,7 @@
 
 #include "asset/FileOpsTestProject.h"
 #include "support/EditorTestSupport.h"
+#include "support/QueuedEditorHost.h"
 
 #include "Project.h"
 #include "Scene.h"
@@ -30,8 +31,11 @@
 #include <cstdio>
 #include <fstream>
 #include <initializer_list>
+#include <memory>
+#include <regex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace prefab_upgrade_save_test {
@@ -196,6 +200,7 @@ protected:
     const std::string ENEMY = "prefabs/Enemy.prefab";
     const fs::path MAIN = "Main Scene.scene";
     std::string whole;
+    uint32_t other = NULL_PROJECT_SCENE;
 
     void SetUp() override {
         FileOpsProjectTest::SetUp();
@@ -217,9 +222,24 @@ protected:
 
     void close() {
         // the last open scene cannot close
-        project->createNewScene("Other", SceneType::SCENE_3D);
+        if (!project->getScene(other)) other = project->createNewScene("Other", SceneType::SCENE_3D);
         std::string error;
         ASSERT_TRUE(project->closeSceneNow(project->findSceneByPath(MAIN), UnsavedChoice::Discard, &error)) << error;
+    }
+
+    // Save (Ctrl+S), whose end the main thread takes
+    bool saveInBackground() {
+        QueuedEditorHost host;
+        HostScope scope(host);
+        auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+        project->saveSceneToPathAsync(project->findSceneByPath(MAIN), MAIN, [result](bool success) { *result = {true, success}; });
+        return host.runUntil(result->first) && result->second;
+    }
+
+    // the scene's file without the ids of its instances' members (a member the cut file lacks comes
+    // back with another)
+    std::string sceneFile() const {
+        return std::regex_replace(text(MAIN.string()), std::regex("\\[[0-9]+, [0-9]+\\]"), "[member]");
     }
 
     std::string upTo(const std::string& mark) const {
@@ -258,8 +278,9 @@ TEST_F(PrefabFileBeingWritten, TheUpgradeDoesNotReplaceAnEmptyOrDeletedFile) {
     EXPECT_FALSE(exists(ENEMY));
 }
 
-// A cut file that reads as an old prefab, the whole one of the current version with the same time
-// after it: the scene's save leaves every byte of it, and the refresh gives it to the instances
+// A cut file that reads as an old prefab, then the whole one of the current version with the same
+// time: a save of the scene, in the background as the menu's or at once, leaves every byte of it, and
+// the open scene and its file have the whole instance
 TEST_F(PrefabFileBeingWritten, ASaveBetweenTheCutFileAndTheRefreshLeavesTheWholeFileAsWritten) {
     open();
     std::string error;
@@ -267,23 +288,35 @@ TEST_F(PrefabFileBeingWritten, ASaveBetweenTheCutFileAndTheRefreshLeavesTheWhole
     const std::string current = text(ENEMY);
     ASSERT_NE(current, whole);
     const std::vector<std::string> before = objects();
-    ASSERT_NO_FATAL_FAILURE(close());
+    const std::string scene = sceneFile();
 
-    dir.write(ENEMY, upTo("    children:"));
-    project->refreshAssetDatabase(true);
-    open();
-    ASSERT_NE(project->getPrefab(ENEMY), nullptr);
-    ASSERT_TRUE(project->getPrefab(ENEMY)->needsUpgrade);
-    ASSERT_NE(objects(), before);
-    const fs::file_time_type time = fs::last_write_time(abs(ENEMY));
-    dir.write(ENEMY, current);
-    fs::last_write_time(abs(ENEMY), time);
+    for (const bool background : {true, false}) {
+        SCOPED_TRACE(background ? "in the background" : "at once");
+        ASSERT_NO_FATAL_FAILURE(close());
+        dir.write(ENEMY, upTo("    children:"));
+        project->refreshAssetDatabase(true);
+        open();
+        ASSERT_NE(project->getPrefab(ENEMY), nullptr);
+        ASSERT_TRUE(project->getPrefab(ENEMY)->needsUpgrade);
+        ASSERT_NE(objects(), before);
+        const fs::file_time_type time = fs::last_write_time(abs(ENEMY));
+        dir.write(ENEMY, current);
+        fs::last_write_time(abs(ENEMY), time);
 
-    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
-    EXPECT_EQ(text(ENEMY), current);
-    project->refreshAssetDatabase(true);
-    EXPECT_EQ(objects(), before);
-    EXPECT_EQ(text(ENEMY), current);
+        if (background) {
+            ASSERT_TRUE(saveInBackground());
+        } else {
+            ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+        }
+        EXPECT_EQ(text(ENEMY), current);
+        EXPECT_EQ(objects(), before);
+        EXPECT_EQ(sceneFile(), scene) << "no override nobody made";
+        project->refreshAssetDatabase(true);
+        EXPECT_EQ(objects(), before);
+        ASSERT_NO_FATAL_FAILURE(close());
+        EXPECT_EQ(open(), before) << "the saved scene read again";
+        EXPECT_EQ(text(ENEMY), current);
+    }
 }
 
 // An empty file has no version, as the oldest prefabs: it is not one of them

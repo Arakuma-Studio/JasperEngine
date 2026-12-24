@@ -9456,14 +9456,7 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     prepared.previousPath = sceneProject->filepath;
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
-    // (a save may read one again, and load what it nests)
-    std::vector<fs::path> changedPrefabs;
-    for (const auto& [filepath, prefab] : prefabAssets) {
-        if (prefab.instances.find(sceneProject->id) != prefab.instances.end() && (prefab.isModified || prefab.needsUpgrade)) {
-            changedPrefabs.push_back(filepath);
-        }
-    }
-    for (const fs::path& filepath : changedPrefabs) {
+    for (const fs::path& filepath : prefabsSavedWith(sceneProject->id)) {
         savePrefabToDisk(filepath);
     }
 
@@ -10684,6 +10677,12 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
 
     editor::getEditorHost().stopTransientPreviews();
     stopVertexAnimatorPreviews();
+    // the prefabs this save upgrades, as their files are now: its instances follow only while it is
+    // not saving yet
+    for (const fs::path& filepath : prefabsSavedWith(sceneId)) {
+        const Prefab* prefab = getPrefab(filepath);
+        if (prefab && !prefab->isModified) readPrefabIfChanged(filepath);
+    }
     NavigationEditor::get().saveSceneAssets(this, *sceneProject);
     // its dirty Voxel Volumes (T6 R77): the store's tables belong to this thread
     saveSceneVoxelAssets(*this, *sceneProject);
