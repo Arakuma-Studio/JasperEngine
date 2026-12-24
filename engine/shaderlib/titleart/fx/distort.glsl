@@ -84,7 +84,8 @@ vec4 tfx_glitch() {
         float bs = max(ta.p[3].z, 1.0);
         float row = floor((p.y - b.y) / (0.5 * bs));
         float col = floor((p.x - b.x) / bs + hash12(vec2(row, seed + 5.3)));
-        id = col * 127.1 + row * 311.7;
+        precise float block = col * 127.1 + row * 311.7;
+        id = block;
     }
     float h1 = hash12(vec2(id, seed + 3.1)), h2 = hash12(vec2(id, seed + 7.7)), h3 = hash12(vec2(id, seed + 11.3));
     float on = step(1.0 - amount, h1);

@@ -8,8 +8,11 @@
 #ifndef TA_NOISE_GLSL
 #define TA_NOISE_GLSL
 
-float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec2 hash22(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+// `precise`: a compiler that reorders or contracts this arithmetic makes other bits, so another hash
+// (OpenGL's did, Vulkan's did not: a title drew other cells on each). The dot product is written out
+// because glslang does not carry `precise` to one. A seed made with a multiply-add is `precise` too.
+float hash12(vec2 p) { precise vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += p3.x * (p3.y + 33.33) + p3.y * (p3.z + 33.33) + p3.z * (p3.x + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec2 hash22(vec2 p) { precise vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += p3.x * (p3.y + 33.33) + p3.y * (p3.z + 33.33) + p3.z * (p3.x + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 float vnoise(vec2 p) {
     vec2 i = floor(p), f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);

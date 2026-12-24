@@ -122,7 +122,8 @@ float tfx_scratchLine(vec2 c, vec2 dir, float scale, float seed, float density) 
     float lane = floor(v / scale);
     float v0 = (lane + 0.15 + 0.7 * hash12(vec2(lane, seed))) * scale;
     float seg = floor(u / (scale * 6.0) + hash12(vec2(lane, seed + 4.1)));
-    float on = step(1.0 - density, hash12(vec2(lane * 3.1 + seg, seed + 8.3)));
+    precise float laneSeed = lane * 3.1 + seg;
+    float on = step(1.0 - density, hash12(vec2(laneSeed, seed + 8.3)));
     float halfW = (0.35 + 0.6 * hash12(vec2(seg, lane + seed))) / TA_PX;
     float t = fract(u / (scale * 6.0) + hash12(vec2(lane, seed + 4.1)));
     float ends = smoothstep(0.0, 0.15, t) * smoothstep(1.0, 0.75, t);
@@ -232,8 +233,10 @@ vec4 tfx_dripOrigins() {
     }
     int steps = int(min(ceil((g1 - g0 + 2.0) / stepPx), 512.0));
     for (int cand = 0; cand < 8; cand++) {
-        float uc = mix(u0, u1, hash12(vec2(i * 7.13 + float(cand) * 0.37, seed)));
-        float pick = hash12(vec2(i * 3.71 + float(cand), seed + 19.3));
+        precise float placeSeed = i * 7.13 + float(cand) * 0.37;
+        precise float pickSeed = i * 3.71 + float(cand);
+        float uc = mix(u0, u1, hash12(vec2(placeSeed, seed)));
+        float pick = hash12(vec2(pickSeed, seed + 19.3));
         // sweep 0 sums the edges' weights, sweep 1 walks to the picked one
         float total = 0.0, run = 0.0;
         for (int sweep = 0; sweep < 2; sweep++) {

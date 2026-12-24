@@ -190,7 +190,8 @@ vec4 tfx_neonTube() {
     float flicker = ta.p[3].w;
     float bright = 1.0;
     if (flicker > 0.0) {
-        float seg = hash12(floor(q / (12.0 * widthCanvas)) + vec2(seed * 1.37, seed * 9.11));
+        precise vec2 s = floor(q / (12.0 * widthCanvas)) + vec2(seed * 1.37, seed * 9.11);
+        float seg = hash12(s);
         bright = 1.0 - flicker * smoothstep(0.35, 0.65, seg) * (0.55 + 0.45 * hash12(vec2(seed, seg * 91.7)));
     }
     // a cylinder across the band: its normal turns from the edge normal at x = +-1 to the viewer

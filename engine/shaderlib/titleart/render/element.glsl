@@ -315,7 +315,8 @@ vec2 crumpleSlope(vec2 q) {
     vec2 c1 = cell, c2 = cell;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
       vec2 c = cell + vec2(x, y);
-      vec2 v = c + 0.1 + 0.8 * hash22(c + float(o) * 17.0) - q;
+      precise vec2 sc = c + float(o) * 17.0;
+      vec2 v = c + 0.1 + 0.8 * hash22(sc) - q;
       float d = dot(v, v);
       if (d < d1) { d2 = d1; c2 = c1; d1 = d; c1 = c; }
       else if (d < d2) { d2 = d; c2 = c; }

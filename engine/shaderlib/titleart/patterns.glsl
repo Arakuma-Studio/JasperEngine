@@ -18,8 +18,11 @@
 
 #ifndef TITLEART_PATTERNS_GLSL
 #define TITLEART_PATTERNS_GLSL
-float pat_h21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
-vec2 pat_h22(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
+// `precise`: a compiler that reorders or contracts this arithmetic makes other bits, so another hash
+// (OpenGL's did, Vulkan's did not: a title drew other cells on each). The dot product is written out
+// because glslang does not carry `precise` to one. A seed made with a multiply-add is `precise` too.
+float pat_h21(vec2 p) { precise vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += p3.x * (p3.y + 33.33) + p3.y * (p3.z + 33.33) + p3.z * (p3.x + 33.33); return fract((p3.x + p3.y) * p3.z); }
+vec2 pat_h22(vec2 p) { precise vec3 p3 = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); p3 += p3.x * (p3.y + 33.33) + p3.y * (p3.z + 33.33) + p3.z * (p3.x + 33.33); return fract((p3.xx + p3.yz) * p3.zy); }
 // Gradient noise, roughly -1..1.
 float pat_gnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -308,8 +311,10 @@ vec3 pat_granite(vec2 q) {
     vec2 n = floor(p), f = fract(p);
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
       vec2 c = n + vec2(float(i), float(j));
-      float h = pat_h21(c + float(s) * 3.3);
-      vec2 o = pat_h22(c + float(s) * 7.1);
+      precise vec2 sh = c + float(s) * 3.3;
+      precise vec2 so = c + float(s) * 7.1;
+      float h = pat_h21(sh);
+      vec2 o = pat_h22(so);
       float r = (0.12 + 0.2 * pat_h21(c + 9.7)) * step(0.45, h);
       float e = (length(f - vec2(float(i), float(j)) - o) - r) / k;
       if (s == 1) d2 = min(d2, e);
