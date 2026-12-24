@@ -1,9 +1,3 @@
-import org.gradle.api.artifacts.transform.*
-import org.gradle.api.artifacts.type.ArtifactTypeDefinition
-import java.util.zip.ZipEntry
-import java.util.zip.ZipFile
-import java.util.zip.ZipOutputStream
-
 apply plugin: 'com.android.application'
 
 // JASPERENGINE_PROJECT_ROOT (an absolute path) builds another project: tools/build.sh android's
@@ -249,6 +243,12 @@ android {
 
     namespace = 'com.jaspergameengine.jasperengine'
 }
+
+import org.gradle.api.artifacts.transform.*
+import org.gradle.api.artifacts.type.ArtifactTypeDefinition
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 // The game and its SDKs decide on INTERNET. A manifest merger remove marker
 // would also remove the permission from SDKs lower in the dependency graph.
