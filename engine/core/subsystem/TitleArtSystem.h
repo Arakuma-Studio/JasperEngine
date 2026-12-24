@@ -101,6 +101,9 @@ namespace jasperengine{
         // texture (null: its own); `transparent` is set (straight alpha, blended)
         TextureRender* getDisplayTexture(Entity entity, bool* transparent = nullptr) const;
         bool hasDisplayTextures() const;
+        // the title has an image to show and it is still loading: its Image or Sprite waits for it,
+        // as for a texture of its own (loaded without one it would stay untextured)
+        bool isDisplayLoading(Entity entity) const;
         // RenderSystem, before the camera passes: the Realtime and Glyph Atlas renders of the
         // frame (once per engine frame, whichever scene asks first)
         void renderTitles();

@@ -462,6 +462,13 @@ bool TitleArtSystem::hasDisplayTextures() const{
     return state->lending;
 }
 
+bool TitleArtSystem::isDisplayLoading(Entity entity) const{
+    if (!state->lending || getDisplayTexture(entity)) return false;
+    TitleArtRendererComponent* title = scene->findComponent<TitleArtRendererComponent>(entity);
+    // (a bake that failed to load has no render: nothing to wait for)
+    return title && title->runtime && title->runtime->lending && title->runtime->bakeTexture.getRender();
+}
+
 void TitleArtSystem::renderTitles(){
     runRuntimeFrame(paused);
 }
