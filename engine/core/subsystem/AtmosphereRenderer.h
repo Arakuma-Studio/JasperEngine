@@ -56,6 +56,7 @@ namespace jasperengine{
         Vector4 factor_invFar;
         Vector4 inverseProjectionZ;
         Vector4 inverseProjectionW;
+        Vector4 fog;
     } atmosphere_depth_t;
 
     // u_fs_volumetricFog (shaderlib/volumetric_fog.frag)
@@ -81,6 +82,7 @@ namespace jasperengine{
     // u_fs_atmosphereDenoise (shaderlib/atmosphere_denoise.frag)
     typedef struct atmosphere_denoise_t {
         Vector4 target;
+        Vector4 fog;
     } atmosphere_denoise_t;
 
     // u_fs_clouds (shaderlib/volumetric_clouds.frag)
@@ -398,11 +400,11 @@ namespace jasperengine{
         LitFogLight passLitLight() const;
         void fillClouds(clouds_t& block, const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier,
                         bool skyMap, float cameraAltitudeFade);
-        void renderDepth(Framebuffer& target, TextureRender* sceneDepth, int factor, const CameraComponent& camera);
+        void renderDepth(Framebuffer& target, TextureRender* sceneDepth, int factor, const CameraComponent& camera, float volumetricDistance);
         void renderFog(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);
         void renderScreenClouds(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);
         void renderSkyMap(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);
-        void renderDenoise(Framebuffer& source, Framebuffer& target, Framebuffer& depth, const char* label, int radius);
+        void renderDenoise(Framebuffer& source, Framebuffer& target, Framebuffer& depth, const char* label, int radius, const CameraComponent& camera, float volumetricDistance);
         void bindPostColor(ObjectRender& render, ShaderData& shaderData);
         float cloudsFade() const;
         float cameraAltitudeFade(const Transform& cameraTransform) const;

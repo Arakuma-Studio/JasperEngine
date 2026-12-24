@@ -14,6 +14,7 @@ set(JASPER_TEST_SUPPORT_SOURCES
     HeapTrimWait.cpp
     ImageCompare.cpp
     LogCapture.cpp
+    LuaStackCheck.cpp
     PhysicsJobsWait.cpp
     PoolLeftovers.cpp
     TempDir.cpp
