@@ -30,7 +30,9 @@ namespace jasperengine::editor {
         std::string path;           // in the build ("assets/je-cooked/models/3f...glb")
         std::string category;
         uint64_t bytes = 0;
-        std::string source;         // the asset it was cooked from (empty: shipped as it is)
+        // the asset it was cooked from (empty: shipped as it is); the version of a .hdr or .exr with the
+        // file's values keeps its index name, "<asset>?fileValues", beside the encoded one (sourceAsset)
+        std::string source;
         uint64_t sourceBytes = 0;
         // the project asset it ships, relative to the assets root ("" none: see origin)
         std::string asset;
@@ -184,6 +186,8 @@ namespace jasperengine::editor {
         std::vector<const BuildReportFile*> unreferenced() const;
         static const char* unreferencedNote();
 
+        // the asset of a file's `source`
+        static std::string sourceAsset(const std::string& source);
         // the cooked textures of a build's assets folder: build path -> (source, its bytes on disk)
         static std::map<std::string, std::pair<std::string, uint64_t>> cookedTextures(const std::filesystem::path& assetsDir,
                                                                                        const std::filesystem::path& sourceAssets);
