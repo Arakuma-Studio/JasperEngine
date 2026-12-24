@@ -1935,7 +1935,7 @@ namespace jasperengine::editor{
             // them a few a step (#1443: one top-level instance of a large prefab was one long step)
             std::shared_ptr<PrefabImportTemplates> templates;
             // the files of the prefabs not loaded yet, read and parsed on Background jobs as the scenes'
-            // are (#1578: a large one was one long step). An empty task: its read ended
+            // are (#1578: a large one was one long step). An empty task: the file could not be read
             std::map<std::filesystem::path, jobs::Task<PrefabFileCache>> prefabReads;
             // its steps so far (getCookProgress): running values, so a pass that goes on (a scene
             // held) costs nothing more each frame. Each step's time is kept only for the test report

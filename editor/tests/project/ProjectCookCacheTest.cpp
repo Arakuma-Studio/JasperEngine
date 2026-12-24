@@ -497,6 +497,48 @@ TEST_F(ProjectCookSliceTest, APrefabReloadedBetweenStepsStartsTheDecodeAgain) {
     EXPECT_EQ(scriptBuildFiles(), passed);
 }
 
+// #1578: a prefab nothing had loaded was read in one step, a long one for a large file. The pass reads it on a job,
+// also when its file changes after the scene that uses it and before the prefab's own bake
+TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
+    ASSERT_GT(jobs::system().getWorkerCount(), 0) << "the read runs on a worker";
+    ASSERT_EQ(project->getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    // an older particle system, whose migration logs a line on the thread that reads the file
+    const std::string sparks = dir.read("prefabs/Spare.prefab") +
+        "      - type: Entity\n        entity: 1003\n        name: SpareSparks\n        components:\n          particlesystem:\n            rate: 3\n";
+    dir.write("prefabs/Spare.prefab", sparks);
+    ParticleMigrationReport::clear();
+    const std::thread::id caller = std::this_thread::get_id();
+    std::mutex mutex;
+    std::vector<bool> onCaller;
+    const Logger::SinkId sink = Logger::addSink(std::make_unique<CallbackSink>("prefab-read-thread", [&](const LogRecord& record) {
+        if (std::string_view(record.text).find("Particle System of SpareSparks") != std::string_view::npos) {
+            std::lock_guard<std::mutex> lock(mutex);
+            onCaller.push_back(std::this_thread::get_id() == caller);
+        }
+    }, LogSink::Delivery::Inline));
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool changed = false;
+    runPass(decodes, [&]() {
+        if (changed || !fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) return;
+        changed = true;
+        ParticleMigrationReport::clear();   // (it logs a document's line once)
+        dir.write("prefabs/Spare.prefab", sparks + "\n");
+        project->refreshAssetDatabase(true);
+    });
+    Logger::removeSink(sink);
+    ASSERT_TRUE(changed) << "Level2 is cooked before the prefabs' bakes";
+    EXPECT_FALSE(project->getCookProgress().active);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        EXPECT_EQ(onCaller, (std::vector<bool>{false, false})) << "read for the scene, and changed for the bake, on jobs";
+    }
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
 // Another scene saved between two steps cooks itself through withAuthoredScene, whose scratch scene
 // id's instances go right after: the probe has an id of its own, so its decode goes on
 TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {

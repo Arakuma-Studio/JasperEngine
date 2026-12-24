@@ -10373,7 +10373,7 @@ bool editor::Project::readCookPrefab(const fs::path& path) {
         return false;
     }
     if (!known->second) {
-        return true;
+        return true;   // could not be read
     }
     if (!known->second.isReady()) {
         return false;
@@ -10382,10 +10382,12 @@ bool editor::Project::readCookPrefab(const fs::path& path) {
         PrefabFileCache& read = known->second.get();
         prefabFileCache.erase(file);
         prefabFileCache.emplace(file, std::move(read));
+        // (a file that changes later in the pass is read again, here too)
+        cookPass.prefabReads.erase(known);
     } catch (const std::exception&) {
         // a missing or broken file: its load reads it again and says so
+        known->second.reset();
     }
-    known->second.reset();
     return true;
 }
 
