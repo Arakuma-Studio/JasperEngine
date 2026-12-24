@@ -13,16 +13,19 @@
 #include <gtest/gtest.h>
 
 #include "command/CommandHandle.h"
+#include "command/type/CreateEntityCmd.h"
 #include "command/type/ImportPrefabCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/Transform.h"
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
 #include "diag/HangWatchdog.h"
+#include "io/watch/FileWatchService.h"
 #include "jobs/JobSystem.h"
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "player/PlayerConfig.h"
+#include "reload/HotReloadService.h"
 #include "SceneBackup.h"
 #include "io/AtomicFile.h"
 #include "serialization/CookedScene.h"
@@ -45,6 +48,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -698,6 +702,154 @@ TEST_F(ProjectCookSliceTest, AScriptBuildOrACancelHalfWayDropsTheProbe) {
 
 namespace {
 
+    // #1489: a script build with the project watched, as in the editor. Main Scene is open
+    class ScriptBuildCookTest : public ProjectCookPassTest {
+    protected:
+        void SetUp() override {
+            ProjectCookPassTest::SetUp();
+            if (HasFatalFailure()) return;
+            for (SceneProject& scene : project->getScenes()) {
+                if (scene.scene) open.push_back(scene.id);
+            }
+            ASSERT_EQ(open, std::vector<uint32_t>{1});
+        }
+        void TearDown() override {
+            HotReloadService::get().stopWatching();
+            ProjectCookPassTest::TearDown();
+        }
+        void watch() {
+            HotReloadService::get().startWatching(*project);
+            ASSERT_TRUE(FileWatchService::get().isAttached());
+            settle();
+        }
+        // a frame, with every change on disk so far in the watcher's journal
+        void settle() {
+            ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+            FileWatchService::get().pump(0.0);
+        }
+        // whether a script build cooks the open scene: its cooked file, marked, is written again
+        bool cooks() {
+            settle();
+            const std::string file = ".jasperengine/cooked/scenes/1.jscn";
+            const std::string marked = text(file) + "marked";
+            dir.write(file, marked);
+            project->prepareScriptBuild();
+            return text(file) != marked;
+        }
+        // script builds until nothing is left to cook: the first writes the project's CMakeLists.txt,
+        // and a change may reach the editor's prefabs and asset database a frame after the file list
+        void warm() {
+            project->prepareScriptBuild();
+            for (int i = 0; i < 5; i++) {
+                if (!cooks()) return;
+            }
+            FAIL() << "a script build with nothing changed still cooks the open scene";
+        }
+
+        std::vector<uint32_t> open;
+    };
+
+}
+
+// Every script build cooked every open scene from its file, 0.9 s for 2000 GameObjects
+TEST_F(ScriptBuildCookTest, AnOpenSceneWithNothingChangedIsNotCookedAgain) {
+    watch();
+    EXPECT_TRUE(cooks()) << "the session's first script build cooks it";
+    warm();
+    // a C++ source, what a person edits between two builds, and the scene's own unsaved edits, which
+    // are in no cook
+    dir.write("cpp/CppBullet.cpp", dir.read("cpp/CppBullet.cpp") + "// edited\n");
+    EXPECT_FALSE(cooks()) << "a C++ source is compiled, not cooked";
+    project->getScene(1)->isModified = true;
+    EXPECT_FALSE(cooks()) << "an unsaved edit of the scene";
+    project->getScene(1)->isModified = false;
+    std::error_code ec;
+    fs::remove(abs(".jasperengine/cooked/scenes/1.jscn"), ec);
+    project->prepareScriptBuild();
+    EXPECT_TRUE(exists(".jasperengine/cooked/scenes/1.jscn")) << "a cooked file that is gone is made again";
+}
+
+TEST_F(ScriptBuildCookTest, AChangeOfWhatTheCookReadsCooksTheOpenSceneAgain) {
+    watch();
+    const std::vector<std::pair<const char*, std::function<void()>>> changes = {
+        {"the scene's file", [&]() { dir.write("Main Scene.scene", dir.read("Main Scene.scene") + "# edited\n"); }},
+        {"a prefab's file", [&]() { dir.write("prefabs/Wheel.prefab", dir.read("prefabs/Wheel.prefab") + "# edited\n"); }},
+        {"a prefab's unsaved edit", [&]() { project->loadPrefabAsset("prefabs/Enemy.prefab")->isModified = true; }},
+        {"a script's header", [&]() { dir.write("cpp/CppBullet.h", dir.read("cpp/CppBullet.h") + "// edited\n"); }},
+        {"a Lua script", [&]() { dir.write("scripts/Enemy.lua", dir.read("scripts/Enemy.lua") + "-- edited\n"); }},
+        {"a new asset", [&]() { dir.write("assets/new.material", "alphaMode: ALPHA_OPAQUE\n"); }},
+        {"a removed asset", [&]() { fs::remove(abs("assets/new.material")); }},
+        {"an unsaved project setting", [&]() { project->setVSyncEnabled(!project->isVSyncEnabled()); }},
+    };
+    for (const auto& [what, change] : changes) {
+        SCOPED_TRACE(what);
+        warm();
+        if (HasFatalFailure()) return;
+        change();
+        EXPECT_TRUE(cooks());
+    }
+}
+
+// What the cook read is as it was, but the cook pass after a Play wrote the file meanwhile, from
+// something else
+TEST_F(ScriptBuildCookTest, AFileAnotherCookWroteIsMadeAgain) {
+    watch();
+    // (a setting no generated file has: VSync's is in the project's CMakeLists.txt)
+    const auto passWithAnotherSetting = [&](const std::string& missing) {
+        const AssetStrippingSettings before = project->getAssetStripping();
+        AssetStrippingSettings other = before;
+        other.exclude.push_back("nothing.png");
+        project->setAssetStripping(other);
+        fs::remove(abs(missing));
+        project->markGeneratedSourcesDirty();
+        project->updateGeneratedSources();
+        finishPass();
+        EXPECT_TRUE(exists(missing));
+        project->setAssetStripping(before);
+    };
+    warm();
+    if (HasFatalFailure()) return;
+    passWithAnotherSetting(".jasperengine/cooked/scenes/1.jscn");
+    EXPECT_TRUE(cooks()) << "the open scene";
+
+    // a closed scene's cook writes the build's prefabs, and leaves the open scene's file
+    warm();
+    if (HasFatalFailure()) return;
+    passWithAnotherSetting(".jasperengine/cooked/scenes/2.jscn");
+    std::string prefab;
+    for (const auto& [file, bytes] : cooked()) {
+        if (file.rfind("prefabs/", 0) == 0) prefab = ".jasperengine/cooked/" + file;
+    }
+    ASSERT_FALSE(prefab.empty());
+    const std::string bytes = text(prefab);
+    dir.write(prefab, bytes + "marked");
+    EXPECT_FALSE(cooks()) << "the open scene's file is the script build's";
+    EXPECT_EQ(text(prefab), bytes);
+    // and once: the next one leaves them
+    dir.write(prefab, bytes + "marked");
+    EXPECT_FALSE(cooks());
+    EXPECT_NE(text(prefab), bytes);
+}
+
+// What nothing vouches for is cooked every time, as before: no watcher, or a folder the file list
+// leaves out and a scene may still name
+TEST_F(ScriptBuildCookTest, WithoutAFileListThatVouchesEveryScriptBuildCooks) {
+    for (int i = 0; i < 3; i++) {
+        const std::string file = ".jasperengine/cooked/scenes/1.jscn";
+        project->prepareScriptBuild();
+        const std::string cooked = text(file);
+        dir.write(file, cooked + "marked");
+        project->prepareScriptBuild();
+        EXPECT_EQ(text(file), cooked) << "no watcher";
+    }
+    watch();
+    warm();
+    project->setExcludedFolders({"docs"});
+    for (int i = 0; i < 3; i++) EXPECT_TRUE(cooks()) << "an Excluded Folder";
+}
+
+namespace {
+
     // the fixture (Bullet, Enemy and Wheel in its build) with one more prefab, Apple, in none of its
     // scenes: it sorts before the others
     class CookedPrefabNamesTest : public FileOpsProjectTest {
@@ -934,6 +1086,42 @@ TEST_F(SceneSaveWhileEditingTest, ASceneWithoutPrefabsSavesWhileAnotherSceneGets
     EXPECT_GT(saveWhileInstantiating(other, mainId), 0);
     runCookPass();
     EXPECT_TRUE(exists(cookedScene(other)));
+}
+
+// A scene's encode looks its GameObjects' prefabs up once, for all of them (#1456): the answers are the
+// ones each would get, with a nested prefab, a variant, whose root is its base's root too (and whose
+// file comes after its base's), a GameObject added to an instance, and one of no prefab
+TEST_F(SceneSaveWhileEditingTest, TheScenesPrefabLookupAnswersAsEachGameObjectsDoes) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->createPrefabVariantAsset("prefabs/Enemy.prefab", "prefabs/Raider.prefab"));
+    std::vector<Entity> roots;
+    for (const char* prefab : {"prefabs/Enemy.prefab", "prefabs/Raider.prefab", "prefabs/Wheel.prefab"}) {
+        ImportPrefabCmd instantiate(project.get(), id, prefab, NULL_ENTITY, false);
+        instantiate.setQuiet(true);
+        ASSERT_TRUE(instantiate.execute()) << prefab;
+    }
+    for (Entity entity : saved->entities) {
+        if (project->findPrefabPathFor(id, entity) == "prefabs/Raider.prefab") roots.push_back(entity);
+    }
+    ASSERT_FALSE(roots.empty()) << "the variant's instance";
+    for (Entity parent : {roots.front(), Entity(NULL_ENTITY)}) {
+        CreateEntityCmd create(project.get(), id, "Added", EntityCreationType::EMPTY, parent);
+        ASSERT_TRUE(create.execute());
+    }
+
+    const std::unordered_map<Entity, fs::path> paths = project->getPrefabPathsForScene(id);
+    size_t inPrefabs = 0;
+    for (Entity entity : saved->entities) {
+        const fs::path each = project->findPrefabPathFor(id, entity);
+        const auto found = paths.find(entity);
+        EXPECT_EQ(found != paths.end() ? found->second : fs::path(), each) << saved->scene->getEntityName(entity);
+        inPrefabs += each.empty() ? 0 : 1;
+    }
+    EXPECT_GT(inPrefabs, 0u);
+    EXPECT_LT(inPrefabs, saved->entities.size());
 }
 
 // The file is the scene as it was when the save started, whole: the worker only writes the text

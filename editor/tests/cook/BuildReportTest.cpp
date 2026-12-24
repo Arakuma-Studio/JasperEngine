@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -94,6 +95,42 @@ namespace {
         return text.str();
     }
 
+}
+
+// #1466: a .hdr that ships its display-encoded version and the one with the file's values is two rows of
+// one asset
+TEST(BuildReportTest, BothVersionsOfAFloatImageAreTheirImages) {
+    jasperengine::test::TempDir dir;
+    dir.write("project/raw/depth.hdr", std::string(500, 'x'));
+    dir.write("build/assets/je-cooked/desktop/e.ktx2", std::string(100, 'x'));
+    dir.write("build/assets/je-cooked/desktop/v.ktx2", std::string(200, 'x'));
+    dir.write("build/assets/je-cooked/desktop/index.json",
+              R"({"textures": {"raw/depth.hdr": {"file": "e.ktx2"}, "raw/depth.hdr?fileValues": {"file": "v.ktx2"}}})");
+    const auto cooked = BuildReport::cookedTextures(dir.path() / "build/assets", dir.path() / "project");
+    BuildReport report;
+    report.addTree(dir.path() / "build/assets", cooked, {}, "assets/");
+    std::map<std::string, BuildReportFile> bySource;
+    for (const BuildReportFile& file : report.files)
+        if (!file.source.empty()) bySource[file.source] = file;
+    ASSERT_EQ(bySource.size(), 2u);
+    ASSERT_TRUE(bySource.count("raw/depth.hdr") && bySource.count("raw/depth.hdr?fileValues"));
+    for (const auto& [source, file] : bySource) {
+        EXPECT_EQ(file.sourceBytes, 500u) << source;
+        EXPECT_EQ(BuildReport::sourceAsset(source), "raw/depth.hdr");
+    }
+    // a file whose entry names no asset ships its source's
+    BuildReport loaded;
+    for (BuildReportFile& file : report.files) file.asset = file.source.empty() ? "je-cooked/desktop/index.json" : "raw/depth.hdr";
+    ASSERT_TRUE(BuildReport::parse(report.toText(), loaded));
+    for (const BuildReportFile& file : loaded.files)
+        EXPECT_EQ(file.asset, file.source.empty() ? "je-cooked/desktop/index.json" : "raw/depth.hdr") << file.path;
+    // one version growing is that version's change
+    BuildReport grown = report;
+    for (BuildReportFile& file : grown.files)
+        if (file.source == "raw/depth.hdr?fileValues") file.bytes += 50;
+    const BuildReportDiff diff = compareBuildReports(report, grown);
+    ASSERT_EQ(diff.changes.size(), 1u);
+    EXPECT_EQ(diff.changes[0].key, "raw/depth.hdr?fileValues");
 }
 
 TEST(BuildReportTest, FullListAndOptionalKeys) {

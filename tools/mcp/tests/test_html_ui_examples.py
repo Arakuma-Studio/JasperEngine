@@ -43,6 +43,9 @@ UPDATE_GOLDEN = os.environ.get("JASPER_HTMLUI_UPDATE_GOLDEN") == "1"
 PROJECT_COPY = Path(".jasperengine") / "engine-api" / "html-ui-examples"
 LUA_DIR = "scripts"                      # the fixture's luaDir
 BACKGROUND = [0.09, 0.1, 0.13, 1.0]      # the test scenes' clear colour: the goldens' backdrop
+# the size the goldens were drawn at before they were scaled to GOLDEN_SIZE: text snaps to the view's own
+# pixels, so in the size the editor's layout leaves free it shifts whenever a toolbar changes its height
+VIEW_SIZE = "1377x775"
 GOLDEN_SIZE = (1280, 720)
 COMPARE_SIZE = (640, 360)
 CHANNEL_TOLERANCE = 24
@@ -705,7 +708,7 @@ def _make_tests(name: str) -> None:
     async def play_golden(ed: Editor):
         state = await ensure_scene(ed, name)
         before, after = STEPS[name]
-        await ed.call("configure_game_view", aspect="project", scale=1, maximize_on_play=True)
+        await ed.call("configure_game_view", resolution=VIEW_SIZE, scale=1, maximize_on_play=True)
         captures = []
         # These have no distinct reset assertion on replay; their second capture duplicates
         # the core font/readback oracles. Other examples leave distinct data to reset.

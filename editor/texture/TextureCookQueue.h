@@ -114,6 +114,7 @@ namespace jasperengine::editor {
     struct TextureBatchItem {
         std::string assetPath;
         TextureFamily family = TextureFamily::Desktop;
+        bool fileValues = false;        // the version with a float image's own values (TextureCookRequest::fileValues)
         TextureCookResult result;
         bool sourceOnly = false;        // nothing to cook (result.ok, no record)
     };

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AssetRefSchema.h"
+#include "asset/PathOnlyGuids.h"
 
 #include "Engine.h"
 #include "Scene.h"
@@ -373,17 +374,6 @@ namespace {
         return findRow(AssetRefSchema::documentFields(), scope, ComponentType::Transform, path);
     }
 
-    // The file a PathOnly field names: "" for a URL or an absolute path (no asset), the model of a
-    // "<model>#<clip>" (its clip in `clip`)
-    std::string pathOnlyFile(const std::string& value, const AssetRefField& row, AssetType& expected, std::string& clip) {
-        if (value.find("://") != std::string::npos || std::filesystem::path(value).is_absolute()) return std::string();
-        anim::SubClipReference sub;
-        if (row.expected != AssetType::AnimationClip || !anim::parseSubClipReference(value, sub)) return value;
-        expected = AssetType::Model;
-        clip = sub.clip;
-        return sub.model;
-    }
-
     // What a TypedPath beside `type` names: Unknown when it is no path
     AssetType typedPathType(const std::string& type) {
         return type == "image" ? AssetType::Texture : type == "font" ? AssetType::Font : AssetType::Unknown;
@@ -551,11 +541,12 @@ namespace {
         bool clipEntry(std::string& clip, std::string& guid, const AssetRefField& row, const std::string& field) {
             anim::SubClipReference sub;
             if (anim::parseSubClipReference(clip, sub)) {
-                // the model by path: its GUID has no place in the entry (empty for sub-clips)
+                // the entry's GUID is empty for a sub-clip: its model's is beside the path in the YAML only
                 AssetRef ref(sub.model);
                 if (!ref.isSet()) {
                     return false;
                 }
+                ref.guid = PathOnlyGuids::known(sub.model);
                 AssetRefSite where = site(row, field);
                 where.expected = AssetType::Model;
                 visitor(ref, where);
@@ -569,22 +560,24 @@ namespace {
             return prefab(clip, guid, row, field);
         }
 
-        // a path with no GUID: only a new path is written back
+        // a path with no GUID beside it in memory: only another file is written back, so the text an Animator
+        // override shares with its controller is not spelled anew on one side
         bool pathOnly(std::string& path, const AssetRefField& row, const std::string& field, AssetType expected) {
             AssetRefSite where = site(row, field);
             where.expected = expected;
             std::string clip;
-            AssetRef ref(pathOnlyFile(path, row, where.expected, clip));
+            AssetRef ref(PathOnlyGuids::fileOf(path, where.expected, clip));
             if (!ref.isSet()) {
                 return false;
             }
             const std::string before = ref.path;
+            ref.guid = PathOnlyGuids::known(before);
             visitor(ref, where);
-            if (ref.path == before) {
+            if (PathOnlyGuids::sameFile(ref.path, before)) {
                 return false;
             }
             changed = true;
-            path = clip.empty() || ref.path.empty() ? ref.path : anim::formatSubClipReference(ref.path, clip);
+            path = PathOnlyGuids::withFile(ref.path, clip);
             return true;
         }
 
@@ -995,6 +988,13 @@ namespace {
             found(row, AssetRef(frag, fragGuid), field, 1);
         }
 
+        void pathOnly(const AssetRefField& row, const std::string& value, const YAML::Node& parent, const std::string& key, const std::string& field, AssetType expected) {
+            std::string clip;
+            const std::string file = PathOnlyGuids::fileOf(value, expected, clip);
+            const Guid guid = file.empty() || !parent || key.empty() ? Guid() : Guid::parse(scalar(parent[key + "Guid"]));
+            found(row, AssetRef(file, guid), field, 0, AssetPathBase::Project, false, expected);
+        }
+
         void row(const AssetRefField& row, const YAML::Node& root) {
             walkPattern(root, row.path, std::string(), [&](const YAML::Node& value, const YAML::Node& parent, const std::string& key, const std::string& field) {
                 switch (row.shape) {
@@ -1051,23 +1051,20 @@ namespace {
                         break;
                     case AssetRefShape::PathOnly: {
                         AssetType expected = row.expected;
-                        std::string clip;
-                        found(row, AssetRef(pathOnlyFile(scalar(value), row, expected, clip)), field, 0, AssetPathBase::Project, false, expected);
+                        pathOnly(row, scalar(value), parent, key, field, expected);
                         break;
                     }
                     case AssetRefShape::TypedPath: {
                         AssetType expected = parent ? typedPathType(scalar(parent["type"])) : AssetType::Unknown;
-                        std::string clip;
-                        if (expected != AssetType::Unknown) {
-                            found(row, AssetRef(pathOnlyFile(scalar(value), row, expected, clip)), field, 0, AssetPathBase::Project, false, expected);
-                        }
+                        if (expected != AssetType::Unknown) pathOnly(row, scalar(value), parent, key, field, expected);
                         break;
                     }
                     case AssetRefShape::ClipEntry: {
                         const std::string clip = value.IsMap() ? scalar(value["clip"]) : scalar(value);
                         anim::SubClipReference sub;
                         if (anim::parseSubClipReference(clip, sub)) {
-                            found(row, AssetRef(sub.model), field, 0, AssetPathBase::Project, false, AssetType::Model);
+                            const Guid model = value.IsMap() ? Guid::parse(scalar(value["clipGuid"])) : Guid();
+                            found(row, AssetRef(sub.model, model), field, 0, AssetPathBase::Project, false, AssetType::Model);
                         } else {
                             found(row, AssetRef(clip, value.IsMap() ? Guid::parse(scalar(value["guid"])) : Guid()), field);
                         }

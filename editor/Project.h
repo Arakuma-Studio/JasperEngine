@@ -1605,7 +1605,7 @@ namespace jasperengine::editor{
         class EditorAssetResolver : public AssetMap::Resolver {
         public:
             explicit EditorAssetResolver(const Project* project) : project(project) {}
-            ~EditorAssetResolver() override { AssetMap::setResolver(nullptr); }
+            ~EditorAssetResolver() override;
             bool findPath(const Guid& guid, std::string& path, AssetType& type) const override;
             Guid findGuid(const std::string& path) const override;
         private:
@@ -1621,6 +1621,10 @@ namespace jasperengine::editor{
         // editor: the references in memory follow the GUIDs, documents and players reload; a
         // moved model: the sub-clip entries taken from it name it again
         void applyClipAssetChanges(const std::vector<AssetDatabase::Change>& changes);
+        // the clips, masks and models renamed while the project was closed: the controllers and montages naming
+        // them get the new path, as when it happens with the project open. An Animator's override finds the clip
+        // it replaces by the controller's text, so both have to say the same
+        void relinkAnimatorFiles(const std::vector<AssetDatabase::Change>& moves);
         // The in-memory part of a prefab rename or move (a file or a directory): prefab assets,
         // scene and prefab PrefabComponents, scene prefab lists and the standalone list
         void remapPrefabPathsInMemory(const fs::path& oldRelative, const fs::path& newRelative);
@@ -1830,7 +1834,7 @@ namespace jasperengine::editor{
         // Its file holds it now: not modified, stamped (savedAt), and its history learns it
         // (CommandHistory::markSaved, on the main thread): an undo of a step in the file leaves it
         // modified
-        // savedAt: the save's stamp, taken when its text was made (0: now)
+        // savedAt: the save's stamp, taken when it was encoded (0: now)
         void markSceneSaved(SceneProject* sceneProject, uint64_t savedAt = 0);
         bool saveSceneForPlayStartup(SceneProject* sceneProject);
         bool writeSceneToPath(uint32_t sceneId, const std::filesystem::path& path, bool stopTransientPreviews = true,
@@ -1965,6 +1969,15 @@ namespace jasperengine::editor{
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
         void cookWhatSavesLeft(bool discardPrefabs);
+        // What a cook of a scene from its file reads, as one number: equal numbers, equal cooked files.
+        // 0 when that cannot be told (the file list not vouched for, Excluded Folders, an assets or Lua
+        // folder outside the project). Main thread
+        uint64_t cookInputs();
+        // cookInputs() when prepareScriptBuild last cooked each open scene (by scene id) and the build's
+        // prefabs: equal now, their cooked files are current (#1489). A write of such a file by anything
+        // else drops its entry. Of this session alone: the first script build cooks every open scene
+        std::map<uint32_t, uint64_t> scriptBuildCooks;
+        uint64_t scriptBuildPrefabs = 0;
         // The prefabs a cook read with changes their files did not have (their own cooked files and those
         // of the scenes that use them hold them): until the prefab is saved, whether the changes stay
         // or are undone. The session's end reads what their files hold and adds the scenes to cook
@@ -2131,7 +2144,8 @@ namespace jasperengine::editor{
         void updateSceneCppScripts(SceneProject* sceneProject);
         // Writes what a C++ build of the scripts needs (scene and prefab sources, the generated
         // CMakeLists.txt), as Play does before it builds, without playing: the C++ script lists
-        // of the loaded scenes are collected again first. Returns the scripts the build compiles.
+        // of the loaded scenes are collected again first. An open scene is cooked again only when
+        // something its cook reads changed. Returns the scripts the build compiles.
         // Main thread, not while playing (MCP compile_scripts).
         std::vector<SceneScriptSource> prepareScriptBuild();
 
