@@ -5636,13 +5636,14 @@ bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, Sh
     bindings.slotFSHeightFog = shaderData.getUniformBlockIndexByName("u_fs_heightFog");
 
     // the textures the manifest declares, else (a shader without one) the ones set by name
-    auto addTexture = [&](const std::string& uniform, int fallback){
+    auto addTexture = [&](const std::string& uniform, int fallback, bool fileValues){
         const std::pair<int, int> slot = shaderData.getTextureIndexByName(uniform);
         if (slot.first == -1)
             return;
         ShaderTextureSlot textureSlot;
         textureSlot.slot = slot;
         textureSlot.fallback = fallback;
+        textureSlot.fileValues = fileValues;
         for (const ShaderStage& stage : shaderData.stages){
             for (const ShaderTexture& texture : stage.textures){
                 if (texture.name == uniform)
@@ -5659,10 +5660,10 @@ bool RenderSystem::loadShaderLibraryBindings(ShaderLibraryBindings& bindings, Sh
     };
     if (manifest){
         for (const ShaderManifestTexture& texture : manifest->textures)
-            addTexture(texture.uniform, static_cast<int>(texture.getDefault(enabledFeatures)));
+            addTexture(texture.uniform, static_cast<int>(texture.getDefault(enabledFeatures)), texture.readsFileValues());
     }else{
         for (const auto& texture : textures)
-            addTexture(texture.first, static_cast<int>(ShaderTextureDefault::WHITE));
+            addTexture(texture.first, static_cast<int>(ShaderTextureDefault::WHITE), false);
     }
     // the @palette slots of the variant's features (a feature off makes none: no texture, no work)
     if (manifest){
@@ -5767,6 +5768,7 @@ bool RenderSystem::bindShaderTextures(const ShaderLibraryBindings& bindings, Obj
         TextureRender* textureRender = fallback;
         if (textureSlot.source >= 0 && textureSlot.source < (int)textures.size()){
             Texture& texture = textures[textureSlot.source].second;
+            texture.setFileValues(textureSlot.fileValues);
             // (one naming a file that failed too: another load of it may have made its GPU
             // texture, or a stand-in is noted for a later binding)
             if (!texture.empty() || !texture.getId().empty()){

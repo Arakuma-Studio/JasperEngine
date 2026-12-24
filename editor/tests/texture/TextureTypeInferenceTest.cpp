@@ -84,7 +84,7 @@ TEST(TextureTypeInference, ComponentSlots){
 TEST(TextureTypeInference, SpritesFromTheirEntity){
     TextureTypeInference::EdgeContext context;
     const std::string sprite = Catalog::getComponentName(ComponentType::SpriteComponent, true);
-    context.componentsOf = [sprite](const Guid&, uint64_t entity){
+    context.componentsOf = [sprite](const DepEdge&, uint64_t entity){
         return entity == 7 ? std::set<std::string>{"Transform", "MeshComponent", sprite} : std::set<std::string>{"MeshComponent"};
     };
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:7/MeshComponent.submeshes[0].material.baseColorTexture", context), TextureSlot::Sprite));
@@ -96,7 +96,7 @@ TEST(TextureTypeInference, SpritesFromTheirEntity){
 TEST(TextureTypeInference, ASpritesOtherTexturesAreNotSprites){
     TextureTypeInference::EdgeContext context;
     const std::string sprite = Catalog::getComponentName(ComponentType::SpriteComponent, true);
-    context.componentsOf = [sprite](const Guid&, uint64_t){ return std::set<std::string>{"transform", "mesh", sprite}; };
+    context.componentsOf = [sprite](const DepEdge&, uint64_t){ return std::set<std::string>{"transform", "mesh", sprite}; };
     context.shaderTextureKind = [](const DepEdge&, const std::string& uniform){
         if (uniform == "u_noise") return std::vector<TextureSlot>{TextureSlot::LinearData};
         if (uniform == "u_ramp") return std::vector<TextureSlot>{TextureSlot::Sprite};
@@ -123,7 +123,7 @@ TEST(TextureTypeInference, ASpritesOtherTexturesAreNotSprites){
 // cook them as data the GPU alone reads
 TEST(TextureTypeInference, RuntimeEditedTerrainBlendMapsStayReadable){
     TextureTypeInference::EdgeContext context;
-    context.componentsOf = [](const Guid&, uint64_t entity){
+    context.componentsOf = [](const DepEdge&, uint64_t entity){
         return entity == 3 ? std::set<std::string>{"TerrainComponent", TextureTypeInference::TERRAIN_RUNTIME_EDITS_MARK}
                            : std::set<std::string>{"TerrainComponent"};
     };
@@ -218,29 +218,50 @@ TEST(TextureTypeInference, SupersededInferencesOnly){
 }
 
 // what a manifest's @texture line says: a normal default a normal map, a ramp default a sprite
-// strip, `linear` data (sRGB off, #91), anything else colour; `cube` and `lookup` (a palette read
-// texel by texel, #340) add theirs
+// strip, `linear` data (sRGB off, #91; a float image's own values, #1466), anything else colour;
+// `cube` and `lookup` (a palette read texel by texel, #340) add theirs
 TEST(TextureTypeInference, ManifestTextureSlots){
     using Slots = std::vector<TextureSlot>;
     ShaderManifestTexture texture;
     EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), Slots{TextureSlot::Color});
     texture.linear = true;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), Slots{TextureSlot::LinearData});
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::LinearData, TextureSlot::FileValues}));
     texture.lookup = true;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::LinearData, TextureSlot::Lookup}));
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::LinearData, TextureSlot::FileValues, TextureSlot::Lookup}));
     texture.cube = true;
     texture.lookup = false;
     texture.defaultTexture = ShaderTextureDefault::NORMAL;
     EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::Normal, TextureSlot::Cube}));
     texture.cube = false;
     texture.defaultTexture = ShaderTextureDefault::RAMP_GREY;
-    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), Slots{TextureSlot::Sprite});
+    EXPECT_EQ(TextureTypeInference::manifestTextureSlots(texture), (Slots{TextureSlot::Sprite, TextureSlot::FileValues}));
 
     const std::string where = "MeshComponent.submeshes[0].material.shaderTextures{u_timeTexture}";
     const TextureInference data = TextureTypeInference::fromUses({{TextureSlot::LinearData, where}}, "timing.png");
     EXPECT_EQ(data.type, TextureImportType::Default);
     EXPECT_TRUE(data.linear) << data.reason;
     EXPECT_EQ(TextureTypeInference::inferredSettings(data).srgb, std::optional<bool>(false));
+}
+
+// #1466: the version of a float image each reference reads. Only a shader's `linear` slot takes the file's
+// values; the engine's own linear slots, and every use there is no reference for, take the encoded ones
+TEST(TextureTypeInference, AFloatImagesUsesSayWhichVersionsItNeeds){
+    using U = TextureReferenceUse;
+    const std::vector<U> data = {U{TextureSlot::LinearData, "raw"}, U{TextureSlot::FileValues, "raw"}};
+    const U colour{TextureSlot::Color, "sky"}, metallic{TextureSlot::LinearData, "metal"};
+    const struct { const char* what; std::vector<U> uses; const char* file; bool fileValues, encoded; } cases[] = {
+        {"no reference", {}, "a.exr", false, true},
+        {"a colour slot", {colour}, "a.hdr", false, true},
+        {"the engine's linear slot", {metallic}, "a.exr", false, true},
+        {"a shader's linear slot", data, "a.EXR", true, false},
+        {"both", {data[0], data[1], colour}, "a.hdr", true, true},
+        {"an 8-bit image has one version", data, "a.png", false, true},
+    };
+    for (const auto& c : cases){
+        const TextureInference r = TextureTypeInference::fromUses(c.uses, c.file);
+        EXPECT_EQ(r.needsFileValues, c.fileValues) << c.what;
+        EXPECT_EQ(r.needsEncoded, c.encoded) << c.what;
+    }
 }
 
 // a palette or lookup table a shader reads texel by texel imports lossless, unmipmapped and not

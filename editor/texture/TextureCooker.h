@@ -70,6 +70,9 @@ namespace jasperengine::editor {
         // a face of a six-file cube (Skybox, Reflection Probe): the GPU format as the settings say,
         // plus the <= 256 px RGBA8 copy IBL reads on the CPU
         bool cpuCopy = false;
+        // the version of a float image that keeps the file's values, for the shaders that read it as data
+        // (TextureProcessing::fileValues); an image that is not float cooks as without it
+        bool fileValues = false;
         // optional (S46 R33)
         TextureCookStep step;
         // the editor's own preview of the family under Preferences > Uncompressed Desktop Previews:

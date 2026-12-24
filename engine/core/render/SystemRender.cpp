@@ -416,6 +416,10 @@ void SystemRender::scheduleCleanupAfterQueue(void (*cleanupFunc)(void* cleanupDa
         SokolSystem::scheduleCleanup(cleanupFunc, cleanupData, 0);
 }
 
+void SystemRender::scheduleCleanupLater(void (*cleanupFunc)(void* cleanupData), void* cleanupData){
+    SokolSystem::scheduleCleanup(cleanupFunc, cleanupData, 0);
+}
+
 void SystemRender::addQueueCommand(void (*custom_cb)(void* custom_data), void* custom_data){
     if (Engine::isAsyncThread()){
         SokolSystem::addQueueCommand(custom_cb, custom_data);

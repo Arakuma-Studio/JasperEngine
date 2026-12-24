@@ -296,7 +296,8 @@ std::string CookedTextures::normalize(const std::string& path){
         if (i) out += '/';
         out += parts[i];
     }
-    return out;
+    // the version with the file's values is an entry of its own
+    return TextureData::isFileValuesPath(path) && !out.empty() ? TextureData::buildFileValuesPath(out) : out;
 }
 
 void CookedTextures::reset(){

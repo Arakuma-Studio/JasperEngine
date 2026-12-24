@@ -17,6 +17,7 @@
 #include "object/Model.h"
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
+#include "pool/TextureDataPool.h"
 #include "render/BufferRender.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
@@ -178,6 +179,9 @@ TEST(ShaderPoolThreadsGpu, APreviewLoadsWhileTheMainThreadFreesGpuObjectsOutside
         ~LeavesNoShaders(){
             GpuEnvironment::drawFrames(2);
             ShaderPool::clearUnused();
+            // the scenes share the model's pixels: one that went while an image another had freed was
+            // made again leaves that load, which no frame claims
+            TextureDataPool::clearUnused();
         }
     } leavesNoShaders;
     Scene scene;

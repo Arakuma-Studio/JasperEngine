@@ -25,6 +25,7 @@
 #include "command/CommandHistory.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
+#include "util/FloatImage.h"
 #include "util/PngWriter.h"
 #include "util/ProjectFileWrites.h"
 
@@ -42,6 +43,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -117,6 +119,51 @@ TEST(ProjectTextureSources, LeavesExrOutOfExport) {
     const std::vector<std::string> sources = projectTextureSources(*h.project, true);
     EXPECT_NE(std::find(sources.begin(), sources.end(), "listed.png"), sources.end());
     EXPECT_EQ(std::find(sources.begin(), sources.end(), "source.exr"), sources.end());
+}
+
+// A game cannot read an .exr: one that something shows, that a script names or that Always Include names ships
+// cooked. One nothing names stays out, also when it cannot be read
+TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "exr" / "Editor");
+    fs::create_directories(assets / "exr" / "sky");
+    FloatImage image;
+    image.width = image.height = 4;
+    image.rgba.assign(4 * 4 * 4, 0.25f);
+    std::string error;
+    for (const char* name : {"shown.exr", "KEPT.EXR", "unused.exr", "script.exr", "data.exr", "page.exr", "tool.exr", "sky/day.exr"}) ASSERT_TRUE(writeExr((assets / "exr" / name).string(), image, true, &error)) << error;
+    std::ofstream(assets / "exr" / "broken.exr", std::ios::binary) << "exr";
+    std::ofstream(assets / "exr" / "glow.material") << "formatVersion: 1\nbaseColorTexture: {textureType: 2D, source: path, path: exr/shown.exr}\n";
+    std::ofstream(assets / "exr" / "show.lua") << "local t = Texture(\"exr/script.exr\")\nlocal s = Texture(\"/exr/sky/\" .. name .. \".exr\")\n";
+    std::ofstream(assets / "exr" / "list.json") << "{\"image\": \"exr/data.exr\"}";
+    std::ofstream(assets / "exr" / "page.html") << "<html><body><script type=\"text/lua\">local p = Texture(\"exr/page.exr\")</script></body></html>";
+    std::ofstream(assets / "exr" / "Editor" / "tool.lua") << "---@menu Tools/Exr\nlocal t = Texture(\"exr/tool.exr\")\n";
+    const AssetStrippingSettings stripping = h.project->getAssetStripping();
+    AssetStrippingSettings keep = stripping;
+    keep.alwaysInclude = {"assets/exr/KEPT.EXR"};
+    h.project->setAssetStripping(keep);
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+    std::map<std::string, TextureCookInputs> all, inputs;
+    EXPECT_TRUE(TextureExport::gather(*h.project, all, error)) << error;
+    std::set<std::string> gathered;
+    for (const auto& [path, in] : all) {
+        if (path.rfind("exr/", 0) != 0) continue;
+        gathered.insert(path);
+        inputs.emplace(path, in);
+    }
+    EXPECT_EQ(gathered, (std::set<std::string>{"exr/shown.exr", "exr/KEPT.EXR", "exr/script.exr", "exr/data.exr", "exr/page.exr", "exr/sky/day.exr"}));
+    const fs::path out = h.root / "export-exr" / "assets";
+    const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
+    EXPECT_TRUE(result.ok) << result.error;
+    const std::string index = projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json");
+    EXPECT_NE(index.find("exr/shown.exr"), std::string::npos) << index;
+    h.project->setAssetStripping(stripping);
+    fs::remove_all(assets / "exr");
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
 }
 
 // `check` (#1487): an edit before #1465 stored an HDR image's settings with no type, which reads as `default`,
@@ -202,6 +249,58 @@ TEST(ProjectTextureSources, CooksTiffAndPsbAndRefusesTheirSourceReaders) {
     EXPECT_NE(error.find("photo.tif"), std::string::npos) << error;
     EXPECT_NE(error.find("menu.html"), std::string::npos) << "names the reader: " << error;
     fs::remove(assets / "menu.html");
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+}
+
+// #1466: a build ships the versions of a float image its references read: the file's values for a
+// shader's `linear` slot, the display-encoded ones for the others, both for what nothing shows the use of
+// (a script's image) once a shader of the project has such a slot
+TEST(ProjectTextureSources, ShipsTheVersionsOfAFloatImageItsUsesRead) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "float");
+    for (const char* name : {"data", "shared", "sky", "script"}) {
+        std::string bytes = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 4 +X 4\n";
+        for (int i = 0; i < 16; i++) bytes += std::string("\x10\x80\x00\x82", 4);
+        std::ofstream(assets / "float" / (std::string(name) + ".hdr"), std::ios::binary) << bytes << name;
+    }
+    std::ofstream(assets / "sky.material") << "formatVersion: 1\nbaseColorTexture: {textureType: 2D, source: path, path: float/sky.hdr}\n"
+                                              "emissiveTexture: {textureType: 2D, source: path, path: float/shared.hdr}\n";
+    auto shipped = [&](const char* folder) {
+        h.project->refreshAssetDatabase(true);
+        h.project->getAssetIndex().waitUntilReady();
+        std::map<std::string, TextureCookInputs> all, inputs;
+        std::string error;
+        EXPECT_TRUE(TextureExport::gather(*h.project, all, error)) << error;
+        for (auto& [path, in] : all)
+            if (path.rfind("float/", 0) == 0) inputs.emplace(path, std::move(in));
+        const fs::path out = h.root / folder / "assets";
+        const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
+        EXPECT_TRUE(result.ok) << result.error;
+        const nlohmann::json index = nlohmann::json::parse(
+            projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json"), nullptr, false);
+        std::set<std::string> names;
+        for (const auto& [source, value] : index["textures"].items()) names.insert(source);
+        EXPECT_EQ(result.cookedSources, (std::set<std::string>{"float/data.hdr", "float/shared.hdr", "float/sky.hdr", "float/script.hdr"}));
+        return names;
+    };
+    EXPECT_EQ(shipped("export-float-before"), (std::set<std::string>{"float/data.hdr", "float/shared.hdr", "float/sky.hdr", "float/script.hdr"}))
+        << "no shader reads file values: what every build shipped";
+
+    std::ofstream(assets / "raw.frag") << "#version 450\n// @shader mesh\n// @name \"Raw\"\n// @category \"Test\"\n// @lighting none\n"
+                                          "// @texture u_tex white linear\n";
+    std::ofstream(assets / "raw.vert") << "#version 450\n";
+    std::ofstream(assets / "raw.material") << "formatVersion: 1\nshader: raw\nshaderTextures:\n"
+                                              "  u_tex: {textureType: 2D, source: path, path: float/data.hdr}\n";
+    std::ofstream(assets / "raw2.material") << "formatVersion: 1\nshader: raw\nshaderTextures:\n"
+                                               "  u_tex: {textureType: 2D, source: path, path: float/shared.hdr}\n";
+    EXPECT_EQ(shipped("export-float"),
+              (std::set<std::string>{"float/data.hdr?fileValues", "float/shared.hdr", "float/shared.hdr?fileValues", "float/sky.hdr",
+                                     "float/script.hdr", "float/script.hdr?fileValues"}));
+    for (const char* file : {"raw.frag", "raw.vert", "raw.material", "raw2.material", "sky.material"}) fs::remove(assets / file);
+    fs::remove_all(assets / "float");
     h.project->refreshAssetDatabase(true);
     h.project->getAssetIndex().waitUntilReady();
 }

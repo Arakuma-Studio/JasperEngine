@@ -47,7 +47,31 @@ bool TextureData::hasSvgExtension(const char* filename) {
 
 static const std::string SVG_SCALE_MARKER = "?svgScale=";
 
+static const std::string FILE_VALUES_MARKER = "?fileValues";
+
+bool TextureData::isFloatImagePath(const std::string& path) {
+    const size_t dot = path.find_last_of("./\\");
+    if (dot == std::string::npos || path[dot] != '.') {
+        return false;
+    }
+    std::string extension = path.substr(dot);
+    std::transform(extension.begin(), extension.end(), extension.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return extension == ".hdr" || extension == ".exr";
+}
+
+std::string TextureData::buildFileValuesPath(const std::string& cleanPath) {
+    return cleanPath + FILE_VALUES_MARKER;
+}
+
+bool TextureData::isFileValuesPath(const std::string& path) {
+    return path.ends_with(FILE_VALUES_MARKER);
+}
+
 std::string TextureData::parseSvgScalePath(const std::string& path, float* outScale) {
+    if (isFileValuesPath(path)) {
+        return path.substr(0, path.size() - FILE_VALUES_MARKER.size());
+    }
     const size_t pos = path.find(SVG_SCALE_MARKER);
     if (pos == std::string::npos) {
         return path;

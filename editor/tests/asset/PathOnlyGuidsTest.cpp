@@ -16,7 +16,9 @@
 #include "animation/AnimatorAssetIO.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetOps.h"
+#include "asset/AssetMap.h"
 #include "asset/MissingAssetTracker.h"
+#include "asset/PathOnlyGuids.h"
 #include "command/CommandHandle.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
@@ -425,6 +427,24 @@ TEST_F(PathOnlyGuids, AModelsClipOfAnAnimationPlayerFollowsItsModel) {
     EXPECT_EQ(loaded.clips[0].clip, "models/villain.gltf#Walk");
     EXPECT_EQ(loaded.clips[0].guid, "");
     EXPECT_EQ(loaded.clips[1].clip, "anim/Run.anim");
+}
+
+// One project's GUIDs are not the next one's, also when it goes without a switch to another
+TEST_F(PathOnlyGuids, AProjectThatGoesTakesItsGuids) {
+    save();
+    EXPECT_EQ(editor::PathOnlyGuids::known("anim/Fast.anim").str(), FAST_GUID);
+    project.reset();
+    EXPECT_TRUE(editor::PathOnlyGuids::known("anim/Fast.anim").isNull());
+}
+
+// An export with a Build Profile makes one and lets it go
+TEST_F(PathOnlyGuids, ASettingsSnapshotThatGoesLeavesTheOpenProjectsFiles) {
+    save();
+    Project::makeSettingsSnapshot(*project).reset();
+    EXPECT_NE(AssetMap::getResolver(), nullptr) << "the open project answers for its files";
+    EXPECT_EQ(editor::PathOnlyGuids::known("anim/Fast.anim").str(), FAST_GUID);
+    EXPECT_EQ(editor::PathOnlyGuids::forValue("anim/hero.controller", AssetType::AnimatorController).str(),
+              project->getAssetDatabase().getGuid("assets/anim/hero.controller")) << "a path no file or component had yet";
 }
 
 // A build of a scene nobody opened since the rename: what ships, what is missing and what the game plays all
