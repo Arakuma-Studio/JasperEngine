@@ -61,6 +61,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -343,6 +344,12 @@ const char* recoveryName(RecoveryChoice choice) {
     return "keep";
 }
 
+// Its tab takes the focus too: a focused Scene view selects its own scene every frame
+void selectSceneTab(const CallPtr& call, uint32_t sceneId) {
+    call->ctx().project()->setSelectedSceneId(sceneId);
+    if (SceneWindow* window = call->ctx().sceneWindow()) window->requestPlayFocus(sceneId);
+}
+
 void openSceneTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
@@ -420,7 +427,7 @@ void openSceneTool(const CallPtr& call) {
                     call->fail("The scene is gone.");
                     return;
                 }
-                project->setSelectedSceneId(current->id);
+                selectSceneTab(call, current->id);
                 Json data{{"scene", sceneInfo(project, *current)}, {"recovery", recoveryJson(outcome, recoveryName(outcome.applied))},
                           {"load_report", loadReportSummary(current->loadReport, findPreservedStore(current->scene))}};
                 if (diskChange) data["disk_change"] = diskChange;
@@ -501,9 +508,7 @@ void selectSceneTool(const CallPtr& call) {
         call->fail(McpRefs::notOpenError(call->ctx().project(), *scene));
         return;
     }
-    project->setSelectedSceneId(scene->id);
-    // its tab takes the focus too: a focused Scene view selects its own scene every frame
-    if (SceneWindow* window = call->ctx().sceneWindow()) window->requestPlayFocus(scene->id);
+    selectSceneTab(call, scene->id);
     call->ok("Selected scene " + std::to_string(scene->id) + " \"" + scene->name + "\".", Json{{"scene", sceneInfo(project, *scene)}});
 }
 
@@ -573,16 +578,35 @@ void saveSceneTool(const CallPtr& call) {
                 else failed.push_back(Json{{"path", FileUtils::pathToGenericUtf8(key)}, {"error", "the prefab could not be written (read_console)"}});
             }
         }
+        auto readOlderFile = [&](const SceneProject& scene) {
+            return migrated && !project->isPrefabStage(scene.id) &&
+                   (scene.loadReport.versionRead < scene.loadReport.versionCurrent || scene.loadReport.repaired);
+        };
+        std::set<uint32_t> notRead;
+        if (migrated) {
+            // an open one without edits is written only to upgrade its file: from the file as it is
+            // now, not from the older one another program replaced since
+            std::vector<uint32_t> replaced;
+            for (SceneProject* scene : project->getScenesAndPrefabStages()) {
+                if (!scene->scene || scene->filepath.empty() || scene->diskSha1.empty() || !readOlderFile(*scene) ||
+                    project->hasSceneUnsavedChanges(scene->id)) continue;
+                if (DocumentFiles::fileSha1(project->getProjectPath() / scene->filepath) != scene->diskSha1) replaced.push_back(scene->id);
+            }
+            for (const uint32_t id : replaced) {
+                const std::string name = project->getScene(id)->name;
+                if (HotReloadService::get().reloadFromDiskNow(id, error)) continue;
+                notRead.insert(id);
+                failed.push_back(Json{{"id", id}, {"name", name}, {"error", error}});
+            }
+        }
         for (SceneProject* scene : project->getScenesAndPrefabStages()) {
-            if (!scene->scene) continue;
+            if (!scene->scene || notRead.count(scene->id)) continue;
             // listed changed or not: an untitled scene is lost when the editor closes
             if (scene->filepath.empty() && !project->isPrefabStage(scene->id) && !project->isPlayRuntimeScene(scene->id)) {
                 skipped.push_back(Json{{"id", scene->id}, {"name", scene->name}, {"reason", "never saved: save_scene with a path"}});
                 continue;
             }
-            const bool readOlder = migrated && !project->isPrefabStage(scene->id) &&
-                                   (scene->loadReport.versionRead < scene->loadReport.versionCurrent || scene->loadReport.repaired);
-            if (!project->hasSceneUnsavedChanges(scene->id) && !readOlder) continue;
+            if (!project->hasSceneUnsavedChanges(scene->id) && !readOlderFile(*scene)) continue;
             const uint32_t id = scene->id;
             const std::string name = scene->name;
             SaveResult result = SaveResult::Failed;
@@ -601,12 +625,19 @@ void saveSceneTool(const CallPtr& call) {
         }
         Json data = {{"saved", saved}, {"skipped", skipped}, {"failed", failed}, {"refused", refused}};
         if (migrated) data["prefabs_upgraded"] = upgradedPrefabs;
-        const std::string text = "Saved " + std::to_string(saved.size()) + " scene(s)" +
+        std::string text = "Saved " + std::to_string(saved.size()) + " scene(s)" +
             (migrated ? " and " + std::to_string(upgradedPrefabs.size()) + " prefab(s) read in an older format" : std::string()) +
             (skipped.empty() ? std::string() : ", skipped " + std::to_string(skipped.size()) + " untitled") +
             (failed.empty() ? std::string() : ", " + std::to_string(failed.size()) + " failed") +
             (refused.empty() ? std::string() : ", refused " + std::to_string(refused.size()) +
                 " that did not load completely (allow_data_loss=true writes them anyway)") + ".";
+        // which and why: a client may show the text alone
+        constexpr size_t mostNamed = 5;
+        for (size_t i = 0; i < std::min(failed.size(), mostNamed); i++) {
+            const Json& item = failed[i];
+            text += "\nNot saved: " + item.value("name", item.value("path", std::string())) + ": " + item.value("error", std::string());
+        }
+        if (failed.size() > mostNamed) text += "\nAnd " + std::to_string(failed.size() - mostNamed) + " more (failed).";
         if (!refused.empty()) data["code"] = "degraded_document";
         if (!failed.empty() || !refused.empty()) call->fail(text, data);
         else call->ok(text, data);

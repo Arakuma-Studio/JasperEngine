@@ -25,6 +25,7 @@
 		45F735ED74F3B4FEB0B3C0D2 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6755ADE52797F7231ACF0C63 /* Foundation.framework */; };
 		DB3A2836D7EC855EE8BCD4BD /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5D34F0EA05C640D7B462DD88 /* CoreMotion.framework */; };
 		A1C47E20B3D5469F8E7A1B03 /* CoreVideo.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1C47E20B3D5469F8E7A1B04 /* CoreVideo.framework */; };
+		A1C47E20B3D5469F8E7A1B05 /* Network.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1C47E20B3D5469F8E7A1B06 /* Network.framework */; };
 		A1C47E20B3D5469F8E7A1B01 /* CoreMedia.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1C47E20B3D5469F8E7A1B02 /* CoreMedia.framework */; };
 /* End PBXBuildFile section */
 
@@ -49,6 +50,7 @@
 		6755ADE52797F7231ACF0C63 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		5D34F0EA05C640D7B462DD88 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
 		A1C47E20B3D5469F8E7A1B04 /* CoreVideo.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreVideo.framework; path = System/Library/Frameworks/CoreVideo.framework; sourceTree = SDKROOT; };
+		A1C47E20B3D5469F8E7A1B06 /* Network.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Network.framework; path = System/Library/Frameworks/Network.framework; sourceTree = SDKROOT; };
 		A1C47E20B3D5469F8E7A1B02 /* CoreMedia.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMedia.framework; path = System/Library/Frameworks/CoreMedia.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -69,6 +71,7 @@
 				45F735ED74F3B4FEB0B3C0D2 /* Foundation.framework in Frameworks */,
 				DB3A2836D7EC855EE8BCD4BD /* CoreMotion.framework in Frameworks */,
 				A1C47E20B3D5469F8E7A1B03 /* CoreVideo.framework in Frameworks */,
+				A1C47E20B3D5469F8E7A1B05 /* Network.framework in Frameworks */,
 				A1C47E20B3D5469F8E7A1B01 /* CoreMedia.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -106,6 +109,7 @@
 				6755ADE52797F7231ACF0C63 /* Foundation.framework */,
 				5D34F0EA05C640D7B462DD88 /* CoreMotion.framework */,
 				A1C47E20B3D5469F8E7A1B04 /* CoreVideo.framework */,
+				A1C47E20B3D5469F8E7A1B06 /* Network.framework */,
 				A1C47E20B3D5469F8E7A1B02 /* CoreMedia.framework */,
 			);
 			name = Frameworks;

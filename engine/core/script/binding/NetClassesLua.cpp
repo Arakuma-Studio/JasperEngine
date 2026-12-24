@@ -15,10 +15,13 @@
 #include "script/AsyncOwner.h"
 #include "script/LuaJson.h"
 #include "script/binding/NetClassesLua.h"
+#include "script/binding/NetLuaValues.h"
 #include "texture/TextureData.h"
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -76,6 +79,7 @@ HttpState HttpRequestLua::getState() const{ return handle ? handle->state() : Ht
 float HttpRequestLua::getProgress() const{ return handle ? handle->progress() : -1.0f; }
 uint64_t HttpRequestLua::getBytesReceived() const{ return handle ? handle->bytesReceived() : 0; }
 int64_t HttpRequestLua::getBytesTotal() const{ return handle ? handle->bytesTotal() : -1; }
+int HttpRequestLua::getAttempts() const{ return handle ? handle->attempts() : 0; }
 bool HttpRequestLua::isDone() const{ return !handle || handle->isDone(); }
 void HttpRequestLua::cancel(){ if (handle) handle->cancel(); }
 
@@ -89,8 +93,16 @@ bool HttpResponseLua::getRedirected() const{ return response && response->redire
 std::string HttpResponseLua::getFile() const{ return response ? response->filePath : std::string(); }
 double HttpResponseLua::getElapsed() const{ return response ? response->elapsed : 0.0; }
 uint64_t HttpResponseLua::getBytesReceived() const{ return response ? response->bytesReceived : 0; }
+int HttpResponseLua::getAttempts() const{ return response ? response->attempts : 0; }
 
 #ifndef DISABLE_LUA_BINDINGS
+std::shared_ptr<HttpCookieJar> netlua::readCookieJar(lua_State* L, int index){
+    if (!luabridge::isInstance<HttpCookieJar>(L, index)) return {};
+    auto jar = luabridge::get<HttpCookieJar*>(L, index);
+    if (!jar || !jar.value()) return {};
+    return jar.value()->shared_from_this();
+}
+
 namespace {
 
     // Lua is built as C: lua_error longjmps over C++ destructors. The *Impl functions return
@@ -111,91 +123,9 @@ namespace {
         return lua_type(L, index) == LUA_TNONE || lua_type(L, index) == LUA_TNIL;
     }
 
-    std::string luaString(lua_State* L, int index){
-        size_t n = 0;
-        const char* s = lua_tolstring(L, index, &n);
-        return s ? std::string(s, n) : std::string();
-    }
-
-    // a string, a number (as Lua prints it) or a boolean as text
-    bool scalarText(lua_State* L, int index, std::string& out){
-        switch (lua_type(L, index)){
-            case LUA_TSTRING:
-                out = luaString(L, index);
-                return true;
-            case LUA_TNUMBER:
-                if (lua_isinteger(L, index)){
-                    out = std::to_string((long long)lua_tointeger(L, index));
-                } else {
-                    lua_pushvalue(L, index);
-                    out = luaString(L, -1);
-                    lua_pop(L, 1);
-                }
-                return true;
-            case LUA_TBOOLEAN:
-                out = lua_toboolean(L, index) ? "true" : "false";
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    // name -> scalar pairs of a table, sorted by name (determinism)
-    bool scalarPairs(lua_State* L, int index, const std::string& what, HttpHeaders& out, std::string& error){
-        index = lua_absindex(L, index);
-        out.clear();
-        lua_pushnil(L);
-        while (lua_next(L, index) != 0){
-            if (lua_type(L, -2) != LUA_TSTRING){
-                lua_pop(L, 2);
-                error = what + " keys must be strings";
-                return false;
-            }
-            std::string value;
-            if (!scalarText(L, -1, value)){
-                error = what + "." + luaString(L, -2) + " must be a string, a number or a boolean, got " + luaL_typename(L, -1);
-                lua_pop(L, 2);
-                return false;
-            }
-            out.emplace_back(luaString(L, -2), std::move(value));
-            lua_pop(L, 1);
-        }
-        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        return true;
-    }
-
-    // {["Name"] = "value"} or {{"Name", "value"}, ...}
-    bool headerList(lua_State* L, int index, HttpHeaders& out, std::string& error){
-        index = lua_absindex(L, index);
-        out.clear();
-        lua_rawgeti(L, index, 1);
-        const bool isArray = !lua_isnil(L, -1);
-        lua_pop(L, 1);
-        if (isArray){
-            const lua_Integer n = (lua_Integer)lua_rawlen(L, index);
-            for (lua_Integer i = 1; i <= n; i++){
-                lua_rawgeti(L, index, i);
-                const int pair = lua_gettop(L);
-                std::string name, value;
-                bool ok = lua_istable(L, pair);
-                if (ok){
-                    lua_rawgeti(L, pair, 1);
-                    lua_rawgeti(L, pair, 2);
-                    ok = lua_type(L, -2) == LUA_TSTRING && scalarText(L, -1, value);
-                    if (ok) name = luaString(L, -2);
-                    lua_pop(L, 2);
-                }
-                lua_pop(L, 1);
-                if (!ok){
-                    error = "headers[" + std::to_string((long long)i) + "] must be a {name, value} pair of strings";
-                    return false;
-                }
-                out.emplace_back(std::move(name), std::move(value));
-            }
-            return true;
-        }
-        return scalarPairs(L, index, "headers", out, error);
-    }
+    using netlua::luaString;
+    using netlua::readPairs;
+    using netlua::scalarText;
 
     std::string formBody(const HttpHeaders& fields){
         std::string text;
@@ -252,15 +182,72 @@ namespace {
 
     const char* const OPTION_NAMES =
         "headers, query, body, json, form, timeout, connectTimeout, redirects, verifyTls, responseType, maxBodySize, "
-        "onProgress, owner, file, resume, keepPartial, expectedSha256 (and url, method, onComplete for Http.request)";
+        "onProgress, owner, file, resume, keepPartial, expectedSha256, multipart, boundary, cookieJar, credentials, cache, "
+        "onHeaders, onChunk, onEvent, retainBody, maxPendingBytes, maxEventBytes, sensitiveHeaders, strictHeaders, "
+        "http1, preserveMethodCase, retryCount, retryDelay, retryMaxDelay, retryFactor, retryStatuses, retryErrors, respectRetryAfter, "
+        "onRetry (and url, method, onComplete for Http.request)";
 
     // the Lua side of one request: its callbacks and its Lua object
     struct CallContext {
         LuaRegistrySlot onComplete;
         LuaRegistrySlot onProgress;
+        LuaRegistrySlot onHeaders, onChunk, onEvent, onRetry;
         LuaRegistrySlot self;      // the HttpRequest userdata, until the request ends
         std::shared_ptr<HttpRequestLua> request;
     };
+
+    template<class Push>
+    void runHttpListener(const CallContext& context, const LuaRegistrySlot& callback, const char* name, Push push){
+        lua_State* L = LuaBinding::getLuaState();
+        assert(LuaBinding::isLuaThread());
+        if (!L || !context.self.isSet()) return;
+        const int top = lua_gettop(L);
+        if (!callback.push(L)) return;
+        push(L);
+        context.self.push(L);
+        if (LuaBinding::pcallWithTraceback(L, lua_gettop(L) - top - 1, 0) != LUA_OK){
+            Log::error("Lua error in Http %s: %s", name, LuaBinding::getLuaStackErrorString(L, -1).c_str());
+        }
+        lua_settop(L, top);
+    }
+
+    void setListeners(const std::shared_ptr<CallContext>& context, HttpListeners& listeners){
+        if (context->onHeaders.isSet()){
+            listeners.onHeaders = [context](int status, const HttpHeaders& headers, const std::string& url){
+                runHttpListener(*context, context->onHeaders, "onHeaders", [&](lua_State* L){
+                    lua_pushinteger(L, status);
+                    netlua::pushHeaders(L, headers);
+                    netlua::pushString(L, url);
+                });
+            };
+        }
+        if (context->onChunk.isSet()){
+            listeners.onChunk = [context](const std::string& bytes){
+                runHttpListener(*context, context->onChunk, "onChunk", [&](lua_State* L){ netlua::pushString(L, bytes); });
+            };
+        }
+        if (context->onEvent.isSet()){
+            listeners.onEvent = [context](const HttpServerEvent& event){
+                runHttpListener(*context, context->onEvent, "onEvent", [&](lua_State* L){
+                    lua_createtable(L, 0, 4);
+                    netlua::stringField(L, "event", event.event);
+                    netlua::stringField(L, "data", event.data);
+                    netlua::stringField(L, "id", event.id);
+                    if (event.retry >= 0) netlua::integerField(L, "retry", event.retry);
+                });
+            };
+        }
+        if (context->onRetry.isSet()){
+            listeners.onRetry = [context](const HttpResponse& response, double delay){
+                runHttpListener(*context, context->onRetry, "onRetry", [&](lua_State* L){
+                    auto object = std::make_shared<HttpResponseLua>();
+                    object->response = std::make_shared<HttpResponse>(response);
+                    if (!luabridge::push(L, object)) lua_pushnil(L);
+                    lua_pushnumber(L, delay);
+                });
+            };
+        }
+    }
 
     bool pushResponseObject(lua_State* L, HttpRequestLua& request){
         if (request.responseObject.push(L)) return true;
@@ -315,7 +302,7 @@ namespace {
 
     // Reads `options` (the table at `index`, 0 for none) into desc; the function indices of
     // the callbacks it names go to completeIndex / progressIndex (0: none)
-    int readOptions(lua_State* L, Call call, int index, HttpRequestDesc& desc, AsyncOwner& owner,
+    int readOptions(lua_State* L, Call call, int index, HttpRequestDesc& desc, AsyncOwner& owner, CallContext& context,
                     int& completeIndex, int& progressIndex, bool& hasBody, std::string& url, bool& hasUrl){
         const std::string fn = callName(call);
         if (index == 0) return 0;
@@ -327,6 +314,8 @@ namespace {
         bool sawFile = false;
         bool sawResponseType = false;
         bool hasContentType = false;
+        bool hasTimeout = false, hasRetainBody = false, hasMultipart = false;
+        std::string boundary;
         std::string defaultContentType;
 
         // headers first: the body options look at Content-Type
@@ -337,7 +326,7 @@ namespace {
                 lua_pop(L, 1);
                 return pushRaise(L, fn + ": options.headers must be a table");
             }
-            if (!headerList(L, -1, desc.headers, error)){
+            if (!readPairs(L, -1, "headers", desc.headers, error)){
                 lua_pop(L, 1);
                 return pushRaise(L, fn + ": options." + error);
             }
@@ -345,6 +334,14 @@ namespace {
         }
         lua_pop(L, 1);
 
+        lua_pushliteral(L, "boundary");
+        lua_rawget(L, index);
+        if (!lua_isnil(L, -1)){
+            if (lua_type(L, -1) != LUA_TSTRING || lua_rawlen(L, -1) == 0)
+                return pushRaise(L, fn + ": options.boundary must be a non-empty string");
+            boundary = luaString(L, -1);
+        }
+        lua_pop(L, 1);
         lua_pushnil(L);
         while (lua_next(L, index) != 0){
             if (lua_type(L, -2) != LUA_TSTRING){
@@ -358,23 +355,27 @@ namespace {
                 lua_pop(L, 2);
                 return pushRaise(L, fn + ": options." + key + " " + message);
             };
-            if (key == "headers"){
+            if (key == "headers" || key == "boundary"){
                 // read above
             } else if (key == "query"){
                 if (type != LUA_TTABLE) return fail("must be a table of name = value");
                 HttpHeaders query;
-                if (!scalarPairs(L, value, "query", query, error)){
+                if (!readPairs(L, value, "query", query, error)){
                     lua_pop(L, 2);
                     return pushRaise(L, fn + ": options." + error);
                 }
                 desc.query = std::move(query);
-            } else if (key == "body" || key == "json" || key == "form"){
+            } else if (key == "body" || key == "json" || key == "form" || key == "multipart"){
                 if (call == Call::Get || call == Call::Head || call == Call::Texture || call == Call::Download){
                     return fail("is not allowed: a " + std::string(call == Call::Head ? "HEAD" : "GET") +
                                 " request has no body (use Http.post, or Http.request with a method)");
                 }
                 bodyKinds++;
-                if (key == "body"){
+                if (key == "multipart"){
+                    hasMultipart = true;
+                    if (!netlua::multipart(L, value, boundary, desc.body, defaultContentType, error)) return fail(error);
+                    if (hasContentType && boundary.empty()) return fail("needs boundary when overriding Content-Type");
+                } else if (key == "body"){
                     if (type != LUA_TSTRING) return fail("must be a string (use options.json for a table)");
                     setBody(desc, luaString(L, value));
                 } else if (key == "json"){
@@ -388,7 +389,7 @@ namespace {
                 } else {
                     if (type != LUA_TTABLE) return fail("must be a table of name = value");
                     HttpHeaders fields;
-                    if (!scalarPairs(L, value, "form", fields, error)){
+                    if (!readPairs(L, value, "form", fields, error)){
                         lua_pop(L, 2);
                         return pushRaise(L, fn + ": options." + error);
                     }
@@ -398,8 +399,8 @@ namespace {
             } else if (key == "timeout" || key == "connectTimeout"){
                 if (type != LUA_TNUMBER) return fail("must be a number of seconds");
                 const double seconds = lua_tonumber(L, value);
-                if (!(seconds >= 0.0)) return fail("must be 0 or more seconds");
-                if (key == "timeout") desc.timeout = seconds;
+                if (!(seconds >= 0.0) || !std::isfinite(seconds)) return fail("must be 0 or more seconds");
+                if (key == "timeout"){ desc.timeout = seconds; hasTimeout = true; }
                 else desc.connectTimeout = seconds;
             } else if (key == "redirects"){
                 if (type == LUA_TBOOLEAN){
@@ -409,12 +410,70 @@ namespace {
                 } else {
                     return fail("must be true, false or a number of hops (0 or more)");
                 }
-            } else if (key == "verifyTls" || key == "resume" || key == "keepPartial"){
+            } else if (key == "verifyTls" || key == "resume" || key == "keepPartial" || key == "retainBody" ||
+                       key == "http1" || key == "strictHeaders" || key == "preserveMethodCase" || key == "respectRetryAfter"){
                 if (type != LUA_TBOOLEAN) return fail("must be a boolean");
                 const bool on = lua_toboolean(L, value) != 0;
                 if (key == "verifyTls") desc.verifyTls = on;
                 else if (key == "resume") desc.resume = on;
+                else if (key == "retainBody"){ desc.retainBody = on; hasRetainBody = true; }
+                else if (key == "strictHeaders") desc.strictHeaders = on;
+                else if (key == "http1") desc.http1 = on;
+                else if (key == "preserveMethodCase") desc.preserveMethodCase = on;
+                else if (key == "respectRetryAfter") desc.retry.respectRetryAfter = on;
                 else desc.keepPartial = on;
+            } else if (key == "onHeaders" || key == "onChunk" || key == "onEvent" || key == "onRetry"){
+                if (type != LUA_TFUNCTION) return fail("must be a function");
+                if (key == "onHeaders") context.onHeaders.set(L, value);
+                if (key == "onChunk") context.onChunk.set(L, value);
+                if (key == "onEvent") context.onEvent.set(L, value);
+                if (key == "onRetry") context.onRetry.set(L, value);
+            } else if (key == "retryCount"){
+                if (!lua_isinteger(L, value) || lua_tointeger(L, value) < 0 ||
+                    lua_tointeger(L, value) >= std::numeric_limits<int>::max()) return fail("must be a nonnegative integer");
+                desc.retry.count = (int)lua_tointeger(L, value);
+            } else if (key == "retryDelay" || key == "retryMaxDelay" || key == "retryFactor"){
+                const double number = lua_tonumber(L, value);
+                if (type != LUA_TNUMBER || !std::isfinite(number) || number < 0) return fail("must be a nonnegative number");
+                if (key == "retryDelay") desc.retry.delay = number;
+                if (key == "retryMaxDelay") desc.retry.maxDelay = number;
+                if (key == "retryFactor") desc.retry.factor = number;
+            } else if (key == "retryStatuses" || key == "retryErrors" || key == "sensitiveHeaders"){
+                if (!netlua::denseArray(L, value)) return fail("must be an array");
+                if (key == "retryStatuses") desc.retry.statuses.emplace();
+                if (key == "retryErrors") desc.retry.errors.emplace();
+                for (lua_Integer i = 1; i <= (lua_Integer)lua_rawlen(L, value); ++i){
+                    lua_rawgeti(L, value, i);
+                    if (key == "retryStatuses"){
+                        const auto status = lua_tointeger(L, -1);
+                        if (!lua_isinteger(L, -1) || status < 100 || status > 599) return fail("expected status codes in 100..599");
+                        desc.retry.statuses->push_back((int)status);
+                    } else {
+                        if (lua_type(L, -1) != LUA_TSTRING) return fail("expected strings");
+                        if (key == "sensitiveHeaders"){
+                            auto name = luaString(L, -1);
+                            if (!HttpUtil::isToken(name)) return fail("expected header names");
+                            desc.sensitiveHeaders.push_back(std::move(name));
+                        }
+                        else desc.retry.errors->push_back(luaString(L, -1));
+                    }
+                    lua_pop(L, 1);
+                }
+            } else if (key == "cookieJar"){
+                desc.cookieJar = netlua::readCookieJar(L, value);
+                if (!desc.cookieJar) return fail("expected Http.newCookieJar()");
+            } else if (key == "credentials" || key == "cache"){
+                if (type != LUA_TSTRING) return fail("must be a string");
+                const auto option = luaString(L, value);
+                if (key == "credentials"){
+                    if (option != "omit" && option != "same-origin" && option != "include")
+                        return fail("must be omit, same-origin or include");
+                    desc.credentials = option;
+                } else {
+                    if (option != "default" && option != "no-store" && option != "reload" && option != "no-cache" &&
+                        option != "force-cache" && option != "only-if-cached") return fail("is not a fetch cache mode");
+                    desc.cache = option;
+                }
             } else if (key == "expectedSha256"){
                 if (type != LUA_TSTRING) return fail("must be a string of 64 hexadecimal digits");
                 desc.expectedSha256 = luaString(L, value);
@@ -425,10 +484,15 @@ namespace {
                 if (kind == "text") desc.responseType = HttpResponseType::Text;
                 else if (kind == "binary") desc.responseType = HttpResponseType::Binary;
                 else if (kind == "json") desc.responseType = HttpResponseType::Json;
-                else return fail("must be \"text\", \"binary\" or \"json\" (Http.getTexture decodes images, Http.download writes files)");
-            } else if (key == "maxBodySize"){
-                if (!lua_isinteger(L, value) || lua_tointeger(L, value) < 0) return fail("must be a number of bytes (0: no limit)");
-                desc.maxBodySize = (size_t)lua_tointeger(L, value);
+                else if (kind == "texture") desc.responseType = HttpResponseType::Texture;
+                else return fail("must be text, binary, json or texture");
+            } else if (key == "maxBodySize" || key == "maxPendingBytes" || key == "maxEventBytes"){
+                const auto n = lua_tointeger(L, value);
+                if (!lua_isinteger(L, value) || n < (key == "maxBodySize" ? 0 : 1) ||
+                    (uint64_t)n > std::numeric_limits<size_t>::max()) return fail("must be a valid number of bytes");
+                if (key == "maxBodySize") desc.maxBodySize = (size_t)n;
+                if (key == "maxPendingBytes") desc.maxPendingBytes = (size_t)n;
+                if (key == "maxEventBytes") desc.maxEventBytes = (size_t)n;
             } else if (key == "onProgress"){
                 if (type != LUA_TFUNCTION) return fail("must be a function(request, received, total)");
                 wantsProgress = true;
@@ -448,7 +512,6 @@ namespace {
             } else if (call == Call::Request && key == "method"){
                 if (type != LUA_TSTRING) return fail("must be a string (\"GET\", \"POST\", ...)");
                 std::string method = luaString(L, value);
-                for (char& c : method) c = (char)std::toupper((unsigned char)c);
                 if (!HttpUtil::isToken(method)) return fail("is not an HTTP method: " + method);
                 desc.method = method;
             } else if (call == Call::Request && key == "onComplete"){
@@ -465,8 +528,16 @@ namespace {
             return pushRaise(L, fn + ": give options.file (the body goes to a file) or options.responseType, not both");
         }
         if (sawFile) desc.responseType = HttpResponseType::File;
+        if (!desc.preserveMethodCase){
+            for (char& c : desc.method) c = (char)std::toupper((unsigned char)c);
+        }
+        if (!boundary.empty() && !hasMultipart) return pushRaise(L, fn + ": options.boundary requires multipart");
+        if (context.onEvent.isSet() && !hasTimeout) desc.timeout = 0;
+        if ((context.onEvent.isSet() || context.onChunk.isSet()) && !hasRetainBody &&
+            (desc.responseType == HttpResponseType::Text || desc.responseType == HttpResponseType::Binary))
+            desc.retainBody = false;
         if (bodyKinds > 1){
-            return pushRaise(L, fn + ": give one of options.body, options.json and options.form");
+            return pushRaise(L, fn + ": give one of options.body, options.json, options.form and options.multipart");
         }
         if (bodyKinds > 0) hasBody = true;
         // the callbacks stay on the stack (above the arguments) until the request is made
@@ -572,16 +643,17 @@ namespace {
         int completeIndex = 0;
         bool optionsBody = false;
         // readOptions keeps the callback functions it finds above the arguments
-        const int result = readOptions(L, call, optionsIndex, desc, owner, completeIndex, progressIndex, optionsBody, url, hasUrl);
+        auto context = std::make_shared<CallContext>();
+        const int result = readOptions(L, call, optionsIndex, desc, owner, *context, completeIndex, progressIndex, optionsBody, url, hasUrl);
         if (result == RAISE) return RAISE;
         if (call == Call::Request && completeIndex) callbackIndex = completeIndex;
         if (call == Call::Request && !hasUrl){
             return pushRaise(L, fn + ": options.url is missing");
         }
-        if (call == Call::Request && desc.method == "GET" && optionsBody){
+        if (call == Call::Request && desc.method == "GET" && optionsBody && !desc.http1.value_or(false)){
             return pushRaise(L, fn + ": a GET request has no body (set method, e.g. \"POST\")");
         }
-        if (call == Call::Request && desc.method == "HEAD" && optionsBody){
+        if (call == Call::Request && desc.method == "HEAD" && optionsBody && !desc.http1.value_or(false)){
             return pushRaise(L, fn + ": a HEAD request has no body");
         }
 
@@ -603,7 +675,7 @@ namespace {
         }
         desc.url = url;
 
-        auto context = std::make_shared<CallContext>();
+        setListeners(context, desc.listeners);
         if (callbackIndex) context->onComplete.set(L, callbackIndex);
         if (progressIndex) context->onProgress.set(L, progressIndex);
         context->request = std::make_shared<HttpRequestLua>();
@@ -631,6 +703,51 @@ namespace {
     int luaHttpPut(lua_State* L){ return finish(L, startImpl(L, Call::Put)); }
     int luaHttpPatch(lua_State* L){ return finish(L, startImpl(L, Call::Patch)); }
     int luaHttpRequest(lua_State* L){ return finish(L, startImpl(L, Call::Request)); }
+
+    int luaHttpStats(lua_State* L){
+        const auto stats = Http::getStats();
+        lua_createtable(L, 0, 9);
+        netlua::integerField(L, "active", stats.active);
+        netlua::integerField(L, "queued", stats.queued);
+        netlua::integerField(L, "finished", stats.finished);
+        netlua::integerField(L, "failed", stats.failed);
+        netlua::integerField(L, "cancelled", stats.cancelled);
+        netlua::integerField(L, "retries", stats.retries);
+        netlua::integerField(L, "bytesReceived", stats.bytesReceived);
+        netlua::boolField(L, "offline", Http::isOfflineSimulated());
+        lua_createtable(L, (int)stats.lastFailures.size(), 0);
+        int i = 0;
+        for (const auto& response : stats.lastFailures){
+            lua_createtable(L, 0, 5);
+            netlua::stringField(L, "method", response.method);
+            netlua::stringField(L, "url", response.url);
+            netlua::integerField(L, "status", response.status);
+            netlua::stringField(L, "errorCode", response.errorCode);
+            netlua::stringField(L, "error", response.error);
+            lua_rawseti(L, -2, ++i);
+        }
+        lua_setfield(L, -2, "lastFailures");
+        return 1;
+    }
+
+    int newCookieJar(lua_State* L){
+        if (!luabridge::push(L, std::make_shared<HttpCookieJar>())) lua_pushnil(L);
+        return 1;
+    }
+
+    int encodeMultipartImpl(lua_State* L){
+        if (!isAbsent(L, 2) && lua_type(L, 2) != LUA_TSTRING)
+            return pushRaise(L, "Http.encodeMultipart: boundary must be a string");
+        std::string type, error;
+        std::vector<uint8_t> body;
+        if (!netlua::multipart(L, 1, luaString(L, 2), body, type, error))
+            return pushRaise(L, "Http.encodeMultipart: " + error);
+        lua_pushlstring(L, (const char*)body.data(), body.size());
+        netlua::pushString(L, type);
+        return 2;
+    }
+
+    int luaEncodeMultipart(lua_State* L){ return finish(L, encodeMultipartImpl(L)); }
     int luaHttpDownload(lua_State* L){ return finish(L, startImpl(L, Call::Download)); }
     int luaHttpGetTexture(lua_State* L){ return finish(L, startImpl(L, Call::Texture)); }
 
@@ -695,27 +812,30 @@ namespace {
     }
 
     luabridge::LuaRef responseHeaders(const HttpResponseLua* self, lua_State* L){
-        lua_newtable(L);
-        if (self && self->response){
-            const int table = lua_gettop(L);
-            for (const auto& [name, value] : self->response->headers){
-                lua_pushlstring(L, name.data(), name.size());
-                lua_rawget(L, table);
-                if (lua_type(L, -1) == LUA_TSTRING){
-                    // a repeated header: joined (Set-Cookie values may contain commas)
-                    std::string joined = luaString(L, -1) + (name == "set-cookie" ? "\n" : ", ") + value;
-                    lua_pop(L, 1);
-                    lua_pushlstring(L, name.data(), name.size());
-                    lua_pushlstring(L, joined.data(), joined.size());
-                } else {
-                    lua_pop(L, 1);
-                    lua_pushlstring(L, name.data(), name.size());
-                    lua_pushlstring(L, value.data(), value.size());
-                }
-                lua_rawset(L, table);
-            }
-        }
+        if (self && self->response) netlua::pushHeaders(L, self->response->headers);
+        else lua_newtable(L);
         return luabridge::LuaRef::fromStack(L);
+    }
+
+    luabridge::LuaRef responseHeaderList(const HttpResponseLua* self, lua_State* L){
+        if (self && self->response) netlua::pushPairs(L, self->response->headers);
+        else lua_newtable(L);
+        return luabridge::LuaRef::fromStack(L);
+    }
+
+    int responseHeaderValues(lua_State* L){
+        HttpResponseLua* self = responseOf(L, 1);
+        if (!self || !self->response || lua_type(L, 2) != LUA_TSTRING)
+            return luaL_error(L, "expected response:headerValues(name)");
+        const auto key = HttpUtil::lower(luaString(L, 2));
+        lua_newtable(L);
+        int i = 0;
+        for (const auto& pair : self->response->headers){
+            if (pair.first != key) continue;
+            netlua::pushString(L, pair.second);
+            lua_rawseti(L, -2, ++i);
+        }
+        return 1;
     }
 
     luabridge::LuaRef responseData(const HttpResponseLua* self, lua_State* L){
@@ -807,6 +927,16 @@ namespace {
 
 void LuaBinding::registerNetClasses(lua_State* L){
 #ifndef DISABLE_LUA_BINDINGS
+    netlua::registerSockets(L);
+
+    luabridge::getGlobalNamespace(L)
+        .beginClass<HttpCookieJar>("HttpCookieJar")
+        .addProperty("size", &HttpCookieJar::size)
+        .addFunction("set", &HttpCookieJar::set)
+        .addFunction("get", &HttpCookieJar::get)
+        .addFunction("clear", &HttpCookieJar::clear)
+        .endClass();
+
     // HttpRequest.state
     luabridge::getGlobalNamespace(L)
         .beginNamespace("HttpState")
@@ -826,6 +956,7 @@ void LuaBinding::registerNetClasses(lua_State* L){
         .addProperty("progress", &HttpRequestLua::getProgress)
         .addProperty("bytesReceived", &HttpRequestLua::getBytesReceived)
         .addProperty("bytesTotal", &HttpRequestLua::getBytesTotal)
+        .addProperty("attempts", &HttpRequestLua::getAttempts)
         // the HttpResponse once the request is done or cancelled, else nil
         .addProperty("response", &requestResponse)
         .addFunction("isDone", &HttpRequestLua::isDone)
@@ -846,8 +977,11 @@ void LuaBinding::registerNetClasses(lua_State* L){
         .addProperty("file", &HttpResponseLua::getFile)
         .addProperty("elapsed", &HttpResponseLua::getElapsed)
         .addProperty("bytesReceived", &HttpResponseLua::getBytesReceived)
+        .addProperty("attempts", &HttpResponseLua::getAttempts)
         // lowercase name -> value (repeated headers joined with ", ", set-cookie with "\n"); a new table each read
         .addProperty("headers", &responseHeaders)
+        .addProperty("headerList", &responseHeaderList)
+        .addFunction("headerValues", &responseHeaderValues)
         // the body as a string (binary-safe; "" for HEAD, downloads and textures)
         .addProperty("body", &responseBody)
         // responseType = "json": the decoded body (Json.decode), else nil
@@ -874,6 +1008,11 @@ void LuaBinding::registerNetClasses(lua_State* L){
         .addStaticFunction("getTexture", &luaHttpGetTexture)
         .addStaticFunction("cancelAll", &Http::cancelAll)
         .addStaticFunction("isAvailable", &Http::isAvailable)
+        .addStaticFunction("unavailableReason", &Http::unavailableReason)
+        .addStaticFunction("getStats", &luaHttpStats)
+        .addStaticFunction("newCookieJar", &newCookieJar)
+        .addStaticFunction("encodeMultipart", &luaEncodeMultipart)
+        .addStaticProperty("insecureHttpAllowed", &Http::isInsecureHttpAllowed)
         .addStaticFunction("encodeUrl", &luaHttpEncodeUrl)
         .addStaticFunction("decodeUrl", &luaHttpDecodeUrl)
         .addStaticProperty("maxConcurrentRequests", &Http::getMaxConcurrentRequests, &Http::setMaxConcurrentRequests)

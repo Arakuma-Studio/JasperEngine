@@ -58,6 +58,7 @@ namespace jasperengine {
         uint64_t getBytesReceived() const;
         // -1 while unknown
         int64_t getBytesTotal() const;
+        int getAttempts() const;
         // Done or Cancelled (Coroutine.waitFor(request) waits for it)
         bool isDone() const;
         // Idempotent; a queued or running request's callback runs with errorCode "cancelled"
@@ -91,6 +92,7 @@ namespace jasperengine {
         // seconds from the start to the end
         double getElapsed() const;
         uint64_t getBytesReceived() const;
+        int getAttempts() const;
     };
 
 }

@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 #include "net/Http.h"
+#include "net/Network.h"
 #include "net/HttpBackend.h"
+#include "net/HttpStreaming.h"
 #ifdef JASPERENGINE_TEST_RECEIPTS
     #include "../../tests/core/support/AsyncReceipts.h"
 #endif
@@ -31,6 +33,7 @@
 
 #if defined(_WIN32)
 #include <io.h>
+#include <share.h>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -270,7 +273,7 @@ namespace {
     // the request headers that describe a body (dropped with the body on a redirect)
     bool isBodyHeader(const std::string& lowerName){
         return lowerName == "content-type" || lowerName == "content-length" || lowerName == "content-encoding" ||
-               lowerName == "content-language" || lowerName == "content-location";
+               lowerName == "content-language" || lowerName == "content-location" || lowerName == "transfer-encoding";
     }
 
     // headers a redirect to another origin must not carry
@@ -310,13 +313,21 @@ float HttpRequestHandle::progress() const{
 // HttpTransfer
 
 HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string& userAgent, bool allowInsecure,
-                           std::string partPath, std::string finalPath)
-    : id(id) {
+                           std::string partPath, std::string finalPath, std::shared_ptr<HttpStreamQueue> stream,
+                           uint64_t requestId)
+    : id(id), m_requestId(requestId ? requestId : id), m_retainBody(desc.retainBody), m_stream(std::move(stream)),
+      m_cookieJar(std::move(desc.cookieJar)), m_sensitiveHeaders(std::move(desc.sensitiveHeaders)) {
     method = desc.method;
     url = HttpUtil::stripFragment(desc.url);
     body = std::move(desc.body);
     connectTimeout = desc.connectTimeout;
     verifyTls = desc.verifyTls;
+    credentials = std::move(desc.credentials);
+    cache = std::move(desc.cache);
+    strictHeaders = desc.strictHeaders;
+    http1 = desc.http1.value_or(false);
+    for (auto& name : m_sensitiveHeaders) name = HttpUtil::lower(name);
+    hasSensitiveHeaders = !m_sensitiveHeaders.empty();
     maxRedirects = std::max(0, desc.maxRedirects);
     this->allowInsecure = allowInsecure;
     head = method == "HEAD";
@@ -341,7 +352,8 @@ HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string&
         if (HttpUtil::lower(header.first) == "user-agent") hasUserAgent = true;
     }
     headers = std::move(desc.headers);
-    if (!hasUserAgent && !userAgent.empty()) headers.emplace_back("User-Agent", userAgent);
+    applyCookies();
+    if (!http1 && !hasUserAgent && !userAgent.empty()) headers.emplace_back("User-Agent", userAgent);
 
     if (m_type == HttpResponseType::File && m_resume){
         // a part continues only what the same file on the server started: its validator
@@ -353,10 +365,21 @@ HttpTransfer::HttpTransfer(uint64_t id, HttpRequestDesc desc, const std::string&
             m_resumeOffset = (uint64_t)size;
             headers.emplace_back("Range", "bytes=" + std::to_string(size) + "-");
             headers.emplace_back("If-Range", validator);
-            // byte offsets of the file as stored, not of a compressed copy
+#ifndef __EMSCRIPTEN__
+            // Fetch supplies identity for Range itself and forbids setting this field in script.
             headers.emplace_back("Accept-Encoding", "identity");
+#endif
         }
     }
+#if defined(__APPLE__) || defined(_WIN32)
+    // NSURLSession may buffer headers and short chunks. Some WinHTTP implementations
+    // deliver 103 as final. Read the wire directly for progressive callbacks, keeping
+    // the usual request defaults and asking for uncompressed bytes.
+    if (!desc.http1.has_value() && verifyTls && m_stream && m_stream->wantsHeadersOrChunks()){
+        http1 = true;
+        if (!m_resumeOffset) headers.emplace_back("Accept-Encoding", "identity");
+    }
+#endif
 }
 
 HttpTransfer::~HttpTransfer(){
@@ -373,7 +396,7 @@ bool HttpTransfer::isRedirectStatus(int status){
     return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
 }
 
-HttpRedirect::Action HttpTransfer::redirect(int status, const std::string& location){
+HttpRedirect::Action HttpTransfer::redirect(int status, const std::string& location, const HttpHeaders& responseHeaders){
     if (maxRedirects <= 0 || location.empty()) return HttpRedirect::Action::Stop;
     if (m_redirects >= maxRedirects){
         m_failCode = "too_many_redirects";
@@ -406,22 +429,27 @@ HttpRedirect::Action HttpTransfer::redirect(int status, const std::string& locat
         dropBody = true;
     }
     const bool crossOrigin = originOf(next) != originOf(url);
+    storeCookies(responseHeaders);
     HttpHeaders kept;
     for (auto& header : headers){
         const std::string name = HttpUtil::lower(header.first);
         if (dropBody && isBodyHeader(name)) continue;
-        if (crossOrigin && isCredentialHeader(name)) continue;
+        if (m_autoCookie && name == "cookie") continue;
+        if (crossOrigin && (name == "host" || isCredentialHeader(name) ||
+            std::find(m_sensitiveHeaders.begin(), m_sensitiveHeaders.end(), name) != m_sensitiveHeaders.end())) continue;
         kept.push_back(std::move(header));
     }
     headers = std::move(kept);
     if (dropBody) body.clear();
     url = next;
+    m_autoCookie = false;
+    applyCookies();
     m_localHost = HttpUtil::isLocalHost(hostOf(url));
     m_redirects++;
     return HttpRedirect::Action::Follow;
 }
 
-bool HttpTransfer::begin(int status, HttpHeaders responseHeaders, const std::string& finalUrl){
+bool HttpTransfer::begin(int status, HttpHeaders responseHeaders, const std::string& finalUrl, bool filteredHeaders){
     if (m_begun) return true;
     m_begun = true;
     m_status = status;
@@ -448,10 +476,17 @@ bool HttpTransfer::begin(int status, HttpHeaders responseHeaders, const std::str
         }
     }
 
+    storeCookies(m_responseHeaders);
+    if (m_stream && !m_stream->begin(status, m_responseHeaders, m_finalUrl)){
+        fail(m_stream->error, "expected a text/event-stream response");
+        return false;
+    }
+
     // the length of the body as it arrives (a compressed body's Content-Length is not)
     const std::string* encoding = findHeader(m_responseHeaders, "content-encoding");
     const bool encoded = encoding && HttpUtil::lower(*encoding) != "identity" && !encoding->empty();
-    const int64_t length = encoded ? -1 : parseLength(findHeader(m_responseHeaders, "content-length"));
+    // CORS can expose the compressed Content-Length while hiding Content-Encoding.
+    const int64_t length = encoded || (filteredHeaders && !encoding) ? -1 : parseLength(findHeader(m_responseHeaders, "content-length"));
     int64_t total = length;
 
     if (m_type == HttpResponseType::File && isSuccess(status) && !head){
@@ -492,7 +527,7 @@ bool HttpTransfer::begin(int status, HttpHeaders responseHeaders, const std::str
             else if (modified) validator = *modified;
             writePartValidator(m_partPath, validator);
         }
-    } else if (isSuccess(status) && !head && m_maxBody > 0 && length >= 0 && (uint64_t)length > m_maxBody &&
+    } else if (m_retainBody && isSuccess(status) && !head && m_maxBody > 0 && length >= 0 && (uint64_t)length > m_maxBody &&
                m_type != HttpResponseType::File){
         m_failCode = "too_large";
         m_failDetail = "the response has " + std::to_string(length) + " bytes, more than maxBodySize (" + std::to_string(m_maxBody) + ")";
@@ -517,13 +552,18 @@ bool HttpTransfer::write(const void* data, size_t size){
         if (!begin(200, {}, url)) return false;
     }
     if (head) return true;
+    if (m_stream && !m_stream->write(static_cast<const char*>(data), size)){
+        fail(m_stream->error, m_stream->error == "too_large" ? "server event exceeds maxEventBytes" :
+                                                              "stream queue full (maxPendingBytes)");
+        return false;
+    }
     if (m_toFile){
         if (std::fwrite(data, 1, size, m_file) != size || std::fflush(m_file) != 0){
             m_failCode = "file";
             m_failDetail = "cannot write " + m_givenPath + ".part (" + errnoText(errno) + ")";
             return false;
         }
-    } else {
+    } else if (m_retainBody) {
         const bool success = isSuccess(m_status);
         const size_t limit = success ? m_maxBody : m_errorBodyLimit;
         if (limit > 0 && m_memory.size() + size > limit){
@@ -637,13 +677,21 @@ void HttpTransfer::finish(const std::string& errorCode, const std::string& detai
         code = m_failCode;
         reason = m_failDetail;
     } else if (!errorCode.empty()){
-        code = errorCode;
+        // Offline devices can still reach loopback. A refused local connection is a connect error.
+        code = errorCode == "offline" && isLocalHost() ? "connect" : errorCode;
     } else if (!m_begun){
         code = "network";
         reason = "no response";
     } else if (fileError){
         code = "file";
         reason = "cannot write " + m_givenPath + ".part";
+    } else if (isSuccess(m_status) && !head && m_status != 204 && m_status != 205 &&
+               total() >= 0 && response.bytesReceived != (uint64_t)total()){
+        // Some stacks signal a clean EOF for a short response. A 206 may also
+        // supply just part of the requested suffix. Never install a partial file.
+        code = "network";
+        reason = "received " + std::to_string(response.bytesReceived) + " of " + std::to_string(total()) + " bytes";
+        if (response.bytesReceived > (uint64_t)total()) m_keepPartial = false;
     }
 
     bool keepBody = true;
@@ -738,7 +786,7 @@ void HttpTransfer::finish(const std::string& errorCode, const std::string& detai
     m_memory = std::vector<uint8_t>();
     m_progressDirty.store(true, std::memory_order_release);
 
-    jasperengineHttpTransferFinished(id, std::move(response));
+    jasperengineHttpTransferFinished(m_requestId, std::move(response));
 }
 
 // =============================================================================================
@@ -753,6 +801,12 @@ namespace jasperengine {
             HttpRequestDesc desc;              // until started
             HttpCallback onComplete;
             HttpProgress onProgress;
+            HttpListeners listeners;
+            HttpRetryPolicy retry;
+            std::shared_ptr<HttpStreamQueue> stream;
+            std::chrono::steady_clock::time_point retryAt{};
+            std::string lastEventId;
+            int64_t eventRetry = -1;
             AsyncOwner owner;
             bool local = false;                // the host is localhost
             bool isFile = false;               // File
@@ -791,7 +845,8 @@ namespace jasperengine {
         bool allowInsecure = false;
 
         // stats
-        uint32_t finishedCount = 0, failedCount = 0, cancelledCount = 0;
+        uint32_t finishedCount = 0, failedCount = 0, cancelledCount = 0, retryCount = 0;
+        uint64_t receivedCount = 0;
         std::deque<HttpResponse> lastFailures;
 
         // the backend (main thread)
@@ -826,6 +881,9 @@ namespace jasperengine {
             if (!backendChecked){
                 backendChecked = true;
                 backend = createPlatformHttpBackend();
+#ifndef __EMSCRIPTEN__
+                if (backend) backend = withHttp1(backend);
+#endif
                 if (backend){
                     backendAvailable = backend->available(backendWhyNot);
                 } else {
@@ -865,6 +923,8 @@ namespace jasperengine {
 
         // with the lock held: the entry ends now with `response` (delivered in the next frame)
         void finishEarly(const EntryPtr& entry, std::shared_ptr<HttpResponse> response){
+            // A simulated outage consumes the same retry budget as a backend reporting offline.
+            if (response->errorCode == "offline") ++entry->handle->m_attempts;
             entry->result = std::move(response);
             entry->backendDone = true;
             completed.push_back(entry->id);
@@ -892,8 +952,8 @@ namespace jasperengine {
                     }
                     entry.silent = true;
                     if (entry.started && !entry.backendDone && entry.transfer && entry.transfer->requestCancel("cancelled")){
-                        if (mainThread) cancels.push_back(entry.id);
-                        else toCancel.push_back(entry.id);
+                        if (mainThread) cancels.push_back(entry.transfer->id);
+                        else toCancel.push_back(entry.transfer->id);
                     }
                     if (mainThread){
                         doomed.push_back(std::move(it->second));
@@ -919,6 +979,7 @@ namespace jasperengine {
             }
             entry.onComplete = nullptr;
             entry.onProgress = nullptr;
+            entry.listeners = {};
         }
 
         void transferFinished(uint64_t id, HttpResponse&& response){
@@ -927,6 +988,7 @@ namespace jasperengine {
             auto it = entries.find(id);
             if (it != entries.end() && !it->second->silent && !it->second->backendDone){
                 Entry& entry = *it->second;
+                receivedCount += entry.transfer->receivedThisAttempt();
                 // a cancel answered by the client already keeps its response object
                 if (!entry.result) entry.result = std::make_shared<HttpResponse>(std::move(response));
                 entry.backendDone = true;
@@ -942,6 +1004,7 @@ namespace jasperengine {
 
         // with the lock held: whether the entry can start now (false: it waits)
         bool startable(const Entry& entry){
+            if (entry.retryAt > std::chrono::steady_clock::now()) return false;
             // the web build restores the user data after it starts: a download waits for it
             if (entry.isFile && !System::instance().isUserDataLoaded()) return false;
             return true;
@@ -975,9 +1038,30 @@ namespace jasperengine {
                     }
                     entry->started = true;
                     entry->handle->m_state = HttpState::Running;
-                    entry->transfer = std::make_shared<HttpTransfer>(entry->id, std::move(entry->desc), currentUserAgent(), allowInsecure,
-                                                                     entry->partPath, entry->finalPath);
-                    entry->desc = HttpRequestDesc();
+                    const int attempt = ++entry->handle->m_attempts;
+                    // A retry can start before the old platform job has finished retiring.
+                    const auto transferId = attempt == 1 ? id : nextId.fetch_add(1);
+                    auto desc = attempt <= entry->retry.count ? entry->desc : std::move(entry->desc);
+                    if (entry->listeners.onHeaders || entry->listeners.onChunk || entry->listeners.onEvent){
+                        entry->stream = std::make_shared<HttpStreamQueue>(entry->listeners, desc.maxPendingBytes,
+                                                desc.maxEventBytes, entry->lastEventId, entry->eventRetry);
+                    }
+                    if (entry->listeners.onEvent && attempt > 1){
+                        auto& headers = desc.headers;
+                        headers.erase(std::remove_if(headers.begin(), headers.end(), [](const auto& pair) {
+                            return HttpUtil::lower(pair.first) == "last-event-id";
+                        }), headers.end());
+                        if (!entry->lastEventId.empty()) headers.emplace_back("Last-Event-ID", entry->lastEventId);
+                    }
+#ifdef __EMSCRIPTEN__
+                    // Fetch supplies the default. Adding the engine's User-Agent to every request
+                    // would trigger a CORS preflight even for a simple GET.
+                    const auto& agent = userAgent;
+#else
+                    const auto agent = currentUserAgent();
+#endif
+                    entry->transfer = std::make_shared<HttpTransfer>(transferId, std::move(desc), agent, allowInsecure,
+                                                entry->partPath, entry->finalPath, entry->stream, id);
                     starting.push_back(entry);
                 }
                 queue.swap(rest);
@@ -1052,6 +1136,69 @@ namespace jasperengine {
             }
         }
 
+        void deliverStream(Entry& entry){
+            if (!entry.stream) return;
+            const auto callbacks = entry.listeners;
+            for (const auto& item : entry.stream->take()){
+                if (entry.silent || entry.userCancelled || !AsyncOwners::alive(entry.owner)) break;
+                try {
+                    switch (item.kind){
+                        case HttpStreamQueue::Item::Kind::Headers:
+                            callbacks.onHeaders(item.status, item.headers, item.bytes);
+                            break;
+                        case HttpStreamQueue::Item::Kind::Chunk:
+                            callbacks.onChunk(item.bytes);
+                            break;
+                        case HttpStreamQueue::Item::Kind::Event:
+                            callbacks.onEvent(item.event);
+                            break;
+                    }
+                } catch (const std::exception& e) {
+                    Log::error("Http stream callback failed: %s", e.what());
+                }
+            }
+        }
+
+        bool retry(const EntryPtr& entry){
+            auto response = entry->result;
+            const bool events = (bool)entry->listeners.onEvent;
+            if ((!entry->started && response->errorCode != "offline") || entry->userCancelled ||
+                !HttpUtil::retryable(entry->retry, *response, events)) return false;
+            // Replaying a partial stream would deliver bytes twice. SSE has its own cursor.
+            if (entry->listeners.onChunk && !events && response->bytesReceived > 0) return false;
+            if (events && entry->stream){
+                entry->lastEventId = entry->stream->lastId;
+                entry->eventRetry = entry->stream->retryMs;
+            }
+            const double delay = HttpUtil::retryDelay(entry->retry, *response, entry->eventRetry);
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (entry->silent || !entries.count(entry->id)) return true;
+                ++retryCount;
+                entry->started = false;
+                entry->backendDone = false;
+                entry->result.reset();
+                entry->stream.reset();
+                entry->transfer.reset();
+                entry->handle->m_state = HttpState::Queued;
+                entry->lastReceived = entry->handle->m_received = 0;
+                entry->lastTotal = -2;
+                entry->handle->m_total = -1;
+                entry->retryAt = std::chrono::steady_clock::now() +
+                    std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(delay));
+                queue.push_back(entry->id);
+                requestPump();
+            }
+            if (auto callback = entry->listeners.onRetry){
+                try {
+                    callback(*response, delay);
+                } catch (const std::exception& e) {
+                    Log::error("Http retry callback failed: %s", e.what());
+                }
+            }
+            return true;
+        }
+
         void pump(){
             std::vector<EntryPtr> doomed;
             std::vector<uint64_t> cancels;
@@ -1100,6 +1247,8 @@ namespace jasperengine {
                 if (entry->userCancelled || entry->handle->isDone()) continue;
                 entry->handle->m_received = received;
                 entry->handle->m_total = total;
+                deliverStream(*entry);
+                if (entry->silent || entry->userCancelled) continue;
                 if (entry->onProgress && (received != entry->lastReceived || total != entry->lastTotal)){
                     entry->lastReceived = received;
                     entry->lastTotal = total;
@@ -1112,6 +1261,9 @@ namespace jasperengine {
                 }
             }
             for (const EntryPtr& entry : done){
+                if (entry->silent || !entry->result) continue;
+                entry->result->attempts = entry->handle->attempts();
+                if (AsyncOwners::alive(entry->owner) && retry(entry)) continue;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     if (entry->silent) continue;
@@ -1133,7 +1285,7 @@ namespace jasperengine {
             const uint64_t id = nextId.fetch_add(1);
             std::string method = desc.method.empty() ? std::string("GET") : desc.method;
             const std::string upper = [&]{ std::string m = method; for (char& c : m) c = (char)std::toupper((unsigned char)c); return m; }();
-            if (upper == "GET" || upper == "POST" || upper == "PUT" || upper == "PATCH" || upper == "DELETE" || upper == "HEAD" || upper == "OPTIONS") method = upper;
+            if (!desc.preserveMethodCase && (upper == "GET" || upper == "POST" || upper == "PUT" || upper == "PATCH" || upper == "DELETE" || upper == "HEAD" || upper == "OPTIONS")) method = upper;
             desc.method = method;
             const std::string url = HttpUtil::appendQuery(HttpUtil::stripFragment(desc.url), desc.query);
             desc.url = url;
@@ -1144,6 +1296,9 @@ namespace jasperengine {
             entry->handle = std::make_shared<HttpRequestHandle>(id, method, url);
             entry->onComplete = std::move(onComplete);
             entry->onProgress = std::move(onProgress);
+            entry->listeners = std::move(desc.listeners);
+            desc.listeners = {};
+            entry->retry = std::move(desc.retry);
             entry->owner = owner;
             entry->isFile = desc.responseType == HttpResponseType::File;
             entry->filePath = desc.filePath;
@@ -1158,29 +1313,51 @@ namespace jasperengine {
                 return entry->handle;
             }
 
+            std::string optionError;
+            const auto& policy = entry->retry;
+            if (policy.count < 0 || !(policy.delay >= 0 && policy.delay <= 86400) ||
+                !(policy.factor >= 1 && policy.factor <= 1000) || !(policy.maxDelay >= 0 && policy.maxDelay <= 86400))
+                optionError = "invalid retry policy";
+            if (!desc.retainBody && (desc.responseType == HttpResponseType::Texture || desc.responseType == HttpResponseType::Json))
+                optionError = "retainBody=false cannot decode a texture or JSON";
+            if (!desc.maxPendingBytes || !desc.maxEventBytes) optionError = "stream limits must be positive";
+            const bool exactFields = desc.http1.value_or(false);
+#ifdef __EMSCRIPTEN__
+            if (desc.cookieJar) optionError = "use credentials with the browser cookie store";
+            if (exactFields) optionError = "the browser manages HTTP framing";
+#endif
+            if (exactFields && !desc.verifyTls) optionError = "direct HTTP/1.1 requires TLS verification";
             // the stacks manage these themselves
             HttpHeaders headers;
             for (auto& header : desc.headers){
                 const std::string name = HttpUtil::lower(header.first);
-                if (name == "host" || name == "content-length" || name == "transfer-encoding" || name == "connection" || name == "accept-encoding"){
+                if (!exactFields && (name == "host" || name == "content-length" || name == "transfer-encoding" ||
+                                     name == "connection" || name == "accept-encoding")){
+                    if (desc.strictHeaders) optionError = "platform-managed header: " + name;
                     if (warnedHeaders.insert(name).second){
-                        Log::warn("Http: the %s header is set by the platform's HTTP stack; the one given is ignored%s", header.first.c_str(),
-                                  name == "accept-encoding" ? " (gzip is accepted and decoded on every platform)" : "");
+                        Log::warn("Http: the %s header is managed automatically and the supplied value is ignored", header.first.c_str());
                     }
                     continue;
                 }
-                if (header.first.empty() || !HttpUtil::isToken(header.first) || header.second.find_first_of("\r\n") != std::string::npos){
+                if (!HttpUtil::isToken(header.first) || std::any_of(header.second.begin(), header.second.end(),
+                        [](unsigned char c){ return (c < 32 && c != '\t') || c == 127; })){
+                    if (desc.strictHeaders || exactFields) optionError = "invalid header name or value";
                     if (warnedHeaders.insert("invalid:" + header.first).second){
                         Log::warn("Http: header \"%s\" is not a valid header (a token name, a value without line breaks); it is not sent", header.first.c_str());
                     }
                     continue;
                 }
+                if (name == "last-event-id") entry->lastEventId = header.second;
                 headers.push_back(std::move(header));
             }
             desc.headers = std::move(headers);
+            if (entry->listeners.onEvent && std::none_of(desc.headers.begin(), desc.headers.end(),
+                [](const auto& pair){ return HttpUtil::lower(pair.first) == "accept"; })){
+                desc.headers.emplace_back("Accept", "text/event-stream");
+            }
             // one default on every platform for a body of unknown type (the stacks' own differ:
             // a form, nothing); Lua tables, json and form set theirs
-            if (!desc.body.empty() && method != "GET" && method != "HEAD"){
+            if (!exactFields && !desc.body.empty() && method != "GET" && method != "HEAD"){
                 bool typed = false;
                 for (const auto& header : desc.headers){
                     if (HttpUtil::lower(header.first) == "content-type") typed = true;
@@ -1197,16 +1374,16 @@ namespace jasperengine {
 
             std::string error;
             std::string code;
+            if (!optionError.empty()){
+                code = "unsupported";
+                error = optionError;
+            }
             if (!HttpUtil::isToken(method)){
                 code = "unsupported";
                 error = "invalid HTTP method \"" + method + "\": " + url;
             }
             std::lock_guard<std::mutex> lock(mutex);
             if (code.empty()) code = HttpUtil::checkPolicy(url, allowInsecure, error);
-            if (code.empty() && offline && !entry->local){
-                code = "offline";
-                error = "offline (simulated: the Game view's Network is set to Offline): " + url;
-            }
             if (code.empty() && desc.expectedSha256){
                 if (!entry->isFile || method == "HEAD"){
                     code = "file";
@@ -1237,6 +1414,11 @@ namespace jasperengine {
                         }
                     }
                 }
+            }
+            // Resolve the destination first. A retry can go online and must keep the same file.
+            if (code.empty() && offline && !entry->local){
+                code = "offline";
+                error = "offline (simulated: the Game view's Network is set to Offline): " + url;
             }
             if (code.empty() && !backendChecked){
                 // the first request loads the platform's stack (Linux: dlopen of libcurl)
@@ -1282,7 +1464,7 @@ namespace jasperengine {
                 entry->handle->m_state = HttpState::Cancelled;
                 entry->handle->m_response = response;
                 entry->result = response;
-                backendCancel = id;
+                backendCancel = entry->transfer->id;
             }
             if (backendCancel && backend) backend->cancel(backendCancel);
         }
@@ -1305,7 +1487,7 @@ namespace jasperengine {
                 for (auto& [id, entry] : entries){
                     entry->silent = true;
                     if (entry->started && !entry->backendDone && entry->transfer && entry->transfer->requestCancel("cancelled")){
-                        cancels.push_back(id);
+                        cancels.push_back(entry->transfer->id);
                     }
                     doomed.push_back(std::move(entry));
                 }
@@ -1314,6 +1496,8 @@ namespace jasperengine {
                 completed.clear();
                 toCancel.clear();
                 finishedCount = failedCount = cancelledCount = 0;
+                retryCount = 0;
+                receivedCount = 0;
                 // what scripts set lasts for their run (Play, the game): the defaults again
                 maxConcurrent = 8;
                 userAgent.clear();
@@ -1338,7 +1522,7 @@ namespace jasperengine {
                 for (const auto& [id, entry] : entries){
                     if (entry->started && !entry->backendDone && !entry->silent && entry->transfer &&
                             !entry->transfer->isLocalHost() && entry->transfer->requestCancel("offline")){
-                        cancels.push_back(id);
+                        cancels.push_back(entry->transfer->id);
                     }
                 }
             }
@@ -1468,6 +1652,7 @@ bool Http::isOfflineSimulated(){
 
 void Http::setOfflineSimulated(bool offline){
     HttpCore::instance().setOffline(offline);
+    if (offline) Network::simulateOffline();
 }
 
 bool Http::isInsecureHttpAllowed(){
@@ -1496,6 +1681,8 @@ Http::Stats Http::getStats(){
     stats.finished = core.finishedCount;
     stats.failed = core.failedCount;
     stats.cancelled = core.cancelledCount;
+    stats.retries = core.retryCount;
+    stats.bytesReceived = core.receivedCount;
     stats.lastFailures.assign(core.lastFailures.begin(), core.lastFailures.end());
     return stats;
 }

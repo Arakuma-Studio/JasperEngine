@@ -61,6 +61,7 @@
 #include "Widgets.h"
 #include "external/IconsFontAwesome6.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "input/InputScheme.h"
 #include "input/TextEntry.h"
 #include "shortcuts/CommandCatalog.h"
@@ -1360,16 +1361,22 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         if (playedDocuments->setDebuggerVisible(!debuggerShown)) htmlUiDebuggerSceneId = debuggerShown ? NULL_PROJECT_SCENE : playedSceneId;
     });
 
-    // Network: simulate no connection (HTTP requests to hosts other than localhost fail with
-    // "offline"); works while playing, editor-only, back to Online when the editor restarts
+    // Both the toolbar and the overflow menu show the live counters while open.
     const bool offline = Http::isOfflineSimulated();
     addMenu(ICON_FA_WIFI "##GameNetwork", "##GameNetworkMenu", "Network", offline, offline
-            ? "Network: Offline (simulated). Http requests to hosts other than localhost fail with errorCode \"offline\"."
-            : "Network: Online. Simulate a device without a connection (Http requests fail with \"offline\")", offline ? 88 : 45, true, [offline] {
+            ? "Network: Offline (simulated). HTTP requests and sockets outside localhost fail with errorCode \"offline\"."
+            : "Network: Online. Simulate a device without a connection (HTTP requests and sockets fail with \"offline\")", offline ? 88 : 45, true, [offline] {
         if (ImGui::MenuItem("Online", nullptr, !offline)) Http::setOfflineSimulated(false);
         if (ImGui::MenuItem("Offline (simulated)", nullptr, offline)) Http::setOfflineSimulated(true);
         ImGui::Separator();
-        ImGui::TextDisabled("localhost is never affected; not saved into builds");
+        const auto http = Http::getStats();
+        const auto sockets = Network::getStats();
+        ImGui::Text("HTTP   %u active   %u queued   %u failed", http.active, http.queued, http.failed);
+        ImGui::Text("Sockets   %u active   %u reconnects   %u failed", sockets.active, sockets.reconnects, sockets.failed);
+        ImGui::Text("Socket data   %llu B sent   %llu B received",
+                    (unsigned long long)sockets.bytesSent, (unsigned long long)sockets.bytesReceived);
+        ImGui::Separator();
+        textfit::wrappedDisabled("Localhost stays online. Simulation only applies in Play.");
     });
 
     // Play Data (project-test-runner R21, R41): picked before Play, as Simulate Touch; its name in
