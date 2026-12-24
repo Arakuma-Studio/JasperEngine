@@ -48,11 +48,12 @@ namespace jasperengine::editor {
         ParticleEffect, // an inline particle effect (its .particles JSON in a string): the textures,
                         // models and child effects its modules name ("<key>.renderer.texture")
         ClipEntry,      // an Animation Player clip entry {clip, guid} (or a bare path): an .anim by
-                        // GUID and path hint, or a model's sub-clip "<model>#<clip>" (the model,
-                        // by path; the clip part and the empty GUID kept)
+                        // GUID and path hint, or a model's sub-clip "<model>#<clip>" (the clip part and
+                        // the empty GUID kept; the model's GUID is "clipGuid" in the YAML, PathOnlyGuids)
         GuidSibling,    // "<key>: path" + "guid: guid" in the same map (a Vertex Animator's .vat)
-        PathOnly,       // "<key>: path" and no GUID (a Video Player's clip), or "<model>#<clip>" where a
-                        // clip is expected; a URL or an absolute path names no asset
+        PathOnly,       // "<key>: path" + "<key>Guid: guid" of a plain string that holds no GUID in memory
+                        // (PathOnlyGuids), or "<model>#<clip>" + the model's GUID where a clip is expected; a
+                        // URL or an absolute path names no asset, and a video has no GUID
         TypedPath       // PathOnly beside "type: image" or "type: font" (a Title Art Renderer's
                         // override); beside another type the value is no path
     };

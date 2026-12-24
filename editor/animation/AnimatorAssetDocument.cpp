@@ -246,11 +246,19 @@ void AnimatorAssetDocument::checkDiskChanges(){
     }
 }
 
-std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const std::map<std::string, fs::path>& moved){
+std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const std::map<std::string, fs::path>& moved,
+                                                         const std::map<std::string, std::string>& movedModels){
     std::vector<fs::path> written;
-    if (!project || project->getProjectPath().empty() || moved.empty()) return written;
+    if (!project || project->getProjectPath().empty() || (moved.empty() && movedModels.empty())) return written;
     auto relink = [&](anim::AnimatorAssetRef& ref){
-        if (ref.guid.empty() || anim::isSubClipReference(ref.path)) return false;
+        anim::SubClipReference sub;
+        if (anim::parseSubClipReference(ref.path, sub)){
+            const auto model = movedModels.find(sub.model);
+            if (model == movedModels.end()) return false;
+            ref.path = anim::formatSubClipReference(model->second, sub.clip);
+            return true;
+        }
+        if (ref.guid.empty()) return false;
         const auto found = moved.find(ref.guid);
         if (found == moved.end()) return false;
         const std::string form = project->normalizeToAssetsRelative(found->second).generic_string();
@@ -261,8 +269,11 @@ std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const
     for (const fs::path& file : ProjectChecks::findProjectFiles(project->getProjectPath().lexically_normal(), {".controller", ".montage"})){
         std::string text;
         if (!ProjectChecks::readFile(file, text)) continue;
-        bool named = false;
-        for (const auto& entry : moved) named = named || text.find(entry.first) != std::string::npos;
+        // (every clip of a project, at its first open: reading the file is cheaper than looking for each)
+        bool named = moved.size() > 64;
+        for (auto entry = moved.begin(); !named && entry != moved.end(); ++entry) named = text.find(entry->first) != std::string::npos;
+        // (a model by its clips' names: its path may be escaped in the JSON)
+        named = named || (!movedModels.empty() && text.find('#') != std::string::npos);
         if (!named) continue;
         std::string newText;
         if (Util::isAnimatorControllerFile(file.string())){
