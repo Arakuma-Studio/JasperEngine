@@ -896,10 +896,12 @@ once, on a GameObject of its own, and every instance gets copies of the decoded 
 - **References.** A GameObject whose components name no other GameObject has nothing to make local,
   so its properties are not listed for each instance.
 - **The cook pass keeps its templates between steps** and makes them a few GameObjects a step before
-  the top-level GameObject or the bake that needs them. A prefab's templates are dropped when its
-  address, its registry, `isModified`'s set count, its `contentVersion`, the file's hash or
-  `AssetDatabase::getVersion()` differ. A prefab that changed more than 16 times in a pass is no
-  longer made ready ahead; its import makes what it needs.
+  the top-level GameObject or the bake that needs them. A prefab's templates are dropped when it was
+  loaded again (`Prefab::loadId`) or its content changed: `isModified`'s set count, its
+  `contentVersion`, the file's hash or `AssetDatabase::getVersion()` differ. A prefab whose content
+  changed more than 16 times in a pass is no longer made ready ahead; its import makes what it needs.
+- **Nothing is looked up by an address.** The pass outlives the prefabs it unloads with a scene, and
+  the next one loaded can get the address of one of them. An import hands its own templates down.
 - **Any other import** (scene open, Play, export, an edit) has templates of its own, for the instance
   and what is nested in it.
 - **Load reports.** A value a nested root cannot decode was listed once more, without a GameObject's
