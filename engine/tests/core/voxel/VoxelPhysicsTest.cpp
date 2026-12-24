@@ -144,6 +144,20 @@ TEST_F(VoxelPhysics, ColliderBeforeFirstStep) {
     EXPECT_LT(heightOf(body), 33.0f);
 }
 
+TEST_F(VoxelPhysics, ColliderOfAVolumeAwayFromTheOrigin) {
+    // only local values, as GameObjects just made have: the first step must find the ground in its place
+    const Entity owner = ground("mem://phys-away");
+    for (const Entity entity : {owner, focus}) {
+        Transform& transform = scene->getComponent<Transform>(entity);
+        const Vector3 local = entity == focus ? Vector3(564.0f, 34.0f, 64.0f) : Vector3(500.0f, 0.0f, 0.0f);
+        transform = Transform();
+        transform.position = local;
+    }
+    step();
+    EXPECT_TRUE(castRay(Vector3(564.0f, 40.0f, 64.0f), Vector3(564.0f, 20.0f, 64.0f)).hit);
+    EXPECT_FALSE(castRay(Vector3(64.0f, 40.0f, 64.0f), Vector3(64.0f, 20.0f, 64.0f)).hit);
+}
+
 TEST_F(VoxelPhysics, ShapeBuiltOffMain) {
     testsupport::SingleBackgroundSlot background;
     const Entity owner = ground("mem://off-main");
