@@ -4705,7 +4705,7 @@ void editor::Exporter::mapBuildReportAssets() {
             file.asset.clear();
             file.origin.clear();
             if (!file.source.empty()) {
-                file.asset = file.source;
+                file.asset = BuildReport::sourceAsset(file.source);
             } else if (file.path.rfind("assets/", 0) == 0) {
                 const std::string rel = file.path.substr(7);
                 if (fs::exists(assetsSrc / FileUtils::pathFromUtf8(rel), ec)) file.asset = rel;

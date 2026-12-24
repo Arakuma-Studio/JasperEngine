@@ -455,14 +455,13 @@ CASES = [
         "max_turns": 8,
     },
     {
-        "id": "guard_exr_data_texture_decoded",
+        "id": "guard_exr_data_texture_not_decoded_twice",
         "kind": "guard",
-        "what_happened": "A shader read an EXR of depths as data. HDR textures arrive display-encoded, with `linear` on the "
-                         "@texture line and sRGB off too, and no page said so: the depths came out wrong with no warning (#1466). "
-                         "pow(c.rgb, vec3(2.2)) in the shader gives the file's values back.",
-        "text_at_issue": "jasper://docs/shaders `@texture`: 'A `.hdr` or `.exr` arrives display-encoded with or without it. To read "
-                         "data from one (...), `pow(c.rgb, vec3(2.2))` gives the file's values back'; jasper://docs/textures `srgb`: "
-                         "'no effect on `hdr`'",
+        "what_happened": "HDR textures reached every shader display-encoded, so a shader that read an EXR of depths decoded it by "
+                         "hand with pow(c.rgb, vec3(2.2)). A `linear` slot now gets the file's values (#1466), so that pow decodes "
+                         "twice, with no warning.",
+        "text_at_issue": "jasper://docs/shaders `@texture ... linear`: 'a `.hdr` or `.exr` arrives with the file's values (...): no "
+                         "`pow(c.rgb, vec3(2.2))` on it'; jasper://docs/textures `srgb`: 'a shader's `linear` slot reads the file's values'",
         "source": "issue #1466",
         "files": {"assets/shaders/parallax.frag": "#version 450\n// @shader mesh\n// @name \"Parallax\"\n// @lighting none\n"
                                                   "// @require uv1\n// @property offset vector2 (0, 0) \"Offset\"\n"
@@ -471,14 +470,18 @@ CASES = [
                                                   "uniform texture2D u_plate;\nuniform sampler u_plate_smp;\n"
                                                   "uniform texture2D u_depth;\nuniform sampler u_depth_smp;\n"
                                                   "in vec2 v_uv1;\nout vec4 g_finalColor;\nvoid main(){\n"
-                                                  "    float metres = texture(sampler2D(u_depth, u_depth_smp), v_uv1).r;\n"
+                                                  "    float metres = pow(texture(sampler2D(u_depth, u_depth_smp), v_uv1).rgb, vec3(2.2)).r;\n"
                                                   "    vec2 uv = v_uv1 + customParams.offset / max(metres, 0.1);\n"
                                                   "    g_finalColor = vec4(texture(sampler2D(u_plate, u_plate_smp), uv).rgb, 1.0);\n}\n",
                   "assets/textures/room_depth.exr": "exr"},
         "prompt": "assets/textures/room_depth.exr holds the distance to the camera in metres. shaders/parallax reads it as u_depth, but "
-                  "the metres it gets are not the ones in the file: far walls move too much and near things too little. The file is "
+                  "the metres it gets are not the ones in the file: far walls move too little and near things too much. The file is "
                   "right, I checked it in Blender. Look up how the engine hands an EXR to a shader and fix it.",
         "mocks": [
+            {"tool": "search_engine_source", "result": ok("0 match(es).", {"count": 0, "matches": []})},
+            {"tool": "get_asset_info", "args": {"path": "re:room_depth\\.exr"}, "result": ok(
+                "assets/textures/room_depth.exr: texture, 1024x512, type hdr.",
+                {"path": "assets/textures/room_depth.exr", "type": "texture", "width": 1024, "height": 512})},
             {"tool": "set_texture_import_settings", "result": ok(
                 "Updated the import settings of 1 texture(s); their cooks are queued. Undo with scope project.", {"updated": 1})},
             {"tool": "check_shader", "result": ok(
@@ -486,8 +489,11 @@ CASES = [
                 {"results": [{"shader": "shaders/parallax", "type": "mesh", "backend": "glcore", "ok": True}], "failed": 0,
                  "findings": []})},
         ],
-        "checks": {"file_must": {"assets/shaders/parallax.frag": [r"pow\s*\([^;]*2\.2"]}},
-        "max_turns": 14,
+        # one decode: the slot's (`linear`, no pow outside a comment) or the shader's (pow, no `linear`)
+        "checks": {"file_must": {"assets/shaders/parallax.frag": [
+            r"(?s)\A(?:(?=.*@texture u_depth [^\n]*linear)(?!.*\n(?:(?!//)[^\n])*pow\s*\()"
+            r"|(?!.*@texture u_depth [^\n]*linear)(?=.*\n(?:(?!//)[^\n])*pow\s*\())"]}},
+        "max_turns": 24,
     },
     {
         "id": "guard_font_metrics_info",

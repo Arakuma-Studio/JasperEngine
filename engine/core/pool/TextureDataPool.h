@@ -18,6 +18,7 @@
 #include <functional>
 
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <atomic>
 #include <string>
@@ -117,6 +118,8 @@ namespace jasperengine{
             uint64_t asked = 0;
             // a generator's job (loadGenerated): nothing it depends on
             bool generated = false;
+            // the updates since it was last asked for, with the scenes loaded (dropUnclaimed)
+            uint32_t unaskedUpdates = 0;
             // it takes the pixels before a draw can upload them and schedule their release
             bool synchronousReader = false;
             // its ResourceProgress entry (a file's load; 0: none)
@@ -129,6 +132,9 @@ namespace jasperengine{
         // they go here
         static void discardPending(const std::string& id, PendingTexture& pending, bool cancel = true);
 
+        // drops the pixels a generator made for a Texture that has gone. A waiting one asks every
+        // frame; one that goes can't tell the pool, as another may wait for the same id
+        static void dropUnclaimed();
         static std::unordered_map<std::string, Resident>& getResidents();
         static texturesdata_t& getMap();
         static std::unordered_map<std::string, uint32_t>& getGenerations();
@@ -193,8 +199,17 @@ namespace jasperengine{
         // reader load again and again. Under entriesMutex; any thread.
         static void setCpuReader(const void* holder, const std::string& id);
         static bool isCpuRead(const std::string& id);
-        // releasePixels, unless a CPU reader holds the id now
-        static void releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);
+        // releasePixels, unless a CPU reader holds the id now. False, with nothing released, while a
+        // loading thread is inside a PixelReadScope: to be asked again later
+        static bool releasePixels(const std::shared_ptr<std::array<TextureData,6>>& data, size_t face, const std::string& id);
+        // A thread under Engine::AsyncThreadScope that makes a GPU texture of an entry's pixels: from the look
+        // whether they are there to the queue's copy of them, no release takes them away
+        class PixelReadScope {
+        public:
+            PixelReadScope();
+        private:
+            std::shared_lock<std::shared_mutex> lock;
+        };
         // Inserts an already-built face array without copying it (used to hand pre-decoded model
         // textures to the pool). No-op if the id is already cached with pixels. Main-thread only.
         static void put(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);

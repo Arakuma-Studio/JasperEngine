@@ -126,6 +126,10 @@ bool editor::isEditorDecodedTexture(const std::string& path){
     return extension == ".tif" || extension == ".tiff" || extension == ".psb";
 }
 
+bool editor::isExrTexture(const std::string& path){
+    return cookLowerExtension(path) == ".exr";
+}
+
 bool editor::isTextureSource(const std::string& path){
     const std::string extension = cookLowerExtension(path);
     return isCookableTexture(path) || extension == ".svg" || extension == ".ktx2";
@@ -150,9 +154,9 @@ std::vector<std::string> editor::projectTextureSources(const Project& project, b
             return;
         if (exports.contains(project.getProjectPath() / info.path))
             return;
-        // an .exr has an identity, but no export ever cooked one, and a file nothing loads must
-        // not start costing an old project cook time, or stop its export when it cannot be read
-        if (!withExr && cookLowerExtension(info.path) == ".exr")
+        // an export cooks only the .exr files something uses (TextureExport::gather): one nothing loads
+        // must not cost a cook, or stop the export when it cannot be read
+        if (!withExr && isExrTexture(info.path))
             return;
         const std::string relative = (project.getProjectPath() / info.path).lexically_normal().lexically_relative(assets).generic_string();
         if (relative.empty() || relative == "." || relative.rfind("..", 0) == 0)
@@ -1530,6 +1534,7 @@ void TextureBatchCook::run(TextureCookCache& cache, const TextureProjectSettings
                 item.result.error = "cancelled";
             }else{
                 TextureCookRequest request = makeTextureCookRequest(found->second, project, item.family);
+                request.fileValues = item.fileValues;
                 {
                     std::lock_guard<std::mutex> lock(batchMutex);
                     auto shared = sharedSteps.find(item.assetPath);

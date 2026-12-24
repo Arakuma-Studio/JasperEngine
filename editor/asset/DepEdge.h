@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -70,6 +71,12 @@ namespace jasperengine::editor {
         std::string component;    // "MeshComponent" (empty outside components)
         uint32_t line = 0;        // text edges: the line of the reference
         AssetType expected = AssetType::Unknown;
+        // A texture of an open scene or prefab, whose file may not say yet what TextureTypeInference
+        // reads there: which components that decide a texture's type its GameObject has (componentsOf's
+        // names) and the shader its `@texture` line is in. Never stored
+        bool open = false;
+        std::vector<std::string> openComponents;
+        std::string openShader;
 
         bool operator==(const DepEdge& other) const {
             return referrer == other.referrer && target == other.target && targetPath == other.targetPath &&

@@ -31,7 +31,7 @@ does not fit the stored type is a warning (`warnings`, the Inspector, `check`).
 |---|---|
 | `type` | default, normal, sprite, ui, lightmap, single_channel, hdr |
 | `shape` | 2d, cube (a 4:3 / 3:4 cross in one file) |
-| `srgb` | colour (true) or data (false); the type's default otherwise; no effect on `hdr` (always display-encoded, jasper://docs/shaders `@texture`) |
+| `srgb` | colour (true) or data (false); the type's default otherwise; no effect on `hdr` (a shader's `linear` slot reads the file's values, jasper://docs/shaders `@texture`) |
 | `alpha_source`, `alpha_is_transparency` | none, input, from_gray; fill transparent texels' colour |
 | `readable` | keep the pixels CPU-readable (uncompressed): Lua `getData`, `getPixel`, `setPixel`, custom readers |
 | `max_size`, `resize_filter` | 32..16384 (a power of two, default 2048); box, triangle, mitchell, catmull_rom |
