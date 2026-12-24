@@ -70,7 +70,7 @@ namespace jasperengine::editor {
             explicit Asset(const Prefab& prefab): registry(prefab.registry.get()), root(prefab.root) {}
             const Object& object(Entity registryEntity);
             bool has(Entity registryEntity) const { return objects.count(registryEntity) != 0; }
-            // the GameObjects of a branch by parent, in Transform order (Stream::encodeEntity's walk)
+            // ProjectUtils::getBranchChildren of one, kept
             const Children& branch(Entity top);
             // A new GameObject of `scene` from one of these, without its children: Stream::decodeEntity
             // of its node. `local`: the id it takes when free, NULL_ENTITY for a new one

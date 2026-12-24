@@ -130,6 +130,9 @@ public:
     // The parent whose branch the Transform array splits (a GameObject of it comes after one
     // outside it), the first one found; NULL_ENTITY when every branch is in one run
     static Entity findSplitBranch(EntityRegistry* registry);
+    // The GameObjects of `top`'s branch by parent, `top` with none too, each list in Transform order
+    // (Stream::encodeEntity's walk)
+    static std::unordered_map<Entity, std::vector<Entity>> getBranchChildren(const EntityRegistry* registry, Entity top);
     // Whether a GameObject's branch sits where it belongs: in its parent's branch, and not between
     // another GameObject and that one's children
     static bool isBranchPlace(EntityRegistry* registry, Entity entity);

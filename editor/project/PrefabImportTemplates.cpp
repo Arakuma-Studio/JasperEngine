@@ -11,7 +11,6 @@
 #include "StreamPreserved.h"
 #include "StreamSchema.h"
 #include "component/PrefabComponent.h"
-#include "component/Transform.h"
 #include "script/ScriptProperty.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
@@ -197,25 +196,10 @@ namespace jasperengine::editor {
 
     const PrefabImportTemplates::Children& PrefabImportTemplates::Asset::branch(Entity top) {
         const auto [it, added] = branches.try_emplace(top);
-        Children& children = it->second;
-        if (!added) {
-            return children;
+        if (added) {
+            it->second = ProjectUtils::getBranchChildren(registry, top);
         }
-        children.try_emplace(top);
-        if (!registry->getSignature(top).test(registry->getComponentId<Transform>())) {
-            return children;
-        }
-        auto transforms = registry->getComponentArray<Transform>();
-        for (size_t i = transforms->getIndex(top) + 1; i < transforms->size(); i++) {
-            auto parent = children.find(transforms->getComponentFromIndex(i).parent);
-            if (parent == children.end()) {
-                break;   // past the branch
-            }
-            const Entity entity = transforms->getEntity(i);
-            parent->second.push_back(entity);
-            children.try_emplace(entity);
-        }
-        return children;
+        return it->second;
     }
 
     Entity PrefabImportTemplates::Asset::create(const Object& object, Entity local, EntityRegistry* scene, std::vector<Entity>& tracked,
