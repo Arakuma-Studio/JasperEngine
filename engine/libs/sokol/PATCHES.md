@@ -343,3 +343,21 @@ on it unchanged.
   `JasperEngine: program binaries`.
 
 Status: local; upstream has no use for them. Every sokol update re-applies the loader names.
+
+## Discard whole images only on Vulkan
+
+At the start of a pass that clears an attachment (or does not care what it held), upstream's Vulkan backend marks
+the image `_SG_VK_ACCESS_DISCARD`: its barrier starts from `VK_IMAGE_LAYOUT_UNDEFINED`, which lets the driver drop
+the contents. The barrier spans every mip level and array layer, and the pass draws one level of one slice. So the
+faces of a cube, the layers of an array or the levels an earlier pass drew may be lost.
+
+`_sg_vk_pass_draws_whole_image` allows the discard only for an image of one slice and one level. Any other keeps its
+layout and contents across the barrier. Resolve and depth attachments follow the same rule.
+
+Mesa's software driver keeps the contents either way, so the pixels cannot show it.
+`SokolVulkanBarriersGpuTest.cpp` reads the barriers themselves. CI runs it in the nightly's Vulkan
+unit job only; no lane of a pull request builds Vulkan.
+
+Marked `JasperEngine: discard whole images only (PATCHES.md)`.
+
+Status: local; upstream may want it. Every sokol update re-applies it.
