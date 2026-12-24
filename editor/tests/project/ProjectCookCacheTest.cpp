@@ -24,6 +24,7 @@
 #include "log/Logger.h"
 #include "player/PlayerConfig.h"
 #include "SceneBackup.h"
+#include "io/AtomicFile.h"
 #include "serialization/CookedScene.h"
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
@@ -1228,6 +1229,23 @@ TEST_F(SceneSaveWhileEditingTest, TheSameProjectOpenedAgainCooksWhatASaveLeft) {
     ASSERT_TRUE(exists(cookedScene(id)));
     EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
     EXPECT_TRUE(project->holdsProjectLock());
+}
+
+// A project whose load stopped halfway has no session to end: opening another one leaves its files, and the
+// backups of what was open before, as they are
+TEST_F(SceneSaveWhileEditingTest, AProjectThatFailedToLoadKeepsItsBackups) {
+    jasperengine::test::TempDir other;
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", other.path(),
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    HostScope scope(host);
+    ASSERT_TRUE(SceneBackups::write(dir.path(), BackupKind::Untitled, {}, 77, "unsaved\n", "", 1));
+    YAML::Node file = YAML::LoadFile((dir.path() / "project.yaml").string());
+    file["name"] = std::vector<std::string>{"not", "a", "name"};
+    std::ofstream(dir.path() / "project.yaml", std::ios::binary) << YAML::Dump(file);
+    ASSERT_FALSE(project->loadProject(dir.path(), false));
+    EXPECT_EQ(project->getProjectPath(), dir.path()) << "it stopped after the switch";
+    ASSERT_TRUE(project->loadProject(other.path(), false));
+    EXPECT_EQ(SceneBackups::removeOwnedBy(dir.path(), io::currentProcessId()), 1u) << "still there";
 }
 
 // Ctrl+S, then another edit before the pass reached the scene: the pass cooks what the save wrote.

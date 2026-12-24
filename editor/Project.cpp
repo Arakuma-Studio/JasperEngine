@@ -9083,10 +9083,9 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         // to drop, so the outgoing project is flushed first
         if (modelLoaded && !projectPath.empty()) {
             saveWorkspaceFile();
-        }
-        // the outgoing session ends as a quit's does (#1491): what it still had to cook for the
-        // project's own build is cooked, and its backups go (R16) when another project opens
-        if (!previousProject.empty()) {
+            // the outgoing session ends as a quit's does (#1491): what it still had to cook for the
+            // project's own build is cooked, and its backups go (R16) when another project opens. One
+            // whose load failed halfway has no session: it writes nothing and keeps its backups
             finishProjectSession(previousProject == path, false);
         }
 
