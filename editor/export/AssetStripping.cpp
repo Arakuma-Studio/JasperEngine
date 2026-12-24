@@ -42,6 +42,12 @@ namespace {
         return FileUtils::pathToGenericUtf8(joined.lexically_normal());
     }
 
+    // Lua and C++ sources, and data files: they always ship whole, so a file their text names counts
+    bool isLiteralSource(const AssetDatabase::AssetInfo& info) {
+        return info.type == AssetType::Script || info.type == AssetType::DataAsset || info.type == AssetType::Dialogue ||
+               (info.type == AssetType::Data && FileUtils::pathFromUtf8(info.path).extension() == ".json");
+    }
+
 }
 
 const char* editor::assetStrippingModeName(AssetStrippingMode mode) {
@@ -82,6 +88,33 @@ std::vector<std::string> editor::literalPathCandidates(std::string literal, cons
         if (candidate.rfind("..", 0) != 0) candidates.push_back(std::move(candidate));
     }
     return candidates;
+}
+
+std::set<std::string> editor::filesNamedByLiterals(const Project& project) {
+    std::vector<std::pair<std::string, bool>> sources;   // path, whether it is a UI document
+    project.getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
+        const bool document = info.type == AssetType::UIDocument;
+        if (document || isLiteralSource(info)) sources.emplace_back(info.path, document);
+    });
+    std::set<std::string> files;
+    const AssetIndex::Roots roots = project.getAssetRoots();
+    const fs::path projectPath = project.getProjectPath();
+    for (const auto& [path, document] : sources) {
+        const fs::path absolute = projectPath / FileUtils::pathFromUtf8(path);
+        const bool lua = absolute.extension() == ".lua";
+        std::string text;
+        if (EditorScripts::isEditorOnlyScript(absolute, projectPath) || !assetio::readFile(absolute, text)) continue;
+        if (document) text = TextReferences::inlineLua(text);
+        for (const std::string& literal : TextReferences::scanStringLiterals(text, lua || document)) {
+            for (const std::string& candidate : literalPathCandidates(literal, roots)) {
+                std::error_code ec;
+                if (!fs::exists(projectPath / FileUtils::pathFromUtf8(candidate), ec)) continue;
+                files.insert(candidate);
+                break;
+            }
+        }
+    }
+    return files;
 }
 
 std::vector<std::string> editor::bitmapFontFiles(const std::string& projectRelative, const std::string& assetsDir) {
@@ -401,9 +434,7 @@ bool editor::AssetStrippingPlan::Builder::step(double budgetMs) {
     // Dialogues, which ship: a script may load one by a path no text spells out)
     if (!s.seeded) {
         s.database->forEachAsset([&](const AssetDatabase::AssetInfo& info) {
-            const bool source = info.type == AssetType::Script || info.type == AssetType::DataAsset || info.type == AssetType::Dialogue ||
-                                (info.type == AssetType::Data && FileUtils::pathFromUtf8(info.path).extension() == ".json");
-            if (source || buildglob::firstMatch(s.plan.settings.alwaysInclude, info.path)) s.seeds.push_back(info.path);
+            if (isLiteralSource(info) || buildglob::firstMatch(s.plan.settings.alwaysInclude, info.path)) s.seeds.push_back(info.path);
         });
         s.seeded = true;
         if (over()) return false;

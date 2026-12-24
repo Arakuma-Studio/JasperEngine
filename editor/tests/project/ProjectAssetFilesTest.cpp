@@ -25,6 +25,7 @@
 #include "command/CommandHistory.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
+#include "util/FloatImage.h"
 #include "util/PngWriter.h"
 #include "util/ProjectFileWrites.h"
 
@@ -42,6 +43,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -117,6 +119,51 @@ TEST(ProjectTextureSources, LeavesExrOutOfExport) {
     const std::vector<std::string> sources = projectTextureSources(*h.project, true);
     EXPECT_NE(std::find(sources.begin(), sources.end(), "listed.png"), sources.end());
     EXPECT_EQ(std::find(sources.begin(), sources.end(), "source.exr"), sources.end());
+}
+
+// A game cannot read an .exr: one that something shows, that a script names or that Always Include names ships
+// cooked. One nothing names stays out, also when it cannot be read
+TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    fs::create_directories(assets / "exr" / "Editor");
+    fs::create_directories(assets / "exr" / "sky");
+    FloatImage image;
+    image.width = image.height = 4;
+    image.rgba.assign(4 * 4 * 4, 0.25f);
+    std::string error;
+    for (const char* name : {"shown.exr", "KEPT.EXR", "unused.exr", "script.exr", "data.exr", "page.exr", "tool.exr", "sky/day.exr"}) ASSERT_TRUE(writeExr((assets / "exr" / name).string(), image, true, &error)) << error;
+    std::ofstream(assets / "exr" / "broken.exr", std::ios::binary) << "exr";
+    std::ofstream(assets / "exr" / "glow.material") << "formatVersion: 1\nbaseColorTexture: {textureType: 2D, source: path, path: exr/shown.exr}\n";
+    std::ofstream(assets / "exr" / "show.lua") << "local t = Texture(\"exr/script.exr\")\nlocal s = Texture(\"/exr/sky/\" .. name .. \".exr\")\n";
+    std::ofstream(assets / "exr" / "list.json") << "{\"image\": \"exr/data.exr\"}";
+    std::ofstream(assets / "exr" / "page.html") << "<html><body><script type=\"text/lua\">local p = Texture(\"exr/page.exr\")</script></body></html>";
+    std::ofstream(assets / "exr" / "Editor" / "tool.lua") << "---@menu Tools/Exr\nlocal t = Texture(\"exr/tool.exr\")\n";
+    const AssetStrippingSettings stripping = h.project->getAssetStripping();
+    AssetStrippingSettings keep = stripping;
+    keep.alwaysInclude = {"assets/exr/KEPT.EXR"};
+    h.project->setAssetStripping(keep);
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
+    std::map<std::string, TextureCookInputs> all, inputs;
+    EXPECT_TRUE(TextureExport::gather(*h.project, all, error)) << error;
+    std::set<std::string> gathered;
+    for (const auto& [path, in] : all) {
+        if (path.rfind("exr/", 0) != 0) continue;
+        gathered.insert(path);
+        inputs.emplace(path, in);
+    }
+    EXPECT_EQ(gathered, (std::set<std::string>{"exr/shown.exr", "exr/KEPT.EXR", "exr/script.exr", "exr/data.exr", "exr/page.exr", "exr/sky/day.exr"}));
+    const fs::path out = h.root / "export-exr" / "assets";
+    const TextureExportResult result = TextureExport::cookForExport(*h.project, inputs, {TextureFamily::Mobile}, out, 1, nullptr, nullptr);
+    EXPECT_TRUE(result.ok) << result.error;
+    const std::string index = projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json");
+    EXPECT_NE(index.find("exr/shown.exr"), std::string::npos) << index;
+    h.project->setAssetStripping(stripping);
+    fs::remove_all(assets / "exr");
+    h.project->refreshAssetDatabase(true);
+    h.project->getAssetIndex().waitUntilReady();
 }
 
 // `check` (#1487): an edit before #1465 stored an HDR image's settings with no type, which reads as `default`,
