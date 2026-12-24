@@ -14789,7 +14789,10 @@ bool RenderSystem::passReadsFogSlices(CameraComponent& camera, int instanceView)
     for (size_t i = 0; i < texts->size(); i++){
         const Entity entity = texts->getEntity(i);
         const UIComponent* ui = scene->findComponent<UIComponent>(entity);
-        if (ui && ui->loaded && ui->libraryBindings.slotFogSlices.first != -1 && isRenderActive(entity, scene->getSignature(entity)))
+        const Transform* transform = scene->findComponent<Transform>(entity);
+        if (ui && transform && ui->loaded && ui->libraryBindings.slotFogSlices.first != -1 && transform->visible &&
+                isRenderActive(entity, scene->getSignature(entity)) && isLayerVisible(entity, camera.cullingMask) &&
+                !ui->worldAABB.isNull() && isInsideCamera(camera, ui->worldAABB))
             return true;
     }
     return false;

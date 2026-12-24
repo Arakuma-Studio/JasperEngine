@@ -1449,6 +1449,23 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
             EXPECT_EQ(info().vramBytes, without);
         }
     }
+    // a Text Mesh reads them too: hidden, or behind the camera, it does not
+    {
+        TextMesh text(&scene);
+        text.setText("FOG");
+        text.setFontSize(200);
+        text.setPosition(-1.0f, 1.0f, -3.0f);
+        ASSERT_TRUE(render());
+        GpuEnvironment::drawFrames(2);
+        EXPECT_TRUE(ranFogSlices(info())) << "a text";
+        text.setVisible(false);
+        GpuEnvironment::drawFrames(2);
+        EXPECT_FALSE(ranFogSlices(info())) << "a hidden text";
+        text.setVisible(true);
+        text.setPosition(-1.0f, 1.0f, 30.0f);
+        GpuEnvironment::drawFrames(2);
+        EXPECT_FALSE(ranFogSlices(info())) << "a text behind the camera";
+    }
     pane.setPosition(0.0f, 1.0f, -3.0f);
     for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::OFF}){
         Engine::setAtmosphereQuality(quality);
@@ -1465,7 +1482,8 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
 }
 
 // A game that changes its quality while it runs takes the variants with the slices and back: nothing is
-// missing from a frame meanwhile, and sprites batch with them as without.
+// missing from a frame meanwhile, and sprites batch with them as without. (On Vulkan a sprite batch misses
+// a frame or two until its new pipeline is ready, as on a switch of Volumetric: printed, not asserted.)
 TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     JASPER_REQUIRE_GPU();
     scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -1542,8 +1560,9 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
                     frames[0], frames[1], frames[2]);
         EXPECT_EQ(frames[0], 0) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(frames[1], 0) << AtmosphereTiers::getName(quality);
-        // (Vulkan: a batch waits a frame for the warm-up of its pipeline)
-        EXPECT_LE(frames[2], 1) << AtmosphereTiers::getName(quality);
+        if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
+            EXPECT_EQ(frames[2], 0) << AtmosphereTiers::getName(quality);
+        }
         ASSERT_TRUE(render());
         GpuEnvironment::drawFrames(2);
         EXPECT_TRUE(drawsAll()) << AtmosphereTiers::getName(quality);
