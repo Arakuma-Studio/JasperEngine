@@ -65,6 +65,7 @@ namespace {
         ScratchDir scratch;
         TextureCookCache cache;
         explicit CookBench(const std::string& name): scratch(name){
+            registerEditorTextureCodecs(); // as the cook queue does: without it a cook reads no .exr
             cache.open(scratch.path / "cache", "", 1ull << 32);
         }
         ~CookBench(){ cache.close(); }
