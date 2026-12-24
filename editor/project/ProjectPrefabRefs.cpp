@@ -248,6 +248,24 @@ std::unordered_set<Entity> editor::Project::collectInstanceTreeObjects(uint32_t 
 
 namespace {
 
+    // The same for a GameObject the prefabs do not have now, by the id the instance keeps for it
+    // (Prefab::Instance::unused)
+    bool findKeptWayDown(const editor::PrefabInstanceData& kept, Entity target, std::vector<Entity>& way) {
+        for (const auto& [registryEntity, local] : kept.memberIds) {
+            if (local == target) {
+                way.push_back(registryEntity);
+                return true;
+            }
+        }
+        for (const editor::PrefabInstanceData& nested : kept.nested) {
+            if (nested.nestedRoot == NULL_ENTITY) continue;
+            way.push_back(nested.nestedRoot);
+            if (findKeptWayDown(nested, target, way)) return true;
+            way.pop_back();
+        }
+        return false;
+    }
+
     // The way from `instance` (of `path`) down to `target` (registry entities: the nested
     // roots, a variant's root for its base level, then the GameObject in the innermost
     // prefab); `instance`'s own GameObjects give a way of one
@@ -256,6 +274,9 @@ namespace {
         const Entity own = instance.getRegistryEntity(target);
         if (own != NULL_ENTITY) {
             way.push_back(own);
+            return true;
+        }
+        if (findKeptWayDown(instance.unused, target, way)) {
             return true;
         }
         if (depth > 64) {

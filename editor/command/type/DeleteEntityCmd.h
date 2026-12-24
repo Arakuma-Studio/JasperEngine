@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -44,6 +45,9 @@ namespace jasperengine::editor{
         std::filesystem::path prefabPath;
         // A Prefab GameObject removed from its instance only (removed GameObject override)
         PrefabBranchRecovery removedFromInstance;
+        // The place its instance kept for it (Prefab::Instance::unusedParents) and that instance's prefab
+        std::optional<Prefab::Instance::AddedPlace> unusedParent;
+        std::filesystem::path unusedParentPrefab;
     };
 
     // A node of a model that a delete left out of its model (#1061): the GameObject asked for, its

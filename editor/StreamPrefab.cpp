@@ -12,6 +12,7 @@
 #include "component/PrefabComponent.h"
 #include "Catalog.h"
 #include "Out.h"
+#include "reflect/Reflect.h"
 #include "util/YamlNumbers.h"
 
 #include <algorithm>
@@ -247,6 +248,48 @@ namespace {
         return entry;
     }
 
+    // Values kept from an instance in memory hold what a frame computes: a document leaves it out,
+    // as its own encode does
+    void dropComputedValues(YAML::Node node) {
+        if (node.IsSequence()) {
+            for (YAML::Node child : node) dropComputedValues(child);
+        } else if (node.IsMap()) {
+            for (auto it = node.begin(); it != node.end(); ++it) {
+                if (it->first.Scalar() != "components" || !it->second.IsMap()) {
+                    dropComputedValues(it->second);
+                    continue;
+                }
+                for (auto component = it->second.begin(); component != it->second.end(); ++component) {
+                    const editor::reflect::ComponentDesc* desc = editor::reflect::findByKey(component->first.Scalar());
+                    YAML::Node values = component->second;
+                    if (!desc || !values.IsMap()) continue;
+                    for (const editor::reflect::FieldDesc& field : desc->body.fields) {
+                        if (field.flags & editor::reflect::NotWritten) values.remove(field.yamlKey);
+                    }
+                }
+            }
+        }
+    }
+
+    // A copy of a kept value, for this encode
+    YAML::Node keptValue(const YAML::Node& value) {
+        YAML::Node copy = YAML::Clone(value);
+        if (editor::reflect::DocumentEncodeScope::active()) dropComputedValues(copy);
+        return copy;
+    }
+
+    // An object's entry with the values it was read with
+    YAML::Node writeObjectData(Entity registryEntity, const PrefabInstanceData::Object& object) {
+        YAML::Node entry = writeObjectEntry(registryEntity, object.overrides);
+        if (object.values && object.values.IsMap()) {
+            const YAML::Node values = keptValue(object.values);
+            for (auto it = values.begin(); it != values.end(); ++it) {
+                entry[it->first.as<std::string>()] = it->second;
+            }
+        }
+        return entry;
+    }
+
     YAML::Node memberIdList(const std::map<Entity, Entity>& ids) {
         YAML::Node list(YAML::NodeType::Sequence);
         for (const auto& [registryEntity, localEntity] : ids) {
@@ -263,7 +306,8 @@ namespace {
     // to the instance below one of its own, written with their parent's registry entity and
     // their index among all its children
     void appendAddedChildren(const editor::Project* project, const editor::SceneProject* sceneProject, const EntityRegistry* registry,
-            Entity parent, Entity parentRegistry, const std::unordered_set<Entity>& members, YAML::Node& entries, size_t firstIndex = 0) {
+            Entity parent, Entity parentRegistry, const std::unordered_set<Entity>& members, YAML::Node& entries, size_t firstIndex = 0,
+            const std::map<Entity, editor::Prefab::Instance::AddedPlace>* unusedParents = nullptr) {
         if (!registry->getSignature(parent).test(registry->getComponentId<Transform>())) {
             return;
         }
@@ -280,6 +324,12 @@ namespace {
                 YAML::Node node = editor::Stream::encodeEntity(child, registry, project, sceneProject);
                 node["parentRegistryEntity"] = parentRegistry;
                 node["childIndex"] = childPos;
+                if (unusedParents) {
+                    if (auto place = unusedParents->find(child); place != unusedParents->end()) {
+                        node["parentRegistryEntity"] = place->second.parentRegistryEntity;
+                        node["childIndex"] = place->second.childIndex;
+                    }
+                }
                 entries.push_back(node);
             }
             childPos++;
@@ -341,6 +391,12 @@ namespace {
         for (const editor::Prefab::EntityMember& member : instance.members) {
             memberIds[member.registryEntity] = member.localEntity;
         }
+        // and the ids of the ones the prefab does not have now
+        for (const auto& [registryEntity, localEntity] : instance.unused.memberIds) {
+            if (!registry->isEntityCreated(localEntity)) {
+                memberIds.emplace(registryEntity, localEntity);
+            }
+        }
         if (!memberIds.empty()) {
             block["memberIds"] = memberIdList(memberIds);
         }
@@ -354,7 +410,13 @@ namespace {
             }
             byRegistry[registryEntity] = {localEntity, &overrides};
         }
-        YAML::Node overridesNode(YAML::NodeType::Sequence);
+        // (by registry entity, those of GameObjects the prefab does not have now among them)
+        std::map<Entity, YAML::Node> entries;
+        for (const auto& [registryEntity, object] : instance.unused.objects) {
+            if (!object.overrides.empty()) {
+                entries[registryEntity] = writeObjectData(registryEntity, object);
+            }
+        }
         for (const auto& [registryEntity, pair] : byRegistry) {
             const Entity localEntity = pair.first;
             const PrefabObjectOverrides& overrides = *pair.second;
@@ -380,6 +442,10 @@ namespace {
                     }
                 }
             }
+            entries[registryEntity] = entry;
+        }
+        YAML::Node overridesNode(YAML::NodeType::Sequence);
+        for (const auto& [registryEntity, entry] : entries) {
             overridesNode.push_back(entry);
         }
         if (overridesNode.size() > 0) {
@@ -387,8 +453,8 @@ namespace {
         }
 
         // Prefab GameObjects this instance left out
-        if (!instance.removed.empty()) {
-            std::vector<Entity> removed;
+        if (!instance.removed.empty() || !instance.unused.removedGameObjects.empty()) {
+            std::vector<Entity> removed(instance.unused.removedGameObjects.begin(), instance.unused.removedGameObjects.end());
             for (const auto& [registryEntity, members] : instance.removed) {
                 removed.push_back(registryEntity);
             }
@@ -414,7 +480,8 @@ namespace {
         }
         YAML::Node addedNode(YAML::NodeType::Sequence);
         if (!variantBase) {
-            appendAddedChildren(project, sceneProject, registry, instance.rootEntity, instance.rootRegistryEntity, memberSet, addedNode);
+            appendAddedChildren(project, sceneProject, registry, instance.rootEntity, instance.rootRegistryEntity, memberSet, addedNode, 0,
+                                &instance.unusedParents);
         }
         for (const editor::Prefab::EntityMember& member : instance.members) {
             if (nestedRootLocals.count(member.localEntity) || !registry->isEntityCreated(member.localEntity)) {
@@ -467,6 +534,15 @@ namespace {
                 entry[it->first.as<std::string>()] = it->second;
             }
             nestedNode.push_back(entry);
+        }
+        // and the ones the prefab does not have now
+        PrefabInstanceData unusedNested;
+        unusedNested.nested = instance.unused.nested;
+        const YAML::Node unusedBlock = editor::Stream::encodePrefabInstanceBlock(unusedNested);
+        if (unusedBlock["nested"]) {
+            for (const YAML::Node& entry : unusedBlock["nested"]) {
+                nestedNode.push_back(entry);
+            }
         }
         if (nestedNode.size() > 0) {
             block["nested"] = nestedNode;
@@ -528,13 +604,7 @@ YAML::Node editor::Stream::encodePrefabInstanceBlock(const PrefabInstanceData& d
         if (object.overrides.empty()) {
             continue;
         }
-        YAML::Node entry = writeObjectEntry(registryEntity, object.overrides);
-        if (object.values && object.values.IsMap()) {
-            for (auto it = object.values.begin(); it != object.values.end(); ++it) {
-                entry[it->first.as<std::string>()] = YAML::Clone(it->second);
-            }
-        }
-        overridesNode.push_back(entry);
+        overridesNode.push_back(writeObjectData(registryEntity, object));
     }
     if (overridesNode.size() > 0) {
         block["overrides"] = overridesNode;
@@ -549,7 +619,7 @@ YAML::Node editor::Stream::encodePrefabInstanceBlock(const PrefabInstanceData& d
     if (!data.addedGameObjects.empty()) {
         YAML::Node added(YAML::NodeType::Sequence);
         for (const YAML::Node& entry : data.addedGameObjects) {
-            added.push_back(YAML::Clone(entry));
+            added.push_back(keptValue(entry));
         }
         block["addedGameObjects"] = added;
     }
