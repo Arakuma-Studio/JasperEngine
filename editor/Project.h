@@ -351,6 +351,9 @@ namespace jasperengine::editor{
         // member ids, added GameObjects). A prefab member without a saved id never takes one
         // of these, which a GameObject further down the file needs.
         std::unordered_set<Entity> reservedEntityIds;
+        // Every id kept, since the scene opened, for a GameObject its prefab did not have
+        // (Prefab::Instance::unused): the scene's references can name them, so no other GameObject gets one
+        std::unordered_set<Entity> keptEntityIds;
         // A scene of Project::instantiatePrefabPreview (a thumbnail): its Missing Prefabs are
         // not reported
         bool prefabPreview = false;
@@ -4171,8 +4174,8 @@ namespace jasperengine::editor{
             const HolderRoot* holderRoot, bool skipRoot, size_t depth = 0, const std::filesystem::path& level = {});
         void applySceneData(SceneProject* sceneProject, Entity instanceRoot, const PrefabInstanceData& data, size_t depth = 0,
             const std::filesystem::path& level = {});
-        // The scene's ids kept for GameObjects their prefabs do not have now (Prefab::Instance::unused)
-        std::unordered_set<Entity> keptMemberIds(uint32_t sceneId) const;
+        // Whether an instance keeps the id for a GameObject its prefab does not have now (Prefab::Instance::unused)
+        bool isKeptMemberId(const SceneProject& sceneProject, Entity id) const;
         void decodeSceneAddedGameObjects(SceneProject* sceneProject, std::vector<Entity>* entities, Entity instanceRoot, const PrefabInstanceData& data,
             std::unordered_map<Entity, Entity>* entityRemap, std::vector<Entity>& allResult, size_t depth = 0, const std::filesystem::path& level = {});
         // What the prefabs holding the instance rooted at instanceRoot (outwards) override of

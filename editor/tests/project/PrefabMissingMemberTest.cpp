@@ -14,6 +14,7 @@
 #include "command/type/DeleteEntityCmd.h"
 #include "command/type/DuplicateEntityCmd.h"
 #include "command/type/ImportPrefabCmd.h"
+#include "command/type/MoveEntityOrderCmd.h"
 #include "command/type/PrefabOverridesCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "command/type/ReplacePrefabCmd.h"
@@ -88,13 +89,14 @@ namespace {
             return file.substr(0, at);
         }
 
-        Entity childNamed(Entity parent, const std::string& name) {
-            for (Entity entity : sceneProject()->entities) {
-                const Transform* transform = scene()->findComponent<Transform>(entity);
-                if (transform && transform->parent == parent && scene()->getEntityName(entity) == name) return entity;
+        static Entity childIn(const SceneProject& in, Entity parent, const std::string& name) {
+            for (Entity entity : in.entities) {
+                const Transform* transform = in.scene->findComponent<Transform>(entity);
+                if (transform && transform->parent == parent && in.scene->getEntityName(entity) == name) return entity;
             }
             return NULL_ENTITY;
         }
+        Entity childNamed(Entity parent, const std::string& name) { return childIn(*sceneProject(), parent, name); }
         Entity named(const std::string& name) {
             for (Entity entity : sceneProject()->entities) {
                 if (scene()->getEntityName(entity) == name) return entity;
@@ -275,6 +277,94 @@ TEST_F(PrefabMissingMember, ACopyMadeMeanwhileLeavesTheOriginalItsIds) {
         if (scene()->getEntityName(entity) == "Body" && scaleOf(entity) == 2) scaled++;
     }
     EXPECT_EQ(scaled, 2u) << "the original's and its copy's";
+}
+
+// The same for what a missing nested instance keeps, with the copy above the original in the scene's file,
+// so read before it
+TEST_F(PrefabMissingMember, ACopyReadBeforeTheOriginalLeavesItTheNestedInstancesIds) {
+    ASSERT_NO_FATAL_FAILURE(editInstances());
+    switchTo(ENEMY, withoutChildren(enemyFile));
+    const Entity original = named("Enemy");
+    auto* duplicate = new DuplicateEntityCmd(project.get(), sceneId(), std::vector<Entity>{original});
+    ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(duplicate));
+    ASSERT_EQ(duplicate->getCreatedRoots().size(), 1u);
+    const Entity copy = duplicate->getCreatedRoots().front();
+    scene()->setEntityName(copy, "Copy");
+    ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(
+        new MoveEntityOrderCmd(project.get(), sceneId(), copy, original, InsertionType::BEFORE)));
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_LT(text(MAIN).find("name: Copy\n"), text(MAIN).find("name: Enemy\n"));
+    ASSERT_NO_FATAL_FAILURE(close());
+    switchTo(ENEMY, enemyFile);
+    ASSERT_NO_FATAL_FAILURE(open());
+    expectEdits();
+    EXPECT_FLOAT_EQ(scaleOf(childNamed(childNamed(named("Copy"), "Wheel"), "Hub")), 3) << "the copy has the edits too";
+}
+
+// Prefab Mode of Enemy while its nested Wheel lacks the Hub: what Enemy holds on the Hub stays in its file
+TEST_F(PrefabMissingMember, ASaveInPrefabModeKeepsThePrefabsOwnEdits) {
+    const auto openStage = [&]() -> SceneProject* {
+        if (!project->getActivePrefabStage()) {
+            EXPECT_TRUE(project->openPrefabStage(ENEMY));
+        }
+        PrefabStage* stage = project->getActivePrefabStage();
+        return stage ? &stage->sceneProject : nullptr;
+    };
+    const auto setScale = [&](SceneProject* stage, Entity entity, float value) {
+        ASSERT_NE(entity, NULL_ENTITY);
+        ASSERT_TRUE(CommandHandle::get(stage->id)->addCommandNoMerge(new PropertyCmd<Vector3>(
+            project.get(), stage->id, entity, ComponentType::Transform, "scale", Vector3(value, value, value))));
+    };
+    SceneProject* stage = openStage();
+    ASSERT_NE(stage, nullptr);
+    Entity root = project->getActivePrefabStage()->root;
+    const Entity hub = childIn(*stage, childIn(*stage, root, "Wheel"), "Hub");
+    ASSERT_NO_FATAL_FAILURE(setScale(stage, hub, 4));
+    const Entity cap = stage->scene->createEntity();
+    stage->scene->setEntityName(cap, "Cap");
+    stage->scene->addComponent<Transform>(cap, {});
+    stage->entities.push_back(cap);
+    stage->scene->addEntityChild(hub, cap, false);
+    ASSERT_TRUE(CommandHandle::get(stage->id)->addCommandNoMerge(new PropertyCmd<EntityReference>(
+        project.get(), stage->id, root, ComponentType::ScriptComponent, "scripts[0].body", EntityReference{hub, 0})));
+    ASSERT_TRUE(project->savePrefabStage(stage->id));
+
+    float bodyScale = 5;
+    for (const bool opened : {true, false}) {
+        SCOPED_TRACE(opened ? "Prefab Mode open" : "Prefab Mode opened there");
+        if (!opened) project->closePrefabStages(0, nullptr, 2);
+        switchTo(WHEEL, withoutChildren(wheelFile));
+        stage = openStage();
+        ASSERT_NE(stage, nullptr);
+        root = project->getActivePrefabStage()->root;
+        ASSERT_EQ(childIn(*stage, childIn(*stage, root, "Wheel"), "Hub"), NULL_ENTITY);
+        ASSERT_NO_FATAL_FAILURE(setScale(stage, childIn(*stage, root, "Body"), ++bodyScale));
+        ASSERT_TRUE(project->savePrefabStage(stage->id));
+
+        switchTo(WHEEL, wheelFile);
+        const auto expectIn = [&](const SceneProject& in, Entity enemy) {
+            const Entity itsHub = childIn(in, childIn(in, enemy, "Wheel"), "Hub");
+            ASSERT_NE(itsHub, NULL_ENTITY);
+            EXPECT_FLOAT_EQ(in.scene->getComponent<Transform>(itsHub).scale.x, 4);
+            EXPECT_NE(childIn(in, itsHub, "Cap"), NULL_ENTITY);
+            EXPECT_FLOAT_EQ(in.scene->getComponent<Transform>(childIn(in, enemy, "Body")).scale.x, bodyScale);
+            Entity refersTo = NULL_ENTITY;
+            for (ScriptProperty& prop : in.scene->getComponent<ScriptComponent>(enemy).scripts.at(0).properties) {
+                if (prop.name == "body") refersTo = prop.valueRef<EntityReference>().entity;
+            }
+            EXPECT_EQ(refersTo, itsHub);
+        };
+        {
+            SCOPED_TRACE("the instance in the scene");
+            expectIn(*sceneProject(), named("Enemy"));
+        }
+        SCOPED_TRACE("Prefab Mode opened again");
+        project->closePrefabStages(0, nullptr, 2);
+        stage = openStage();
+        ASSERT_NE(stage, nullptr);
+        expectIn(*stage, project->getActivePrefabStage()->root);
+    }
+    project->closePrefabStages(0, nullptr, 2);
 }
 
 // A prefab instantiated meanwhile whose own ids include the missing child's: that id stays free for

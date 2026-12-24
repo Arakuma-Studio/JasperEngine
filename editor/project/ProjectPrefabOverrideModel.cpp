@@ -1393,7 +1393,7 @@ bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity 
         CameraTextureLink::resolve(scene, branch);
     }
     // (one the prefab does not have now is the main camera again when it returns)
-    if (mainCamera != NULL_ENTITY && (scene->isEntityCreated(mainCamera) || keptMemberIds(sceneProject->id).count(mainCamera))) {
+    if (mainCamera != NULL_ENTITY && (scene->isEntityCreated(mainCamera) || isKeptMemberId(*sceneProject, mainCamera))) {
         sceneProject->mainCamera = mainCamera;
     }
     std::vector<Entity> kept;
