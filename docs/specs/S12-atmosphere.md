@@ -628,7 +628,8 @@ The `gpuMs` value is present when S15 timings exist.
     A fallback by a few taps of the shadow map was tried and dropped: slower than the slices and without lights or volumes.
   - Known limits. Within about a metre before a narrow curtain of light a surface takes some of its light
     (26/255 at most in the worst scene measured), and behind it the light varies by up to 6/255 at High and
-    11/255 at Medium with the depth, which can show as rings on a large surface. Low keeps the analytic fog.
+    11/255 at Medium with the depth, which can show as rings on a large surface. Behind `volumetricDistance` such a
+    curtain (1 m wide) is up to 18/255 off. Low keeps the analytic fog.
     On Vulkan a batch of sprites is missing for a frame or two after a switch to or from Medium and High, until the
     pipeline of its new variant is ready. A switch of Volumetric already had that gap; it is longer now (on one machine 8 or
     9 frames off and 6 on, 4 or 5 and 2 before). GL and GLES3 miss none on a quality switch, one on Volumetric's.
@@ -638,7 +639,7 @@ The `gpuMs` value is present when S15 timings exist.
   - Cost. Memory, fixed whatever the resolution: 1.84 MB at High, 1.18 at Medium; 2.30 and 1.47 with the fifth row. Time: more than the 12 to
     15 % of the fog's the plan computed. On the software renderer at 1280 x 720 the pass takes 37 % of the
     fog's time at High (104 of 278 ms) and 43 % at Medium (74 of 174). An unlit full-screen layer costs 5.4 ms, 2.9 without, a
-    lit one 114 and 113. No real GPU and no phone was timed; those numbers say nothing of their ratio.
+    lit one 114 and 113. The fifth row adds about 6 ms at High and 3 at Medium. No real GPU and no phone was timed; those numbers say nothing of their ratio.
   - Owner's approval: 2026-12-24, Medium and High on, Low off (it would cost 0.50 MB and 34 ms beside 47 of fog).
 - **Sun shadow (§6.4).** The light shafts sample S10's interface: the volumetric fog includes
   `includes/shadow_sampling.glsl` and calls `sampleDirectionalShadow1(worldPos)` on the camera
