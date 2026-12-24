@@ -35,13 +35,13 @@ namespace jasperengine{
 
     // What a tier runs (docs/specs/S12-atmosphere.md R11, docs/specs/S101-vapor.md R13, R15).
     // Volumetric fog: its targets at 1/fogDivisor of the colour pass per axis, fogSteps march
-    // steps, fogLocalLights point/spot lights, fogVolumes Local Volumetric Fog volumes, the sun's
-    // shadow taps per step (light shafts) and the denoise's radius (1: 3x3, 2: 5x5); fogSlices depths of
+    // steps (and a quarter as many behind the volumetric distance, for the sun's shadow alone),
+    // fogLocalLights point/spot lights, fogVolumes Local Volumetric Fog volumes, the sun's shadow
+    // taps per step (light shafts) and the denoise's radius (1: 3x3, 2: 5x5); fogSlices depths of
     // fogSliceWidth x fogSliceHeight texels for what is drawn after it, with fogSliceSunTaps sun shadow
     // taps a step (0 slices: it takes the analytic fog; a multiple of the 4 tiles in a row of their
-    // atlas). Clouds: the mode AUTO picks, the Sky
-    // Map's side and the frames one refresh takes, the march's primary and light steps,
-    // detail erosion, the Screen mode's divisor.
+    // atlas). Clouds: the mode AUTO picks, the Sky Map's side and the frames one refresh takes, the
+    // march's primary and light steps, detail erosion, the Screen mode's divisor.
     struct AtmosphereTier{
         AtmosphereQuality quality = AtmosphereQuality::OFF;
         int fogDivisor = 4;

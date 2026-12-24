@@ -50,6 +50,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -110,6 +111,18 @@ namespace {
         }
         const double n = (double)(w * h);
         return 0.2126 * r / n + 0.7152 * g / n + 0.0722 * b / n;
+    }
+
+    // the largest difference (0..255) of the mean colours of an 8 x 8 block of two pictures
+    double atmosphereLargestBlockDifference(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b){
+        const int width = (int)GpuEnvironment::target().getWidth();
+        const int height = (int)GpuEnvironment::target().getHeight();
+        double largest = 0.0;
+        for (int y = 0; y + 8 <= height; y += 8){
+            for (int x = 0; x + 8 <= width; x += 8)
+                largest = std::max(largest, std::abs(atmosphereLuminance(a, x, y, 8, 8) - atmosphereLuminance(b, x, y, 8, 8)));
+        }
+        return largest;
     }
 
     // the target pixel a world point is drawn at (rows top first)
@@ -495,7 +508,7 @@ TEST_F(AtmosphereGpu, VolumetricFogHandsOffToTheAnalyticFog){
     Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
     fog.setVolumetric(false);
     fog.setColorMode(FogColorMode::LIT);
-    fog.setAlbedo(Vector3(0.6f, 0.8f, 1.0f));
+    fog.setAlbedo(Vector3(0.2f, 0.6f, 1.0f));
     fog.setAmbientMultiplier(2.0f);
     fog.setEmissive(Vector3(0.15f, 0.08f, 0.0f));
     scene.setGlobalIllumination(0.4f, Vector3(0.7f, 0.8f, 1.0f));
@@ -574,6 +587,30 @@ TEST_F(AtmosphereGpu, LowPrecisionTargetsMatchFloatOnes){
     ASSERT_TRUE(render());
     EXPECT_FALSE(info().floatTargets);
     EXPECT_LE(atmosphereMeanDifference(floatTargets, readAtmosphereTarget()), 3.0);
+
+    // a bright sun behind a short volumetric distance: the target holds far more light than its near part
+    // has opacity
+    PostProcessingSettings dark;
+    dark.exposure = 0.1f;
+    scene.setPostProcessing(dark);
+    sun.setIntensity(20.0f);
+    fog.setNoiseIntensity(0.0f);
+    fog.setVolumetricDistance(5.0f);
+    fog.setVolumetric(false);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> analytic = readAtmosphereTarget();
+    fog.setVolumetric(true);
+    for (bool low : {false, true}){
+        AtmosphereRenderer::setForceLowPrecisionTargets(low);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> image = readAtmosphereTarget();
+        writePng(getOutputDirectory() + (low ? "/atmosphere_bright_rgba8.png" : "/atmosphere_bright_float.png"), image,
+                 (int)GpuEnvironment::target().getWidth(), (int)GpuEnvironment::target().getHeight());
+        const double difference = atmosphereMeanDifference(analytic, image);
+        std::printf("[atmosphere] bright sun, %s targets: mean difference %.3f, largest block %.1f\n", low ? "RGBA8" : "float", difference,
+                    atmosphereLargestBlockDifference(analytic, image));
+        EXPECT_LE(difference, 2.0) << low;
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -693,19 +730,329 @@ TEST_F(AtmosphereGpu, ShadowedFogKeepsNoSunlight){
         // the analytic fog has no shadows: the sun lights it in the room
         ASSERT_GE(atmosphereMeanDifference(unlit, sunlit), 30.0);
         fog.setVolumetric(true);
-        for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
-            Engine::setAtmosphereQuality(quality);
-            ASSERT_TRUE(render());
-            ASSERT_TRUE(info().volumetricActive) << AtmosphereTiers::getName(quality);
-            const std::vector<uint8_t> shadowed = readAtmosphereTarget();
-            const double difference = atmosphereMeanDifference(unlit, shadowed);
-            std::printf("[atmosphere] sealed room %s%s: mean difference to the unlit fog %.3f\n", AtmosphereTiers::getName(quality),
-                        name, difference);
-            EXPECT_LE(difference, 3.0) << AtmosphereTiers::getName(quality) << name;
+        // marched past the walls, and only to the middle of the room (#1529)
+        for (float distance : {40.0f, 5.0f}){
+            fog.setVolumetricDistance(distance);
+            for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+                Engine::setAtmosphereQuality(quality);
+                ASSERT_TRUE(render());
+                ASSERT_TRUE(info().volumetricActive) << AtmosphereTiers::getName(quality);
+                const std::vector<uint8_t> shadowed = readAtmosphereTarget();
+                const double difference = atmosphereMeanDifference(unlit, shadowed);
+                std::printf("[atmosphere] sealed room %s%s, %.0f m marched: mean difference to the unlit fog %.3f\n",
+                            AtmosphereTiers::getName(quality), name, distance, difference);
+                EXPECT_LE(difference, 3.0) << AtmosphereTiers::getName(quality) << name << ", " << distance << " m marched";
+            }
         }
     }
     OutlinedBox dark(&scene, Vector3(0.0f, 2.8f, -1.0f), 2.0f);
     EXPECT_LE(multisampledDeviation("outlined box in the sealed room"), 8);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    struct SurfaceDifference{
+        int surfaces = 0;   // pixels that are not the sky (the colour of the first pixel of `unfogged`)
+        int off = 0;        // of them, those more than `tolerance` apart
+        int largest = 0;
+        double mean = 0.0;
+    };
+
+    // how two pictures differ where the picture without fog shows a surface
+    SurfaceDifference surfaceDifference(const std::vector<uint8_t>& unfogged, const uint8_t* sky, const std::vector<uint8_t>& a,
+                                        const std::vector<uint8_t>& b, int tolerance){
+        SurfaceDifference result;
+        for (size_t i = 0; i < a.size(); i += 4){
+            if (std::memcmp(&unfogged[i], sky, 3) == 0)
+                continue;
+            int difference = 0;
+            for (int c = 0; c < 3; c++)
+                difference = std::max(difference, std::abs((int)a[i + c] - (int)b[i + c]));
+            result.surfaces++;
+            result.off += difference > tolerance ? 1 : 0;
+            result.largest = std::max(result.largest, difference);
+            result.mean += difference;
+        }
+        result.mean /= std::max(result.surfaces, 1);
+        return result;
+    }
+
+}
+
+// The dark room of #1529, 6 x 3 x 10 m, its fog marched to its middle: black to the back wall. With a
+// window in that wall the fog outside is lit, as a march that reaches past everything shows it.
+TEST_F(AtmosphereGpu, FogPastTheVolumetricDistanceIsShadowed){
+    JASPER_REQUIRE_GPU();
+    const Vector3 grey(0.5f, 0.5f, 0.5f);
+    box(Vector3(0.0f, -1.0f, 0.0f), Vector3(8.0f, 1.0f, 12.0f), grey);
+    box(Vector3(0.0f, 3.0f, 0.0f), Vector3(8.0f, 1.0f, 12.0f), grey);
+    box(Vector3(-3.5f, 0.0f, 0.0f), Vector3(1.0f, 3.0f, 12.0f), grey);
+    box(Vector3(3.5f, 0.0f, 0.0f), Vector3(1.0f, 3.0f, 12.0f), grey);
+    box(Vector3(0.0f, 0.0f, 5.5f), Vector3(8.0f, 3.0f, 1.0f), grey);
+    // the back wall around a window of 2 x 1 m, and its shutter
+    box(Vector3(-2.5f, 0.0f, -5.5f), Vector3(3.0f, 3.0f, 1.0f), grey);
+    box(Vector3(2.5f, 0.0f, -5.5f), Vector3(3.0f, 3.0f, 1.0f), grey);
+    box(Vector3(0.0f, 0.0f, -5.5f), Vector3(2.0f, 1.0f, 1.0f), grey);
+    box(Vector3(0.0f, 2.0f, -5.5f), Vector3(2.0f, 1.0f, 1.0f), grey);
+    Primitive& shutter = box(Vector3(0.0f, 1.0f, -5.5f), Vector3(2.0f, 1.0f, 1.0f), grey);
+    // outside: a yard and a wall across it
+    box(Vector3(0.0f, -1.0f, -31.0f), Vector3(80.0f, 1.0f, 50.0f), Vector3(0.1f, 0.1f, 0.1f));
+    box(Vector3(0.0f, 0.0f, -40.0f), Vector3(80.0f, 30.0f, 1.0f), Vector3(0.1f, 0.1f, 0.1f));
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.2f, -1.0f, -0.4f);
+    sun.setIntensity(2.0f);
+    sun.setShadows(true);
+    scene.setGlobalIllumination(0.0f, Vector3(0.0f, 0.0f, 0.0f));
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.0f, 0.0f, 0.0f);
+    fog.setAttenuationDistance(45.0f);
+    fog.setBaseHeight(50.0f);
+    fog.setMaximumHeight(100.0f);
+    fog.setDirectionalInscattering(0.6f);
+    fog.setAnisotropy(0.0f);
+    fog.setSkyFill(false);
+    fog.setVolumetric(true);
+    camera.setPosition(0.0f, 1.6f, 4.5f);
+    camera.setTarget(0.0f, 1.5f, -5.0f);
+    camera.setFarClip(200.0f);
+    const int width = (int)GpuEnvironment::target().getWidth();
+    const int height = (int)GpuEnvironment::target().getHeight();
+    int wallX = 0, wallY = 0, windowX = 0, windowY = 0;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(project(camera, Vector3(-2.0f, 1.5f, -5.0f), wallX, wallY));
+    ASSERT_TRUE(project(camera, Vector3(0.0f, 1.5f, -5.0f), windowX, windowY));
+
+    for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+        const std::string name = AtmosphereTiers::getName(quality);
+        Engine::setAtmosphereQuality(quality);
+        shutter.setVisible(true);
+        fog.setVolumetricDistance(5.0f);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> closed = readAtmosphereTarget();
+        writePng(getOutputDirectory() + "/atmosphere_dark_room_" + name + ".png", closed, width, height);
+        const std::vector<uint8_t> black(closed.size(), 0);
+        const double closedWall = atmosphereLuminance(closed, wallX - 8, wallY - 8, 16, 16);
+        const double closedLargest = atmosphereLargestBlockDifference(closed, black);
+
+        shutter.setVisible(false);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> open = readAtmosphereTarget();
+        writePng(getOutputDirectory() + "/atmosphere_dark_room_window_" + name + ".png", open, width, height);
+        const double wall = atmosphereLuminance(open, wallX - 8, wallY - 8, 16, 16);
+        const double window = atmosphereLuminance(open, windowX - 4, windowY - 4, 8, 8);
+        // marched past the wall across the yard, at the most steps
+        Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
+        fog.setVolumetricDistance(80.0f);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> reference = readAtmosphereTarget();
+        writePng(getOutputDirectory() + "/atmosphere_dark_room_window_reference.png", reference, width, height);
+        const double windowReference = atmosphereLuminance(reference, windowX - 4, windowY - 4, 8, 8);
+        std::printf("[atmosphere] dark room %s: back wall %.1f, brightest block %.1f; with a window: back wall %.1f, window %.1f (%.1f marched through), "
+                    "mean difference to that %.3f, largest block %.1f\n", name.c_str(), closedWall, closedLargest, wall, window, windowReference,
+                    atmosphereMeanDifference(open, reference), atmosphereLargestBlockDifference(open, reference));
+        EXPECT_LE(closedLargest, 2.0) << name;
+        EXPECT_LE(wall, 2.0) << name;
+        EXPECT_GE(windowReference, 60.0);
+        EXPECT_NEAR(window, windowReference, 6.0) << name;
+        EXPECT_LE(atmosphereMeanDifference(open, reference), 2.0) << name;
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Under a long roof the fog is dark up to the shadow distance and lit from there on, whatever part of it
+// is marched: neither the volumetric distance nor the end of the shadows shows as a seam, nor the roof's
+// edge in front of the sky (whose texels have none of the light behind the marched distance).
+TEST_F(AtmosphereGpu, FarFogMeetsTheEndOfTheShadows){
+    JASPER_REQUIRE_GPU();
+    ground(600.0f, Vector3(0.2f, 0.2f, 0.2f));
+    box(Vector3(0.0f, 12.0f, -100.0f), Vector3(400.0f, 1.0f, 300.0f), Vector3(0.1f, 0.1f, 0.1f));
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.0f, -1.0f, 0.0f);
+    sun.setIntensity(1.0f);
+    sun.setShadows(true);
+    sun.setShadowDistance(60.0f);
+    scene.setGlobalIllumination(0.0f, Vector3(0.0f, 0.0f, 0.0f));
+    camera.setPosition(0.0f, 8.0f, 0.0f);
+    camera.setTarget(0.0f, 4.0f, -40.0f);
+    camera.setFarClip(400.0f);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> unfogged = readAtmosphereTarget();
+    int skyX = 0, skyY = 0;
+    ASSERT_TRUE(project(camera, Vector3(0.0f, 9.0f, -300.0f), skyX, skyY));
+    const uint8_t* sky = &unfogged[((size_t)skyY * GpuEnvironment::target().getWidth() + skyX) * 4];
+
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.0f, 0.0f, 0.0f);
+    fog.setAttenuationDistance(80.0f);
+    fog.setBaseHeight(50.0f);
+    fog.setMaximumHeight(100.0f);
+    fog.setDirectionalInscattering(0.5f);
+    fog.setAnisotropy(0.0f);
+    fog.setSkyFill(false);
+    fog.setVolumetric(true);
+    const int width = (int)GpuEnvironment::target().getWidth();
+    const int height = (int)GpuEnvironment::target().getHeight();
+    fog.setVolumetricDistance(250.0f);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> reference = readAtmosphereTarget();
+    writePng(getOutputDirectory() + "/atmosphere_roof_reference.png", reference, width, height);
+    for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+        Engine::setAtmosphereQuality(quality);
+        for (float distance : {15.0f, 60.0f, 100.0f}){
+            fog.setVolumetricDistance(distance);
+            ASSERT_TRUE(render());
+            const std::vector<uint8_t> image = readAtmosphereTarget();
+            writePng(getOutputDirectory() + "/atmosphere_roof_" + AtmosphereTiers::getName(quality) + "_" + std::to_string((int)distance) + ".png",
+                     image, width, height);
+            const SurfaceDifference difference = surfaceDifference(unfogged, sky, reference, image, 24);
+            std::printf("[atmosphere] roof %s, %.0f m marched: mean difference %.3f, %d of %d surface pixels by more than 24, at most %d\n",
+                        AtmosphereTiers::getName(quality), distance, difference.mean, difference.off, difference.surfaces, difference.largest);
+            EXPECT_GT(difference.surfaces, width * height / 2);
+            EXPECT_LE(difference.mean, 2.0) << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+            EXPECT_EQ(difference.off, 0) << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Without a shadow the surfaces keep the analytic fog's look to the pixel, also where the reduced targets
+// have no texel of theirs: posts thinner than a texel in front of the sky, and a ground up to the far
+// plane. So also while the camera moves a little and the volumetric distance passes over the posts.
+TEST_F(AtmosphereGpu, UnshadowedFarFogKeepsThinSurfaces){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    ground(1200.0f, Vector3(0.35f, 0.42f, 0.30f));
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(-0.35f, -0.25f, -1.0f);
+    sun.setColor(1.0f, 0.86f, 0.7f);
+    sun.setIntensity(2.0f);
+    sun.setShadows(false);
+    for (int i = 0; i < 40; i++)
+        box(Vector3(-39.0f + 2.0f * (float)i, 0.0f, -60.0f), Vector3(0.25f, 40.0f, 0.25f), Vector3(0.1f, 0.1f, 0.1f));
+    camera.setFarClip(650.0f);
+    Fog fog(&scene);
+    valleyFog(fog);
+    fog.setSkyFill(false);
+    const int width = (int)GpuEnvironment::target().getWidth();
+    const int height = (int)GpuEnvironment::target().getHeight();
+    for (float distance : {20.0f, 90.0f}){
+        fog.setVolumetricDistance(distance);
+        std::map<AtmosphereQuality, SurfaceDifference> worst;
+        for (int move = 0; move < 5; move++){
+            // the posts are 90 m from the middle position
+            const Vector3 position(0.13f * (float)move, 14.0f, 29.6f + 0.2f * (float)move);
+            camera.setPosition(position);
+            camera.setTarget(position.x, 12.0f, -60.0f);
+            fog.setVolumetric(false);
+            fog.setMaxOpacity(0.0f);
+            ASSERT_TRUE(render());
+            const std::vector<uint8_t> unfogged = readAtmosphereTarget();
+            // the middle of the top row is the sky
+            const uint8_t* sky = &unfogged[(size_t)(width / 2) * 4];
+            fog.setMaxOpacity(1.0f);
+            ASSERT_TRUE(render());
+            const std::vector<uint8_t> analytic = readAtmosphereTarget();
+            writePng(getOutputDirectory() + "/atmosphere_posts_analytic.png", analytic, width, height);
+            fog.setVolumetric(true);
+            for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+                Engine::setAtmosphereQuality(quality);
+                ASSERT_TRUE(render());
+                const std::vector<uint8_t> image = readAtmosphereTarget();
+                writePng(getOutputDirectory() + "/atmosphere_posts_" + AtmosphereTiers::getName(quality) + std::to_string((int)distance) + ".png",
+                         image, width, height);
+                const SurfaceDifference difference = surfaceDifference(unfogged, sky, analytic, image, 2);
+                EXPECT_GT(difference.surfaces, width * height / 4);
+                SurfaceDifference& most = worst[quality];
+                most.surfaces = difference.surfaces;
+                most.off = std::max(most.off, difference.off);
+                most.largest = std::max(most.largest, difference.largest);
+                most.mean = std::max(most.mean, difference.mean);
+            }
+        }
+        for (const auto& [quality, difference] : worst){
+            std::printf("[atmosphere] posts %s, %.0f m marched: mean difference %.3f, %d of %d surface pixels by more than 2, at most %d\n",
+                        AtmosphereTiers::getName(quality), distance, difference.mean, difference.off, difference.surfaces, difference.largest);
+            EXPECT_LE(difference.mean, 1.0) << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+            EXPECT_LE(difference.largest, 2) << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+        }
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Posts in the light, seen through the door of a dark room against the sky: each keeps the light of the
+// fog in front of it whichever texels it falls on, so none flickers while the camera moves.
+TEST_F(AtmosphereGpu, ThinPostsOutsideADarkRoomKeepTheirFog){
+    JASPER_REQUIRE_GPU();
+    const Vector3 grey(0.5f, 0.5f, 0.5f);
+    box(Vector3(0.0f, -1.0f, 0.0f), Vector3(8.0f, 1.0f, 12.0f), grey);
+    box(Vector3(0.0f, 3.0f, 0.0f), Vector3(8.0f, 1.0f, 12.0f), grey);
+    box(Vector3(-3.5f, 0.0f, 0.0f), Vector3(1.0f, 3.0f, 12.0f), grey);
+    box(Vector3(3.5f, 0.0f, 0.0f), Vector3(1.0f, 3.0f, 12.0f), grey);
+    box(Vector3(0.0f, 0.0f, 5.5f), Vector3(8.0f, 3.0f, 1.0f), grey);
+    box(Vector3(0.0f, -1.0f, -131.0f), Vector3(300.0f, 1.0f, 250.0f), Vector3(0.1f, 0.1f, 0.1f));
+    for (int i = 0; i < 9; i++)
+        box(Vector3(-8.0f + 2.0f * (float)i, 0.0f, -30.0f), Vector3(0.25f, 5.0f, 0.25f), Vector3(0.1f, 0.1f, 0.1f));
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.2f, -1.0f, -0.4f);
+    sun.setIntensity(2.0f);
+    sun.setShadows(true);
+    scene.setGlobalIllumination(0.0f, Vector3(0.0f, 0.0f, 0.0f));
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.0f, 0.0f, 0.0f);
+    fog.setAttenuationDistance(45.0f);
+    fog.setBaseHeight(50.0f);
+    fog.setMaximumHeight(100.0f);
+    fog.setDirectionalInscattering(0.6f);
+    fog.setAnisotropy(0.0f);
+    fog.setSkyFill(false);
+    fog.setVolumetricDistance(5.0f);
+    camera.setFarClip(300.0f);
+    const int width = (int)GpuEnvironment::target().getWidth();
+    const int height = (int)GpuEnvironment::target().getHeight();
+    std::map<AtmosphereQuality, std::pair<double, double>> posts, skies;
+    for (int move = 0; move < 6; move++){
+        camera.setPosition(0.021f * (float)move, 1.6f, 4.5f);
+        camera.setTarget(0.021f * (float)move, 1.6f, -5.0f);
+        fog.setVolumetric(false);
+        fog.setMaxOpacity(0.0f);
+        ASSERT_TRUE(render());
+        const std::vector<uint8_t> unfogged = readAtmosphereTarget();
+        int left = 0, right = 0, row = 0;
+        ASSERT_TRUE(project(camera, Vector3(-8.5f, 4.0f, -30.0f), left, row));
+        ASSERT_TRUE(project(camera, Vector3(8.5f, 4.0f, -30.0f), right, row));
+        fog.setMaxOpacity(1.0f);
+        fog.setVolumetric(true);
+        for (AtmosphereQuality quality : {AtmosphereQuality::LOW, AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
+            Engine::setAtmosphereQuality(quality);
+            ASSERT_TRUE(render());
+            const std::vector<uint8_t> image = readAtmosphereTarget();
+            writePng(getOutputDirectory() + "/atmosphere_door_" + AtmosphereTiers::getName(quality) + ".png", image, width, height);
+            for (int x = left; x < right; x++){
+                // the row crosses only the posts and the sky
+                const bool post = unfogged[((size_t)row * width + x) * 4 + 2] < 60;
+                auto& range = (post ? posts : skies).try_emplace(quality, 255.0, 0.0).first->second;
+                const double value = atmosphereLuminance(image, x, row, 1, 1);
+                range.first = std::min(range.first, value);
+                range.second = std::max(range.second, value);
+            }
+        }
+    }
+    ASSERT_EQ(posts.size(), 3u);
+    for (const auto& [quality, range] : posts){
+        std::printf("[atmosphere] posts outside a dark room %s: %.1f to %.1f, the sky beside them %.1f to %.1f\n", AtmosphereTiers::getName(quality),
+                    range.first, range.second, skies[quality].first, skies[quality].second);
+        EXPECT_GE(range.first, 100.0) << AtmosphereTiers::getName(quality);
+        // (the shadow taps' jitter leaves Low a little noise)
+        EXPECT_LE(range.second - range.first, 20.0) << AtmosphereTiers::getName(quality);
+        EXPECT_LE(skies[quality].second - skies[quality].first, 12.0) << AtmosphereTiers::getName(quality);
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

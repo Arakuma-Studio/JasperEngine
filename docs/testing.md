@@ -886,6 +886,9 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
   Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
   own. Wait for them and claim or remove them.
+- `LuaStackCheck` (installed by `TestMain.cpp`): a test that ends with another number of values on the
+  engine's Lua stack than it started with fails, with their types; the next test starts from the old
+  height. Pop what a C++ helper of the test pushed, also on its early returns.
 - `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
   SIGABRT) prints `[ CRASH    ] <signal> ... in <Suite.Test>` and the crashing thread's stack, named by
   `addr2line`, to stderr and to `<xml>.crash.txt` beside `--gtest_output`'s XML (CI keeps
@@ -1609,7 +1612,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   "Advisory tests of the changes since <sha>". With no earlier run, it runs every advisory lane and
   the whole MCP CI suite. `Check` stays green on an advisory failure, so the run keeps one issue,
   labelled `advisory-red`: opened or commented on by each run with a failing, cancelled or missing job,
-  closed by the first green one. A run takes about 4.5 h (ASan). Over the pushes of 2026-11-15 to 20,
+  closed by the first green one that ran tests. A run takes about 4.5 h (ASan). Over the pushes of 2026-11-15 to 20,
   a model with 270 min runs gives each merged change its results 5.7 h after it lands on average (at
   most 8.8 h), in 15 runs instead of 21, never two at once. Running them in every push run took 4.5 h
   but up to three runs at a time (five or six at two to four times the pushes); an hourly schedule
@@ -1948,7 +1951,7 @@ it; the next run's `changes` reads it.
 - **Merge queue**: a group that fails removes the PR and posts the same report on it, prefixed
   "Removed from the merge queue". The commit it names is the queue's merge commit.
 - **Advisory run**: its report heads the job summary; a failing, cancelled or missing job opens or
-  comments on the issue labelled `advisory-red`, and the first green run closes it (above).
+  comments on the issue labelled `advisory-red`, and the first green run that ran tests closes it (above).
 - **`main`**: a failed push opens or updates the issue labelled `ci-red`, and comments on the PR that
   made the commit; the first green push closes it with a link to its run (not a push a newer one
   superseded, which built nothing).

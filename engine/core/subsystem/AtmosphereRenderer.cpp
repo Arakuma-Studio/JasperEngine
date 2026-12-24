@@ -604,7 +604,7 @@ void AtmosphereRenderer::notePass(const char* label){
     building.passes.push_back(label);
 }
 
-void AtmosphereRenderer::renderDepth(Framebuffer& target, TextureRender* sceneDepth, int factor, const CameraComponent& camera){
+void AtmosphereRenderer::renderDepth(Framebuffer& target, TextureRender* sceneDepth, int factor, const CameraComponent& camera, float volumetricDistance){
     Program& program = programs[PROGRAM_DEPTH];
     atmosphere_depth_t block;
     const float sourceWidth = (float)std::max(sceneDepth->getWidth(), 1);
@@ -612,6 +612,11 @@ void AtmosphereRenderer::renderDepth(Framebuffer& target, TextureRender* sceneDe
     block.source = Vector4(1.0f / sourceWidth, 1.0f / sourceHeight, sourceWidth, sourceHeight);
     block.factor_invFar = Vector4((float)factor, 1.0f / std::max(camera.farClip, 1e-3f), 0.0f, 0.0f);
     inverseProjectionRows(camera, block.inverseProjectionZ, block.inverseProjectionW);
+    const bool perspective = camera.type == CameraType::CAMERA_PERSPECTIVE;
+    block.fog = Vector4(volumetricDistance * block.factor_invFar.y,
+                        perspective ? 1.0f / std::max(std::abs(camera.projectionMatrix[0][0]), 1e-6f) : 0.0f,
+                        perspective ? 1.0f / std::max(std::abs(camera.projectionMatrix[1][1]), 1e-6f) : 0.0f,
+                        perspective ? 0.0f : RenderSystem::getCameraNearFar(camera).x * block.factor_invFar.y);
 
     passRender.setClearColor(Vector4(1.0f, 1.0f, 1.0f, 1.0f));
     passRender.setLabel(PASS_LABELS[0]);
@@ -627,11 +632,16 @@ void AtmosphereRenderer::renderDepth(Framebuffer& target, TextureRender* sceneDe
     notePass(PASS_LABELS[0]);
 }
 
-void AtmosphereRenderer::renderDenoise(Framebuffer& source, Framebuffer& target, Framebuffer& depth, const char* label, int radius){
+void AtmosphereRenderer::renderDenoise(Framebuffer& source, Framebuffer& target, Framebuffer& depth, const char* label, int radius,
+                                       const CameraComponent& camera, float volumetricDistance){
     Program& program = programs[PROGRAM_DENOISE];
     atmosphere_denoise_t block;
     block.target = Vector4(1.0f / (float)target.getWidth(), 1.0f / (float)target.getHeight(), useFloatTargets() ? 0.0f : 1.0f,
                            (float)std::clamp(radius, 1, 2));
+    // the volumetric fog (a distance): the height fog's block with the distance it marched
+    block.fog = Vector4(volumetricDistance > 0.0f ? 1.0f : 0.0f, camera.farClip, 0.0f, 0.0f);
+    height_fog_t heightFog = passFog;
+    heightFog.start_volumetric_maxDist_inscatter.y = volumetricDistance;
     passRender.setClearColor(Vector4(0.0f, 0.0f, 0.0f, 1.0f));
     passRender.setLabel(label);
     passRender.startRenderPass(&target.getRender());
@@ -640,6 +650,7 @@ void AtmosphereRenderer::renderDenoise(Framebuffer& source, Framebuffer& target,
         bindTexture(program.render, data, "u_atmosphereTexture", &source.getRender().getColorTexture());
         bindTexture(program.render, data, "u_depthTexture", &depth.getRender().getColorTexture());
         applyBlock(program.render, data, "u_fs_atmosphereDenoise", sizeof(block), &block);
+        applyBlock(program.render, data, "u_fs_heightFog", sizeof(height_fog_t), &heightFog);
         program.render.draw(0, 3, 1);
     }
     passRender.endRenderPass();
@@ -1198,15 +1209,15 @@ float AtmosphereRenderer::renderPassTargets(PassPlan& plan, const CameraComponen
         if (ensureTarget(targets.depth[level], fogWidth, fogHeight, false, false) && ensureTarget(targets.fog[0], fogWidth, fogHeight, floatFormat, false)
                 && ensureTarget(targets.fog[1], fogWidth, fogHeight, floatFormat, false)){
             targets.used[1] = true;
-            renderDepth(targets.depth[level], sceneDepth, tier.fogDivisor, camera);
+            marched = std::max(fog->volumetricDistance, 0.0f);
+            renderDepth(targets.depth[level], sceneDepth, tier.fogDivisor, camera, marched);
             depthReady[level] = true;
             // (without their target what is drawn after the fog takes the analytic one)
             const bool slices = plan.fogSlices && tier.fogSlices > 0
                 && ensureTarget(targets.fogSlices, (unsigned int)(tier.fogSliceWidth * 4), (unsigned int)(tier.fogSliceHeight * (tier.fogSlices / 4)), floatFormat, true);
             targets.used[4] = slices;
             renderFog(camera, cameraTransform, tier, slices);
-            renderDenoise(targets.fog[0], targets.fog[1], targets.depth[level], PASS_LABELS[2], tier.fogDenoiseRadius);
-            marched = std::max(fog->volumetricDistance, 0.0f);
+            renderDenoise(targets.fog[0], targets.fog[1], targets.depth[level], PASS_LABELS[2], tier.fogDenoiseRadius, camera, marched);
             fogDepthLevel = level;
         }else{
             plan.volumetricFog = false;
@@ -1224,9 +1235,9 @@ float AtmosphereRenderer::renderPassTargets(PassPlan& plan, const CameraComponen
                     && ensureTarget(targets.clouds[1], cloudsWidth, cloudsHeight, floatFormat, false)){
                 targets.used[2] = true;
                 if (!depthReady[1])
-                    renderDepth(targets.depth[1], sceneDepth, tier.cloudScreenDivisor, camera);
+                    renderDepth(targets.depth[1], sceneDepth, tier.cloudScreenDivisor, camera, 0.0f);
                 renderScreenClouds(camera, cameraTransform, tier);
-                renderDenoise(targets.clouds[0], targets.clouds[1], targets.depth[1], PASS_LABELS[2], 1);
+                renderDenoise(targets.clouds[0], targets.clouds[1], targets.depth[1], PASS_LABELS[2], 1, camera, 0.0f);
             }else{
                 plan.screenClouds = false;
             }

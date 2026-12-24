@@ -8230,6 +8230,9 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     if (MeshSystem::isMeshLoadHeld(scene))
         return false;
 
+    if (frameTitles && frameTitles->isDisplayLoading(entity))
+        return false;
+
     // a Spline Extrude's Mesh is the template of its chunks (SplineSystem): never drawn itself
     if (scene->findComponent<SplineExtrudeComponent>(entity)){
         mesh.loadCalled = true;
@@ -16718,6 +16721,9 @@ bool RenderSystem::loadUI(Entity entity, UIComponent& ui, uint16_t pipelines, bo
     const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
 
     if (!Engine::isViewLoaded()) 
+        return false;
+
+    if (frameTitles && frameTitles->isDisplayLoading(entity))
         return false;
 
     ui.texture.setAlphaBorderAuto(true);

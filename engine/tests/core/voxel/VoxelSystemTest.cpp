@@ -11,6 +11,7 @@
 #include "component/Transform.h"
 #include "component/VoxelVolumeComponent.h"
 #include "object/voxel/GroundQuery.h"
+#include "subsystem/TransformPropagation.h"
 #include "subsystem/VoxelSystem.h"
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
@@ -160,6 +161,47 @@ TEST_F(VoxelSystemFixture, ChunksAreOwnedAndNotInHierarchy) {
     std::vector<const MeshOut*> raw;
     for (const auto& mesh : meshes) raw.push_back(mesh.get());
     EXPECT_TRUE(auditWatertight(raw).watertight);
+}
+
+TEST_F(VoxelSystemFixture, AVolumeAwayFromTheOriginStartsInItsPlace) {
+    // a GameObject made by a script has local values only: its world ones come with the frame's render
+    const Entity parent = scene->createEntity();
+    scene->addComponent<Transform>(parent, {});
+    scene->getComponent<Transform>(parent).position = Vector3(100.0f, 0.0f, 0.0f);
+    const Entity owner = volume(desc(64, 64, 64, 2), "mem://place");
+    Transform& transform = scene->getComponent<Transform>(owner);
+    transform.position = Vector3(0.0f, 20.0f, -50.0f);
+    transform.parent = parent;
+    const auto expectPlace = [&](const char* when) {
+        const Vector3 corner = system->getGeneratedBounds(owner).getMinimum();
+        EXPECT_NEAR(corner.x, 100.0f, 1e-3f) << when;
+        EXPECT_NEAR(corner.y, 20.0f, 1e-3f) << when;
+        EXPECT_NEAR(corner.z, -50.0f, 1e-3f) << when;
+    };
+    scene->update(1.0 / 60.0);
+    expectPlace("in the first frame");
+    // what RenderSystem does after it, and the next frame: static in Play, so a late place is never taken
+    updateWorldTransforms(*scene);
+    scene->update(1.0 / 60.0);
+    system->finishPendingWork();
+    expectPlace("in the second frame");
+    const std::vector<Entity> chunks = system->getGeneratedEntities(owner);
+    ASSERT_FALSE(chunks.empty());
+    for (Entity chunk : chunks) EXPECT_NEAR(scene->getComponent<Transform>(chunk).position.x, 100.0f, 1e-3f);
+}
+
+TEST_F(VoxelSystemFixture, TheFirstLodSetIsAroundTheFocus) {
+    const Entity owner = volume(desc(256, 64, 256, 3), "mem://firstfocus");
+    const Entity focus = scene->createEntity();
+    scene->addComponent<Transform>(focus, {});
+    scene->getComponent<Transform>(focus).position = Vector3(248.0f, 32.0f, 248.0f);
+    scene->getComponent<VoxelVolumeComponent>(owner).focus = focus;
+    scene->update(1.0 / 60.0);
+    system->finishPendingWork();
+    ASSERT_TRUE(system->isVolumeReady(owner));
+    bool fine = false;
+    for (const auto& [key, mesh] : system->getVisibleBlocks(owner)) fine = fine || (key.level == 0 && key.x == 15 && key.z == 15);
+    EXPECT_TRUE(fine) << "the block at the focus is in full detail";
 }
 
 TEST_F(VoxelSystemFixture, DisablingRemovesChunksAndReenablingRebuilds) {

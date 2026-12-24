@@ -9,7 +9,7 @@ agree where they meet (design record: `docs/specs/S12-atmosphere.md`):
 - **Volumetric fog**: an option of the height fog. Near the camera the same medium is
   raymarched with the sun's shadows (light shafts), Local Volumetric Fog volumes, a density
   noise and point and spot lights, shadowed when they cast shadows. Past its Distance the analytic height fog
-  continues, so the two meet without a seam.
+  continues, still with the sun's shadows, so the two meet without a seam.
 - **Fog Profiles and Fog Zones**: a fog look as an asset shared by every Fog linked to it, and
   places (a cave) that blend their own look in as the camera comes near.
 - **Volumetric clouds**: a Volumetric Clouds component; raymarched clouds lit by the sun and the
@@ -120,7 +120,7 @@ zones, and goes at Stop (`fog:clearOverride(field)` and `fog:clearOverrides()` d
 | Inspector | Field | Meaning |
 |---|---|---|
 | Enabled | `volumetric` | the main camera raymarches the fog near it (Atmosphere Quality Low and up) |
-| Distance | `volumetricDistance` | how far it marches (m); the analytic fog continues beyond |
+| Distance | `volumetricDistance` | how far it marches (m); beyond, the analytic fog continues with the sun's shadows, without noise, volumes or fog lights |
 | Light Shafts | `lightShafts` | shadows darken the fog: the main directional light's and the fog lights' (each must cast shadows) |
 | Noise Intensity, Noise Scale, Wind | `noiseIntensity`, `noiseScale`, `wind` | a drifting 3D density noise, faded out over the last fifth of the Distance |
 | Quality Override | `qualityOverride` | caps this fog's tier below the project's (never raises it) |
@@ -135,7 +135,11 @@ depth-aware denoise (5×5 at Low, 3×3 at Medium and High) removes the pattern, 
 opaque scene. Every surface takes the analytic fog over its whole ray; the composite then puts
 the marched fog in place of the analytic fog's near part (up to the Distance), so where the two
 are the same medium (no shadow, volume or noise) the image is exactly the analytic fog's, and
-nothing is fogged twice. Refractive shaders see the fogged scene.
+nothing is fogged twice. Behind the Distance the march adds only the sun's light of the analytic
+fog, with a quarter of its steps and one shadow tap each, up to the surface or the shadow distance
+(past that the fog is lit, as the surfaces are): a dark room longer than the Distance stays dark, and
+the lit fog outside its window stays lit. Refractive shaders
+see the fogged scene.
 
 Transparent surfaces, particles, outlines and Text Meshes draw after that. At Medium and High they take the
 same volumetric fog at their own depth, with its shadows, volumes and lights, from 16 depths marched in a pass of
@@ -201,6 +205,7 @@ tiered. Components cap it downward with Quality Override.
 | Volumetric fog resolution / steps | 1/4 per axis, 16 | 1/2, 32 | 1/2, 64 |
 | Local lights / volumes | 1 / 2 | 2 / 4 | 4 / 8 |
 | Sun shadow taps per step / denoise | 1 / 5×5 | 2 / 3×3 | 2 / 3×3 |
+| Sun shadow steps past the Distance | 4 | 8 | 16 |
 | Clouds (Automatic) | Sky Map 256², 8 frames, 32 + 3 steps, no erosion | Sky Map 512², 4 frames, 64 + 4 steps | Screen ¼ resolution, 96 + 6 steps |
 
 Low-resolution targets are RGBA16F where the device renders and filters them, else RGBA8 with the
@@ -336,3 +341,5 @@ or a main camera. Compare it after a change instead of a screenshot.
   analytic fog, as at Low (the export log says "no volumetric fog slices").
 - Volumetric fog and Screen clouds draw for the main camera only; other cameras get the analytic
   fog, the sky fill and the Sky Map clouds.
+- Past the volumetric Distance the sun's shadows have few steps: many narrow light shafts there look
+  noisier than within it, most at Low. Raise the Distance to cover them.
