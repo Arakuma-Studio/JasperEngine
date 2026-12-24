@@ -1217,6 +1217,10 @@ void editor::Project::updatePrefabStages(bool userEditing) {
                         Out::warning("Prefab \"%s\" changed outside Prefab Mode: saving the stage writes its own version over that",
                             stage.assetPath.generic_string().c_str());
                     }
+                } else if (HotReloadService::get().hasExternalChange(sceneId) && !prefabFileDiffers(stage.assetPath)) {
+                    // Written with what the stage came from (a branch switched there and back): nothing to ask.
+                    // (a file that could not be read leaves the asset equal too, and differs)
+                    HotReloadService::get().clearExternalChange(sceneId);
                 }
             }
         }
