@@ -547,6 +547,8 @@ editor::Project::~Project(){
     const bool engineRunning = jobs::hasSystem() && !jobs::system().isShuttingDown();
     if (engineRunning) TerrainMapPersistence::get().flushAll();
     else TerrainMapPersistence::get().abandonAll();
+    // the GUIDs of its paths are no other project's (at exit their map may be gone already)
+    if (engineRunning && AssetMap::getResolver() == &assetResolver) PathOnlyGuids::clear();
     // the poller and the worker read nothing of the project, but its backups go with it
     vcsService->close();
     removeVcsBackups();
