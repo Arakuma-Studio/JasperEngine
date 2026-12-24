@@ -445,9 +445,14 @@ else holds that id. A legacy nested root (prefab file older than v3) is converte
 root become that prefab's asset-level overrides (written on its next save); the copies of
 the nested prefab's GameObjects such files held below it are dropped when read.
 
-**The Transform order.** Every GameObject the import makes below one already in the scene is
-decoded by `Stream::decodeEntity`, which appends its Transform at the end of the array and then
-moves its branch to the end of its parent's (`ProjectUtils::keepInParentBranch`): a re-import
+**Templates.** The import does not decode a prefab's GameObject for each instance: it is encoded
+and decoded once (`PrefabImportTemplates`), and each instance gets copies of the decoded components.
+A component type not listed in `copiesDecodedValue`, and a GameObject with unknown data, are still
+decoded for each instance. A new component type is decoded until someone checks it and lists it.
+
+**The Transform order.** Every GameObject the import makes below one already in the scene has its
+Transform appended at the end of the array, and then its branch is moved to the end of its parent's
+(`ProjectUtils::keepInParentBranch`), as `Stream::decodeEntity` does: a re-import
 (an apply, Add to Prefab and its undo, Replace Prefab, a relinked Missing Prefab, a reverted
 removal) leaves every branch in one run, which the moves, the encoders and `placeAtChildIndex`
 read; the save refuses a file that would still leave a GameObject out (`docs/data-safety.md`).

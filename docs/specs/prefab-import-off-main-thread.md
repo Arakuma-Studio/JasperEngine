@@ -2,7 +2,8 @@
 
 Status: slicing (12.1, WPS) implemented in #1445, with a 10 ms budget; how it differs from this
 design is in section 14. The job (WP1 to WP5) is not approved and not implemented. WP0 (measurement)
-is in section 13. Follow-up of #1371 (#1393, #1395); known limits: #1443, #1446. Line
+is in section 13. Follow-up of #1371 (#1393, #1395); known limits: #1443, #1446. The cheaper import
+of 12.4 is implemented in another form (section 15). Line
 numbers are of `dbf87e6639` (main when this was written); "inferred" marks what was read in the
 code and not run.
 
@@ -681,7 +682,8 @@ What it would change:
   before 50 ms on WP0's machine).
 - It speeds up every path that imports (scene open, Play, export).
 
-It is its own spec, not part of this one.
+It is its own spec, not part of this one. (Section 15: what was built for #1443, and why it is not
+this copy.)
 
 ### 12.5 Recommendation
 
@@ -875,4 +877,43 @@ Slicing (WPS, #1397) as built, against 12.1 and WPS's conditions:
   (`writeCookedPrefabs`, `configureGenerator`: about 25 ms).
 - **Slicing's limit, measured:** one top-level instance of a 337-GameObject prefab takes a single
   step of about 182 ms, and the prefab's own bake another of about 184 ms (Namespace 8x16). Both
-  stay single steps by design (12.1); #1443 holds the case.
+  stay single steps by design (12.1). Section 15 makes them cheaper.
+
+## 15. The cheaper import as built (#1443)
+
+`editor/project/PrefabImportTemplates.*`. An import encodes and decodes each GameObject of a prefab
+once, on a GameObject of its own, and every instance gets copies of the decoded components.
+
+- **Why not 12.4's copy of the asset's components.** Encode then decode is not an identity: the
+  encode leaves runtime fields and generated geometry out, and the decode sets defaults and
+  sanitises. A copy of the decoded value is the same as decoding again.
+- **What is still decoded for each instance:**
+  - a component type nobody audited (`copiesDecodedValue`: a new type is not copied until someone
+    lists it; a Camera owns its framebuffer, a 2D body keeps pointers to its colliders);
+  - a texture held by its pixels or its id, and a Sprite that takes its frame from a sheet;
+  - a whole GameObject that holds data this editor cannot read, or whose decode reports an issue;
+  - the components of an instance's root that it already has: they are decoded over its own.
+- **References.** A GameObject whose components name no other GameObject has nothing to make local,
+  so its properties are not listed for each instance.
+- **The cook pass keeps its templates between steps** and makes them a few GameObjects a step before
+  the top-level GameObject or the bake that needs them. A prefab's templates are dropped when it was
+  loaded again (`Prefab::loadId`) or its content changed: `isModified`'s set count, its
+  `contentVersion`, the file's hash or `AssetDatabase::getVersion()` differ. A prefab whose content
+  changed more than 16 times in a pass is no longer made ready ahead; its import makes what it needs.
+- **Nothing is looked up by an address.** The pass outlives the prefabs it unloads with a scene, and
+  the next one loaded can get the address of one of them. An import hands its own templates down.
+- **Any other import** (scene open, Play, export, an edit) has templates of its own, for the instance
+  and what is nested in it.
+- **Load reports.** A value a nested root cannot decode was listed once more, without a GameObject's
+  path, from a copy nothing read. That line is gone; the one with the path stays.
+- **Measured** (`PrefabImportBenchSlow`, one top-level instance of a 337-GameObject prefab in memory,
+  median of 5 cooks, a Hetzner cpx51, about half as fast as section 14's machine):
+
+  | Prefab | Longest step of the scene | Longest step of the bake |
+  | --- | --- | --- |
+  | 16 nested of 4 nested of 5 | 358.8 to 29.1 ms | 373.6 to 41.6 ms |
+  | flat, nothing nested | 272.7 to 33.9 ms | 279.3 to 19.7 ms |
+
+- **Not covered.** A GameObject with a large ordinary hierarchy below it is still one step, and so is
+  the read of a prefab file that is not in memory: the first cook that parses the flat prefab's file
+  has a step of 320 to 400 ms on that machine (about 640 before).
