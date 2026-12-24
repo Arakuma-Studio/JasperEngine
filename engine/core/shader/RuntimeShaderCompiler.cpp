@@ -417,6 +417,9 @@ void RuntimeShaderCompiler::shutdown(){
     s.customSources.clear();
     s.mainThreadJobs.clear();
     s.lastMainThreadCompileFrame = UINT64_MAX;
+    // the next engine run may have another cache path
+    s.cacheDirectoryChecked = false;
+    s.cacheDirectory.clear();
 }
 
 std::string RuntimeShaderCompiler::getCacheDirectory(){

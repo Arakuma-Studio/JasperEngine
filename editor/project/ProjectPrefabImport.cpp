@@ -849,6 +849,12 @@ bool editor::Project::isPrefabRootDefaultOverride(ComponentType type, const std:
 }
 
 bool editor::Project::readPrefabFile(const std::filesystem::path& filepath, Prefab& prefab) {
+    // the caller drops a prefab that did not load, maybe inside the scope of a scene's import
+    struct ForgetUnlessRead {
+        const Prefab& prefab;
+        bool read = false;
+        ~ForgetUnlessRead() { if (!read) WorldTransformScope::forget(prefab.registry.get()); }
+    } registry{prefab};
     try {
         // what the asset's file holds that this editor cannot read gates its saves
         LoadReport loadReport;
@@ -883,6 +889,7 @@ bool editor::Project::readPrefabFile(const std::filesystem::path& filepath, Pref
             Out::error("Prefab %s has no GameObject", filepath.string().c_str());
             return false;
         }
+        registry.read = true;
         return true;
     } catch (const std::exception& e) {
         Out::error("Failed to load prefab file %s: %s", filepath.string().c_str(), e.what());

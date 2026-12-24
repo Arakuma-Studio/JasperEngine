@@ -39,6 +39,12 @@ namespace jasperengine::editor {
             for (EntityRegistry* registry : registries) updateWorldTransforms(*registry);
         }
 
+        // a registry that goes before the outermost scope ends (a prefab file that did not load)
+        static void forget(const EntityRegistry* registry) {
+            std::vector<EntityRegistry*>& registries = current().registries;
+            registries.erase(std::remove(registries.begin(), registries.end(), registry), registries.end());
+        }
+
         WorldTransformScope(const WorldTransformScope&) = delete;
         WorldTransformScope& operator=(const WorldTransformScope&) = delete;
 
