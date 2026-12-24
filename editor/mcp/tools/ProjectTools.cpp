@@ -561,9 +561,13 @@ void switchProjectTool(const CallPtr& call, bool create) {
         }
         std::error_code eq;
         if (fs::equivalent(path, project->getProjectPath(), eq)) {
-            Json data = projectSummary(ctx);
-            call->ok("That project is already open. " + summaryText(data), data);
-            return;
+            if (!project->isProjectFileReplaced()) {
+                Json data = projectSummary(ctx);
+                call->ok("That project is already open. " + summaryText(data), data);
+                return;
+            }
+            // another program's project.yaml: read again, as the Scene view's Reload does
+            path = project->getProjectPath();
         }
         if (const std::string refusal = outsideRootsRefusal(path); !refusal.empty()) {
             call->fail("Not opened: " + refusal + ".");
