@@ -8,6 +8,8 @@
 #include "animation/AnimationClipIO.h"
 #include "animation/ModelSubClips.h"
 #include "animation/AnimationPlayerRuntime.h"
+#include "asset/AssetType.h"
+#include "asset/PathOnlyGuids.h"
 #include "component/AnimationPlayerComponent.h"
 #include "command/CommandHistory.h"
 #include "command/CommandNames.h"
@@ -158,7 +160,7 @@ std::shared_ptr<AnimatorAssetDocument> AnimatorAssetDocument::create(Project* pr
         layer.name = "Base Layer";
         def.layers.push_back(layer);
         anim::normalizeController(def);
-        text = anim::writeController(def);
+        text = textOf(def);
     }else if (kind == Kind::Mask){
         anim::AvatarMaskDef def;
         def.guid = guid;
@@ -167,7 +169,7 @@ std::shared_ptr<AnimatorAssetDocument> AnimatorAssetDocument::create(Project* pr
         anim::MontageDef def;
         def.guid = guid;
         anim::normalizeMontage(def);
-        text = anim::writeMontage(def);
+        text = textOf(def);
     }
     auto* command = new WriteFilesCmd({{absolute, text}}, [](const std::vector<fs::path>& changed){
         AnimatorAssetDocument::filesChanged(changed);
@@ -246,6 +248,30 @@ void AnimatorAssetDocument::checkDiskChanges(){
     }
 }
 
+namespace{
+
+    void stampModelGuid(anim::AnimatorAssetRef& ref){
+        if (!anim::isSubClipReference(ref.path)){
+            ref.modelGuid.clear();
+            return;
+        }
+        // (a model that is not there keeps the GUID it was read with)
+        const Guid model = PathOnlyGuids::forValue(ref.path, AssetType::AnimationClip);
+        if (!model.isNull()) ref.modelGuid = model.str();
+    }
+
+}
+
+std::string AnimatorAssetDocument::textOf(anim::ControllerDef data){
+    anim::visitControllerRefs(data, [](anim::AnimatorAssetRef& ref, const std::string&){ stampModelGuid(ref); });
+    return anim::writeController(data);
+}
+
+std::string AnimatorAssetDocument::textOf(anim::MontageDef data){
+    stampModelGuid(data.clip);
+    return anim::writeMontage(data);
+}
+
 std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const std::map<std::string, fs::path>& moved,
                                                          const std::map<std::string, std::string>& movedModels){
     std::vector<fs::path> written;
@@ -253,6 +279,14 @@ std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const
     auto relink = [&](anim::AnimatorAssetRef& ref){
         anim::SubClipReference sub;
         if (anim::parseSubClipReference(ref.path, sub)){
+            // by the model's GUID, which a fresh clone has too; without one, by the path it had
+            const auto byGuid = ref.modelGuid.empty() ? moved.end() : moved.find(ref.modelGuid);
+            if (byGuid != moved.end()){
+                const std::string form = project->normalizeToAssetsRelative(byGuid->second).generic_string();
+                if (PathOnlyGuids::sameFile(sub.model, form)) return false;
+                ref.path = anim::formatSubClipReference(form, sub.clip);
+                return true;
+            }
             const auto model = movedModels.find(sub.model);
             if (model == movedModels.end()) return false;
             ref.path = anim::formatSubClipReference(model->second, sub.clip);
@@ -282,11 +316,11 @@ std::vector<fs::path> AnimatorAssetDocument::relinkGuids(Project* project, const
             bool changed = false;
             anim::visitControllerRefs(parsed.data, [&](anim::AnimatorAssetRef& ref, const std::string&){ changed = relink(ref) || changed; });
             if (!changed) continue;
-            newText = anim::writeController(parsed.data);
+            newText = textOf(parsed.data);
         }else{
             anim::MontageParseResult parsed = anim::parseMontage(text);
             if (!parsed.ok || !relink(parsed.data.clip)) continue;
-            newText = anim::writeMontage(parsed.data);
+            newText = textOf(parsed.data);
         }
         if (newText == text) continue;
         if (!FileUtils::writeFileReplacing(file, newText)){
@@ -412,7 +446,7 @@ bool AnimatorAssetDocument::commit(const anim::ControllerDef& data, const std::s
     anim::ControllerDef copy = data;
     copy.guid = controllerData.guid.empty() ? anim::generateClipGuid() : controllerData.guid;
     anim::normalizeController(copy);
-    return write(anim::writeController(copy), undoName, mergeKey, commitError);
+    return write(textOf(copy), undoName, mergeKey, commitError);
 }
 
 bool AnimatorAssetDocument::commit(const anim::AvatarMaskDef& data, const std::string& undoName, const std::string& mergeKey, std::string* commitError){
@@ -428,7 +462,7 @@ bool AnimatorAssetDocument::commit(const anim::MontageDef& data, const std::stri
     anim::MontageDef copy = data;
     copy.guid = montageData.guid.empty() ? anim::generateClipGuid() : montageData.guid;
     anim::normalizeMontage(copy);
-    return write(anim::writeMontage(copy), undoName, mergeKey, commitError);
+    return write(textOf(copy), undoName, mergeKey, commitError);
 }
 
 int AnimatorAssetDocument::addListener(std::function<void()> listener){

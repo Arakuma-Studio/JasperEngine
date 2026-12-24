@@ -131,6 +131,23 @@ TEST(AnimatorAssetIO, ControllerRoundTripIsStable){
     EXPECT_NE(second.find("\"x_tool\": {\"a\":1}"), std::string::npos) << "unknown keys are written back";
 }
 
+// #1532: a model clip's `model_guid` is kept as it was read, and an older file gets none
+TEST(AnimatorAssetIO, AModelClipsModelGuidIsKept){
+    const std::string guid = "5f0a6c1e2d3b4a59876e5d4c3b2a2001";
+    const auto montage = [](const std::string& more){
+        return "{\"format\": \"jasperengine.montage\", \"version\": 1, \"clip\": {\"path\": \"models/hero.gltf#Walk\"" + more + "}}";
+    };
+    MontageParseResult parsed = parseMontage(montage(", \"model_guid\": \"" + guid + "\""));
+    ASSERT_TRUE(parsed.ok) << parsed.error.toString();
+    EXPECT_EQ(parsed.data.clip.modelGuid, guid);
+    EXPECT_TRUE(parsed.data.clip.guid.empty()) << "an .anim's GUID, which the model's is not";
+    EXPECT_NE(writeMontage(parsed.data).find("\"model_guid\": \"" + guid + "\""), std::string::npos);
+    EXPECT_EQ(writeMontage(parseMontage(montage("")).data).find("model_guid"), std::string::npos);
+    parsed = parseMontage(montage(", \"model_guid\": \"hero\""));
+    EXPECT_TRUE(parsed.data.clip.modelGuid.empty());
+    EXPECT_FALSE(parsed.warnings.empty());
+}
+
 // Mesh Space Rotation's layer key (docs/specs/mesh-space-rotation.md R42, R43, AC16): written only
 // when on, so old controllers re-save byte for byte with no version bump; kept on layer 0 and
 // Additive layers (the runtime ignores it there); and an older build, to which the key is

@@ -445,11 +445,10 @@ kept. They are assets with GUIDs: references follow renames and moves, and renam
 rewrites the controllers and montages that use it. So does opening the project after a clip, a mask or a
 model was renamed outside the editor (the Console names the files it wrote).
 
-A model's clip (`hero.gltf#Walk`) is a path without a GUID in these files. If the model was renamed
-outside the editor and the project is opened without its `.jasperengine` cache (a fresh clone), the
-controller keeps the old path, while the scenes' Clip Overrides follow the model: an override of that
-clip no longer applies. Set the clip again in the controller, or open the project once where the model
-was renamed, before you commit.
+A model's clip (`hero.gltf#Walk`) has the model's GUID beside its path (`model_guid`). A file an older
+editor wrote gets it with its next change. Until then, if the model was renamed outside the editor and
+the project is opened without its `.jasperengine` cache (a fresh clone), the controller keeps the old
+path, and a scene's Clip Override of that clip no longer applies: set the clip again in the controller.
 
 Version 1 files load converted: the Animator's earlier masks (true / false body parts, exact
 paths) and the controllers and masks of the Animation Player's former controller support (flat

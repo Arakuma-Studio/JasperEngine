@@ -12,6 +12,7 @@
 
 #include "Out.h"
 #include "Scene.h"
+#include "animation/AnimatorAssetDocument.h"
 #include "animation/AnimatorAssetIO.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetOps.h"
@@ -224,6 +225,37 @@ TEST_F(PathOnlyGuids, AFileRenamedBeforeAFirstOpenIsFollowedByItsControllerToo) 
     EXPECT_EQ(logged(before, "updated in: assets/anim/hero.controller"), 1u) << "the file it wrote is named";
     EXPECT_EQ(paths()[0], "anim/Sprint.anim");
     EXPECT_EQ(controllerClips(), (std::set<std::string>{"anim/Sprint.anim", "models/hero.gltf#Walk"}));
+}
+
+// #1532: a controller and a montage have the model's GUID beside its clip from their next change on
+TEST_F(PathOnlyGuids, AModelRenamedBeforeAFirstOpenIsFollowedByItsControllerAndMontage) {
+    using Document = AnimatorAssetDocument;
+    std::string error;
+    {
+        const auto controller = Document::open(project.get(), "assets/anim/hero.controller", &error);
+        ASSERT_TRUE(controller) << error;
+        anim::ControllerDef changed = controller->controller();
+        changed.layers[0].machine.states[1].speed = 2.0f;
+        ASSERT_TRUE(controller->commit(changed, "Speed", "", &error)) << error;
+        const auto montage = Document::create(project.get(), "assets/anim/wave.montage", Document::Kind::Montage, "Create Montage", &error);
+        ASSERT_TRUE(montage) << error;
+        anim::MontageDef clip = montage->montage();
+        clip.clip.path = "models/hero.gltf#Wave";
+        ASSERT_TRUE(montage->commit(clip, "Clip", "", &error)) << error;
+    }
+    const std::string model = project->getAssetDatabase().getGuid("assets/models/hero.gltf");
+    ASSERT_FALSE(model.empty());
+    for (const char* file : {"assets/anim/hero.controller", "assets/anim/wave.montage"}) {
+        EXPECT_NE(text(file).find("\"model_guid\": \"" + model + "\""), std::string::npos) << text(file);
+    }
+    save();
+    closeEditor();
+    for (const char* suffix : {"", ".meta"}) fs::rename(abs(std::string("assets/models/hero.gltf") + suffix), abs(std::string("assets/models/villain.gltf") + suffix));
+    fs::remove_all(abs(".jasperengine"));
+    openEditor();
+    EXPECT_EQ(paths()[2], "models/villain.gltf#Walk");
+    EXPECT_EQ(controllerClips(), (std::set<std::string>{"anim/Run.anim", "models/villain.gltf#Walk"})) << "the text the override is compared with";
+    EXPECT_EQ(anim::parseMontage(text("assets/anim/wave.montage")).data.clip.path, "models/villain.gltf#Wave");
 }
 
 TEST_F(PathOnlyGuids, AFileRenamedWithTheSceneOpenIsFollowedAndUndone) {

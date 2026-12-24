@@ -574,7 +574,7 @@ std::vector<DepEdge> AssetIndex::extractFile(const AssetDatabase& database, cons
                     edge.field = field;
                     edge.expected = isSubClip ? AssetType::Model :
                                     (Util::isAvatarMaskFile(ref.path) ? AssetType::AvatarMask : AssetType::AnimationClip);
-                    edge.target = isSubClip ? Guid() : Guid::parse(ref.guid);
+                    edge.target = Guid::parse(isSubClip ? ref.modelGuid : ref.guid);
                     edge.targetPath = toProjectRelative(roots, AssetPathBase::Assets, isSubClip ? subClip.model : ref.path);
                     if (edge.target.isNull()) {
                         const AssetDatabase::Resolution resolution = database.resolve(Guid(), edge.targetPath, edge.expected, false);

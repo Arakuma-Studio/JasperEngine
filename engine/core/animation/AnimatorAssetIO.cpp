@@ -288,6 +288,7 @@ namespace{
             if (it->is_string()){
                 out.path = it->get<std::string>();
                 out.guid.clear();
+                out.modelGuid.clear();
                 return true;
             }
             if (!it->is_object()){
@@ -301,6 +302,11 @@ namespace{
             if (!out.guid.empty() && !isClipGuid(out.guid)){
                 warn(member(at, "guid"), "expected 32 lowercase hex digits: dropped");
                 out.guid.clear();
+            }
+            string(*it, at, "model_guid", out.modelGuid);
+            if (!out.modelGuid.empty() && !isClipGuid(out.modelGuid)){
+                warn(member(at, "model_guid"), "expected 32 lowercase hex digits: dropped");
+                out.modelGuid.clear();
             }
             return !out.empty();
         }
@@ -462,6 +468,7 @@ namespace{
         }
         out.raw("{\"path\": " + quote(ref.path));
         if (!ref.guid.empty()) out.raw(", \"guid\": " + quote(ref.guid));
+        if (!ref.modelGuid.empty()) out.raw(", \"model_guid\": " + quote(ref.modelGuid));
         out.raw("}");
     }
 
