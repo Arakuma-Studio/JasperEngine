@@ -115,12 +115,12 @@ jobs:
             cap: 4G
             # shuffled: 6 processes (shadow memory cap), 2 at a time on 8x16
             run: SANITIZE=thread UNIT_PROCESSES=6 UNIT_PARALLEL=2 UNIT_TEST_ARGS='--gtest_filter=-*Gpu* ${{ needs.runners.outputs.gtest_order }}' tools/build.sh unit-tests
-          - name: Cooked texture formats (Vulkan, lavapipe)
+          - name: Cooked texture formats and sokol barriers (Vulkan, lavapipe)
             id: texture-formats-vulkan
             image: linux
             ccache: nightly-texture-formats-vulkan
             cap: 0.7G
-            run: GRAPHIC_BACKEND=vulkan UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=TextureFormatsGpu*:TextureFallback*:TextureBudget*' tools/build.sh unit-tests
+            run: GRAPHIC_BACKEND=vulkan UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=TextureFormatsGpu*:TextureFallback*:TextureBudget*:SokolVulkanBarriersGpu*' tools/build.sh unit-tests
           # the draw range diagnostic (JASPERENGINE_DRAW_RANGE_CHECK, docs/crash-diagnostics.md), which no CI lane
           # builds: its own tests and two GPU suites that draw with it on
           - name: Draw range check (core GPU tests)

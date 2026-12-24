@@ -355,7 +355,8 @@ faces of a cube, the layers of an array or the levels an earlier pass drew may b
 layout and contents across the barrier. Resolve and depth attachments follow the same rule.
 
 Mesa's software driver keeps the contents either way, so the pixels cannot show it.
-`SokolVulkanBarriersGpuTest.cpp` reads the barriers themselves.
+`SokolVulkanBarriersGpuTest.cpp` reads the barriers themselves. CI runs it in the nightly's Vulkan
+unit job only; no lane of a pull request builds Vulkan.
 
 Marked `JasperEngine: discard whole images only (PATCHES.md)`.
 
