@@ -3456,10 +3456,13 @@ namespace jasperengine{
 			uint32_t indexBufferId = 0;
 			// the last frame an enabled Outline covered its mesh (unused a while: let go)
 			uint64_t coveredFrame = 0;
-			// its variant reads the volumetric fog's slices; next: the one that takes its place once it
-			// draws, when that changes
+			// its variant reads the volumetric fog's slices; next: the one that takes its place, when that
+			// changes, in each pass once both its draws are ready there (drawNext, from the mask to the
+			// fill), and for good once no pass of a frame drew this one
 			bool fogSlices = false;
 			std::unique_ptr<OutlineRender> next;
+			bool drawNext = false;
+			uint64_t drawnFrame = 0;
 		};
 		// a Mesh an enabled Outline covers in the pass being drawn
 		struct OutlineDraw{
@@ -3482,7 +3485,7 @@ namespace jasperengine{
 		// false while its shader builds or a binding is not ready (tried again next draw)
 		bool loadOutlineRender(Entity entity, MeshComponent& mesh, unsigned int submeshIndex, InstancedMeshComponent* instmesh,
 		                       OutlineRender& outline);
-		bool drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
+		void drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
 		                       const Matrix4* objectBlock, const PipelineState& state, float width, const Vector4& color);
 		// Whether the variant the fog slices (on or off since) give the submesh's loaded outline is built;
 		// asks for it

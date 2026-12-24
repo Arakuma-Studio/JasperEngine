@@ -11551,7 +11551,7 @@ bool RenderSystem::loadOutlineRender(Entity entity, MeshComponent& mesh, unsigne
     return true;
 }
 
-bool RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
+void RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
                                      const Matrix4* objectBlock, const PipelineState& state, float width, const Vector4& color){
     MeshComponent& mesh = *target.mesh;
     Submesh& submesh = mesh.submeshes[submeshIndex];
@@ -11560,7 +11560,7 @@ bool RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
 
     // (a pipeline still being created or warmed draws nothing this frame, spec S32)
     if (!render.beginDraw(state))
-        return false;
+        return;
 
     applyFrameBlock(render, extra.libraryBindings);
     if (extra.slotFSFog != -1){
@@ -11586,9 +11586,9 @@ bool RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
         }
     }
     if (!applyLattice(render, extra.slotVSLattice, extra.slotVSLatticeTexture, mesh, submeshIndex, true))
-        return false;
+        return;
     if (!applyVat(render, extra.slotVSVat, extra.slotVSVatTexture, mesh, submesh))
-        return false;
+        return;
     render.applyUniformBlock(extra.slotFSParams, getLitParamsSize(extra.shaderProperties, extra.sizeFSParams), &submesh.material);
     if (extra.slotVSFade != -1 && target.instmesh){
         applyInstanceFadeUniform(render, extra.slotVSFade, *target.instmesh, instanceFadeEye(target.entity, *target.instmesh, instanceView));
@@ -11611,7 +11611,6 @@ bool RenderSystem::drawOutlineRender(OutlineRender& outline, const OutlineDraw& 
     applyCustomUniforms(render, extra.customFSParams, frameTime, frameSceneTime, passResolution);
 
     drawSubmeshGeometry(render, target.entity, mesh, submeshIndex, target.instmesh, instanceView, target.draw.lod, target.draw.instanceCount);
-    return true;
 }
 
 bool RenderSystem::hasPendingMeshLods() const{

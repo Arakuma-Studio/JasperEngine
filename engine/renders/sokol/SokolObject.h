@@ -285,6 +285,7 @@ namespace jasperengine{
         enum class WarmShader { BASE, LOD_FADE, VIEW };
         bool isWarm(sg_pipeline pipeline, int index, WarmShader table, sg_shader warmShader);
         bool isDynamicWarm(sg_pipeline pipeline);
+        bool selectDynamicPipeline(const PipelineState& state, sg_pipeline& pipeline);
         void resetWarm();
 
         // the render state endLoad built the pipelines with, so a variant can be rebuilt from base
@@ -502,6 +503,7 @@ namespace jasperengine{
         // the cached pipeline of that state (SokolPipelineCache), applied unless it is the one
         // applied last in this pass
         bool beginDraw(const PipelineState& state);
+        bool isStateReady(const PipelineState& state);
         void applyUniformBlock(int slot, unsigned int count, void* data);
 
         // (spec S55) The per-instance attributes of a batch variant (BatchLayout's vectors, at the
