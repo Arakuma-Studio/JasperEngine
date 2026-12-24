@@ -169,6 +169,17 @@ public:
         // one of its registry ancestors is listed, so what the Prefab adds below a removed
         // GameObject stays out too. Members only ever hold the GameObjects present.
         std::unordered_map<Entity, std::vector<EntityMember>> removed;
+        // What the scene holds for GameObjects the prefab does not have now (another branch's
+        // file, a child deleted in it): written back as it was read, and applied again when they
+        // return. All but `addedGameObjects`: those are in the scene, see unusedParents
+        PrefabInstanceData unused;
+        // The added GameObjects whose parent is one of those, below the root meanwhile, by local
+        // entity: the parent and the place their entry names
+        struct AddedPlace {
+            Entity parentRegistryEntity;
+            size_t childIndex;
+        };
+        std::map<Entity, AddedPlace> unusedParents;
 
         // Root included
         Entity getRegistryEntity(Entity localEntity) const;

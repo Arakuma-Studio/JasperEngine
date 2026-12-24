@@ -10302,7 +10302,34 @@ void editor::Project::stepCookPass(double budgetMs) {
     // cooked from those bakes once, then game.json and the build files
     if (cookPass.cookedAny) {
         if (!cookPass.prefabsListed) {
-            for (const PrefabSceneInfo& info : collectAllPrefabs()) cookPass.prefabs.push_back(info.prefabPath);
+            // the files of those not loaded, which name more of them, on jobs too; then, all of them read,
+            // listed again (a listing asks the disk about each one not loaded)
+            std::vector<PrefabSceneInfo> listed;
+            if (cookPass.unread.empty()) {
+                listed = collectAllPrefabs([&](const fs::path& path) {
+                    if (cookPass.refsRead.count(path)) return false;   // could not be read, or changed since
+                    cookPass.unread.push_back(path);
+                    return true;
+                });
+                for (const fs::path& path : cookPass.unread) {
+                    readCookPrefab(path);
+                }
+            }
+            if (!cookPass.unread.empty()) {
+                cookPass.workThisStep |= CookBake;
+                do {
+                    const fs::path path = cookPass.unread.back();
+                    if (!readCookPrefab(path)) {
+                        return;
+                    }
+                    PrefabRefs read;
+                    readPrefabRefs(path, read);
+                    cookPass.refsRead.insert(path);
+                    cookPass.unread.pop_back();
+                } while (!cookPass.unread.empty() && !spent());
+                return;
+            }
+            for (const PrefabSceneInfo& info : listed) cookPass.prefabs.push_back(info.prefabPath);
             cookPass.prefabsListed = true;
             cookPass.bakedSince = cookedPrefabWrites;
         }
@@ -10493,16 +10520,60 @@ void editor::Project::collectNodePrefabs(const YAML::Node& entityNode, std::vect
     }
 }
 
+bool editor::Project::readCookPrefab(const fs::path& path) {
+    const Prefab* loaded = getPrefab(path);
+    if (loaded && loaded->registry) {
+        return true;
+    }
+    const fs::path file = getProjectPath() / path;
+    const auto known = cookPass.prefabReads.find(path);
+    if (known == cookPass.prefabReads.end()) {
+        if (isPrefabFileCached(file)) {
+            return true;
+        }
+        // the file alone, as a scene's (readNextCookScene): the project may close under it
+        jobs::SubmitOptions options;
+        options.lane = jobs::Lane::Background;
+        options.name = "cook-read-prefab";
+        cookPass.prefabReads[path] = jobs::system().submit([file]() { return parsePrefabFile(file); }, options);
+        return false;
+    }
+    if (!known->second) {
+        return true;   // could not be read
+    }
+    if (!known->second.isReady()) {
+        return false;
+    }
+    try {
+        PrefabFileCache& read = known->second.get();
+        prefabFileCache.erase(file);
+        prefabFileCache.emplace(file, std::move(read));
+        // (a file that changes later in the pass is read again, here too)
+        cookPass.prefabReads.erase(known);
+    } catch (const std::exception&) {
+        // a missing or broken file: its load reads it again and says so
+        known->second.reset();
+    }
+    return true;
+}
+
 bool editor::Project::prepareCookTemplates(std::vector<fs::path> prefabs, const std::function<bool()>& spent) {
     // a prefab that changes again and again would never be ready: its import makes what it needs
     static constexpr unsigned mostRestarts = 16;
     if (PrefabImportTemplates::isOff()) {
         return true;
     }
+    // (every read at once: the next steps find them made)
+    for (const fs::path& path : prefabs) {
+        readCookPrefab(path);
+    }
     std::set<fs::path> seen;
     bool made = false;
     for (size_t i = 0; i < prefabs.size(); i++) {
         const fs::path path = prefabs[i];
+        if (!readCookPrefab(path)) {
+            return false;
+        }
         const Prefab* prefab = seen.insert(path).second ? loadPrefabAsset(path) : nullptr;
         if (!prefab || !prefab->registry) {
             continue;
