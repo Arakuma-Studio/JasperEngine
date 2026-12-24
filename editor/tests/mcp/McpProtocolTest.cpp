@@ -9,8 +9,11 @@
 #include <gtest/gtest.h>
 
 #include "mcp/McpServer.h"
+#include "mcp/McpSocket.h"
 #include "mcp/McpTransportHttp.h"
+#include "platform/WebServe.h"
 
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -239,6 +242,38 @@ TEST(McpHttp, BearerToken) {
     EXPECT_FALSE(McpTransportHttp::constantTimeEquals("abc", "abd"));
     EXPECT_FALSE(McpTransportHttp::constantTimeEquals("abc", "ab"));
     EXPECT_TRUE(McpTransportHttp::constantTimeEquals("", ""));
+}
+
+// The editor's exit stops both servers on the main thread while another thread waits for a client, and
+// one more for what a connected client says. On Windows the stop waited for both, for good (#1544): a
+// hang here is that
+TEST(McpHttp, StopsWhileItWaitsForAClient) {
+    // (each client's thread is detached and uses it: it lives as long as the process, as the editor's does)
+    static McpTransportHttp http(McpServer::get());
+    std::string error;
+    int port = 47950;
+    while (!http.start(port, error) && port < 47990) port++;
+    ASSERT_TRUE(http.isRunning()) << error;
+    const net::Handle silent = net::connectLoopback(port, 5000, error);
+    ASSERT_NE(silent, net::INVALID) << error;
+    // (the server has accepted it and reads: it answers a request on the same connection)
+    ASSERT_TRUE(net::sendAll(silent, "GET /nothing HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"));
+    ASSERT_EQ(net::waitReadable(silent, 5000), 1);
+    http.stop();
+    EXPECT_FALSE(http.isRunning());
+    net::close(silent);
+    // and its port is free again
+    EXPECT_TRUE(http.start(port, error)) << error;
+    http.stop();
+    EXPECT_EQ(net::connectLoopback(port, 5000, error), net::INVALID);
+}
+
+TEST(McpHttp, TheWebBuildsServerStopsWhileItWaitsForAClient) {
+    platform::WebServe& server = platform::WebServe::get();
+    std::string error;
+    ASSERT_TRUE(server.serve(std::filesystem::temp_directory_path(), error)) << error;
+    server.stop();
+    EXPECT_FALSE(server.running());
 }
 
 }  // namespace McpProtocolTest_cpp
