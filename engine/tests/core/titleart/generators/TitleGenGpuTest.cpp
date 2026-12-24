@@ -38,6 +38,7 @@
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
 #include "JobsTestUtil.h"
+#include "render/SystemRender.h"
 
 #include <map>
 #include <set>
@@ -89,7 +90,10 @@ namespace {
         ASSERT_TRUE(readPng(path.string(), golden.rgba, golden.width, golden.height)) << "no golden " << path.string()
                                                                                          << " (JASPER_TEST_UPDATE_GOLDEN=1 writes it)";
         const GenPixelStats stats = compareGenImages(golden, image);
-        const bool ok = stats.max <= 48 && stats.mean <= 0.25 && stats.fractionOver8 <= 0.001;
+        // OpenGL renders with its rows the other way up, so at a mesh's edge a 2 x 2 block's derivatives
+        // come from its other row: on another backend a few lone pixels (6 of 480 x 270) may be off by more
+        const bool lonePixels = SystemRender::getFeatures().originTopLeft && stats.fractionOver8 <= 0.00005;
+        const bool ok = (stats.max <= 48 || lonePixels) && stats.mean <= 0.25 && stats.fractionOver8 <= 0.001;
         if (!ok) {
             const std::filesystem::path actual = std::filesystem::path(getOutputDirectory()) / ("titleart-gen-" + name + ".actual.png");
             std::filesystem::create_directories(actual.parent_path());

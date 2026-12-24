@@ -133,7 +133,8 @@ vec4 tfx_radialBlur() {
     float span = ta.p[2].z;
     int n = int(ta.p[2].w + 0.5);
     int type = int(ta.p[3].x + 0.5);
-    float j = hash12(p - ta_frameUv().xy * TA_SIZE + span);
+    // (the floor: a frame that does not start at 0 leaves rounding the hash would amplify)
+    float j = hash12(floor(p - ta_frameUv().xy * TA_SIZE) + 0.5 + span);
     vec4 acc = vec4(0.0);
     vec2 d = p - c;
     for (int i = 0; i < 64; i++) {

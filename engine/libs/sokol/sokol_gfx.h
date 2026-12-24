@@ -19493,6 +19493,12 @@ _SOKOL_PRIVATE void _sg_vk_buffer_barrier(VkCommandBuffer cmd_buf, _sg_buffer_t*
     buf->vk.cur_access = new_access;
 }
 
+// JasperEngine: discard whole images only (PATCHES.md). The barrier spans every level and layer and the pass
+// draws one: discarding an image of more would let the driver drop what earlier passes drew into the others
+_SOKOL_PRIVATE bool _sg_vk_pass_draws_whole_image(const _sg_image_t* img) {
+    return (img->cmn.num_slices == 1) && (img->cmn.num_mipmaps == 1);
+}
+
 _SOKOL_PRIVATE void _sg_vk_barrier_on_begin_pass(VkCommandBuffer cmd_buf, const sg_pass* pass, const _sg_attachments_ptrs_t* atts, bool is_compute_pass) {
     SOKOL_ASSERT(cmd_buf);
     if (is_compute_pass) {
@@ -19524,15 +19530,17 @@ _SOKOL_PRIVATE void _sg_vk_barrier_on_begin_pass(VkCommandBuffer cmd_buf, const 
             for (int i = 0; i < atts->num_color_views; i++) {
                 SOKOL_ASSERT(atts->color_views[i]);
                 _sg_image_t* color_image = _sg_image_ref_ptr(&atts->color_views[i]->cmn.img.ref);
-                if (pass->action.colors[i].load_action != SG_LOADACTION_LOAD) {
+                if ((pass->action.colors[i].load_action != SG_LOADACTION_LOAD) && _sg_vk_pass_draws_whole_image(color_image)) {
                     // don't need to preserve image content for clear and dontcare
                     color_image->vk.cur_access |= _SG_VK_ACCESS_DISCARD;
                 }
                 _sg_vk_image_barrier(cmd_buf, color_image, _SG_VK_ACCESS_COLOR_ATTACHMENT);
                 if (atts->resolve_views[i]) {
                     _sg_image_t* resolve_image = _sg_image_ref_ptr(&atts->resolve_views[i]->cmn.img.ref);
-                    // never need to preserve content for resolve image
-                    resolve_image->vk.cur_access |= _SG_VK_ACCESS_DISCARD;
+                    if (_sg_vk_pass_draws_whole_image(resolve_image)) {
+                        // never need to preserve content for resolve image
+                        resolve_image->vk.cur_access |= _SG_VK_ACCESS_DISCARD;
+                    }
                     _sg_vk_image_barrier(cmd_buf, resolve_image, _SG_VK_ACCESS_RESOLVE_ATTACHMENT);
                 }
             }
@@ -19540,7 +19548,8 @@ _SOKOL_PRIVATE void _sg_vk_barrier_on_begin_pass(VkCommandBuffer cmd_buf, const 
                 _sg_image_t* ds_image = _sg_image_ref_ptr(&atts->ds_view->cmn.img.ref);
                 const bool has_stencil = _sg_is_depth_stencil_format(ds_image->cmn.pixel_format);
                 if ((pass->action.depth.load_action != SG_LOADACTION_LOAD) &&
-                    (pass->action.stencil.load_action != SG_LOADACTION_LOAD))
+                    (pass->action.stencil.load_action != SG_LOADACTION_LOAD) &&
+                    _sg_vk_pass_draws_whole_image(ds_image))
                 {
                     // don't need to preserve image content for clear and dontcare
                     ds_image->vk.cur_access |= _SG_VK_ACCESS_DISCARD;

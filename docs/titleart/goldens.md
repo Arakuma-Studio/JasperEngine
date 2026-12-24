@@ -426,3 +426,33 @@ comparison of the old golden against the new image (before) and after the update
 | `../titleart_compositor_adjustment_in_group` | ≤ 2 / < 0.05 / 0 (within the strict limits) | 0 / 0 / 0 | Adjustment layers run the Adjust effect's implementation (S80 Deviation 51) |
 | `title-library/template_casino_rush-title-fx` | 255 / 15.876 / 50.46 (against S84's pre-merge render) | 0 / 0 / 0 | Rendered on the merged engine (S84's golden predates the merge; the other 35 are byte-identical): the template's speed lines and bokeh now draw and its lens flare sits at its `position` in its gold colour, where the old render had neither and a blue streak at the canvas centre. Compared by eye against the template's layers |
 | `title-library/gems_diamond-3d` | 92 / 0.248 / 0.89 (against the new render) | 0 / 0 / 0 | The look's outline effect 2.5 -> 1.5, so it no longer closes the gaps the digits' bands enclose (counter_survival on 1234; S84 Deviation 29) |
+| `effects/holographic` | 131 / 0.560 / 5.640 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/holographic-foil` | 131 / 0.560 / 5.640 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/frost-frozen_solid` | 255 / 0.330 / 1.802 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `title-library/scheme_zebra` | 244 / 1.070 / 1.608 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/pattern_fill` | 98 / 0.231 / 1.074 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/shatter-cracks` | 22 / 0.224 / 0.757 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/frost` | 53 / 0.083 / 0.541 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/glitch` | 54 / 0.044 / 0.521 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/glitch-digital` | 91 / 0.046 / 0.505 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/pattern_overlay-zebra` | 19 / 0.078 / 0.468 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/pattern_fill-marble` | 70 / 0.126 / 0.382 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/shatter` | 153 / 0.127 / 0.351 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/glitch-vhs` | 55 / 0.033 / 0.329 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/backlight_jackpot` | 129 / 0.083 / 0.233 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/fractal_noise_static` | 255 / 0.166 / 0.213 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/drips-slime` | 69 / 0.061 / 0.202 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/drips` | 84 / 0.020 / 0.177 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/chalk` | 255 / 0.125 / 0.156 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/chalk-pastel` | 255 / 0.116 / 0.142 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/pattern_fill-wood` | 14 / 0.036 / 0.106 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/fire_behind` | 130 / 0.019 / 0.067 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/fire_over_edges` | 130 / 0.019 / 0.066 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `title-library/horror_blood-drip` | 100 / 0.005 / 0.035 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/shockwave_ground` | 69 / 0.016 / 0.029 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/aura_purple` | 99 / 0.017 / 0.026 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/aura_strong` | 61 / 0.011 / 0.020 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/brush_stroke` | 154 / 0.006 / 0.012 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `effects/brush_stroke-sumi` | 127 / 0.005 / 0.012 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/brush_swirl_ink` | 72 / 0.003 / 0.005 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
+| `gen/ink_splatter_swept` | 55 / 0.001 / 0.004 | 0 / 0 / 0 | The dot product of the title hashes is written out, so OpenGL places the noise cells where Vulkan does (#1564) |
