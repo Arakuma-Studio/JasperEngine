@@ -68,7 +68,8 @@ namespace jasperengine {
         static bool hasCpuCopyHandler();
         static bool requireCpuCopy(const std::string& sourcePath);
 
-        // "asset://a/../b.png", "/project/assets/b.png" -> "b.png" ('/' separated)
+        // "asset://a/../b.png", "/project/assets/b.png" -> "b.png" ('/' separated); a float image's
+        // "?fileValues" (TextureData::buildFileValuesPath) stays
         static std::string normalize(const std::string& path);
         static void reset();
     };

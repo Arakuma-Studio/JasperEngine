@@ -4,15 +4,17 @@
 The script runs from the repository root (it asks tools/build.sh image-tag for the tags) against a
 fake docker on PATH: FAKE_REGISTRY lists the references a pull finds, FAKE_LOCAL the ones already
 loaded, FAKE_BUILDX_DRIVER the current buildx builder's driver (none: no builder answers), and every call
-is logged, so nothing is pulled or built.
+is logged, so nothing is pulled or built. The same docker runs images.yml's "Build and push" script.
 """
 
 from __future__ import annotations
 
 import functools
 import os
+import re
 import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -34,6 +36,9 @@ case "$1 $2" in
         fi
         echo "Error response from daemon: manifest unknown" >&2
         exit 1 ;;
+    "buildx imagetools")
+        [[ -z "${FAKE_INSPECT_ERROR:-}" ]] || { echo "ERROR: $FAKE_INSPECT_ERROR" >&2; exit 1; }
+        [[ " $FAKE_REGISTRY " == *" $last "* ]] || { echo "ERROR: $last: not found" >&2; exit 1; } ;;
     "buildx inspect")
         if [[ $# -eq 2 && -n "${FAKE_BUILDX_DRIVER:-}" ]]; then printf 'Name:   current\nDriver: %s\n' "$FAKE_BUILDX_DRIVER"; exit 0; fi
         exit 1 ;;
@@ -165,6 +170,56 @@ class ImageAction(unittest.TestCase):
         self.assertTrue(builds[0].startswith("docker build "), builds[0])
         self.assertIn(f"--build-arg BASE={ref('linux')}", builds[0])
         self.assertIn(f"JASPER_DOCKER_IMAGE={ref('linux-backends')}", self.env_file.read_text())
+
+    def run_images_workflow(self, targets: str, registry: list[str], rebuild: bool = False, replace: bool = False,
+                            error: str = "") -> tuple[int, list[list[str]], list[str]]:
+        """(exit code, the tags each build pushes, the build commands)"""
+        step = (ROOT / ".github/workflows/images.yml").read_text().split("- name: Build and push\n", 1)[1]
+        body = step.split("run: |\n", 1)[1].split("\n\n", 1)[0]
+        self.log.write_text("")
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "FAKE_LOG": str(self.log),
+               "FAKE_REGISTRY": " ".join(registry), "FAKE_LOCAL": "", "FAKE_INSPECT_ERROR": error,
+               "TARGETS": targets, "OWNER": "Owner", "SOURCE": "https://example.invalid/o/r",
+               "REBUILD": "true" if rebuild or replace else "false", "REPLACE": "true" if replace else "false"}
+        # (as Actions' `shell: bash`)
+        result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", textwrap.dedent(body)],
+                                cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
+        builds = self.builds(self.log.read_text().splitlines())
+        return result.returncode, [re.findall(r"(?<= -t )\S+", b) for b in builds], builds
+
+    def test_the_tags_images_yml_pushes(self) -> None:
+        # a rebuild that replaced a published tag gave it two compilers, and each one's ccache entries miss
+        # with the other (#1497)
+        latest = f"{REGISTRY}/jasperengine-linux-build:latest"
+        both = [[ref("linux"), latest]]
+        for case, registry, options, pushed in (
+                ("push, tag missing", [], {}, both),
+                ("push, tag published", [ref("linux")], {}, []),
+                ("weekly, tag missing", [], {"rebuild": True}, both),
+                ("weekly, tag published", [ref("linux")], {"rebuild": True}, [[latest]]),
+                ("replace, tag published", [ref("linux")], {"replace": True}, both)):
+            with self.subTest(case):
+                code, tags, _ = self.run_images_workflow("linux", registry, **options)
+                self.assertEqual((code, tags), (0, pushed))
+
+    def test_a_registry_that_does_not_answer_stops_images_yml(self) -> None:
+        code, tags, _ = self.run_images_workflow("linux", [ref("linux")], rebuild=True, error="503 Service Unavailable")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(tags, [])
+
+    def test_a_rebuild_of_linux_backends_starts_from_the_new_linux_image(self) -> None:
+        published = [ref("linux"), ref("linux-backends")]
+        _, tags, builds = self.run_images_workflow("linux linux-backends", published, rebuild=True)
+        self.assertEqual(tags, [[f"{REGISTRY}/jasperengine-{t}-build:latest"] for t in ("linux", "linux-backends")])
+        self.assertIn(f"BASE={REGISTRY}/jasperengine-linux-build:latest", builds[1])
+        # its content tag names linux's, so a missing one is built on that
+        _, _, builds = self.run_images_workflow("linux-backends", [ref("linux")], rebuild=True)
+        self.assertIn(f"BASE={ref('linux')}", builds[0])
+
+    def test_the_weekly_run_does_not_replace(self) -> None:
+        # the CI host dispatches it with `rebuild`, GitHub's schedule is the backup: only `replace` may
+        text = (ROOT / ".github/workflows/images.yml").read_text()
+        self.assertIn("\n  REPLACE: ${{ inputs.replace == true }}\n", text)
 
 
 if __name__ == "__main__":

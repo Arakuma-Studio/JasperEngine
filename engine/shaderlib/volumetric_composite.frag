@@ -14,6 +14,13 @@
 // negative, the subtract pass takes max(-q, 0) / M away and the blend pass scales by M and adds
 // max(q, 0). Sky pixels have no analytic fog to replace (A = 0).
 //
+// Over a surface that is an approximation: it took S_a in linear light, and A is not what S_a
+// added to its display colour (a display colour is no sum of its parts), so where the volumetric
+// fog is darker than the analytic one (shadow) much of the analytic light stays. A pass that can
+// read its target (composite.params.w 2: one draw without blending, u_sceneColorTexture the copy
+// of the colour target) replaces the fog of a surface in linear light instead (replaceFog). Its
+// surfaces left the sun's share of S_a out (heightFogApply), so there S_a is the fog colour's.
+//
 // The reduced targets upsample joint-bilaterally: the 4 nearest texels weigh bilinearly times
 // exp(-|z_low - z_full| / (0.05 z_full)) on linear depths, so the fog of a near silhouette does
 // not leak onto the far scene behind it; where every weight vanishes, the texel of the nearest
@@ -33,15 +40,18 @@ uniform texture2D u_cloudsTexture;
 uniform sampler u_clouds_smp;
 uniform texture2D u_cloudsDepth;
 uniform sampler u_cloudsDepth_smp;
+// the replace pass: the viewport of the colour target as the pass has it so far
+uniform texture2D u_sceneColorTexture;
+uniform sampler u_sceneColor_smp;
 
 uniform u_fs_volumetricComposite {
     vec4 screenToUV;          // camera uv = gl_FragCoord.xy * xy + zw
     vec4 fogSize;             // xy 1 / fog target size, zw its size
     vec4 cloudsSize;          // xy 1 / clouds target size, zw its size
-    vec4 params;              // x 1: fog, y 1: clouds, z 1: RGBA8 (compressed) targets, w 0 subtract / 1 blend pass
+    vec4 params;              // x 1: fog, y 1: clouds, z 1: RGBA8 (compressed) targets, w 0 subtract / 1 blend / 2 replace pass / 3 multisampled replace pass
     vec4 inverseProjectionZ;  // view distance = dot(z, ndc) / dot(w, ndc)
     vec4 inverseProjectionW;
-    vec4 depthInfo;           // x 1 / far clip
+    vec4 depthInfo;           // x 1 / far clip, yz the first pixel of u_sceneColorTexture
 } composite;
 
 #define USE_POST_COLOR
@@ -100,6 +110,33 @@ void upsample(int layer, vec4 size, vec2 cameraUV, float zFull, out vec3 scatter
     }
 }
 
+// the linear colour a display colour of the target encodes. The post-processing colour has no
+// closed inverse: the ratio of the wanted and the reached colour corrects the guess, exact for
+// an exposure at once and close for the curves after a few steps
+vec3 linearFromTarget(vec3 display){
+    vec3 wanted = sRGBToLinear(max(display, vec3(0.0)));
+    #ifdef USE_POST_COLOR
+        vec3 color = wanted;
+        for (int i = 0; i < 4; i++)
+            color = min(color * (wanted + 1e-4) / (sRGBToLinear(max(encodeOutput(color), vec3(0.0))) + 1e-4), vec3(64.0));
+        return color;
+    #else
+        return wanted;
+    #endif
+}
+
+// The display colour of a surface with its analytic fog (sa, ta: as the surface took it; sunlit:
+// with the sun's share) replaced by the volumetric one (sv, tv, k = tv / ta), as a change of the
+// colour the target holds: exactly the analytic fog's where the two are the same. What the
+// volumetric fog has more than that (point and spot lights, lit volumes) blends as it does over the
+// sky, so a light's halo has no edge at the horizon.
+vec3 replaceFog(vec3 display, vec3 sa, vec3 sunlit, vec3 sv, float tv, float k){
+    vec3 replaced = min(sv, sunlit);
+    vec3 behind = max(linearFromTarget(display) - sa, vec3(0.0));
+    return display + encodeOutput(behind * k + replaced) - encodeOutput(behind + sa)
+        + atmosphereLayerColor(sv, tv).rgb - atmosphereLayerColor(replaced, tv).rgb;
+}
+
 void main(){
     vec2 cameraUV = gl_FragCoord.xy * composite.screenToUV.xy + composite.screenToUV.zw;
     float depth01 = min(decodeDepth(textureLod(sampler2D(u_depthTexture, u_depth_smp), atmosphereTargetUV(cameraUV), 0.0)), 1.0);
@@ -114,9 +151,11 @@ void main(){
     vec4 fogV = vec4(0.0);
     vec4 fogA = vec4(0.0);
     float k = 1.0;
+    vec3 sv = vec3(0.0);
+    float tv = 1.0;
+    vec3 sa = vec3(0.0);
+    vec3 sunlit = vec3(0.0);
     if (composite.params.x > 0.5){
-        vec3 sv;
-        float tv;
         upsample(0, composite.fogSize, cameraUV, zFull, sv, tv);
         fogV = atmosphereLayerColor(sv, tv);
         float ta = 1.0;
@@ -125,9 +164,9 @@ void main(){
             vec3 toSurface = heightFogWorldPosition(gl_FragCoord.xy, depth01) - origin;
             float d = length(toSurface);
             if (d > 1e-6){
-                vec3 sa;
-                heightFogSegment(origin, toSurface / d, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), sa, ta);
-                fogA = atmosphereLayerColor(sa, ta);
+                heightFogSegment(origin, toSurface / d, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), sunlit, ta);
+                fogA = atmosphereLayerColor(sunlit, ta);
+                sa = heightFogColor(toSurface / d) * (1.0 - ta);
             }
         }
         k = ta > 1e-4 ? clamp(tv / ta, 0.0, 1.0) : 1.0;
@@ -138,6 +177,31 @@ void main(){
         vec3 sc;
         upsample(1, composite.cloudsSize, cameraUV, zFull, sc, tc);
         clouds = atmosphereLayerColor(sc, tc);
+    }
+
+    if (composite.params.w > 1.5){
+        ivec2 texel = ivec2(gl_FragCoord.xy) - ivec2(composite.depthInfo.yz);
+        vec4 target = texelFetch(sampler2D(u_sceneColorTexture, u_sceneColor_smp), texel, 0);
+        // the sky, and the clouds over a surface, blend as below
+        vec3 surface = replaceFog(target.rgb, sa, sunlit, sv, tv, k);
+        vec3 color = sky ? target.rgb * k + fogV.rgb : surface;
+        color += (clouds.rgb - target.rgb * (1.0 - tc)) * k;
+        color = max(color, vec3(0.0));
+        if (composite.params.w > 2.5){
+            // Multisampled: the copy is the mean of the pixel's samples. Blended premultiplied, each
+            // sample becomes color + keep (sample - mean): the pixel's mean is color, and a sample keeps
+            // its difference to the mean, so what is drawn later over some of the samples uncovers
+            // nothing of the others. keep is the smallest color / mean of the channels, at most 1: a
+            // channel that gets darker scales the differences down, and color - keep mean is never
+            // below zero, which a UNORM target would clamp before it blends. (A channel without light
+            // in the mean has none in a sample: it does not count.)
+            vec3 ratio = mix(vec3(1.0), color / max(target.rgb, vec3(1.0 / 255.0)), step(vec3(0.5 / 255.0), target.rgb));
+            float keep = sky ? tc * k : clamp(min(ratio.r, min(ratio.g, ratio.b)), 0.0, 1.0);
+            frag_color = vec4(max(color - target.rgb * keep, vec3(0.0)), 1.0 - keep);
+            return;
+        }
+        frag_color = vec4(color, 1.0 - (1.0 - target.a) * tc * k);
+        return;
     }
 
     float multiplier = tc * k;

@@ -246,7 +246,8 @@ scaled to 1080p (view-sized targets only). Raw data:
 | Clouds Medium (Sky Map) | 107.5 ms | 43.2% | 4.8% | 74 | 7.4 MB (≤ 16) | over 9× |
 | Clouds High (Screen) | 57.7 ms | 23.2% | 15.0% | 40 | 3.9 MB (≤ 24) | over 1.5× |
 
-Every VRAM budget holds. By this method the marches (volumetric fog at every tier, clouds Medium
+The VRAM column is without the volumetric fog's copy of the scene colour (8.3 MB), which takes Low and
+Medium over their budgets. By this method the marches (volumetric fog at every tier, clouds Medium
 and High) exceed their time budgets. The method weighs per-pixel work against a frame whose cost
 on a CPU rasteriser is mostly elsewhere, and a software 3D-texture fetch costs many times a
 GPU's, so it overstates fragment-bound passes; it does not prove a GPU budget either way. AC10's
@@ -320,8 +321,8 @@ or a main camera. Compare it after a change instead of a screenshot.
 
 ## Limits
 
-- The fog and cloud composites blend in the engine's display space, as transparent surfaces do:
-  exact where the fog is opaque or absent, an approximation in between.
+- The clouds, and the volumetric fog over the sky, blend in the engine's display space, as
+  transparent surfaces do: exact where the fog is opaque or absent, an approximation in between.
 - Sky pixels behind volumetric fog take the marched fog in front of them on top of the sky fill.
 - Transparent surfaces take the analytic fog: no light shafts or volumes on them.
 - Volumetric fog and Screen clouds draw for the main camera only; other cameras get the analytic

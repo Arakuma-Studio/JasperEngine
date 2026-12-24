@@ -549,7 +549,7 @@ The mesh's vertex colours times a tint, optionally times a texture. Unlit, or La
 <a id="librarycamera_projection"></a>
 ### Camera projection (`library:camera_projection`)
 
-Camera mapping: every point of the surface takes the texel of an image that a projecting camera sees there, so a painted or pre-rendered plate lies over simple geometry and the view can move a little. Give the projecting camera's position, rotation and vertical field of view as its GameObject has them, and the image's aspect; from the same camera the plate looks exactly like the image. A projecting camera that moves needs a script that writes these values. Unlit. What the frame does not cover (outside it, behind the camera) takes Outside. It does not know what hid a surface from the projecting camera: that surface takes the texel of what is in front of it.
+Camera mapping: every point of the surface takes the texel of an image that a projecting camera sees there, so a painted or pre-rendered plate lies over simple geometry and the view can move a little. Give the projecting camera's position, rotation and vertical field of view as its GameObject has them, and the image's aspect; from the same camera the plate looks exactly like the image. A projecting camera that moves needs a script that writes these values. Unlit. What the frame does not cover (outside it, behind the camera) takes Outside. A surface that something hid from the projecting camera takes the texel of what is in front of it, unless Hide Occluded Surfaces is on with a depth image rendered from the same camera: then it takes Outside. The depth image's Max Size must be at least its own size: scaling it down mixes near and far distances.
 
 - **Type**: mesh (a material's shader); category Effects.
 - **Lighting**: none.
@@ -568,14 +568,19 @@ Camera mapping: every point of the surface takes the texel of an image that a pr
 | `edgeFade` | range 0 to 0.5 | 0 | Fade towards the frame's edges (fraction of its size) |
 | `angleFadeStart` | range 0 to 90 | 60 | Angle fade start (degrees between the surface and the camera) (with `ANGLE_FADE`) |
 | `angleFadeEnd` | range 0 to 90 | 80 | Angle fade end (degrees: gone from here) (with `ANGLE_FADE`) |
+| `depthAtZero` | float | 0 | Distance where the depth image is 0 (along the camera's axis) (with `DEPTH_TEST`) |
+| `depthAtOne` | float | 1 | Distance where it is 1 (0 and 1: a float image holds the distance itself) (with `DEPTH_TEST`) |
+| `depthBias` | range 0 to 10 | 0.03 | Depth bias (a surface this much behind the image's still takes it) (with `DEPTH_TEST`) |
 
 | Texture | Default | Description |
 |---|---|---|
 | `u_baseTexture` | white | Image |
+| `u_depthTexture` | white | Depth image (red, from the same camera) (with `DEPTH_TEST`) |
 
 | Feature | Default | Description |
 |---|---|---|
 | `ANGLE_FADE` | off | Fade on steep surfaces (the image is stretched there) |
+| `DEPTH_TEST` | off | Hide occluded surfaces (needs the depth image) |
 
 <a id="librarydecal"></a>
 ### Decal (`library:decal`)

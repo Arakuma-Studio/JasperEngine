@@ -139,6 +139,14 @@ namespace jasperengine {
         // otherwise returns cleanPath unchanged.
         static std::string buildSvgScalePath(const std::string& cleanPath, float scale);
 
+        // A float image (.hdr, .exr) has two versions: display-encoded, like every colour the shaders
+        // decode, and the file's values, which a shader's `@texture ... linear` slot reads. The second goes
+        // by "<path>?fileValues" in the pool and in a build's cooked index; parseSvgScalePath takes this
+        // suffix off too. Never stored: the slot that reads a Texture decides (Texture::setFileValues).
+        static bool isFloatImagePath(const std::string& path);
+        static std::string buildFileValuesPath(const std::string& cleanPath);
+        static bool isFileValuesPath(const std::string& path);
+
         static bool loadCubeMapFromSingleFile(const char* filename, std::array<TextureData, 6>& data);
         // loadCubeMapFromSingleFile from the file's bytes
         static bool loadCubeMapFromSingleFileData(const char* filename, unsigned char* bytes, unsigned int length, std::array<TextureData, 6>& data);

@@ -34,7 +34,8 @@ uniform u_fs_heightFog {
     vec4 sunDir_anisotropy;           // xyz towards the main light, w anisotropy
     vec4 sunColor_skyFillSin;         // rgb main light colour * intensity (linear), w sin(sky fill angle), 0 = no fill
     vec4 horizonRing[4];              // rgb the sky's horizon at azimuths +Z, +X, -Z, -X (Sky colour mode);
-                                      // [0].w the most the sky fill takes (0 = none)
+                                      // [0].w the most the sky fill takes (0 = none), [1].w 1: the pass's
+                                      // volumetric fog adds the sun's share of its near part (heightFogApply)
 } heightFog;
 
 const float HEIGHT_FOG_LN_1000 = 6.907755279;
@@ -155,6 +156,14 @@ vec3 heightFogApply(vec3 color, vec2 fragCoord, vec3 worldPosition){
     vec3 scattering;
     float transmittance;
     heightFogSegment(origin, dir, 0.0, d, scattering, transmittance);
+    // The volumetric fog knows where the sun reaches and adds its light over the near part itself:
+    // light added later is exact, while light taken off an 8-bit colour again leaves its rounding
+    if (heightFog.horizonRing[1].w > 0.5){
+        vec3 nearScattering;
+        float nearTransmittance;
+        heightFogSegment(origin, dir, 0.0, min(d, heightFog.start_volumetric_maxDist_inscatter.y), nearScattering, nearTransmittance);
+        scattering = max(scattering - heightFogSunInscatter(dir) * (1.0 - nearTransmittance), vec3(0.0));
+    }
     return color * transmittance + scattering;
 }
 
