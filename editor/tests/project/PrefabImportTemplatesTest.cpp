@@ -243,6 +243,10 @@ namespace {
             replaceOnce(nestsGone, "guid: e0e0e0e0e0e0e0e0e0e0e0e0e0e00001", "guid: d0d0d0d0d0d0d0d0d0d0d0d0d0d00008");
             replaceOnce(nestsGone, "path: prefabs/Wheel.prefab, guid: f0f0f0f0f0f0f0f0f0f0f0f0f0f00002",
                         "path: prefabs/Gone.prefab, guid: a1a1a1a1a1a1a1a1a1a1a1a1a1a00007");
+            // and a clip named by its old path, beside its GUID (asset/PathOnlyGuids.h)
+            dir.write("assets/anim/New.anim", "{\"format\": \"jasperengine.anim\", \"version\": 1, \"guid\": \"5f0a6c1e2d3b4a59876e5d4c3b2a2001\", \"tracks\": []}\n");
+            replaceOnce(nestsGone, "      script:\n        scripts:", "      animator:\n        clipOverrides:\n          - original: anim/Old.anim\n"
+                        "            originalGuid: 5f0a6c1e2d3b4a59876e5d4c3b2a2001\n      script:\n        scripts:");
             dir.write("prefabs/NestsGone.prefab", nestsGone);
             std::string text = dir.read("Varied.scene");
             const std::string list = "\nentities:\n";
@@ -385,6 +389,9 @@ TEST_F(PrefabImportTemplatesSlow, AnImportMakesWhatDecodingEveryInstanceMade) {
     EXPECT_NE(decoded.at("opened report").find("futureField"), std::string::npos);
     EXPECT_NE(decoded.at("opened report").find("gibberish"), std::string::npos);
     EXPECT_NE(decoded.at("opened preserved"), "0");
+    EXPECT_TRUE(std::any_of(decoded.begin(), decoded.end(), [](const auto& part) {
+        return part.first.rfind("opened GameObject ", 0) == 0 && part.second.find("original: anim/New.anim") != std::string::npos;
+    })) << "a file named by path alone is found by its GUID";
     EXPECT_NE(decoded.at("opened saved").find("prefabs/Gone.prefab"), std::string::npos);
     EXPECT_NE(decoded.at("opened order"), decoded.at("instantiated order"));
     EXPECT_NE(decoded.at("refreshed Transforms"), "");
