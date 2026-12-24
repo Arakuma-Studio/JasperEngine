@@ -201,6 +201,7 @@ const char* TextureTypeInference::slotName(TextureSlot slot){
         case TextureSlot::SourceFile: return "source file";
         case TextureSlot::Lookup: return "lookup";
         case TextureSlot::CubeFace: return "cube face";
+        case TextureSlot::FileValues: return "file values";
         case TextureSlot::Color: default: return "colour";
     }
 }
@@ -309,6 +310,8 @@ std::vector<TextureSlot> TextureTypeInference::manifestTextureSlots(const Shader
         slots.push_back(TextureSlot::LinearData);
     else
         slots.push_back(TextureSlot::Color);
+    if (texture.linear && texture.defaultTexture != ShaderTextureDefault::NORMAL)
+        slots.push_back(TextureSlot::FileValues);
     if (texture.cube)
         slots.push_back(TextureSlot::Cube);
     if (texture.lookup)
@@ -327,6 +330,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
     const TextureReferenceUse* linear = nullptr;
     const TextureReferenceUse* lookup = nullptr;
     std::set<std::string> sourceReaders;
+    std::set<std::pair<int, std::string>> valueReaders;
     for (const TextureReferenceUse& use : uses){
         switch (use.slot){
             case TextureSlot::Normal: if (!normal) normal = &use; break;
@@ -337,6 +341,7 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
             case TextureSlot::Cube: out.shape = TextureShape::Cube; break;
             case TextureSlot::Lookup: if (!lookup) lookup = &use; break;
             case TextureSlot::SourceFile: sourceReaders.insert(use.where); break;
+            case TextureSlot::FileValues: valueReaders.emplace(use.reference, use.where); break;
             case TextureSlot::CpuReadable:
                 if (!out.cpuReadable){
                     out.cpuReadable = true;
@@ -359,6 +364,10 @@ TextureInference TextureTypeInference::fromUses(const std::vector<TextureReferen
     });
 
     if (extension == ".hdr" || extension == ".exr"){
+        out.needsFileValues = !valueReaders.empty();
+        out.needsEncoded = uses.empty() || std::any_of(uses.begin(), uses.end(), [&](const TextureReferenceUse& use){
+            return valueReaders.count({use.reference, use.where}) == 0;
+        });
         out.type = TextureImportType::HDR;
         out.reason = extension + " source";
         out.linear = true;
@@ -559,14 +568,16 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
 
     std::vector<TextureReferenceUse> uses;
     // a cube face of six files is a 2D texture; one file in a cube slot is a cross
+    int reference = -1;
     for (const DepEdge& edge : edges){
+        reference++;
         // an edge into the title that bakes this PNG (referenceEdges): it shows the bake
         if (lowerExtensionOf(edge.targetPath) == ".titleart"){
-            uses.push_back({TextureSlot::Color, describe(edge, project) + " (shows " + edge.targetPath + ")"});
+            uses.push_back({TextureSlot::Color, describe(edge, project) + " (shows " + edge.targetPath + ")", reference});
             continue;
         }
         for (TextureSlot slot : classify(edge, context))
-            uses.push_back({slot, describe(edge, project)});
+            uses.push_back({slot, describe(edge, project), reference});
         const FieldLocatorParts parts = parseFieldLocator(edge.field);
         if ((parts.component == "SkyboxComponent" || parts.component == "ReflectionProbeComponent") && parts.field == "texture"){
             // the other faces of this field point elsewhere: count every edge of the referrer's field
@@ -574,7 +585,7 @@ TextureInference TextureTypeInference::fromEdges(const Project& project, const s
             for (const DepEdge& sibling : index.fileEdgesOf(edge.referrer))
                 faces += sibling.field == edge.field ? 1 : 0;
             // a face of six files is a 2D texture whose pixels IBL reads on the CPU
-            uses.push_back({faces <= 1 ? TextureSlot::Cube : TextureSlot::CubeFace, describe(edge, project)});
+            uses.push_back({faces <= 1 ? TextureSlot::Cube : TextureSlot::CubeFace, describe(edge, project), reference});
         }
     }
     // a cube slot's file is a cross (4:3 or 3:4); anything else is a face of six files (an edit
