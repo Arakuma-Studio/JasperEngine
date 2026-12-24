@@ -29,6 +29,9 @@ and who locked what in the Project window, the Hierarchy and the Inspector, comm
   a texture, the editor writes the import settings it infers into its `.meta`, once (the Console
   says how many). Reverting them only makes the editor write them again. Opening a project
   changes no `.meta` of an unused texture.
+- A file without a `.meta` gets one when its project opens. An editor that gives a new kind of file an
+  identity (videos, `.physicsmaterial` and `.shake` files got theirs last) writes those the first time it
+  opens an older project: commit them, so everyone has the same GUIDs.
 - New projects get Git LFS and lockable binary assets in their `.gitattributes` (Project Settings
   > Editor > Version Control > Git LFS; existing projects keep their binaries out of LFS until
   you turn it on). Lockable Scenes adds scenes and prefabs to the lockable files.

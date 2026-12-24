@@ -3,7 +3,8 @@
 
 // The files a component names in a plain string (an Animator override's clips, a Title Art override's image)
 // keep their GUID beside the path in the scene and prefab files (asset/PathOnlyGuids.h, #1505): renamed with
-// the scene open or closed, replaced by another file at the old path, gone while the scene is saved
+// the scene open or closed, replaced by another file at the old path, gone while the scene is saved. Videos,
+// physics materials and shake presets have that identity too
 
 #include <gtest/gtest.h>
 
@@ -22,8 +23,13 @@
 #include "command/type/PropertyCmd.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/AnimatorComponent.h"
+#include "component/CameraShakerComponent.h"
+#include "component/Rigidbody2DComponent.h"
+#include "component/RigidbodyComponent.h"
+#include "component/TerrainComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/VideoPlayerComponent.h"
+#include "component/VoxelVolumeComponent.h"
 #include "cook/SceneCooker.h"
 #include "export/AssetStripping.h"
 #include "mcp/McpValues.h"
@@ -34,10 +40,12 @@
 #include "yaml-cpp/yaml.h"
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace PathOnlyGuidsTest_cpp {
@@ -419,6 +427,11 @@ namespace {
         {ComponentType::AnimatorComponent, "clipOverrides", "replacement", "/0/replacement", "anim/Other.anim"},
         {ComponentType::TitleArtRendererComponent, "overrides", "text", "/0/text", "textures/other.png"},
         {ComponentType::AnimationPlayerComponent, "clips", "clip", "/0/clip", "anim/Other.anim"},
+        {ComponentType::RigidbodyComponent, "colliders", "material", "/0/material", "physics/Other.physicsmaterial"},
+        {ComponentType::RigidbodyComponent, "colliders", "physicsMaterials", "/0/physicsMaterials/1", "physics/Other.physicsmaterial"},
+        {ComponentType::Rigidbody2DComponent, "colliders", "material", "/0/material", "physics/Other.physicsmaterial"},
+        {ComponentType::TerrainComponent, "surfaceLayers", "physicsMaterial", "/0/physicsMaterial", "physics/Other.physicsmaterial"},
+        {ComponentType::VoxelVolumeComponent, "materialSlots", "layer.physicsMaterial", "/0/layer/physicsMaterial", "physics/Other.physicsmaterial"},
     };
 
     void addPathLists(const reflect::StructDesc& desc, const std::string& at, bool inList, std::set<std::string>& out) {
@@ -442,11 +455,32 @@ TEST_F(PathOnlyGuids, AListReadBackIsTakenByMcpAndItsNewPathWins) {
 
     dir.write("assets/anim/Other.anim", clip(OTHER_GUID));
     dir.write("assets/textures/other.png", "other");
+    const std::string first = "physics/First.physicsmaterial";
+    for (const char* path : {"assets/physics/First.physicsmaterial", "assets/physics/Other.physicsmaterial"}) {
+        dir.write(path, "{\"format\": \"jasperengine.physicsmaterial\", \"version\": 1}\n");
+    }
     project->refreshAssetDatabase(true);
     AnimationPlayerComponent player;
     player.clips.resize(1);
     player.clips[0].clip = "models/hero.gltf#Walk";
     scene()->addComponent<AnimationPlayerComponent>(GAME, player);
+    RigidbodyComponent body;
+    body.colliders.resize(1);
+    body.colliders[0].material = first;
+    body.colliders[0].physicsMaterials = {"", first};
+    scene()->addComponent<RigidbodyComponent>(GAME, body);
+    Rigidbody2DComponent body2D;
+    body2D.colliders.resize(1);
+    body2D.colliders[0].material = first;
+    scene()->addComponent<Rigidbody2DComponent>(GAME, body2D);
+    TerrainComponent terrain;
+    terrain.surfaceLayers.resize(1);
+    terrain.surfaceLayers[0].physicsMaterial = first;
+    scene()->addComponent<TerrainComponent>(GAME, terrain);
+    VoxelVolumeComponent voxels;
+    voxels.materialSlots.resize(1);
+    voxels.materialSlots[0].layer.physicsMaterial = first;
+    scene()->addComponent<VoxelVolumeComponent>(GAME, voxels);
 
     const auto read = [&](ComponentType type) { return McpValues::yamlToJson(EntityClipboard::encodeComponent(scene(), GAME, type)); };
     const auto set = [&](ComponentType type, const std::string& property, const Json& value) {
@@ -479,6 +513,194 @@ TEST_F(PathOnlyGuids, AListReadBackIsTakenByMcpAndItsNewPathWins) {
     set(ComponentType::AnimationPlayerComponent, "layers", Json::array({Json{{"name", "Base Layer"}}, Json{{"name", "Upper"}}}));
     EXPECT_EQ(read(ComponentType::AnimationPlayerComponent)["layers"].size(), 2u);
     EXPECT_EQ(read(ComponentType::AnimationPlayerComponent)["clips"], clips);
+}
+
+namespace {
+
+    // Videos, physics materials and a shake preset, which components name directly. No file has a .meta or a
+    // "<key>Guid": the project is as an editor without identities for them left it
+    class ComponentPathGuids : public PathOnlyGuids {
+    protected:
+        void prepare() override {
+            dir.write("assets/movies/intro.webm", "intro");
+            dir.write("assets/movies/outro.webm", "the outro");
+            dir.write("assets/movies/unused.webm", "nobody plays it");
+            for (const char* name : {"Ice", "Tire", "Mud"}) {
+                dir.write(std::string("assets/physics/") + name + ".physicsmaterial",
+                          "{\"format\": \"jasperengine.physicsmaterial\", \"version\": 1, \"friction\": 0." + std::to_string(std::string(name).size()) + "}\n");
+            }
+            dir.write("assets/shakes/hit.shake", "{\"format\": \"jasperengine.shake\", \"version\": 1, \"type\": \"sustained\", \"strength\": 0.25}\n");
+            add(SCENE, "      videoplayer:\n        clip: movies/intro.webm\n"
+                       "      camerashaker:\n        startPreset: shakes/hit.shake\n"
+                       "      rigidbody:\n        material: physics/Ice.physicsmaterial\n        colliders:\n"
+                       "          - type: box\n            material: physics/Tire.physicsmaterial\n"
+                       "            physicsMaterials: [\"\", physics/Mud.physicsmaterial]\n");
+        }
+
+        // clip, start preset, the body's material, its collider's, its second submesh's
+        std::vector<std::string> named() {
+            const RigidbodyComponent& body = *scene()->findComponent<RigidbodyComponent>(GAME);
+            return {scene()->findComponent<VideoPlayerComponent>(GAME)->clip, scene()->findComponent<CameraShakerComponent>(GAME)->startPreset,
+                    body.material, body.colliders.at(0).material, body.colliders.at(0).physicsMaterials.at(1)};
+        }
+        std::string guid(const std::string& path) { return project->getAssetDatabase().getGuid(path); }
+        // every file outside the editor's own folder, with its bytes
+        std::map<std::string, std::string> files() {
+            std::map<std::string, std::string> found;
+            for (const fs::directory_entry& entry : fs::recursive_directory_iterator(dir.path())) {
+                const std::string relative = entry.path().lexically_relative(dir.path()).generic_string();
+                if (entry.is_regular_file() && relative.rfind(".jasperengine/", 0) != 0) found[relative] = text(relative);
+            }
+            return found;
+        }
+        // the saved scene with one text for another, as another program writes it
+        void rewrite(const std::string& from, const std::string& to) {
+            std::string document = text(SCENE);
+            const size_t at = document.find(from);
+            ASSERT_NE(at, std::string::npos) << from;
+            dir.write(SCENE, document.replace(at, from.size(), to));
+        }
+
+        const std::vector<std::string> before = {"movies/intro.webm", "shakes/hit.shake", "physics/Ice.physicsmaterial",
+                                                 "physics/Tire.physicsmaterial", "physics/Mud.physicsmaterial"};
+        const std::vector<std::string> after = {"cutscenes/start.webm", "shakes/bump.shake", "physics/Snow.physicsmaterial",
+                                                "physics/Wheel.physicsmaterial", "ground/Mud.physicsmaterial"};
+    };
+
+    std::pair<std::string, std::string> storedPair(const YAML::Node& node) {
+        return node && node.IsMap() ? std::pair(node["guid"].as<std::string>(""), node["path"].as<std::string>("")) : std::pair<std::string, std::string>();
+    }
+
+}
+
+// Opening an older project gives the files their .meta and touches nothing else: no scene, no other file
+TEST_F(ComponentPathGuids, OpeningAnOlderProjectWritesOnlyTheNewMetas) {
+    EXPECT_EQ(named(), before);
+    EXPECT_FALSE(project->getScene(1)->isModified);
+    closeEditor();
+    const std::vector<std::string> added = {"assets/movies/intro.webm.meta", "assets/movies/outro.webm.meta", "assets/movies/unused.webm.meta",
+        "assets/physics/Ice.physicsmaterial.meta", "assets/physics/Mud.physicsmaterial.meta", "assets/physics/Tire.physicsmaterial.meta", "assets/shakes/hit.shake.meta"};
+    for (const std::string& meta : added) {
+        EXPECT_TRUE(exists(meta)) << meta;
+        fs::remove(abs(meta));
+    }
+    fs::remove_all(abs(".jasperengine"));
+    const std::map<std::string, std::string> old = files();
+    openEditor();
+    EXPECT_FALSE(project->getScene(1)->isModified);
+    std::map<std::string, std::string> now = files();
+    for (const std::string& meta : added) EXPECT_EQ(now.erase(meta), 1u) << meta;
+    EXPECT_EQ(now, old);
+}
+
+TEST_F(ComponentPathGuids, ASaveWritesEachGuidWithThePathItIsFor) {
+    save();
+    EXPECT_EQ(storedPair(saved("videoplayer")["clipGuid"]), std::pair(guid("assets/movies/intro.webm"), before[0]));
+    EXPECT_EQ(storedPair(saved("camerashaker")["startPresetGuid"]), std::pair(guid("assets/shakes/hit.shake"), before[1]));
+    const YAML::Node body = saved("rigidbody");
+    EXPECT_EQ(storedPair(body["materialGuid"]), std::pair(guid("assets/physics/Ice.physicsmaterial"), before[2]));
+    const YAML::Node collider = body["colliders"][0];
+    EXPECT_EQ(storedPair(collider["materialGuid"]), std::pair(guid("assets/physics/Tire.physicsmaterial"), before[3]));
+    ASSERT_EQ(collider["physicsMaterialsGuid"].size(), 2u);
+    EXPECT_EQ(collider["physicsMaterialsGuid"][0].as<std::string>("missing"), "");
+    EXPECT_EQ(storedPair(collider["physicsMaterialsGuid"][1]), std::pair(guid("assets/physics/Mud.physicsmaterial"), before[4]));
+    // a built-in preset is a name, not a file
+    scene()->findComponent<CameraShakerComponent>(GAME)->startPreset = "explosion";
+    save();
+    EXPECT_FALSE(saved("camerashaker")["startPresetGuid"]);
+    EXPECT_EQ(saved("camerashaker")["startPreset"].as<std::string>(), "explosion");
+}
+
+TEST_F(ComponentPathGuids, FilesRenamedWithTheSceneOpenOrClosedAreFollowed) {
+    save();
+    for (const char* folder : {"assets/cutscenes", "assets/ground"}) fs::create_directories(abs(folder));
+    for (size_t i = 0; i < before.size(); i++) rename("assets/" + before[i], "assets/" + after[i]);
+    EXPECT_EQ(named(), after);
+    EXPECT_TRUE(project->getScene(1)->isModified);
+    for (const std::string& path : after) EXPECT_TRUE(exists("assets/" + path + ".meta")) << path;
+    save();
+    closeEditor();
+    for (size_t i = 0; i < before.size(); i++) {
+        for (const char* suffix : {"", ".meta"}) fs::rename(abs("assets/" + after[i] + suffix), abs("assets/" + before[i] + suffix));
+    }
+    openEditor();
+    EXPECT_EQ(named(), before);
+}
+
+// An editor without these identities keeps the key it does not know and writes another path beside it: the
+// GUID is that of the old path, and the new path is what the user chose
+TEST_F(ComponentPathGuids, APathAnOlderEditorChangedWinsOverTheGuidItLeft) {
+    save();
+    closeEditor();
+    rewrite("clip: movies/intro.webm", "clip: movies/outro.webm");
+    rewrite("material: physics/Ice.physicsmaterial", "material: physics/Mud.physicsmaterial");
+    openEditor();
+    EXPECT_EQ(named()[0], "movies/outro.webm");
+    EXPECT_EQ(named()[2], "physics/Mud.physicsmaterial");
+    save();
+    EXPECT_EQ(storedPair(saved("videoplayer")["clipGuid"]), std::pair(guid("assets/movies/outro.webm"), std::string("movies/outro.webm")));
+}
+
+TEST_F(ComponentPathGuids, ACopyGetsItsOwnGuidAndADeleteTakesTheMeta) {
+    const std::string original = guid("assets/movies/intro.webm");
+    ASSERT_TRUE(AssetOps::copy(*project, abs("assets/movies/intro.webm"), abs("assets/movies/copy.webm")).ok);
+    ASSERT_TRUE(exists("assets/movies/copy.webm.meta"));
+    EXPECT_FALSE(guid("assets/movies/copy.webm").empty());
+    EXPECT_NE(guid("assets/movies/copy.webm"), original);
+    EXPECT_EQ(guid("assets/movies/intro.webm"), original);
+    fs::path trash;
+    ASSERT_TRUE(AssetOps::remove(*project, abs("assets/movies/copy.webm"), trash).ok);
+    EXPECT_FALSE(exists("assets/movies/copy.webm.meta"));
+}
+
+// What a build with Referenced Only leaves out is what it left out before these files had an identity: a video
+// nothing names. A script's string still keeps its video; physics materials and shakes always ship
+TEST_F(ComponentPathGuids, ReferencedOnlyKeepsWhatAScriptNames) {
+    dir.write("assets/movies/byname.webm", "a script plays it");
+    dir.write("assets/movies/part1.webm", "a script joins its name");
+    dir.write("assets/physics/Unused.physicsmaterial", text("assets/physics/Ice.physicsmaterial"));
+    dir.write("assets/shakes/unused.shake", text("assets/shakes/hit.shake"));
+    dir.write("assets/scripts/movies.lua", "local M = {}\nfunction M.play(player, n)\n    player.clip = \"movies/byname.webm\"\n"
+                                    "    player.clip = \"movies/part\" .. n .. \".webm\"\nend\nreturn M\n");
+    project->refreshAssetDatabase(true);
+    project->getAssetIndex().waitUntilReady();
+    AssetStrippingSettings settings;
+    settings.mode = AssetStrippingMode::ReferencedOnly;
+    project->setAssetStripping(settings);
+    const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
+    for (const char* ships : {"assets/movies/intro.webm", "assets/movies/byname.webm", "assets/movies/part1.webm", "assets/physics/Ice.physicsmaterial",
+                              "assets/physics/Unused.physicsmaterial", "assets/shakes/hit.shake", "assets/shakes/unused.shake"}) {
+        EXPECT_EQ(plan.leftOutReason(ships), "") << ships;
+    }
+    EXPECT_EQ(plan.leftOutReason("assets/movies/unused.webm"), "unreferenced");
+}
+
+// A folder the asset scan does not enter gives its files no identity: they are there all the same
+TEST_F(ComponentPathGuids, AVideoInASkippedFolderIsNotMissing) {
+    dir.write("assets/build/raw.webm", "raw");
+    project->refreshAssetDatabase(true);
+    ASSERT_EQ(guid("assets/build/raw.webm"), "");
+    DepEdge edge;
+    edge.kind = DepEdgeKind::ComponentFile;
+    edge.expected = AssetType::Video;
+    edge.targetPath = "assets/build/raw.webm";
+    EXPECT_FALSE(MissingAssetTracker::isMissing(project->getAssetDatabase(), edge));
+    edge.targetPath = "assets/build/gone.webm";
+    EXPECT_TRUE(MissingAssetTracker::isMissing(project->getAssetDatabase(), edge));
+}
+
+// The content hash only finds a file that lost its .meta: a big video is not read through for it
+TEST_F(ComponentPathGuids, ABigVideoIsNotReadWhenAProjectOpens) {
+    dir.write("assets/movies/film.webm", "film");
+    fs::resize_file(abs("assets/movies/film.webm"), (64u << 20) + 1);
+    project->refreshAssetDatabase(true);
+    AssetDatabase& database = project->getAssetDatabase();
+    database.waitForBackgroundWork();
+    AssetDatabase::AssetInfo info;
+    ASSERT_TRUE(database.getInfo("assets/movies/film.webm", info));
+    EXPECT_FALSE(info.hasContentHash);
+    ASSERT_TRUE(database.getInfo("assets/movies/intro.webm", info));
+    EXPECT_TRUE(info.hasContentHash);
 }
 
 }  // namespace PathOnlyGuidsTest_cpp

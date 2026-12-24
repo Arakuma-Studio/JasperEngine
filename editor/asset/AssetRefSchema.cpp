@@ -136,6 +136,9 @@ namespace {
             case K::MapSource: return AssetType::MapSource;
             case K::VisualEffect: return AssetType::VisualEffect;
             case K::PostProcessingProfile: return AssetType::PostProcessingProfile;
+            case K::Video: return AssetType::Video;
+            case K::PhysicsMaterial: return AssetType::PhysicsMaterial;
+            case K::ShakePreset: return AssetType::ShakePreset;
             case K::None: case K::Any: case K::ModelOrPrefab: break;
         }
         return AssetType::Unknown;
@@ -225,8 +228,10 @@ namespace {
                     node.row = add(path, Shape::ParticleEffect, AssetType::Unknown, Base::Assets);
                     return true;
                 case reflect::AssetForm::PathOnly:
-                    node.step = RefStep::PathOnly;
-                    node.row = add(path, Shape::PathOnly, rowExpectedType(field.asset), Base::Assets, Kind::ComponentFile);
+                    // a list of paths (a Mesh Collider's Physics Materials), or one
+                    node.step = field.kind == reflect::Kind::Array ? RefStep::Array : RefStep::PathOnly;
+                    node.element = RefStep::PathOnly;
+                    node.row = add(field.kind == reflect::Kind::Array ? path + "[]" : path, Shape::PathOnly, rowExpectedType(field.asset), Base::Assets, Kind::ComponentFile);
                     return true;
                 case reflect::AssetForm::TypedPath:
                     node.step = RefStep::TypedPath;
@@ -758,6 +763,8 @@ namespace {
                         const std::string elementPath = path + "[" + std::to_string(i) + "]";
                         if (node.element == RefStep::Struct) {
                             walkRefFields(visit, node.children, element, elementPath + ".", moved);
+                        } else if (node.element == RefStep::PathOnly) {
+                            pathChanged |= visit.pathOnly(*static_cast<std::string*>(element), rows[node.row], elementPath, rows[node.row].expected);
                         } else {
                             pathChanged |= visitRefValue(visit, node.element, element, rows[node.row], elementPath);
                         }
@@ -988,14 +995,25 @@ namespace {
             found(row, AssetRef(frag, fragGuid), field, 1);
         }
 
-        void pathOnly(const AssetRefField& row, const std::string& value, const YAML::Node& parent, const std::string& key, const std::string& field, AssetType expected) {
+        // `guid`: the node "<key>Guid" beside the path
+        void pathOnly(const AssetRefField& row, const std::string& value, const YAML::Node& guid, const std::string& field, AssetType expected) {
             std::string clip;
             const std::string file = PathOnlyGuids::fileOf(value, expected, clip);
-            const Guid guid = file.empty() || !parent || key.empty() ? Guid() : Guid::parse(scalar(parent[key + "Guid"]));
-            found(row, AssetRef(file, guid), field, 0, AssetPathBase::Project, false, expected);
+            found(row, AssetRef(file, file.empty() ? Guid() : PathOnlyGuids::storedGuid(guid, value)), field, 0, AssetPathBase::Project, false, expected);
         }
 
         void row(const AssetRefField& row, const YAML::Node& root) {
+            if (row.shape == AssetRefShape::PathOnly && row.path.ends_with("[]")) {
+                walkPattern(root, row.path.substr(0, row.path.size() - 2), std::string(), [&](const YAML::Node& list, const YAML::Node& parent, const std::string& key, const std::string& field) {
+                    if (!list.IsSequence()) return;
+                    const YAML::Node guids = parent[key + "Guid"];
+                    for (size_t i = 0; i < list.size(); i++) {
+                        const YAML::Node guid = guids && guids.IsSequence() && i < guids.size() ? guids[i] : YAML::Node();
+                        pathOnly(row, scalar(list[i]), guid, field + "[" + std::to_string(i) + "]", row.expected);
+                    }
+                });
+                return;
+            }
             walkPattern(root, row.path, std::string(), [&](const YAML::Node& value, const YAML::Node& parent, const std::string& key, const std::string& field) {
                 switch (row.shape) {
                     case AssetRefShape::Texture:
@@ -1049,14 +1067,12 @@ namespace {
                     case AssetRefShape::GuidSibling:
                         found(row, AssetRef(scalar(value), parent ? Guid::parse(scalar(parent["guid"])) : Guid()), field);
                         break;
-                    case AssetRefShape::PathOnly: {
-                        AssetType expected = row.expected;
-                        pathOnly(row, scalar(value), parent, key, field, expected);
+                    case AssetRefShape::PathOnly:
+                        pathOnly(row, scalar(value), parent ? parent[key + "Guid"] : YAML::Node(), field, row.expected);
                         break;
-                    }
                     case AssetRefShape::TypedPath: {
                         AssetType expected = parent ? typedPathType(scalar(parent["type"])) : AssetType::Unknown;
-                        if (expected != AssetType::Unknown) pathOnly(row, scalar(value), parent, key, field, expected);
+                        if (expected != AssetType::Unknown) pathOnly(row, scalar(value), parent[key + "Guid"], field, expected);
                         break;
                     }
                     case AssetRefShape::ClipEntry: {

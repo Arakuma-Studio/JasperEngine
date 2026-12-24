@@ -54,11 +54,13 @@ bool MissingAssetTracker::isMissing(const AssetDatabase& database, const DepEdge
     // takes the asset without the second assets folder (Project::resolveRegistryAssetRefs), and so
     // does an export
     if (edge.expected != AssetType::Prefab && database.resolveDoubledAssetsDir(edge.targetPath, edge.expected).found()) return false;
-    // a video has no asset type, so no identity to find: the file itself is what a component names
+    // a file the database gives no identity (a kind without an asset type, a folder it does not read): the
+    // file itself is what a component names
     if (edge.kind == DepEdgeKind::ComponentFile) {
         const std::filesystem::path file = FileUtils::pathFromUtf8(edge.targetPath);
         std::error_code ec;
-        if (!AssetTypes::find(file, std::filesystem::path()) && std::filesystem::is_regular_file(database.getProjectPath() / file, ec)) return false;
+        const AssetTypeInfo* info = AssetTypes::find(file, std::filesystem::path());
+        if ((!info || info->type == edge.expected) && std::filesystem::is_regular_file(database.getProjectPath() / file, ec)) return false;
     }
     return true;
 }

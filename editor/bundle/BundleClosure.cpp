@@ -850,11 +850,14 @@ namespace {
             Walk& baseWalk = walks.front();
             const bool shipAll = stripping.mode == AssetStrippingMode::ShipAll;
             for (const std::string& file : files) {
-                if (reached.count(file) || !(bundleUnder(file, roots.assetsDir) || bundleUnder(file, roots.luaDir))) continue;
+                if (!(bundleUnder(file, roots.assetsDir) || bundleUnder(file, roots.luaDir))) continue;
                 const std::string extension = bundleExtension(file);
                 if (extension == ".scene" || (extension == ".lua" && isEditorOnly(file)) || !excludedBy(file).empty()) continue;
                 const auto asset = assets.find(file);
                 const AssetType type = asset == assets.end() ? AssetType::Unknown : asset->second.second;
+                // base has these two small types whatever a bundle holds: a script of base may load one
+                // by a path no text spells out, with that bundle not mounted
+                if (reached.count(file) && type != AssetType::PhysicsMaterial && type != AssetType::ShakePreset) continue;
                 if (shipAll) baseWalk.held.emplace(file, BundleReason{std::string(), std::string(), BundleReasonKind::ShipAll, std::string(), 0});
                 // with what it names: a script may load one by a path no text spells out
                 else if (type == AssetType::DataAsset || type == AssetType::Dialogue) add(baseWalk, file, {std::string(), std::string(), BundleReasonKind::NotStrippable, std::string(), 0}, BundleNeed::Optional);

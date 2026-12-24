@@ -463,7 +463,7 @@ TEST_F(AssetStrippingVideoTest, ReferencedOnlyKeepsTheClipOfASceneNeverSaved) {
     EXPECT_EQ(plan.leftOutReason("assets/video/unused.webm"), "unreferenced");
 }
 
-// A video has no asset identity: one that is there is never listed as missing, in either spelling
+// A video that is there is never listed as missing, in either spelling
 TEST_F(AssetStrippingVideoTest, OnlyAFileThatIsNotThereIsMissing) {
     project->getAssetIndex().waitUntilReady();
     MissingAssetTracker& tracker = project->getMissingAssets();
@@ -474,7 +474,9 @@ TEST_F(AssetStrippingVideoTest, OnlyAFileThatIsNotThereIsMissing) {
     }
     EXPECT_EQ(videos, std::vector<std::string>{"assets/video/gone.webm"});
     for (const char* file : {"assets/video/clip.webm", "assets/video/prefixed.webm"}) {
-        EXPECT_FALSE(project->getAssetIndex().referencesTo(Guid(), file, false, 10).empty()) << file << ": Find References";
+        const Guid guid = project->getAssetDatabase().getAssetGuid(file);
+        EXPECT_FALSE(guid.isNull()) << file;
+        EXPECT_FALSE(project->getAssetIndex().referencesTo(guid, file, false, 10).empty()) << file << ": Find References";
     }
 }
 

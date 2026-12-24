@@ -357,8 +357,9 @@ namespace {
         JE_FIELD(TilemapCollider2DComponent, offset, .flags = OmitIfDefault, .updateFlags = kTile),
         JE_FIELD(TilemapCollider2DComponent, friction, .updateFlags = kTile, .min = 0.0f),
         JE_FIELD(TilemapCollider2DComponent, restitution, .updateFlags = kTile, .min = 0.0f),
-        // a .physicsmaterial path as Collider2D's and Rigidbody2D's: a string with .asset needs a "<name>Guid" sibling
-        JE_FIELD(TilemapCollider2DComponent, material, .flags = OmitIfDefault, .updateFlags = kTile),
+        // as Collider2D's and Rigidbody2D's
+        JE_FIELD(TilemapCollider2DComponent, material, .flags = OmitIfDefault, .updateFlags = kTile, .asset = AssetKind::PhysicsMaterial,
+                 .assetForm = AssetForm::PathOnly),
         // Box2D's 16-bit filter (the generated colliders clamp a wider value too)
         JE_FIELD(TilemapCollider2DComponent, categoryBits, .flags = OmitIfDefault, .updateFlags = kTile, .min = 0.0f, .max = 65535.0f),
         JE_FIELD(TilemapCollider2DComponent, maskBits, .flags = OmitIfDefault, .updateFlags = kTile, .min = 0.0f, .max = 65535.0f),

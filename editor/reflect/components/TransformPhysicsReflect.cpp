@@ -212,7 +212,7 @@ namespace {
         JE_FIELD(Collider2D, preSolveEvents, .updateFlags = kBody2D),
         JE_FIELD(Collider2D, sensorEvents, .updateFlags = kBody2D),
         // upstream (physics-2d / physics-contacts): its .physicsmaterial and its callbacks' receiver
-        JE_FIELD(Collider2D, material, .updateFlags = kBody2D),
+        JE_FIELD(Collider2D, material, .updateFlags = kBody2D, .asset = AssetKind::PhysicsMaterial, .assetForm = AssetForm::PathOnly),
         JE_FIELD(Collider2D, receiver, .ops = &ops::Entity, .updateFlags = kBody2D),
         // S44: the box of a slice of the GameObject's sheet sprite on every frame ("" = its own shape)
         JE_FIELD(Collider2D, slice, .updateFlags = kBody2D, .tooltip = "A slice of the Sprite's sheet: the collider is its box on every frame."),
@@ -239,10 +239,11 @@ namespace {
         JE_FIELD(Collider3D, vertices, .flags = ListElements | ListTemplate, .updateFlags = kBody3D),
         // upstream (physics-3d / physics-contacts): per-collider trigger, material, receiver
         JE_FIELD(Collider3D, isTrigger, .updateFlags = kBody3D),
-        JE_FIELD(Collider3D, material, .updateFlags = kBody3D),
+        JE_FIELD(Collider3D, material, .updateFlags = kBody3D, .asset = AssetKind::PhysicsMaterial, .assetForm = AssetForm::PathOnly),
         // docs/specs/physics-gameplay-volumes.md R19: a Mesh Collider's material per submesh slot
         JE_FIELD(Collider3D, physicsMaterials, .ops = &ops::Array<std::string>, .flags = ListWhole | OmitIfDefault, .updateFlags = kBody3D,
-                 .label = "Physics Materials", .tooltip = "A .physicsmaterial per submesh slot of a Mesh Collider (empty: the collider's)."),
+                 .asset = AssetKind::PhysicsMaterial, .label = "Physics Materials",
+                 .tooltip = "A .physicsmaterial per submesh slot of a Mesh Collider (empty: the collider's).", .assetForm = AssetForm::PathOnly),
         JE_FIELD(Collider3D, receiver, .ops = &ops::Entity, .updateFlags = kBody3D),
     };
 
@@ -338,7 +339,7 @@ namespace {
         JE_FIELD(Rigidbody2DComponent, centerOfMass, .updateFlags = UpdateFlags_Rigidbody2D_Params),
         JE_FIELD(Rigidbody2DComponent, autoInertia, .updateFlags = UpdateFlags_Rigidbody2D_Params),
         JE_FIELD(Rigidbody2DComponent, inertia, .updateFlags = UpdateFlags_Rigidbody2D_Params, .min = 0.0f),
-        JE_FIELD(Rigidbody2DComponent, material, .updateFlags = kBody2D),
+        JE_FIELD(Rigidbody2DComponent, material, .updateFlags = kBody2D, .asset = AssetKind::PhysicsMaterial, .assetForm = AssetForm::PathOnly),
         // S96 WP-C: its colliders join the nearest ancestor's body (AttachedColliders.h)
         JE_FIELD(Rigidbody2DComponent, attachToParentBody, .updateFlags = kBody2D),
         // upstream: a body's colliders are a list without a count limit (the files still write
@@ -363,7 +364,7 @@ namespace {
         JE_FIELD(RigidbodyComponent, solidBoxSize, .updateFlags = kBody3D),
         JE_FIELD(RigidbodyComponent, solidBoxDensity, .updateFlags = kBody3D, .min = 0.0f),
         // upstream (physics-3d): Unity's Rigidbody body settings, applied to the live body
-        JE_FIELD(RigidbodyComponent, material, .updateFlags = UpdateFlags_Rigidbody_Params),
+        JE_FIELD(RigidbodyComponent, material, .updateFlags = UpdateFlags_Rigidbody_Params, .asset = AssetKind::PhysicsMaterial, .assetForm = AssetForm::PathOnly),
         JE_FIELD(RigidbodyComponent, linearDamping, .updateFlags = UpdateFlags_Rigidbody_Params, .min = 0.0f),
         JE_FIELD(RigidbodyComponent, angularDamping, .updateFlags = UpdateFlags_Rigidbody_Params, .min = 0.0f),
         JE_FIELD(RigidbodyComponent, maxLinearVelocity, .updateFlags = UpdateFlags_Rigidbody_Params, .min = 0.0f),
