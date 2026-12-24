@@ -1799,10 +1799,10 @@ void prefabModeTool(const CallPtr& call) {
     }
 
     // Why a stage was not saved, when it is that another program changed its file
-    auto changedOutside = [](const PrefabStage* stage) -> std::string {
+    auto changedOutside = [&](const PrefabStage* stage) -> std::string {
         if (!stage || !HotReloadService::get().hasExternalChange(stage->sceneProject.id)) return {};
-        return generic(stage->assetPath) + " was not written: another program changed its file. prefab_mode {action: \"close\", unsaved: "
-               "\"discard\"} takes the file; {action: \"save\", allow_data_loss: true} writes over it.";
+        return generic(stage->assetPath) + " was not written: another program changed its file. " +
+               HotReloadService::prefabFileCalls(*project, *stage) + "; {action: \"save\", allow_data_loss: true} writes over it.";
     };
 
     // Closes the stages above `keep` with the agent's choice; false (call failed) when cancelled

@@ -764,6 +764,22 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     SceneProject& sceneProject = stage->sceneProject;
     const std::filesystem::path path = stage->assetPath;
 
+    // Another program changed the file: the stage's bar asks, one question for the stage and its asset. The
+    // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
+    HotReloadService& reloads = HotReloadService::get();
+    if (policy == DegradedSavePolicy::Refuse && (reloads.hasExternalChange(sceneId) ||
+            (prefabFileDiffers(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
+        reloads.noteExternalChange(sceneId);
+        if (const Prefab* prefab = getPrefab(path); prefab && prefab->isModified) {
+            replacedPrefabs.insert(path);
+        } else if (prefab && !isAnyScenePlaying()) {
+            readPrefabIfChanged(path);
+        }
+        Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+            path.generic_string().c_str());
+        return false;
+    }
+
     // the asset did not load completely: the host decides (Refuse when headless)
     if (policy == DegradedSavePolicy::Refuse && isPrefabStageDegraded(sceneId)) {
         DegradedSaveRequest request;
@@ -802,20 +818,6 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     Prefab* prefab = loadPrefabAsset(path);
     if (!prefab) {
         Out::error("Prefab %s not saved: the asset is not available", path.generic_string().c_str());
-        return false;
-    }
-
-    // Another program changed the file: the stage's bar asks, one question for the stage and its asset. The
-    // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
-    HotReloadService& reloads = HotReloadService::get();
-    if (policy == DegradedSavePolicy::Refuse && (reloads.hasExternalChange(sceneId) ||
-            (prefabFileDiffers(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
-        reloads.noteExternalChange(sceneId);
-        if (!prefab->isModified && !isAnyScenePlaying()) {
-            readPrefabIfChanged(path);
-        }
-        Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
-            path.generic_string().c_str());
         return false;
     }
 
