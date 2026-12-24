@@ -490,6 +490,13 @@ async def test_open_scene_takes_changed_file(ed: Editor):
         refused = await ed.call_raw("save_scene", args)
         ed.check(refused.is_error and f"{path} was not written" in refused.text and "allow_data_loss" in refused.text, refused.text)
         ed.check((ed.project / path).read_bytes() == theirs, "the file is the other program's")
+    # and Play runs it from memory
+    played = await ed.call("play", action="start", scene=sid)
+    ed.check_eq([(s["scene"], s["why"]) for s in played.get("not_saved", [])], [("Reopened", "changed_on_disk")], played)
+    ed.check("discard" in played.get("next", "") and "allow_data_loss" in played["next"], played)
+    ed.check((ed.project / path).read_bytes() == theirs, "Play leaves the file alone")
+    await ed.call("play", action="stop")
+    ed.check(await has("Unsaved"), "the edits are there after Stop")
     r = await ed.call_raw("open_scene", {"scene": path, "unsaved": "discard"})
     ed.check(not r.is_error, r.text)
     ed.check_eq(r.structured.get("disk_change"), "reloaded", r.text)

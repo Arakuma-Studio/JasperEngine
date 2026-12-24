@@ -16,6 +16,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "animation/ClipBinding.h"
+#include "asset/AssetFileWrite.h"
 #include "command/CommandHandle.h"
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -485,7 +486,12 @@ TEST_F(HotReloadServiceTests, ASaveOfASceneChangedOnDiskWaitsForTheAnswer) {
     }
     EXPECT_TRUE(project.saveSceneNow(id));
 
-    hotReloadServiceWriteText(file, theirs);
+    // the editor's own write of a closed scene's document (replace references, its undo) is no part of the open one
+    ASSERT_TRUE(assetio::writeFile(file, theirs, assetio::Durability::Document));
+    project.getScene(id)->isModified = true;
+    EXPECT_FALSE(project.saveSceneNow(id));
+    EXPECT_EQ(text(), theirs);
+
     EXPECT_TRUE(project.saveSceneToPath(id, "scenes/Copy.scene")) << "Save As leaves it alone";
     EXPECT_EQ(text(), theirs);
     service.stopWatching();

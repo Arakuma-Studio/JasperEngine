@@ -823,8 +823,7 @@ bool editor::Project::prefabFileDiffers(const std::filesystem::path& filepath) c
 }
 
 bool editor::Project::prefabFileReplaced(const std::filesystem::path& filepath) const {
-    const fs::path file = getProjectPath() / filepath;
-    return prefabFileDiffers(filepath) && !assetio::editedByEditor(file, getPrefab(filepath)->diskSha1, DocumentFiles::fileSha1(file));
+    return prefabFileDiffers(filepath) && !isFileAsRead(filepath, getPrefab(filepath)->diskSha1);
 }
 
 bool editor::Project::readPrefabIfChanged(const std::filesystem::path& filepath) {

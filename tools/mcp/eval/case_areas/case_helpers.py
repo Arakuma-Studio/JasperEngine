@@ -411,6 +411,7 @@ POST_PROCESSING_FIELDS = (
 
 # play start's next when it left scenes unsaved (#598)
 NEXT_598 = ("Changed by another client or the editor's user (or by none known), so Play ran them from memory and did not save them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: two agents name themselves with call --client.")
+NEXT_CHANGED_ON_DISK = ("Another program changed its file, so Play ran the open scene from memory and did not write over it. After stop, open_scene with unsaved: \"discard\" takes the file; save_scene with allow_data_loss: true writes over it.")
 
 # A first screenshot can be what gave the hint. The next Game image can also come with the input or step.
 GAME_IMAGE = {"tool": "screenshot", "args": {"view": "game"}, "defaults": {"view": "game"}}

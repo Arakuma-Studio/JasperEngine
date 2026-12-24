@@ -21,55 +21,25 @@ using namespace jasperengine::editor;
 
 namespace {
 
-    struct DocumentEdits {
+    // Contents by their SHA-1; those of one group differ by the lines rewriteOwnLines writes alone
+    struct OwnLinesGroups {
         std::mutex mutex;
-        // per file, the SHA-1 an edit found -> the one it left
-        std::unordered_map<std::string, std::unordered_map<std::string, std::string>> steps;
+        std::unordered_map<std::string, size_t> groupOf;
+        size_t next = 0;
     };
-    DocumentEdits& documentEdits() {
-        static DocumentEdits edits;
-        return edits;
+    OwnLinesGroups& ownLinesGroups() {
+        static OwnLinesGroups groups;
+        return groups;
     }
-    std::string editedFileKey(const fs::path& file) {
-        return FileUtils::pathToGenericUtf8(file.lexically_normal());
-    }
-
-    // One write of a scene's or prefab's file: taken before it, noted when it wrote
-    class DocumentEdit {
-    public:
-        explicit DocumentEdit(const fs::path& file) : file(file) {
-            const std::string name = FileUtils::pathToUtf8(file);
-            if (Util::isSceneFile(name) || Util::isPrefabFile(name)) before = DocumentFiles::fileSha1(file);
-        }
-        void wrote(std::string_view bytes) {
-            if (before.empty()) return;
-            DocumentEdits& edits = documentEdits();
-            std::lock_guard<std::mutex> lock(edits.mutex);
-            edits.steps[editedFileKey(file)][before] = DocumentFiles::sha1(std::string(bytes));
-        }
-    private:
-        const fs::path& file;
-        std::string before;
-    };
 
 }
 
-bool assetio::editedByEditor(const fs::path& file, const std::string& fromSha1, const std::string& toSha1) {
-    DocumentEdits& edits = documentEdits();
-    std::lock_guard<std::mutex> lock(edits.mutex);
-    const auto steps = edits.steps.find(editedFileKey(file));
-    if (steps == edits.steps.end()) {
-        return false;
-    }
-    std::string at = fromSha1;
-    // (an edit and its undo lead back: no more steps than there are)
-    for (size_t i = 0; i < steps->second.size(); i++) {
-        const auto next = steps->second.find(at);
-        if (next == steps->second.end()) return false;
-        at = next->second;
-        if (at == toSha1) return true;
-    }
-    return false;
+bool assetio::sameButOwnLines(const std::string& sha1, const std::string& otherSha1) {
+    OwnLinesGroups& groups = ownLinesGroups();
+    std::lock_guard<std::mutex> lock(groups.mutex);
+    const auto one = groups.groupOf.find(sha1);
+    const auto other = groups.groupOf.find(otherSha1);
+    return one != groups.groupOf.end() && other != groups.groupOf.end() && one->second == other->second;
 }
 
 bool assetio::writeFile(const fs::path& target, std::string_view bytes, Durability durability,
@@ -77,11 +47,7 @@ bool assetio::writeFile(const fs::path& target, std::string_view bytes, Durabili
     io::AtomicWriteOptions options;
     options.durability = durability == Durability::Document ? io::Durability::Document : io::Durability::Cache;
     options.skipIfUnchanged = true;
-    DocumentEdit edit(target);
     const io::WriteResult result = io::writeFileAtomic(target, bytes, options);
-    if (result.written()) {
-        edit.wrote(bytes);
-    }
     if (written) {
         *written = result.written();
     }
@@ -110,11 +76,7 @@ bool assetio::rewriteFile(const fs::path& target, std::string_view bytes, Durabi
     options.skipIfUnchanged = true;
     // polled right before the publish rename: the window left is that rename
     options.shouldCancel = [&target, &read]() { return stampOf(target) != read; };
-    DocumentEdit edit(target);
     const io::WriteResult result = io::writeFileAtomic(target, bytes, options);
-    if (result.written()) {
-        edit.wrote(bytes);
-    }
     if (result.error == io::WriteError::Cancelled) {
         if (superseded) *superseded = true;
         return false;
@@ -123,6 +85,30 @@ bool assetio::rewriteFile(const fs::path& target, std::string_view bytes, Durabi
         *error = io::describeWriteError(result);
     }
     return result.ok();
+}
+
+bool assetio::rewriteOwnLines(const fs::path& target, const std::string& before, const std::string& bytes, const ReadStamp& read,
+                              bool* superseded, std::string* error) {
+    if (!rewriteFile(target, bytes, Durability::Document, read, superseded, error)) {
+        return false;
+    }
+    const std::string name = FileUtils::pathToUtf8(target);
+    if (bytes == before || !(Util::isSceneFile(name) || Util::isPrefabFile(name))) {
+        return true;
+    }
+    const std::string from = DocumentFiles::sha1(before), to = DocumentFiles::sha1(bytes);
+    OwnLinesGroups& groups = ownLinesGroups();
+    std::lock_guard<std::mutex> lock(groups.mutex);
+    const auto [known, added] = groups.groupOf.try_emplace(from, groups.next);
+    if (added) groups.next++;
+    const size_t group = known->second;
+    const auto [left, first] = groups.groupOf.try_emplace(to, group);
+    if (const size_t old = left->second; !first && old != group) {
+        for (auto& [sha1, of] : groups.groupOf) {
+            if (of == old) of = group;
+        }
+    }
+    return true;
 }
 
 bool assetio::createFile(const fs::path& target, std::string_view bytes, Durability durability, bool* superseded, std::string* error) {

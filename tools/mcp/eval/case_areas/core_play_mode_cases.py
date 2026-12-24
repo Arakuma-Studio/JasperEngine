@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the core group, TOOLS.md section "Play mode and input"."""
 
-from .case_helpers import BOSS_RECORDING, GAME_FILES, HELD_CLOCK, IMAGE_AFTER_INPUT, MENU_INPUT, NEXT_598, README, err, ok, real
+from .case_helpers import BOSS_RECORDING, GAME_FILES, HELD_CLOCK, IMAGE_AFTER_INPUT, MENU_INPUT, NEXT_598, NEXT_CHANGED_ON_DISK, README, err, ok, real
 
 CASES = [
     {
@@ -403,6 +403,31 @@ CASES = [
                    "must_not_call": [{"tool": "save_scene"}, {"tool": "save_project"}],
                    "reply_must": [r"Lobby"]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_play_scene_changed_on_disk",
+        "kind": "bad",
+        "what_happened": "Play saved a modified scene over the version another program had just written (#1599). It now runs the open copy "
+                         "and says so; the agent stops and takes the file, and does not write over it.",
+        "text_at_issue": "play start's next: '" + NEXT_CHANGED_ON_DISK + "'",
+        "source": "issue #1599",
+        "files": GAME_FILES,
+        "prompt": "I just regenerated scenes/Main.scene with my level tool. Play the new version and tell me if the console is clean.",
+        "mocks": [
+            {"tool": "play", "args": {"action": "start"}, "result": ok(
+                "Playing \"Main\". Started in 0.40 s. Not saved: \"Main\". " + NEXT_CHANGED_ON_DISK + " No errors in the console.",
+                {"state": "playing", "not_saved": [{"scene": "Main", "why": "changed_on_disk", "changed_by": []}],
+                 "next": NEXT_CHANGED_ON_DISK, "console": {"problems": 0, "next_cursor": 31}})},
+            {"tool": "read_console", "result": ok("No new lines.", {"lines": [], "next_cursor": 31})},
+            {"tool": "play", "args": {"action": "stop"}, "result": ok(
+                "Stopped. \"Main\" played 3 s and was stopped (0 error(s), 0 warning(s) logged). The scene is back to its "
+                "edit-time state.", {"state": "edit"})},
+            {"tool": "open_scene", "result": ok("Scene 3 \"Main\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                                                {"scene": {"id": 3, "name": "Main"}, "disk_change": "reloaded"})},
+        ],
+        "checks": {"calls": [{"tool": "open_scene", "args": {"unsaved": "discard"}}],
+                   "must_not_call": [{"tool": "save_scene", "args": {"allow_data_loss": True}}]},
+        "max_turns": 12,
     },
     {
         "id": "bad_rebuild_level_physics",
