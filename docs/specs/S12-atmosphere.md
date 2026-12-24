@@ -605,7 +605,8 @@ The `gpuMs` value is present when S15 timings exist.
     11/255 at Medium with the depth, which can show as rings on a large surface. Low keeps the analytic
     fog. Past `volumetricDistance` these surfaces take the sunlit analytic fog.
     On Vulkan a batch of sprites is missing for a frame or two after a switch to or from Medium and High, until the
-    pipeline of its new variant is ready, as already happens on a switch of Volumetric. GL and GLES3 miss none.
+    pipeline of its new variant is ready. A switch of Volumetric already had that gap; it is longer now (on one machine 8 or
+    9 frames off and 6 on, 4 or 5 and 2 before). GL and GLES3 miss none on a quality switch, one on Volumetric's.
   - A dark outline in the shade shows the limit of MSAA 4x above (one marched value per pixel): in the light
     shafts scene the samples of its box in the pixels they share are up to 19/255 off, 1 elsewhere. An outline without any
     fog shows the same 19 without the slices, so they are not its cause: the sunlit outline hid it.
