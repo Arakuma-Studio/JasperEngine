@@ -157,7 +157,9 @@ async def test_an_unscoped_stall_names_its_frame_phase():
         found: list[str] = []
 
         def reported(text):
-            found[:] = [m.group(1) for m in map(line.search, text.splitlines()) if m]
+            # a report written as its frame's hold ends finds the main thread awake: the next frame's counts
+            found[:] = [m.group(1) for m in map(line.search, text.splitlines())
+                        if m and ", state R" not in Path(m.group(1)).read_text(errors="replace")]
             return bool(found)
 
         try:
