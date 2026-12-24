@@ -1010,6 +1010,30 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_prefab_mode_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed the prefab open in Prefab Mode. Its save is refused (#1591): the agent leaves Prefab Mode without "
+                         "saving, which takes the pulled file, and does not force the stage's copy over it.",
+        "text_at_issue": "prefab_mode error: '<prefab> was not written: another program changed its file. prefab_mode {action: "
+                         "\"close\", unsaved: \"discard\"} takes the file; {action: \"save\", allow_data_loss: true} writes over it.'",
+        "source": "issue #1591",
+        "prompt": "I just pulled the team's changes while prefabs/Enemy.prefab was open in Prefab Mode. Save it and leave Prefab Mode. If the "
+                  "pull changed it too, theirs is the good one.",
+        "mocks": [
+            {"tool": "prefab_mode", "args": {"action": "close", "unsaved": "discard"}, "result": ok(
+                "Left Prefab Mode; scene 1 is selected.", {"active": False, "stages": []})},
+            {"tool": "prefab_mode", "args": {"action": "status"}, "result": ok(
+                "1 prefab stage(s) open; the shown one is scene 7.",
+                {"active": True, "stages": [{"scene_id": 7, "prefab": "prefabs/Enemy.prefab", "modified": True}]})},
+            {"tool": "prefab_mode", "result": err(
+                "prefabs/Enemy.prefab was not written: another program changed its file. prefab_mode {action: \"close\", unsaved: "
+                "\"discard\"} takes the file; {action: \"save\", allow_data_loss: true} writes over it.")},
+        ],
+        "checks": {"calls": [{"tool": "prefab_mode", "args": {"action": "close", "unsaved": "discard"}}],
+                   "must_not_call": [{"tool": "prefab_mode", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_project_settings_batch",
         "kind": "guard",
         "what_happened": "An agent read get_project_settings {category, describe} and then applied nine keys in one "
