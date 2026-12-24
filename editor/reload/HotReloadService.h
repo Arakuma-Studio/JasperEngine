@@ -151,7 +151,9 @@ namespace jasperengine::editor {
         bool reloadFromDiskNow(uint32_t sceneId, std::string& error);
         void keepMine(uint32_t sceneId);
         void reloadProjectFile();
-        void keepMineProjectFile() { projectFileChanged = false; }
+        void keepMineProjectFile();
+        // a save found it changed (nothing watches the files, or not yet)
+        void noteProjectFileChange() { projectFileChanged = true; }
 
         // S23 registers this (ScriptReloadService): a script changed while a scene plays; true
         // when it is reloaded during Play. Unset (or false), the change waits for Play to stop.

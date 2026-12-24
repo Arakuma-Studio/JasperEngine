@@ -1027,6 +1027,11 @@ void HotReloadService::reloadProjectFile() {
     reloadNow();
 }
 
+void HotReloadService::keepMineProjectFile() {
+    projectFileChanged = false;
+    if (project) project->keepProjectFile();
+}
+
 // ------------------------------------------------------------------ invalidators
 
 uint64_t HotReloadService::addInvalidator(uint8_t events, EventFn fn) {

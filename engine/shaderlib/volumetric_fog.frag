@@ -10,6 +10,11 @@
 // Output (S, T) of that part of the ray; the composite puts it in place of the analytic fog the
 // opaque surfaces took over the same part (volumetric_composite.frag), so the two never overlap.
 //
+// S also holds the sun's light in the analytic fog from the volumetric distance to a surface (not
+// to the sky), with the sun's shadow as far as the shadow map reaches: a quarter of the march's steps,
+// one shadow tap each, whose lengths give each the same share of that fog's opacity. Lit all along,
+// it is the analytic fog's own (heightFogApply leaves it out for this). T stays the near part's.
+//
 // Steps are spread quadratically (denser near the camera) and offset by the static blue-noise
 // jitter; each step's optical depth is the medium's closed form over the step plus the
 // volumes' and noise's, and its light is integrated energy-conserving (S += T L (1 - e^-tau)).
@@ -163,6 +168,40 @@ vec3 localLights(vec3 p, vec3 dir){
     return radiance;
 }
 
+// The sun's part of the analytic fog from the volumetric distance to the surface, per unit of
+// sunlight: what is lit of its opacity. nearTransmittance: the analytic fog's up to that distance
+float farSunlight(vec3 origin, vec3 dir, float surface, float nearTransmittance, int steps, float jitter){
+    float start = volFog.target.w;
+    vec3 unused;
+    float wholeTransmittance;
+    heightFogSegment(origin, dir, 0.0, surface, unused, wholeTransmittance);
+    if (steps < 1 || shadowData.header.x < -0.5 || nearTransmittance - wholeTransmittance < 1e-4)
+        return max(nearTransmittance - wholeTransmittance, 0.0);
+    // past the shadow distance the fog is lit, as every surface there
+    float shadowEnd = shadowData.fade[int(shadowData.header.x + 0.5)].y - shadowViewDepth(origin);
+    float end = min(surface, heightFog.start_volumetric_maxDist_inscatter.z);
+    end = min(end, shadowEnd / max(dot(dir, shadowData.fitCameraForward.xyz), 1e-4));
+    float lit = 0.0;
+    float previous = start;
+    float previousTransmittance = nearTransmittance;
+    if (end > start){
+        float depth = heightFogOpticalDepth(origin, dir, start, end);
+        for (int k = 0; k <= MAX_FOG_STEPS / 4; k++){
+            if (k > steps)
+                break;
+            float u = (k == steps) ? 1.0 : (float(k) + jitter) / float(steps);
+            float part = depth > 1e-3 ? min(-log(max(1.0 - u * (1.0 - exp(-depth)), 1e-6)) / depth, 1.0) : u;
+            float next = (k == steps) ? end : mix(start, end, part);
+            float transmittance;
+            heightFogSegment(origin, dir, 0.0, next, unused, transmittance);
+            lit += (previousTransmittance - transmittance) * sampleDirectionalShadow1(origin + dir * (0.5 * (previous + next)));
+            previous = next;
+            previousTransmittance = transmittance;
+        }
+    }
+    return max(lit + previousTransmittance - wholeTransmittance, 0.0);
+}
+
 void main(){
     vec2 uv = atmosphereFragmentUV(volFog.target.xy);
     vec3 origin;
@@ -263,6 +302,16 @@ void main(){
     if (transmittance < minTransmittance){
         scattering *= (1.0 - minTransmittance) / max(1.0 - transmittance, 1e-6);
         transmittance = minTransmittance;
+    }
+
+    if (surface > volFog.target.w && surface < 1e9){
+        vec3 unused;
+        float nearTransmittance;
+        heightFogSegment(origin, dir, 0.0, volFog.target.w, unused, nearTransmittance);
+        // behind the near part as it was marched: volumes and noise hide the far light too
+        float k = nearTransmittance > 1e-4 ? clamp(transmittance / nearTransmittance, 0.0, 1.0) : 1.0;
+        vec3 farLight = sunLight * (k * farSunlight(origin, dir, surface, nearTransmittance, sunTaps > 0 ? steps / 4 : 0, jitter));
+        scattering += lit ? volFog.fogAlbedo.rgb * farLight : farLight;
     }
 
     frag_color = atmospherePack(scattering, transmittance, volFog.depthInfo.z);

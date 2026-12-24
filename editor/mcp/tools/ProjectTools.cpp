@@ -718,6 +718,8 @@ void saveProjectTool(const CallPtr& call) {
     // documents that did not load completely are written only when the agent accepts the loss
     const bool allowDataLoss = args.value("allow_data_loss", false);
     const DegradedSavePolicy policy = allowDataLoss ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse;
+    // another program's project.yaml (Project::saveProjectFile) is written over then too
+    if (allowDataLoss) project->keepProjectFile();
     Json saved;
     Json refused;
     std::string error;

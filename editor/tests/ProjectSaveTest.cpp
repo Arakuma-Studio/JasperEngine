@@ -17,7 +17,9 @@
 #include "io/AtomicFile.h"
 #include "util/FileUtils.h"
 
+#include "support/EditorTestSupport.h"
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 #include "TempDir.h"
 #ifdef __linux__
 #include <csignal>
@@ -30,6 +32,7 @@
 #include <iterator>
 #include <string>
 #include <memory>
+#include <vector>
 
 namespace ProjectSaveTest_cpp {
 
@@ -361,6 +364,101 @@ TEST(ProjectSaveTest, SizeBudgetKeysOptional) {
     const std::vector<SizeBudgetRow> expected = {{"web", "textures", 1.5}, {"all", "total", 200.0}};
     EXPECT_EQ(reloaded.getSizeBudgets(), expected);
     EXPECT_TRUE(reloaded.isSizeBudgetFail());
+}
+
+// Another program writes project.yaml (it truncates the file, then writes it: a git checkout, a
+// copy). An empty file is not opened as a blank project, whose saves would replace the real one; and
+// a save does not write over what came after the load until the user keeps theirs
+TEST(ProjectSaveTest, AnotherProgramsProjectFileIsNotWrittenOver) {
+    jasperengine::test::TempDir dir;
+    const fs::path root = dir.path();
+    fs::create_directories(root / "assets");
+    for (const char* unfinished : {"", "# project\n", "name\n"}) {
+        dir.write("project.yaml", unfinished);
+        Project blank;
+        blank.setSkipProjectLock(true);
+        EXPECT_FALSE(blank.loadProject(root, false)) << unfinished;
+        EXPECT_EQ(dir.read("project.yaml"), unfinished);
+    }
+
+    dir.write("project.yaml", "name: mine\nassetsDir: assets\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(root, false));
+    ASSERT_TRUE(project.saveProjectFile());
+    ASSERT_TRUE(project.saveProjectFile()) << "its own write is not another program's";
+    const std::string mine = dir.read("project.yaml");
+    for (const std::string theirs : {"", "name: theirs\nassetsDir: assets\n"}) {
+        dir.write("project.yaml", theirs);
+        EXPECT_FALSE(project.saveProjectFile()) << theirs;
+        EXPECT_EQ(dir.read("project.yaml"), theirs);
+    }
+    // (nothing of theirs is lost when only the line endings differ, and the save keeps them)
+    std::string crlf;
+    for (const char c : mine) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    dir.write("project.yaml", crlf);
+    EXPECT_TRUE(project.saveProjectFile());
+    EXPECT_EQ(dir.read("project.yaml"), crlf);
+
+    dir.write("project.yaml", "name: theirs\n");
+    EXPECT_FALSE(project.saveProjectFile());
+    project.keepProjectFile();
+    EXPECT_TRUE(project.saveProjectFile());
+    EXPECT_NE(dir.read("project.yaml").find("name: mine"), std::string::npos);
+    dir.write("project.yaml", "name: theirs\n");
+    EXPECT_TRUE(project.saveProjectFile(DegradedSavePolicy::SaveAnyway));
+    EXPECT_NE(dir.read("project.yaml").find("name: mine"), std::string::npos);
+}
+
+// ... and it does not keep the scenes from their files: Save All writes every modified one
+TEST(ProjectSaveTest, SaveAllWritesTheScenesBesideAnotherProgramsProjectFile) {
+    jasperengine::editor::test::ensureEngine();
+    jasperengine::test::TempDir dir;
+    dir.write("project.yaml", "name: mine\nassetsDir: assets\n");
+    fs::create_directories(dir.path() / "assets");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    std::vector<uint32_t> scenes;
+    std::string error;
+    for (const char* name : {"One", "Two"}) {
+        scenes.push_back(project.createSceneNow(name, SceneType::SCENE_3D, std::string(name) + ".scene", false, UnsavedChoice::Discard, &error));
+        ASSERT_NE(project.getScene(scenes.back()), nullptr) << error;
+    }
+    const std::string theirs = "name: theirs\nassetsDir: assets\n";
+    const auto rename = [&](const std::string& suffix) {
+        for (const uint32_t id : scenes) {
+            SceneProject* scene = project.getScene(id);
+            const Entity entity = scene->scene->createEntity();
+            scene->scene->setEntityName(entity, "Edit" + suffix);
+            scene->entities.push_back(entity);
+            scene->isModified = true;
+        }
+    };
+
+    rename("InTheBackground");
+    dir.write("project.yaml", theirs);
+    {
+        jasperengine::editor::test::QueuedEditorHost host;
+        jasperengine::editor::test::HostScope scope(host);
+        bool done = false, saved = false;
+        project.saveAllScenes([&](bool success) { done = true; saved = success; });
+        ASSERT_TRUE(host.runUntil(done));
+        EXPECT_TRUE(saved);
+    }
+    for (const char* file : {"One.scene", "Two.scene"}) {
+        EXPECT_NE(dir.read(file).find("EditInTheBackground"), std::string::npos) << file;
+    }
+    EXPECT_EQ(dir.read("project.yaml"), theirs);
+
+    rename("AtOnce");
+    for (const uint32_t id : scenes) EXPECT_TRUE(project.saveSceneNow(id, {}, &error)) << error;
+    for (const char* file : {"One.scene", "Two.scene"}) {
+        EXPECT_NE(dir.read(file).find("EditAtOnce"), std::string::npos) << file;
+    }
+    EXPECT_EQ(dir.read("project.yaml"), theirs);
+    EXPECT_FALSE(project.saveProject()) << "the project itself is not saved";
+    jasperengine::editor::test::closeProject(project);
 }
 
 }  // namespace ProjectSaveTest_cpp

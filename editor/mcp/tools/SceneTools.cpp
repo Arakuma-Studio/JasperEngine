@@ -61,6 +61,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 
 namespace fs = std::filesystem;
@@ -573,16 +574,35 @@ void saveSceneTool(const CallPtr& call) {
                 else failed.push_back(Json{{"path", FileUtils::pathToGenericUtf8(key)}, {"error", "the prefab could not be written (read_console)"}});
             }
         }
+        auto readOlderFile = [&](const SceneProject& scene) {
+            return migrated && !project->isPrefabStage(scene.id) &&
+                   (scene.loadReport.versionRead < scene.loadReport.versionCurrent || scene.loadReport.repaired);
+        };
+        std::set<uint32_t> notRead;
+        if (migrated) {
+            // an open one without edits is written only to upgrade its file: from the file as it is
+            // now, not from the older one another program replaced since
+            std::vector<uint32_t> replaced;
+            for (SceneProject* scene : project->getScenesAndPrefabStages()) {
+                if (!scene->scene || scene->filepath.empty() || scene->diskSha1.empty() || !readOlderFile(*scene) ||
+                    project->hasSceneUnsavedChanges(scene->id)) continue;
+                if (DocumentFiles::fileSha1(project->getProjectPath() / scene->filepath) != scene->diskSha1) replaced.push_back(scene->id);
+            }
+            for (const uint32_t id : replaced) {
+                const std::string name = project->getScene(id)->name;
+                if (HotReloadService::get().reloadFromDiskNow(id, error)) continue;
+                notRead.insert(id);
+                failed.push_back(Json{{"id", id}, {"name", name}, {"error", error}});
+            }
+        }
         for (SceneProject* scene : project->getScenesAndPrefabStages()) {
-            if (!scene->scene) continue;
+            if (!scene->scene || notRead.count(scene->id)) continue;
             // listed changed or not: an untitled scene is lost when the editor closes
             if (scene->filepath.empty() && !project->isPrefabStage(scene->id) && !project->isPlayRuntimeScene(scene->id)) {
                 skipped.push_back(Json{{"id", scene->id}, {"name", scene->name}, {"reason", "never saved: save_scene with a path"}});
                 continue;
             }
-            const bool readOlder = migrated && !project->isPrefabStage(scene->id) &&
-                                   (scene->loadReport.versionRead < scene->loadReport.versionCurrent || scene->loadReport.repaired);
-            if (!project->hasSceneUnsavedChanges(scene->id) && !readOlder) continue;
+            if (!project->hasSceneUnsavedChanges(scene->id) && !readOlderFile(*scene)) continue;
             const uint32_t id = scene->id;
             const std::string name = scene->name;
             SaveResult result = SaveResult::Failed;

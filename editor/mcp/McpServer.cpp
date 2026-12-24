@@ -1605,9 +1605,10 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
 
     // Alerts raised by the tool are part of its answer: the agent can't see the window
     const uint64_t alertSerial = app.getAlertSerial();
+    const uint64_t refusedProjectSaves = app.getProject() ? app.getProject()->getRefusedProjectFileSaves() : 0;
     const std::string toolTitle = def.title.empty() ? def.name : def.title;
     std::weak_ptr<McpCall> weakCall = call;
-    call->setFinalizer([this, alertSerial, notes, toolTitle, weakCall, schema = &def.inputSchema](ToolResult& result) {
+    call->setFinalizer([this, alertSerial, refusedProjectSaves, notes, toolTitle, weakCall, schema = &def.inputSchema](ToolResult& result) {
         // (the registry's definitions live as long as the server)
         if (result.isError) {
             if (CallPtr done = weakCall.lock()) McpRegistry::suggestNearestNames(*schema, done->args(), result.text);
@@ -1639,6 +1640,13 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
         if (vcs::VcsUi* vcsUi = app.getVcsUi(); vcsUi && !(finished && finished->nested())) {
             const std::string lockNotes = vcsUi->takeLockNotices();
             if (!lockNotes.empty()) addAgentHint(result, lockNotes);
+        }
+        // many tools save project.yaml with what they do: any that found another program's there says so
+        // (a batch once), unless the call took the way out itself (open_project, allow_data_loss)
+        if (const Project* project = app.getProject(); project && !(finished && finished->nested()) &&
+            project->getRefusedProjectFileSaves() != refusedProjectSaves && project->isProjectFileReplaced()) {
+            addAgentHint(result, "project.yaml was not written: another program changed it since the editor read it. open_project with "
+                                 "this project's path reads it again; save_project {allow_data_loss: true} writes over it.");
         }
         EditorDialogInfo raised;
         if (app.getAlertSerial() == alertSerial || !app.getOpenDialog(raised) || raised.kind != "alert") return;

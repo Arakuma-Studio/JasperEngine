@@ -542,3 +542,65 @@ async def test_save_all_migrated(ed: Editor):
     ed.check(not saved["refused"], f"nothing refused: {saved['refused']}")
     again = await ed.call("save_scene", all=True, migrated=True)
     ed.check_eq((again["saved"], again["prefabs_upgraded"]), ([], []), f"nothing older is left: {again}")
+
+    # an open scene of an older format whose file another program replaced: the upgrade starts from the
+    # new file, and an empty one (still being written) is left alone (red before: the open copy written over)
+    scene_file = ed.project / "old" / "OpenOld.scene"
+    older = (fixtures / "scene-v0.scene").read_text()
+    scene_file.write_text(older)
+    await ed.call("open_scene", scene="old/OpenOld.scene")
+    ed.check("name: Lamp" in older, "the fixture has the object the edit renames")
+    scene_file.write_text("")
+    r = await ed.call_raw("save_scene", {"all": True, "migrated": True})
+    ed.check_eq(scene_file.read_text(), "", f"the empty file is left as it is: {r.text[:300]}")
+    ed.check("OpenOld" in r.text or "is empty" in r.text, f"and reported: {r.text[:300]}")
+    scene_file.write_text(older.replace("name: Lamp", "name: Renamed outside", 1))
+    await ed.call("save_scene", all=True, migrated=True)
+    ed.check(version(scene_file) > 0, "the new file is upgraded")
+    ed.check("name: Renamed outside" in scene_file.read_text(), "and keeps what the other program wrote")
+
+
+async def test_project_file_changed_outside(ed: Editor):
+    """Another program writes project.yaml while the project is open (#1587): a scene's save still writes the
+    scene and says project.yaml was left alone; save_project names the two ways out, and each works at once."""
+    project_file = ed.project / "project.yaml"
+    scene_file = ed.project / "Level.scene"
+    await ed.call("create_scene", name="Level", path="Level.scene")
+
+    async def edit(name):
+        await ed.call("create_entity", name=name)
+        text = re.sub(r"^name: .*$", f"name: Theirs{name}", project_file.read_text(), count=1, flags=re.M)
+        project_file.write_text(text)
+        return text
+
+    theirs = await edit("First")
+    saved = await ed.call("save_scene")
+    ed.check("name: First" in scene_file.read_text(), "the scene is written")
+    ed.check("project.yaml was not written" in saved.get("next", ""), f"and the result says what was not: {saved}")
+    ed.check_eq(project_file.read_text(), theirs, "project.yaml is the other program's")
+
+    theirs = await edit("Second")
+    r = await ed.call_raw("save_project", {})
+    ed.check(r.is_error and "open_project" in r.text and "allow_data_loss" in r.text, f"save_project names both ways out: {r.text[:300]}")
+    ed.check("name: Second" in scene_file.read_text(), "with the scene written")
+    ed.check_eq(project_file.read_text(), theirs, "and project.yaml still theirs")
+
+    # any tool that saves project.yaml on its way says it, success or not
+    made = await ed.call("create_scene", name="Listed", path="Listed.scene", in_build=True)
+    ed.check("project.yaml was not written" in made.get("next", ""), f"create_scene in_build: {made}")
+    r = await ed.call_raw("edit_build_scenes", {"action": "remove", "scene": "Listed.scene"})
+    ed.check("allow_data_loss" in r.text, f"edit_build_scenes: {r.text[:300]}")
+    r = await ed.call_raw("set_project_settings", {"values": {"graphics.light_mode": "tiled"}})
+    ed.check("allow_data_loss" in r.text, f"set_project_settings: {r.text[:300]}")
+    ed.check_eq(project_file.read_text(), theirs, "none of them wrote it")
+    await ed.call("select_scene", scene="Level")
+
+    await ed.call("create_entity", name="Third")
+    await ed.call("save_project", allow_data_loss=True)
+    ed.check("name: Third" in scene_file.read_text(), "allow_data_loss writes the modified scene")
+    ed.check("name: Theirs" not in project_file.read_text(), "and project.yaml, in one call")
+
+    theirs = await edit("Fourth")
+    await ed.call("open_project", path=str(ed.project), unsaved="save")
+    ed.check("name: Fourth" in scene_file.read_text(), "open_project unsaved=save writes the scene")
+    ed.check_eq((await ed.call("get_project_summary"))["name"], "TheirsFourth", "and reads their project.yaml")
