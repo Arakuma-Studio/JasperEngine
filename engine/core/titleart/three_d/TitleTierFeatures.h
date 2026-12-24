@@ -15,6 +15,7 @@
 
 #include "Export.h"
 #include "device/DeviceTypes.h"
+#include "titleart/render/TitleTargetPool.h"
 #include "titleart/three_d/Title3DStyle.h"
 #include "titleart/three_d/TitleMesh.h"
 
@@ -96,9 +97,9 @@ namespace jasperengine::titleart {
         bool compressedLight = false;   // the main target holds compressed light (RGBA8)
     };
     JASPERENGINE_API TitleTierLimits titleTierLimits(TitleTier tier);
-    // the main pass's samples at a supersampling of `k`, as a count the device renders:
-    // `deviceSamples` is FramebufferRender::getMaxMsaaSamples
-    JASPERENGINE_API int titleTierSamples(TitleTier tier, int k, int (*deviceSamples)(int requested));
+    // the samples of the main pass's `target` (its size, `k` times the region's, and formats), as a
+    // count the device renders: `deviceSamples` is FramebufferRender::getMaxMsaaSamples
+    JASPERENGINE_API int titleTierSamples(TitleTier tier, int k, TargetKey target, int (*deviceSamples)(int requested));
     constexpr uint32_t TITLE_BAKE_TRIANGLE_WARNING = 400000;
 
     // S56's device tier -> a title tier (Ultra and High -> High)

@@ -174,10 +174,15 @@ TitleTierLimits titleart::titleTierLimits(TitleTier tier) {
     return l;
 }
 
-int titleart::titleTierSamples(TitleTier tier, int k, int (*deviceSamples)(int requested)) {
-    const int wanted = k > 1 ? 2 : std::max(1, titleTierLimits(tier).msaa);
+int titleart::titleTierSamples(TitleTier tier, int k, TargetKey target, int (*deviceSamples)(int requested)) {
+    const TitleTierLimits limits = titleTierLimits(tier);
+    const int wanted = k > 1 ? 2 : std::max(1, limits.msaa);
     // Vulkan requires 1 and 4 samples of a device, not 2: a target of a count it lacks holds garbage
-    return std::max(1, deviceSamples(wanted));
+    const int samples = std::max(1, deviceSamples(wanted));
+    if (samples >= wanted || k > 1) return samples;
+    // without supersampling nothing else smooths the edges: the next count up, where it fits
+    target.samples = wanted * 2;
+    return deviceSamples(target.samples) == target.samples && targetBytes(target) <= limits.targetBytes ? target.samples : samples;
 }
 
 TitleTier titleart::titleTierForDevice(DeviceTier tier) {

@@ -562,16 +562,24 @@ TEST(TitleMeshTest, TierBuildsAtMostItsStackOfSolids) {
 }
 
 TEST(TitleMeshTest, ATierAsksForSamplesTheDeviceRenders) {
-    // what a device that renders 1 and 4 samples answers (all Vulkan requires), and one with 2 too
+    // a device that renders 1 and 4 samples (all Vulkan requires), one with 2 too, one without any
     const auto oneAndFour = [](int requested) { return requested >= 4 ? 4 : 1; };
     const auto oneTwoFour = [](int requested) { return requested >= 4 ? 4 : requested; };
+    const auto onlyOne = [](int) { return 1; };
+    TargetKey target;
+    target.width = 1600;
+    target.height = 900;
+    target.format = ColorFormat::RGBA16F;
+    target.depth = TitleDepthFormat::Depth;
     for (TitleTier tier : {TitleTier::Bake, TitleTier::High, TitleTier::Medium, TitleTier::Low}) {
-        EXPECT_EQ(titleTierSamples(tier, 2, oneAndFour), 1) << "supersampled";
-        EXPECT_EQ(titleTierSamples(tier, 2, oneTwoFour), 2) << "supersampled";
-        const bool high = tier == TitleTier::High;
-        EXPECT_EQ(titleTierSamples(tier, 1, oneAndFour), high ? 1 : 4);
-        EXPECT_EQ(titleTierSamples(tier, 1, oneTwoFour), high ? 2 : 4);
+        EXPECT_EQ(titleTierSamples(tier, 2, target, oneAndFour), 1) << "supersampling smooths the edges";
+        EXPECT_EQ(titleTierSamples(tier, 2, target, oneTwoFour), 2);
+        EXPECT_EQ(titleTierSamples(tier, 1, target, oneAndFour), 4) << "a title too large to supersample keeps smooth edges";
+        EXPECT_EQ(titleTierSamples(tier, 1, target, oneTwoFour), tier == TitleTier::High ? 2 : 4);
+        EXPECT_EQ(titleTierSamples(tier, 1, target, onlyOne), 1);
     }
+    target.width = target.height = 2048;
+    EXPECT_EQ(titleTierSamples(TitleTier::High, 1, target, oneAndFour), 1) << "4 samples would pass the tier's memory";
 }
 
 TEST(TitleMeshTest, VertexFormatIndicesDeterminismAndCache) {
