@@ -13,6 +13,7 @@
 #include "Scene.h"
 #include "component/TitleArtRendererComponent.h"
 #include "object/Camera.h"
+#include "object/Sprite.h"
 #include "object/TitleArt.h"
 #include "object/ui/Image.h"
 #include "pool/TextureDataPool.h"
@@ -26,6 +27,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 
 namespace TitleBakedLanguageTest_cpp {
 
@@ -156,6 +158,60 @@ TEST_F(TitleBakedLanguageGpu, SwitchShowsThePreviousLanguageUntilTheNewSetIsLoad
     EXPECT_FALSE(sawJapanese) << "the Japanese set was never requested";
     GpuEnvironment::drawFrames(2);
     EXPECT_TRUE(sameColour(centre(), DE));
+}
+
+// A bake that takes frames to load: the Image or Sprite waits for it and then shows it. Loaded without
+// it, the companion would keep a shader without a texture, a white rectangle for good. The plain
+// companion drawn first has that shader ready, so nothing else holds the load back.
+TEST_F(TitleBakedLanguageGpu, ACompanionWaitsForItsBake) {
+    struct AsyncScope {
+        bool was = Engine::isAsyncLoading();
+        AsyncScope() { Engine::setAsyncLoading(true); }
+        ~AsyncScope() { Engine::setAsyncLoading(was); }
+    } asyncScope;
+    TestTempDir dir("title_bake_loading");
+    const std::vector<uint8_t> white = {255, 255, 255, 255};
+    for (const std::string kind : {"image", "sprite"}) {
+        SCOPED_TRACE(kind);
+        const fs::path title = dir.path() / (kind + ".titleart");
+        writeSolidPng(dir.path() / (kind + ".titleart.png"), EN, 2048);
+        titleBakedLanguageWriteText(title, "{}");
+        titleBakedLanguageWriteText(dir.path() / (kind + ".titleart.bake.json"), sidecar(kind + ".titleart.png"));
+        const auto companion = [&]() -> std::unique_ptr<GameObject> {
+            if (kind == "image") {
+                auto image = std::make_unique<Image>(&scene);
+                image->setAnchorPreset(AnchorPreset::CENTER);
+                image->setSize(320, 180);
+                return image;
+            }
+            auto sprite = std::make_unique<Sprite>(&scene);
+            sprite->setSize(640, 360);
+            return sprite;
+        };
+        {
+            const std::unique_ptr<GameObject> plain = companion();
+            ASSERT_TRUE(GpuEnvironment::runFrames([&]() { return sameColour(centre(), white); }, 600)) << "the plain companion never drew";
+        }
+        GpuEnvironment::drawFrames(2);
+        ASSERT_TRUE(sameColour(centre(), CLEAR));
+
+        const std::unique_ptr<GameObject> shown = companion();
+        TitleArtRendererComponent component;
+        component.title = AssetRef(title.string());
+        component.renderMode = TitleArtRenderMode::BAKED;
+        scene.addComponent<TitleArtRendererComponent>(shown->getEntity(), std::move(component));
+        int waited = 0;
+        EXPECT_TRUE(GpuEnvironment::runFrames([&]() {
+            const std::vector<uint8_t> pixel = centre();
+            if (sameColour(pixel, EN)) return true;
+            waited++;
+            EXPECT_TRUE(sameColour(pixel, CLEAR)) << "frame " << waited << " shows the companion without its title";
+            return ::testing::Test::HasFailure();
+        }, 600)) << "the bake never drew";
+        EXPECT_TRUE(sameColour(centre(), EN));
+        std::printf("[title baked] %s: the bake showed after %d frame(s)\n", kind.c_str(), waited);
+        EXPECT_GE(waited, 2) << "the bake loaded at once: nothing was waited for";
+    }
 }
 
 }  // namespace TitleBakedLanguageTest_cpp
