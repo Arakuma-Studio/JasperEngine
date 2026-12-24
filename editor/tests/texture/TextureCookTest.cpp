@@ -24,13 +24,16 @@
 #include "texture/TextureDecode.h"
 #include "texture/TextureEncoders.h"
 #include "texture/TexturePrepare.h"
+#include "util/FloatImage.h"
 #include "util/PngWriter.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -62,6 +65,7 @@ namespace {
         ScratchDir scratch;
         TextureCookCache cache;
         explicit CookBench(const std::string& name): scratch(name){
+            registerEditorTextureCodecs(); // as the cook queue does: without it a cook reads no .exr
             cache.open(scratch.path / "cache", "", 1ull << 32);
         }
         ~CookBench(){ cache.close(); }
@@ -791,6 +795,215 @@ TEST(TextureEncodeQuality, HdrStaysWithinThreePercent){
         std::printf("[ quality ] %-6s relative RMSE %.4f\n", c.what, result.record.hdrRelativeRmse);
         EXPECT_GT(result.record.hdrRelativeRmse, 0.0);
         EXPECT_LE(result.record.hdrRelativeRmse, 0.03) << c.what;
+    }
+}
+
+// #1466: the version of a float image a shader's `linear` slot reads
+TEST(TextureCooker, FileValuesAreTheFilesOwn){
+    CookBench bench("cook-values");
+    fs::create_directories(bench.scratch.path / "src");
+    struct Cooked { TextureCookResult result; std::vector<float> texels; };
+    auto cook = [&](const char* name, const std::vector<float>& texel, bool fileValues, TextureFamily family = TextureFamily::Desktop){
+        const fs::path file = bench.scratch.path / "src" / (std::string(name) + ".exr");
+        FloatImage image;
+        image.width = image.height = 8;
+        for (int i = 0; i < 64; i++) image.rgba.insert(image.rgba.end(), texel.begin(), texel.end());
+        image.sourceChannels = 4;
+        std::string error;
+        EXPECT_TRUE(writeExr(file.string(), image, false, &error)) << error;
+        TextureCookRequest request;
+        request.source = file;
+        request.assetPath = file.filename().generic_string();
+        request.settings = cookSettings(TextureImportType::HDR, TextureCookQuality::Normal);
+        request.family = family;
+        request.fileValues = fileValues;
+        Cooked out{TextureCooker::cook(bench.cache, request, nullptr), {}};
+        EXPECT_TRUE(out.result.ok) << out.result.error;
+        GpuTextureFormat format;
+        int width = 0, height = 0, faces = 0;
+        std::vector<uint8_t> pixels;
+        EXPECT_TRUE(decodeKtx2ForPreview(bench.artifact(out.result.record.key), 0, format, width, height, faces, pixels, error)) << error;
+        for (size_t i = 0; i < 4 && pixels.size() >= 8; i++){
+            uint16_t half;
+            std::memcpy(&half, &pixels[i * 2], 2);
+            out.texels.push_back(halfToFloat(half));
+        }
+        return out;
+    };
+
+    // the issue's image: 0.18 reads 0.459 encoded, and 0.18 as the file has it
+    const Cooked encoded = cook("flat", {0.18f, 0.18f, 0.18f, 1.0f}, false), values = cook("flat", {0.18f, 0.18f, 0.18f, 1.0f}, true);
+    ASSERT_EQ(encoded.texels.size(), 4u);
+    ASSERT_EQ(values.texels.size(), 4u);
+    EXPECT_NEAR(encoded.texels[0], 0.459f, 0.005f);
+    EXPECT_NEAR(values.texels[0], 0.18f, 0.002f);
+    EXPECT_NE(encoded.result.record.key, values.result.record.key);
+    EXPECT_NE(encoded.result.record.flags & TEXTURE_FLAG_DISPLAY_ENCODED, 0u);
+    EXPECT_EQ(values.result.record.flags & TEXTURE_FLAG_DISPLAY_ENCODED, 0u);
+
+    // a sign, an alpha: the format that keeps them, on every family. Past a half's range: its largest value
+    const struct { const char* name; std::vector<float> texel, read; } kept[] = {
+        {"negative", {-0.25f, 0.5f, 2.0f, 1.0f}, {-0.25f, 0.5f, 2.0f, 1.0f}},
+        {"alpha", {0.25f, 0.5f, 2.0f, 0.5f}, {0.25f, 0.5f, 2.0f, 0.5f}},
+        {"alpha above one", {0.25f, 0.5f, 2.0f, 5.0f}, {0.25f, 0.5f, 2.0f, 5.0f}},
+        {"alpha below zero", {0.25f, 0.5f, 2.0f, -3.0f}, {0.25f, 0.5f, 2.0f, -3.0f}},
+        {"alpha that is no number", {0.25f, 0.5f, 2.0f, std::numeric_limits<float>::quiet_NaN()}, {0.25f, 0.5f, 2.0f, 0.0f}},
+        {"huge", {-1e6f, 1e6f, 1.0f, 1.0f}, {-65504.0f, 65504.0f, 1.0f, 1.0f}},
+    };
+    for (const auto& c : kept)
+        for (TextureFamily family : {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}){
+            const Cooked cooked = cook(c.name, c.texel, true, family);
+            EXPECT_EQ(cooked.result.record.format, "RGBA16F") << c.name;
+            EXPECT_EQ(cooked.texels, c.read) << c.name << " " << textureFamilyName(family);
+        }
+}
+
+// the analysis a step's cook stored may be of before the file's values were asked for: their cook makes its own,
+// and a step that left the float source as it is (a guard) doesn't lose its sign
+TEST(TextureCooker, FileValuesWithAStepHaveTheirOwnAnalysis){
+    CookBench bench("cook-values-step");
+    fs::create_directories(bench.scratch.path / "src");
+    FloatImage image;
+    image.width = image.height = 8;
+    for (int i = 0; i < 64; i++) image.rgba.insert(image.rgba.end(), {-0.25f, 0.5f, 2.0f, 1.0f});
+    image.sourceChannels = 4;
+    const fs::path file = bench.scratch.path / "src" / "step.exr";
+    std::string error;
+    ASSERT_TRUE(writeExr(file.string(), image, false, &error)) << error;
+    TextureCookRequest request;
+    request.source = file;
+    request.assetPath = "step.exr";
+    request.settings = cookSettings(TextureImportType::HDR, TextureCookQuality::Normal);
+    int runs = 0;
+    request.step.key = "a step";
+    request.step.run = [&](const uint8_t*, int, int, const std::string&){
+        runs++;
+        TextureCookStep::Outcome outcome;
+        outcome.guard = "a person must look";
+        return outcome;
+    };
+    TextureCookPlan plan;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    EXPECT_EQ(runs, 1) << "the second plan reads the stored analysis";
+    request.fileValues = true;
+    ASSERT_TRUE(TextureCooker::plan(bench.cache, request, plan, error)) << error;
+    EXPECT_EQ(runs, 2);
+    EXPECT_EQ(plan.choice.format, GpuTextureFormat::RGBA16F);
+}
+
+// a table of data keeps its numbers, and they are the same ones on every family
+TEST(TextureEncodeQuality, FileValuesKeepATable){
+    CookBench bench("cook-file-values");
+    fs::create_directories(bench.scratch.path / "src");
+    const int size = 64;
+    FloatImage table;
+    table.width = table.height = size;
+    table.sourceChannels = 3;
+    uint32_t seed = 1;
+    for (int i = 0; i < size * size * 4; i++){
+        seed = seed * 1664525u + 1013904223u;
+        table.rgba.push_back(i % 4 == 3 ? 1.0f : (float)(seed >> 16) / 65535.0f * 10.0f);
+    }
+    const fs::path file = bench.scratch.path / "src" / "table.exr";
+    std::string error;
+    ASSERT_TRUE(writeExr(file.string(), table, false, &error)) << error;
+    const struct { TextureCookQuality quality; const char* explicitFormat; const char* format; double atLeast, atMost; } cases[] = {
+        {TextureCookQuality::Low, "", "RGB9E5", 0.0, 0.003},
+        {TextureCookQuality::Normal, "", "RGB9E5", 0.0, 0.003},
+        {TextureCookQuality::High, "", "RGBA16F", 0.0, 0.0005},
+        // the default isn't a block format because of this; one that is asked for is cooked
+        {TextureCookQuality::Normal, "BC6H", "BC6H", 0.1, 10.0},
+    };
+    for (const auto& c : cases){
+        std::vector<uint8_t> first;
+        for (TextureFamily family : {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}){
+            if (*c.explicitFormat && family != TextureFamily::Desktop) continue;
+            TextureCookRequest request;
+            request.source = file;
+            request.assetPath = "table.exr";
+            request.settings = cookSettings(TextureImportType::HDR, c.quality, c.explicitFormat, family);
+            request.family = family;
+            request.fileValues = true;
+            const TextureCookResult result = TextureCooker::cook(bench.cache, request, nullptr);
+            ASSERT_TRUE(result.ok) << result.error;
+            const std::string where = std::string(c.format) + " " + textureFamilyName(family);
+            EXPECT_EQ(result.record.format, c.format) << where;
+            EXPECT_GE(result.record.hdrRelativeRmse, c.atLeast) << where;
+            EXPECT_LE(result.record.hdrRelativeRmse, c.atMost) << where;
+            GpuTextureFormat format;
+            int width = 0, height = 0, faces = 0;
+            std::vector<uint8_t> pixels;
+            ASSERT_TRUE(decodeKtx2ForPreview(bench.artifact(result.record.key), 0, format, width, height, faces, pixels, error)) << error;
+            if (first.empty()) first = pixels;
+            EXPECT_TRUE(pixels == first) << where;
+        }
+    }
+}
+
+// the smaller levels are the averages of the file's values, and a texel no format can hold is replaced before
+// they are made, with a warning that counts it
+TEST(TextureCooker, FileValuesLevelsAverageTheValues){
+    CookBench bench("cook-values-levels");
+    fs::create_directories(bench.scratch.path / "src");
+    const float inf = std::numeric_limits<float>::infinity(), nan = std::numeric_limits<float>::quiet_NaN();
+    const int size = 8;
+    // a 2x2 block of `bad` at (0, 0); the others hold 1, 3, 5 and 7 (times 1, 10 and 0.1)
+    auto cook = [&](const char* name, float bad, TextureCookResult& result, std::vector<float>& level){
+        FloatImage image;
+        image.width = image.height = size;
+        image.sourceChannels = 3;
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++){
+                const float v = x < 2 && y < 2 ? bad : 1.0f + 2.0f * (float)((x & 1) + 2 * (y & 1));
+                image.rgba.insert(image.rgba.end(), {v, x < 2 && y < 2 ? 0.0f : v * 10.0f, x < 2 && y < 2 ? 0.0f : v * 0.1f, 1.0f});
+            }
+        const fs::path file = bench.scratch.path / "src" / (std::string(name) + ".exr");
+        std::string error;
+        ASSERT_TRUE(writeExr(file.string(), image, false, &error)) << error;
+        TextureCookRequest request;
+        request.source = file;
+        request.assetPath = file.filename().generic_string();
+        request.settings = cookSettings(TextureImportType::HDR, TextureCookQuality::Normal);
+        request.settings.mipmaps = true;
+        request.settings.mipFilter = MipFilter::Box;
+        request.fileValues = true;
+        result = TextureCooker::cook(bench.cache, request, nullptr);
+        ASSERT_TRUE(result.ok) << result.error;
+        GpuTextureFormat format;
+        int width = 0, height = 0, faces = 0;
+        std::vector<uint8_t> pixels;
+        ASSERT_TRUE(decodeKtx2ForPreview(bench.artifact(result.record.key), 1, format, width, height, faces, pixels, error)) << error;
+        ASSERT_EQ(width, size / 2);
+        level.clear();
+        for (size_t i = 0; i < pixels.size() / 2; i++){
+            uint16_t half;
+            std::memcpy(&half, &pixels[i * 2], 2);
+            level.push_back(halfToFloat(half));
+        }
+    };
+    const struct { const char* name; float bad, average; size_t altered; const char* format; } cases[] = {
+        {"plain", 4.0f, 4.0f, 0, "RGB9E5"},
+        {"nan", nan, 0.0f, 4, "RGB9E5"},
+        {"infinite", inf, 65504.0f, 4, "RGB9E5"},
+        {"past", 1e6f, 65504.0f, 4, "RGB9E5"},
+        {"minus", -inf, -65504.0f, 4, "RGBA16F"},
+    };
+    for (const auto& c : cases){
+        TextureCookResult result;
+        std::vector<float> level;
+        ASSERT_NO_FATAL_FAILURE(cook(c.name, c.bad, result, level)) << c.name;
+        EXPECT_EQ(result.record.format, c.format) << c.name;
+        EXPECT_NEAR(level[0], c.average, std::abs(c.average) * 0.002f) << c.name;
+        for (size_t i = 1; i < level.size() / 4; i++){
+            EXPECT_NEAR(level[i * 4], 4.0f, 0.05f) << c.name << " " << i;
+            EXPECT_NEAR(level[i * 4 + 1], 40.0f, 0.05f) << c.name << " " << i;
+            EXPECT_NEAR(level[i * 4 + 2], 0.4f, 0.05f) << c.name << " " << i;
+        }
+        const auto& warnings = result.record.warnings;
+        const bool warned = std::any_of(warnings.begin(), warnings.end(), [&](const std::string& w){
+            return w.rfind(std::to_string(c.altered) + " texel(s) have a value a texture cannot hold", 0) == 0; });
+        EXPECT_EQ(warned, c.altered > 0) << c.name;
     }
 }
 

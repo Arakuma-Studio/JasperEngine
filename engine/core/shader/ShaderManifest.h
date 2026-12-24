@@ -162,7 +162,7 @@ namespace jasperengine{
         // first @texture is the main one (ShaderManifest::getMainTexture)
         bool main = false;
         // `linear`: the shader reads data, not colour (a mask, a flow or timing map): an image
-        // bound to it imports with sRGB off
+        // bound to it imports with sRGB off, and a float one keeps its values (readsFileValues)
         bool linear = false;
         // `lookup`: the shader reads texels exactly (a palette, a lookup table read with texelFetch
         // or textureLod 0): an image bound to it imports lossless, without mipmaps
@@ -171,6 +171,10 @@ namespace jasperengine{
 
         // the default an unset slot binds with these defines on (ShaderReference::getEnabledFeatures)
         ShaderTextureDefault getDefault(const std::vector<std::string>& enabledFeatures) const;
+
+        // a .hdr or .exr bound to it is read as the file's values, not display-encoded (Texture::
+        // setFileValues): the `linear` slots but a normal map's
+        bool readsFileValues() const { return linear && defaultTexture != ShaderTextureDefault::NORMAL; }
     };
 
     // `// @palette <uniform> ["label"] [feature=A,B]`: a material palette binding (S43 Palette

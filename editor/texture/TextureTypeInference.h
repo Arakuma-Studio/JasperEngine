@@ -31,12 +31,17 @@ namespace jasperengine::editor {
     // SourceFile: the reference reads the source file itself (HTML UI images, terrain surface layers)
     // Lookup: a shader reads its texels exactly (a palette, a lookup table): lossless, no mips
     // CubeFace: a face of a six-file cube (Skybox, Reflection Probe): IBL reads its pixels on the CPU
-    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup, CubeFace };
+    // FileValues: a shader's `@texture ... linear` slot reads a float image as the file's values, beside
+    // its LinearData (the engine's own linear slots read the display-encoded ones, as they always did)
+    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup, CubeFace, FileValues };
 
     // one reference, classified
     struct TextureReferenceUse {
         TextureSlot slot = TextureSlot::Color;
         std::string where;      // "MeshComponent.submeshes[0].material.normalTexture of scenes/level.scene"
+        // which reference this is, when several give the same text (two GameObjects of a scene with the same field);
+        // -1: the text tells them apart
+        int reference = -1;
     };
 
     struct TextureInference {
@@ -58,6 +63,10 @@ namespace jasperengine::editor {
         bool readsSource = false;
         // every reference does: nothing cooks it
         bool sourceOnly = false;
+        // the versions of a float image (.hdr, .exr) its references need: the file's values
+        // (TextureSlot::FileValues) and the display-encoded ones every other use reads
+        bool needsFileValues = false;
+        bool needsEncoded = true;
         std::vector<TextureReferenceUse> uses;
     };
 
@@ -94,11 +103,11 @@ namespace jasperengine::editor {
         // so its texture's uses infer it again. Decided on that reference alone.
         static bool isSuperseded(const TextureImportSettings& stored, const TextureInference& current, const std::string& fileName);
 
-        // One edge, classified. `componentsOf` gives the component names of an entity of a
-        // referrer file (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`
+        // One edge, classified. `componentsOf` gives the component names of an entity of
+        // the edge's referrer (its sprites); `shaderTextureKind` the slots of the manifest's `@texture`
         // of a uniform (manifestTextureSlots) for the shader the edge's material uses.
         struct EdgeContext {
-            std::function<std::set<std::string>(const Guid& referrer, uint64_t entity)> componentsOf;
+            std::function<std::set<std::string>(const DepEdge& edge, uint64_t entity)> componentsOf;
             std::function<std::vector<TextureSlot>(const DepEdge& edge, const std::string& uniform)> shaderTextureKind;
             std::function<std::vector<TextureSlot>(const DepEdge& edge)> modelSlots;   // glTF image uses
             std::function<std::string(const Guid& referrer)> referrerPath;          // project-relative

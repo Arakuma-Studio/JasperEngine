@@ -402,7 +402,7 @@ void BuildReportWindow::drawFilesTab() {
             if (ImGui::TableSetColumnIndex(3) && !entry.source.empty()) {
                 bool cut = false;
                 const float room = ImGui::GetContentRegionAvail().x - 2.0f * ImGui::GetStyle().FramePadding.x;
-                if (ImGui::SmallButton(FitTable::label(entry.source, room, entry.source, true, &cut).c_str())) showAsset(entry.source);
+                if (ImGui::SmallButton(FitTable::label(entry.source, room, entry.source, true, &cut).c_str())) showAsset(BuildReport::sourceAsset(entry.source));
                 if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Show %s in the Inspector", cut ? entry.source.c_str() : "it");
             }
             if (ImGui::TableSetColumnIndex(4) && entry.sourceBytes) ImGui::TextUnformatted(BuildReport::formatBytes(entry.sourceBytes).c_str());
