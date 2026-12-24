@@ -1961,6 +1961,15 @@ namespace jasperengine::editor{
         // reads them
         std::set<uint32_t> cooksLeftBySaves;
         void cookWhatSavesLeft(bool discardPrefabs);
+        // What a cook of a scene from its file reads, as one number: equal numbers, equal cooked files.
+        // 0 when that cannot be told (the file list not vouched for, Excluded Folders, an assets or Lua
+        // folder outside the project). Main thread
+        uint64_t cookInputs();
+        // cookInputs() when prepareScriptBuild last cooked each open scene (by scene id) and the build's
+        // prefabs: equal now, their cooked files are current (#1489). A write of such a file by anything
+        // else drops its entry. Of this session alone: the first script build cooks every open scene
+        std::map<uint32_t, uint64_t> scriptBuildCooks;
+        uint64_t scriptBuildPrefabs = 0;
         // The prefabs a cook read with changes their files did not have (their own cooked files and those
         // of the scenes that use them hold them): until the prefab is saved, whether the changes stay
         // or are undone. The session's end reads what their files hold and adds the scenes to cook
@@ -2127,7 +2136,8 @@ namespace jasperengine::editor{
         void updateSceneCppScripts(SceneProject* sceneProject);
         // Writes what a C++ build of the scripts needs (scene and prefab sources, the generated
         // CMakeLists.txt), as Play does before it builds, without playing: the C++ script lists
-        // of the loaded scenes are collected again first. Returns the scripts the build compiles.
+        // of the loaded scenes are collected again first. An open scene is cooked again only when
+        // something its cook reads changed. Returns the scripts the build compiles.
         // Main thread, not while playing (MCP compile_scripts).
         std::vector<SceneScriptSource> prepareScriptBuild();
 

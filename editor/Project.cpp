@@ -7618,6 +7618,8 @@ void editor::Project::resetConfigs() {
     cookPass = CookPass();
     cooksLeftBySaves.clear();
     prefabsCookedUnsaved.clear();
+    scriptBuildCooks.clear();
+    scriptBuildPrefabs = 0;
     // the next project's Excluded Folders come with it (none until then)
     excludedFolders.clear();
     if (!settingsSnapshot) {
@@ -9763,6 +9765,8 @@ void editor::Project::writeCookedSceneFile(uint32_t sceneId, const std::vector<u
     const fs::path file = getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
     FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     cooksLeftBySaves.erase(sceneId);
+    // (prepareScriptBuild notes its own cooks after them)
+    scriptBuildCooks.erase(sceneId);
     notePrefabsCookedUnsaved();
 }
 
@@ -9798,6 +9802,7 @@ bool editor::Project::withAuthoredScene(SceneProject* source, const std::functio
 void editor::Project::writeCookedPrefabs(const std::map<fs::path, std::shared_ptr<BakedPrefab>>* baked) {
     // a cook pass's bakes made before this are stale now
     cookedPrefabWrites++;
+    scriptBuildPrefabs = 0;
     notePrefabsCookedUnsaved();
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
     std::vector<cook::CookedFileBytes> files;
@@ -10401,16 +10406,71 @@ void editor::Project::configureGenerator() {
                         getBuildScriptDirs(), getCxxStandard(), vsyncEnabled, getWindowSettings());
 }
 
+uint64_t editor::Project::cookInputs() {
+    // the files under an Excluded Folder and outside the project are in no list, and a scene may name one
+    const auto outside = [this](const fs::path& folder) {
+        const fs::path relative = normalizeToProjectRelative(folder);
+        return relative.is_absolute() || (!relative.empty() && *relative.begin() == "..");
+    };
+    if (!usesProjectFileList() || !assetDatabase.isOpen() || !excludedFolders.empty() || outside(getAssetsPath()) || outside(getLuaPath())) {
+        return 0;
+    }
+    const std::vector<std::string>& files = projectFileList->files();
+    if (!projectFileList->vouched()) {
+        return 0;
+    }
+    uint64_t key = 1469598103934665603ull;
+    const auto addNumber = [&key](uint64_t value) { key = (key ^ value) * 1099511628211ull; };
+    const auto addText = [&](const std::string& text) {
+        for (const char c : text) addNumber(static_cast<unsigned char>(c));
+        addNumber(text.size());
+    };
+    // (a C++ source is compiled, never read by a decode: a Script's properties come from its header)
+    for (const std::string& file : files) {
+        if (Util::isSourceFile(file)) continue;
+        addText(file);
+        addNumber(projectFileList->serialOf(file));
+    }
+    // the prefabs' changes in memory, saved or not. One as its file was loaded adds nothing: the
+    // file's serial is in already, and the cook itself loads and unloads prefabs
+    for (const auto& [path, prefab] : prefabAssets) {
+        if (prefab.isModified.setCount() == 0 && prefab.contentVersion <= 1) continue;
+        addText(path.generic_string());
+        addNumber(prefab.isModified.setCount());
+        addNumber(prefab.contentVersion);
+    }
+    addNumber(assetDatabase.getVersion());
+    // the Project Settings as they are, saved or not
+    addText(YAML::Dump(Stream::encodeProject(this)));
+    return key != 0 ? key : 1;
+}
+
 std::vector<editor::SceneScriptSource> editor::Project::prepareScriptBuild() {
+    // taken before the cooks: what changes while they run is a change since
+    const uint64_t inputs = cookInputs();
     bool cookedAny = false;
+    bool current = false;
     for (SceneProject& sceneProject : scenes) {
         if (!sceneProject.scene) continue;
         // (the scripts to build are those of the scene as it is, its cook what its file holds)
         updateSceneCppScripts(&sceneProject);
-        cookedAny = cookMissingScene(sceneProject) || cookedAny;
+        // (a file outside the project has no serial)
+        const bool known = inputs != 0 && cooksFromItsFile(sceneProject) &&
+                           projectFileList->serialOf(FileUtils::pathToGenericUtf8(normalizeToProjectRelative(sceneProject.filepath))) != 0;
+        const auto last = scriptBuildCooks.find(sceneProject.id);
+        if (known && last != scriptBuildCooks.end() && last->second == inputs && hasCookedScene(sceneProject.id)) {
+            current = true;
+            continue;
+        }
+        if (cookMissingScene(sceneProject)) {
+            cookedAny = true;
+            if (known) scriptBuildCooks[sceneProject.id] = inputs;
+        }
     }
-    if (cookedAny) writeCookedPrefabs();
+    if (cookedAny || (current && scriptBuildPrefabs != inputs)) writeCookedPrefabs();
     writeMissingCookedScenes();
+    // (whichever of the two wrote them, from what `inputs` says)
+    if (cookedAny || current) scriptBuildPrefabs = inputs;
     configureGenerator();
     generatedSourcesDirty.store(false);
     return collectAllSceneCppScripts();
