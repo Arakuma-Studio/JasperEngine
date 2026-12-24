@@ -10163,7 +10163,32 @@ void editor::Project::stepCookPass(double budgetMs) {
     // cooked from those bakes once, then game.json and the build files
     if (cookPass.cookedAny) {
         if (!cookPass.prefabsListed) {
-            for (const PrefabSceneInfo& info : collectAllPrefabs()) cookPass.prefabs.push_back(info.prefabPath);
+            // the files of those not loaded, which name more of them, on jobs too; then listed again
+            std::vector<fs::path> unread;
+            const std::vector<PrefabSceneInfo> listed = collectAllPrefabs([&](const fs::path& path) {
+                if (cookPass.refsRead.count(path)) return false;   // could not be read, or changed since
+                unread.push_back(path);
+                return true;
+            });
+            if (!unread.empty()) {
+                cookPass.workThisStep |= CookBake;
+                for (const fs::path& path : unread) {
+                    readCookPrefab(path);
+                }
+                for (const fs::path& path : unread) {
+                    if (!readCookPrefab(path)) {
+                        return;
+                    }
+                    PrefabRefs read;
+                    readPrefabRefs(path, read);
+                    cookPass.refsRead.insert(path);
+                    if (spent()) {
+                        return;
+                    }
+                }
+                return;
+            }
+            for (const PrefabSceneInfo& info : listed) cookPass.prefabs.push_back(info.prefabPath);
             cookPass.prefabsListed = true;
             cookPass.bakedSince = cookedPrefabWrites;
         }

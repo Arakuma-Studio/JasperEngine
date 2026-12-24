@@ -1719,7 +1719,9 @@ namespace jasperengine::editor{
         // The prefabs of the build, sorted by path (PrefabManager ids are their positions +
         // 1, in Play and in the export alike): every prefab a scene instantiates or a script
         // property references, the standalone ones, and the prefabs those nest or reference
-        std::vector<PrefabSceneInfo> collectAllPrefabs() const;
+        // leaveUnread, when given, is asked before the file of a prefab that is not loaded is read:
+        // true leaves it unread, so what only it nests or references may be missing
+        std::vector<PrefabSceneInfo> collectAllPrefabs(const std::function<bool(const std::filesystem::path&)>& leaveUnread = {}) const;
         // Loads every prefab of the build, so their sources are generated
         void loadBuildPrefabs();
         // The prefabs the Prefab script properties of a registry reference (resolved paths)
@@ -1925,6 +1927,8 @@ namespace jasperengine::editor{
             std::vector<std::filesystem::path> prefabs;   // the build's, baked one a frame or more
             size_t nextPrefab = 0;
             bool prefabsListed = false;
+            // those not loaded whose file was read for what it references, before they were listed
+            std::set<std::filesystem::path> refsRead;
             std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
             // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
             // makes them stale, and they are baked again
@@ -2083,6 +2087,11 @@ namespace jasperengine::editor{
             std::vector<std::array<std::string, 3>> cppScripts;
         };
         mutable std::map<std::string, PrefabRefs> prefabRefsCache;
+        // What was kept of the file, null when it changed since or nothing was (main thread)
+        const PrefabRefs* findPrefabRefs(const std::filesystem::path& path) const;
+        // Reads it (parsed already when loadPrefabFile has it) into `read`, or keeps it (main thread).
+        // Null, and reported, when the file cannot be read
+        const PrefabRefs* readPrefabRefs(const std::filesystem::path& path, PrefabRefs& read) const;
         // A prefab file as the shader keys read it (its linked .material files applied), kept while
         // the file and every .material file are unchanged (the file list's serials)
         struct ShaderKeyPrefabFile {
