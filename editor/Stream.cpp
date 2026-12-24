@@ -43,6 +43,7 @@
 #include "reflect/Reflect.h"
 #include "log/Logger.h"
 #include "StreamSchema.h"
+#include "asset/PathOnlyGuids.h"
 #include "StreamPreserved.h"
 #include "StreamMigrations.h"
 #include "stream/CurveCodec.h"
@@ -7499,8 +7500,14 @@ YAML::Node editor::Stream::encodeVideoPlayerComponent(const VideoPlayerComponent
     // only what differs from the defaults (Unity's); decode restores the defaults
     const VideoPlayerComponent defaults;
     if (player.source != defaults.source) node["source"] = videoPlayerSourceName(player.source);
-    if (player.clip != defaults.clip) node["clip"] = player.clip;
-    if (player.url != defaults.url) node["url"] = player.url;
+    if (player.clip != defaults.clip) {
+        node["clip"] = player.clip;
+        PathOnlyGuids::encode(node, "clip", player.clip, AssetType::Video);
+    }
+    if (player.url != defaults.url) {
+        node["url"] = player.url;
+        PathOnlyGuids::encode(node, "url", player.url, AssetType::Video);
+    }
     if (player.playOnAwake != defaults.playOnAwake) node["playOnAwake"] = player.playOnAwake;
     if (player.waitForFirstFrame != defaults.waitForFirstFrame) node["waitForFirstFrame"] = player.waitForFirstFrame;
     if (player.isLooping != defaults.isLooping) node["isLooping"] = player.isLooping;
@@ -7540,8 +7547,8 @@ VideoPlayerComponent editor::Stream::decodeVideoPlayerComponent(const YAML::Node
         return value && !value.IsNull() && !(value.IsScalar() && value.Scalar().empty());
     };
     player.source = given("source") ? videoPlayerSourceOf(node["source"].as<std::string>(), defaults.source) : defaults.source;
-    player.clip = given("clip") ? node["clip"].as<std::string>() : defaults.clip;
-    player.url = given("url") ? node["url"].as<std::string>() : defaults.url;
+    player.clip = given("clip") ? PathOnlyGuids::decode(node, "clip", node["clip"].as<std::string>(), AssetType::Video, "VideoPlayer.clip") : defaults.clip;
+    player.url = given("url") ? PathOnlyGuids::decode(node, "url", node["url"].as<std::string>(), AssetType::Video, "VideoPlayer.url") : defaults.url;
     player.playOnAwake = given("playOnAwake") ? YamlNumbers::as<bool>(node["playOnAwake"]) : defaults.playOnAwake;
     player.waitForFirstFrame = given("waitForFirstFrame") ? YamlNumbers::as<bool>(node["waitForFirstFrame"]) : defaults.waitForFirstFrame;
     player.isLooping = given("isLooping") ? YamlNumbers::as<bool>(node["isLooping"]) : defaults.isLooping;
@@ -7573,6 +7580,7 @@ YAML::Node editor::Stream::encodeCameraShakerComponent(const CameraShakerCompone
     encodeFinite(node, "positionScale", shaker.positionScale);
     encodeFinite(node, "rotationScale", shaker.rotationScale);
     node["startPreset"] = shaker.startPreset;
+    PathOnlyGuids::encode(node, "startPreset", shaker.startPreset, AssetType::ShakePreset);
     encodeFinite(node, "traumaDecay", shaker.traumaDecay);
     encodeFinite(node, "traumaPower", shaker.traumaPower);
     node["traumaMaxOffset"] = encodeVector3(shaker.traumaMaxOffset);
@@ -7599,7 +7607,7 @@ CameraShakerComponent editor::Stream::decodeCameraShakerComponent(const YAML::No
     }
     if (node["positionScale"]) shaker.positionScale = std::max(0.0f, decodeFinite(node["positionScale"], shaker.positionScale));
     if (node["rotationScale"]) shaker.rotationScale = std::max(0.0f, decodeFinite(node["rotationScale"], shaker.rotationScale));
-    if (node["startPreset"]) shaker.startPreset = node["startPreset"].as<std::string>();
+    if (node["startPreset"]) shaker.startPreset = PathOnlyGuids::decode(node, "startPreset", node["startPreset"].as<std::string>(), AssetType::ShakePreset, "CameraShaker.startPreset");
     if (node["traumaDecay"]) shaker.traumaDecay = std::max(0.0f, decodeFinite(node["traumaDecay"], shaker.traumaDecay));
     if (node["traumaPower"]) shaker.traumaPower = std::max(1.0f, std::min(4.0f, decodeFinite(node["traumaPower"], shaker.traumaPower)));
     if (node["traumaMaxOffset"]) shaker.traumaMaxOffset = decodeVector3(node["traumaMaxOffset"]);

@@ -293,6 +293,22 @@ namespace {
         }
     };
 
+    // minigame A's scene names a Physics Material and a Shake Preset, which nothing of base names
+    class BundlePhysicsShakeTest : public BundleClosureTest {
+    protected:
+        void prepare() override {
+            dir.write("assets/physics/Ice.physicsmaterial", "{\"format\": \"jasperengine.physicsmaterial\", \"version\": 1, \"friction\": 0.1}\n");
+            dir.write("assets/shakes/hit.shake", "{}\n");
+            std::string scene = dir.read("GameA.scene");
+            const std::string components = "    components:\n";
+            const size_t at = scene.find(components);
+            ASSERT_NE(at, std::string::npos);
+            scene.insert(at + components.size(), "      camerashaker:\n        startPreset: shakes/hit.shake\n"
+                                                 "      rigidbody:\n        material: physics/Ice.physicsmaterial\n");
+            dir.write("GameA.scene", scene);
+        }
+    };
+
     // minigame A's script names a Dialogue and a model, which name a voice and a texture
     class BundleNamedInsideTest : public BundleClosureTest {
     protected:
@@ -639,6 +655,21 @@ TEST_F(BundleVideoTest, AVideoPlayersClipShipsWithItsSceneAndAMissingOneOnlyWarn
     ASSERT_NE(warned, b.warnings.end());
     EXPECT_EQ(warned->file, "GameB.scene");
     EXPECT_NE(warned->message.find("video/gone.webm"), std::string::npos) << warned->message;
+}
+
+// a script of base may load one by a path no text spells out, with the bundle not mounted
+TEST_F(BundlePhysicsShakeTest, BaseKeepsThePhysicsMaterialsAndShakesABundleUses) {
+    BundleClosureInput in = input();
+    in.stripping = AssetStrippingSettings();
+    for (AssetStrippingMode mode : {AssetStrippingMode::ShipAll, AssetStrippingMode::ReferencedOnly}) {
+        in.stripping->mode = mode;
+        const BundleClosure closure = computeBundleClosure(*project, in);
+        for (const char* file : {"assets/physics/Ice.physicsmaterial", "assets/shakes/hit.shake"}) {
+            EXPECT_NE(closure.find("minigame-a")->findFile(file), nullptr) << file << ", mode " << static_cast<int>(mode);
+            EXPECT_NE(closure.find("base")->findFile(file), nullptr) << file << ", mode " << static_cast<int>(mode);
+            EXPECT_EQ(closure.find("minigame-b")->findFile(file), nullptr) << file << ", mode " << static_cast<int>(mode);
+        }
+    }
 }
 
 TEST_F(BundleNamedInsideTest, ADialoguesVoiceAndAnObjsTextureShipWithTheSceneThatReachesThem) {

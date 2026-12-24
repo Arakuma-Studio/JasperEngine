@@ -103,6 +103,10 @@ namespace {
             {{AssetType::Preset, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".preset"}},
             // Post-processing Profiles (docs/specs/scene-rendering-controls.md R2): the file holds no GUID, its .meta does
             {{AssetType::PostProcessingProfile, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".postprofile"}},
+            // videos: what VideoFormats plays
+            {{AssetType::Video, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".mp4", ".m4v", ".mov", ".webm", ".mkv"}},
+            {{AssetType::PhysicsMaterial, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".physicsmaterial"}},
+            {{AssetType::ShakePreset, AssetIdentity::Sidecar, AssetPathBase::Assets, false, false}, {".shake"}},
         };
         return table;
     }
