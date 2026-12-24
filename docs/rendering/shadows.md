@@ -109,6 +109,24 @@ still cast. Each slice starts 17.5 % of the previous cascade's depth before its 
 where the receiver mixes both; past the shadow distance nothing is shadowed, and the last
 `Shadow Fade` of the distance fades to lit.
 
+**Surfaces almost parallel to the light.** Such a surface rises many texels of depth towards the light
+across a filter tap, so the offsets that keep it free of acne can carry a comparison past a caster
+right beside it, and light leaks through (a wall next to another wall). Where a comparison could rise
+more than 3 texels, which on Low starts at 34° between the surface and the light, a lit receiver asks
+first whether the light reaches the space just off the surface: up to three single comparisons, 0, 1
+and 2 texels out along the normal, ending at the first lit one. If it does, the lookup stands. If it
+does not, a second lookup whose comparisons rise at most 3 texels caps the first
+(`shadow_sampling.glsl`: `SHADOW_MAX_LIFT_TEXELS`, `shadowSlotOpen`, `shadowChecked`). The result is
+never brighter than the first lookup. Extra comparisons per pixel and light:
+
+| | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Any other surface | 0 | 0 | 0 | 0 |
+| Lit, almost parallel to the light (ground under a low sun) | 1 | 1 | 1 | 1 |
+| Worst case, beside a caster | 7 | 12 | 19 | 51 |
+
+In a cascade's blend band Medium, High and Ultra do both cascades, so twice that.
+
 **Atlases.** Directional cascades and spot lights share the projective atlas, point lights' cube
 faces the point atlas; both are depth-only D32 comparison atlases. The slot planner gives slots
 to the most important lights (directional lights first, then intensity × screen coverage /
@@ -136,6 +154,25 @@ filter, fade, the tier's filter) never redraw a map.
 **Update modes.** Auto: the cache. Every Frame: always redrawn whole. On Demand: drawn when the
 light is enabled or a setting above changes, and on `light:requestShadowUpdate()` (or the
 Inspector's Request Update); moving casters wait for it (Unity HDRP's semantics).
+
+## Known limits
+
+A surface almost parallel to the light, beside a caster only a few shadow texels away, cannot be told
+apart from one the light reaches. Measured with the tiers' default cascades, on the OpenGL software
+renderer:
+
+- **Openings about as narrow as a texel lose light.** The side of a 20 mm slit through a 20 cm wall
+  keeps 62 % (Low), 94 % (Medium), 92 % (High) and 100 % (Ultra) of the light it had without the
+  check. Finer texels do not help: with one cascade over a Shadow Distance of 11 m it is 47, 78, 77
+  and 99 %. The dark part is notched along the slit, and on Low the notches slide while the sun
+  turns; they stay in place while the camera moves. A 40 mm slit, a doorway and a window lose nothing
+  under a directional light. A 40 mm slit keeps 94 % or more under a spot light 6 m away and 90 % or
+  more under a point light.
+- **Low still leaks a little**: in a closed room 6 × 3 × 10 m, a thin strip where two walls meet along
+  the light (2243 pixels of 1280 × 720, 47334 without the check); at a Shadow Distance of 11 m, one of
+  twenty 5 mm slits with a cover 5 cm behind them (540 pixels of 10800).
+- **A point light leaks past a caster closer than about a texel of its cube face** (5 cm, 6 m from the
+  light on Low and Medium).
 
 ## Debug views
 
