@@ -574,7 +574,8 @@ The `gpuMs` value is present when S15 timings exist.
   A known limit: at MSAA 4x an edge that only the lit fog makes is no longer smoothed. The marched
   fog has one depth, so one value, per pixel, and the surfaces no longer carry the sun's share per
   sample (light shafts scene: 4x differs from 1x by more than 2/255 in 3 pixels, 253 before).
-  Past the
+  The owner accepted the memory on Low, Medium and High, the darker shadowed fog and that limit
+  (2026-12-24). No phone and no real GPU was timed. Past the
   marched distance the analytic fog still has no shadows: a closed place longer than
   `volumetricDistance` ends in a grey patch (#1529). The block's
   `start_handoff_maxDist_inscatter.y` is `start_volumetric_maxDist_inscatter.y`: the distance the
