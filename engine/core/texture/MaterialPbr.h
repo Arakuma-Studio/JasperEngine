@@ -355,6 +355,9 @@ namespace jasperengine{
 
         // the High Lit Quality's define (SceneSettings::litQuality)
         static const char* const LIT_QUALITY_DEFINE;   // USE_LIT_QUALITY
+        // FOG_SLICES: a transparent surface's fog in a scene with a volumetric height fog (of any mesh
+        // shader's reference, not the built-in Lit's alone)
+        static const char* const FOG_SLICES_DEFINE;
         // S99: the scene has an Area Light / a light with an IES Profile (pixel-lit variants)
         static const char* const AREA_LIGHTS_DEFINE;   // USE_AREA_LIGHTS
         static const char* const IES_DEFINE;           // USE_IES

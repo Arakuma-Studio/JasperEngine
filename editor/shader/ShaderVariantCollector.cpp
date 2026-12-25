@@ -35,6 +35,10 @@
 #include "particles/ParticleEffectCodec.h"
 #include "vfx/VfxCompiled.h"
 #include "subsystem/ParticleSubsystem.h"
+#include "render/AtmosphereQuality.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
+#include "texture/MaterialPbr.h"
 #include "component/PointsComponent.h"
 #include "component/ReflectionProbeComponent.h"
 #include "component/ShadowCaster2DComponent.h"
@@ -302,6 +306,10 @@ namespace {
         // RenderSystem::update: the height fog variants, the atmosphere's depth programs
         environment.atmosphereDepth = (facts & (FACT_VOLUMETRIC_FOG | FACT_CLOUDS)) != 0 &&
                                       QualityResolver::volumetrics(AtmosphereQuality::HIGH) != AtmosphereQuality::OFF;
+        // what draws after the volumetric fog reads its slices at a quality that has them (reachableEnvironments
+        // adds the state without: a lower quality, the volumetric fog switched off)
+        environment.fogSlices = (facts & FACT_VOLUMETRIC_FOG) != 0 &&
+                                AtmosphereTiers::get(QualityResolver::volumetrics(AtmosphereQuality::HIGH)).fogSlices > 0;
         environment.lights2D = (facts & FACT_LIGHTS_2D) != 0;
         // RenderSystem::loadLights2D: a shadow-casting 2D light with an occluder to cast
         environment.shadows2D = (facts & FACT_SHADOW_LIGHTS_2D) && (facts & FACT_OCCLUDERS_2D);
@@ -356,7 +364,7 @@ namespace {
             (e.directionalLightsOnly ? (1ull << 32) : 0ull) |
             (e.areaLights ? (1ull << 36) : 0ull) | (e.iesProfiles ? (1ull << 37) : 0ull) |
             (e.ambient2D ? (1ull << 40) : 0ull) | (e.light2DSteps ? (1ull << 41) : 0ull) | (e.cavityNormals ? (1ull << 38) : 0ull) |
-            (e.lightsWithoutLight ? (1ull << 39) : 0ull) |
+            (e.lightsWithoutLight ? (1ull << 39) : 0ull) | (e.fogSlices ? (1ull << 42) : 0ull) |
             // T3 R34: the tier a build may force
             (e.terrainForced ? (1ull << (static_cast<int>(e.terrainForcedTier) + 33)) : 0ull);
     }
@@ -501,6 +509,19 @@ namespace {
                     changed = true;
                 }
                 if (changed && distinct.insert(environmentBits(other)).second){
+                    environments.push_back(other);
+                }
+            }
+        }
+        // S12: the volumetric fog's slices come and go with its quality and its switch
+        {
+            const size_t sliced = environments.size();
+            for (size_t e = 0; e < sliced; e++){
+                if (!environments[e].fogSlices)
+                    continue;
+                MeshShaderEnvironment other = environments[e];
+                other.fogSlices = false;
+                if (distinct.insert(environmentBits(other)).second){
                     environments.push_back(other);
                 }
             }
@@ -811,10 +832,11 @@ namespace {
                         const FluidSimulationComponent* fluid = registry->isComponentRegistered<FluidSimulationComponent>()
                                                                 ? registry->findComponent<FluidSimulationComponent>(entity) : nullptr;
                         lentBaseColor = fluid && fluid->output == FluidOutput::MATERIAL;
+                        lentTransparent = lentBaseColor && fluid->transparent;
                         // a Title Art Renderer lends its Sprite the title's image the same way (S81 R2)
                         const TitleArtRendererComponent* title = registry->isComponentRegistered<TitleArtRendererComponent>()
                                                                  ? registry->findComponent<TitleArtRendererComponent>(entity) : nullptr;
-                        if (title && registry->findComponent<SpriteComponent>(entity)) lentBaseColor = true;
+                        if (title && registry->findComponent<SpriteComponent>(entity)) lentBaseColor = lentTransparent = true;
                                                 pixelSnapKeys = scenePixelSnap && (registry->findComponent<SpriteComponent>(entity) ||
                                                            registry->findComponent<TilemapComponent>(entity));
                         // S52: a Sprite's batching inputs and its Sprite Batch as MeshSystem::update gives
@@ -858,6 +880,7 @@ namespace {
                         spriteInstancedKeys = false;
                         spriteAttributes = 0;
                         lentBaseColor = false;
+                        lentTransparent = false;
                     }
                 }
                 if (const MeshComponent* owner = registry->findComponent<MeshComponent>(entity)){
@@ -927,6 +950,7 @@ namespace {
     private:
         Scene* scene;
         bool lentBaseColor = false;     // the mesh being collected shows a fluid's output
+        bool lentTransparent = false;   // and blends it: the mesh draws after the volumetric fog
         // the mesh being collected is a 3D mesh that may get detail levels (not a terrain,
         // sprite, tilemap or polygon: RenderSystem::updateMeshLods)
         bool meshHasLevels = false;
@@ -967,6 +991,8 @@ namespace {
         std::set<ShaderKey>& keys;
         // where a Title Art Renderer's document is read (its animations' variants)
         const fs::path& projectRoot;
+        // a project's and a library's shaders by base reference (readsFogSlices)
+        std::map<std::string, bool> fogSliceReaders;
         // S105: the scene's bake, and the receiver field of the submesh being collected (receiverField)
         std::shared_ptr<const BakedLightingData> bake;
         uint8_t bakedInput = 0;
@@ -977,6 +1003,30 @@ namespace {
         uint16_t shaderId(const std::string& customShader, ShaderType type, const std::vector<std::string>& features, MaterialBlendMode blendMode){
             return ShaderPool::registerCustomShader(RenderSystem::getComponentShaderReference(
                 customShader.empty() ? scene->getDefaultCustomShader(type) : customShader, features, blendMode));
+        }
+
+        // S12: whether a shader applies the scene's fog through the engine's include. Without it the
+        // FOG_SLICES variant would be the plain one a second time (a build that lacks it draws the
+        // plain one: ShaderPool::get)
+        bool readsFogSlices(const std::string& reference){
+            const std::string base = ShaderReference::getBase(reference);
+            if (base.empty() || ShaderReference::isBuiltin(base))
+                return true;
+            auto known = fogSliceReaders.find(base);
+            if (known == fogSliceReaders.end()){
+                known = fogSliceReaders.emplace(base, ShaderVariantCompiler::reachesFogSlices(
+                    ShaderVariantCompiler::resolveCustomShaderSources(base, ShaderManifests::readForkFile, ShaderType::MESH))).first;
+            }
+            return known->second;
+        }
+
+        // the engine's defines of a variant, without the slices where its shader does not read them
+        std::vector<std::string> engineDefines(const std::string& reference, const SubmeshShaderVariant& variant){
+            std::vector<std::string> defines = variant.litDefines;
+            const auto slices = std::find(defines.begin(), defines.end(), MaterialPbr::FOG_SLICES_DEFINE);
+            if (slices != defines.end() && !readsFogSlices(reference))
+                defines.erase(slices);
+            return defines;
         }
 
         // A custom shader that fails to build falls back to the built-in variant at runtime
@@ -1043,11 +1093,15 @@ namespace {
             inputs.instanced = instmesh || spriteInstancedKeys;
             inputs.tileClamp = tileLayerKeys;
             inputs.batchAttributes = spriteAttributes;
+            // (as RenderSystem::lendsTransparentFluid)
+            if (lentTransparent && mesh.submeshes[0].material.alphaMode == MaterialAlphaMode::AUTO &&
+                    mesh.submeshes[0].material.blendMode == MaterialBlendMode::AUTO)
+                inputs.transparentQueue = true;
 
             const std::string depthShaderSrc = RenderSystem::getSubmeshDepthShaderReference(mesh, submesh, sceneMeshShader);
             const uint16_t depthShaderId = ShaderPool::registerCustomShader(depthShaderSrc);
             const bool hasPass = RenderSystem::hasExtraPass(submesh, terrain != nullptr);
-            const uint16_t passShaderId = hasPass ? ShaderPool::registerCustomShader(RenderSystem::getSubmeshExtraPassReference(submesh)) : 0;
+            const std::string submeshShader = RenderSystem::getSubmeshShader(mesh, submesh, sceneMeshShader);
             // (a terrain is never deformed)
             const bool latticeVariants = lattice && !terrain;
             // (a terrain never plays one)
@@ -1074,7 +1128,8 @@ namespace {
                 for (const MeshShaderEnvironment& environment : environments){
                     const SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(environment, inputs);
                     // the reference takes the variant's built-in Lit defines (lobes, Lit Quality)
-                    const std::string meshShader = RenderSystem::getSubmeshShaderReference(mesh, submesh, sceneMeshShader, variant.litDefines);
+                    const std::string meshShader = RenderSystem::getSubmeshShaderReference(mesh, submesh, sceneMeshShader,
+                                                                                                    engineDefines(submeshShader, variant));
                     const uint16_t meshShaderId = ShaderPool::registerCustomShader(meshShader);
                     insertKeys(ShaderType::MESH, variant.properties, meshShaderId);
                     // its LOD cross-fade variant (spec S54 R10): only for a mesh that can fade,
@@ -1108,7 +1163,9 @@ namespace {
                 if (hasPass){
                     const SubmeshShaderInputs passInputs = RenderSystem::getExtraPassShaderInputs(inputs, submesh.material.extraPass);
                     for (const MeshShaderEnvironment& environment : environments){
-                        keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, RenderSystem::getSubmeshShaderVariant(environment, passInputs).properties, passShaderId));
+                        const SubmeshShaderVariant pass = RenderSystem::getSubmeshShaderVariant(environment, passInputs);
+                        keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, pass.properties, ShaderPool::registerCustomShader(
+                            RenderSystem::getSubmeshExtraPassReference(submesh, engineDefines(submesh.material.extraPass->shader, pass)))));
                     }
                 }
                 // an Outline's pass, as RenderSystem::loadOutlineRender picks it, in both width
@@ -1116,8 +1173,9 @@ namespace {
                 if (outlineKeys && !terrain && submesh.primitiveType == PrimitiveType::TRIANGLES){
                     for (OutlineWidthUnits units : {OutlineWidthUnits::PIXELS, OutlineWidthUnits::WORLD}){
                         const SubmeshShaderInputs outlineInputs = RenderSystem::getExtraPassShaderInputs(inputs, RenderSystem::getOutlinePass(units));
-                        const uint16_t outlineShaderId = ShaderPool::registerCustomShader(RenderSystem::getOutlineReference(units));
                         for (const MeshShaderEnvironment& environment : environments){
+                            const uint16_t outlineShaderId = ShaderPool::registerCustomShader(
+                                RenderSystem::getOutlineReference(units, environment.fogSlices && environment.fog));
                             keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, RenderSystem::getSubmeshShaderVariant(environment, outlineInputs).properties, outlineShaderId));
                         }
                     }
@@ -1370,17 +1428,20 @@ namespace {
             const uint16_t id = shaderId(ui.customShader, ShaderType::UI, ui.shaderFeatures, ui.blendMode);
             std::set<uint64_t> worldBits;
             if (textMesh){
-                std::set<bool> fogStates;
+                // (the fog, and with it the volumetric fog's slices)
+                std::set<std::pair<bool, bool>> fogStates;
                 for (const MeshShaderEnvironment& environment : environments)
-                    fogStates.insert(environment.fog);
+                    fogStates.insert({environment.fog, environment.fogSlices && readsFogSlices(ui.customShader)});
                 if (fogStates.empty())
-                    fogStates.insert(false);
-                for (bool fog : fogStates){
+                    fogStates.insert({false, false});
+                const uint64_t fogBits = ShaderPool::getUIWorldFogProperty() | ShaderPool::getFogSlicesProperty(ShaderType::UI);
+                for (const auto& [fog, slices] : fogStates){
                     for (bool postColorOn : postColor){
-                        const uint64_t bits = RenderSystem::getTextMeshShaderProperties(textMesh, fog, postColorOn);
+                        const uint64_t bits = RenderSystem::getTextMeshShaderProperties(textMesh, fog, postColorOn, slices);
                         if (fog){
-                            worldBits.insert(bits | ShaderPool::getUIWorldFogProperty());
-                            worldBits.insert(bits & ~ShaderPool::getUIWorldFogProperty());
+                            worldBits.insert(bits | ShaderPool::getUIWorldFogProperty() |
+                                             (slices ? ShaderPool::getFogSlicesProperty(ShaderType::UI) : 0));
+                            worldBits.insert(bits & ~fogBits);
                         }else{
                             worldBits.insert(bits);
                         }
@@ -1423,8 +1484,11 @@ namespace {
             const std::shared_ptr<particles::CompiledEffect> effect = particles::ParticleCompiler::compile(document);
             if (!effect->valid)
                 return;
-            for (bool fog : {false, true}){
-                const RenderSystem::ParticleVariantSet set = RenderSystem::getParticleVariants(*effect, fog);
+            const bool sceneSlices = std::any_of(environments.begin(), environments.end(),
+                                                 [](const MeshShaderEnvironment& environment){ return environment.fogSlices; });
+            // without the scene fog, with it, and with the volumetric fog's slices
+            for (int fogState = 0; fogState < (sceneSlices && readsFogSlices(document.renderer.shader) ? 3 : 2); fogState++){
+                const RenderSystem::ParticleVariantSet set = RenderSystem::getParticleVariants(*effect, fogState > 0, fogState == 2);
                 const uint16_t id = set.reference.empty() ? 0 : ShaderPool::registerCustomShader(set.reference);
                 if (set.quads) insertKeys(ShaderType::PARTICLES, set.quadProperties, id);
                 if (set.meshes) insertKeys(ShaderType::PARTICLES, set.meshProperties, id);

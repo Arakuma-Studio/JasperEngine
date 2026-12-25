@@ -8,6 +8,7 @@
 #include "Project.h"
 #include "component/PrefabComponent.h"
 #include "Out.h"
+#include "PrefabReimportBatch.h"
 #include "Stream.h"
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
@@ -273,9 +274,12 @@ size_t editor::Project::relinkMissingPrefabs() {
                 outerRoots.push_back(outer);
             }
         }
-        for (Entity outer : outerRoots) {
-            if (reimportPrefabInstance(&sceneProject, outer, YAML::Node())) {
-                changed = true;
+        if (!outerRoots.empty()) {
+            const PrefabReimportBatch batch(*this, &sceneProject);
+            for (Entity outer : outerRoots) {
+                if (reimportPrefabInstance(&sceneProject, outer, YAML::Node())) {
+                    changed = true;
+                }
             }
         }
         for (Entity root : roots) {

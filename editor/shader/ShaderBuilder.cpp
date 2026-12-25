@@ -398,6 +398,12 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
         Out::build("Shader %s (%s): no PCSS, its textures leave no texture unit for it; Ultra soft shadows use the High tier's filter",
                    getShaderDisplayName(shaderKey).c_str(), ShaderPool::getShaderLangStr(backend).c_str());
     }
+    // the transparent surfaces' variants with no texture unit for the volumetric fog's slices
+    if (compileLog.find(ShaderVariantCompiler::FOG_SLICES_LEFT_OUT) != std::string::npos){
+        Out::build("Shader %s (%s): no volumetric fog slices, its textures leave no texture unit for them; it takes the analytic fog, "
+                   "without shadows, lights or Local Volumetric Fog",
+                   getShaderDisplayName(shaderKey).c_str(), ShaderPool::getShaderLangStr(backend).c_str());
+    }
     // the painted terrain variants whose lights' records leave no unit for the spot lights' masks
     if (compileLog.find(ShaderVariantCompiler::SPOT_MASKS_LEFT_OUT) != std::string::npos){
         Out::build("Shader %s (%s): no spot light masks, its textures leave no texture unit for them; masked spot lights light it with their cones",

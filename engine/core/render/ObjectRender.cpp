@@ -155,6 +155,10 @@ bool ObjectRender::beginDraw(const PipelineState& state){
     return backend.beginDraw(state);
 }
 
+bool ObjectRender::isStateReady(const PipelineState& state){
+    return backend.isStateReady(state);
+}
+
 bool ObjectRender::loadAlike(const ObjectRender& source, ShaderRender* shader){
     primitiveType = source.primitiveType;
     return backend.loadAlike(source.backend, shader);

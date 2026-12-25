@@ -131,12 +131,13 @@ TEST(PixelSnapShaderTest, VariantBitsArePinned){
         EXPECT_EQ(ShaderPool::getShaderPropertyName(type, index, true), "Pxs");
         // S49's 'Pxl' and 'Ana' took PARTICLES 12 and 13 after it, then the depth-writing alpha clip 'Clp' 14
         // and the Visual Effects' bound path 'Pth' 15 (ParticlePixelShader.VariantBitsArePinned); S107's Text
-        // Mesh 'Wld' and 'Pcl' took UI 6 and 7 (ShaderZeroCost.TextMeshBitsOnlyWithTextMesh); the terrain
+        // Mesh 'Wld' and 'Pcl' took UI 6 and 7 (ShaderZeroCost.TextMeshBitsOnlyWithTextMesh); the fog
+        // slices 'Fsl' (S12) PARTICLES 16 and UI 8; the terrain
         // programme's bits come after it on MESH and DEPTH (D19)
         if (type == ShaderType::PARTICLES || type == ShaderType::UI) {
-            const int after = type == ShaderType::PARTICLES ? 4 : 2;
+            const int after = type == ShaderType::PARTICLES ? 5 : 3;
             EXPECT_EQ(ShaderPool::getShaderPropertyCount(type), index + 1 + after)
-                << "'Pxs' is the last bit of its type but S49's, 'Clp' and 'Pth' (PARTICLES), S107's 'Wld' and 'Pcl' (UI)";
+                << "'Pxs' is the last bit of its type but S49's, 'Clp', 'Pth' and 'Fsl' (PARTICLES), S107's 'Wld' and 'Pcl', and 'Fsl' (UI)";
         } else {
             EXPECT_GE(ShaderPool::getShaderPropertyCount(type), index + 1) << "'Pxs' is a bit of its type";
         }

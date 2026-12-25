@@ -64,7 +64,7 @@ screenshots.
 
 - Froxel or 3D-texture fog, and temporal accumulation (do-not-copy list, `docs/specs/README.md`;
   S12 R12). sokol also rejects rendering into 3D-texture slices (`sokol_gfx.h:23494`).
-- Volumetric fog on transparents. They keep the analytic fog (S12 limitation, documented).
+- Volumetric fog on transparents: S12 has it at Medium and High (its Deviations, #1557).
 - ESM or other filtered fog shadow maps (S10 excludes new filter families; a later spec).
 - Cloud presets (they stay as they are), and profiles for Local Volumetric Fog.
 - Drag handles for zone shapes (fields and Transform only, like Local Volumetric Fog).

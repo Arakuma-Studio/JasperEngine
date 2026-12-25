@@ -903,6 +903,14 @@ uint64_t ShaderPool::getUIWorldFogProperty(){
     return shaderPropertyBit(6);
 }
 
+uint64_t ShaderPool::getFogSlicesProperty(ShaderType shaderType){
+    switch (shaderType) {
+        case ShaderType::UI:        return shaderPropertyBit(8);
+        case ShaderType::PARTICLES: return shaderPropertyBit(16);
+        default:                    return 0;
+    }
+}
+
 // At most SHADER_PROPERTY_BITS (64): a property past bit 31 is added like any other (a
 // case in getShaderPropertyName, the count raised to cover it)
 int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
@@ -912,8 +920,8 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         case ShaderType::MESH:   return 64;
         case ShaderType::DEPTH:  return 27;
         case ShaderType::GBUFFER: return 30;
-        // Tex Ftx Vc3 Vc4 Sdf Pxs, and a Text Mesh's Wld Pcl (S107)
-        case ShaderType::UI:     return 8;
+        // Tex Ftx Vc3 Vc4 Sdf Pxs, and a Text Mesh's Wld Pcl (S107) Fsl
+        case ShaderType::UI:     return 9;
         case ShaderType::POINTS: return 5;
         // Vc3 Vc4 Pcl, and the ribbon of thick lines and trails: Rib, Tex (its base texture), Pxw
         case ShaderType::LINES:  return 6;
@@ -942,7 +950,7 @@ int ShaderPool::getShaderPropertyCount(ShaderType shaderType){
         // the source's texture type: 2D (none), array, cube or 3D
         case ShaderType::PASS_PREVIEW: return 3;
         // ShaderPool::getParticlesProperties
-        case ShaderType::PARTICLES: return 16;
+        case ShaderType::PARTICLES: return 17;
         case ShaderType::HTMLUI_PRIM: return 0;
         // 'Oir': the OIT resolve, else the contact shadows' mask
         case ShaderType::LIGHTING_PASS: return 1;
@@ -1164,6 +1172,7 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // a Text Mesh's scene fog and post-processing colour (S107 R14; never a canvas element's)
             case 6: return shortName ? "Wld" : "World Fog";
             case 7: return shortName ? "Pcl" : "Post Color";
+            case 8: return shortName ? "Fsl" : "Fog Slices";
         }
     } else if (shaderType == ShaderType::HTMLUI) {
         switch (bit) {
@@ -1265,6 +1274,7 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             case 14: return shortName ? "Clp" : "Alpha Clip";
             // an Analytic effect on the bound path (VFX R11): its second block
             case 15: return shortName ? "Pth" : "Path";
+            case 16: return shortName ? "Fsl" : "Fog Slices";
         }
     } else if (shaderType == ShaderType::LINES) {
         switch (bit) {
@@ -1552,14 +1562,29 @@ std::shared_ptr<ShaderRender> ShaderPool::get(ShaderType shaderType, uint64_t pr
                     // A build whose variant set came from stale scene keys can lack this
                     // one: the nearest variant it ships draws instead, with the optional
                     // features it lacks left out (getFallbackProperties)
+                    // The one without the volumetric fog's slices comes first and is no gap of the
+                    // build: a shader that never reads the fog ships that one alone
+                    std::vector<ShaderKey> candidates;
+                    const ShaderKey withoutSlices = getKeyWithoutFogSlices(shaderKey);
+                    const bool slices = !(withoutSlices == shaderKey);
+                    if (slices)
+                        candidates.push_back(withoutSlices);
+                    for (uint64_t candidate : getFallbackProperties(shaderType, withoutSlices.properties)){
+                        candidates.push_back(getShaderKey(shaderType, candidate | (properties ^ withoutSlices.properties), customId));
+                        if (slices)
+                            candidates.push_back(getShaderKey(shaderType, candidate, withoutSlices.customId));
+                    }
                     bool fallback = false;
-                    for (uint64_t candidate : getFallbackProperties(shaderType, properties)){
-                        const ShaderKey candidateKey = getShaderKey(shaderType, candidate, customId);
-                        const std::string candidateStr = getShaderStr(shaderType, candidate, customId);
+                    for (const ShaderKey& candidateKey : candidates){
+                        const std::string candidateStr = getShaderStr(shaderType, candidateKey.properties, candidateKey.customId);
                         ShaderData candidateData;
                         if (loadPrecompiledShader(candidateKey, candidateStr, candidateData)){
-                            Log::warn("Shader %s (%s) is not in this build, using %s",
-                                      shaderStr.c_str(), getShaderLangStr().c_str(), candidateStr.c_str());
+                            if (slices && candidateKey == withoutSlices)
+                                Log::debug("Shader %s (%s) is not in this build, using %s",
+                                           shaderStr.c_str(), getShaderLangStr().c_str(), candidateStr.c_str());
+                            else
+                                Log::warn("Shader %s (%s) is not in this build, using %s",
+                                          shaderStr.c_str(), getShaderLangStr().c_str(), candidateStr.c_str());
                             {
                                 std::lock_guard<std::mutex> lock(shaderEntriesMutex());
                                 buildStandInShaders().insert(shaderKey);
@@ -1598,6 +1623,22 @@ bool ShaderPool::loadPrecompiledShader(ShaderKey shaderKey, const std::string& s
         return true;
     }
     return ShaderDataSerializer::readFromFile("shader://"+getShaderName(shaderStr)+".sdat", storageKey, shaderData);
+}
+
+ShaderKey ShaderPool::getKeyWithoutFogSlices(ShaderKey key){
+    key.properties &= ~getFogSlicesProperty(getShaderTypeFromKey(key));
+    if (getShaderTypeFromKey(key) != ShaderType::MESH || getCustomIdFromKey(key) == 0)
+        return key;
+    const std::string reference = getCustomShaderName(getCustomIdFromKey(key));
+    std::vector<std::string> defines = ShaderReference::getFeatures(reference);
+    const auto slices = std::find(defines.begin(), defines.end(), MaterialPbr::FOG_SLICES_DEFINE);
+    if (slices == defines.end())
+        return key;
+    defines.erase(slices);
+    const std::string base = ShaderReference::getBase(reference);
+    // (the built-in Lit without a define is the plain variant)
+    key.customId = defines.empty() && base == ShaderReference::BUILTIN_LIT ? 0 : registerCustomShader(ShaderReference::withFeatures(base, defines));
+    return key;
 }
 
 std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, uint64_t properties){
@@ -2438,6 +2479,7 @@ uint64_t ShaderPool::getParticlesProperties(const ParticlesShaderFlags& flags){
     prop |= flags.analytic       ? (1 << 13) : 0;
     prop |= flags.alphaClip      ? (1 << 14) : 0;
     prop |= flags.path           ? (1 << 15) : 0;
+    prop |= flags.fog && flags.fogSlices ? getFogSlicesProperty(ShaderType::PARTICLES) : 0;
 
     return prop;
 }

@@ -547,6 +547,9 @@ namespace jasperengine{
 		// the atmosphere's depth pre-pass needs every opaque mesh's depth program (volumetric
 		// fog, volumetric clouds)
 		bool atmosphereDepth = false;
+		// S12: the volumetric fog marches slices for what is drawn after it: a fogged transparent
+		// submesh takes FOG_SLICES (in its shader reference)
+		bool fogSlices = false;
 		// T3 R2, R34: the project's tier of the platform, the forced one (editor preview, Engine.
 		// setTerrainQuality), what the build shipped, and the Scene view's debug view
 		terraincore::TerrainQuality terrainTier = terraincore::TerrainQuality::HIGH;
@@ -774,6 +777,8 @@ namespace jasperengine{
 		uint8_t batchAttributes = 0;
 		// instanced by an Instanced Mesh (not a Sprite Batch): its instances carry no i_spriteFx
 		bool instancedMesh = false;
+		// drawn in the transparent queue, after the volumetric fog
+		bool transparentQueue = false;
 	};
 
 	// A camera that draws through a Pixel Perfect Camera this frame (S41, RenderSystemPixelArt.cpp)
@@ -1231,6 +1236,8 @@ namespace jasperengine{
 		bool objectLightsCleared = false;
 		// pipelines the objects were loaded with, to catch a destination change
 		uint16_t loadedPipelines = 0;
+		// load() ran since the last destroy(): the state the objects were loaded with is theirs
+		bool loadedSinceDestroy = false;
 
 		// Projected spotlight masks share one horizontal R8 atlas of SPOT_MASK_ATLAS_TILES
 		// fixed-size tiles, given to the masked spot lights in scene order
@@ -2303,6 +2310,12 @@ namespace jasperengine{
 		bool heightFogActive = false;
 		// the variant state the meshes loaded with (needReloadMeshVariants on a change)
 		bool atmosphereDepthPrograms = false;
+		// the fogged variants of transparent surfaces, particles, outlines and Text Meshes read the
+		// volumetric fog's slices (AtmosphereRenderer::hasFogSlices), and the meshes that do
+		bool fogSliceVariants = false;
+		std::unordered_set<Entity> fogSliceMeshes;
+		// a visible drawable of the pass reads them
+		bool passReadsFogSlices(CameraComponent& camera, int instanceView);
 
 		// SSAO: per-frame fullscreen passes for the main camera. The depth pre-pass
 		// renders camera-space packed depth, then the ssao + blur fullscreen passes
@@ -3445,6 +3458,13 @@ namespace jasperengine{
 			uint32_t indexBufferId = 0;
 			// the last frame an enabled Outline covered its mesh (unused a while: let go)
 			uint64_t coveredFrame = 0;
+			// its variant reads the volumetric fog's slices; next: the one that takes its place, when that
+			// changes, in each pass once both its draws are ready there (drawNext, from the mask to the
+			// fill), and for good once no pass of a frame drew this one
+			bool fogSlices = false;
+			std::unique_ptr<OutlineRender> next;
+			bool drawNext = false;
+			uint64_t drawnFrame = 0;
 		};
 		// a Mesh an enabled Outline covers in the pass being drawn
 		struct OutlineDraw{
@@ -3469,6 +3489,9 @@ namespace jasperengine{
 		                       OutlineRender& outline);
 		void drawOutlineRender(OutlineRender& outline, const OutlineDraw& target, unsigned int submeshIndex, int instanceView,
 		                       const Matrix4* objectBlock, const PipelineState& state, float width, const Vector4& color);
+		// Whether the variant the fog slices (on or off since) give the submesh's loaded outline is built;
+		// asks for it
+		bool isOutlineShaderReady(Entity entity, unsigned int submesh) const;
 		void releaseOutlineRender(OutlineRender& outline);
 		// the renders of a mesh's submeshes (its mesh destroyed or reloaded)
 		void releaseOutlineRenders(Entity entity);
@@ -4749,6 +4772,7 @@ namespace jasperengine{
 		// Sets the submesh's vertex attribute flags (hasTexCoord1, hasNormal, ...) from the
 		// buffers it draws from and its own attributes, and hasNormalMap from its material.
 		static void scanSubmeshAttributes(Submesh& submesh, const std::vector<const Buffer*>& buffers);
+		static bool drawsInTransparentQueue(const MeshComponent& mesh, const std::string& sceneMeshShader);
 		// sceneMeshShader: the scene's default mesh shader (Scene::getDefaultMeshShader)
 		static SubmeshShaderInputs getSubmeshShaderInputs(const MeshComponent& mesh, const Submesh& submesh, const TerrainComponent* terrain, const InstancedMeshComponent* instmesh, bool mirror,
 		                                                  const std::string& sceneMeshShader = std::string());
@@ -4844,7 +4868,10 @@ namespace jasperengine{
 		static bool hasExtraPass(const Submesh& submesh, bool terrain);
 		// The custom shader string the extra pass's colour variant is keyed by: its shader with
 		// its features and the BLEND_* define of its resolved blend mode
+		static std::string withEngineDefines(const std::string& reference, const std::vector<std::string>& engineDefines);
 		static std::string getSubmeshExtraPassReference(const Submesh& submesh);
+		// with the defines its variant takes beyond the pass's features
+		static std::string getSubmeshExtraPassReference(const Submesh& submesh, const std::vector<std::string>& litDefines);
 		// The inputs the extra pass's variant comes from: the submesh's (the same mesh variant
 		// bits: skinning, morph targets, instancing, texture rect, vertex colour, fog, from
 		// getSubmeshShaderInputs) with its own shader's manifest and features, its default
@@ -4858,7 +4885,7 @@ namespace jasperengine{
 		// its width units' feature and alpha blend (its variant: getExtraPassShaderInputs), and
 		// the custom shader string that variant is keyed by
 		static MaterialPass getOutlinePass(OutlineWidthUnits units);
-		static std::string getOutlineReference(OutlineWidthUnits units);
+		static std::string getOutlineReference(OutlineWidthUnits units, bool fogSlices = false);
 		// Its colour pipeline state, resolved as the submesh's (resolveSubmeshRenderState):
 		// the pass's values, else its shader's @state with the rules of its features
 		// (manifestState, null: none), else the submesh's legacy behaviour
@@ -4904,7 +4931,7 @@ namespace jasperengine{
 			uint64_t trailProperties = 0;
 			std::string reference;   // empty: the built-in shader
 		};
-		static ParticleVariantSet getParticleVariants(const particles::CompiledEffect& effect, bool fog);
+		static ParticleVariantSet getParticleVariants(const particles::CompiledEffect& effect, bool fog, bool fogSlices = false);
 		// the shader-library custom shader string of a UI/points/lines/sky shader with its
 		// features and the BLEND_* define of its blend mode (Skybox: AUTO)
 		static std::string getComponentShaderReference(const std::string& customShader, const std::vector<std::string>& shaderFeatures,
@@ -4993,7 +5020,7 @@ namespace jasperengine{
 		// S107 R8, R14: the bits a Text Mesh's UI variant adds, 'Wld' while it receives a fog the
 		// scene has and 'Pcl' while the post-processing colour is in the shaders; 0 for every other UI
 		// element (no Text Mesh). loadUI, the shader warmup and the editor's variant collection use it
-		static uint64_t getTextMeshShaderProperties(const TextMeshComponent* textMesh, bool sceneFog, bool postColor);
+		static uint64_t getTextMeshShaderProperties(const TextMeshComponent* textMesh, bool sceneFog, bool postColor, bool fogSlices = false);
 		// the base texture (shaderTextures' u_baseTexture), empty without one
 		static const Texture* getLinesBaseTexture(const std::vector<std::pair<std::string, Texture>>& shaderTextures);
 		void needReloadMeshes();
@@ -5005,6 +5032,7 @@ namespace jasperengine{
 		// as needReloadMeshes does. Once they are built, the loaded objects make their pipelines
 		// on the new variants and warm them (spec S32 R4, R8), and the reload waits for those too
 		void needReloadMeshVariants();
+		void needReloadFogSliceVariants();
 		// the meshes with a submesh whose shader can ask for the Water Excluders or Wakes
 		void needReloadWaterVariants();
 		// the hull map array and the wake map (once a frame, before the passes draw)

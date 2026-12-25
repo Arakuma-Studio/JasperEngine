@@ -17,6 +17,7 @@
 #include "command/CommandHistory.h"
 #include "ProjectPrefabInternal.h"
 #include "Out.h"
+#include "PrefabReimportBatch.h"
 #include "Stream.h"
 #include "pose/PoseEditSession.h"
 #include "util/CameraTextureLink.h"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1290,8 +1292,9 @@ std::vector<std::pair<uint32_t, Entity>> editor::Project::findOutermostInstances
             roots.push_back(instance.rootEntity);
         }
         std::vector<Entity> outermost = getOutermostPrefabRoots(sceneId, roots);
+        std::unordered_set<Entity> found;
         for (Entity root : outermost) {
-            if (root != NULL_ENTITY && std::find(result.begin(), result.end(), std::make_pair(sceneId, root)) == result.end()) {
+            if (root != NULL_ENTITY && found.insert(root).second) {
                 result.emplace_back(sceneId, root);
             }
         }
@@ -1319,6 +1322,13 @@ static std::vector<Entity> branchEntities(Scene* scene, Entity root, bool* hasLi
     return branch;
 }
 
+void editor::Project::placeReimported(SceneProject* sceneProject, const std::vector<Entity>& order) {
+    ProjectUtils::sortEntitiesByTransformOrder(sceneProject->scene, sceneProject->entities);
+    // the members came back at the end of the list: one without a Transform among them, and the
+    // scene's own, go back to their place, so a reimport (an apply, its undo) leaves the list as it was
+    ProjectUtils::keepUntransformedPlaces(sceneProject->scene, order, sceneProject->entities);
+}
+
 bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity root, const YAML::Node& givenNode) {
     if (!sceneProject || !sceneProject->scene) {
         return false;
@@ -1341,7 +1351,8 @@ bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity 
         members.push_back(member.localEntity);
     }
     const std::vector<Entity> selection = sceneProject->selectedEntities;
-    const std::vector<Entity> order = sceneProject->entities;
+    const bool batched = reimportBatch && reimportBatch->holds(sceneProject);
+    const std::vector<Entity> order = batched ? std::vector<Entity>() : sceneProject->entities;
     const Entity mainCamera = sceneProject->mainCamera;
     const bool wasModified = sceneProject->isModified;
     // a camera of the instance, before or after: textures anywhere may name it
@@ -1378,10 +1389,9 @@ bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity 
         remapEntityProperties(scene, sceneProject->entities, entityRemap, false);
     }
 
-    ProjectUtils::sortEntitiesByTransformOrder(scene, sceneProject->entities);
-    // the members came back at the end of the list: one without a Transform among them, and the
-    // scene's own, go back to their place, so a reimport (an apply, its undo) leaves the list as it was
-    ProjectUtils::keepUntransformedPlaces(scene, order, sceneProject->entities);
+    if (!batched) {
+        placeReimported(sceneProject, order);
+    }
     // Only the instance's GameObjects were made again, so only their camera textures need binding:
     // resolving the whole scene for each instance made a prefab apply to many instances quadratic
     // (300 instances: 27 s). With a camera among them, before or after, the whole scene
@@ -1432,10 +1442,14 @@ void editor::Project::refreshPrefabInstances(const std::filesystem::path& filepa
             }
         }
     }
-    for (const auto& [sceneId, root] : findOutermostInstancesOf(filepath)) {
-        SceneProject* sceneProject = getScene(sceneId);
-        if (sceneProject && sceneProject->scene && sceneProject->playState == ScenePlayState::STOPPED) {
-            reimportPrefabInstance(sceneProject, root, YAML::Node());
+    {
+        std::optional<PrefabReimportBatch> batch;
+        for (const auto& [sceneId, root] : findOutermostInstancesOf(filepath)) {
+            SceneProject* sceneProject = getScene(sceneId);
+            if (sceneProject && sceneProject->scene && sceneProject->playState == ScenePlayState::STOPPED) {
+                PrefabReimportBatch::of(batch, *this, sceneProject);
+                reimportPrefabInstance(sceneProject, root, YAML::Node());
+            }
         }
     }
     for (SceneProject& sceneProject : scenes) {
@@ -1514,13 +1528,17 @@ void editor::Project::restorePrefabUndoState(const PrefabUndoState& state) {
             }
         }
     }
-    for (const PrefabUndoState::InstanceState& instance : state.instances) {
-        SceneProject* sceneProject = getScene(instance.sceneId);
-        if (!sceneProject || !sceneProject->scene) {
-            continue;
+    {
+        std::optional<PrefabReimportBatch> batch;
+        for (const PrefabUndoState::InstanceState& instance : state.instances) {
+            SceneProject* sceneProject = getScene(instance.sceneId);
+            if (!sceneProject || !sceneProject->scene) {
+                continue;
+            }
+            PrefabReimportBatch::of(batch, *this, sceneProject);
+            reimportPrefabInstance(sceneProject, instance.root, instance.rootNode);
+            sceneProject->isModified = instance.sceneModified || sceneProject->savedAt != instance.sceneSavedAt;
         }
-        reimportPrefabInstance(sceneProject, instance.root, instance.rootNode);
-        sceneProject->isModified = instance.sceneModified || sceneProject->savedAt != instance.sceneSavedAt;
     }
     for (SceneProject& sceneProject : scenes) {
         if (sceneProject.scene) {

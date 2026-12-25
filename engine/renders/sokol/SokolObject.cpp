@@ -1532,22 +1532,15 @@ bool SokolObject::beginAccumulationDraw(PipelineType colorType, bool mirrored){
     return true;
 }
 
-bool SokolObject::beginDraw(const PipelineState& state){
-    // (an object of a lost context: its ids may name other objects now)
-    if (!isCurrentRenderContext(context))
-        return false;
-    // a batcher's held draws first (SokolSystem::setDeferredFlush)
-    SokolSystem::beforeForeignDraw();
-    uniformsDropped = submissionTagged = false; // a new draw: its uniforms come next
-    RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
+// the pipeline of a dynamic object for a state, asked for when it was not made yet; false while it is
+// being created or warmed (drawWaiting), or when it failed
+bool SokolObject::selectDynamicPipeline(const PipelineState& state, sg_pipeline& pipeline){
     drawWaiting = false;
     if (!dynamicLoaded || sg_query_shader_state(shader) != SG_RESOURCESTATE_VALID){
         drawWaiting = dynamicLoaded && sg_query_shader_state(shader) == SG_RESOURCESTATE_ALLOC;
-        waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
 
-    sg_pipeline pipeline;
     const uint32_t generation = SokolPipelineCache::generation();
     if (lastDynamicPipeline.id != SG_INVALID_ID && lastDynamicGeneration == generation && lastDynamicState == state){
         pipeline = lastDynamicPipeline;
@@ -1561,12 +1554,28 @@ bool SokolObject::beginDraw(const PipelineState& state){
     // created (spec S32) or warmed
     if (pipeline.id == SG_INVALID_ID || sg_query_pipeline_state(pipeline) != SG_RESOURCESTATE_VALID){
         drawWaiting = pipeline.id != SG_INVALID_ID && sg_query_pipeline_state(pipeline) == SG_RESOURCESTATE_ALLOC;
-        waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
-    if (!isDynamicWarm(pipeline)){
-        drawWaiting = true;
-        waitingDraws++;
+    drawWaiting = !isDynamicWarm(pipeline);
+    return !drawWaiting;
+}
+
+bool SokolObject::isStateReady(const PipelineState& state){
+    sg_pipeline pipeline;
+    return isCurrentRenderContext(context) && selectDynamicPipeline(state, pipeline);
+}
+
+bool SokolObject::beginDraw(const PipelineState& state){
+    // (an object of a lost context: its ids may name other objects now)
+    if (!isCurrentRenderContext(context))
+        return false;
+    // a batcher's held draws first (SokolSystem::setDeferredFlush)
+    SokolSystem::beforeForeignDraw();
+    uniformsDropped = submissionTagged = false; // a new draw: its uniforms come next
+    RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
+    sg_pipeline pipeline;
+    if (!selectDynamicPipeline(state, pipeline)){
+        waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
 

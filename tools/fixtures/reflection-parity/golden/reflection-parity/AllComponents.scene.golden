@@ -117,6 +117,8 @@ shaderKeys:
   - type: particles
   - type: particles
     properties: 512
+  - type: particles
+    properties: 66048
   - type: htmluiprim
   - type: mesh
     properties: 12587096
@@ -134,6 +136,9 @@ shaderKeys:
     customShader: library:particles#BLEND_ALPHA
   - type: particles
     properties: 512
+    customShader: library:particles#BLEND_ALPHA
+  - type: particles
+    properties: 66048
     customShader: library:particles#BLEND_ALPHA
 prefabs:
   - path: Reflection parity
