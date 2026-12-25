@@ -56,7 +56,7 @@ shortcuts below are the defaults: every one is a Scene View command of **Edit > 
 
 ## Camera
 
-- Right mouse + WASD/QE flies at Camera Speed (the wheel changes it while flying, and the gauge at
+- Right mouse + WASD/QE (physical QWERTY key positions; ZQSD/AE on AZERTY) flies at Camera Speed (the wheel changes it while flying, and the gauge at
   the view's left shows it); Shift multiplies it; Camera Acceleration ramps it from 25 % to full over 0.6 s.
 - Middle drag pans (Ctrl zooms), Alt+left drag orbits, the wheel zooms (in Iso it scales the view).
 - On a trackpad (a Mac's, a Magic Mouse, a Windows precision touchpad, a Linux touchpad under

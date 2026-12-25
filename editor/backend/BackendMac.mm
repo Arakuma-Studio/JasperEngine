@@ -1338,6 +1338,11 @@ void editor::Backend::closeWindow() {
     postWakeEvent();
 }
 
+bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
+    // The ImGui macOS backend already translates the positional ANSI virtual keycodes.
+    return ImGui::IsKeyDown(key);
+}
+
 float editor::Backend::penPressure() {
     return nativePenPressure;
 }
