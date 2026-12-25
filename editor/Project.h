@@ -1552,13 +1552,18 @@ namespace jasperengine::editor{
         struct MaterialLinkEntry {
             std::string filePath;
             std::string fileSha1;   // the version of the file the submesh shows, "" no file
+            static constexpr const char* NOT_THE_FILES = "-";   // what it shows is not what the file has
         };
 
         std::filesystem::path projectPath;
         // isTempProject() cache
         mutable std::filesystem::path tempCheckPath;
         mutable bool tempCheckResult = false;
-        std::map<MaterialLinkKey, MaterialLinkEntry> materialFileLinks;
+        // (a submesh of an open scene that names a .material file is linked to it: a copy, a paste, a prefab
+        // instance or an undone delete gets its entry when findMaterialLink is first asked)
+        mutable std::map<MaterialLinkKey, MaterialLinkEntry> materialFileLinks;
+        const MaterialLinkEntry* findMaterialLink(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const;
+        std::string shownMaterialVersion(EntityRegistry* registry, Entity entity, const Material& shown, const std::string& filePath) const;
         bool watchFiles = false;
 
         std::map<std::filesystem::path, Prefab> prefabAssets;
@@ -3339,7 +3344,8 @@ namespace jasperengine::editor{
         bool isMaterialFileLinked(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const;
         std::string getMaterialFilePath(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const;
         // The sha1 of the version of `filePath` the submesh was last read from or written to: an edit
-        // of it writes over no other. A submesh not linked to it: the file as it is now
+        // of it writes over no other. Of no version for a submesh that came with other values than the
+        // file's (an undone delete, say). A submesh not linked to it: the file as it is now
         std::string getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath) const;
         void unlinkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex);
         void unlinkAllMaterialFiles(uint32_t sceneId, Entity entity);

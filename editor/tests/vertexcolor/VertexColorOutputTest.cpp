@@ -893,9 +893,6 @@ TEST_F(VertexColorOutput, TextureAOProtectsLinkedPackedAndTransformedMaterialsBu
         EXPECT_FALSE(fs::exists(file));
         EXPECT_FALSE(fs::exists(AssetTypes::metaPathFor(file)));
     };
-    project->linkMaterialFile(sceneId, floor, 0, "assets/Floor.material");
-    refused();
-    project->unlinkMaterialFile(sceneId, floor, 0);
     material.name = "assets/Floor.material";
     refused();
     material.name.clear();
@@ -1136,7 +1133,7 @@ TEST_F(VertexColorOutput, LightingSetupProtectsExistingColorsAndMaterialBindings
     EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
     scene()->removeComponent<LatticeModifierComponent>(clean);
     EXPECT_TRUE(info(clean).canUseAlphaForOcclusion(scene()));
-    project->linkMaterialFile(sceneId, clean, 0, "materials/shared.material");
+    cleanMesh.submeshes[0].material.name = "materials/shared.material";
     EXPECT_FALSE(info(clean).canUseAlphaForOcclusion(scene()));
     EXPECT_FALSE(vce::useAlphaForOcclusion(project.get(), sceneId, {clean}));
 }

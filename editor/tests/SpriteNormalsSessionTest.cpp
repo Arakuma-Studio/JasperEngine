@@ -1488,11 +1488,14 @@ TEST(SpriteNormalsScene, SceneWarnings) {
     EXPECT_EQ(kinds(sn::sceneWarnings(nullptr, NULL_ENTITY, settings, 32, 32, {{47, 5}}, false)), std::vector<std::string>{"zero_delay"});
 
     // a linked material file (the Platform's project holds the links, no editor needed)
+    Material& linked = scene->getComponent<MeshComponent>(hero).submeshes[0].material;
+    linked.name = dir + "/hero.material";
     spriteNormalsSessionProject()->linkMaterialFile(sceneId, hero, 0, dir + "/hero.material");
     w = sn::sceneWarnings(scene, hero, settings, 32, 32, still, true);
     ASSERT_EQ(kinds(w), std::vector<std::string>{"material_linked"});
     EXPECT_EQ(w[0].message, "The sprite's material comes from " + dir + "/hero.material; the scene's copy changed, the file did not.");
     spriteNormalsSessionProject()->unlinkMaterialFile(sceneId, hero, 0);
+    linked.name.clear();
 }
 
 TEST(SpriteNormalsScene, AmbientHighReadsTheBrightness) {
@@ -1667,10 +1670,13 @@ TEST(SpriteNormalsScene, SubmeshSourcesAndSpriteFrameRules) {
     scene->setAmbientLight2D(0.2f);
     EXPECT_EQ(kinds(sn::sceneWarnings(scene, hero, sn::Settings(), 16, 16, {}, false)), (std::vector<std::string>{"no_light", "size_mismatch"}));
     EXPECT_EQ(kinds(sn::sceneWarnings(scene, hero, sn::Settings(), 16, 16, {}, false, 1)), std::vector<std::string>{"no_light"});
+    Material& linked = scene->getComponent<MeshComponent>(hero).submeshes[1].material;
+    linked.name = dir + "/b.material";
     spriteNormalsSessionProject()->linkMaterialFile(sceneId, hero, 1, dir + "/b.material");
     EXPECT_EQ(kinds(sn::sceneWarnings(scene, hero, sn::Settings(), 16, 16, {}, false, 1)), (std::vector<std::string>{"no_light", "material_linked"}));
     EXPECT_EQ(kinds(sn::sceneWarnings(scene, hero, sn::Settings(), 32, 32, {}, false, 0)), std::vector<std::string>{"no_light"});
     spriteNormalsSessionProject()->unlinkMaterialFile(sceneId, hero, 1);
+    linked.name.clear();
 
     // outside a project (empty projectDir) a Sprite's texture is its absolute path, whatever the working directory
     {
