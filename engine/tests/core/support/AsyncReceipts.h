@@ -34,6 +34,11 @@ namespace jasperengine {
                                                   DeadlineClock deadlineClock = nullptr);
     }
 
+    namespace sockets {
+        // Install before starting a connection, clear after the socket workers have stopped.
+        JASPERENGINE_API void setLookupProbeForTests(std::function<void()> probe);
+    }
+
     // Test seams (editor unit tests): the client keeps its backend for the process
     struct JASPERENGINE_API HttpTesting {
         // Linux: the libraries the curl backend tries ({} = the default list); recreates the

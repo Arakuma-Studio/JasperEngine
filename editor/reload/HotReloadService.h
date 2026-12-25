@@ -22,6 +22,7 @@
 namespace jasperengine::editor {
 
     class Project;
+    struct PrefabStage;
     class EditorHost;
     using mcp::Json;
 
@@ -150,8 +151,20 @@ namespace jasperengine::editor {
         // the file did not load, the open copy then stays
         bool reloadFromDiskNow(uint32_t sceneId, std::string& error);
         void keepMine(uint32_t sceneId);
+        // a save of a prefab stage found its file changed (nothing watches the files, or not yet)
+        void noteExternalChange(uint32_t sceneId) { externallyChangedScenes.insert(sceneId); }
+        // the stage and its file are the same again: nothing to choose
+        void clearExternalChange(uint32_t sceneId) { externallyChangedScenes.erase(sceneId); }
+        // The same choice for a prefab with unsaved changes (Project::getReplacedPrefabs): one open in
+        // Prefab Mode is answered with its stage
+        void reloadPrefabFromDisk(const std::filesystem::path& prefab);
+        void keepMinePrefab(const std::filesystem::path& prefab);
+        // The MCP calls that choose for a prefab open in Prefab Mode: "... takes the file"
+        static std::string prefabFileCalls(const Project& project, const PrefabStage& stage);
         void reloadProjectFile();
-        void keepMineProjectFile() { projectFileChanged = false; }
+        void keepMineProjectFile();
+        // a save found it changed (nothing watches the files, or not yet)
+        void noteProjectFileChange() { projectFileChanged = true; }
 
         // S23 registers this (ScriptReloadService): a script changed while a scene plays; true
         // when it is reloaded during Play. Unset (or false), the change waits for Play to stop.

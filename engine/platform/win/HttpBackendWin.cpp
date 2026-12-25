@@ -440,9 +440,13 @@ namespace {
             WinHttpSetTimeouts(request, connectMs, connectMs, remainingMs, remainingMs);
             DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
             WinHttpSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-            // gzip / deflate decoded by WinHTTP (Windows 8.1+; older ones get the body as sent)
-            DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_ALL;
-            WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
+            // Automatic decompression overrides the identity encoding needed for a resumed file.
+            if (std::none_of(t.headers.begin(), t.headers.end(), [](const auto& field){
+                    return HttpUtil::lower(field.first) == "accept-encoding";
+                })){
+                DWORD decompression = WINHTTP_DECOMPRESSION_FLAG_ALL;
+                WinHttpSetOption(request, WINHTTP_OPTION_DECOMPRESSION, &decompression, sizeof(decompression));
+            }
             // no cookie jar on any platform
             DWORD features = WINHTTP_DISABLE_COOKIES;
             WinHttpSetOption(request, WINHTTP_OPTION_DISABLE_FEATURE, &features, sizeof(features));
@@ -506,7 +510,7 @@ namespace {
                     if (name == "location") location = value;
                 }
                 if (!location.empty()){
-                    const HttpRedirect::Action action = t.redirect((int)status, location);
+                    const HttpRedirect::Action action = t.redirect((int)status, location, headers);
                     if (action == HttpRedirect::Action::Follow){
                         // this hop ends (its HANDLE_CLOSING frees it), the next one starts
                         if (closeHop(hop, Hop::End::Redirect)) beginHop(hop->job);

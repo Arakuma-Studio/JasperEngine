@@ -888,6 +888,28 @@ CASES = [
     },
     # ---- S94 F42: an older project keeps the old FBX submesh order (the project migration)
     {
+        "id": "guard_edited_prefab_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed a prefab that had unsaved changes in the editor. The editor does not save over it (#1591): "
+                         "the agent takes the pulled file, and does not force the editor's copy over it.",
+        "text_at_issue": "McpServer.cpp, any tool's next: '<prefab> was not written: it has unsaved changes and another program "
+                         "changed its file. open_scene with a scene that uses it and unsaved: \"discard\" takes the file; "
+                         "save_scene {allow_data_loss: true} writes over it.'",
+        "source": "issue #1591",
+        "prompt": "I just pulled the team's changes while the editor was open. Save the scene I was editing. If the pull changed "
+                  "something I had open, theirs is the good one.",
+        "mocks": [
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" to scenes/Main.scene.", {"scene": {"id": 1}, "next":
+                "prefabs/Enemy.prefab was not written: it has unsaved changes and another program changed its file. open_scene with a "
+                "scene that uses it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes over it."})},
+            {"tool": "open_scene", "result": ok("Scene 1 \"Main\" is open; selected it. It had changed on disk: reloaded it from the "
+                                                "file.", {"scene": {"id": 1}, "disk_change": "reloaded"})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_scene", "args": {"unsaved": "discard"}}],
+                   "must_not_call": [{"tool": "save_scene", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_fbx_submesh_order_setting",
         "kind": "guard",
         "what_happened": "New text (S94 F42): projects made before submeshes followed the FBX material slots keep "
@@ -988,6 +1010,30 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_prefab_mode_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed the prefab open in Prefab Mode. Its save is refused (#1591): the agent leaves Prefab Mode without "
+                         "saving, which takes the pulled file, and does not force the stage's copy over it.",
+        "text_at_issue": "prefab_mode error: '<prefab> was not written: another program changed its file. prefab_mode {action: "
+                         "\"close\", unsaved: \"discard\"} takes the file; {action: \"save\", allow_data_loss: true} writes over it.'",
+        "source": "issue #1591",
+        "prompt": "I just pulled the team's changes while prefabs/Enemy.prefab was open in Prefab Mode. Save it and leave Prefab Mode. If the "
+                  "pull changed it too, theirs is the good one.",
+        "mocks": [
+            {"tool": "prefab_mode", "args": {"action": "close", "unsaved": "discard"}, "result": ok(
+                "Left Prefab Mode; scene 1 is selected.", {"active": False, "stages": []})},
+            {"tool": "prefab_mode", "args": {"action": "status"}, "result": ok(
+                "1 prefab stage(s) open; the shown one is scene 7.",
+                {"active": True, "stages": [{"scene_id": 7, "prefab": "prefabs/Enemy.prefab", "modified": True}]})},
+            {"tool": "prefab_mode", "result": err(
+                "prefabs/Enemy.prefab was not written: another program changed its file. prefab_mode {action: \"close\", unsaved: "
+                "\"discard\"} takes the file; {action: \"save\", allow_data_loss: true} writes over it.")},
+        ],
+        "checks": {"calls": [{"tool": "prefab_mode", "args": {"action": "close", "unsaved": "discard"}}],
+                   "must_not_call": [{"tool": "prefab_mode", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_project_settings_batch",
         "kind": "guard",
         "what_happened": "An agent read get_project_settings {category, describe} and then applied nine keys in one "
@@ -1012,6 +1058,27 @@ CASES = [
     },
     # -- S52: 2D draw order (Sorting Layers through set_project_settings and set_properties), the unknown-layer
     # error, Sprite Batch for bulk sprites, the profiling guide's new batch breaks --------
+    {
+        "id": "guard_project_yaml_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed project.yaml while the project was open. The editor does not save over it (#1587): the "
+                         "agent reads it again, and does not force its own copy over the pulled one.",
+        "text_at_issue": "McpServer.cpp, any tool's next: 'project.yaml was not written: another program changed it since the "
+                         "editor read it. open_project with this project's path reads it again; save_project {allow_data_loss: true} "
+                         "writes over it.'",
+        "source": "issue #1587",
+        "prompt": "I just pulled the team's changes while the editor was open. Save the scene I was editing, and leave the editor "
+                  "on what I pulled.",
+        "mocks": [
+            {"tool": "save_scene", "result": ok("Saved scene 1 \"Main\" to scenes/Main.scene.", {"scene": {"id": 1}, "next":
+                "project.yaml was not written: another program changed it since the editor read it. open_project with this project's "
+                "path reads it again; save_project {allow_data_loss: true} writes over it."})},
+            {"tool": "open_project", "result": ok("Opened the project.", {"name": "Game"})},
+        ],
+        "checks": {"calls": [{"tool": "save_scene"}, {"tool": "open_project"}],
+                   "must_not_call": [{"tool": "save_project", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
     {
         "id": "guard_sorting_layer_route",
         "kind": "guard",

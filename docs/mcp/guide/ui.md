@@ -326,8 +326,8 @@ arguments change it. They are editor preferences, not undoable, and not saved wi
   shows the cooked textures of `desktop`, `mobile`, `android_etc2` or `web`.
 - `atmosphere_quality`: the preview's Atmosphere Quality (`project` = the project's desktop tier;
   jasper://docs/atmosphere); `physics_debug` (collider and joint wireframes in Play) and
-  `physics_debug_contacts` (jasper://docs/physics); `network: "offline"` makes Http to any host
-  but localhost fail with `offline`, also while playing (jasper://docs/networking);
+  `physics_debug_contacts` (jasper://docs/physics); `network: "offline"` makes HTTP requests
+  and sockets outside localhost fail with `offline` in Play (jasper://docs/networking),
   `maximize_on_play`, `show_stats`.
 
 ## Which canvas a UI number is for

@@ -185,6 +185,7 @@
 #include "native/NativeBridge.h"
 #include "script/ScriptScheduler.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "media/MediaCache.h"
 #include "util/NativePlugins.h"
 #include "thread/MainThreadQueue.h"
@@ -6356,26 +6357,38 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
         return false;
     };
     if (isAnyScenePlaying()) return fail("A scene is playing: stop it to reload a file from disk.");
+    if (const PrefabStage* stage = getPrefabStage(sceneId)) {
+        // Prefab Mode: the stage is left without saving and opened on the file again, its asset with it
+        const fs::path asset = stage->assetPath;
+        const uint32_t contextSceneId = stage->contextSceneId;
+        const Entity contextRoot = stage->contextRoot;
+        if (const Prefab* prefab = getPrefab(asset); prefab && (prefab->isModified || prefabFileDiffers(asset)) && !reloadPrefabFile(asset)) {
+            return fail("Cannot reload " + asset.generic_string() + ": its file cannot be read (see the Console).");
+        }
+        bool opened = false;
+        closePrefabStages(getPrefabStageDepth(sceneId) - 1, [&](bool closed) {
+            opened = closed && openPrefabStage(asset, contextSceneId, contextRoot);
+        }, 2);
+        return opened || fail("Cannot reload " + asset.generic_string() + ": Prefab Mode did not open it again (see the Console).");
+    }
     SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject || sceneProject->filepath.empty()) return fail("The scene has no file to reload.");
     fs::path fullPath = sceneProject->filepath;
     if (fullPath.is_relative()) fullPath = getProjectPath() / fullPath;
 
-    if (getPrefabStage(sceneId)) {
-        // Prefab Mode: the stage is left without saving and opened on the file again
-        const fs::path prefab = fullPath;
-        const size_t depth = getPrefabStageDepth(sceneId);
-        closePrefabStages(depth > 0 ? depth - 1 : 0, [this, prefab](bool closed) {
-            if (closed) openPrefabStage(prefab);
-        }, 2);
-        return true;
-    }
-
     // read it first: a file that does not parse leaves the open copy as it is
     try {
-        DocumentFiles::read(fullPath, DocumentKind::Scene);
+        if (!DocumentFiles::read(fullPath, DocumentKind::Scene).root.IsMap()) {
+            return fail("Cannot reload " + sceneProject->name + ": its file is empty or is not a scene.");
+        }
     } catch (const std::exception& e) {
         return fail(std::string("Cannot reload ") + sceneProject->name + ": " + e.what());
+    }
+    // its prefabs whose file changed under unsaved changes come from their files too
+    for (const fs::path& prefab : getReplacedPrefabs(sceneId)) {
+        if (!reloadPrefabFile(prefab)) {
+            return fail("Cannot reload " + sceneProject->name + ": its prefab " + prefab.generic_string() + " cannot be read (see the Console).");
+        }
     }
     const bool selected = selectedScene == sceneId;
     editor::getEditorHost().clearSceneWindowState(sceneId);
@@ -7690,6 +7703,7 @@ void editor::Project::deleteScenes() {
 }
 
 void editor::Project::resetConfigs() {
+    projectFileSha1.clear();
     if (projectFileList) projectFileList->setProject({}, {}, {});
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
@@ -8777,6 +8791,42 @@ bool editor::Project::saveProject(bool userCalled, std::function<void()> callbac
     return saveret;
 }
 
+namespace {
+
+    // Line endings aside: another program that changes them alone (git's autocrlf) loses nothing by a
+    // save, which keeps them (FileUtils::withLineEndings). Empty when the file cannot be read
+    std::string projectYamlSha1(std::string text) {
+        for (size_t at = text.find("\r\n"); at != std::string::npos; at = text.find("\r\n", at)) {
+            text.erase(at, 1);
+        }
+        return editor::DocumentFiles::sha1(text);
+    }
+    std::string projectYamlFileSha1(const fs::path& file) {
+        std::string bytes;
+        return editor::DocumentFiles::readBytes(file, bytes) ? projectYamlSha1(std::move(bytes)) : std::string();
+    }
+
+}
+
+bool editor::Project::isProjectFileReplaced() const {
+    if (projectFileSha1.empty()) {
+        return false;
+    }
+    const std::string onDisk = projectYamlFileSha1(projectPath / "project.yaml");
+    return !onDisk.empty() && onDisk != projectFileSha1;
+}
+
+bool editor::Project::saveProjectAfterScene() {
+    ensureStartScene();
+    return saveProject() || isProjectFileReplaced();
+}
+
+void editor::Project::keepProjectFile() {
+    if (!projectPath.empty()) {
+        projectFileSha1 = projectYamlFileSha1(projectPath / "project.yaml");
+    }
+}
+
 bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* outcome) {
     if (outcome) {
         *outcome = SaveResult::Failed;
@@ -8804,6 +8854,16 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
         if (outcome) {
             *outcome = SaveResult::RefusedDegraded;
         }
+        return false;
+    }
+
+    // another program wrote it since this session read or wrote it: the user chooses (the Scene
+    // view's bar), this save does not replace what they have not seen
+    if (policy == DegradedSavePolicy::Refuse && isProjectFileReplaced()) {
+        refusedProjectFileSaves++;
+        HotReloadService::get().noteProjectFileChange();
+        Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+                     "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
         return false;
     }
 
@@ -8843,13 +8903,15 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
         // the editor writes the project's own project.yaml (an MCP call's deny-by-default guard
         // refuses every other writer: util/SafeWrite.h, EditorInternal)
         safewrite::EditorInternal ownProjectFile(projectFile);
-        const io::WriteResult written = DocumentFiles::write(projectFile, FileUtils::withLineEndings(projectFile, DocumentFiles::text(root)));
+        const std::string text = FileUtils::withLineEndings(projectFile, DocumentFiles::text(root));
+        const io::WriteResult written = DocumentFiles::write(projectFile, text);
         if (!written.ok()) {
             const std::string message = DocumentFiles::saveFailureMessage("project.yaml", written);
             Out::error(message);
             alertUser("Error", message);
             return false;
         }
+        projectFileSha1 = projectYamlSha1(text);
         if (projectLoadReport.dropped() > 0) {
             Out::warning("Saved project.yaml without %zu value(s) this editor could not read.", projectLoadReport.dropped());
             projectLoadReport.clearDropped();
@@ -9078,6 +9140,8 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
 
         projectPath = path;
+        // the copy's project.yaml, which this session has not read
+        projectFileSha1.clear();
         refreshTrustedRoots();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
@@ -9152,7 +9216,14 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         LoadReport projectReport;
         projectReport.documentPath = "project.yaml";
         std::unique_ptr<ScopedLoadReport> projectReportScope = std::make_unique<ScopedLoadReport>(projectReport);
-        YAML::Node projectNode = DocumentFiles::read(projectFile, DocumentKind::Project).root;
+        DocumentFile projectDocument = DocumentFiles::read(projectFile, DocumentKind::Project);
+        YAML::Node projectNode = projectDocument.root;
+        // An empty file (a program that truncates it, then writes: a git checkout, a copy) is no
+        // project: opened as a blank one, its next save would replace what that program writes
+        if (!projectNode.IsMap()) {
+            throw std::runtime_error(FileUtils::pathToGenericUtf8(projectFile) + " is empty or is not a project file: another program "
+                                     "may be writing it. Open the project again, or restore the file from version control or a backup.");
+        }
 
         // One editor per project (R10): another live editor holding it stops the load
         // unless the user (or --ignore-lock) says otherwise
@@ -9179,6 +9250,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         // nothing more is written there (the vertex colors' queue was the last)
         if (previousLock) previousLock->releaseAndRemove();
         projectPath = path;
+        projectFileSha1 = projectYamlSha1(projectDocument.bytes);
         refreshTrustedRoots();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
@@ -9533,6 +9605,10 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
     for (const fs::path& filepath : prefabsSavedWith(sceneProject->id)) {
+        // (one that is only upgraded starts from its file as it is now)
+        if (const Prefab* prefab = getPrefab(filepath); prefab && prefab->isModified && policy == DegradedSavePolicy::SaveAnyway) {
+            keepPrefabFile(filepath);
+        }
         savePrefabToDisk(filepath);
     }
 
@@ -9728,8 +9804,7 @@ bool editor::Project::saveSceneToPath(uint32_t sceneId, const std::filesystem::p
         return false;
     }
 
-    ensureStartScene();
-    return saveProject();
+    return saveProjectAfterScene();
 }
 
 void editor::Project::ensureStartScene() {
@@ -10242,7 +10317,34 @@ void editor::Project::stepCookPass(double budgetMs) {
     // cooked from those bakes once, then game.json and the build files
     if (cookPass.cookedAny) {
         if (!cookPass.prefabsListed) {
-            for (const PrefabSceneInfo& info : collectAllPrefabs()) cookPass.prefabs.push_back(info.prefabPath);
+            // the files of those not loaded, which name more of them, on jobs too; then, all of them read,
+            // listed again (a listing asks the disk about each one not loaded)
+            std::vector<PrefabSceneInfo> listed;
+            if (cookPass.unread.empty()) {
+                listed = collectAllPrefabs([&](const fs::path& path) {
+                    if (cookPass.refsRead.count(path)) return false;   // could not be read, or changed since
+                    cookPass.unread.push_back(path);
+                    return true;
+                });
+                for (const fs::path& path : cookPass.unread) {
+                    readCookPrefab(path);
+                }
+            }
+            if (!cookPass.unread.empty()) {
+                cookPass.workThisStep |= CookBake;
+                do {
+                    const fs::path path = cookPass.unread.back();
+                    if (!readCookPrefab(path)) {
+                        return;
+                    }
+                    PrefabRefs read;
+                    readPrefabRefs(path, read);
+                    cookPass.refsRead.insert(path);
+                    cookPass.unread.pop_back();
+                } while (!cookPass.unread.empty() && !spent());
+                return;
+            }
+            for (const PrefabSceneInfo& info : listed) cookPass.prefabs.push_back(info.prefabPath);
             cookPass.prefabsListed = true;
             cookPass.bakedSince = cookedPrefabWrites;
         }
@@ -10433,16 +10535,60 @@ void editor::Project::collectNodePrefabs(const YAML::Node& entityNode, std::vect
     }
 }
 
+bool editor::Project::readCookPrefab(const fs::path& path) {
+    const Prefab* loaded = getPrefab(path);
+    if (loaded && loaded->registry) {
+        return true;
+    }
+    const fs::path file = getProjectPath() / path;
+    const auto known = cookPass.prefabReads.find(path);
+    if (known == cookPass.prefabReads.end()) {
+        if (isPrefabFileCached(file)) {
+            return true;
+        }
+        // the file alone, as a scene's (readNextCookScene): the project may close under it
+        jobs::SubmitOptions options;
+        options.lane = jobs::Lane::Background;
+        options.name = "cook-read-prefab";
+        cookPass.prefabReads[path] = jobs::system().submit([file]() { return parsePrefabFile(file); }, options);
+        return false;
+    }
+    if (!known->second) {
+        return true;   // could not be read
+    }
+    if (!known->second.isReady()) {
+        return false;
+    }
+    try {
+        PrefabFileCache& read = known->second.get();
+        prefabFileCache.erase(file);
+        prefabFileCache.emplace(file, std::move(read));
+        // (a file that changes later in the pass is read again, here too)
+        cookPass.prefabReads.erase(known);
+    } catch (const std::exception&) {
+        // a missing or broken file: its load reads it again and says so
+        known->second.reset();
+    }
+    return true;
+}
+
 bool editor::Project::prepareCookTemplates(std::vector<fs::path> prefabs, const std::function<bool()>& spent) {
     // a prefab that changes again and again would never be ready: its import makes what it needs
     static constexpr unsigned mostRestarts = 16;
     if (PrefabImportTemplates::isOff()) {
         return true;
     }
+    // (every read at once: the next steps find them made)
+    for (const fs::path& path : prefabs) {
+        readCookPrefab(path);
+    }
     std::set<fs::path> seen;
     bool made = false;
     for (size_t i = 0; i < prefabs.size(); i++) {
         const fs::path path = prefabs[i];
+        if (!readCookPrefab(path)) {
+            return false;
+        }
         const Prefab* prefab = seen.insert(path).second ? loadPrefabAsset(path) : nullptr;
         if (!prefab || !prefab->registry) {
             continue;
@@ -10851,8 +10997,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
                                            (prepared->written.ok() ? std::string(": the file was written.") : std::string(".")));
                 }
                 if (success) {
-                    ensureStartScene();
-                    success = saveProject();
+                    success = saveProjectAfterScene();
                 }
             } catch (const std::exception& e) {
                 success = false;
@@ -14133,6 +14278,7 @@ void editor::Project::stop(uint32_t sceneId) {
             debugSettingsInPlay = false;
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped
+            Network::shutdown();
             Http::shutdown();
             // the URL videos' downloads of the play (their .part files stay for a resume)
             MediaCache::shutdown();

@@ -561,9 +561,13 @@ void switchProjectTool(const CallPtr& call, bool create) {
         }
         std::error_code eq;
         if (fs::equivalent(path, project->getProjectPath(), eq)) {
-            Json data = projectSummary(ctx);
-            call->ok("That project is already open. " + summaryText(data), data);
-            return;
+            if (!project->isProjectFileReplaced()) {
+                Json data = projectSummary(ctx);
+                call->ok("That project is already open. " + summaryText(data), data);
+                return;
+            }
+            // another program's project.yaml: read again, as the Scene view's Reload does
+            path = project->getProjectPath();
         }
         if (const std::string refusal = outsideRootsRefusal(path); !refusal.empty()) {
             call->fail("Not opened: " + refusal + ".");
@@ -718,6 +722,8 @@ void saveProjectTool(const CallPtr& call) {
     // documents that did not load completely are written only when the agent accepts the loss
     const bool allowDataLoss = args.value("allow_data_loss", false);
     const DegradedSavePolicy policy = allowDataLoss ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse;
+    // another program's project.yaml (Project::saveProjectFile) is written over then too
+    if (allowDataLoss) project->keepProjectFile();
     Json saved;
     Json refused;
     std::string error;

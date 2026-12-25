@@ -20,6 +20,7 @@
 #include "media/MediaCache.h"
 #include "native/NativeBridge.h"
 #include "net/Http.h"
+#include "net/Network.h"
 #include "pixelart/PixelFxPlayer.h"
 #include "pixelart/ScreenTransition.h"
 #include "script/LuaBinding.h"
@@ -102,6 +103,7 @@ namespace {
         pixelart::PixelFxPlayer::reset();
         pixelart::ScreenTransition::reset();
         diag::userreport::reset();
+        Network::shutdown();
         Http::shutdown();
         MediaCache::shutdown();
         NativeBridge::shutdown();

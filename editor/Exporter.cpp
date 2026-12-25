@@ -458,7 +458,9 @@ namespace {
         static const PermissionMap permissions[] = {
             { "internet", "INTERNET" },
             { "access_network_state", "ACCESS_NETWORK_STATE" },
+            { "access_local_network", "ACCESS_LOCAL_NETWORK" },
             { "access_wifi_state", "ACCESS_WIFI_STATE" },
+            { "change_wifi_multicast_state", "CHANGE_WIFI_MULTICAST_STATE" },
             { "change_network_state", "CHANGE_NETWORK_STATE" },
             { "change_wifi_state", "CHANGE_WIFI_STATE" },
             { "vibrate", "VIBRATE" },
@@ -6789,7 +6791,7 @@ std::string editor::Exporter::videoUrlScene(const Project& project) {
 std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                       bool development, const fs::path& codeRoot,
                                                                       const std::vector<fs::path>& codeDirs, bool report) {
-    // INTERNET: Internet Access "require", the permission ticked, or Http in the shipped code
+    // INTERNET: Internet Access "require", the permission ticked, or a network client in the shipped code
     // (Lua, HTML UI Lua, C++ scripts)
     bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
     // a Development Build's player opens the remote console's loopback listener, which Android allows
@@ -6802,11 +6804,11 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
     if (!internet) {
         std::vector<fs::path> shipped;
         for (const fs::path& dir : codeDirs) ExportFeatureScan::collect(codeRoot, dir, shipped);
-        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::http()});
+        const std::vector<ExportFeatureScan::Use> uses = ExportFeatureScan::scanFiles(codeRoot, shipped, {ExportFeatureScan::http(), ExportFeatureScan::sockets()});
         if (!uses.empty()) {
             internet = true;
             if (report) {
-                Out::info("Android: added INTERNET (Http used in %s%s)", uses[0].file.c_str(),
+                Out::info("Android: added INTERNET (%s used in %s%s)", uses[0].feature.c_str(), uses[0].file.c_str(),
                           uses[0].files > 1 ? (" and " + std::to_string(uses[0].files - 1) + " more").c_str() : "");
             }
         } else if (const std::string video = videoUrlScene(project); !video.empty()) {
@@ -6821,7 +6823,7 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
             // a native plugin's own networking is invisible to the scan
             std::error_code pluginError;
             if (fs::is_directory(project.getProjectPath() / "plugins" / "native", pluginError)) {
-                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses Http, "
+                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses HTTP or sockets, "
                              "but the project has native plugins (plugins/native). If they use the network, set "
                              "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
             }
@@ -7600,14 +7602,30 @@ bool editor::Exporter::writeAppleProjectSettings() {
     if (!writeMicrophoneSession(layout.nativeRoot)) return false;
     if (!addXcodeProjectSources(xcodeProject) || !addXcodeProjectContent(xcodeProject) || !writeXcodeBuildSettings(xcodeProject) ||
         !addNativePluginsToXcode(xcodeProject, layout)) return false;
-    // the macOS app's App Sandbox entitlements (the export's engine copy): audio-input only when declared
+    // macOS App Sandbox restricts the direction of UDP traffic, even on a connected client.
+    // Only games that receive datagrams need the server entitlement.
     {
         const fs::path entitlements = config.targetDir / "platform" / "apple" / "macos" / "JasperEngine_macOS.entitlements";
         std::string text;
         if (!readText(entitlements, text)) return false;
-        if (!text.empty() && !FileUtils::writeIfChanged(entitlements, applyMicrophoneEntitlement(text, !microphoneUsage().empty()))) {
-            setError("Failed to write " + entitlements.string());
-            return false;
+        if (!text.empty()) {
+            std::vector<fs::path> files;
+            const fs::path& root = project->getProjectPath();
+            for (const auto& dir : webSourceRoots(project)) ExportFeatureScan::collect(root, dir, files);
+            const auto uses = ExportFeatureScan::scanFiles(root, files, {
+                ExportFeatureScan::http(), ExportFeatureScan::sockets(), ExportFeatureScan::udp()});
+            removePlistKey(text, "com.apple.security.network.client");
+            removePlistKey(text, "com.apple.security.network.server");
+            if (!uses.empty() || !videoUrlScene(*project).empty() || !scriptVideoUrlFile(root, files).empty()) {
+                setPlistValue(text, "com.apple.security.network.client", "<true/>");
+            }
+            if (std::any_of(uses.begin(), uses.end(), [](const auto& use) { return use.feature == "Udp"; })) {
+                setPlistValue(text, "com.apple.security.network.server", "<true/>");
+            }
+            if (!FileUtils::writeIfChanged(entitlements, applyMicrophoneEntitlement(text, !microphoneUsage().empty()))) {
+                setError("Failed to write " + entitlements.string());
+                return false;
+            }
         }
     }
     if (!writeNativeAppleFiles()) return false;
@@ -8061,9 +8079,9 @@ bool editor::Exporter::applyIosOrientations(std::string& plist, const Presentati
 
 const std::vector<std::string>& editor::Exporter::appleEngineFrameworks(bool ios) {
     static const std::vector<std::string> iosFrameworks = {"AVFoundation", "AudioToolbox", "CoreGraphics", "CoreMedia", "CoreMotion", "CoreVideo",
-                                                           "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore", "UIKit"};
+                                                           "Foundation", "GameController", "Metal", "MetalKit", "Network", "QuartzCore", "UIKit"};
     static const std::vector<std::string> macosFrameworks = {"AVFoundation", "AppKit", "AudioToolbox", "CoreAudio", "CoreGraphics", "CoreMedia",
-                                                             "CoreVideo", "Foundation", "GameController", "Metal", "MetalKit", "QuartzCore"};
+                                                             "CoreVideo", "Foundation", "GameController", "Metal", "MetalKit", "Network", "QuartzCore"};
     return ios ? iosFrameworks : macosFrameworks;
 }
 

@@ -38,6 +38,22 @@ ExportFeatureScan::Feature ExportFeatureScan::http() {
     return feature;
 }
 
+ExportFeatureScan::Feature ExportFeatureScan::sockets() {
+    Feature feature;
+    feature.name = "Network";
+    feature.lua = std::regex(R"(\b(Network|WebSocket|WebTransport|Tcp|Udp)\b)");
+    feature.cpp = std::regex(R"(\bjasperengine::Network\b|\bNetwork\s*::|\b(NetworkSocket|SocketOptions|SocketTransport)\b|"net/Network\.h")");
+    return feature;
+}
+
+ExportFeatureScan::Feature ExportFeatureScan::udp() {
+    Feature feature;
+    feature.name = "Udp";
+    feature.lua = std::regex(R"(\bUdp\b)");
+    feature.cpp = std::regex(R"(\bSocketTransport\s*::\s*Udp\b)");
+    return feature;
+}
+
 std::string ExportFeatureScan::luaOfHtml(const std::string& html) {
     std::string lua;
     const std::string lower = lowerText(html);
