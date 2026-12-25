@@ -29,6 +29,7 @@
 #include <sstream>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 namespace TerrainMapPersistenceTest_cpp {
@@ -67,9 +68,10 @@ namespace {
         }
 
         // The file as the map's pixels would encode now
-        std::vector<unsigned char> decodedFile() {
+        std::vector<unsigned char> decodedFile() { return decoded(fileOf(HEIGHT_MAP)); }
+        static std::vector<unsigned char> decoded(const fs::path& file) {
             TextureData data;
-            EXPECT_TRUE(data.loadTextureFromFile(fileOf(HEIGHT_MAP).string().c_str()));
+            EXPECT_TRUE(data.loadTextureFromFile(file.string().c_str()));
             data.setDataOwned(true);
             const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
             return std::vector<unsigned char>(pixels, pixels + data.getSize());
@@ -197,6 +199,20 @@ protected:
         ASSERT_TRUE(loaded);
         madeIds.push_back(texture.getId());
     }
+    // the pixels a scene opened now shows of a map
+    std::vector<unsigned char> shownAgain(const std::string& path) {
+        Texture texture(path);
+        const bool wasAsync = Engine::isAsyncLoading();
+        Engine::setAsyncLoading(false);
+        const bool loaded = TerrainMapUtils::hasLoadedData(texture);
+        Engine::setAsyncLoading(wasAsync);
+        EXPECT_TRUE(loaded);
+        if (!loaded) return {};
+        madeIds.push_back(texture.getId());
+        TextureData& data = texture.getData();
+        const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
+        return std::vector<unsigned char>(pixels, pixels + data.getSize());
+    }
 };
 
 TEST_F(TerrainMapFileChangedTest, AMapWithoutUnsavedStrokesFollowsIt) {
@@ -308,6 +324,54 @@ TEST_F(TerrainMapFileChangedTest, AClosedSceneLeavesNothingBehind) {
     EXPECT_TRUE(EditedAssetFiles::get().waiting().empty()) << "asked about strokes nobody sees";
     EXPECT_TRUE(TerrainMapFileWriter::get().flushAll());
     EXPECT_TRUE(fileText(mapFile) == theirs);
+}
+
+// Nobody follows the file of a closed scene: opened again, the map is read from it
+TEST_F(TerrainMapFileChangedTest, AChangeWhileItsSceneIsClosedIsShown) {
+    commitEdit();
+    settleFiles();
+    const std::string path = terrain().heightMap.getPath(0);
+    const std::vector<unsigned char> mine = bytesOf(HEIGHT_MAP);
+    project->closeScene(scene->id, true);
+    pull(theirs);
+    ASSERT_NE(decoded(mapFile), mine);
+    EXPECT_EQ(shownAgain(path), decoded(mapFile));
+}
+
+// Closed while the map's write is under way: it ends first
+TEST_F(TerrainMapFileChangedTest, ASceneClosedDuringItsWriteLeavesNothingBehind) {
+    commitEdit();
+    const std::string path = terrain().heightMap.getPath(0);
+    const std::vector<unsigned char> mine = bytesOf(HEIGHT_MAP);
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& file) -> std::error_code {
+        if (step == "rename" && file.filename() == mapFile.filename()) std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        return {};
+    });
+    TerrainMapPersistence::get().update(TerrainMapPersistence::clockSeconds() + TerrainMapPersistence::DEBOUNCE_SECONDS + 0.5);
+    project->closeScene(scene->id, true);
+    EXPECT_FALSE(knownOrHeld());
+    EXPECT_TRUE(TerrainMapFileWriter::get().flushAll());
+    io::setAtomicFileFaultInjector(nullptr);
+    EXPECT_EQ(decoded(mapFile), mine);
+    pull(theirs);
+    EXPECT_EQ(shownAgain(path), decoded(mapFile));
+}
+
+// The pixels of a write that failed are the only copy of the strokes
+TEST_F(TerrainMapFileChangedTest, AClosedScenesFailedWriteKeepsItsPixels) {
+    commitEdit();
+    const std::string path = terrain().heightMap.getPath(0);
+    const std::vector<unsigned char> mine = bytesOf(HEIGHT_MAP);
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& file) -> std::error_code {
+        return step == "rename" && file.filename() == mapFile.filename() ? std::make_error_code(std::errc::io_error) : std::error_code();
+    });
+    project->closeScene(scene->id, true);
+    io::setAtomicFileFaultInjector(nullptr);
+    ASSERT_EQ(TerrainMapPersistence::get().failedPaths().size(), 1u);
+    ASSERT_NE(decoded(mapFile), mine);
+    EXPECT_EQ(shownAgain(path), mine);
+    EXPECT_TRUE(TerrainMapFileWriter::get().flushAll());
+    EXPECT_EQ(decoded(mapFile), mine);
 }
 
 TEST_F(TerrainMapFileChangedTest, AClosedProjectLeavesNothingBehind) {

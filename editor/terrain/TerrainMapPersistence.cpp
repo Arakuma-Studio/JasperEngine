@@ -134,7 +134,8 @@ void editor::TerrainMapPersistence::forget(const std::string& absolutePath){
 }
 
 bool editor::TerrainMapPersistence::release(const std::string& absolutePath){
-    if (dirtyMaps.count(absolutePath)){
+    // (one handed over is waited for too: the writer forgets no file it is about to write)
+    if (hasEdits(absolutePath)){
         flushPath(absolutePath);
     }
     return TerrainMapFileWriter::get().release(absolutePath);

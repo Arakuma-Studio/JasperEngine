@@ -738,11 +738,15 @@ std::map<fs::path, std::string> editor::terrainMapsOnlyIn(Project& project, Scen
 }
 
 void editor::releaseTerrainMaps(const std::map<fs::path, std::string>& maps){
+    TerrainMapPersistence& persistence = TerrainMapPersistence::get();
     for (const auto& [file, id] : maps){
-        if (!TerrainMapPersistence::get().release(file.string())) continue;
-        // the pixels with those strokes too: the scene opened again shows its file
+        const bool lost = persistence.release(file.string());
+        // (a write that failed is tried again, and these pixels are the only copy)
+        if (persistence.hasEdits(file.string())) continue;
+        // the pixels too: nobody follows the file now, and the scene opened again shows it as it is then
         TextureDataPool::remove(id);
         TexturePool::invalidate(id);
+        if (!lost) continue;
         Out::warning("The unsaved strokes of terrain map \"%s\" went with its scene: another program had changed the file, which was not written over.",
                      FileUtils::pathToGenericUtf8(file).c_str());
     }
