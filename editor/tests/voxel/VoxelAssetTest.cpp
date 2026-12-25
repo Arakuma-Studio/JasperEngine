@@ -318,6 +318,48 @@ TEST_F(VoxelAssetTest, SaveAnywayAsksAboutAFileAnotherProgramChangedFirst) {
     EXPECT_FALSE(asset->dirty);
 }
 
+// An agent's allow_data_loss answers for every file at once: the save refused before it names each
+TEST_F(VoxelAssetTest, ARefusedSaveNamesEveryFileAnotherProgramChanged) {
+    addVolume();
+    ASSERT_TRUE(project->saveSceneNow(sceneProject->id));
+    ASSERT_FALSE(edit(1).empty());
+    sceneProject->isModified = true;
+    const std::string external = otherContent(3);
+    TestTempDir::write(assetFile(), external);
+    const fs::path sceneFile = project->getProjectPath() / sceneProject->filepath;
+    const std::string sceneText = TestTempDir::read(sceneFile) + "# theirs\n";
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    const std::set<fs::path> waits{assetFile().lexically_normal()};
+    const auto save = [&]() {
+        SaveResult outcome = SaveResult::Saved;
+        EXPECT_FALSE(project->saveSceneNow(sceneProject->id, {}, nullptr, DegradedSavePolicy::Refuse, &outcome));
+        EXPECT_TRUE(TestTempDir::read(assetFile()) == external);
+        return outcome;
+    };
+
+    // the scene's file changed too
+    TestTempDir::write(sceneFile, sceneText);
+    const uint64_t refusals = project->getRefusedChangedSaves();
+    EXPECT_EQ(save(), SaveResult::Failed);
+    EXPECT_EQ(project->getRefusedChangedSaves(), refusals + 1);
+    EXPECT_EQ(files.waiting(), waits);
+    EXPECT_EQ(TestTempDir::read(sceneFile), sceneText);
+
+    // the scene did not load completely
+    files.clear();
+    LoadIssue lost;
+    lost.fate = LoadIssueFate::Dropped;
+    sceneProject->loadReport.issues.push_back(lost);
+    EXPECT_EQ(save(), SaveResult::RefusedDegraded);
+    EXPECT_EQ(project->getRefusedChangedSaves(), refusals + 2);
+    EXPECT_EQ(files.waiting(), waits);
+    EXPECT_EQ(TestTempDir::read(sceneFile), sceneText);
+
+    EXPECT_TRUE(project->saveSceneNow(sceneProject->id, {}, nullptr, DegradedSavePolicy::SaveAnyway));
+    EXPECT_TRUE(TestTempDir::read(assetFile()) != external);
+    EXPECT_NE(TestTempDir::read(sceneFile), sceneText);
+}
+
 // A step that came before the reload, folded into a bigger step, acts on nothing
 TEST_F(VoxelAssetTest, StepOfTheOldContentDoesNothing) {
     addVolume();

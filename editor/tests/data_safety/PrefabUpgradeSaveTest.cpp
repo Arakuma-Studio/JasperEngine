@@ -501,6 +501,20 @@ TEST_F(EditedPrefabFileChanged, SaveAnywayAsksAboutItFirst) {
     EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
 }
 
+// The same for a save that is refused: the next one may accept every loss (an agent's allow_data_loss)
+TEST_F(EditedPrefabFileChanged, ASaveRefusedForLostValuesNamesItToo) {
+    const uint32_t sceneId = project->findSceneByPath(MAIN);
+    LoadIssue lost;
+    lost.fate = LoadIssueFate::Dropped;
+    project->getScene(sceneId)->loadReport.issues.push_back(lost);
+    SaveResult outcome = SaveResult::Saved;
+    EXPECT_FALSE(project->saveSceneNow(sceneId, {}, nullptr, DegradedSavePolicy::Refuse, &outcome));
+    EXPECT_EQ(outcome, SaveResult::RefusedDegraded);
+    EXPECT_TRUE(asks());
+    EXPECT_EQ(project->getRefusedPrefabFileSaves(), 1u);
+    EXPECT_EQ(text(ENEMY), theirs);
+}
+
 // The user's answers to the questions the bar asks
 class AnsweringHost : public EditorHost {
 public:

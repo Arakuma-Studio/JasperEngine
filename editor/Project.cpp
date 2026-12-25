@@ -9682,27 +9682,35 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     }
     const diag::BusyScope busy("Saving scene " + sceneProject->name, 120'000);
 
-    // A file that did not load completely is not written over unless the loss was accepted
+    // A file that did not load completely is not written over unless the loss was accepted, nor is one
+    // another program changed since (a background save looked before it became one)
     prepared.ownFile = isSceneSaveGated(sceneProject, path);
-    if (prepared.ownFile && policy == DegradedSavePolicy::Refuse) {
-        Out::warning("Not saved: \"%s\" did not load completely and saving it would remove %zu value(s) this editor could not read. "
-                     "Save Anyway (allow_data_loss) or Save As keeps the original.",
-                     sceneProject->filepath.filename().string().c_str(), sceneProject->loadReport.dropped());
-        if (outcome) {
-            *outcome = SaveResult::RefusedDegraded;
-        }
-        return false;
-    }
-
-    // Nor is one another program changed since (a background save looked before it became one)
+    const bool asks = sceneProject->playState != ScenePlayState::SAVING;
     if (policy == DegradedSavePolicy::Refuse) {
-        if (sceneProject->playState != ScenePlayState::SAVING && refuseSceneFileThatLooksReplaced(*sceneProject, path)) {
+        bool changed = false;
+        if (asks) {
+            changed = prepared.ownFile ? refuseReplacedSceneFile(*sceneProject, path) : refuseSceneFileThatLooksReplaced(*sceneProject, path);
+            changed = refuseChangedAssetFiles(*sceneProject, policy) || changed;
+            // an agent's next call may accept the loss in all of them at once: it hears of each now
+            if (changed || prepared.ownFile) {
+                for (const fs::path& prefab : prefabsSavedWith(sceneProject->id)) refuseReplacedPrefabFile(prefab);
+            }
+        }
+        if (prepared.ownFile) {
+            Out::warning("Not saved: \"%s\" did not load completely and saving it would remove %zu value(s) this editor could not read. "
+                         "Save Anyway (allow_data_loss) or Save As keeps the original.",
+                         sceneProject->filepath.filename().string().c_str(), sceneProject->loadReport.dropped());
+            if (outcome) {
+                *outcome = SaveResult::RefusedDegraded;
+            }
+            return false;
+        }
+        if (changed) {
             return false;
         }
         if (savesOverItsFile(*sceneProject, path)) prepared.writesOver = sceneProject->diskSha1;
-    }
-    if (sceneProject->playState != ScenePlayState::SAVING && refuseChangedAssetFiles(*sceneProject, policy)) {
-        return false;
+    } else if (asks) {
+        refuseChangedAssetFiles(*sceneProject, policy);
     }
 
     if (stopTransientPreviews) {
