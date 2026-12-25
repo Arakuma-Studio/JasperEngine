@@ -57,7 +57,7 @@ namespace {
     public:
         explicit CreatedTilesHook(std::vector<TileCoord> tiles): tiles(std::move(tiles)) {}
 
-        bool needsWorld() const override { return true; }
+        std::span<const TileCoord> madeTiles() const override { return tiles; }
 
         void undo(TerrainMapStore& maps) override {
             TiledMapStore* store = maps.tiled();

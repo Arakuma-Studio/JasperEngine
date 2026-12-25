@@ -13,6 +13,7 @@
 
 #include "math/Vector2.h"
 #include "terrain/TerrainDeterministic.h"
+#include "terrain/world/WorldLattice.h"
 
 #include <cmath>
 #include <cstddef>
@@ -110,8 +111,9 @@ namespace jasperengine::terraincore {
     class TerrainStoreUndoHook {
     public:
         virtual ~TerrainStoreUndoHook() = default;
-        // Whether it changes a World's tiles, so its step waits while the World has no store
-        virtual bool needsWorld() const { return false; }
+        // The World tiles it takes away and puts back: its step waits while the World has no store, and goes
+        // when another program changes one of them
+        virtual std::span<const TileCoord> madeTiles() const { return {}; }
         virtual void undo(TerrainMapStore& store) = 0;
         virtual void redo(TerrainMapStore& store) = 0;
     };

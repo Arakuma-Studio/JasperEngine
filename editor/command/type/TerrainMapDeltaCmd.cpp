@@ -103,7 +103,7 @@ std::string editor::TerrainMapDeltaCmd::refusal() const {
     // T4 R30: a World's maps are its tiles, which only this history writes in the editor
     if (terrain && terrain->world) return std::string();
     // the tiles it made and its large edits go back on the World's store only
-    const bool madeTiles = std::any_of(undoHooks.begin(), undoHooks.end(), [](const auto& hook) { return hook->needsWorld(); });
+    const bool madeTiles = std::any_of(undoHooks.begin(), undoHooks.end(), [](const auto& hook) { return !hook->madeTiles().empty(); });
     if (madeTiles || !largeEdits.empty()) {
         return "The Terrain World this step edited is not running: turn its component on (the Console says why it did not start), then try again.";
     }
@@ -230,7 +230,11 @@ bool editor::TerrainMapDeltaCmd::reachesTile(const terraincore::TiledMapStore& w
             if (!intersect(deltaTileRect(tile.x, tile.y, delta.bounds), reach).empty()) return true;
         }
     }
-    return false;
+    // (a stroke that ended where it began holds the tiles it made and no delta)
+    return std::any_of(undoHooks.begin(), undoHooks.end(), [&](const auto& hook) {
+        const std::span<const terraincore::TileCoord> made = hook->madeTiles();
+        return std::find(made.begin(), made.end(), coord) != made.end();
+    });
 }
 
 std::string editor::TerrainMapDeltaCmd::describe() const {

@@ -119,21 +119,6 @@ namespace {
         return sameTileMap(a.height, b.height) && sameTileMap(a.holes, b.holes) && sameTileMaps(a.blend, b.blend) && sameTileMaps(a.density, b.density);
     }
 
-    // The steps that would put the file's old content, or a stroke on it, over what it has now
-    void dropWorldFileSteps(Project& project, TerrainWorldRuntime& runtime, const fs::path& file, const terraincore::TileCoord* tile) {
-        for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
-            CommandHistory* history = sceneProject->scene == runtime.getScene() ? CommandHandle::find(sceneProject->id) : nullptr;
-            if (!history) continue;
-            history->dropSteps([&](Command& command) {
-                if (const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command)) {
-                    return tile && delta->isOf(runtime.getEntity()) && delta->reachesTile(runtime.store(), *tile);
-                }
-                const std::vector<Command::Touched> touched = command.touchedPaths(false);
-                return std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
-            });
-        }
-    }
-
     // A world of the file and the file's name in its folder
     template<typename F>
     void forEachWorldOfFile(const fs::path& file, F&& fn) {
@@ -161,6 +146,20 @@ namespace {
         return since;
     }
 
+}
+
+void jasperengine::editor::dropWorldFileSteps(Project& project, TerrainWorldRuntime& runtime, const fs::path& file, const terraincore::TileCoord* tile) {
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        CommandHistory* history = sceneProject->scene == runtime.getScene() ? CommandHandle::find(sceneProject->id) : nullptr;
+        if (!history) continue;
+        history->dropSteps([&](Command& command) {
+            if (const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command)) {
+                return tile && delta->isOf(runtime.getEntity()) && delta->reachesTile(runtime.store(), *tile);
+            }
+            const std::vector<Command::Touched> touched = command.touchedPaths(false);
+            return std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
+        });
+    }
 }
 
 terraincore::TileCodec jasperengine::editor::terrainWorldEditorCodec() {
