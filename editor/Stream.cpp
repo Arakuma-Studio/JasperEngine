@@ -5625,6 +5625,7 @@ void editor::Stream::beginSceneProjectEntities(SceneProject* sceneProject, const
     sceneProject->entities.clear();
     sceneProject->selectedEntities.clear();
     sceneProject->missingPrefabs.clear();
+    sceneProject->keptEntityIds.clear();
     sceneProject->prefabRefsChanged = false;
 
     auto entitiesNode = node["entities"];
