@@ -1286,6 +1286,93 @@ TEST_F(SceneSaveWhileEditingTest, EditsOfPlainGameObjectsWhileTheSaveRunsAreNotI
     EXPECT_TRUE(text("Main Scene.scene") == before);
 }
 
+// #1630: a file another program changed without a trace in its size and time (within the tick of the
+// editor's own write) is not read as the save starts, so the save is not refused yet: the worker
+// reads it before it writes, and leaves it. The scene stays unsaved, and the next save is refused at once
+TEST_F(SceneSaveWhileEditingTest, AFileChangedWithoutATraceIsNotWrittenOver) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    HostScope scope(host);
+    const auto save = [&]() {
+        auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+        project->saveScene(id, [result](bool success) { *result = {true, success}; });
+        return result;
+    };
+    const auto first = save();
+    ASSERT_TRUE(host.runUntil(first->first));
+    ASSERT_TRUE(first->second);
+
+    const fs::path file = dir.path() / "Main Scene.scene";
+    std::string others = text("Main Scene.scene");
+    const size_t name = others.find("Main Scene");
+    ASSERT_NE(name, std::string::npos);
+    others[name] = 'm';
+    const auto time = fs::last_write_time(file);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << others;
+    }
+    fs::last_write_time(file, time);
+    ASSERT_EQ(text("Main Scene.scene"), others);
+
+    saved = project->getScene(id);
+    saved->isModified = true;
+    const uint64_t refused = project->getRefusedChangedSaves();
+    const auto second = save();
+    EXPECT_FALSE(second->first) << "not read on the main thread";
+    ASSERT_TRUE(host.runUntil(second->first)) << "the save ended";
+    EXPECT_FALSE(second->second);
+    EXPECT_EQ(text("Main Scene.scene"), others) << "the other program's file is left";
+    EXPECT_EQ(project->getRefusedChangedSaves(), refused + 1);
+    EXPECT_TRUE(HotReloadService::get().hasExternalChange(id)) << "the Scene view's bar asks";
+    EXPECT_TRUE(project->getScene(id)->isModified);
+    EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
+    EXPECT_TRUE(host.alerts.empty());
+
+    const auto third = save();
+    EXPECT_TRUE(third->first && !third->second) << "refused at once";
+    EXPECT_EQ(text("Main Scene.scene"), others);
+    // Keep Mine
+    project->keepSceneFile(id);
+    const auto fourth = save();
+    ASSERT_TRUE(host.runUntil(fourth->first));
+    EXPECT_TRUE(fourth->second);
+    EXPECT_NE(text("Main Scene.scene"), others);
+}
+
+// ...and one it changes while the save waits for the disk is left too; other line endings are no change
+TEST_F(SceneSaveWhileEditingTest, AFileChangedWhileTheSaveWaitsForTheDiskIsNotWrittenOver) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    const std::string own = text("Main Scene.scene");
+    HostScope scope(host);
+    const auto saveAsTheFileBecomes = [&](const std::string& bytes) {
+        std::promise<void> release;
+        std::shared_future<void> released = release.get_future().share();
+        auto earlier = jobs::system().ioWriteChannel().submit([released]() { released.wait(); });
+        auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+        project->saveSceneToPathAsync(id, project->getScene(id)->filepath, [result](bool success) { *result = {true, success}; });
+        dir.write("Main Scene.scene", bytes);
+        release.set_value();
+        earlier.wait();
+        EXPECT_TRUE(host.runUntil(result->first)) << "the save ended";
+        return result->second;
+    };
+    std::string crlf;
+    for (const char c : own) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    EXPECT_TRUE(saveAsTheFileBecomes(crlf));
+    EXPECT_EQ(text("Main Scene.scene"), crlf) << "the same scene, with the line endings the file has";
+    const std::string others = own + "# another program's\n";
+    EXPECT_FALSE(saveAsTheFileBecomes(others));
+    EXPECT_EQ(text("Main Scene.scene"), others);
+    EXPECT_TRUE(HotReloadService::get().hasExternalChange(id));
+}
+
 // A save that cannot make the file (an encode that would lose a GameObject) writes nothing, tells
 // the person why, and leaves the scene to save again
 TEST_F(SceneSaveWhileEditingTest, ASaveThatCannotMakeTheFileSaysSoAndWritesNothing) {

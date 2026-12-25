@@ -6017,6 +6017,7 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
         loadReport.documentPath = FileUtils::pathToUtf8(shownPath.empty() ? fullPath : shownPath);
         // a crash backup of this file: restored, discarded or kept (R17-R19)
         std::string restoredBytes;
+        const assetio::ReadStamp diskStamp = assetio::stampOf(fullPath);
         const bool restoring = loadSceneData && opened && !shownPath.empty() && resolveSceneRecovery(shownPath.lexically_normal(), restoredBytes);
         std::unique_ptr<ScopedLoadReport> reportScope = std::make_unique<ScopedLoadReport>(loadReport);
         DocumentFile document = restoring ? DocumentFiles::fromBytes(std::move(restoredBytes), loadReport.documentPath, DocumentKind::Scene) :
@@ -6072,6 +6073,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
         const uint32_t knownId = isNewScene ? NULL_PROJECT_SCENE : targetScene->id;
         Stream::decodeSceneProject(targetScene, sceneNode, loadSceneData);
         targetScene->diskSha1 = diskSha1;
+        // (a file changed since: another stamp, so the save reads it)
+        targetScene->diskStamp = diskStamp;
         // before anything files the scene under its id (selection, dock, linked materials)
         if (knownId != NULL_PROJECT_SCENE) {
             targetScene->id = knownId;
@@ -9417,7 +9420,9 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
     refusedSaves.erase(sceneId);
     if (!sceneProject->filepath.empty()) {
         // (first: Reload may bring the whole file)
-        if (refuseReplacedSceneFile(*sceneProject, sceneProject->filepath)) {
+        // (Save Anyway's worker does not ask: the file is read here)
+        if (isSceneSaveGated(sceneProject) ? refuseReplacedSceneFile(*sceneProject, sceneProject->filepath) :
+                                             refuseSceneFileThatLooksReplaced(*sceneProject, sceneProject->filepath)) {
             refusedSaves.insert(sceneId);
             if (callback) callback(false);
             return;
@@ -9521,7 +9526,10 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
 }
 
 bool editor::Project::isFileAsRead(const fs::path& path, const std::string& read) const {
-    const fs::path file = getProjectPath() / path;
+    return isFileAsReadAt(getProjectPath() / path, read);
+}
+
+bool editor::Project::isFileAsReadAt(const fs::path& file, const std::string& read) {
     std::string bytes;
     std::error_code ec;
     if (read.empty() || !fs::is_regular_file(file, ec) || !DocumentFiles::readBytes(file, bytes)) {
@@ -9553,17 +9561,39 @@ bool editor::Project::isSceneFileReplaced(const SceneProject& sceneProject) cons
            fs::is_regular_file(getProjectPath() / sceneProject.filepath, ec) && !isSceneFileAsRead(sceneProject);
 }
 
+bool editor::Project::savesOverItsFile(const SceneProject& sceneProject, const fs::path& path) const {
+    return (getProjectPath() / path).lexically_normal() == (getProjectPath() / sceneProject.filepath).lexically_normal();
+}
+
 bool editor::Project::refuseReplacedSceneFile(const SceneProject& sceneProject, const fs::path& path) {
     // (Save As writes another file)
-    if ((getProjectPath() / path).lexically_normal() != (getProjectPath() / sceneProject.filepath).lexically_normal() ||
-            !isSceneFileReplaced(sceneProject)) {
+    if (!savesOverItsFile(sceneProject, path) || !isSceneFileReplaced(sceneProject)) {
         return false;
     }
+    refuseSceneSave(sceneProject);
+    return true;
+}
+
+bool editor::Project::refuseSceneFileThatLooksReplaced(SceneProject& sceneProject, const fs::path& path) {
+    if (!savesOverItsFile(sceneProject, path)) {
+        return false;
+    }
+    const assetio::ReadStamp stamp = assetio::stampOf(getProjectPath() / sceneProject.filepath);
+    if (stamp.exists && stamp == sceneProject.diskStamp) {
+        return false;
+    }
+    if (refuseReplacedSceneFile(sceneProject, path)) {
+        return true;
+    }
+    sceneProject.diskStamp = stamp;
+    return false;
+}
+
+void editor::Project::refuseSceneSave(const SceneProject& sceneProject) {
     HotReloadService::get().noteExternalChange(sceneProject.id);
     refusedChangedSaves++;
     Out::warning("Scene \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
                  sceneProject.filepath.generic_string().c_str());
-    return true;
 }
 
 void editor::Project::keepSceneFile(uint32_t sceneId) {
@@ -9578,6 +9608,12 @@ struct editor::Project::PreparedSceneSave {
     fs::path previousPath;
     // the file is the one that did not load completely (its load report's drops go with this write)
     bool ownFile = false;
+    // the SHA-1 the file has to have still when the worker writes over it (SceneProject::diskSha1),
+    // empty when it is not asked; `replaced`: another program changed it, and nothing was written
+    std::string writesOver;
+    bool replaced = false;
+    // the file as this write left it
+    assetio::ReadStamp stamp;
     Guid guid;
     // the scene as the file will hold it, encoded on the main thread; it shares no node with the live
     // scene, so a background save's worker makes the text (over half of a large scene's save, #1456)
@@ -9732,7 +9768,14 @@ void editor::Project::writePreparedScene(PreparedSceneSave& prepared) {
         // a file of a Windows checkout keeps its \r\n (what is hashed is what is on disk)
         prepared.text = FileUtils::withLineEndings(prepared.fullPath, DocumentFiles::text(prepared.root));
         prepared.root.reset();
+        std::error_code ec;
+        // (one that is gone is written again)
+        if (!prepared.writesOver.empty() && fs::is_regular_file(prepared.fullPath, ec) && !isFileAsReadAt(prepared.fullPath, prepared.writesOver)) {
+            prepared.replaced = true;
+            return;
+        }
         prepared.written = DocumentFiles::write(prepared.fullPath, prepared.text);
+        prepared.stamp = assetio::stampOf(prepared.fullPath);
     } catch (const std::exception& e) {
         // (finishSceneSave reports it: a scene never stays saving)
         prepared.written.error = io::WriteError::WriteTemp;
@@ -9768,6 +9811,7 @@ bool editor::Project::finishSceneSave(SceneProject* sceneProject, const Prepared
             assetIndex.updateReferrer(relPath.generic_string());
         }
         sceneProject->diskSha1 = prepared.sha1.empty() ? DocumentFiles::sha1(prepared.text) : prepared.sha1;
+        sceneProject->diskStamp = prepared.stamp;
         const size_t lost = sceneProject->loadReport.dropped();
         if (lost > 0) {
             if (prepared.ownFile) {
@@ -11045,7 +11089,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
         return;
     }
 
-    if (policy == DegradedSavePolicy::Refuse && refuseReplacedSceneFile(*sceneProject, path)) {
+    if (policy == DegradedSavePolicy::Refuse && refuseSceneFileThatLooksReplaced(*sceneProject, path)) {
         if (callback) callback(false);
         return;
     }
@@ -11077,6 +11121,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     // The worker makes the text of that and writes it: an edit made meanwhile is the next save's
     const std::string oldFilepath = sceneProject->filepath.string();
     auto prepared = std::make_shared<PreparedSceneSave>();
+    if (policy == DegradedSavePolicy::Refuse && savesOverItsFile(*sceneProject, path)) prepared->writesOver = sceneProject->diskSha1;
     bool ready = false;
     try {
         ready = prepareSceneSave(sceneProject, path, false, policy, nullptr, *prepared);
@@ -11114,7 +11159,7 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
             }
             if (testDelayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(testDelayMs));
             writePreparedScene(*prepared);
-            if (prepared->written.ok()) {
+            if (prepared->written.ok() && !prepared->replaced) {
                 prepared->sha1 = DocumentFiles::sha1(prepared->text);
                 try {
                     prepared->references = assetIndex.readFile(prepared->relPath.generic_string(), AssetType::Scene, prepared->guid);
@@ -11128,7 +11173,11 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
         editor::getEditorHost().enqueueMainThreadTask([this, sceneId, prepared, oldFilepath, callback = std::move(callback)]() mutable {
             bool success = false;
             try {
-                if (SceneProject* sceneProject = getScene(sceneId)) {
+                if (SceneProject* sceneProject = getScene(sceneId); sceneProject && prepared->replaced) {
+                    sceneProject->diskStamp = {};   // the next save reads it at once
+                    refusedSaves.insert(sceneId);
+                    refuseSceneSave(*sceneProject);
+                } else if (sceneProject) {
                     success = finishSceneSave(sceneProject, *prepared, nullptr);
                     if (success) {
                         afterSceneFileWritten(sceneProject, oldFilepath, prepared->fullPath, false);
