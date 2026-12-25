@@ -10,11 +10,8 @@
 #pragma once
 
 #include "Project.h"
-#include "Out.h"
-#include "PrefabImportTemplates.h"
-#include "util/WorldTransforms.h"
 
-#include <exception>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -22,34 +19,14 @@ namespace jasperengine::editor {
 
     class Project::PrefabReimportBatch {
     public:
-        PrefabReimportBatch(Project& project, SceneProject* sceneProject)
-            : project(project), sceneProject(sceneProject), previous(project.reimportBatch), order(sceneProject->entities),
-              worldTransforms(sceneProject->scene), useTemplates(templates) {
-            project.reimportBatch = this;
-        }
-
-        ~PrefabReimportBatch() {
-            project.reimportBatch = previous;
-            // (an exception out of a destructor ends the editor: a path a script names that is no valid
-            // text throws on Windows)
-            try {
-                project.placeReimported(sceneProject, order);
-                project.updateScenePrefabs(sceneProject);
-            } catch (const std::exception& e) {
-                Out::error("Scene \"%s\": the list of the prefabs it uses is not up to date: %s", sceneProject->name.c_str(), e.what());
-            }
-        }
+        PrefabReimportBatch(Project& project, SceneProject* sceneProject);
+        ~PrefabReimportBatch();
 
         PrefabReimportBatch(const PrefabReimportBatch&) = delete;
         PrefabReimportBatch& operator=(const PrefabReimportBatch&) = delete;
 
         // `batch` is this scene's: the one of the scene before ends
-        static void of(std::optional<PrefabReimportBatch>& batch, Project& project, SceneProject* sceneProject) {
-            if (!batch || batch->sceneProject != sceneProject) {
-                batch.reset();
-                batch.emplace(project, sceneProject);
-            }
-        }
+        static void of(std::optional<PrefabReimportBatch>& batch, Project& project, SceneProject* sceneProject);
 
         bool holds(const SceneProject* scene) const { return sceneProject == scene; }
 
@@ -58,9 +35,9 @@ namespace jasperengine::editor {
         SceneProject* sceneProject;
         PrefabReimportBatch* previous;
         const std::vector<Entity> order;   // the list before the first one
-        WorldTransformScope worldTransforms;
-        PrefabImportTemplates templates;
-        PrefabImportTemplates::Use useTemplates;
+        // (apart: their headers bring the Transform to every source that uses a batch)
+        struct Shared;
+        std::unique_ptr<Shared> shared;
     };
 
 }

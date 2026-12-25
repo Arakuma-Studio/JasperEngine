@@ -29,15 +29,50 @@
 #include <cstdlib>
 
 #include <algorithm>
+#include <exception>
 #include <functional>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
 
 using namespace jasperengine;
+
+struct editor::Project::PrefabReimportBatch::Shared {
+    WorldTransformScope worldTransforms;
+    PrefabImportTemplates templates;
+    PrefabImportTemplates::Use useTemplates{templates};
+
+    explicit Shared(Scene* scene): worldTransforms(scene) {}
+};
+
+editor::Project::PrefabReimportBatch::PrefabReimportBatch(Project& project, SceneProject* sceneProject)
+    : project(project), sceneProject(sceneProject), previous(project.reimportBatch), order(sceneProject->entities),
+      shared(std::make_unique<Shared>(sceneProject->scene)) {
+    project.reimportBatch = this;
+}
+
+editor::Project::PrefabReimportBatch::~PrefabReimportBatch() {
+    project.reimportBatch = previous;
+    // (an exception out of a destructor ends the editor: a path a script names that is no valid text
+    // throws on Windows)
+    try {
+        project.placeReimported(sceneProject, order);
+        project.updateScenePrefabs(sceneProject);
+    } catch (const std::exception& e) {
+        Out::error("Scene \"%s\": the list of the prefabs it uses is not up to date: %s", sceneProject->name.c_str(), e.what());
+    }
+}
+
+void editor::Project::PrefabReimportBatch::of(std::optional<PrefabReimportBatch>& batch, Project& project, SceneProject* sceneProject) {
+    if (!batch || batch->sceneProject != sceneProject) {
+        batch.reset();
+        batch.emplace(project, sceneProject);
+    }
+}
 
 void editor::Project::updateScenePrefabs(SceneProject* sceneProject) {
     if (!sceneProject || (reimportBatch && reimportBatch->holds(sceneProject))) {
