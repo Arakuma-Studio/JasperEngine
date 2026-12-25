@@ -1249,6 +1249,43 @@ TEST_F(SceneSaveWhileEditingTest, AnEditWhileTheSaveWaitsForTheDiskIsNotInTheFil
     EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
 }
 
+// #1456: the worker makes the nodes of the GameObjects of plain values, from copies: edits of those
+// GameObjects while it does are the next save's (under ThreadSanitizer: it reads nothing of the scene)
+TEST_F(SceneSaveWhileEditingTest, EditsOfPlainGameObjectsWhileTheSaveRunsAreNotInTheFile) {
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    std::vector<Entity> plain;
+    for (int i = 0; i < 2000; i++) {
+        plain.push_back(saved->scene->createUserEntity());
+        saved->scene->setEntityName(plain.back(), "Plain" + std::to_string(i));
+        saved->scene->addComponent<Transform>(plain.back(), Transform());
+        saved->entities.push_back(plain.back());
+    }
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    const std::string before = text("Main Scene.scene");
+
+    HostScope scope(host);
+    auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+    project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    int rounds = 0;
+    while (!result->first && std::chrono::steady_clock::now() < deadline) {
+        rounds++;
+        for (const Entity entity : plain) {
+            saved->scene->getComponent<Transform>(entity).position = Vector3(static_cast<float>(rounds), 0, 0);
+            saved->scene->setEntityName(entity, "Edited" + std::to_string(rounds));
+            saved->scene->setEntityTag(entity, "Edited");
+        }
+        host.processMainThreadTasks();
+    }
+    ASSERT_TRUE(result->first) << "the save ended";
+    EXPECT_TRUE(result->second);
+    EXPECT_GT(rounds, 0);
+    EXPECT_TRUE(text("Main Scene.scene") == before);
+}
+
 // A save that cannot make the file (an encode that would lose a GameObject) writes nothing, tells
 // the person why, and leaves the scene to save again
 TEST_F(SceneSaveWhileEditingTest, ASaveThatCannotMakeTheFileSaysSoAndWritesNothing) {

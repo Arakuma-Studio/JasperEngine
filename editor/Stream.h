@@ -382,6 +382,7 @@ namespace jasperengine::editor {
 
         // GameObject state next to the name: active, tag and layer
         static void encodeEntityState(YAML::Node& entityNode, const Entity entity, const EntityRegistry* registry);
+        static void encodeEntityState(YAML::Node& entityNode, bool active, const std::string& tag, int layer);
         static void decodeEntityState(Entity entity, EntityRegistry* registry, const YAML::Node& entityNode);
 
         // An instance's data relative to its prefab from a node holding it: an instance root
@@ -478,7 +479,9 @@ namespace jasperengine::editor {
         // Throws std::runtime_error, and writes nothing, when the encode would leave out a GameObject
         // of the scene (SavedEntitiesCheck): a save, an autosave, a Play snapshot never lose one in
         // silence (docs/data-safety.md)
-        static YAML::Node encodeSceneProject(const Project* project, const SceneProject* sceneProject);
+        // With `later`, the GameObjects it takes are empty nodes until its encode()
+        class PlainObjects;
+        static YAML::Node encodeSceneProject(const Project* project, const SceneProject* sceneProject, PlainObjects* later = nullptr);
         // The document Stop restores: with what a frame computes that a file leaves out (the world
         // bounds Stop puts back on the Meshes it keeps instead of decoding them, keepSameMeshes)
         static YAML::Node encodePlaySnapshot(const Project* project, const SceneProject* sceneProject);
@@ -488,6 +491,33 @@ namespace jasperengine::editor {
         class IncompleteSave : public std::runtime_error {
         public:
             using std::runtime_error::runtime_error;
+        };
+
+        // A scene's GameObjects that are plain values, copied as the scene is encoded for the save's
+        // worker to make their nodes (#1456). The copies are all it reads: never the scene, its registry
+        // or the project, which the main thread goes on editing. Plain is a Transform and nothing else,
+        // no prefab's member, with nothing kept that this editor could not read: any other component
+        // stays with the main thread until its encode is known to read its own values alone (a Script's
+        // paths, a Mesh's owning model, a Text's UI and a joint's bodies read more). The scene's node is
+        // whole only after encode()
+        class PlainObjects {
+        public:
+            PlainObjects();
+            ~PlainObjects();
+            PlainObjects(const PlainObjects&) = delete;
+            PlainObjects& operator=(const PlainObjects&) = delete;
+
+            size_t size() const;
+            // makes the nodes, on any thread, once
+            void encode();
+
+        private:
+            friend class Stream;
+            struct Object;
+            std::vector<Object> objects;
+
+            // takes a plain GameObject: its node, empty until encode()
+            bool take(Entity entity, const EntityRegistry* registry, YAML::Node& node);
         };
 
         // Is a scene's (or prefab stage's) encode complete? While one lives, the encodes made on its
