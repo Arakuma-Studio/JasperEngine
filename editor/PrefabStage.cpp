@@ -768,8 +768,9 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
     HotReloadService& reloads = HotReloadService::get();
     if (policy == DegradedSavePolicy::Refuse && (reloads.hasExternalChange(sceneId) ||
-            (prefabFileDiffers(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
+            (prefabFileReplaced(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
         reloads.noteExternalChange(sceneId);
+        refusedChangedSaves++;
         if (const Prefab* prefab = getPrefab(path); prefab && prefab->isModified) {
             replacedPrefabs.insert(path);
         } else if (prefab && !isAnyScenePlaying()) {
@@ -1217,7 +1218,7 @@ void editor::Project::updatePrefabStages(bool userEditing) {
                         Out::warning("Prefab \"%s\" changed outside Prefab Mode: saving the stage writes its own version over that",
                             stage.assetPath.generic_string().c_str());
                     }
-                } else if (HotReloadService::get().hasExternalChange(sceneId) && !prefabFileDiffers(stage.assetPath)) {
+                } else if (HotReloadService::get().hasExternalChange(sceneId) && !prefabFileReplaced(stage.assetPath)) {
                     // Written with what the stage came from (a branch switched there and back): nothing to ask.
                     // (a file that could not be read leaves the asset equal too, and differs)
                     HotReloadService::get().clearExternalChange(sceneId);

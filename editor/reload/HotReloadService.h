@@ -151,7 +151,7 @@ namespace jasperengine::editor {
         // the file did not load, the open copy then stays
         bool reloadFromDiskNow(uint32_t sceneId, std::string& error);
         void keepMine(uint32_t sceneId);
-        // a save of a prefab stage found its file changed (nothing watches the files, or not yet)
+        // a save of a scene or prefab stage found its file changed (nothing watches the files, or not yet)
         void noteExternalChange(uint32_t sceneId) { externallyChangedScenes.insert(sceneId); }
         // the stage and its file are the same again: nothing to choose
         void clearExternalChange(uint32_t sceneId) { externallyChangedScenes.erase(sceneId); }

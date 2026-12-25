@@ -387,11 +387,11 @@ void openSceneTool(const CallPtr& call) {
                     std::string reloadError;
                     if (unsavedEdits && unsaved == UnsavedChoice::Save) {
                         for (const fs::path& prefab : prefabs) project->keepPrefabFile(prefab);
+                        HotReloadService::get().keepMine(knownId);
                         if (!project->saveSceneNow(knownId, {}, &reloadError)) {
                             call->fail("Saving the open copy failed: " + reloadError);
                             return;
                         }
-                        HotReloadService::get().keepMine(knownId);
                         reloadNote = " It had changed on disk: saved the open copy over the file.";
                         diskChange = "saved_over";
                     } else {
@@ -592,7 +592,7 @@ void saveSceneTool(const CallPtr& call) {
             for (SceneProject* scene : project->getScenesAndPrefabStages()) {
                 if (!scene->scene || scene->filepath.empty() || scene->diskSha1.empty() || !readOlderFile(*scene) ||
                     project->hasSceneUnsavedChanges(scene->id)) continue;
-                if (DocumentFiles::fileSha1(project->getProjectPath() / scene->filepath) != scene->diskSha1) replaced.push_back(scene->id);
+                if (!project->isSceneFileAsRead(*scene)) replaced.push_back(scene->id);
             }
             for (const uint32_t id : replaced) {
                 const std::string name = project->getScene(id)->name;

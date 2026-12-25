@@ -64,6 +64,10 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
             PrefabStage* stage = ctx.project.getPrefabStage(sceneProject->id);
             const fs::path& file = stage ? stage->assetPath : sceneProject->filepath;
             if (!sceneProject->scene || file.empty() || rel(ctx.project, file) != relative) continue;
+            if (!stage && ctx.project.isSceneFileAsRead(*sceneProject)) {
+                scenes.erase(sceneProject->id); // (a branch switched there and back)
+                continue;
+            }
             scenes.insert(sceneProject->id);
             if (stage) {
                 // one without changes takes the file in the next frame, and nothing is asked
@@ -74,9 +78,9 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
                                            "editor tools instead.");
                 continue;
             }
-            ctx.result.notes.push_back(relative + " changed on disk but the editor has it open: its copy wins and is written back on "
-                                       "the next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and "
-                                       "prefabs with the editor tools instead.");
+            ctx.result.notes.push_back(relative + " changed on disk but the editor has its old copy open, and does not save that over the "
+                                       "file: open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs with the "
+                                       "editor tools instead.");
         }
     }
 }

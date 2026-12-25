@@ -7,6 +7,7 @@
 
 #include "organisation/AssetLabels.h"
 #include "Project.h"
+#include "command/type/RenameFileCmd.h"
 #include "organisation/LabelOperations.h"
 #include "organisation/OrganisationCommands.h"
 #include "organisation/OrganisationTestProject.h"
@@ -127,7 +128,7 @@ TEST_F(AssetLabelsProjectTest, SavingAnOpenSceneKeepsItsLabels) {
         if (candidate.scene && candidate.name == "Main Scene") scene = &candidate;
     }
     ASSERT_NE(scene, nullptr);
-    const std::string relative = project->normalizeToProjectRelative(scene->filepath).generic_string();
+    std::string relative = project->normalizeToProjectRelative(scene->filepath).generic_string();
     const Guid guid = guidOf(relative);
     ASSERT_FALSE(guid.isNull()) << relative;
     scene->isModified = false;
@@ -136,10 +137,48 @@ TEST_F(AssetLabelsProjectTest, SavingAnOpenSceneKeepsItsLabels) {
     EXPECT_FALSE(scene->isModified);
     EXPECT_EQ(AssetLabels::readInFileLabels(text(relative)), std::vector<std::string>{"Level"});
 
+    // also when the file has another name by then
+    ASSERT_TRUE(history().addCommand(new RenameFileCmd(project.get(), fs::path(relative).filename().string(), "Renamed.scene",
+                                                       (dir.path() / relative).parent_path().string())));
+    relative = project->normalizeToProjectRelative(scene->filepath).generic_string();
+    ASSERT_EQ(fs::path(relative).filename(), "Renamed.scene");
     scene->isModified = true;
     std::string error;
     ASSERT_TRUE(project->saveSceneNow(scene->id, {}, &error)) << error;
     EXPECT_EQ(AssetLabels::readInFileLabels(text(relative)), std::vector<std::string>{"Level"});
+
+    // written into what another program left there, they do not make that the editor's (#1599)
+    const std::string theirs = text(relative) + "# edited outside\n";
+    dir.write(relative, theirs);
+    ASSERT_TRUE(history().addCommand(new SetAssetLabelsCmd(project.get(), "Set Asset Labels", {{guid, {"Level"}}}, {{guid, {"Boss"}}})));
+    scene->isModified = true;
+    EXPECT_FALSE(project->saveSceneNow(scene->id));
+    EXPECT_EQ(AssetLabels::readInFileLabels(text(relative)), std::vector<std::string>{"Boss"});
+}
+
+TEST_F(AssetLabelsProjectTest, SavingAPrefabWithChangesKeepsItsLabels) {
+    const char* path = "prefabs/Enemy.prefab";
+    Prefab* enemy = project->loadPrefabAsset(path);
+    ASSERT_NE(enemy, nullptr);
+    enemy->isModified = true;
+    const Guid guid = guidOf(path);
+    ASSERT_TRUE(history().addCommand(new SetAssetLabelsCmd(project.get(), "Set Asset Labels", {{guid, {}}}, {{guid, {"Boss"}}})));
+    project->refreshAssetDatabase(true);
+    EXPECT_TRUE(project->getReplacedPrefabs().empty()) << "the labels are the editor's: nothing to ask";
+    EXPECT_EQ(project->savePrefabToDisk(path), SaveResult::Saved);
+    EXPECT_EQ(AssetLabels::readInFileLabels(text(path)), std::vector<std::string>{"Boss"});
+
+    // nor are other line endings alone: the save keeps them
+    std::string crlf;
+    for (const char c : text(path)) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    dir.write(path, crlf);
+    enemy = project->getPrefab(path);
+    ASSERT_NE(enemy, nullptr);
+    enemy->isModified = true;
+    project->refreshAssetDatabase(true);
+    EXPECT_TRUE(project->getReplacedPrefabs().empty());
+    EXPECT_EQ(project->savePrefabToDisk(path), SaveResult::Saved);
+    EXPECT_NE(text(path).find("\r\n"), std::string::npos);
 }
 
 TEST_F(AssetLabelsProjectTest, RenameDeleteAndColorAreOneStepEach) {

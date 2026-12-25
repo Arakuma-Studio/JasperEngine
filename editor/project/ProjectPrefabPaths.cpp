@@ -350,7 +350,7 @@ void editor::Project::applyAssetChanges(const std::vector<AssetDatabase::Change>
             continue;
         }
         if (prefab->isModified) {
-            if (prefabFileDiffers(change.path)) {
+            if (prefabFileReplaced(change.path)) {
                 replacedPrefabs.insert(change.path);
                 Out::warning("Prefab \"%s\" changed on disk but has unsaved changes in the editor: choose Reload or Keep Mine in the "
                     "Scene view. Until then it is not saved.", change.path.string().c_str());
@@ -823,6 +823,10 @@ bool editor::Project::prefabFileDiffers(const std::filesystem::path& filepath) c
     return DocumentFiles::fileSha1(getProjectPath() / filepath) != prefab->diskSha1;
 }
 
+bool editor::Project::prefabFileReplaced(const std::filesystem::path& filepath) const {
+    return prefabFileDiffers(filepath) && !isFileAsRead(filepath, getPrefab(filepath)->diskSha1);
+}
+
 bool editor::Project::readPrefabIfChanged(const std::filesystem::path& filepath) {
     if (!prefabFileDiffers(filepath)) {
         return true;
@@ -940,7 +944,7 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
     }
     // another program wrote the file since this session read or wrote it: this save does not replace
     // what the user has not seen (a file that is gone is written again)
-    if (policy == DegradedSavePolicy::Refuse && prefab->isModified && prefabFileDiffers(filepath) &&
+    if (policy == DegradedSavePolicy::Refuse && prefab->isModified && prefabFileReplaced(filepath) &&
             !DocumentFiles::fileSha1(getProjectPath() / filepath).empty()) {
         replacedPrefabs.insert(filepath);
         refusedPrefabFileSaves++;
