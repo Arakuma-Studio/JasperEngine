@@ -38,6 +38,7 @@ namespace jasperengine::editor {
         const std::string& agentNotice() const { return notice; }
 
     private:
+        friend struct ChangedOnDiskTestAccess;
         std::string selected;
         // Add Build Profile
         char newName[65] = {};

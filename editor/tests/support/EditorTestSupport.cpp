@@ -130,6 +130,10 @@ void editor::test::closeProject(Project& project) {
     for (SceneProject& scene : project.getScenes())
         CommandHandle::remove(scene.id);
     project.releaseScenes();
+    // it is destroyed next: nothing is left for the test's end or the binary's
+    project.getAssetDatabase().waitForBackgroundWork();
+    std::erase(projectsToRelease(), &project);
+    std::erase(projectsOfTheTest(), &project);
 }
 
 double editor::test::perfSlack() {

@@ -1551,6 +1551,7 @@ namespace jasperengine::editor{
         using MaterialLinkKey = std::tuple<uint32_t, Entity, unsigned int>;
         struct MaterialLinkEntry {
             std::string filePath;
+            std::string fileSha1;   // the version of the file the submesh shows, "" no file
         };
 
         std::filesystem::path projectPath;
@@ -3264,8 +3265,9 @@ namespace jasperengine::editor{
         // before an edit made while playing)
         void reapplyLinkedMaterialFiles();
         // `relativePath` was read again: every submesh linked to it takes `material`, in the open
-        // scenes, the loaded prefab assets and their Prefab Mode stages (S98 REQ-29)
-        void applyLinkedMaterialFile(const std::string& relativePath, const Material& material);
+        // scenes, the loaded prefab assets and their Prefab Mode stages (S98 REQ-29).
+        // `inFile` false: an edit shown before the file has it
+        void applyLinkedMaterialFile(const std::string& relativePath, const Material& material, bool inFile = true);
         // Each submesh of `registry` that names a .material file (Material::name, S04 deviation 1)
         // takes the file's current values, as a scene's do when it opens: a prefab follows its
         // linked materials wherever it is read (Prefab Mode, instances, Play's templates, the cook
@@ -3331,9 +3333,14 @@ namespace jasperengine::editor{
 
         //=== Linked Material part ===
 
-        void linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath);
+        // `version`: the sha1 of the file the submesh's material was read from, "" as the file is now
+        void linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath,
+                              const std::string& version = {});
         bool isMaterialFileLinked(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const;
         std::string getMaterialFilePath(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const;
+        // The sha1 of the version of `filePath` the submesh was last read from or written to: an edit
+        // of it writes over no other. A submesh not linked to it: the file as it is now
+        std::string getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath) const;
         void unlinkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex);
         void unlinkAllMaterialFiles(uint32_t sceneId, Entity entity);
         void unlinkAllMaterialFiles(uint32_t sceneId);

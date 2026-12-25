@@ -576,6 +576,11 @@ void editor::PaletteWindow::applyStaged() {
 
 bool editor::PaletteWindow::writePalette(const pxc::Palette& next, const std::string& what, const std::string& mergeKey) {
     if (!editable()) return false;
+    if (pwh::readText(file) != fileText) {
+        reload(true);
+        setNotice("The palette changed on disk: it was read again, make the edit again", true);
+        return false;
+    }
     const std::string text = pxc::PaletteCodec::write(next);
     std::string error;
     if (!writeFiles(project, {{file, text}}, stepName(what), mergeKey, error)) {

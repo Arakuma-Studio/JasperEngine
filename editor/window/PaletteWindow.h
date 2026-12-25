@@ -107,6 +107,7 @@ namespace jasperengine::editor {
         void showUsage(const std::filesystem::path& palette, const std::filesystem::path& texture);
 
     private:
+        friend struct ChangedOnDiskTestAccess;
         Project* project;
         ProjectWindow* projectWindow;
         ApplyPaletteDialog* applyDialog;

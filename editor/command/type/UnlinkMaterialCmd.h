@@ -29,6 +29,7 @@ namespace jasperengine::editor{
         struct EntityData {
             Material oldMaterial;
             std::string linkedFilePath;
+            std::string linkedVersion;   // Project::getMaterialFileVersion
             uint64_t oldOverrideFields = 0;
         };
         std::map<Entity, EntityData> entities;

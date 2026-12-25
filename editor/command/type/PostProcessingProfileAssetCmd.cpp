@@ -87,7 +87,24 @@ bool editor::PostProcessingProfileAssetCmd::apply(const std::string& text, bool 
 }
 
 bool editor::PostProcessingProfileAssetCmd::execute() {
-    return apply(after, false);
+    // an edit is of the profile as the editor read it: a file another program changed since is read
+    // again and not written over
+    if (!executed && !before.empty()) {
+        const auto canonical = [](const std::string& text) {
+            PostProcessingProfileData data;
+            return PostProcessingProfileIO::parse(text, data) ? PostProcessingProfileIO::write(data) : std::string();
+        };
+        if (!DocumentFiles::holds(file(), before, canonical)) {
+            problem = path + " changed on disk: it was read again, make the edit again";
+            Out::warning("%s", problem.c_str());
+            postprofiles::profileChanged(*project, path);
+            return false;
+        }
+    }
+    problem.clear();
+    if (!apply(after, false)) return false;
+    executed = true;
+    return true;
 }
 
 void editor::PostProcessingProfileAssetCmd::undo() {
@@ -100,6 +117,8 @@ bool editor::PostProcessingProfileAssetCmd::mergeWith(Command* olderCommand) {
     if (!older || older->project != project || older->path != path || older->before.empty() || before.empty()) {
         return false;
     }
+    // another program changed the file between the two: undoing one step must not take that back too
+    if (older->after != before) return false;
     before = older->before;
     return true;
 }

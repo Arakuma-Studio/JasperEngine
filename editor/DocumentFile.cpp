@@ -27,6 +27,13 @@ bool DocumentFiles::readBytes(const fs::path& path, std::string& bytes) {
     return !in.bad();
 }
 
+bool DocumentFiles::holds(const fs::path& path, const std::string& text, const std::function<std::string(const std::string&)>& canonical) {
+    std::string bytes;
+    if (!readBytes(path, bytes))
+        return false;
+    return bytes == text || canonical(bytes) == text;
+}
+
 YAML::Node DocumentFiles::parse(const std::string& bytes, const std::string& displayPath) {
     try {
         return YAML::Load(bytes);

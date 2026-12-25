@@ -222,6 +222,7 @@ namespace jasperengine::editor{
             Entity entity = NULL_ENTITY;
             unsigned int submesh = 0;
             std::string file;
+            std::string version = {};   // Project::getMaterialFileVersion
         };
         std::vector<MaterialLink> linksBefore;
         std::vector<MaterialLink> droppedLinks;

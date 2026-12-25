@@ -239,7 +239,8 @@ void TilesetEditorWindow::reload() {
     }
     std::vector<TilesetProblem> problems;
     TilesetData parsed;
-    if (!tileset::parse(tileseteditor::readFile(file), parsed, problems)) {
+    fileText = tileseteditor::readFile(file);
+    if (!tileset::parse(fileText, parsed, problems)) {
         loadError = problems.empty() ? std::string("The file does not parse") : problems.front().message;
         return;
     }
@@ -251,9 +252,12 @@ void TilesetEditorWindow::reload() {
 
 void TilesetEditorWindow::pollDisk() {
     if (!windowOpen || file.empty()) return;
+    // an undo or redo of a write drops the pool's copy: read the file again at once
+    const uint64_t revision = TilesetPool::revision();
     const double now = ImGui::GetTime();
-    if (now - lastDiskCheck < 0.5) return;
+    if (revision == poolRevision && now - lastDiskCheck < 0.5) return;
     lastDiskCheck = now;
+    poolRevision = revision;
     std::error_code error;
     const auto time = fs::last_write_time(file, error);
     if (!error && time != fileTime) reload();
@@ -264,6 +268,11 @@ bool TilesetEditorWindow::edit(const std::string& name, const std::function<void
     TilesetData next = document;
     change(next);
     if (next == document) return true;
+    if (tileseteditor::readFile(file) != fileText) {
+        reload();
+        setNotice("The tileset changed on disk: it was read again, make the edit again", true);
+        return false;
+    }
     std::vector<TilesetProblem> problems;
     tileset::validate(next, problems);
     if (!problems.empty()) {
@@ -281,6 +290,7 @@ bool TilesetEditorWindow::edit(const std::string& name, const std::function<void
     setDocument(next);
     std::error_code timeError;
     fileTime = fs::last_write_time(file, timeError);
+    fileText = tileseteditor::readFile(file);
     return true;
 }
 

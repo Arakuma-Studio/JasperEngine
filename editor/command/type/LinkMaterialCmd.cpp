@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "LinkMaterialCmd.h"
+#include "DocumentFile.h"
 
 #include "subsystem/MeshSystem.h"
 
@@ -28,6 +29,8 @@ editor::LinkMaterialCmd::LinkMaterialCmd(Project* project, uint32_t sceneId, Ent
 
     // Save current linked file path (if any)
     oldLinkedFilePath = project->getMaterialFilePath(sceneId, entity, submeshIndex);
+    if (!oldLinkedFilePath.empty()) oldVersion = project->getMaterialFileVersion(sceneId, entity, submeshIndex, oldLinkedFilePath);
+    if (!this->newMaterial.name.empty()) newVersion = DocumentFiles::fileSha1(project->getProjectPath() / this->newMaterial.name.path);
 }
 
 bool editor::LinkMaterialCmd::execute(){
@@ -61,7 +64,7 @@ bool editor::LinkMaterialCmd::execute(){
 
     // Link the new material file
     if (!newMaterial.name.empty()) {
-        project->linkMaterialFile(sceneId, entity, submeshIndex, newMaterial.name);
+        project->linkMaterialFile(sceneId, entity, submeshIndex, newMaterial.name, newVersion);
     }
 
     sceneProject->isModified = true;
@@ -98,7 +101,7 @@ void editor::LinkMaterialCmd::undo(){
 
     // Re-link old file if there was one
     if (!oldLinkedFilePath.empty()) {
-        project->linkMaterialFile(sceneId, entity, submeshIndex, oldLinkedFilePath);
+        project->linkMaterialFile(sceneId, entity, submeshIndex, oldLinkedFilePath, oldVersion);
     }
 
     sceneProject->isModified = wasModified;

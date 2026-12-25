@@ -318,12 +318,16 @@ void editor::InspectorWindow::markMaterialDirty(unsigned int sceneId, Entity ent
     for (auto& entry : dirtyMaterials) {
         if (entry.sceneId == sceneId && entry.entity == entity && entry.submeshIndex == submeshIndex) {
             entry.timer = 0.0f;
-            entry.relativePath = relativePath;
+            if (entry.relativePath != relativePath) {
+                entry.relativePath = relativePath;
+                entry.fileSha1 = project->getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath);
+            }
             return;
         }
     }
 
-    dirtyMaterials.push_back({sceneId, entity, submeshIndex, relativePath, 0.0f});
+    dirtyMaterials.push_back({sceneId, entity, submeshIndex, relativePath, 0.0f,
+                              project->getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath)});
 }
 
 void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry) {
@@ -341,6 +345,17 @@ void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry
     std::filesystem::path absolutePath = project->getProjectPath() / entry.relativePath;
 
     try {
+        // the file changed while this edit was held: what it has now wins, as in the material's own
+        // inspector (writeMaterialAsset), and the edit says so
+        std::error_code ec;
+        if (std::filesystem::exists(absolutePath, ec) && DocumentFiles::fileSha1(absolutePath) != entry.fileSha1) {
+            Out::warning("%s changed on disk during this edit: the edit was not written", absolutePath.filename().string().c_str());
+            Material inFile = Stream::decodeMaterial(DocumentFiles::read(absolutePath, DocumentKind::Material).root);
+            inFile.name = entry.relativePath;
+            project->linkMaterialFile(entry.sceneId, entry.entity, entry.submeshIndex, entry.relativePath);
+            project->applyLinkedMaterialFile(entry.relativePath, inFile);
+            return;
+        }
         std::string error;
         const SaveResult saved = project->writeMaterialFile(entry.relativePath, material, DegradedSavePolicy::Refuse, &error);
         if (saved == SaveResult::RefusedDegraded) {
@@ -361,6 +376,11 @@ void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry
             editor::getEditorHost().confirmDegradedSave(request);
         }
         if (saved == SaveResult::Saved) {
+            // the other edits held for this file were made from the same one
+            const std::string written = DocumentFiles::fileSha1(absolutePath);
+            for (DirtyMaterialEntry& other : dirtyMaterials) {
+                if (other.relativePath == entry.relativePath) other.fileSha1 = written;
+            }
 
             // the other submeshes linked to the file follow through the hot reload (the
             // save is the editor's own write, delivered to it: S05 R10)

@@ -282,6 +282,8 @@ bool editor::WriteFilesCmd::mergeWith(Command* previousCommand) {
     }
     for (size_t i = 0; i < items.size(); i++) {
         if (other->items[i].path != items[i].path) return false;
+        // another program changed the file between the two: undoing one step must not take that back too
+        if (i < previous.size() && (!previous[i].existed || previous[i].content != other->items[i].content)) return false;
     }
     // undo goes back to what was there before the first edit of the run
     previous = other->previous;

@@ -7,6 +7,7 @@
 // Inspector (ParticleEffectEdit), playback control in Play and in Edit mode (the Scene view's
 // Particle Effect preview), live statistics, a capture at a seeked time and the migration report.
 
+#include "DocumentFile.h"
 #include "McpTools.h"
 
 #include "mcp/McpCall.h"
@@ -484,6 +485,7 @@ void createEffectTool(const CallPtr& call) {
         std::string before;
         ParticleEffectDocument current;
         if (ParticleEffectEdit::readAsset(path, current)) before = ParticleEffectCodec::write(current);
+        else DocumentFiles::readBytes(absolute, before);   // one that does not read: undo gives it back as it was
         command = new ParticleEffectAssetCmd(project, path, before.empty() ? std::string("{}\n") : before, text);
     } else {
         command = new ParticleEffectAssetCmd(project, path, std::string(), text, Guid::parse(AssetDatabase::generateGuid()));

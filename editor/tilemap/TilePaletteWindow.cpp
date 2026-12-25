@@ -5,6 +5,7 @@
 #include "util/TextFit.h"
 #include "tilemap/TilePaletteWindow.h"
 
+#include "DocumentFile.h"
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
@@ -27,6 +28,7 @@
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TilemapSceneTools.h"
 #include "tilemap/TilesetEdit.h"
+#include "tilemap/TilesetPool.h"
 #include "util/Responsive.h"
 #include "window/PaneLayout.h"
 
@@ -714,7 +716,7 @@ void TilePaletteWindow::drawStamps(const std::shared_ptr<const TilesetRuntime>& 
         stamp.width = width > 0 ? width : maxX + 1;
         stamp.height = height > 0 ? height : maxY + 1;
         next.stamps.push_back(std::move(stamp));
-        writeTileset(next, "Save Stamp");
+        writeTileset(*data, next, "Save Stamp");
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -745,15 +747,23 @@ void TilePaletteWindow::drawStamps(const std::shared_ptr<const TilesetRuntime>& 
     if (removeIndex >= 0) {
         TilesetData next = *data;
         next.stamps.erase(next.stamps.begin() + removeIndex);
-        writeTileset(next, "Delete Stamp");
+        writeTileset(*data, next, "Delete Stamp");
     }
 }
 
-bool TilePaletteWindow::writeTileset(const TilesetData& data, const std::string& stepName) {
+bool TilePaletteWindow::writeTileset(const TilesetData& before, const TilesetData& data, const std::string& stepName) {
     const TileLayerContext context = TilemapTools::get().resolve();
     if (!context.layer || !context.tileset) return false;
     std::string error;
     const fs::path absolute = project->getAssetsPath() / context.layer->tileset.path;
+    std::string bytes;
+    TilesetData inFile;
+    std::vector<TilesetProblem> problems;
+    if (!DocumentFiles::readBytes(absolute, bytes) || !tileset::parse(bytes, inFile, problems) || !(inFile == before)) {
+        TilesetPool::invalidate(absolute.generic_string());
+        Out::warning("Tile Palette: %s changed on disk: it was read again, make the edit again", context.layer->tileset.path.c_str());
+        return false;
+    }
     if (!writeTilesetFile(project, absolute, data, error, stepName)) {
         Out::error("Tile Palette: %s", error.c_str());
         return false;

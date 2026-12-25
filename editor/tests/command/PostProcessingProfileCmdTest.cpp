@@ -174,6 +174,23 @@ TEST_F(PostProcessingProfileAssetCmdTest, EditUndoRestoresFile) {
     EXPECT_FALSE(PostProcessingProfileAssetCmd::edit(project, path, caveProfile(), caveProfile())) << "the same profile is no edit";
 }
 
+// #1639
+TEST_F(PostProcessingProfileAssetCmdTest, AnEditOverAnotherProgramsChangeIsRefused) {
+    const std::string path = "PostProfiles/theirs.postprofile";
+    postWriteProfile(path, caveProfile());
+    PostProcessingProfileData theirs = caveProfile();
+    theirs.description = "theirs";
+    std::ofstream(postAssetFile(path), std::ios::binary | std::ios::trunc) << PostProcessingProfileIO::write(theirs);
+    PostProcessingProfileData ours = caveProfile();
+    ours.name = "Ours";
+    std::unique_ptr<PostProcessingProfileAssetCmd> edit(PostProcessingProfileAssetCmd::edit(project, path, caveProfile(), ours));
+    EXPECT_FALSE(edit->execute());
+    EXPECT_EQ(postReadAll(postAssetFile(path)), PostProcessingProfileIO::write(theirs)) << "their profile was written over";
+    ASSERT_TRUE(PostProcessingProfileLibrary::get(path));
+    EXPECT_EQ(PostProcessingProfileIO::write(*PostProcessingProfileLibrary::get(path)), PostProcessingProfileIO::write(theirs))
+        << "the Inspector shows their profile now";
+}
+
 TEST_F(PostProcessingProfileAssetCmdTest, DragMergesIntoOneStep) {
     const std::string path = "PostProcessingProfiles/drag.postprofile";
     postWriteProfile(path, caveProfile());

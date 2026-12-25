@@ -612,7 +612,7 @@ void editor::ModelLoadCmd::restoreMaterialLinks(){
         project->unlinkMaterialFile(sceneId, link.entity, link.submesh);
     }
     for (const MaterialLink& link : droppedLinks) {
-        project->linkMaterialFile(sceneId, link.entity, link.submesh, link.file);
+        project->linkMaterialFile(sceneId, link.entity, link.submesh, link.file, link.version);
     }
     addedLinks.clear();
     droppedLinks.clear();
@@ -1316,7 +1316,7 @@ bool editor::ModelLoadCmd::execute(){
     linksBefore.clear();
     for (unsigned int i = 0; i < mesh.numSubmeshes; i++) {
         const std::string linked = project->getMaterialFilePath(sceneId, entity, i);
-        if (!linked.empty()) linksBefore.push_back({entity, i, linked});
+        if (!linked.empty()) linksBefore.push_back({entity, i, linked, project->getMaterialFileVersion(sceneId, entity, i, linked)});
     }
 
     // A different asset is a fresh import and its own materials win, but for a submesh linked to a

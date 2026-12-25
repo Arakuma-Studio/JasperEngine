@@ -168,6 +168,22 @@ TEST_F(FogProfileAssetCmdTest, EditUndoRestoresFile) {
     EXPECT_FALSE(FogProfileAssetCmd::edit(project, path, murkyProfile(), murkyProfile())) << "the same profile is no edit";
 }
 
+// #1639
+TEST_F(FogProfileAssetCmdTest, AnEditOverAnotherProgramsChangeIsRefused) {
+    const std::string path = "FogProfiles/theirs.fogprofile";
+    fogWriteProfile(path, murkyProfile());
+    FogProfileData theirs = murkyProfile();
+    theirs.description = "theirs";
+    std::ofstream(fogAssetFile(path), std::ios::binary | std::ios::trunc) << FogProfileIO::write(theirs);
+    FogProfileData ours = murkyProfile();
+    ours.name = "Ours";
+    std::unique_ptr<FogProfileAssetCmd> edit(FogProfileAssetCmd::edit(project, path, murkyProfile(), ours));
+    EXPECT_FALSE(edit->execute());
+    EXPECT_EQ(fogReadAll(fogAssetFile(path)), FogProfileIO::write(theirs)) << "their profile was written over";
+    ASSERT_TRUE(FogProfileLibrary::get(path));
+    EXPECT_EQ(*FogProfileLibrary::get(path), theirs) << "the Inspector shows their profile now";
+}
+
 TEST_F(FogProfileAssetCmdTest, DragMergesIntoOneStep) {
     const std::string path = "FogProfiles/drag.fogprofile";
     fogWriteProfile(path, murkyProfile());

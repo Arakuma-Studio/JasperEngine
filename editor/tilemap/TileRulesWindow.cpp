@@ -387,6 +387,7 @@ void TileRulesWindow::applyPending() {
 void TileRulesWindow::reload() {
     loadError.clear();
     loaded = false;
+    unreadableText.reset();
     std::error_code error;
     if (file.empty() || !fs::exists(file, error)) {
         loadError = "The file does not exist";
@@ -396,12 +397,19 @@ void TileRulesWindow::reload() {
     std::vector<TilesetProblem> parseProblems;
     TileRulesData parsed;
     if (!tilerules::parse(text, parsed, parseProblems)) {
-        loadError = parseProblems.empty() ? std::string("The file does not parse") : parseProblems.front().field + ": " + parseProblems.front().message;
+        setUnreadable(std::move(text), parseProblems);
         return;
     }
     loaded = true;
     poolRevision = TileRulesPool::revision();
     setDocument(std::move(parsed), std::move(text));
+}
+
+void TileRulesWindow::setUnreadable(std::string text, const std::vector<TilesetProblem>& parseProblems) {
+    loadError = parseProblems.empty() ? std::string("The file does not parse") : parseProblems.front().field + ": " + parseProblems.front().message;
+    unreadableText = std::move(text);
+    loaded = false;
+    pending.reset();
 }
 
 void TileRulesWindow::pollDisk() {
@@ -416,14 +424,17 @@ void TileRulesWindow::pollDisk() {
     std::error_code error;
     if (!fs::exists(file, error)) return;
     std::string text = trw::readText(file);
-    if (loaded && text == documentText) return;
+    if (loaded ? text == documentText : unreadableText == text) return;
     std::vector<TilesetProblem> parseProblems;
     TileRulesData parsed;
     if (!tilerules::parse(text, parsed, parseProblems)) {
+        // nothing is edited until it parses again: an edit would write over it
         setNotice("The file changed and no longer parses: " + (parseProblems.empty() ? std::string() : parseProblems.front().message), true);
-        documentText = text;
+        setUnreadable(std::move(text), parseProblems);
         return;
     }
+    if (unreadableText) setNotice("The tile rules were read again", false);
+    unreadableText.reset();
     loaded = true;
     loadError.clear();
     setDocument(std::move(parsed), std::move(text));
@@ -437,6 +448,19 @@ bool TileRulesWindow::edit(const std::string& name, const std::function<void(Til
     TileRulesData next = base;
     change(next);
     if (next == base) return true;
+    if (std::string text = trw::readText(file); text != (pending ? pending->text : documentText)) {
+        std::vector<TilesetProblem> parseProblems;
+        auto inFile = std::make_unique<PendingDocument>();
+        if (!tilerules::parse(text, inFile->data, parseProblems)) {
+            setNotice("The file changed and no longer parses: " + (parseProblems.empty() ? std::string() : parseProblems.front().message), true);
+            setUnreadable(std::move(text), parseProblems);
+            return false;
+        }
+        inFile->text = std::move(text);
+        pending = std::move(inFile);
+        setNotice("The tile rules changed on disk: they were read again, make the edit again", true);
+        return false;
+    }
     const std::vector<TilesetProblem> nextProblems = trw::validated(next);
     if (const TilesetProblem* added = ruleswindow::newBlockingProblem(pending ? trw::validated(base) : problems, nextProblems)) {
         // a broken file is not written

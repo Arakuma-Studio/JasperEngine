@@ -3,6 +3,7 @@
 
 #include "ParticleEffectAssetCmd.h"
 
+#include "DocumentFile.h"
 #include "Out.h"
 #include "Project.h"
 #include "asset/AssetTypes.h"
@@ -56,7 +57,26 @@ bool editor::ParticleEffectAssetCmd::apply(const std::string& text) {
 }
 
 bool editor::ParticleEffectAssetCmd::execute() {
-    return apply(after);
+    // an edit is of the effect as the editor read it: a file another program changed since is read
+    // again and not written over
+    if (!executed && !before.empty()) {
+        const auto canonical = [](const std::string& text) {
+            if (text.empty()) return std::string("{}\n");   // an empty file: `before` is not empty for one that exists
+            particles::ParticleEffectDocument document;
+            std::vector<particles::Diagnostic> diagnostics;
+            return particles::ParticleEffectCodec::read(text, document, diagnostics) ? particles::ParticleEffectCodec::write(document) : std::string();
+        };
+        if (!DocumentFiles::holds(project->resolveAssetPath(path), before, canonical)) {
+            problem = path + " changed on disk: it was read again, make the edit again";
+            Out::warning("%s", problem.c_str());
+            particles::ParticleEffectLibrary::reload(path);
+            return false;
+        }
+    }
+    problem.clear();
+    if (!apply(after)) return false;
+    executed = true;
+    return true;
 }
 
 void editor::ParticleEffectAssetCmd::undo() {
@@ -69,6 +89,8 @@ bool editor::ParticleEffectAssetCmd::mergeWith(Command* olderCommand) {
     if (!older || older->project != project || older->path != path || older->before.empty() || before.empty()) {
         return false;
     }
+    // another program changed the file between the two: undoing one step must not take that back too
+    if (older->after != before) return false;
     before = older->before;
     return true;
 }
