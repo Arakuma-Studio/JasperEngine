@@ -247,6 +247,7 @@ bool saveEverything(McpContext& ctx, const fs::path& untitledDir, bool saveUntit
         code->saveAll();
         if (code->hasUnsavedChanges()) {
             const std::string changed = code->filesChangedOnDisk();
+            code->agentToldOfChanges();
             error = changed.empty() ? std::string("Some scripts open in the code editor could not be saved (file permissions?).")
                                     : "Another program changed " + changed + " while the code editor has unsaved edits: nothing was saved over it. "
                                       "Resolve with code_editor (action reload = take the disk version, save = keep the buffer), then save again.";

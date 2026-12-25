@@ -325,6 +325,65 @@ TEST_F(ScriptingEditor, ASaveOverAnotherProgramsChangeAsks) {
     EXPECT_EQ(code.bufferText(path), "theirs: 3\n");
 }
 
+// The watcher's report opens the prompt, which an agent does not see: its first save says so
+TEST_F(ScriptingEditor, AnAgentsSaveIsRefusedUntilItIsTold) {
+    const fs::path file = scriptingProject()->getProjectPath() / "assets" / "told.prefab";
+    const std::string path = "assets/told.prefab";
+    const auto textOf = [&file]() {
+        std::ostringstream out;
+        out << std::ifstream(file, std::ios::binary).rdbuf();
+        return out.str();
+    };
+    scriptingWriteFile(file, "ours: 1\n");
+    CodeEditor code(scriptingProject());
+    std::vector<std::string> reloaded, conflicts;
+    const auto theyWrite = [&](const std::string& text) {
+        const fs::file_time_type before = fs::last_write_time(file);
+        scriptingWriteFile(file, text);
+        fs::last_write_time(file, before + std::chrono::seconds(2));
+        code.onFilesChanged({file}, reloaded, conflicts);
+    };
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 2\n");
+    theyWrite("theirs: 1\n");
+    EXPECT_EQ(conflicts, std::vector<std::string>{path});
+    EXPECT_TRUE(code.isFileChangedOnDisk(path));
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "theirs: 1\n") << "the first save wrote over a change only the prompt had shown";
+    // it changes once more before the answer
+    theyWrite("theirs: 2\n");
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "theirs: 2\n");
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 2\n");
+    EXPECT_FALSE(code.isFileChangedOnDisk(path));
+
+    // a refused project save tells it too
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 3\n");
+    theyWrite("theirs: 3\n");
+    code.agentToldOfChanges();
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 3\n");
+
+    // the same lines with other line endings are no change, and the file keeps its own
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 4\n");
+    theyWrite("ours: 3\r\n");
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 4\r\n");
+
+    // one that is there and cannot be read (a directory here) is not written over
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 5\n");
+    fs::remove(file);
+    fs::create_directories(file);
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_TRUE(code.isFileChangedOnDisk(path));
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_TRUE(code.hasUnsavedChanges());
+}
+
 TEST_F(ScriptingEditor, SceneOpenRefreshes) {
     scriptingWriteFile(lua("opened.lua"), kSpeedScript);
     std::vector<Entity> entities;

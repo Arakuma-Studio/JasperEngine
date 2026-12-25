@@ -71,13 +71,15 @@ namespace jasperengine::editor {
             std::function<std::string()> name;      // "Robot.glb", "3 models"
             std::function<void()> apply;
             std::function<void()> revert;
+            // what the user has to know before they answer (the file changed on disk), "" nothing
+            std::function<std::string()> notice = nullptr;
         };
         static void add(const void* owner, Pending pending);
         static void remove(const void* owner);
         static bool hasPending();
 
         // With unapplied edits: opens the prompt and returns true; `then` runs after Apply or
-        // Revert, never after Cancel. Without: false (the caller goes on).
+        // Revert, never after Cancel nor while an Apply is refused (the prompt stays, with why). Without: false (the caller goes on).
         static bool guard(std::function<void()> then);
         // the modal, once a frame (App)
         static void draw();

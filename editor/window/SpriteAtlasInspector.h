@@ -50,10 +50,13 @@ namespace jasperengine::editor {
         sprite::SpriteAtlasDocument working;
         pixelart::PixelProblem readError;
         bool dirty = false;
-        // the file is not the one the unsaved edits were made on: said above Apply
+        std::string fileText;                   // as last read or written
+        // the file is not the one the unsaved edits were made on: said above Apply and in the prompt
         bool changedOnDisk = false;
-        // whether it is neither that one nor what the inspector last noticed
-        bool noticeChange();
+        // reads the file; whether it is another one than `fileText`
+        bool readFile();
+        std::string changeNotice() const;
+        void drawFooter();
         int platformTab = 0;                    // 0 Default, then kAtlasPlatforms
 
         // the preview: the editor's build, or a Pack Preview in memory

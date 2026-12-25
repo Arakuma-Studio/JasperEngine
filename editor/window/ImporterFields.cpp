@@ -322,13 +322,18 @@ void ImporterPrompt::draw(){
     // (wrapped: a long file name makes the dialog no wider than the screen)
     textfit::wrappedColored(ImGui::GetStyleColorVec4(ImGuiCol_Text),
                             ("Unapplied import settings for '" + (pending->name ? pending->name() : std::string()) + "'").c_str());
+    if (const std::string notice = pending->notice ? pending->notice() : std::string(); !notice.empty())
+        textfit::wrappedColored(Theme::Colors::WarningText, notice.c_str());
     ImGui::Spacing();
     std::function<void()> next;
     bool close = false;
     if (ImGui::Button("Apply")){
+        const std::function<bool()> stillPending = pending->has;
         if (pending->apply) pending->apply();
-        next = std::move(s.then);
-        close = true;
+        if (!stillPending()){
+            next = std::move(s.then);
+            close = true;
+        }
     }
     ImGui::SameLine();
     if (ImGui::Button("Revert")){
