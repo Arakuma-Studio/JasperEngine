@@ -1856,7 +1856,7 @@ TerrainOpResult jasperengine::terraincore::applyOps(TerrainMapStore& store, std:
         run.applyOp(static_cast<int>(i), ops[i], result.ops[i]);
         if (run.failed()) {
             for (auto it = tokens.rbegin(); it != tokens.rend(); ++it) {
-                (*it)->undo();
+                (*it)->undo(store);
             }
             failResult(result, "ops[" + std::to_string(i) + "]: " + run.failure());
             result.undoHooks.clear();

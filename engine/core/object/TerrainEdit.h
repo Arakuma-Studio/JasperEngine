@@ -232,6 +232,7 @@ namespace jasperengine {
         terraincore::TexelRect preferredBlock(terraincore::MapId map) const override;
         std::unique_ptr<terraincore::TerrainLargeEdit> beginLarge(terraincore::MapId map, terraincore::TexelRect rect) override;
         std::unique_ptr<terraincore::TerrainStoreUndoHook> takeUndoHook() override;
+        terraincore::TiledMapStore* tiled() override;
 
     private:
         // Points the byte store at the component's current pixels; false when the map has none

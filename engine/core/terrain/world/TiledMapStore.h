@@ -149,6 +149,7 @@ namespace jasperengine::terraincore {
         TexelRect preferredBlock(MapId map) const override;
         std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) override;
         std::unique_ptr<TerrainStoreUndoHook> takeUndoHook() override;
+        TiledMapStore* tiled() override { return this; }
 
         // Used by the undo hook and the large edit's restore
         void restoreTile(TileCoord tile, std::shared_ptr<WorldTile> data);

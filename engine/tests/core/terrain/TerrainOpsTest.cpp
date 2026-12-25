@@ -474,8 +474,8 @@ namespace {
     // A registered op: what T5's ops look like from here
     struct TestUndo final : TerrainStoreUndoHook {
         explicit TestUndo(int* trees): trees(trees) {}
-        void undo() override { (*trees)--; }
-        void redo() override { (*trees)++; }
+        void undo(TerrainMapStore&) override { (*trees)--; }
+        void redo(TerrainMapStore&) override { (*trees)++; }
         int* trees;
     };
 
@@ -579,9 +579,9 @@ TEST(TerrainOps, RegisteredOpJoinsValidationResultAndUndo) {
     EXPECT_TRUE(result.hasWarning("no_change"));
     ASSERT_EQ(result.undoHooks.size(), 1u);
     EXPECT_EQ(testTrees, 1);
-    result.undoHooks[0]->undo();
+    result.undoHooks[0]->undo(store);
     EXPECT_EQ(testTrees, 0);
-    result.undoHooks[0]->redo();
+    result.undoHooks[0]->redo(store);
     EXPECT_EQ(testTrees, 1);
 
     unregisterOp("test_plant");

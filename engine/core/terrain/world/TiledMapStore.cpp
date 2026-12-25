@@ -22,23 +22,25 @@ namespace {
     // R30, D11: the tiles of a large edit as they were before it, and as they were before its undo
     class TiledLargeEdit final : public TerrainLargeEdit {
     public:
-        TiledLargeEdit(TiledMapStore& store, std::vector<std::pair<TileCoord, std::shared_ptr<WorldTile>>> before)
-            : store(store), before(std::move(before)) {}
+        explicit TiledLargeEdit(std::vector<std::pair<TileCoord, std::shared_ptr<WorldTile>>> before): before(std::move(before)) {}
 
-        void undo() override {
+        void undo(TerrainMapStore& maps) override {
+            TiledMapStore* store = maps.tiled();
+            if (!store) return;
             after.clear();
             for (const auto& [coord, data] : before) {
-                after.emplace_back(coord, cloneTile(store.tiles().tile(coord)));
+                after.emplace_back(coord, cloneTile(store->tiles().tile(coord)));
             }
-            for (const auto& [coord, data] : before) store.restoreTile(coord, std::make_shared<WorldTile>(*data));
+            for (const auto& [coord, data] : before) store->restoreTile(coord, std::make_shared<WorldTile>(*data));
         }
 
-        void redo() override {
-            for (const auto& [coord, data] : after) store.restoreTile(coord, data ? std::make_shared<WorldTile>(*data) : nullptr);
+        void redo(TerrainMapStore& maps) override {
+            TiledMapStore* store = maps.tiled();
+            if (!store) return;
+            for (const auto& [coord, data] : after) store->restoreTile(coord, data ? std::make_shared<WorldTile>(*data) : nullptr);
         }
 
     private:
-        TiledMapStore& store;
         std::vector<std::pair<TileCoord, std::shared_ptr<WorldTile>>> before;
         std::vector<std::pair<TileCoord, std::shared_ptr<WorldTile>>> after;
     };
@@ -46,31 +48,34 @@ namespace {
     // Over the cap with allow_no_undo: the edit runs and its step holds nothing to restore
     class UnrecordedLargeEdit final : public TerrainLargeEdit {
     public:
-        void undo() override {}
-        void redo() override {}
+        void undo(TerrainMapStore&) override {}
+        void redo(TerrainMapStore&) override {}
     };
 
     // R29, R86: the tiles a write made, removed on undo and put back as they were on redo
     class CreatedTilesHook final : public TerrainStoreUndoHook {
     public:
-        CreatedTilesHook(TiledMapStore& store, std::vector<TileCoord> tiles): store(store), tiles(std::move(tiles)) {}
+        explicit CreatedTilesHook(std::vector<TileCoord> tiles): tiles(std::move(tiles)) {}
 
-        void undo() override {
+        void undo(TerrainMapStore& maps) override {
+            TiledMapStore* store = maps.tiled();
+            if (!store) return;
             kept.assign(tiles.size(), nullptr);
             for (size_t i = tiles.size(); i-- > 0;) {
-                kept[i] = cloneTile(store.tiles().tile(tiles[i]));
-                store.dropTile(tiles[i]);
+                kept[i] = cloneTile(store->tiles().tile(tiles[i]));
+                store->dropTile(tiles[i]);
             }
         }
 
-        void redo() override {
+        void redo(TerrainMapStore& maps) override {
+            TiledMapStore* store = maps.tiled();
+            if (!store) return;
             for (size_t i = 0; i < tiles.size(); i++) {
-                if (kept[i]) store.restoreTile(tiles[i], kept[i]);
+                if (kept[i]) store->restoreTile(tiles[i], kept[i]);
             }
         }
 
     private:
-        TiledMapStore& store;
         std::vector<TileCoord> tiles;
         std::vector<std::shared_ptr<WorldTile>> kept;
     };
@@ -757,12 +762,12 @@ std::unique_ptr<TerrainLargeEdit> TiledMapStore::beginLarge(MapId map, TexelRect
     for (const TileCoord& coord : tilesOf(map, grow(rect, 1))) {
         if (std::shared_ptr<WorldTile> copy = cloneTile(access->tile(coord))) before.emplace_back(coord, std::move(copy));
     }
-    return std::make_unique<TiledLargeEdit>(*this, std::move(before));
+    return std::make_unique<TiledLargeEdit>(std::move(before));
 }
 
 std::unique_ptr<TerrainStoreUndoHook> TiledMapStore::takeUndoHook() {
     if (created.empty()) return nullptr;
     std::vector<TileCoord> tiles = std::move(created);
     created.clear();
-    return std::make_unique<CreatedTilesHook>(*this, std::move(tiles));
+    return std::make_unique<CreatedTilesHook>(std::move(tiles));
 }
