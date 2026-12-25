@@ -570,6 +570,29 @@ TEST_F(ProjectCookSliceTest, EachPrefabIsWrittenInAStepOfItsOwn) {
     EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
 }
 
+// #1602: the prefabs only a cooked scene used are unloaded with it, and freed in the steps after it
+TEST_F(ProjectCookSliceTest, ThePrefabsOfACookedSceneAreFreedInTheStepsAfterIt) {
+    ASSERT_EQ(project->getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    std::vector<size_t> left;   // in the steps from Level2's cook on
+    bool loaded = false;
+    runPass(decodes, [&]() {
+        if (!fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) return;
+        if (left.empty()) loaded = project->getPrefab("prefabs/Spare.prefab") != nullptr;
+        left.push_back(project->getCookProgress().prefabsToFree);
+    });
+    ASSERT_GT(left.size(), 1u);
+    EXPECT_FALSE(loaded) << "unloaded with the scene: a load now reads its file";
+    EXPECT_GT(left[0], 0u);
+    EXPECT_EQ(left[1], left[0] - 1);
+    EXPECT_EQ(project->getCookProgress().prefabsToFree, 0u);
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
+}
+
 // Another scene saved between two steps cooks itself through withAuthoredScene, whose scratch scene
 // id's instances go right after: the probe has an id of its own, so its decode goes on
 TEST_F(ProjectCookSliceTest, AnotherSceneSavedBetweenStepsLeavesTheDecode) {

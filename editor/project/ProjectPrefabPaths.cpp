@@ -1149,13 +1149,16 @@ YAML::Node editor::Project::loadPrefabFile(const std::filesystem::path& fullPath
     return file.node;
 }
 
-void editor::Project::cleanupPrefabsForScene(uint32_t sceneId){
+void editor::Project::cleanupPrefabsForScene(uint32_t sceneId, std::vector<std::map<fs::path, Prefab>::node_type>* unloaded){
     for (auto it = prefabAssets.begin(); it != prefabAssets.end(); ) {
         it->second.instances.erase(sceneId);
-        if (it->second.instances.empty() && !isStandalonePrefab(it->first)) {
-            it = prefabAssets.erase(it);
-        } else {
-            ++it;
+        const auto prefab = it++;
+        if (prefab->second.instances.empty() && !isStandalonePrefab(prefab->first)) {
+            if (unloaded) {
+                unloaded->push_back(prefabAssets.extract(prefab));
+            } else {
+                prefabAssets.erase(prefab);
+            }
         }
     }
 }
