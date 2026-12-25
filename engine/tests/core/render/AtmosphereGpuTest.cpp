@@ -34,6 +34,7 @@
 #include "render/RenderStats.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderManifest.h"
+#include "sokol_gfx.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
@@ -2041,6 +2042,14 @@ TEST_F(AtmosphereGpu, ASceneSetAgainEveryFrameKeepsItsFogSlices){
         return current->getSystem<RenderSystem>()->isAllLoaded() && Engine::isSettledForCapture();
     }, 600)) << "every frame loads the objects again";
     EXPECT_TRUE(ranFogSlices(info()));
+    // (a load again within one frame leaves the frame settled: its new GPU buffers tell it)
+    const uint32_t buffersMade = sg_query_stats().total.buffers.allocated;
+    int again = 0;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current, &again](){
+        Engine::setScene(current);
+        return ++again > 5;
+    }, 20));
+    EXPECT_EQ(sg_query_stats().total.buffers.allocated, buffersMade) << "the pane loads again with the scene";
 }
 
 // A game that changes its quality while it runs takes the variants with the slices and back: nothing is
