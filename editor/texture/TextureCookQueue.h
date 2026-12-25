@@ -298,6 +298,7 @@ namespace jasperengine::editor {
         void startJobs();
         void collectJobs();
         void startSwap(const std::string& assetPath);
+        void readTerrainMapAgain(const std::string& assetPath);
         void collectSwaps();
         void writeInferredSettings();
         void reportInferredWrites();

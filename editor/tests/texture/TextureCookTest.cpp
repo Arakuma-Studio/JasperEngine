@@ -15,9 +15,11 @@
 #include "Engine.h"
 #include "Project.h"
 #include "io/AssetIOService.h"
+#include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "pool/TextureDataPool.h"
 #include "support/SystemTestAccess.h"
+#include "terrain/TerrainMapPersistence.h"
 #include "texture/Ktx2.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureCooker.h"
@@ -26,6 +28,7 @@
 #include "texture/TexturePrepare.h"
 #include "util/FloatImage.h"
 #include "util/PngWriter.h"
+#include "util/TerrainMapFileWriter.h"
 
 #include <algorithm>
 #include <array>
@@ -1427,6 +1430,41 @@ TEST(TextureCookQueue, ATerrainMapBeingEditedKeepsItsPixels){
     ASSERT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
     EXPECT_EQ(firstByte(), 0x60) << "the map as it was before the file was written";
     settle();
+    EXPECT_EQ(firstByte(), 0x60);
+
+    // new import settings, a Reimport or another family in the Game view read a texture again: a
+    // stroke made meanwhile stays, one still in progress too, and so does one whose write failed
+    const auto paint = [&id](int value){ std::memset(TextureDataPool::get(id)->at(0).getData(), value, 2); };
+    const uint32_t generation = TextureDataPool::generation(id);
+    queue.invalidate(mapPath);
+    paint(0x70);
+    settle();
+    EXPECT_EQ(firstByte(), 0x70) << "a Reimport took the stroke away";
+    EXPECT_EQ(TextureDataPool::generation(id), generation) << "the same pixels again: the strokes' undo steps stay valid";
+    queue.setViewFamily(TextureFamily::Web);
+    paint(0x71);
+    settle();
+    EXPECT_EQ(firstByte(), 0x71) << "another family took the stroke away";
+    queue.setViewFamily(TextureFamily::Desktop);
+    TerrainMapPersistence::get().beginStroke();
+    queue.invalidate(mapPath);
+    settle();
+    TerrainMapPersistence::get().endStroke();
+    EXPECT_EQ(firstByte(), 0x71) << "the stroke in progress went";
+    const std::string mapFile = project->resolveAssetPath(mapPath).string();
+    jasperengine::io::setAtomicFileFaultInjector([](std::string_view step, const fs::path& path){
+        const bool map = path.filename().string().find("terrain_edit_") != std::string::npos;
+        return step == "write" && map ? std::make_error_code(std::errc::io_error) : std::error_code();
+    });
+    TerrainMapFileWriter::get().enqueue(mapFile, side, side, 1, 2, std::vector<unsigned char>(side * side * 2, 0x71));
+    queue.invalidate(mapPath);
+    settle();
+    jasperengine::io::setAtomicFileFaultInjector(nullptr);
+    EXPECT_EQ(firstByte(), 0x71) << "the stroke that could not be written went";
+    ASSERT_TRUE(TerrainMapFileWriter::get().flushAll());
+    // with nothing unwritten, Reimport shows what another program made of the file
+    ASSERT_TRUE(writeGray16Png(file, side, side, written.data(), written.size()));
+    queue.invalidate(mapPath);
     EXPECT_EQ(firstByte(), 0x60);
 
     // a build cooks the file as it is now, whatever was cooked before
