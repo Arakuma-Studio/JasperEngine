@@ -982,6 +982,10 @@ bool RenderSystem::submitMesh(Entity entity, MeshComponent& mesh, Transform& tra
     if (!passPreCulled && batchPass.culls && mesh.worldAABB != AABB::ZERO && cullBatchRecord(*record))
         return true;
 
+    // the key names the textures bound now, so another palette is bound before it, as drawMesh does
+    // (a run's other items never reach drawMesh)
+    if (!submesh.libraryBindings.palettes.empty())
+        updateShaderPalettes(submesh.libraryBindings, submesh.render, &submesh.material.shaderPalettes.get());
     refreshSubmeshTextures(submesh, mesh.receiveLights, checkPBRFrabebufferUpdate(submesh.material));
 
     BatchKey key;
