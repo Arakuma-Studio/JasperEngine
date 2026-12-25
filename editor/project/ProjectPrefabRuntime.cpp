@@ -87,7 +87,59 @@ void editor::Project::addScriptPrefabReferences(SceneProject* sceneProject) {
     }
 }
 
-std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs() const {
+const editor::Project::PrefabRefs* editor::Project::findPrefabRefs(const fs::path& path) const {
+    const auto cached = jobs::isMainThread() ? prefabRefsCache.find(FileUtils::pathToGenericUtf8(path)) : prefabRefsCache.end();
+    if (cached == prefabRefsCache.end()) {
+        return nullptr;
+    }
+    std::error_code sizeEc, timeEc;
+    const uint64_t size = fs::file_size(getProjectPath() / path, sizeEc);
+    const int64_t mtime = static_cast<int64_t>(fs::last_write_time(getProjectPath() / path, timeEc).time_since_epoch().count());
+    return !sizeEc && !timeEc && cached->second.size == size && cached->second.mtime == mtime ? &cached->second : nullptr;
+}
+
+const editor::Project::PrefabRefs* editor::Project::readPrefabRefs(const fs::path& path, PrefabRefs& read) const {
+    const fs::path file = getProjectPath() / path;
+    std::error_code sizeEc, timeEc;
+    read.size = fs::file_size(file, sizeEc);
+    read.mtime = static_cast<int64_t>(fs::last_write_time(file, timeEc).time_since_epoch().count());
+    const bool mainThread = jobs::isMainThread();
+    Prefab loaded;
+    try {
+        const bool parsed = mainThread && isPrefabFileCached(file);
+        loaded.loadRegistry(parsed ? prefabFileCache.at(file).node : DocumentFiles::read(file, DocumentKind::Prefab).root, path.stem().string());
+    } catch (const std::exception& e) {
+        Out::error("Failed to read prefab %s: %s", path.string().c_str(), e.what());
+        return nullptr;
+    }
+    if (!loaded.registry) {
+        return nullptr;
+    }
+    auto nested = loaded.registry->getComponentArray<PrefabComponent>();
+    for (size_t i = 0; i < nested->size(); i++) {
+        const PrefabComponent& component = nested->getComponentFromIndex(i);
+        read.refs.emplace_back(component.guid, component.path);
+    }
+    // (findScriptPrefabReferences' properties, unresolved; and its C++ scripts)
+    auto scripts = loaded.registry->getComponentArray<ScriptComponent>();
+    for (size_t i = 0; i < scripts->size(); i++) {
+        for (const ScriptEntry& entry : scripts->getComponentFromIndex(i).scripts) {
+            if (entry.type != ScriptType::LUA && !entry.path.empty()) {
+                read.cppScripts.push_back({entry.path.str(), entry.headerPath.str(), entry.className});
+            }
+            for (const ScriptProperty& property : entry.properties) {
+                const PrefabAsset* asset = property.type == ScriptPropertyType::Prefab ? std::get_if<PrefabAsset>(&property.value) : nullptr;
+                if (asset && !asset->isEmpty()) read.refs.emplace_back(asset->getGuid(), asset->getPath());
+            }
+        }
+    }
+    if (!mainThread || sizeEc || timeEc) {
+        return &read;
+    }
+    return &(prefabRefsCache[FileUtils::pathToGenericUtf8(path)] = std::move(read));
+}
+
+std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs(const std::function<bool(const fs::path&)>& leaveUnread) const {
     std::vector<fs::path> pending;
     std::unordered_set<std::string> seen;
     auto add = [&](const fs::path& path) {
@@ -138,52 +190,16 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs() const 
             continue;
         }
         // a file not loaded: what it references, read once per version of the file (main thread)
-        const std::string key = FileUtils::pathToGenericUtf8(path);
-        std::error_code sizeEc, timeEc;
-        const uint64_t size = fs::file_size(getProjectPath() / path, sizeEc);
-        const int64_t mtime = static_cast<int64_t>(fs::last_write_time(getProjectPath() / path, timeEc).time_since_epoch().count());
-        const bool cacheable = !sizeEc && !timeEc && jobs::isMainThread();
-        const auto cached = cacheable ? prefabRefsCache.find(key) : prefabRefsCache.end();
         PrefabRefs read;
-        const PrefabRefs* refs = nullptr;
-        if (cached != prefabRefsCache.end() && cached->second.size == size && cached->second.mtime == mtime) {
-            refs = &cached->second;
-        } else {
-            Prefab loaded;
-            try {
-                loaded.loadRegistry(DocumentFiles::read(getProjectPath() / path, DocumentKind::Prefab).root, path.stem().string());
-            } catch (const std::exception& e) {
-                Out::error("Failed to read prefab %s: %s", path.string().c_str(), e.what());
+        const PrefabRefs* refs = findPrefabRefs(path);
+        if (!refs) {
+            if (leaveUnread && leaveUnread(path)) {
                 continue;
             }
-            if (!loaded.registry) {
-                continue;
-            }
-            read.size = size;
-            read.mtime = mtime;
-            auto nested = loaded.registry->getComponentArray<PrefabComponent>();
-            for (size_t i = 0; i < nested->size(); i++) {
-                const PrefabComponent& component = nested->getComponentFromIndex(i);
-                read.refs.emplace_back(component.guid, component.path);
-            }
-            // (findScriptPrefabReferences' properties, unresolved; and its C++ scripts)
-            auto scripts = loaded.registry->getComponentArray<ScriptComponent>();
-            for (size_t i = 0; i < scripts->size(); i++) {
-                for (const ScriptEntry& entry : scripts->getComponentFromIndex(i).scripts) {
-                    if (entry.type != ScriptType::LUA && !entry.path.empty()) {
-                        read.cppScripts.push_back({entry.path.str(), entry.headerPath.str(), entry.className});
-                    }
-                    for (const ScriptProperty& property : entry.properties) {
-                        const PrefabAsset* asset = property.type == ScriptPropertyType::Prefab ? std::get_if<PrefabAsset>(&property.value) : nullptr;
-                        if (asset && !asset->isEmpty()) read.refs.emplace_back(asset->getGuid(), asset->getPath());
-                    }
-                }
-            }
-            if (cacheable) {
-                refs = &(prefabRefsCache[key] = std::move(read));
-            } else {
-                refs = &read;
-            }
+            refs = readPrefabRefs(path, read);
+        }
+        if (!refs) {
+            continue;
         }
         for (const auto& [guid, hint] : refs->refs) {
             add(resolveReference(assetDatabase, getProjectPath(), guid, normalizeToProjectRelative(hint)));

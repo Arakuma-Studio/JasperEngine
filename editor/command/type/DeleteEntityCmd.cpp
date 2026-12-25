@@ -475,11 +475,16 @@ void editor::DeleteEntityCmd::snapshotEntities(){
         entityData.removedFromInstance = PrefabBranchRecovery();
         entityData.isPrefabRoot = false;
         entityData.prefabPath.clear();
+        entityData.unusedParent.reset();
 
         if (!sceneProject->scene->isEntityCreated(entityData.entity)) {
             continue;
         }
 
+        if (const PrefabInstanceLevel level = project->findUnusedParentLevel(sceneProject, entityData.entity); level.instance) {
+            entityData.unusedParent = level.instance->unusedParents.at(entityData.entity);
+            entityData.unusedParentPrefab = level.path;
+        }
         entityData.prefabPath = project->findPrefabPathFor(sceneId, entityData.entity);
         Prefab* prefab = project->getPrefab(entityData.prefabPath);
 
@@ -1017,6 +1022,15 @@ void editor::DeleteEntityCmd::undo(){
                     transform->rotation = saved.rotation;
                     transform->scale = saved.scale;
                     transform->needUpdate = true;
+                }
+                // the instance can have been made again since, without it
+                if (entityData.unusedParent) {
+                    for (const PrefabInstanceLevel& level : project->getInstanceLevels(sceneProject, restoredParent)) {
+                        if (level.path == entityData.unusedParentPrefab && level.prefab->registry &&
+                            !level.prefab->registry->isEntityCreated(entityData.unusedParent->parentRegistryEntity)) {
+                            level.instance->unusedParents[entityData.entity] = *entityData.unusedParent;
+                        }
+                    }
                 }
                 sortPending = true;
             } else {

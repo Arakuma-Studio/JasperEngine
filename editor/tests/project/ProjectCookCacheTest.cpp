@@ -363,6 +363,7 @@ namespace {
             std::string level = dir.read("Level2.scene");
             const std::string list = "\nentities:\n";
             ASSERT_NE(level.find(list), std::string::npos);
+            level.insert(level.find(list) + 1, "  - path: prefabs/Spare.prefab\n    guid: a0a0a0a0a0a0a0a0a0a0a0a0a0a00005\n");   // (its prefabs:, before)
             level.insert(level.find(list) + list.size(), farCollider(1903, 300) + spareInstance(1904));
             dir.write("Level2.scene", level + farCollider(1901, 100) + farCollider(1902, 200));
         }
@@ -495,6 +496,51 @@ TEST_F(ProjectCookSliceTest, APrefabReloadedBetweenStepsStartsTheDecodeAgain) {
     EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy was reloaded";
     const std::map<std::string, std::string> passed = cooked();
     EXPECT_EQ(scriptBuildFiles(), passed);
+}
+
+// #1578: a prefab nothing had loaded was read in one step, a long one for a large file. The pass reads it on a job,
+// also when its file changes after the scene that uses it and before the prefab's own bake
+TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
+    ASSERT_GT(jobs::system().getWorkerCount(), 0) << "the read runs on a worker";
+    ASSERT_EQ(project->getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    // an older particle system, whose migration logs a line on the thread that reads the file
+    const std::string sparks = dir.read("prefabs/Spare.prefab") +
+        "      - type: Entity\n        entity: 1003\n        name: SpareSparks\n        components:\n          particlesystem:\n            rate: 3\n";
+    dir.write("prefabs/Spare.prefab", sparks);
+    ParticleMigrationReport::clear();
+    const std::thread::id caller = std::this_thread::get_id();
+    std::mutex mutex;
+    std::vector<bool> onCaller;
+    const Logger::SinkId sink = Logger::addSink(std::make_unique<CallbackSink>("prefab-read-thread", [&](const LogRecord& record) {
+        // (a load's own report names the prefab project-relative, without this)
+        if (std::string_view(record.text).find("Spare.prefab: Particle System of SpareSparks") != std::string_view::npos) {
+            std::lock_guard<std::mutex> lock(mutex);
+            onCaller.push_back(std::this_thread::get_id() == caller);
+        }
+    }, LogSink::Delivery::Inline));
+    const OneNodeAStep budget;
+    FarDecodes decodes;
+    bool changed = false;
+    runPass(decodes, [&]() {
+        if (changed || !fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) return;
+        changed = true;
+        ParticleMigrationReport::clear();   // (it logs a document's line once)
+        dir.write("prefabs/Spare.prefab", sparks + "\n");
+        project->refreshAssetDatabase(true);
+    });
+    Logger::removeSink(sink);
+    ASSERT_TRUE(changed) << "Level2 is cooked before the prefabs' bakes";
+    EXPECT_FALSE(project->getCookProgress().active);
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        EXPECT_EQ(onCaller, (std::vector<bool>{false, false})) << "read for the scene, and changed for the bake, on jobs";
+    }
+    EXPECT_FALSE(fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) << "Level2 is stale since its prefab changed";
+    runPass(decodes);
+    const std::map<std::string, std::string> passed = cooked();
+    EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
 }
 
 // Another scene saved between two steps cooks itself through withAuthoredScene, whose scratch scene
