@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 using namespace jasperengine;
 
@@ -156,6 +157,11 @@ bool GpuEnvironment::runFrames(std::function<bool()> ready, int maxFrames){
             drawFrames(2);
             return true;
         }
+        // Mesa's software Vulkan queue holds a lock for all it draws, and a creation takes the same one: frame
+        // after frame, one waited over a minute. The longer it waits, the longer this pause, until the queue
+        // runs empty. Where creation is synchronous nothing is pending, so nothing pauses
+        if (!SystemRender::isGpuCreationIdle())
+            std::this_thread::sleep_for((Clock::now() - progress) / 2);
     }
     // a caller's own assertion says which view; this says what it waited for
     const GpuCreationStats creation = SystemRender::getGpuCreationStats();
