@@ -248,8 +248,8 @@ TEST(McpHttp, BearerToken) {
 // one more for what a connected client says. On Windows the stop waited for both, for good (#1544): a
 // hang here is that
 TEST(McpHttp, StopsWhileItWaitsForAClient) {
-    // (each client's thread is detached and uses it: it lives as long as the process, as the editor's does)
-    static McpTransportHttp http(McpServer::get());
+    // (each client's thread is detached and uses it to its end: never destroyed, as the editor's)
+    static McpTransportHttp& http = *new McpTransportHttp(McpServer::get());
     std::string error;
     int port = 47950;
     while (!http.start(port, error) && port < 47990) port++;
