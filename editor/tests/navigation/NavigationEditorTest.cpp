@@ -13,6 +13,7 @@
 
 #include "Project.h"
 #include "Stream.h"
+#include "System.h"
 #include "asset/EditedAssetFiles.h"
 #include "command/CommandHandle.h"
 #include "command/UndoFakeCommand.h"
@@ -31,6 +32,7 @@
 #include "object/Primitive.h"
 #include "subsystem/NavigationSystem.h"
 #include "support/EditorTestSupport.h"
+#include "support/SystemTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include "LogCapture.h"
@@ -274,6 +276,19 @@ namespace {
 
 // #1632: another program changed the grid's file under unsaved cells
 TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
+    // relative asset paths are below the project's assets, as the editor's Platform says: Reload reads the file
+    class NavigationAssetsSystem : public System {
+    public:
+        explicit NavigationAssetsSystem(std::string assets) : assets(std::move(assets)), previous(SystemTestAccess::swap(this)) {}
+        ~NavigationAssetsSystem() override { SystemTestAccess::swap(previous); }
+        std::string getAssetPath() override { return assets; }
+        int getScreenWidth() override { return 1280; }
+        int getScreenHeight() override { return 720; }
+    private:
+        std::string assets;
+        System* previous;
+    } assetsSystem(project->getAssetsPath().string());
+
     const Entity grid = addObject("Grid");
     scene->scene->addComponent<NavGridComponent>(grid, {});
     const auto system = scene->scene->getSystem<NavigationSystem>();
