@@ -98,6 +98,7 @@ namespace jasperengine::editor {
         // Unknown and stand-in components, fields and root keys, over every entity
         size_t count() const;
         bool empty() const { return entities.empty(); }
+        bool holds(Entity entity) const { return entities.count(entity) != 0; }
         // The names of the components an entity holds only as preserved data (a)/(e), in order
         std::vector<std::string> preservedComponentNames(Entity entity) const;
         // Unknown components (a) and components kept whole (e), over every entity: a build has none of them

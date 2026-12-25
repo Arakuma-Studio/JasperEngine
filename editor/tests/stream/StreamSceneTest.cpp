@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "component/LightComponent.h"
 #include "component/Transform.h"
+#include "DocumentFile.h"
 #include "Stream.h"
 #include "support/EditorTestSupport.h"
 #include "Catalog.h"
@@ -16,6 +17,7 @@
 #include "util/Angle.h"
 
 #include "LogCapture.h"
+#include "TempDir.h"
 
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
@@ -288,6 +290,107 @@ TEST(StreamScene, SceneProjectRoundTrips){
     EXPECT_EQ(loaded.project.sceneType, SceneType::SCENE_2D);
     EXPECT_EQ(loaded.project.entities, std::vector<Entity>{entity});
     EXPECT_EQ(loaded.dump(), first);
+}
+
+// #1456: a save's GameObjects of plain values are copied and encoded by its worker. The file is the
+// one an encode in one go gives: which are taken, their keys and order, what the file kept unknown
+TEST(StreamScene, PlainObjectsEncodedLaterGiveTheSameFile){
+    LoadedScene loaded(YAML::Load(
+        "id: 7\nname: Level\nsceneType: scene_3d\nentities:\n"
+        "  - {type: Entity, entity: 101, name: \"\", active: false, tag: Enemy, layer: 3, components: {transform: {position: [1, 2.5, -3]}}, children: [\n"
+        "      {type: Entity, entity: 102, name: Lamp, components: {transform: {}, light: {type: point}}, children: [\n"
+        "        {type: Entity, entity: 103, name: \"yes: 'no'\", components: {transform: {visible: false, billboard: true}}}]},\n"
+        "      {type: Entity, entity: 104, name: Leaf, components: {transform: {scale: [2, 2, 2]}}}]}\n"
+        "  - {type: Entity, entity: 105, name: Unknown component, components: {transform: {}, jumpable: {height: 2}}}\n"
+        "  - {type: Entity, entity: 106, name: Unknown field, components: {transform: {wobble: 3}}}\n"
+        "  - {type: Entity, entity: 107, name: Unknown key, stance: low, components: {transform: {}}}\n"
+        "  - {type: Entity, entity: 108, name: Unreadable value, components: {transform: {position: [a, b]}}}\n"
+        "  - {type: Entity, entity: 109, name: No components}\n"));
+    const std::string atOnce = loaded.dump();
+    for (const char* kept : {"jumpable", "wobble", "stance", "[a, b]"}){
+        ASSERT_NE(atOnce.find(kept), std::string::npos) << kept << "\n" << atOnce;
+    }
+
+    Stream::PlainObjects later;
+    const YAML::Node root = Stream::encodeSceneProject(nullptr, &loaded.project, &later);
+    EXPECT_EQ(later.size(), 3u) << "101, 103 and 104";
+    // what the scene becomes meanwhile is not read
+    for (const Entity entity : loaded.project.entities){
+        loaded.scene->setEntityName(entity, "Later");
+        loaded.scene->setEntityActive(entity, true);
+        if (Transform* transform = loaded.scene->findComponent<Transform>(entity)) transform->position = Vector3(9, 9, 9);
+    }
+    loaded.project.entities.clear();
+    loaded.scene = std::make_unique<Scene>();
+    later.encode();
+    EXPECT_EQ(YAML::Dump(root), atOnce);
+}
+
+// ...in every scene of the fixture and test projects, their prefabs loaded
+TEST(StreamScene, PlainObjectsEncodedLaterGiveTheSameFilesOfEveryProject){
+    editor::test::ensureEngine();
+    std::vector<std::filesystem::path> projects;
+    for (const char* folder : {"tools/fixtures", "tools/test-projects"}){
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(std::filesystem::path(JASPER_TEST_REPO_DIR) / folder)){
+            if (entry.path().filename() == "project.yaml") projects.push_back(entry.path().parent_path());
+        }
+    }
+    std::sort(projects.begin(), projects.end());
+    size_t scenes = 0;
+    size_t taken = 0;
+    size_t instances = 0;
+    for (const std::filesystem::path& source : projects){
+        SCOPED_TRACE(source.string());
+        TempDir dir;
+        std::filesystem::copy(source, dir.path(), std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        std::vector<std::filesystem::path> files;
+        for (const SceneProject& scene : project.getScenes()) files.push_back(scene.filepath);
+        for (const std::filesystem::path& file : files){
+            SCOPED_TRACE(file.string());
+            const auto find = [&]() -> const SceneProject* {
+                for (const SceneProject& scene : project.getScenes()){
+                    if (scene.filepath == file) return &scene;
+                }
+                return nullptr;
+            };
+            if (!find()->scene) project.loadScene(file, false, false, true);
+            SceneProject* scene = project.getScene(find()->id);
+            ASSERT_NE(scene->scene, nullptr);
+            // a plain GameObject with a child, below each prefab instance: its instance's block adds to its node
+            std::vector<Entity> roots;
+            for (const Entity entity : scene->entities){
+                if (project.isPrefabInstanceRoot(scene->id, entity)) roots.push_back(entity);
+            }
+            for (const Entity root : roots){
+                Entity parent = root;
+                for (int i = 0; i < 2; i++){
+                    const Entity added = scene->scene->createUserEntity();
+                    scene->scene->setEntityName(added, "Added");
+                    scene->scene->addComponent<Transform>(added, {});
+                    scene->scene->addEntityChild(parent, added, false);
+                    scene->entities.push_back(added);
+                    parent = added;
+                }
+            }
+            const std::string atOnce = DocumentFiles::text(Stream::encodeSceneProject(&project, scene));
+            Stream::PlainObjects later;
+            const YAML::Node root = Stream::encodeSceneProject(&project, scene, &later);
+            taken += later.size();
+            later.encode();
+            EXPECT_TRUE(DocumentFiles::text(root) == atOnce);
+            instances += atOnce.find("prefabInstance:") != std::string::npos;
+            scenes++;
+        }
+        editor::test::closeProject(project);
+    }
+    std::printf("[ plain    ] %zu scenes of %zu projects, %zu with prefab instances: %zu GameObjects encoded later\n",
+                scenes, projects.size(), instances, taken);
+    EXPECT_GE(scenes, 60u);
+    EXPECT_GE(instances, 5u);
+    EXPECT_GT(taken, 0u);
 }
 
 class StreamFixtureScene : public ::testing::TestWithParam<std::string> {};
