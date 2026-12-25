@@ -109,13 +109,14 @@ void StringTableEditCmd::undo() {
 }
 
 bool StringTableEditCmd::mergeWith(Command* other) {
-    auto* next = dynamic_cast<StringTableEditCmd*>(other);
-    if (!next || mergeKey.empty() || next->mergeKey != mergeKey) return false;
-    // the first step's befores, the last step's afters
-    for (const FileChange& change : next->changes) {
+    auto* older = dynamic_cast<StringTableEditCmd*>(other);
+    if (!older || mergeKey.empty() || older->mergeKey != mergeKey) return false;
+    // the first step's befores, the last step's afters (the history keeps this command and drops the
+    // older one)
+    for (const FileChange& change : older->changes) {
         auto it = std::find_if(changes.begin(), changes.end(), [&](const FileChange& c) { return c.path == change.path; });
         if (it == changes.end()) changes.push_back(change);
-        else it->after = change.after;
+        else it->before = change.before;
     }
     return true;
 }

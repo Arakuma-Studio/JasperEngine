@@ -354,6 +354,29 @@ TEST(BundleEdits, EveryEditIsOneUndoStep) {
 }
 
 // An edit that would stop its bundle exporting is refused with the fix, and leaves no step
+// Edits of one field in a row (the pane's merge key) are one step
+TEST(BundleEdits, UndoOfMergedEditsGoesBackToTheStart) {
+    BundleProject p;
+    p.open();
+    if (HasFatalFailure()) return;
+    std::string error;
+    p.run(bundleedits::add(p.project, "arcade", error), error);
+    const std::string original = editor::test::readText(p.file("arcade"));
+    const size_t position = p.history()->position();
+    for (const std::vector<std::string>& globs : {std::vector<std::string>{"a/**"}, {"a/**", "b/**"}, {"a/**", "b/**", "c/**"}}) {
+        std::unique_ptr<EditBundleCmd> step = bundleedits::setExtraPaths(p.project, "arcade", globs, error);
+        ASSERT_TRUE(step) << error;
+        step->setMergeKey("arcade:extraPaths");
+        ASSERT_TRUE(p.history()->addCommand(step.release()));
+    }
+    EXPECT_EQ(p.history()->position(), position + 1);
+    const std::string edited = editor::test::readText(p.file("arcade"));
+    ASSERT_TRUE(p.history()->undo());
+    EXPECT_EQ(editor::test::readText(p.file("arcade")), original) << "undo took back the last edit only";
+    ASSERT_TRUE(p.history()->redo());
+    EXPECT_EQ(editor::test::readText(p.file("arcade")), edited);
+}
+
 TEST(BundleEdits, RefusesWhatWouldStopABundleExporting) {
     BundleProject p;
     p.open();
