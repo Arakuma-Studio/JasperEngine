@@ -15,6 +15,7 @@
 #include "texsynth/SynthesisRecipe.h"
 #include "pool/TextureDataPool.h"
 #include "pool/TexturePool.h"
+#include "terrain/TerrainMapPersistence.h"
 #include "texture/CookedTextures.h"
 #include "util/AssetDatabase.h"
 #include "util/TestJobHold.h"
@@ -27,6 +28,7 @@
 #include <unordered_set>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <thread>
 
 using namespace jasperengine;
@@ -88,6 +90,24 @@ namespace {
         std::string extension = dot == std::string::npos || dot == 0 || name == ".." ? std::string() : name.substr(dot);
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
         return extension;
+    }
+
+    // A terrain map the editor paints (terrain_maps/terrain_edit_*.png): its pixels are edited in the
+    // pool's entry and its file follows, so its cook is for a build and for the reports, never shown.
+    // (A tree's impostor shares the name's start; it is baked, never painted. No fs::path: as above)
+    bool isTerrainMapInEdit(const std::string& assetPath){
+        static const std::string mapStart = "terrain_maps/terrain_edit_";
+        const size_t at = assetPath.rfind(mapStart);
+        return at != std::string::npos && (at == 0 || assetPath[at - 1] == '/') && assetPath.find('/', at + mapStart.size()) == std::string::npos &&
+               assetPath.compare(at + mapStart.size(), 9, "impostor_") != 0;
+    }
+
+    bool samePixels(TextureData& a, TextureData& b){
+        if (a.getWidth() != b.getWidth() || a.getHeight() != b.getHeight() || a.getChannels() != b.getChannels() ||
+            a.getColorFormat() != b.getColorFormat() || !a.getData() || !b.getData())
+            return false;
+        const size_t bytes = (size_t)a.getWidth() * a.getHeight() * a.getChannels() * TextureData::getBytesPerChannel(a.getColorFormat());
+        return std::memcmp(a.getData(), b.getData(), bytes) == 0;
     }
 
     std::vector<std::string> cookWarnings(const TextureImportSettings& settings, const TextureInference& inference,
@@ -417,7 +437,7 @@ void TextureCookQueue::setViewFamily(TextureFamily family){
     {
         std::lock_guard<std::mutex> lock(mutex);
         for (const auto& [key, entry] : entries)
-            if (key.second == (int)TextureFamily::Desktop)
+            if (key.second == (int)TextureFamily::Desktop && !isTerrainMapInEdit(key.first))
                 paths.push_back(key.first);
     }
     for (const std::string& path : paths)
@@ -520,7 +540,7 @@ bool TextureCookQueue::processingFor(const std::string& assetPath, TextureProces
 }
 
 bool TextureCookQueue::cookedEntry(const std::string& assetPath, CookedTextureEntry& out){
-    if (!isCookableTexture(assetPath) || isEditorDerived(assetPath))
+    if (!isCookableTexture(assetPath) || isEditorDerived(assetPath) || isTerrainMapInEdit(assetPath))
         return false;
     std::lock_guard<std::mutex> lock(mutex);
     auto it = entries.find({assetPath, viewFamily.load()});
@@ -1082,7 +1102,7 @@ void TextureCookQueue::collectJobs(){
                     state.error.clear();
                     state.plan = job->result.plan;
                     state.record = job->result.record;
-                    swap = job->family == getViewFamily();
+                    swap = job->family == getViewFamily() && !isTerrainMapInEdit(job->assetPath);
                 }else if (job->result.cancelled || job->cancel || gone){
                     state.status = TextureCookStatus::None;
                 }else if (changed){
@@ -1374,7 +1394,44 @@ void TextureCookQueue::applyCpuRequests(){
     }
 }
 
+// Here and now, not as a job: a stroke made while one decoded would go. The pixels in memory stay when
+// the file does not hold them all, and when it holds the same ones (their undo steps apply to that entry)
+void TextureCookQueue::readTerrainMapAgain(const std::string& assetPath){
+    if (!project)
+        return;
+    const std::string file = project->resolveAssetPath(assetPath).string();
+    TerrainMapPersistence& maps = TerrainMapPersistence::get();
+    maps.flushPath(file);
+    if (maps.isUnwritten(file))
+        return;
+    for (const std::string& id : TextureDataPool::findIdsUsingFile(absoluteOf(assetPath).string())){
+        TextureSource source;
+        const std::shared_ptr<std::array<TextureData, 6>> shown = TextureDataPool::get(id);
+        if (!shown || !TextureDataPool::getSource(id, source))
+            continue;
+        std::shared_ptr<std::array<TextureData, 6>> read;
+        try{
+            read = std::make_shared<std::array<TextureData, 6>>(TextureDataPool::decode(id, source));
+        }catch (const std::exception& e){
+            // the map keeps what it shows
+            Out::warning("Could not reload %s: %s", assetPath.c_str(), e.what());
+            continue;
+        }
+        if (!read->at(0).getData() || samePixels(shown->at(0), read->at(0)))
+            continue;
+        TextureDataPool::replace(id, read);
+        TexturePool::invalidate(id);
+        TextureDataPool::noteLoadReplacedImage();
+        for (SceneProject* sceneProject : project->getScenesAndPrefabStages())
+            sceneProject->needUpdateRender = true;
+    }
+}
+
 void TextureCookQueue::startSwap(const std::string& assetPath){
+    if (isTerrainMapInEdit(assetPath)){
+        readTerrainMapAgain(assetPath);
+        return;
+    }
     const fs::path absolute = absoluteOf(assetPath);
     std::vector<std::pair<std::string, TextureSource>> sources;
     for (const std::string& id : TextureDataPool::findIdsUsingFile(absolute.string())){
