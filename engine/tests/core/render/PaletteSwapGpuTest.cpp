@@ -155,14 +155,15 @@ namespace {
             }, 600);
         }
 
-        // the target read back: the texel (x, y) of the sprite is the 4 x 4 block whose centre is read
-        std::vector<Rgba8> readTexels(){
+        // the target read back: the texel (x, y) of the sprite `offsetX` pixels right of the centre is the
+        // 4 x 4 block whose centre is read
+        std::vector<Rgba8> readTexels(int offsetX = 0){
             Framebuffer& target = GpuEnvironment::target();
             const int width = int(target.getWidth()), height = int(target.getHeight());
             std::vector<uint8_t> rgba;
             EXPECT_TRUE(readTexture(target.getRender().getColorTexture(), width, height, rgba));
             std::vector<Rgba8> texels;
-            const int left = width / 2 - kPaletteSwapTexels * kPaletteSwapScale / 2, top = height / 2 - kPaletteSwapTexels * kPaletteSwapScale / 2;
+            const int left = width / 2 + offsetX - kPaletteSwapTexels * kPaletteSwapScale / 2, top = height / 2 - kPaletteSwapTexels * kPaletteSwapScale / 2;
             for (int y = 0; y < kPaletteSwapTexels; y++){
                 for (int x = 0; x < kPaletteSwapTexels; x++){
                     // the texture's first row is the sprite's top
@@ -507,6 +508,49 @@ TEST_F(PaletteSwapGpu, Batched){
     EXPECT_EQ(differing, 0u);
     EXPECT_LE(onDraws, 1u);
     EXPECT_EQ(offDraws, 64u);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Two sprites of one run, then another palette for one of them with no reload: the next frame shows it
+// on that sprite and not on the other, whichever of the two the run draws with
+TEST_F(PaletteSwapGpu, ABatchedSpriteTakesAnotherPalette){
+    struct RestoreBatching {
+        ~RestoreBatching() { Engine::setDynamicBatching(true); }
+    } restore;
+    constexpr int offsets[2] = {0, 100};
+    PaletteBinding first, second;
+    first.source = second.source = kSourcePath;
+    first.targets = {PaletteTarget::parse(kSourcePath)};    // row 2 is the source's own colours
+    second.targets = {PaletteTarget::parse(kTargetPath)};
+    Sprite left(&scene), right(&scene);
+    Sprite* sprites[2] = {&left, &right};
+    auto bind = [&sprites](int index, const PaletteBinding& binding){
+        sprites[index]->getComponent<MeshComponent>().submeshes[0].material.shaderPalettes = ShaderPalettes{{"u_palette", binding}};
+    };
+    for (int i = 0; i < 2; i++){
+        addSprite(*sprites[i]).setPosition((float)offsets[i], 0.0f, 0.0f);
+        usePalette(*sprites[i], {"PALETTE_SWAP"}, 2.0f);
+        bind(i, first);
+    }
+    ASSERT_FALSE(sameTexels(expected(2), expected(0))) << "the two palettes must differ";
+    ASSERT_TRUE(settle());
+    for (bool batching : {false, true}){
+        Engine::setDynamicBatching(batching);
+        for (int changed : {0, 1}){
+            SCOPED_TRACE(std::string(batching ? "batched" : "each alone") + ", sprite " + std::to_string(changed) + " changes");
+            const int other = 1 - changed;
+            bind(0, first);
+            bind(1, first);
+            GpuEnvironment::drawFrames(2);
+            EXPECT_EQ(Engine::getFrameStats().drawCalls, batching ? 1u : 2u);
+            EXPECT_TRUE(sameTexels(readTexels(offsets[changed]), expected(0)));
+
+            bind(changed, second);
+            GpuEnvironment::drawFrames(1);
+            EXPECT_TRUE(sameTexels(readTexels(offsets[changed]), expected(2))) << "the changed sprite";
+            EXPECT_TRUE(sameTexels(readTexels(offsets[other]), expected(0))) << "the other sprite";
+        }
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 
