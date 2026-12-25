@@ -179,8 +179,8 @@ namespace terraintest {
     private:
         class LargeEdit final : public TerrainLargeEdit {
         public:
-            void undo() override {}
-            void redo() override {}
+            void undo(TerrainMapStore&) override {}
+            void redo(TerrainMapStore&) override {}
         };
 
         TexelRect shift(TexelRect rect) const {

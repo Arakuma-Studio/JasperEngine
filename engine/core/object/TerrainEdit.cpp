@@ -760,3 +760,8 @@ std::unique_ptr<terraincore::TerrainStoreUndoHook> TerrainComponentStore::takeUn
     if (TerrainMapStore* world = worldStoreOf(*terrainPtr)) return world->takeUndoHook();
     return nullptr;
 }
+
+terraincore::TiledMapStore* TerrainComponentStore::tiled() {
+    if (TerrainMapStore* world = worldStoreOf(*terrainPtr)) return world->tiled();
+    return nullptr;
+}

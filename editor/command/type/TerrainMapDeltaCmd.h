@@ -9,6 +9,7 @@
 #include "texture/TextureData.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -79,6 +80,8 @@ namespace jasperengine::editor{
 
         std::string refusal() const;
         void applyXor(bool makesTiles);
+        // The terrain's maps as they are now: a World's store is made again when Play starts and stops
+        void onStore(const std::function<void(terraincore::TerrainMapStore&)>& run);
 
         Project* project;
         uint32_t sceneId;
