@@ -157,6 +157,14 @@ bool GpuEnvironment::runFrames(std::function<bool()> ready, int maxFrames){
             return true;
         }
     }
+    // a caller's own assertion says which view; this says what it waited for
+    const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+    const auto seconds = [](Clock::duration time){ return std::chrono::duration<double>(time).count(); };
+    std::fprintf(stderr, "[gpu] runFrames gave up after %.0f s: ready() %s, %zu shaders, %zu pipelines and %zu warm draws pending, "
+                         "%llu created, the last %.0f s ago%s\n",
+                 seconds(Clock::now() - start), !ready || ready() ? "held" : "did not hold", creation.pendingShaders,
+                 creation.pendingPipelines, creation.pendingWarmDraws, (unsigned long long)created,
+                 seconds(Clock::now() - progress), meshLodsPending() ? ", mesh detail levels pending" : "");
     return false;
 }
 

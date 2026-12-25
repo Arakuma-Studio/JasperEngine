@@ -319,6 +319,12 @@ namespace {
         const AtmosphereInfo& info(){
             return renderSystem().getAtmosphereInfo(0);
         }
+
+        // for a test of many volumetric pictures that compares them with each other, not with a golden: a
+        // quarter of the pixels to march (the slices are as many whatever the view). Each test starts at the whole view
+        static void smallView(){
+            GpuEnvironment::setView(320, 180, 320, 180, Scaling::FITWIDTH);
+        }
     };
 
 }
@@ -1568,6 +1574,7 @@ namespace {
 // have to look as in a fog without the sun's light.
 TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
     JASPER_REQUIRE_GPU();
+    smallView();
     Light sun(&scene);
     Fog fog(&scene);
     sealedRoom(sun, fog);
@@ -1608,7 +1615,6 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
         fog.setVolumetric(volumetric);
         fog.setDirectionalInscattering(volumetric ? 0.5f : 0.0f);
         EXPECT_TRUE(render());
-        GpuEnvironment::drawFrames(3);
         return readAtmosphereTarget();
     };
     const std::vector<uint8_t> empty = picture(false);
@@ -1751,6 +1757,7 @@ TEST_F(AtmosphereGpu, AnOpaqueSubmeshOfASplitMeshLeavesTheSunToTheComposite){
 // takes the fog an opaque one has at its distance, before the curtain none of its light.
 TEST_F(AtmosphereGpu, TheFogSlicesFollowTheDepth){
     JASPER_REQUIRE_GPU();
+    smallView();
     const Vector3 grey(0.25f, 0.22f, 0.2f);
     // a hall whose roof has a slit 1 m wide, 4.9 to 5.9 m before the camera
     box(Vector3(0.0f, -1.0f, -5.0f), Vector3(24.0f, 1.0f, 34.0f), grey);
@@ -1785,7 +1792,6 @@ TEST_F(AtmosphereGpu, TheFogSlicesFollowTheDepth){
         pane.setColor(0.0f, 0.0f, 0.0f, blended ? 0.998f : 1.0f);
         pane.setPosition(0.0f, 2.4f, 5.4f - distance);
         EXPECT_TRUE(render());
-        GpuEnvironment::drawFrames(2);
         return readAtmosphereTarget();
     };
     // the curtain within the marched distance, and behind it (#1529). There an opaque surface has few jittered
@@ -1958,6 +1964,7 @@ TEST_F(AtmosphereGpu, AShaderWithoutATextureLeftKeepsTheAnalyticFog){
 // them, no transparent surface in view. Their target goes with the last reader.
 TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
     JASPER_REQUIRE_GPU();
+    smallView();
     Light sun(&scene);
     Fog fog(&scene);
     sealedRoom(sun, fog);
@@ -1983,7 +1990,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
         const size_t with = info().vramBytes;
         // behind the camera
         pane.setPosition(0.0f, 1.0f, 30.0f);
-        GpuEnvironment::drawFrames(120);
+        GpuEnvironment::drawFrames(3);
         EXPECT_FALSE(ranFogSlices(info())) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(with - info().vramBytes, slices) << AtmosphereTiers::getName(quality) << ": one target, freed with its last reader";
         if (quality == AtmosphereQuality::HIGH){
@@ -2060,6 +2067,7 @@ TEST_F(AtmosphereGpu, ASceneSetAgainEveryFrameKeepsItsFogSlices){
 // missing from a frame meanwhile, and sprites batch with them as without
 TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     JASPER_REQUIRE_GPU();
+    smallView();
     scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
     Light sun(&scene);
     sun.setType(LightType::DIRECTIONAL);
