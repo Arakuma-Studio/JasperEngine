@@ -1617,15 +1617,23 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
         EXPECT_TRUE(render());
         return readAtmosphereTarget();
     };
+    // every picture without the volumetric fog first: turning it on or off loads each mesh again
     const std::vector<uint8_t> empty = picture(false);
+    std::vector<std::vector<uint8_t>> unlitPictures;
     for (const Drawable& drawable : drawables){
         drawable.show(true);
-        const std::vector<uint8_t> unlit = picture(false);
-        // marched past them, and only to the middle of the way (#1529)
-        for (const auto& [quality, distance] : {std::pair(AtmosphereQuality::MEDIUM, 40.0f), std::pair(AtmosphereQuality::HIGH, 40.0f),
-                                                std::pair(AtmosphereQuality::MEDIUM, 4.0f), std::pair(AtmosphereQuality::HIGH, 4.0f)}){
-            Engine::setAtmosphereQuality(quality);
-            fog.setVolumetricDistance(distance);
+        unlitPictures.push_back(picture(false));
+        drawable.show(false);
+    }
+    // marched past them, and only to the middle of the way (#1529)
+    for (const auto& [quality, distance] : {std::pair(AtmosphereQuality::MEDIUM, 40.0f), std::pair(AtmosphereQuality::HIGH, 40.0f),
+                                            std::pair(AtmosphereQuality::HIGH, 4.0f), std::pair(AtmosphereQuality::MEDIUM, 4.0f)}){
+        Engine::setAtmosphereQuality(quality);
+        fog.setVolumetricDistance(distance);
+        for (size_t d = 0; d < unlitPictures.size(); d++){
+            const Drawable& drawable = drawables[d];
+            const std::vector<uint8_t>& unlit = unlitPictures[d];
+            drawable.show(true);
             const std::vector<uint8_t> shadowed = picture(true);
             EXPECT_TRUE(ranFogSlices(info())) << drawable.name;
             size_t covered = 0;
@@ -1646,8 +1654,8 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
                         AtmosphereTiers::getName(quality), distance, drawable.name, covered, mean);
             EXPECT_GE(covered, 50u) << drawable.name;
             EXPECT_LE(mean, 3.0) << drawable.name << " " << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+            drawable.show(false);
         }
-        drawable.show(false);
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -1795,20 +1803,22 @@ TEST_F(AtmosphereGpu, TheFogSlicesFollowTheDepth){
         return readAtmosphereTarget();
     };
     // the curtain within the marched distance, and behind it (#1529). There an opaque surface has few jittered
-    // taps for it, so what is right is the opaque one marched through, at High
+    // taps for it, so what is right is the opaque one marched through, at High: the pictures of the first round
+    std::map<float, std::vector<uint8_t>> through;
+    std::vector<uint8_t> opaque;
     for (float marched : {40.0f, 4.0f}){
         for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
             const std::string name = std::string(AtmosphereTiers::getName(quality)) + ", " + std::to_string((int)marched) + " m marched";
             for (float distance : {2.5f, 7.0f, 12.0f, 24.0f}){
-                Engine::setAtmosphereQuality(marched < distance ? AtmosphereQuality::HIGH : quality);
-                fog.setVolumetricDistance(marched < distance ? 40.0f : marched);
-                const std::vector<uint8_t> opaque = at(distance, false);
                 Engine::setAtmosphereQuality(quality);
                 fog.setVolumetricDistance(marched);
+                if (marched >= distance){
+                    opaque = at(distance, false);
+                    if (quality == AtmosphereQuality::HIGH)
+                        through[distance] = opaque;
+                }else
+                    opaque = through.at(distance);
                 const std::vector<uint8_t> blended = at(distance, true);
-                if (marched < distance)
-                    std::printf("[atmosphere] curtain %s, an opaque pane there against one marched through: mean %.2f\n", name.c_str(),
-                                atmosphereMeanDifference(opaque, at(distance, false)));
                 int largest = 0;
                 for (size_t i = 0; i < opaque.size(); i++)
                     largest = std::max(largest, std::abs((int)opaque[i] - (int)blended[i]));
@@ -2120,10 +2130,11 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     for (int c = 0; c < 3; c++)
         ASSERT_GT(before[c], 20) << "channel " << c;
     EXPECT_GE(batchedBefore, 6u);
-    // the frames after a change without the pane, the sprites and the outline
+    // the frames after a change without the pane, the sprites and the outline (a change is over within two on
+    // GL; where its pipelines are made in the background, once all is loaded)
     auto missing = [&](){
         std::array<int, 3> frames = {0, 0, 0};
-        for (int frame = 0; frame < 30 || (frame < 3000 && !renderSystem().isAllLoaded()); frame++){
+        for (int frame = 0; frame < 10 || (frame < 3000 && !renderSystem().isAllLoaded()); frame++){
             GpuEnvironment::drawFrames(1);
             const std::array<int, 3> now = counts();
             for (int c = 0; c < 3; c++)
@@ -2163,6 +2174,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
         if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
             EXPECT_LE(frames[2], 1) << volumetric;
         }
+        ASSERT_TRUE(render());
         EXPECT_TRUE(drawsAll()) << volumetric;
     }
     EXPECT_NO_ENGINE_ERRORS();
