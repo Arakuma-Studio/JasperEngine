@@ -15,9 +15,11 @@
 #include "Engine.h"
 #include "Project.h"
 #include "io/AssetIOService.h"
+#include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "pool/TextureDataPool.h"
 #include "support/SystemTestAccess.h"
+#include "terrain/TerrainMapPersistence.h"
 #include "texture/Ktx2.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureCooker.h"
@@ -26,11 +28,13 @@
 #include "texture/TexturePrepare.h"
 #include "util/FloatImage.h"
 #include "util/PngWriter.h"
+#include "util/TerrainMapFileWriter.h"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
@@ -1348,6 +1352,132 @@ TEST(TextureCookQueue, AShownRawTexturesCookCountsForACaptureUntilItSwapsIn){
     EXPECT_EQ(TextureDataPool::getPendingReplacementCount(), 0u);
     TextureDataPool::remove("p1001-wall");
     TextureDataPool::remove("p1001-broken");
+    Engine::setAsyncLoading(asyncLoading);
+    SystemTestAccess::swap(previousSystem);
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::initialize(jobs::Config{});
+    AssetIOService::instance().start();
+    closeProject(*project);
+}
+
+// A terrain map is edited in memory, in the pool's entry, and its file follows a while later. The
+// editor cooks the project's textures in the background: the cook of a map must not take the place
+// of the pixels being edited, nor of a file the editor has written since. No job worker, as above.
+TEST(TextureCookQueue, ATerrainMapBeingEditedKeepsItsPixels){
+    ensureEngine();
+    ScratchDir scratch("cook-terrain-map");
+    const fs::path root = scratch.path / "project";
+    const std::string mapPath = "terrain_maps/terrain_edit_1_2_height_0.png";
+    const fs::path file = root / "assets" / mapPath;
+    fs::create_directories(file.parent_path());
+    std::ofstream(root / "project.yaml") << "name: cookterrainmap\nassetsDir: assets\n";
+    const int side = 65;
+    const std::vector<unsigned char> flat(side * side * 2, 0x40), written(side * side * 2, 0x60);
+    ASSERT_TRUE(writeGray16Png(file, side, side, flat.data(), flat.size()));
+
+    auto project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(root, false));
+    project->getAssetIndex().waitUntilReady();
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::Config single;
+    single.workers = 0;
+    jobs::initialize(single);
+    AssetIOService::instance().start();
+    CookShownAssetsSystem assets;
+    assets.assets = project->getAssetsPath().string();
+    System* previousSystem = SystemTestAccess::swap(&assets);
+    const bool asyncLoading = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
+    TextureCookQueue& queue = TextureCookQueue::get();
+    queue.attach(project.get());
+
+    std::array<std::string, 6> paths;
+    paths[0] = mapPath;
+    const std::string id = "terrain-map-being-edited";
+    const auto firstByte = [&id](){
+        const std::shared_ptr<std::array<TextureData, 6>> entry = TextureDataPool::get(id);
+        const unsigned char* pixels = entry ? static_cast<const unsigned char*>(entry->at(0).getData()) : nullptr;
+        return pixels ? static_cast<int>(pixels[0]) : -1;
+    };
+    ASSERT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
+    ASSERT_EQ(firstByte(), 0x40);
+    // a stroke, in memory
+    std::memset(TextureDataPool::get(id)->at(0).getData(), 0x50, 2);
+    const auto settle = [&](){
+        for (int i = 0; i < 8; i++){
+            queue.update();
+            jobs::pump(10000.0);
+        }
+        queue.update();
+    };
+    queue.request(mapPath, TextureFamily::Desktop, TextureCookQueue::Selected);
+    settle();
+    EXPECT_EQ(firstByte(), 0x50) << "the cook took the stroke away";
+
+    // the map's file is written, and the scene that shows it is opened again
+    TextureCookRequest build;
+    build.source = file;
+    build.assetPath = mapPath;
+    build.cpuReadable = true;
+    TextureCookPlan older, newer, fresh;
+    std::string why;
+    ASSERT_TRUE(TextureCooker::plan(queue.getCache(), build, older, why)) << why;
+    ASSERT_TRUE(writeGray16Png(file, side, side, written.data(), written.size()));
+    TextureDataPool::remove(id);
+    ASSERT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
+    EXPECT_EQ(firstByte(), 0x60) << "the map as it was before the file was written";
+    settle();
+    EXPECT_EQ(firstByte(), 0x60);
+
+    // new import settings, a Reimport or another family in the Game view read a texture again: a
+    // stroke made meanwhile stays, one still in progress too, and so does one whose write failed
+    const auto paint = [&id](int value){ std::memset(TextureDataPool::get(id)->at(0).getData(), value, 2); };
+    const uint32_t generation = TextureDataPool::generation(id);
+    queue.invalidate(mapPath);
+    paint(0x70);
+    settle();
+    EXPECT_EQ(firstByte(), 0x70) << "a Reimport took the stroke away";
+    EXPECT_EQ(TextureDataPool::generation(id), generation) << "the same pixels again: the strokes' undo steps stay valid";
+    queue.setViewFamily(TextureFamily::Web);
+    paint(0x71);
+    settle();
+    EXPECT_EQ(firstByte(), 0x71) << "another family took the stroke away";
+    queue.setViewFamily(TextureFamily::Desktop);
+    TerrainMapPersistence::get().beginStroke();
+    queue.invalidate(mapPath);
+    settle();
+    TerrainMapPersistence::get().endStroke();
+    EXPECT_EQ(firstByte(), 0x71) << "the stroke in progress went";
+    const std::string mapFile = project->resolveAssetPath(mapPath).string();
+    jasperengine::io::setAtomicFileFaultInjector([](std::string_view step, const fs::path& path){
+        const bool map = path.filename().string().find("terrain_edit_") != std::string::npos;
+        return step == "write" && map ? std::make_error_code(std::errc::io_error) : std::error_code();
+    });
+    TerrainMapFileWriter::get().enqueue(mapFile, side, side, 1, 2, std::vector<unsigned char>(side * side * 2, 0x71));
+    queue.invalidate(mapPath);
+    settle();
+    jasperengine::io::setAtomicFileFaultInjector(nullptr);
+    EXPECT_EQ(firstByte(), 0x71) << "the stroke that could not be written went";
+    ASSERT_TRUE(TerrainMapFileWriter::get().flushAll());
+    // with nothing unwritten, Reimport shows what another program made of the file
+    ASSERT_TRUE(writeGray16Png(file, side, side, written.data(), written.size()));
+    queue.invalidate(mapPath);
+    EXPECT_EQ(firstByte(), 0x60);
+
+    // a build cooks the file as it is now, whatever was cooked before
+    TextureCookCache empty;
+    empty.open(scratch.path / "empty-cache", "", 1ull << 32);
+    ASSERT_TRUE(TextureCooker::plan(queue.getCache(), build, newer, why)) << why;
+    ASSERT_TRUE(TextureCooker::plan(empty, build, fresh, why)) << why;
+    empty.close();
+    EXPECT_NE(newer.key, older.key);
+    EXPECT_EQ(newer.key, fresh.key);
+
+    queue.attach(nullptr);
+    TextureDataPool::remove(id);
     Engine::setAsyncLoading(asyncLoading);
     SystemTestAccess::swap(previousSystem);
     AssetIOService::instance().stop();
