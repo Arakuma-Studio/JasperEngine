@@ -96,14 +96,13 @@ void LocalizationTablesWindow::reload() {
 
 bool LocalizationTablesWindow::apply(const l10n::Json& ops, const std::string& label, const std::string& mergeKey) {
     if (selected < 0) return false;
-    const l10n::StringTableSet before = tables[selected];
-    l10n::StringTableSet after = before;
     std::string error;
-    if (!l10n::applyOps(after, ops, error) || !l10n::commitSet(project, &before, after, label, &error, mergeKey)) {
+    if (!l10n::editSet(project, tables[selected], [&ops](l10n::StringTableSet& set, std::string& why) { return l10n::applyOps(set, ops, why); }, label, &error, mergeKey)) {
         if (!error.empty()) Out::error("Localization Tables: %s", error.c_str());
+        // (the edit may not fit what the files hold now)
+        dirty = true;
         return false;
     }
-    tables[selected] = std::move(after);
     return true;
 }
 
@@ -491,16 +490,18 @@ void LocalizationTablesWindow::drawToolbar(l10n::StringTableSet& set) {
                 if (!ProjectChecks::readFile(chosen, body) || !parseStrings(body, "auto", strings, error)) {
                     report("Import", {"Could not read " + chosen + (error.empty() ? std::string() : ": " + error)});
                 } else {
-                    const l10n::StringTableSet before = set;
-                    l10n::StringTableSet after = set;
                     int changed = 0;
-                    const std::vector<StringsNote> notes = l10n::importStrings(after, strings, importAddLanguages, changed);
+                    std::vector<StringsNote> notes;
+                    const auto import = [&](l10n::StringTableSet& into, std::string&) {
+                        notes = l10n::importStrings(into, strings, importAddLanguages, changed);
+                        return changed > 0;
+                    };
+                    const bool written = l10n::editSet(project, set, import, "Import Strings " + set.table.ns, &error);
                     std::vector<std::string> lines = {"Imported " + std::to_string(changed) + " translation(s) from " + chosen + "."};
                     for (const StringsNote& note : notes) {
                         lines.push_back("  " + note.code + " " + note.key + (note.language.empty() ? "" : " (" + note.language + ")") + ": " + note.message);
                     }
-                    if (changed > 0 && l10n::commitSet(project, &before, after, "Import Strings " + set.table.ns, &error)) set = std::move(after);
-                    else if (!error.empty()) lines.push_back("Not written: " + error);
+                    if (!written && !error.empty()) lines.push_back("Not written: " + error);
                     report("Import", lines);
                 }
             }

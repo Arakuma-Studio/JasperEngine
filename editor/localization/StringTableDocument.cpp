@@ -275,6 +275,13 @@ std::map<fs::path, std::string> StringTableSet::files() const {
     return out;
 }
 
+std::vector<fs::path> StringTableSet::paths() const {
+    std::vector<fs::path> out;
+    if (!dialogue) out.push_back(owner);
+    for (const auto& entry : translations) out.push_back(translationPathFor(owner, entry.first));
+    return out;
+}
+
 double StringTableSet::coverage(const std::string& language) const {
     if (lower(language) == lower(table.sourceLanguage) || table.entries.empty()) return 1.0;
     return 1.0 - static_cast<double>(missing(language)) / static_cast<double>(table.entries.size());

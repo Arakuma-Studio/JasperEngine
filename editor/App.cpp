@@ -473,7 +473,8 @@ void editor::App::saveFunc(){
         return;
     }
     if (lastFocusedWindow == LastFocusedWindow::Code) {
-        if (!codeEditor->saveLastFocused()) {
+        // (a file another program changed has its own prompt)
+        if (!codeEditor->saveLastFocused() && codeEditor->filesChangedOnDisk().empty()) {
             registerAlert("Save Failed", "The script could not be saved. Check its file permissions and try again.");
         }
     }else if (!project.isAnyScenePlaying()) {
@@ -488,7 +489,8 @@ void editor::App::saveAllFunc(std::function<void(bool)> callback, bool includeUn
     }
     codeEditor->saveAll();
     if (codeEditor->hasUnsavedChanges()) {
-        registerAlert("Save Failed", "Some scripts could not be saved. Check their file permissions and try again.");
+        if (codeEditor->filesChangedOnDisk().empty())
+            registerAlert("Save Failed", "Some scripts could not be saved. Check their file permissions and try again.");
         if (callback) callback(false);
         return;
     }

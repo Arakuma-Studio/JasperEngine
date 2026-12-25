@@ -258,7 +258,9 @@ void TextureImporterView::apply(){
     CommandHistory* history = project->getProjectCommandHistory();
     InteractiveEdit edit = history->beginInteractive("Set Texture Import Settings");
     for (size_t i = 0; i < assetPaths.size(); i++){
-        YAML::Node node = stored[i] ? YAML::Clone(stored[i]) : current[i].serialize();
+        // the touched keys on the section as it is now: another program may have changed the others
+        const YAML::Node now = SetAssetMetaCmd::read(project->getAssetsPath() / assetPaths[i], TextureImportSettings::metaKey);
+        YAML::Node node = now && now.IsMap() ? YAML::Clone(now) : stored[i] ? YAML::Clone(stored[i]) : current[i].serialize();
         for (const std::string& key : touched)
             importer::set(node, key, workingValue(key));
         // an explicit type ends the inference's say

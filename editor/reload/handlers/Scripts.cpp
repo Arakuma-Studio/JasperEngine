@@ -54,7 +54,7 @@ void reload::reloadCodeEditorBuffers(Context& ctx, const std::vector<fs::path>& 
     for (const std::string& path : conflicts) {
         ctx.result.problems.push_back({{"path", path}, {"message",
             "Changed on disk while the code editor has unsaved edits of it: the editor shows a Files Changed prompt. "
-            "Resolve with code_editor (action reload = take the disk version, save = keep the buffer)."}});
+            "Resolve with code_editor (action reload = take the disk version, save = keep the buffer: refused once, then saved)."}});
     }
 }
 

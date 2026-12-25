@@ -44,6 +44,8 @@ namespace jasperengine::editor {
         bool hasPendingEdits() const { return !touched.empty(); }
 
     private:
+        friend struct ImportInspectorsTestAccess;
+
         // S45 R31: the texture's Sprite Mode (Single / Grid / Multiple), Slice..., its frames, the
         // name@WxH grid, the atlas packing it (TextureSpriteMode.cpp)
         void drawSpriteMode(const std::string& assetPath);

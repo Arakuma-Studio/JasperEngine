@@ -6,6 +6,7 @@
 #include "util/TextFit.h"
 
 #include "Backend.h"
+#include "DocumentFile.h"
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
@@ -127,7 +128,7 @@ SheetPreviewTextures::Image* SheetPreviewTextures::fromImage(const std::string& 
 
 SpriteAtlasInspector::SpriteAtlasInspector(Project* project): project(project) {
     ImporterPrompt::add(this, {[this]() { return dirty; }, [this]() { return fs::path(atlasPath).filename().string(); },
-                               [this]() { apply(); }, [this]() { revert(); }});
+                               [this]() { apply(); }, [this]() { revert(); }, [this]() { return changeNotice(); }});
 }
 
 SpriteAtlasInspector::~SpriteAtlasInspector() {
@@ -149,9 +150,9 @@ void SpriteAtlasInspector::select(const fs::path& selection) {
     atlasPath = asset;
     absolute = file;
     fileTime = time;
-    readError = pixelart::PixelProblem();
-    stored = sprite::SpriteAtlasBuilder::readDocument(file, &readError);
-    if (stored && !(sameAtlas && dirty)) working = *stored;
+    const bool changed = readFile();
+    if (sameAtlas && dirty) changedOnDisk = changedOnDisk || changed;
+    else if (stored) working = *stored;
     if (!sameAtlas) {
         preview.reset();
         previewInMemory = false;
@@ -164,10 +165,36 @@ void SpriteAtlasInspector::select(const fs::path& selection) {
 void SpriteAtlasInspector::revert() {
     if (stored) working = *stored;
     dirty = false;
+    changedOnDisk = false;
+}
+
+bool SpriteAtlasInspector::readFile() {
+    std::string text;
+    DocumentFiles::readBytes(absolute, text);
+    const bool changed = text != fileText;
+    fileText = std::move(text);
+    readError = pixelart::PixelProblem();
+    stored = sprite::SpriteAtlasBuilder::readDocument(absolute, &readError);
+    return changed;
+}
+
+std::string SpriteAtlasInspector::changeNotice() const {
+    if (!changedOnDisk) return {};
+    return stored ? "The atlas changed on disk: Revert takes it, Apply writes your edits over it."
+                  : "The atlas changed on disk and cannot be read: Apply does not write over it, Revert drops your edits.";
 }
 
 void SpriteAtlasInspector::apply() {
     if (!dirty) return;
+    // (changed since the last frame: said first, a second Apply writes; one that is gone is written again)
+    std::error_code ec;
+    if (fs::exists(absolute, ec)) {
+        if (readFile()) {
+            changedOnDisk = true;
+            return;
+        }
+        if (!stored) return;
+    }
     std::string error;
     if (!ProjectFileWrites::writeUndoable(project, {{absolute, sprite::writeSpriteAtlas(working)}}, error, nullptr, nullptr, {}, false,
                                           "Edit Sprite Atlas " + absolute.filename().string())) {
@@ -175,8 +202,9 @@ void SpriteAtlasInspector::apply() {
         return;
     }
     dirty = false;
+    changedOnDisk = false;
     stored = working;
-    std::error_code ec;
+    DocumentFiles::readBytes(absolute, fileText);
     fileTime = fs::last_write_time(absolute, ec);
     previewInMemory = false;
     sprite::SpriteAtlasBuilder::get().rebuild(atlasPath);
@@ -207,6 +235,7 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     importer::title(ICON_FA_TABLE_CELLS, absolute.filename().string(), "Sprite Atlas");
     if (!stored) {
         atlasProblemLine(readError);
+        if (dirty) drawFooter();
         return true;
     }
     importer::beginBody(atlasPath);
@@ -248,14 +277,18 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     } else if (!preview) {
         inspectornotes::dim("Not built yet.");
     }
+    if (changedOnDisk) inspectornotes::warning(changeNotice());
     importer::endBody();
+    drawFooter();
+    return true;
+}
 
-    switch (importer::footer(dirty, true, nullptr, "spriteAtlas")) {
+void SpriteAtlasInspector::drawFooter() {
+    switch (importer::footer(dirty, stored.has_value(), stored ? nullptr : "The file cannot be read", "spriteAtlas")) {
         case importer::Footer::Revert: revert(); break;
         case importer::Footer::Apply: apply(); break;
         case importer::Footer::None: break;
     }
-    return true;
 }
 
 void SpriteAtlasInspector::drawMembers() {

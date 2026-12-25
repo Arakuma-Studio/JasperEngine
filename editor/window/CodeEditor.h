@@ -31,6 +31,8 @@ namespace jasperengine::editor {
         fs::path filepath;
         SyntaxLanguage languageType;
         fs::file_time_type lastWriteTime;
+        // the file's content the buffer comes from, or was last written as; a save over any other asks
+        uint64_t fileHash = 0;
         bool isModified;
         uint64_t savedTextVersion = 0;
         int propertyInsertUndoIndex; // undo index after a drag-drop insertion, -1 if none pending
@@ -59,6 +61,9 @@ namespace jasperengine::editor {
         struct PendingFileChange {
             fs::path filepath;
             fs::file_time_type newWriteTime;
+            uint64_t newHash = 0;
+            // an agent was told, not only the prompt: its next save of the file keeps the buffer
+            bool agentTold = false;
         };
 
         Project* project;
@@ -96,6 +101,8 @@ namespace jasperengine::editor {
         bool reloadIfChangedOnDisk(EditorInstance& instance);
         bool loadFileContent(EditorInstance& instance);
         bool save(EditorInstance& instance);
+        // Whether the file is neither what the buffer read nor what a save would write: the prompt asks then
+        bool askIfChanged(EditorInstance& instance);
         void handleFileChangePopup();
         std::string getWindowTitle(const EditorInstance& instance) const;
         void updateScriptProperties(const EditorInstance& instance, const std::string& inMemoryContent = "");
@@ -174,7 +181,14 @@ namespace jasperengine::editor {
         void onFilesChanged(const std::vector<fs::path>& files, std::vector<std::string>& reloaded, std::vector<std::string>& conflicts);
         // The same for every open buffer (a full sync)
         void syncWithDisk(std::vector<std::string>& reloaded, std::vector<std::string>& conflicts);
+        // An agent's save. False when another program changed the file since the buffer read it: the
+        // "Files Changed" prompt asks, and the call after the one that said so keeps the buffer
         bool saveFile(const std::string& filepath);
+        // The files the prompt asks about (project-relative), "" none
+        std::string filesChangedOnDisk() const;
+        bool isFileChangedOnDisk(const std::string& filepath) const;
+        // An agent is told of them all: saveFile keeps the buffer from now on, unless a file changes once more
+        void agentToldOfChanges();
         // Discards the buffer's unsaved edits and loads the file from disk
         bool reloadFile(const std::string& filepath);
         // Revert Change on the change at a 1-based line (or the line a deletion is marked at): one

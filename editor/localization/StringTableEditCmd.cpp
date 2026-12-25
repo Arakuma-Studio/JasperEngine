@@ -94,10 +94,14 @@ bool StringTableEditCmd::apply(bool forward) {
         }
         written.push_back(change.path);
     }
-    notifyStringTableFiles(written);
+    filesChanged(project, written);
+    return true;
+}
+
+void StringTableEditCmd::filesChanged(Project* project, const std::vector<fs::path>& files) {
+    notifyStringTableFiles(files);
     // the editor's lookups (edit mode and Play) read the files as they are now
     l10n::refreshEditorLocalization(project);
-    return true;
 }
 
 bool StringTableEditCmd::execute() {
@@ -111,6 +115,11 @@ void StringTableEditCmd::undo() {
 bool StringTableEditCmd::mergeWith(Command* other) {
     auto* older = dynamic_cast<StringTableEditCmd*>(other);
     if (!older || mergeKey.empty() || older->mergeKey != mergeKey) return false;
+    // (another program changed a file between the two: undoing them as one would lose that)
+    for (const FileChange& change : older->changes) {
+        const auto it = std::find_if(changes.begin(), changes.end(), [&](const FileChange& c) { return c.path == change.path; });
+        if (it != changes.end() && it->before != change.after) return false;
+    }
     // the first step's befores, the last step's afters (the history keeps this command and drops the
     // older one)
     for (const FileChange& change : older->changes) {
@@ -139,7 +148,7 @@ std::vector<Command::Touched> StringTableEditCmd::touchedPaths(bool) const {
 
 bool editor::l10n::commitSet(Project* project, const StringTableSet* before, const StringTableSet& after, const std::string& label, std::string* error,
                      const std::string& mergeKey) {
-    std::map<fs::path, std::string> old = before ? before->files() : std::map<fs::path, std::string>();
+    const std::vector<fs::path> old = before ? before->paths() : std::vector<fs::path>();
     const std::map<fs::path, std::string> now = after.files();
     std::vector<StringTableEditCmd::FileChange> changes;
     for (const auto& [path, text] : now) {
@@ -147,12 +156,11 @@ bool editor::l10n::commitSet(Project* project, const StringTableSet* before, con
         std::string disk;
         if (ProjectChecks::readFile(path, disk)) was = disk;
         if (was != text) changes.push_back({path, was, text});
-        old.erase(path);
     }
     // files of the old set the new one does not have (a removed language, a moved owner)
-    for (const auto& [path, text] : old) {
+    for (const fs::path& path : old) {
         std::string disk;
-        if (ProjectChecks::readFile(path, disk)) changes.push_back({path, disk, std::nullopt});
+        if (!now.count(path) && ProjectChecks::readFile(path, disk)) changes.push_back({path, disk, std::nullopt});
     }
     if (changes.empty()) return false;
     CommandHistory* history = project ? project->getProjectCommandHistory() : nullptr;
@@ -166,4 +174,22 @@ bool editor::l10n::commitSet(Project* project, const StringTableSet* before, con
     const bool ok = mergeKey.empty() ? history->addCommandNoMerge(command) : history->addCommand(command);
     if (!ok && error) *error = history->lastRefusal().empty() ? std::string("the edit could not be written") : history->lastRefusal();
     return ok;
+}
+
+bool editor::l10n::editSet(Project* project, StringTableSet& set, const std::function<bool(StringTableSet& set, std::string& error)>& edit,
+                           const std::string& label, std::string* error, const std::string& mergeKey) {
+    std::string why;
+    StringTableSet before;
+    if (!loadSet(project ? project->getProjectPath() : set.owner.parent_path(), set.owner, before, why)) {
+        if (error) *error = why;
+        return false;
+    }
+    StringTableSet after = before;
+    if (!edit(after, why)) {
+        if (error) *error = why;
+        return false;
+    }
+    if (!commitSet(project, &before, after, label, error, mergeKey)) return false;
+    set = std::move(after);
+    return true;
 }

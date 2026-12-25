@@ -18,6 +18,7 @@
 #include "Project.h"
 #include "asset/EditedAssetFiles.h"
 #include "graph/GraphRegistry.h"
+#include "localization/StringTableEditCmd.h"
 #include "project/ProjectFileList.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
@@ -503,10 +504,16 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
     };
 
     std::vector<fs::path> scripts = files(external, "script");
-    std::vector<fs::path> code = scripts;
-    for (const char* kind : {"shader", "ui", "material", "text", "particles", "graph"}) {
-        for (const fs::path& path : files(external, kind)) code.push_back(path);
+    // (any file may be open as text: a prefab, a .meta, one of no kind here)
+    std::vector<fs::path> code, strings;
+    for (const FileChange& change : changes) {
+        if (change.directory || change.origin != ChangeOrigin::External) continue;
+        if (change.kind != FileChangeKind::Removed) code.push_back(change.path);
+        for (const fs::path& path : {change.path, change.oldPath}) {
+            if (path.extension() == ".stringtable" || path.extension() == ".translation") strings.push_back(path);
+        }
     }
+    if (!strings.empty()) StringTableEditCmd::filesChanged(project, strings);
     reload::reloadCodeEditorBuffers(ctx, code, options.full);
     reload::reloadScripts(ctx, scripts, options.full);
     reload::removeScriptClasses(ctx, gone);

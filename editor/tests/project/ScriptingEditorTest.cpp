@@ -46,6 +46,7 @@
 #include "support/PosixCompat.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -63,6 +64,12 @@ namespace jasperengine::editor {
             instance.editor = std::make_unique<CustomTextEditor>();
             EXPECT_TRUE(code.loadFileContent(instance)) << path;
             return *instance.editor;
+        }
+        static void edit(CodeEditor& code, const std::string& path, const std::string& text) {
+            EditorInstance& instance = code.editors[path];
+            instance.editor->SetTextUndoable(text);
+            // as each frame of the window does
+            instance.isModified = code.isFileModified(path);
         }
     };
 }
@@ -272,6 +279,108 @@ TEST_F(ScriptingEditor, CustomLuaRootMatchesLiveEdit) {
     codeEditor.updateScriptPropertiesForPath("lua/enemy.lua", kSpeedJumpScript);
     EXPECT_EQ(scriptingNames(scene->scene->getComponent<ScriptComponent>(entities[0]).scripts[0].properties),
               (std::vector<std::string>{"speed", "jump"}));
+}
+
+// #1639: Save compares the file with what the buffer was read from, whatever the watcher has said so far
+TEST_F(ScriptingEditor, ASaveOverAnotherProgramsChangeAsks) {
+    const fs::path file = scriptingProject()->getProjectPath() / "assets" / "crate.prefab";
+    const std::string path = "assets/crate.prefab";
+    const auto textOf = [&file]() {
+        std::ostringstream out;
+        out << std::ifstream(file, std::ios::binary).rdbuf();
+        return out.str();
+    };
+    scriptingWriteFile(file, "ours: 1\n");
+    CodeEditor code(scriptingProject());
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 2\n");
+    ASSERT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 2\n");
+    EXPECT_TRUE(code.filesChangedOnDisk().empty());
+
+    CodeEditorTestAccess::edit(code, path, "ours: 3\n");
+    scriptingWriteFile(file, "theirs: 1\n");
+    code.saveAll();
+    EXPECT_EQ(textOf(), "theirs: 1\n") << "Save All wrote over it";
+    EXPECT_TRUE(code.hasUnsavedChanges());
+    EXPECT_EQ(code.filesChangedOnDisk(), path);
+    // it changes once more: the answer to the first question does not count for this one
+    scriptingWriteFile(file, "theirs: 2\n");
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "theirs: 2\n");
+    // told, the user keeps the buffer
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 3\n");
+    EXPECT_FALSE(code.hasUnsavedChanges());
+    EXPECT_TRUE(code.filesChangedOnDisk().empty());
+
+    // the same bytes written again are no change, and a clean buffer takes the disk's
+    CodeEditorTestAccess::edit(code, path, "ours: 4\n");
+    scriptingWriteFile(file, "ours: 3\n");
+    code.saveAll();
+    EXPECT_EQ(textOf(), "ours: 4\n");
+    scriptingWriteFile(file, "theirs: 3\n");
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2));
+    std::vector<std::string> reloaded, conflicts;
+    code.onFilesChanged({file}, reloaded, conflicts);
+    EXPECT_EQ(reloaded, std::vector<std::string>{path});
+    EXPECT_EQ(code.bufferText(path), "theirs: 3\n");
+}
+
+// The watcher's report opens the prompt, which an agent does not see: its first save says so
+TEST_F(ScriptingEditor, AnAgentsSaveIsRefusedUntilItIsTold) {
+    const fs::path file = scriptingProject()->getProjectPath() / "assets" / "told.prefab";
+    const std::string path = "assets/told.prefab";
+    const auto textOf = [&file]() {
+        std::ostringstream out;
+        out << std::ifstream(file, std::ios::binary).rdbuf();
+        return out.str();
+    };
+    scriptingWriteFile(file, "ours: 1\n");
+    CodeEditor code(scriptingProject());
+    std::vector<std::string> reloaded, conflicts;
+    const auto theyWrite = [&](const std::string& text) {
+        const fs::file_time_type before = fs::last_write_time(file);
+        scriptingWriteFile(file, text);
+        fs::last_write_time(file, before + std::chrono::seconds(2));
+        code.onFilesChanged({file}, reloaded, conflicts);
+    };
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 2\n");
+    theyWrite("theirs: 1\n");
+    EXPECT_EQ(conflicts, std::vector<std::string>{path});
+    EXPECT_TRUE(code.isFileChangedOnDisk(path));
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "theirs: 1\n") << "the first save wrote over a change only the prompt had shown";
+    // it changes once more before the answer
+    theyWrite("theirs: 2\n");
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "theirs: 2\n");
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 2\n");
+    EXPECT_FALSE(code.isFileChangedOnDisk(path));
+
+    // a refused project save tells it too
+    CodeEditorTestAccess::edit(code, path, "ours: 3\n");
+    theyWrite("theirs: 3\n");
+    code.agentToldOfChanges();
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 3\n");
+
+    // the same lines with other line endings are no change, and the file keeps its own
+    CodeEditorTestAccess::edit(code, path, "ours: 4\n");
+    theyWrite("ours: 3\r\n");
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 4\r\n");
+
+    // one that is there and cannot be read (a directory here) is not written over
+    CodeEditorTestAccess::edit(code, path, "ours: 5\n");
+    fs::remove(file);
+    fs::create_directories(file);
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_TRUE(code.isFileChangedOnDisk(path));
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_TRUE(code.hasUnsavedChanges());
 }
 
 // What the buffer holds decides whether it is saved, not how many steps can be undone
