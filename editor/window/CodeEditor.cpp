@@ -519,7 +519,7 @@ bool editor::CodeEditor::loadFileContent(EditorInstance& instance) {
         if (!readFile(fullPath, content)) return false;
 
         instance.editor->SetText(content);
-        instance.savedUndoIndex = instance.editor->GetUndoIndex();
+        instance.savedTextVersion = instance.editor->GetTextVersion();
         instance.lastWriteTime = fs::last_write_time(fullPath);
         instance.isModified = false;
 
@@ -634,7 +634,7 @@ void editor::CodeEditor::onFilesChanged(const std::vector<fs::path>& files, std:
         auto it = editors.find(toRelativePath(file.string()));
         if (it == editors.end() || !it->second.editor) continue;
         EditorInstance& instance = it->second;
-        instance.isModified = instance.editor->GetUndoIndex() != instance.savedUndoIndex;
+        instance.isModified = instance.editor->GetTextVersion() != instance.savedTextVersion;
         if (reloadIfChangedOnDisk(instance)) {
             reloaded.push_back(it->first);
         } else if (std::any_of(changedFilesQueue.begin(), changedFilesQueue.end(),
@@ -1361,7 +1361,7 @@ bool editor::CodeEditor::save(EditorInstance& instance) {
             return false;
         }
 
-        instance.savedUndoIndex = instance.editor->GetUndoIndex();
+        instance.savedTextVersion = instance.editor->GetTextVersion();
         instance.isModified = false;
         instance.propertyInsertUndoIndex = -1;
         instance.lastWriteTime = fs::last_write_time(fullPath);
@@ -1398,14 +1398,14 @@ void editor::CodeEditor::saveAll() {
 void editor::CodeEditor::undoLastFocused() {
     if (lastFocused && lastFocused->editor) {
         lastFocused->editor->Undo();
-        lastFocused->isModified = lastFocused->editor->GetUndoIndex() != lastFocused->savedUndoIndex;
+        lastFocused->isModified = lastFocused->editor->GetTextVersion() != lastFocused->savedTextVersion;
     }
 }
 
 void editor::CodeEditor::redoLastFocused() {
     if (lastFocused && lastFocused->editor) {
         lastFocused->editor->Redo();
-        lastFocused->isModified = lastFocused->editor->GetUndoIndex() != lastFocused->savedUndoIndex;
+        lastFocused->isModified = lastFocused->editor->GetTextVersion() != lastFocused->savedTextVersion;
     }
 }
 
@@ -1495,7 +1495,7 @@ std::vector<editor::CodeEditor::BufferState> editor::CodeEditor::getBufferStates
     for (const auto& [key, instance] : editors) {
         BufferState state;
         state.path = key;
-        state.modified = instance.editor && instance.editor->GetUndoIndex() != instance.savedUndoIndex;
+        state.modified = instance.editor && instance.editor->GetTextVersion() != instance.savedTextVersion;
         if (instance.editor) {
             int line = 0, col = 0;
             instance.editor->GetCursorPosition(line, col);
@@ -1695,9 +1695,9 @@ bool editor::CodeEditor::isFileOpen(const std::string& filepath) const {
 
 bool editor::CodeEditor::isFileModified(const std::string& filepath) const {
     auto it = editors.find(toRelativePath(filepath));
-    // from the undo position, not the flag show() refreshes: an edit between frames (an MCP
+    // from the text version, not the flag show() refreshes: an edit between frames (an MCP
     // revert_change) counts at once
-    return it != editors.end() && it->second.editor && it->second.editor->GetUndoIndex() != it->second.savedUndoIndex;
+    return it != editors.end() && it->second.editor && it->second.editor->GetTextVersion() != it->second.savedTextVersion;
 }
 
 void editor::CodeEditor::retargetProject(const fs::path& oldProjectPath) {
@@ -1790,7 +1790,7 @@ void editor::CodeEditor::syncBreakpointGutter(EditorInstance& instance) {
     ScriptBreakpoints& breakpoints = project->getScriptBreakpoints();
     bool hasAny = false;
     for (const ScriptBreakpoint& breakpoint : breakpoints.list()) hasAny = hasAny || breakpoint.file == file;
-    const bool edited = instance.codeLinesUndoIndex != instance.editor->GetUndoIndex();
+    const bool edited = instance.codeLinesTextVersion != instance.editor->GetTextVersion();
     if (hasAny && (edited || instance.breakpointsSeen != breakpoints.revision())) {
         // the buffer changed (unsaved edits too): its breakpoints follow their lines, and its lines
         // with code are compiled again; a buffer that does not compile keeps the lines it had
@@ -1803,7 +1803,7 @@ void editor::CodeEditor::syncBreakpointGutter(EditorInstance& instance) {
             std::set<int> lines;
             std::string error;
             if (LuaBreakpoints::codeLines(text, "@" + file, lines, error)) instance.codeLines = std::move(lines);
-            instance.codeLinesUndoIndex = instance.editor->GetUndoIndex();
+            instance.codeLinesTextVersion = instance.editor->GetTextVersion();
         }
         instance.breakpointsAway.clear();
         for (const ScriptBreakpoint& breakpoint : breakpoints.list()) {
@@ -1918,7 +1918,7 @@ void editor::CodeEditor::show() {
         }
         if (ImGui::Begin(windowTitle.c_str(), &instance.isOpen)) {
 
-            instance.isModified = instance.editor->GetUndoIndex() != instance.savedUndoIndex;
+            instance.isModified = instance.editor->GetTextVersion() != instance.savedTextVersion;
 
             // Undone past a drag-drop property insertion, re-parse from the current content
             if (instance.propertyInsertUndoIndex >= 0 &&

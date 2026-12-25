@@ -114,6 +114,7 @@ namespace jasperengine::editor {
         std::vector<Cursor> afterCursors;
         std::chrono::steady_clock::time_point timestamp;
         bool isMerged;
+        uint64_t textVersion = 0;   // of the text after it
 
         UndoRecord() : isMerged(false) {}
     };
@@ -172,6 +173,10 @@ namespace jasperengine::editor {
         bool CanUndo() const { return undoIndex > 0; }
         bool CanRedo() const { return undoIndex < static_cast<int>(undoBuffer.size()); }
         int GetUndoIndex() const { return undoIndex; }
+        // Which text the undo position stands for. An edit makes a new version, and undo and redo go
+        // back to one that was. The index says less: other steps can take the place of undone, merged
+        // or dropped ones
+        uint64_t GetTextVersion() const { return undoIndex > 0 ? undoBuffer[undoIndex - 1].textVersion : firstTextVersion; }
 
         // Clipboard
         void Copy();
@@ -294,6 +299,8 @@ namespace jasperengine::editor {
         // Undo/Redo
         std::vector<UndoRecord> undoBuffer;
         int undoIndex;
+        uint64_t firstTextVersion = 0;  // before the oldest step kept
+        uint64_t newestTextVersion = 0;
         static const int maxUndoSteps = 1000;
 
         // Language support
