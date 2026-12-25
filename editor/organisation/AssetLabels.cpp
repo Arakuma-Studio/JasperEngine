@@ -248,7 +248,7 @@ bool AssetLabels::writeFileLabels(const fs::path& absoluteAsset, bool inFile, co
             updated = meta.serialize();
         }
         bool superseded = false;
-        const bool ok = assetio::rewriteFile(file, updated, assetio::Durability::Document, read, &superseded, error);
+        const bool ok = assetio::rewriteOwnLines(file, text, updated, read, &superseded, error);
         if (superseded) continue;
         if (ok && written) *written = updated != text;
         return ok;
