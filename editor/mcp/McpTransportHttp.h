@@ -31,6 +31,8 @@ namespace jasperengine::editor::mcp {
     //  - 2026-07-28 (a request whose MCP-Protocol-Version header or _meta names it): no
     //    session; the MCP-Protocol-Version / Mcp-Method / Mcp-Name headers must mirror the
     //    body, and closing the connection before the answer cancels the request.
+    // One that has started is never destroyed (McpServer::get() is not): stop() ends the connections
+    // and does not wait for their threads, which use it a moment longer.
     class McpTransportHttp {
     public:
         explicit McpTransportHttp(McpServer& server);

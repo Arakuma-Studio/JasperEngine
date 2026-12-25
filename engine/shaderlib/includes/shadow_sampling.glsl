@@ -19,6 +19,9 @@
 #include "includes/shadow_data.glsl"
 #include "includes/shadow_pcss_decisions.glsl"
 
+// A light's shadow block is read before its lookup loop, never first inside it. That is for llvmpipe
+// (Vulkan, Mesa 25.2.8): it runs the rest of a loop's body with no pixel left in it, and takes the block's
+// address from a pixel that may never have read it there: a null read, and the game crashed
 #ifdef GL_EXT_control_flow_attributes
     #define SHADOW_LOOP [[dont_unroll]]
 #else
@@ -482,8 +485,7 @@ float shadowDirectional(int firstSlot, int cascades, vec3 worldPos, vec3 worldNo
 }
 
 // a spot light's lookup
-float shadowSpotVisibility(int slot, float lightDistance, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
-    vec4 bias = shadowData.bias[slot];
+float shadowSpotVisibility(int slot, vec4 bias, float lightDistance, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
     float texelWorld = bias.z * lightDistance;
     vec3 position = shadowBiasedPosition(worldPos, worldNormal, towardsLight, bias.x * lightDistance, bias.y * lightDistance, texelWorld, maxLiftTexels, steep);
     return shadowSlotVisibility(slot, position, towardsLight, maxLiftTexels, dpdx, dpdy, texelWorld, max(lightDistance, 0.001), steep);
@@ -491,12 +493,14 @@ float shadowSpotVisibility(int slot, float lightDistance, vec3 worldPos, vec3 wo
 
 // The lit fraction of a spot light (1 = lit)
 float shadowSpot(int slot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
+    // the block is read before the loop, not first in it: see SHADOW_LOOP
+    vec4 bias = shadowData.bias[slot];
     float lightDistance = length(worldPos - lightPosition);
     bool steep = false;
     float visibility = 1.0;
     float open = 1.0;
     SHADOW_LOOP for (int lookup = 0; lookup < 2; ++lookup){
-        float found = shadowSpotVisibility(slot, lightDistance, worldPos, worldNormal, towardsLight, shadowLookupLift(lookup), dpdx, dpdy, steep);
+        float found = shadowSpotVisibility(slot, bias, lightDistance, worldPos, worldNormal, towardsLight, shadowLookupLift(lookup), dpdx, dpdy, steep);
         if (lookup == 1){
             visibility = shadowChecked(visibility, found, open);
             break;
@@ -504,7 +508,7 @@ float shadowSpot(int slot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, 
         visibility = found;
         if (!steep || visibility <= 0.0 || shadowFacetTurnedAway(worldNormal, towardsLight, dpdx, dpdy))
             break;
-        open = shadowSlotOpen(slot, worldPos, worldNormal, towardsLight, shadowData.bias[slot].z * lightDistance);
+        open = shadowSlotOpen(slot, worldPos, worldNormal, towardsLight, bias.z * lightDistance);
         if (open >= 1.0)
             break;
     }
@@ -659,9 +663,8 @@ float shadowPointOpen(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 wor
 
 // a point light's lookup: its cube face, rendered with a guard band wide enough for the widest
 // kernel, so no tap leaves the face and the faces meet without seams
-float shadowPointVisibility(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
+float shadowPointVisibility(int firstSlot, vec4 projection, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, float maxLiftTexels, vec3 dpdx, vec3 dpdy, inout bool steep){
     int light = firstSlot / SHADOW_CUBE_FACES;
-    vec4 projection = pointShadowData.projection[light];
     vec4 bias = pointShadowData.bias[light];
     vec4 filterParams = pointShadowData.filtering[light];
 
@@ -702,11 +705,13 @@ float shadowPointVisibility(int firstSlot, vec3 lightPosition, vec3 worldPos, ve
 // The lit fraction of a point light (1 = lit)
 float shadowPoint(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNormal, vec3 towardsLight, vec3 dpdx, vec3 dpdy){
     int light = firstSlot / SHADOW_CUBE_FACES;
+    // before the loop, as shadowSpot's
+    vec4 projection = pointShadowData.projection[light];
     bool steep = false;
     float visibility = 1.0;
     float open = 1.0;
     SHADOW_LOOP for (int lookup = 0; lookup < 2; ++lookup){
-        float found = shadowPointVisibility(firstSlot, lightPosition, worldPos, worldNormal, towardsLight, shadowLookupLift(lookup), dpdx, dpdy, steep);
+        float found = shadowPointVisibility(firstSlot, projection, lightPosition, worldPos, worldNormal, towardsLight, shadowLookupLift(lookup), dpdx, dpdy, steep);
         if (lookup == 1){
             visibility = shadowChecked(visibility, found, open);
             break;
@@ -714,7 +719,7 @@ float shadowPoint(int firstSlot, vec3 lightPosition, vec3 worldPos, vec3 worldNo
         visibility = found;
         if (!steep || visibility <= 0.0 || shadowFacetTurnedAway(worldNormal, towardsLight, dpdx, dpdy))
             break;
-        open = shadowPointOpen(firstSlot, lightPosition, worldPos, worldNormal, towardsLight, pointShadowData.projection[light].w * length(worldPos - lightPosition));
+        open = shadowPointOpen(firstSlot, lightPosition, worldPos, worldNormal, towardsLight, projection.w * length(worldPos - lightPosition));
         if (open >= 1.0)
             break;
     }

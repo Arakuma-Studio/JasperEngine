@@ -756,6 +756,7 @@ jobs:
           path: |
             build/player-cli/**/*.png
             build/player-cli/**/*.log
+            build/player-cli/**/crash/**
             build/smoke/*.png
             build/smoke/*.log
           if-no-files-found: ignore
