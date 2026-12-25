@@ -41,6 +41,14 @@ namespace jasperengine::editor::assetio {
     bool rewriteFile(const std::filesystem::path& target, std::string_view bytes, Durability durability, const ReadStamp& read,
                      bool* superseded, std::string* error = nullptr);
 
+    // rewriteFile for the lines of a scene's or prefab's file that a save of the open one keeps or writes
+    // itself: its GUID, a scene's id and name, labels. `before`: the bytes read. An edit of anything else
+    // in the document is rewriteFile's
+    bool rewriteOwnLines(const std::filesystem::path& target, const std::string& before, const std::string& bytes, const ReadStamp& read,
+                         bool* superseded, std::string* error = nullptr);
+    // Whether the contents with these SHA-1s differ by such edits of this session alone. Any thread
+    bool sameButOwnLines(const std::string& sha1, const std::string& otherSha1);
+
     // writeFile for a file that did not exist when it was looked at (a new meta): published only
     // while it is still absent (io::AtomicWriteOptions::createOnly). When another program created
     // it meanwhile, nothing is written and *superseded is set: the caller reads that file instead

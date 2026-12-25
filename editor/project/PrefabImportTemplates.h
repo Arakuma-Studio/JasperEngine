@@ -90,6 +90,9 @@ namespace jasperengine::editor {
         // back as it was has not)
         unsigned getRestarts(const std::filesystem::path& path) const;
 
+        // One prefab's templates freed; false when none are left
+        bool dropOne();
+
         // a GameObject with nothing, in a registry of its own, valid until the next call
         prefabinternal::ScratchEntity& emptyScratch();
 

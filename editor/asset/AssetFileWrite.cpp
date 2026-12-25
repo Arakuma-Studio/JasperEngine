@@ -3,17 +3,44 @@
 
 #include "AssetFileWrite.h"
 
+#include "DocumentFile.h"
 #include "io/AtomicFile.h"
 #include "io/watch/FileWatchService.h"
 #include "io/watch/SharedFileReader.h"
 #include "util/FileUtils.h"
+#include "util/Util.h"
 #include "util/SafeWrite.h"
 
+#include <mutex>
+#include <unordered_map>
 #include <utility>
 
 namespace fs = std::filesystem;
 using namespace jasperengine;
 using namespace jasperengine::editor;
+
+namespace {
+
+    // Contents by their SHA-1; those of one group differ by the lines rewriteOwnLines writes alone
+    struct OwnLinesGroups {
+        std::mutex mutex;
+        std::unordered_map<std::string, size_t> groupOf;
+        size_t next = 0;
+    };
+    OwnLinesGroups& ownLinesGroups() {
+        static OwnLinesGroups groups;
+        return groups;
+    }
+
+}
+
+bool assetio::sameButOwnLines(const std::string& sha1, const std::string& otherSha1) {
+    OwnLinesGroups& groups = ownLinesGroups();
+    std::lock_guard<std::mutex> lock(groups.mutex);
+    const auto one = groups.groupOf.find(sha1);
+    const auto other = groups.groupOf.find(otherSha1);
+    return one != groups.groupOf.end() && other != groups.groupOf.end() && one->second == other->second;
+}
 
 bool assetio::writeFile(const fs::path& target, std::string_view bytes, Durability durability,
                         std::string* error, bool* written) {
@@ -58,6 +85,30 @@ bool assetio::rewriteFile(const fs::path& target, std::string_view bytes, Durabi
         *error = io::describeWriteError(result);
     }
     return result.ok();
+}
+
+bool assetio::rewriteOwnLines(const fs::path& target, const std::string& before, const std::string& bytes, const ReadStamp& read,
+                              bool* superseded, std::string* error) {
+    if (!rewriteFile(target, bytes, Durability::Document, read, superseded, error)) {
+        return false;
+    }
+    const std::string name = FileUtils::pathToUtf8(target);
+    if (bytes == before || !(Util::isSceneFile(name) || Util::isPrefabFile(name))) {
+        return true;
+    }
+    const std::string from = DocumentFiles::sha1(before), to = DocumentFiles::sha1(bytes);
+    OwnLinesGroups& groups = ownLinesGroups();
+    std::lock_guard<std::mutex> lock(groups.mutex);
+    const auto [known, added] = groups.groupOf.try_emplace(from, groups.next);
+    if (added) groups.next++;
+    const size_t group = known->second;
+    const auto [left, first] = groups.groupOf.try_emplace(to, group);
+    if (const size_t old = left->second; !first && old != group) {
+        for (auto& [sha1, of] : groups.groupOf) {
+            if (of == old) of = group;
+        }
+    }
+    return true;
 }
 
 bool assetio::createFile(const fs::path& target, std::string_view bytes, Durability durability, bool* superseded, std::string* error) {

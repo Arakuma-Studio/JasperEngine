@@ -1172,7 +1172,7 @@ bool editor::AssetDatabase::writeInFileIdentityOnce(const fs::path& assetPath, c
     }
 
     std::string error;
-    if (!assetio::rewriteFile(fullPath, updated, assetio::Durability::Document, read, superseded, &error)) {
+    if (!assetio::rewriteOwnLines(fullPath, text, updated, read, superseded, &error)) {
         if (!*superseded) Out::warning("Could not write the GUID of %s: %s", fullPath.string().c_str(), error.c_str());
         return false;
     }

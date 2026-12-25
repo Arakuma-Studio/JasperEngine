@@ -9340,6 +9340,12 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
 
     refusedSaves.erase(sceneId);
     if (!sceneProject->filepath.empty()) {
+        // (first: Reload may bring the whole file)
+        if (refuseReplacedSceneFile(*sceneProject, sceneProject->filepath)) {
+            refusedSaves.insert(sceneId);
+            if (callback) callback(false);
+            return;
+        }
         if (isSceneSaveGated(sceneProject)) {
             // never through the default alerts: the host decides (a modal in the editor,
             // Refuse when headless)
@@ -9438,6 +9444,58 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
     return target.lexically_normal() == (getProjectPath() / sceneProject->filepath).lexically_normal();
 }
 
+bool editor::Project::isFileAsRead(const fs::path& path, const std::string& read) const {
+    const fs::path file = getProjectPath() / path;
+    std::string bytes;
+    std::error_code ec;
+    if (read.empty() || !fs::is_regular_file(file, ec) || !DocumentFiles::readBytes(file, bytes)) {
+        return false;
+    }
+    const std::string onDisk = DocumentFiles::sha1(bytes);
+    if (onDisk == read || assetio::sameButOwnLines(read, onDisk)) {
+        return true;
+    }
+    // Other line endings alone (git's, another editor's) are no change: a save keeps those the file has
+    std::string lf, crlf;
+    for (size_t i = 0; i < bytes.size(); i++) {
+        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
+        if (bytes[i] == '\n') crlf += '\r';
+        lf += bytes[i];
+        crlf += bytes[i];
+    }
+    return DocumentFiles::sha1(lf) == read || DocumentFiles::sha1(crlf) == read;
+}
+
+bool editor::Project::isSceneFileAsRead(const SceneProject& sceneProject) const {
+    return isFileAsRead(sceneProject.filepath, sceneProject.diskSha1);
+}
+
+bool editor::Project::isSceneFileReplaced(const SceneProject& sceneProject) const {
+    std::error_code ec;
+    // (one that is gone is written again)
+    return !sceneProject.filepath.empty() && !sceneProject.diskSha1.empty() &&
+           fs::is_regular_file(getProjectPath() / sceneProject.filepath, ec) && !isSceneFileAsRead(sceneProject);
+}
+
+bool editor::Project::refuseReplacedSceneFile(const SceneProject& sceneProject, const fs::path& path) {
+    // (Save As writes another file)
+    if ((getProjectPath() / path).lexically_normal() != (getProjectPath() / sceneProject.filepath).lexically_normal() ||
+            !isSceneFileReplaced(sceneProject)) {
+        return false;
+    }
+    HotReloadService::get().noteExternalChange(sceneProject.id);
+    refusedChangedSaves++;
+    Out::warning("Scene \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+                 sceneProject.filepath.generic_string().c_str());
+    return true;
+}
+
+void editor::Project::keepSceneFile(uint32_t sceneId) {
+    if (SceneProject* sceneProject = getScene(sceneId); sceneProject && !sceneProject->filepath.empty()) {
+        sceneProject->diskSha1 = DocumentFiles::fileSha1(getProjectPath() / sceneProject->filepath);
+    }
+}
+
 struct editor::Project::PreparedSceneSave {
     fs::path fullPath;
     fs::path relPath;
@@ -9493,6 +9551,11 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
         if (outcome) {
             *outcome = SaveResult::RefusedDegraded;
         }
+        return false;
+    }
+
+    // Nor is one another program changed since (a background save looked before it became one)
+    if (policy == DegradedSavePolicy::Refuse && sceneProject->playState != ScenePlayState::SAVING && refuseReplacedSceneFile(*sceneProject, path)) {
         return false;
     }
 
@@ -9675,6 +9738,7 @@ bool editor::Project::finishSceneSave(SceneProject* sceneProject, const Prepared
             return false;
         }
         markSceneSaved(sceneProject, prepared.savedAt);
+        HotReloadService::get().clearExternalChange(sceneProject->id); // (the file is the editor's)
         if (changedSince) {
             sceneProject->isModified = true;
         }
@@ -9891,27 +9955,67 @@ bool editor::Project::withAuthoredScene(SceneProject* source, const std::functio
     return copy != nullptr;
 }
 
-void editor::Project::writeCookedPrefabs(const std::map<fs::path, std::shared_ptr<BakedPrefab>>* baked) {
-    // a cook pass's bakes made before this are stale now
+bool editor::Project::writeCookedPrefab(const PrefabSceneInfo& prefab) {
+    scriptBuildPrefabs = 0;
+    const Prefab* loaded = loadPrefabAsset(prefab.prefabPath);
+    if (!loaded || !loaded->registry || loaded->root == NULL_ENTITY) {
+        return false;
+    }
+    // (every changed one: its bake holds the unsaved changes of those it nests too)
+    notePrefabsCookedUnsaved();
+    const std::shared_ptr<BakedPrefab> baked = bakePrefabForExport(prefab.prefabPath);
+    if (!baked) {
+        return false;
+    }
+    const std::vector<uint8_t> bytes = cook::SceneCooker::cookPrefab(prefab.prefabPath, *baked, prefab.guid);
+    safewrite::EditorInternal ownInternal(getProjectInternalPath());
+    FileUtils::writeIfChanged(getCookedCacheDir() / FileUtils::pathFromUtf8(cook::SceneCooker::cookedPrefabInfo(prefab).file),
+                              std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    return true;
+}
+
+void editor::Project::writeCookedPrefabs(const std::map<fs::path, std::string>* written) {
+    // what a cook pass wrote before this is stale now
     cookedPrefabWrites++;
     scriptBuildPrefabs = 0;
     notePrefabsCookedUnsaved();
     safewrite::EditorInternal ownInternal(getProjectInternalPath());
-    std::vector<cook::CookedFileBytes> files;
-    std::vector<cook::CookedPrefabInfo> prefabs;
-    cook::SceneCooker::cookPrefabs(this, files, prefabs, nullptr, baked);
     const fs::path dir = getCookedCacheDir();
-    std::set<fs::path> written;
-    for (const cook::CookedFileBytes& file : files) {
-        if (file.relativePath.rfind("prefabs/", 0) != 0) continue;
-        const fs::path target = dir / FileUtils::pathFromUtf8(file.relativePath);
-        FileUtils::writeIfChanged(target, std::string(reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size()));
-        written.insert(target.filename());
+    std::vector<cook::CookedPrefabInfo> prefabs;
+    std::vector<cook::CookedFileBytes> files;
+    if (written) {
+        // each stands alone (baked in a scratch scene of its own): one written some frames ago is the
+        // one written now. The build's list can grow as what it names loads (what a prefab nests)
+        std::map<fs::path, std::string> done = *written;
+        std::vector<PrefabSceneInfo> all;
+        for (bool grew = true; grew;) {
+            grew = false;
+            all = collectAllPrefabs();
+            for (const PrefabSceneInfo& info : all) {
+                const auto known = done.find(info.prefabPath);
+                if (known != done.end() && known->second == info.guid) continue;
+                if (!writeCookedPrefab(info)) {
+                    // named by what holds it: an empty one, as a build's
+                    Out::error("Prefab %s could not be read: it is left out of the build", info.prefabPath.string().c_str());
+                    files.push_back({cook::SceneCooker::cookedPrefabInfo(info).file, cook::SceneCooker::cookPrefab(info.prefabPath, BakedPrefab(), info.guid)});
+                }
+                done[info.prefabPath] = info.guid;
+                grew = true;
+            }
+        }
+        for (const PrefabSceneInfo& info : all) prefabs.push_back(cook::SceneCooker::cookedPrefabInfo(info));
+    } else {
+        cook::SceneCooker::cookPrefabs(this, files, prefabs);
     }
+    for (const cook::CookedFileBytes& file : files) {
+        FileUtils::writeIfChanged(dir / FileUtils::pathFromUtf8(file.relativePath), std::string(reinterpret_cast<const char*>(file.bytes.data()), file.bytes.size()));
+    }
+    std::set<fs::path> current;
+    for (const cook::CookedPrefabInfo& prefab : prefabs) current.insert(FileUtils::pathFromUtf8(prefab.file).filename());
     // a prefab no longer in the build, and the prefabs/<n>.jpfb an editor before prefabs by GUID wrote
     std::error_code ec;
     for (auto it = fs::directory_iterator(dir / "prefabs", ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-        if (it->path().extension() == ".jpfb" && !written.count(it->path().filename())) {
+        if (it->path().extension() == ".jpfb" && !current.count(it->path().filename())) {
             std::error_code removeError;
             FileUtils::removePath(it->path(), removeError);
         }
@@ -10020,7 +10124,7 @@ void editor::Project::writeMissingCookedScenes() {
     cookPass.read.cancel();
     cookPass.read.reset();
     dropCookSlice();
-    cookPass.baked.clear();
+    cookPass.written.clear();
     for (SceneProject& sceneProject : scenes) {
         if (hasCookedScene(sceneProject.id)) {
             continue;
@@ -10234,8 +10338,9 @@ void editor::Project::stepCookPass(double budgetMs) {
     cookPass.read.reset();
     // every scene done: the build's prefabs, each loaded (when it is not any more) and baked on
     // this thread (importPrefab builds them in the project's prefab registry), one a step or more
-    // while the budget lasts; a cook of the prefabs since (a prefab saved) bakes them again. Then
-    // cooked from those bakes once, then game.json and the build files
+    // while the budget lasts, and its cooked file written; a cook of the prefabs since (a prefab saved)
+    // writes them again. Then their list, then game.json and the build files (#1602: with many prefabs
+    // the cooks and writes at the end were one long step)
     if (cookPass.cookedAny) {
         if (!cookPass.prefabsListed) {
             // the files of those not loaded, which name more of them, on jobs too; then, all of them read,
@@ -10265,43 +10370,51 @@ void editor::Project::stepCookPass(double budgetMs) {
                 } while (!cookPass.unread.empty() && !spent());
                 return;
             }
-            for (const PrefabSceneInfo& info : listed) cookPass.prefabs.push_back(info.prefabPath);
+            cookPass.prefabs = std::move(listed);
             cookPass.prefabsListed = true;
-            cookPass.bakedSince = cookedPrefabWrites;
+            cookPass.writtenSince = cookedPrefabWrites;
         }
-        if (cookPass.bakedSince != cookedPrefabWrites) {
-            cookPass.baked.clear();
+        if (!cookPass.prefabsDone && cookPass.writtenSince != cookedPrefabWrites) {
+            cookPass.written.clear();
             cookPass.nextPrefab = 0;
-            cookPass.bakedSince = cookedPrefabWrites;
+            cookPass.writtenSince = cookedPrefabWrites;
         }
         while (cookPass.nextPrefab < cookPass.prefabs.size()) {
-            const fs::path path = cookPass.prefabs[cookPass.nextPrefab];
+            const PrefabSceneInfo prefab = cookPass.prefabs[cookPass.nextPrefab];
             cookPass.workThisStep |= CookBake;
-            if (!prepareCookTemplates({path}, spent)) {
+            if (!prepareCookTemplates({prefab.prefabPath}, spent)) {
                 return;
             }
             cookPass.nextPrefab++;
             const PrefabImportTemplates::Use templates(*cookPass.templates);
-            const Prefab* loaded = loadPrefabAsset(path);
-            if (loaded && loaded->registry && loaded->root != NULL_ENTITY) {
-                cookPass.baked[path] = bakePrefabForExport(path);
+            if (writeCookedPrefab(prefab)) {
+                cookPass.written[prefab.prefabPath] = prefab.guid;
             }
             if (spent()) {
                 return;
             }
         }
+        // what they were made from goes a few a step too
+        while (cookPass.templates && cookPass.templates->dropOne()) {
+            cookPass.workThisStep |= CookBake;
+            if (spent()) {
+                return;
+            }
+        }
     }
-    // the build's prefabs and files (about 25 ms) in a step of their own
+    // the prefabs' list and the build files in a step each of their own
     if (cookPass.workThisStep & (CookLoaded | CookClosed | CookBake)) {
+        return;
+    }
+    cookPass.workThisStep |= CookFinal;
+    if (cookPass.cookedAny && !cookPass.prefabsDone) {
+        writeCookedPrefabs(&cookPass.written);
+        cookPass.prefabsDone = true;
         return;
     }
     cookPass.active = false;
     cookPass.templates.reset();
-    cookPass.workThisStep |= CookFinal;
-    if (cookPass.cookedAny) {
-        writeCookedPrefabs(&cookPass.baked);
-    }
-    cookPass.baked.clear();
+    cookPass.written.clear();
     configureGenerator();
 }
 
@@ -10764,7 +10877,7 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
     if (work & CookLoaded) cookPass.longestLoadedMs = std::max(cookPass.longestLoadedMs, stepMs);
     else if (work & CookBake) cookPass.longestBakeMs = std::max(cookPass.longestBakeMs, stepMs);
     else if ((work & CookClosed) && !(work & CookFinal)) cookPass.longestClosedMs = std::max(cookPass.longestClosedMs, stepMs);
-    if (work & CookFinal) cookPass.lastStepMs = stepMs;
+    if (work & CookFinal) cookPass.lastStepMs = std::max(cookPass.lastStepMs, stepMs);
     if (cookPass.keepStepTimes) cookPass.stepMs.push_back(stepMs);
     // the pass's frames, for the MCP tests' budgets (a stall sampled from outside cannot tell them)
     if (cookPass.keepStepTimes && !cookPass.active) {
@@ -10817,6 +10930,11 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     // refused here, before the worker, so a dialog hears of it at once
     if (const std::string problem = sceneSavePathProblem(sceneId, path); !problem.empty()) {
         reportSceneSaveFailure("Couldn't save scene \"" + sceneProject->name + "\": " + problem + ".");
+        if (callback) callback(false);
+        return;
+    }
+
+    if (policy == DegradedSavePolicy::Refuse && refuseReplacedSceneFile(*sceneProject, path)) {
         if (callback) callback(false);
         return;
     }
@@ -13076,6 +13194,14 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                     saveIt = false;
                     playSaveReport.notSaved.push_back(std::move(unsaved));
                 }
+            }
+            // Nor is one whose file another program changed written over: its question stays open (#1599)
+            if (saveIt && isSceneFileReplaced(currentSceneProject)) {
+                saveIt = false;
+                HotReloadService::get().noteExternalChange(currentSceneProject.id);
+                playSaveReport.notSaved.push_back({currentSceneProject.name, "changed_on_disk", {}});
+                Out::warning("Scene \"%s\" plays unsaved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+                             currentSceneProject.filepath.generic_string().c_str());
             }
             if (saveIt) {
                 if (isSceneSaveGated(&currentSceneProject)) {

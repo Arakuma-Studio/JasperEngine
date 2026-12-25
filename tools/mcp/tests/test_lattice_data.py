@@ -272,8 +272,9 @@ async def test_reload_resave_byte_identical(ed: Editor):
         # an edit and its revert make the scene modified with the same content
         await ed2.call("set_properties", scene=sid, entity="Cage", values={"lattice": {"fadeDistance": 0.75}})
         await ed2.call("set_properties", scene=sid, entity="Cage", values={"lattice": {"fadeDistance": 0.5}})
+        # emptied from outside, so the bytes read back are this save's: writing over it takes allow_data_loss
         scene_file.write_text("")
-        await ed2.call("save_scene", scene=sid)
+        await ed2.call("save_scene", scene=sid, allow_data_loss=True)
         resaved = scene_file.read_text()
         if resaved != S["saved_text"]:
             import difflib

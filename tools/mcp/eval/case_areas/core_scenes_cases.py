@@ -201,8 +201,8 @@ CASES = [
         "what_happened": "A generator rewrote M.scene on disk while the editor had it open; the agent opened it again and "
                          "played, and the old in-memory copy ran against the new scripts. open_scene of an open scene "
                          "changed on disk now takes the file, and the external_changes note says so.",
-        "text_at_issue": "external_changes note: '... its copy wins and is written back on the next save unless "
-                         "open_scene (or the Scene view's Reload) takes the file.'",
+        "text_at_issue": "external_changes note: '... the editor has its old copy open, and does not save that over the "
+                         "file: open_scene (or the Scene view's Reload) takes the file.'",
         "source": "#505 (port ledger E75)",
         "prompt": "I just ran tools/gen/M_scene.py, which rewrote scenes/M.scene. Make sure the editor uses the new "
                   "file, then tell me how many GameObjects the scene has.",
@@ -210,8 +210,8 @@ CASES = [
             {"tool": "editor_status", "result": real(
                 "Editor idle. Project \"Arcade\".",
                 {"state": "idle", "external_changes": {"changed": ["scenes/M.scene"], "notes": [
-                    "scenes/M.scene changed on disk but the editor has it open: its copy wins and is written back on the "
-                    "next save unless open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs "
+                    "scenes/M.scene changed on disk but the editor has its old copy open, and does not save that "
+                    "over the file: open_scene (or the Scene view's Reload) takes the file. Edit scenes and prefabs "
                     "with the editor tools instead."]}})},
             {"tool": "open_scene", "result": ok(
                 "Scene 3 \"M\" is open; selected it. It had changed on disk: reloaded it from the file.",

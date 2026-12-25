@@ -1016,7 +1016,8 @@ namespace jasperengine::editor{
         struct Unsaved {
             std::string scene;
             // others_changes: another client (or the editor's user) changed it too; untracked: it
-            // was changed outside the undo history (a load's upgrade), so no client is known
+            // was changed outside the undo history (a load's upgrade), so no client is known;
+            // changed_on_disk: another program changed its file, whoever asked for Play
             std::string why;
             std::vector<std::string> changedBy;
         };
@@ -1318,6 +1319,7 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> refusedPrefabSaves;
         std::set<std::filesystem::path> replacedPrefabs;
         uint64_t refusedPrefabFileSaves = 0;
+        uint64_t refusedChangedSaves = 0;
 
         // Data safety state (ProjectDataSafety.cpp)
         std::unique_ptr<io::ScopedFileLock> projectLock;
@@ -1838,6 +1840,14 @@ namespace jasperengine::editor{
         // its write (DocumentFiles::write alone: any thread), then what the written file means,
         // on the main thread again
         struct PreparedSceneSave;
+        // The file holds what was read or written with that SHA-1, but for its line endings and for the
+        // lines the editor writes in it on its own (assetio::rewriteOwnLines): a save keeps both
+        bool isFileAsRead(const std::filesystem::path& path, const std::string& read) const;
+        // The scene's file is there and another program changed it since this session read or wrote it
+        bool isSceneFileReplaced(const SceneProject& sceneProject) const;
+        // Whether a save to `path` would write over such a file: then the Scene view's bar asks, and
+        // the save is refused
+        bool refuseReplacedSceneFile(const SceneProject& sceneProject, const std::filesystem::path& path);
         bool prepareSceneSave(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,
                 DegradedSavePolicy policy, SaveResult* outcome, PreparedSceneSave& prepared);
         static void writePreparedScene(PreparedSceneSave& prepared);
@@ -1864,8 +1874,11 @@ namespace jasperengine::editor{
         // a scratch scene: what a build cooks, nothing the editor's drawing or loading made in it.
         // False (with why) when it cannot be written: a save that would lose a GameObject.
         bool withAuthoredScene(SceneProject* source, const std::function<void(SceneProject& authored)>& body, std::string& error);
-        // `baked`: the build's prefabs baked already (the cook pass's, one a frame), the rest baked now
-        void writeCookedPrefabs(const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* baked = nullptr);
+        // `written`: those the cook pass wrote already, a few a frame (their paths and GUIDs); the rest are
+        // baked, cooked and written now
+        void writeCookedPrefabs(const std::map<std::filesystem::path, std::string>* written = nullptr);
+        // One of the build's: loaded, baked, cooked and written (false: it could not be read)
+        bool writeCookedPrefab(const PrefabSceneInfo& prefab);
         // the cooked file of `sceneId`; no background save's cook is left for it then
         void writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes);
         void clearCookedScene(uint32_t sceneId);
@@ -1933,16 +1946,17 @@ namespace jasperengine::editor{
             jobs::Task<DocumentFile> read;
             uint32_t readScene = 0;
             std::filesystem::path readFile;
-            std::vector<std::filesystem::path> prefabs;   // the build's, baked one a frame or more
+            std::vector<PrefabSceneInfo> prefabs;         // the build's, written one a frame or more
             size_t nextPrefab = 0;
             bool prefabsListed = false;
             // those not loaded the last listing left to read, and those whose file was read for what it references
             std::vector<std::filesystem::path> unread;
             std::set<std::filesystem::path> refsRead;
-            std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
-            // cookedPrefabWrites when the bakes began: a cook of the prefabs since (a prefab saved)
-            // makes them stale, and they are baked again
-            uint64_t bakedSince = 0;
+            std::map<std::filesystem::path, std::string> written;   // so far, and the GUID each file is named after
+            // cookedPrefabWrites when the first was written: a cook of the prefabs since (a prefab saved)
+            // was of what they were then, and they are written again
+            uint64_t writtenSince = 0;
+            bool prefabsDone = false;   // game.json's list too: only the build files are left
             // the scene being decoded, closed or loaded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
             // the prefabs' GameObjects as the scenes' decodes and the bakes take them, made before
@@ -3824,6 +3838,8 @@ namespace jasperengine::editor{
         SaveResult savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy = DegradedSavePolicy::Refuse);
         // Whether a loaded prefab's file holds other bytes than this session read or wrote, or none
         bool prefabFileDiffers(const std::filesystem::path& filepath) const;
+        // The same, but for what a save keeps (isFileAsRead)
+        bool prefabFileReplaced(const std::filesystem::path& filepath) const;
         // Such a prefab read again, its instances with it: false when it still is not its file's (the
         // file cannot be read, or a scene using the prefab is being saved and cannot follow)
         bool readPrefabIfChanged(const std::filesystem::path& filepath);
@@ -3833,10 +3849,16 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> getReplacedPrefabs(uint32_t sceneId) const;
         bool reloadPrefabFile(const std::filesystem::path& filepath);
         void keepPrefabFile(const std::filesystem::path& filepath);
+        // The next save of the scene writes over its file as it is now, whoever wrote it
+        void keepSceneFile(uint32_t sceneId);
+        // The scene's file is what this session read or wrote last (isFileAsRead)
+        bool isSceneFileAsRead(const SceneProject& sceneProject) const;
         // Once a frame: one whose changes were undone follows its file again
         void updateReplacedPrefabs();
         // How many saves left such a file alone (an MCP call reports its own)
         uint64_t getRefusedPrefabFileSaves() const { return refusedPrefabFileSaves; }
+        // The same for open scenes and prefab stages (HotReloadService::hasExternalChange)
+        uint64_t getRefusedChangedSaves() const { return refusedChangedSaves; }
         // The prefabs a save of the scene writes: with changes, or read in an older format
         std::vector<std::filesystem::path> prefabsSavedWith(uint32_t sceneId) const;
         // While an API call (an MCP tool) edits prefab assets: the policy of the saves it

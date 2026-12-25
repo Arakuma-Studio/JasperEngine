@@ -1670,6 +1670,10 @@ constexpr const char* kNotSavedNext =
     "them: save_scene saves one if its changes are yours to keep. Unnamed `jasperengine-editor call`s are one client: "
     "two agents name themselves with call --client.";
 
+constexpr const char* kChangedOnDiskNext =
+    "Another program changed its file, so Play ran the open scene from memory and did not write over it. After stop, "
+    "open_scene with unsaved: \"discard\" takes the file; save_scene with allow_data_loss: true writes over it.";
+
 std::vector<std::string> notSavedNames(const Json& notSaved) {
     std::vector<std::string> names;
     for (const Json& entry : notSaved) names.push_back(entry.value("scene", std::string()));
@@ -1679,6 +1683,20 @@ std::vector<std::string> notSavedNames(const Json& notSaved) {
 std::string quotedSceneNames(const std::vector<std::string>& names) {
     std::string text;
     for (const std::string& name : names) text += (text.empty() ? "\"" : ", \"") + name + "\"";
+    return text;
+}
+
+// "Not saved: ..." per reason
+std::string notSavedText(const Json& notSaved, bool names) {
+    Json byOthers = Json::array(), onDisk = Json::array();
+    for (const Json& entry : notSaved) (entry.value("why", std::string()) == "changed_on_disk" ? onDisk : byOthers).push_back(entry);
+    std::string text;
+    for (const auto& [scenes, next] : {std::pair(&byOthers, kNotSavedNext), std::pair(&onDisk, kChangedOnDiskNext)}) {
+        if (scenes->empty()) continue;
+        if (!text.empty()) text += " ";
+        if (names) text += "Not saved: " + quotedSceneNames(notSavedNames(*scenes)) + ". ";
+        text += next;
+    }
     return text;
 }
 
@@ -1695,7 +1713,7 @@ void addPlaySaves(McpContext& ctx, Json& data) {
     }
     data["not_saved"] = notSaved;
     // a replay's next (wait for it) stays: the text says this one
-    if (!data.contains("next")) data["next"] = kNotSavedNext;
+    if (!data.contains("next")) data["next"] = notSavedText(notSaved, false);
 }
 
 Json startResultJson(McpContext& ctx, uint64_t startLogId, double seconds) {
@@ -1810,7 +1828,7 @@ ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLa
     // what this start saved, and the scenes it played from memory unsaved (#598)
     std::string savesText;
     if (data.contains("saved_scenes")) savesText += " Saved: " + quotedSceneNames(data["saved_scenes"].get<std::vector<std::string>>()) + ".";
-    if (data.contains("not_saved")) savesText += " Not saved: " + quotedSceneNames(notSavedNames(data["not_saved"])) + ". " + kNotSavedNext;
+    if (data.contains("not_saved")) savesText += " " + notSavedText(data["not_saved"], true);
     const Json problems = data.value("problems", Json::array());
     Json scriptErrors = Json::array();
     for (const Json& entry : problems) {

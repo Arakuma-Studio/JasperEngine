@@ -524,8 +524,9 @@ async def test_save_reload_round_trip(ed: Editor):
         # Verify an unmodified re-save before preview deliberately changes the
         # keyframe evaluation progress (which is part of the legacy scene format).
         scene_file = ed2.project / "scenes/LatticeAnim.scene"
+        # emptied from outside, so the bytes read back are this save's: writing over it takes allow_data_loss
         scene_file.write_text("")
-        await ed2.call("save_scene", scene=sid2)
+        await ed2.call("save_scene", scene=sid2, allow_data_loss=True)
         resaved = scene_file.read_text()
         if resaved != text:
             import difflib

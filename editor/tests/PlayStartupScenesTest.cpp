@@ -20,8 +20,10 @@
 #include "command/type/PropertyCmd.h"
 #include "Stream.h"
 #include "TempDir.h"
+#include "asset/FileOpsTestProject.h"
 #include "support/EditorTestSupport.h"
 #include "support/QueuedEditorHost.h"
+#include "reload/HotReloadService.h"
 #include "window/HierarchyWindow.h"
 #include "window/GameWindow.h"
 #include "Workspace.h"
@@ -712,6 +714,29 @@ TEST(PlayedScene, FoundByIdWhenTheScenesVectorMoves) {
     PlaySessionTestAccess::endSession(project);
     findScene(project, 602)->scene = nullptr;
     delete playedScene;
+}
+
+// #1599: Play runs a scene whose file another program changed from memory, and its question stays open
+class PlaySaves : public jasperengine::editor::test::FileOpsProjectTest {};
+TEST_F(PlaySaves, ASceneChangedOnDiskPlaysUnsaved) {
+    const char* MAIN = "Main Scene.scene";
+    project->loadScene(MAIN, true, project->findSceneByPath(MAIN) == NULL_PROJECT_SCENE, true);
+    const uint32_t id = project->findSceneByPath(MAIN);
+    ASSERT_NE(id, NULL_PROJECT_SCENE);
+    ASSERT_TRUE(project->saveSceneNow(id));
+    const std::string theirs = text(MAIN) + "# edited outside\n";
+    dir.write(MAIN, theirs);
+    project->getScene(id)->isModified = true;
+
+    std::string message;
+    EXPECT_TRUE(PlaySessionTestAccess::preparePlay(*project, id, message)) << message;
+    EXPECT_EQ(text(MAIN), theirs);
+    EXPECT_TRUE(project->getScene(id)->isModified);
+    EXPECT_TRUE(HotReloadService::get().hasExternalChange(id));
+    const auto& saves = project->getPlaySaveReport();
+    EXPECT_TRUE(saves.saved.empty());
+    ASSERT_EQ(saves.notSaved.size(), 1u);
+    EXPECT_EQ(saves.notSaved[0].why, "changed_on_disk");
 }
 
 TEST(PlayedScene, NoSceneLeavesTheProjectWhilePlaying) {
