@@ -74,7 +74,7 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     if (ImGui::Button("Keep Mine")) {
         if (sceneChanged) reloads.keepMine(sceneProject.id);
         else if (!prefab.empty()) reloads.keepMinePrefab(prefab);
-        else if (!assetFile.empty()) EditedAssetFiles::get().keepMine(assetFile);
+        else if (!assetFile.empty()) EditedAssetFiles::get().keepMine(*project, assetFile);
         else reloads.keepMineProjectFile();
     }
     ImGui::PopID();

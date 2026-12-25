@@ -24,6 +24,7 @@
 #include "jobs/JobSystem.h"
 #include "asset/EditedAssetFiles.h"
 #include "jobs/Primitives.h"
+#include "util/SafeWrite.h"
 
 #include <fstream>
 #include <functional>
@@ -1175,7 +1176,7 @@ TEST_F(VertexColorEditing, PaintLeavesAFileAnotherProgramChanged) {
     EXPECT_EQ(files.waiting(), std::set<fs::path>{file.lexically_normal()});
 
     // Keep Mine
-    files.keepMine(file);
+    files.keepMine(*project, file);
     ASSERT_TRUE(project->saveSceneNow(sceneId));
     vc::Data onDisk;
     std::string error;
@@ -1198,6 +1199,26 @@ TEST_F(VertexColorEditing, PaintLeavesAFileAnotherProgramChanged) {
     EXPECT_FALSE(vertexColorFileDirty(*project, path));
     ASSERT_TRUE(project->saveSceneNow(sceneId));
     EXPECT_TRUE(fileBytes(file) == external);
+
+    // an agent's paint, written beneath the call's root
+    const auto agentPaints = [&](const Vector4& color) {
+        safewrite::Scope call(project->getProjectPath(), true);
+        EXPECT_TRUE(edit(box, {fillAll(color)}).ok);
+    };
+    agentPaints(Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(flushVertexColorFiles());
+    ASSERT_NE(fileBytes(file), external);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(external.data()), (std::streamsize)external.size());
+    }
+    agentPaints(kBlue);
+    flushVertexColorFiles();
+    EXPECT_TRUE(fileBytes(file) == external);
+    EXPECT_EQ(files.waiting(), std::set<fs::path>{file.lexically_normal()});
+    files.keepMine(*project, file);
+    ASSERT_TRUE(flushVertexColorFiles());
+    EXPECT_NE(fileBytes(file), external);
 }
 
 // A file only shown is not written, whatever another program did to it

@@ -36,7 +36,7 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   asked about in the same bar, by its name. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
-- **Read-only files are not written over. Git LFS and Perforce lock files by making them
+- **Read-only files are not written over.** Git LFS and Perforce lock files by making them
   read-only; the save fails with "the file is read-only (is it locked by version control?)".
 - **An empty or changed `project.yaml` is not written over.** A `project.yaml` that is empty or
   holds no settings (another program is still writing it) is not opened: the error names the file.

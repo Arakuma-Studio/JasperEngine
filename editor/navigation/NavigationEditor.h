@@ -23,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,8 @@ namespace jasperengine::editor {
         // The .navgrid files (absolute) of the grids whose cells changed
         static void eachEditedGridFile(Project& project, SceneProject& sceneProject,
                                        const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
+        // The cells of the grids of the file count as made on these bytes of it (the editor's own write, Keep Mine)
+        static void noteGridFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes);
         // The grids of the file read it again; their unsaved cells and undo steps go
         void reloadGridFile(Project& project, const std::string& assetPath);
 

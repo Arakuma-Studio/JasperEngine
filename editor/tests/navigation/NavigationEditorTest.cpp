@@ -272,10 +272,7 @@ namespace {
         }
     };
 
-}
 
-// #1632: another program changed the grid's file under unsaved cells
-TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
     // relative asset paths are below the project's assets, as the editor's Platform says: Reload reads the file
     class NavigationAssetsSystem : public System {
     public:
@@ -287,7 +284,13 @@ TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
     private:
         std::string assets;
         System* previous;
-    } assetsSystem(project->getAssetsPath().string());
+    };
+
+}
+
+// #1632: another program changed the grid's file under unsaved cells
+TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
+    NavigationAssetsSystem assetsSystem(project->getAssetsPath().string());
 
     const Entity grid = addObject("Grid");
     scene->scene->addComponent<NavGridComponent>(grid, {});
@@ -322,7 +325,7 @@ TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
     EXPECT_EQ(files.waiting(*project, *scene), std::set<std::filesystem::path>{file.lexically_normal()});
 
     // Keep Mine
-    files.keepMine(file);
+    files.keepMine(*project, file);
     EXPECT_TRUE(project->saveSceneNow(sceneId));
     EXPECT_FALSE(component.mapDirty);
     EXPECT_NE(TestTempDir::read(file), external);
@@ -352,6 +355,72 @@ TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
     NavigationEditor::get().saveSceneAssets(project.get(), *scene);
     EXPECT_FALSE(first.mapDirty);
     EXPECT_FALSE(second.mapDirty);
+}
+
+// #1632: what the editor wrote once is another program's change after the grid was read again
+TEST_F(NavigationEditorTest, AGridFilePutBackAfterItWasReadAgainIsAsked){
+    NavigationAssetsSystem assetsSystem(project->getAssetsPath().string());
+    const Entity grid = addObject("Grid");
+    scene->scene->addComponent<NavGridComponent>(grid, {});
+    const auto system = scene->scene->getSystem<NavigationSystem>();
+    NavGridComponent& component = scene->scene->getComponent<NavGridComponent>(grid);
+    const auto paint = [&](int x) {
+        system->getGridMap(grid)->setArea(GridCell{x, 0}, 1);
+        component.mapDirty = true;
+    };
+    paint(0);
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    const std::filesystem::path file = project->getAssetsPath() / component.gridData.path;
+    const std::string pulled = TestTempDir::read(file);
+    paint(1);
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    const std::string ours = TestTempDir::read(file);
+    ASSERT_NE(ours, pulled);
+
+    TestTempDir::write(file, pulled);
+    EditedAssetFiles::get().reload(*project, file);
+    paint(2);
+    TestTempDir::write(file, ours);
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    EXPECT_TRUE(TestTempDir::read(file) == ours);
+    EXPECT_TRUE(component.mapDirty);
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), std::set<std::filesystem::path>{file.lexically_normal()});
+}
+
+// #1632: a grid whose file is there and does not load (a Git LFS pointer) is an empty one: its cells are not the file's
+TEST_F(NavigationEditorTest, AGridFileThatDidNotLoadIsAsked){
+    NavigationAssetsSystem assetsSystem(project->getAssetsPath().string());
+    const std::filesystem::path file = project->getAssetsPath() / "Pointer.navgrid";
+    const std::string pointer = "version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 1\n";
+    TestTempDir::write(file, pointer);
+    const Entity grid = addObject("Grid");
+    NavGridComponent shown;
+    shown.gridData.path = "Pointer.navgrid";
+    scene->scene->addComponent<NavGridComponent>(grid, shown);
+    const auto system = scene->scene->getSystem<NavigationSystem>();
+    NavGridComponent& component = scene->scene->getComponent<NavGridComponent>(grid);
+    nav::NavGridMap* map = system->getGridMap(grid);
+    ASSERT_NE(map, nullptr);
+    map->setArea(GridCell{0, 0}, 1);
+    component.mapDirty = true;
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    EXPECT_FALSE(project->saveSceneNow(sceneId));
+    EXPECT_EQ(files.waiting(), std::set<std::filesystem::path>{file.lexically_normal()});
+    EXPECT_EQ(TestTempDir::read(file), pointer);
+
+    // Reload lets the cells go, also when the file still does not load
+    files.reload(*project, file);
+    EXPECT_FALSE(component.mapDirty);
+    map = system->getGridMap(grid);
+    ASSERT_NE(map, nullptr);
+    EXPECT_NE(map->getArea(GridCell{0, 0}), 1);
+
+    map->setArea(GridCell{0, 0}, 1);
+    component.mapDirty = true;
+    EXPECT_FALSE(project->saveSceneNow(sceneId));
+    files.keepMine(*project, file);
+    EXPECT_TRUE(project->saveSceneNow(sceneId));
+    EXPECT_NE(TestTempDir::read(file), pointer);
 }
 
 // AC29 (R47): a scene saved before S76 has no Activated or Apply At Runtime: they load as their

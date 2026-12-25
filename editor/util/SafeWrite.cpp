@@ -969,7 +969,7 @@ namespace jasperengine::editor::safewrite {
         };
 
         bool writeSourceBeneath(const fs::path& root, const fs::path& target, ByteSource& source, std::string& error,
-                                std::vector<fs::path>* createdDirs);
+                                std::vector<fs::path>* createdDirs, const BeforeReplace& beforeReplace = nullptr);
         // (the write scope, below) deny-by-default: an owned/hidden place written in an MCP call
         std::string protectedPlaceRefusal(const fs::path& path, bool entry);
         // (the write scope, below) a strict (MCP) scope is in force on this thread
@@ -977,15 +977,15 @@ namespace jasperengine::editor::safewrite {
     }
 
     bool writeFileBeneath(const fs::path& root, const fs::path& target, const std::string& bytes, std::string& error,
-                          std::vector<fs::path>* createdDirs) {
+                          std::vector<fs::path>* createdDirs, const BeforeReplace& beforeReplace) {
         StringSource source(bytes);
-        return writeSourceBeneath(root, target, source, error, createdDirs);
+        return writeSourceBeneath(root, target, source, error, createdDirs, beforeReplace);
     }
 
 
     namespace {
     bool writeSourceBeneath(const fs::path& root, const fs::path& target, ByteSource& source, std::string& error,
-                            std::vector<fs::path>* createdDirs) {
+                            std::vector<fs::path>* createdDirs, const BeforeReplace& beforeReplace) {
         if (std::string refusal = protectedPlaceRefusal(absoluteIn(root, target), false); !refusal.empty()) {
             error = std::move(refusal);
             return false;
@@ -1053,6 +1053,11 @@ namespace jasperengine::editor::safewrite {
                             wrote = false;
                             code = ERROR_READ_FAULT;
                         }
+                        std::string refusal;
+                        if (wrote && beforeReplace && !(refusal = beforeReplace()).empty()) {
+                            wrote = false;
+                            code = ERROR_CANCELLED;
+                        }
                         if (wrote) {
                             if (canRenameByHandle()) {
                                 // renamed by its handle into the held folder: nothing re-parsed by name
@@ -1078,7 +1083,7 @@ namespace jasperengine::editor::safewrite {
                         }
                         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
                         if (wrote) ok = true;
-                        else error = "can't write " + shown(full) + ": " + systemMessage(code);
+                        else error = "can't write " + shown(full) + ": " + (refusal.empty() ? systemMessage(code) : refusal);
                     }
                 }
             }
@@ -1152,6 +1157,11 @@ namespace jasperengine::editor::safewrite {
                             code = errno;
                             wrote = false;
                         }
+                        std::string refusal;
+                        if (wrote && beforeReplace && !(refusal = beforeReplace()).empty()) {
+                            code = ECANCELED;
+                            wrote = false;
+                        }
                         // renameat on the folder's descriptor: a link at the name is replaced, never followed
                         if (wrote && ::renameat(walk.last(), temp.c_str(), walk.last(), name.c_str()) != 0) {
                             code = errno;
@@ -1161,7 +1171,7 @@ namespace jasperengine::editor::safewrite {
                             ok = true;
                         } else {
                             ::unlinkat(walk.last(), temp.c_str(), 0);
-                            error = "can't write " + shown(full) + ": " + std::strerror(code);
+                            error = "can't write " + shown(full) + ": " + (refusal.empty() ? std::strerror(code) : refusal);
                             errno = code;
                         }
                     }
@@ -1486,9 +1496,9 @@ namespace jasperengine::editor::safewrite {
     }
 
     bool writeFileResolvedBeneath(const fs::path& root, const fs::path& target, const std::string& bytes, std::string& error,
-                                  std::vector<fs::path>* createdDirs) {
+                                  std::vector<fs::path>* createdDirs, const BeforeReplace& beforeReplace) {
         if (refuseEscape(root, target, false, error)) return false;
-        return writeFileBeneath(resolvedPath(root), writeLocation(absoluteIn(root, target)), bytes, error, createdDirs);
+        return writeFileBeneath(resolvedPath(root), writeLocation(absoluteIn(root, target)), bytes, error, createdDirs, beforeReplace);
     }
 
     bool removeFileResolvedBeneath(const fs::path& root, const fs::path& target, std::string& error) {

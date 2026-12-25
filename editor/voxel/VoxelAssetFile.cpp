@@ -7,6 +7,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "SceneBackup.h"
+#include "asset/AssetFileWrite.h"
 #include "command/CommandHandle.h"
 #include "command/type/VoxelEditCmd.h"
 #include "component/VoxelVolumeComponent.h"
@@ -133,6 +134,15 @@ void editor::eachEditedVoxelFile(Project& project, SceneProject& sceneProject,
     });
 }
 
+void editor::noteVoxelVolumeFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes) {
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        eachVolume(*sceneProject, [&](VoxelSystem& system, Entity entity, VoxelVolumeComponent& component) {
+            if (component.volumeData.path != assetPath) return;
+            if (const std::shared_ptr<VoxelAsset> asset = system.getAsset(entity)) asset->fileHash = voxel::volumeFileHash(bytes);
+        });
+    }
+}
+
 std::vector<VoxelBackup> editor::collectVoxelBackups(Project& project, SceneProject& sceneProject, std::map<std::string, uint64_t>& versions) {
     std::vector<VoxelBackup> backups;
     eachVolume(sceneProject, [&](VoxelSystem& system, Entity entity, VoxelVolumeComponent&) {
@@ -188,7 +198,9 @@ std::vector<std::shared_ptr<VoxelAsset>> editor::restoreVoxelBackups(Project& pr
         }
         asset->dirty = true;
         // (the copy was made from the file as it is: the save writes over it)
-        EditedAssetFiles::get().keepMine(project.getProjectPath() / source);
+        std::string onDisk;
+        assetio::readFile(project.getProjectPath() / source, onDisk);
+        asset->fileHash = voxel::volumeFileHash({reinterpret_cast<const uint8_t*>(onDisk.data()), onDisk.size()});
         Out::info("Restored Voxel Volume '%s' from its auto-saved copy (%s); save to keep it.", assetPath.c_str(), info.savedAt.c_str());
         restored.push_back(std::move(asset));
     }

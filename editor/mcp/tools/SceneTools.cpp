@@ -389,7 +389,7 @@ void openSceneTool(const CallPtr& call) {
                     std::string reloadError;
                     if (unsavedEdits && unsaved == UnsavedChoice::Save) {
                         for (const fs::path& prefab : prefabs) project->keepPrefabFile(prefab);
-                        for (const fs::path& file : assetFiles) EditedAssetFiles::get().keepMine(file);
+                        for (const fs::path& file : assetFiles) EditedAssetFiles::get().keepMine(*project, file);
                         HotReloadService::get().keepMine(knownId);
                         if (!project->saveSceneNow(knownId, {}, &reloadError)) {
                             call->fail("Saving the open copy failed: " + reloadError);

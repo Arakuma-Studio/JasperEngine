@@ -9423,9 +9423,8 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
 
     refusedSaves.erase(sceneId);
     if (!sceneProject->filepath.empty()) {
-        // (first: Reload may bring the whole file)
-        // (Save Anyway's worker does not ask: the file is read here)
-        if (isSceneSaveGated(sceneProject) ? refuseReplacedSceneFile(*sceneProject, sceneProject->filepath) :
+        // (first: Reload may bring the whole file, and Save Anyway answers for the lost values alone)
+        if (isSceneSaveGated(sceneProject) ? refuseFilesSaveAnywayWritesOver(*sceneProject) :
                                              refuseSceneFileThatLooksReplaced(*sceneProject, sceneProject->filepath)) {
             refusedSaves.insert(sceneId);
             if (callback) callback(false);
@@ -9443,7 +9442,8 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
                 }
             }
             request.saveAnyway = [this, sceneId, finishWithChildren]() {
-                if (SceneProject* scene = getScene(sceneId)) {
+                // (again: the dialog may have been open for a while)
+                if (SceneProject* scene = getScene(sceneId); scene && !refuseFilesSaveAnywayWritesOver(*scene)) {
                     saveSceneToPathAsync(sceneId, scene->filepath, finishWithChildren, DegradedSavePolicy::SaveAnyway);
                 }
             };
@@ -9609,6 +9609,13 @@ bool editor::Project::refuseChangedAssetFiles(SceneProject& sceneProject, Degrad
     if (policy == DegradedSavePolicy::Refuse) return files.askForScene(*this, sceneProject);
     files.keepMine(*this, sceneProject);
     return false;
+}
+
+bool editor::Project::refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject) {
+    bool refused = refuseReplacedSceneFile(sceneProject, sceneProject.filepath);
+    refused = refuseChangedAssetFiles(sceneProject, DegradedSavePolicy::Refuse) || refused;
+    for (const fs::path& prefab : prefabsSavedWith(sceneProject.id)) refused = refuseReplacedPrefabFile(prefab) || refused;
+    return refused;
 }
 
 void editor::Project::keepSceneFile(uint32_t sceneId) {

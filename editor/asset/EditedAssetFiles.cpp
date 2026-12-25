@@ -8,13 +8,14 @@
 #include "asset/AssetFileWrite.h"
 #include "io/AtomicFile.h"
 #include "navigation/NavigationEditor.h"
-#include "util/ContentHash.h"
 #include "util/FileUtils.h"
+#include "util/SafeWrite.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "voxel/VoxelAssetFile.h"
 
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace fs = std::filesystem;
 using namespace jasperengine;
@@ -45,13 +46,6 @@ EditedAssetFiles& EditedAssetFiles::get() {
     return *files;
 }
 
-bool EditedAssetFiles::changed(const std::string& key, std::span<const uint8_t> onDisk, const AsRead& asRead) const {
-    if (asRead(onDisk)) return false;
-    std::lock_guard<std::mutex> lock(mutex);
-    const auto it = own.find(key);
-    return it == own.end() || it->second != hashContent64(onDisk.data(), onDisk.size());
-}
-
 void EditedAssetFiles::ask(const std::string& key) {
     refused++;
     {
@@ -61,39 +55,61 @@ void EditedAssetFiles::ask(const std::string& key) {
     Out::warning("\"%s\" not saved: another program changed it. Choose Reload or Keep Mine in the Scene view.", key.c_str());
 }
 
-EditedAssetFiles::Written EditedAssetFiles::write(const fs::path& file, std::span<const uint8_t> bytes, const AsRead& asRead, std::string* error) {
+void EditedAssetFiles::answered(const std::string& key) {
+    std::lock_guard<std::mutex> lock(mutex);
+    asked.erase(key);
+}
+
+EditedAssetFiles::Written EditedAssetFiles::write(const fs::path& file, std::span<const uint8_t> bytes, const AsRead& asRead, std::string* error,
+                                                  const fs::path& root) {
     const std::string key = editedFileKey(file);
-    bool found = false;
-    io::AtomicWriteOptions options;
-    options.skipIfUnchanged = true;
-    options.beforeReplace = [&]() {
+    enum class OnDisk { AsRead, Changed, Unreadable };
+    const auto look = [&]() {
         std::error_code ec;
         std::string onDisk;
-        found = false;
-        if (!fs::is_regular_file(file, ec)) return std::error_code();
-        // (held by another program: waited for as when it keeps the file from being replaced)
-        if (!assetio::readFile(file, onDisk)) return std::make_error_code(std::errc::permission_denied);
-        found = changed(key, bytesOf(onDisk), asRead);
-        return found ? std::make_error_code(std::errc::operation_canceled) : std::error_code();
+        if (!fs::is_regular_file(file, ec)) return OnDisk::AsRead;
+        if (!assetio::readFile(file, onDisk)) return OnDisk::Unreadable;
+        return asRead(bytesOf(onDisk)) ? OnDisk::AsRead : OnDisk::Changed;
     };
-    const io::WriteResult written = io::writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), options);
-    if (written.ok()) {
-        noteWritten(file, bytes);
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    bool found = false;
+    bool ok = false;
+    std::string why;
+    if (!root.empty()) {
+        ok = safewrite::writeFileResolvedBeneath(root, file, std::string(text), why, nullptr, [&]() {
+            const OnDisk now = look();
+            found = now == OnDisk::Changed;
+            return std::string(now == OnDisk::Unreadable ? "it cannot be read now" : found ? "another program changed it" : "");
+        });
+    } else {
+        io::AtomicWriteOptions options;
+        options.skipIfUnchanged = true;
+        options.beforeReplace = [&]() {
+            const OnDisk now = look();
+            found = now == OnDisk::Changed;
+            // (one another program holds is waited for, as when it keeps the file from being replaced)
+            return now == OnDisk::Unreadable ? std::make_error_code(std::errc::permission_denied) :
+                   found ? std::make_error_code(std::errc::operation_canceled) : std::error_code();
+        };
+        const io::WriteResult written = io::writeFileAtomic(file, text, options);
+        ok = written.ok();
+        if (!ok) why = found ? "another program changed the file" : io::describeWriteError(written);
+    }
+    if (ok) {
+        answered(key);
         return Written::Yes;
     }
     if (found) ask(key);
-    if (error) *error = found ? "another program changed the file" : io::describeWriteError(written);
+    if (error) *error = why;
     return found ? Written::Changed : Written::Failed;
 }
 
 bool EditedAssetFiles::askIfChanged(const fs::path& file, const AsRead& asRead) {
     std::error_code ec;
     std::string onDisk;
-    // (one that cannot be read now: its write waits for it, and asks then)
-    if (!fs::is_regular_file(file, ec) || !assetio::readFile(file, onDisk)) return false;
-    const std::string key = editedFileKey(file);
-    if (!changed(key, bytesOf(onDisk), asRead)) return false;
-    ask(key);
+    // (one that cannot be read now is not written over: its write looks again)
+    if (!fs::is_regular_file(file, ec) || !assetio::readFile(file, onDisk) || asRead(bytesOf(onDisk))) return false;
+    ask(editedFileKey(file));
     return true;
 }
 
@@ -101,14 +117,6 @@ bool EditedAssetFiles::askForScene(Project& project, SceneProject& sceneProject)
     bool any = false;
     eachEditedFile(project, sceneProject, [&](const fs::path& file, const AsRead& asRead) { any = askIfChanged(file, asRead) || any; });
     return any;
-}
-
-void EditedAssetFiles::noteWritten(const fs::path& file, std::span<const uint8_t> bytes) {
-    const std::string key = editedFileKey(file);
-    const uint64_t hash = hashContent64(bytes.data(), bytes.size());
-    std::lock_guard<std::mutex> lock(mutex);
-    own[key] = hash;
-    asked.erase(key);
 }
 
 std::set<fs::path> EditedAssetFiles::waiting() const {
@@ -129,27 +137,26 @@ std::set<fs::path> EditedAssetFiles::waiting(Project& project, SceneProject& sce
     return files;
 }
 
-void EditedAssetFiles::keepMine(const fs::path& file) {
+void EditedAssetFiles::keepMine(Project& project, const fs::path& file) {
     std::string onDisk;
     if (assetio::readFile(file, onDisk)) {
-        noteWritten(file, bytesOf(onDisk));
-        return;
+        const std::string assetPath = project.normalizeToAssetsRelative(file).generic_string();
+        NavigationEditor::noteGridFile(project, assetPath, bytesOf(onDisk));
+        noteVoxelVolumeFile(project, assetPath, bytesOf(onDisk));
+        noteVertexColorFile(project, assetPath, bytesOf(onDisk));
     }
-    std::lock_guard<std::mutex> lock(mutex);
-    asked.erase(editedFileKey(file));
+    answered(editedFileKey(file));
 }
 
 void EditedAssetFiles::keepMine(Project& project, SceneProject& sceneProject) {
-    eachEditedFile(project, sceneProject, [this](const fs::path& file, const AsRead&) { keepMine(file); });
+    std::vector<fs::path> files;
+    eachEditedFile(project, sceneProject, [&files](const fs::path& file, const AsRead&) { files.push_back(file); });
+    for (const fs::path& file : files) keepMine(project, file);
 }
 
 void EditedAssetFiles::reload(Project& project, const fs::path& file) {
     const std::string key = editedFileKey(file);
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        own.erase(key);
-        asked.erase(key);
-    }
+    answered(key);
     const std::string assetPath = project.normalizeToAssetsRelative(file).generic_string();
     NavigationEditor::get().reloadGridFile(project, assetPath);
     reloadVoxelVolumeFile(project, assetPath);
@@ -171,5 +178,4 @@ void EditedAssetFiles::update(Project& project) {
 void EditedAssetFiles::clear() {
     std::lock_guard<std::mutex> lock(mutex);
     asked.clear();
-    own.clear();
 }

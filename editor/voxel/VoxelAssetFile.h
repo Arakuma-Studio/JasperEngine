@@ -16,6 +16,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,8 @@ namespace jasperengine::editor {
     // The files (absolute) of the volumes that save would write
     void eachEditedVoxelFile(Project& project, SceneProject& sceneProject,
                              const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
+    // The edits of the volume of the file count as made on these bytes of it (Keep Mine)
+    void noteVoxelVolumeFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes);
 
     // ---- Auto Save and recovery (R77, S03 R13-R19)
 

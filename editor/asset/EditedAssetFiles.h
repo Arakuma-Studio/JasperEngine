@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
-#include <map>
 #include <mutex>
 #include <set>
 #include <span>
@@ -33,21 +32,22 @@ namespace jasperengine::editor {
 
         enum class Written { Yes, Changed, Failed };
         // An atomic write of the edits of `file`. Whether another program changed it is asked right
-        // before the new file takes its place. `error`: why it was not written
-        Written write(const std::filesystem::path& file, std::span<const uint8_t> bytes, const AsRead& asRead, std::string* error);
+        // before the new file takes its place; one that cannot be read then is not written over. The
+        // caller's AsRead takes the new bytes from here on. `error`: why it was not written. `root`: the
+        // write scope's root of the edit ("" none), written beneath it (util/SafeWrite.h)
+        Written write(const std::filesystem::path& file, std::span<const uint8_t> bytes, const AsRead& asRead, std::string* error,
+                      const std::filesystem::path& root = {});
         // The same question without writing. A file that is gone is no change: it is written again
         bool askIfChanged(const std::filesystem::path& file, const AsRead& asRead);
         // askIfChanged for every file with unsaved edits of the scene: whether one has to wait
         bool askForScene(Project& project, SceneProject& sceneProject);
-        // the bytes now in `file` are the editor's own (a write made another way)
-        void noteWritten(const std::filesystem::path& file, std::span<const uint8_t> bytes);
 
         // The files waiting for the user's choice (absolute)
         std::set<std::filesystem::path> waiting() const;
         // Those of a scene, prefab stages included
         std::set<std::filesystem::path> waiting(Project& project, SceneProject& sceneProject) const;
-        // Keep Mine: the next save writes over the file as it is now
-        void keepMine(const std::filesystem::path& file);
+        // Keep Mine: the edits count as made on the file as it is now, so the next save writes over it
+        void keepMine(Project& project, const std::filesystem::path& file);
         void keepMine(Project& project, SceneProject& sceneProject);
         // Reload: the file is read again, the edits and their undo steps go
         void reload(Project& project, const std::filesystem::path& file);
@@ -59,13 +59,11 @@ namespace jasperengine::editor {
 
     private:
         std::set<std::string> asked;
-        // hashContent64 of the bytes the editor wrote last, or that Keep Mine accepted
-        std::map<std::string, uint64_t> own;
         std::atomic<uint64_t> refused{0};
         mutable std::mutex mutex;
 
-        bool changed(const std::string& key, std::span<const uint8_t> onDisk, const AsRead& asRead) const;
         void ask(const std::string& key);
+        void answered(const std::string& key);
     };
 
 }

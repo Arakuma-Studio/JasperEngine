@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <functional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,8 @@ namespace jasperengine::editor {
     // The files (absolute) that save would write
     void eachEditedVertexColorFile(Project& project, SceneProject& sceneProject,
                                    const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
+    // The paint of the file counts as made on these bytes of it (Keep Mine)
+    void noteVertexColorFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes);
     // Every component showing the file reads it again; its unsaved paint and its undo steps go
     void reloadVertexColorFile(Project& project, const std::string& assetPath);
     // the file's values differ from the disk's (tests, the Inspector)

@@ -16,6 +16,7 @@
 #include "jobs/JobSystem.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
+#include "support/QueuedEditorHost.h"
 #include "texture/TerrainDetailBuilder.h"
 #include "texture/TerrainSliceCook.h"
 #include "util/PngWriter.h"
@@ -225,7 +226,6 @@ TEST_F(VoxelAssetTest, ExternalChangeReloads) {
     EXPECT_EQ(voxel::contentHash(*reloaded->store), voxel::contentHash(expected));
 }
 
-// A step that came before the reload, folded into a bigger step, acts on nothing
 // #1632: another program changed the file under unsaved edits (the watcher has not said so yet)
 TEST_F(VoxelAssetTest, SceneSaveLeavesAFileAnotherProgramChanged) {
     addVolume();
@@ -248,7 +248,7 @@ TEST_F(VoxelAssetTest, SceneSaveLeavesAFileAnotherProgramChanged) {
     EXPECT_EQ(files.waiting(*project, *sceneProject), std::set<fs::path>{assetFile().lexically_normal()});
 
     // Keep Mine: the next save writes over it. A write of the editor's own asks nothing
-    files.keepMine(assetFile());
+    files.keepMine(*project, assetFile());
     EXPECT_TRUE(files.waiting().empty());
     EXPECT_TRUE(project->saveSceneNow(sceneProject->id));
     EXPECT_FALSE(asset->dirty);
@@ -271,6 +271,54 @@ TEST_F(VoxelAssetTest, SceneSaveLeavesAFileAnotherProgramChanged) {
     EXPECT_TRUE(TestTempDir::read(assetFile()) == external);
 }
 
+// #1632: Save Anyway answers for the values the scene's file lost alone, not for the volume's file
+TEST_F(VoxelAssetTest, SaveAnywayAsksAboutAFileAnotherProgramChangedFirst) {
+    addVolume();
+    ASSERT_TRUE(project->saveSceneNow(sceneProject->id));
+    ASSERT_FALSE(edit(1).empty());
+    LoadIssue lost;
+    lost.fate = LoadIssueFate::Dropped;
+    sceneProject->loadReport.issues.push_back(lost);
+    sceneProject->isModified = true;
+    const std::string external = otherContent(3);
+    TestTempDir::write(assetFile(), external);
+
+    jasperengine::editor::test::DegradedSaveHost host;
+    jasperengine::editor::test::HostScope scope(host);
+    const auto save = [&]() {
+        auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+        project->saveScene(sceneProject->id, [result](bool success) { *result = {true, success}; });
+        EXPECT_TRUE(host.runUntil(result->first));
+        return result->second;
+    };
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    const std::set<fs::path> waits{assetFile().lexically_normal()};
+    EXPECT_FALSE(save());
+    EXPECT_EQ(host.asked, 0) << "no dialog before the answer about the file";
+    EXPECT_EQ(files.waiting(), waits);
+    EXPECT_TRUE(TestTempDir::read(assetFile()) == external);
+
+    // Keep Mine, then the dialog. The file changes again while that is open
+    files.keepMine(*project, assetFile());
+    host.answer = DegradedSavePolicy::Refuse;
+    EXPECT_FALSE(save());
+    EXPECT_EQ(host.asked, 1);
+    const std::string later = otherContent(4);
+    TestTempDir::write(assetFile(), later);
+    host.saveAnyway();
+    EXPECT_EQ(files.waiting(), waits);
+    EXPECT_TRUE(TestTempDir::read(assetFile()) == later);
+    EXPECT_TRUE(sceneProject->isModified);
+
+    files.keepMine(*project, assetFile());
+    host.answer = DegradedSavePolicy::SaveAnyway;
+    EXPECT_TRUE(save());
+    EXPECT_EQ(host.asked, 2);
+    EXPECT_TRUE(TestTempDir::read(assetFile()) != later);
+    EXPECT_FALSE(asset->dirty);
+}
+
+// A step that came before the reload, folded into a bigger step, acts on nothing
 TEST_F(VoxelAssetTest, StepOfTheOldContentDoesNothing) {
     addVolume();
     auto stale = std::make_unique<VoxelEditCmd>(project.get(), sceneProject->id, owner, "Dig Sphere", edit(1));

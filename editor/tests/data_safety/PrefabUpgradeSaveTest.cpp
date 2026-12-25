@@ -475,6 +475,32 @@ TEST_F(EditedPrefabFileChanged, ASaveThatAcceptsTheLossWritesOverIt) {
     EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
 }
 
+// Save Anyway answers for the values the scene's file lost alone, not for the prefab's file (#1632)
+TEST_F(EditedPrefabFileChanged, SaveAnywayAsksAboutItFirst) {
+    const uint32_t sceneId = project->findSceneByPath(MAIN);
+    LoadIssue lost;
+    lost.fate = LoadIssueFate::Dropped;
+    project->getScene(sceneId)->loadReport.issues.push_back(lost);
+    project->getScene(sceneId)->isModified = true;
+    DegradedSaveHost host;
+    HostScope scope(host);
+    const auto saveScene = [&]() {
+        auto result = std::make_shared<std::pair<bool, bool>>(false, false);
+        project->saveScene(sceneId, [result](bool success) { *result = {true, success}; });
+        EXPECT_TRUE(host.runUntil(result->first));
+        return result->second;
+    };
+    EXPECT_FALSE(saveScene());
+    EXPECT_EQ(host.asked, 0) << "no dialog before the answer about the prefab";
+    EXPECT_TRUE(asks());
+    EXPECT_EQ(text(ENEMY), theirs);
+
+    project->keepPrefabFile(ENEMY);
+    EXPECT_TRUE(saveScene());
+    EXPECT_EQ(host.asked, 1);
+    EXPECT_NE(text(ENEMY).find("scale: [3, 3, 3]"), std::string::npos) << text(ENEMY);
+}
+
 // The user's answers to the questions the bar asks
 class AnsweringHost : public EditorHost {
 public:
