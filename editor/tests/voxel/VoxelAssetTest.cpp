@@ -10,6 +10,7 @@
 #include "SceneBackup.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetTypes.h"
+#include "asset/EditedAssetFiles.h"
 #include "command/type/VoxelEditCmd.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
@@ -23,6 +24,7 @@
 #include "json.hpp"
 
 #include <fstream>
+#include <set>
 
 #if !defined(_WIN32)
     #include <sys/wait.h>
@@ -234,6 +236,39 @@ TEST_F(VoxelAssetTest, SceneSaveLeavesAFileAnotherProgramChanged) {
     saveSceneVoxelAssets(*project, *sceneProject);
     EXPECT_TRUE(TestTempDir::read(assetFile()) == external) << "the other program's file is left";
     EXPECT_TRUE(asset->dirty) << "the edits stay unsaved";
+
+    // the scene's save waits for the answer, and writes nothing
+    const fs::path sceneFile = project->getProjectPath() / sceneProject->filepath;
+    const std::string sceneText = TestTempDir::read(sceneFile);
+    sceneProject->isModified = true;
+    EXPECT_FALSE(project->saveSceneNow(sceneProject->id));
+    EXPECT_TRUE(sceneProject->isModified);
+    EXPECT_EQ(TestTempDir::read(sceneFile), sceneText);
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    EXPECT_EQ(files.waiting(*project, *sceneProject), std::set<fs::path>{assetFile().lexically_normal()});
+
+    // Keep Mine: the next save writes over it. A write of the editor's own asks nothing
+    files.keepMine(assetFile());
+    EXPECT_TRUE(files.waiting().empty());
+    EXPECT_TRUE(project->saveSceneNow(sceneProject->id));
+    EXPECT_FALSE(asset->dirty);
+    EXPECT_TRUE(TestTempDir::read(assetFile()) != external);
+    ASSERT_FALSE(edit(2).empty());
+    EXPECT_TRUE(project->saveSceneNow(sceneProject->id));
+
+    // Reload takes the file
+    ASSERT_FALSE(edit(4).empty());
+    TestTempDir::write(assetFile(), external);
+    EXPECT_FALSE(project->saveSceneNow(sceneProject->id));
+    asset.reset();
+    files.reload(*project, assetFile());
+    EXPECT_TRUE(files.waiting().empty());
+    system->update(0.0);
+    asset = system->getAsset(owner);
+    ASSERT_NE(asset, nullptr);
+    EXPECT_FALSE(asset->dirty);
+    EXPECT_TRUE(project->saveSceneNow(sceneProject->id));
+    EXPECT_TRUE(TestTempDir::read(assetFile()) == external);
 }
 
 TEST_F(VoxelAssetTest, StepOfTheOldContentDoesNothing) {

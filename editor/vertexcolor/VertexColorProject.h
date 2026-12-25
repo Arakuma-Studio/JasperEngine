@@ -7,7 +7,10 @@
 // scene's save, the frame's check for stale targets, the model cook's painted set, and the export.
 // Main thread unless said.
 
+#include "asset/EditedAssetFiles.h"
+
 #include <filesystem>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -21,6 +24,11 @@ namespace jasperengine::editor {
     // with the editor-only snapshot of each target's mesh as it is now. False (reported) when one
     // could not be written: its values stay in memory and the next save tries again.
     bool saveSceneVertexColors(Project& project, SceneProject& sceneProject);
+    // The files (absolute) that save would write
+    void eachEditedVertexColorFile(Project& project, SceneProject& sceneProject,
+                                   const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
+    // Every component showing the file reads it again; its unsaved paint and its undo steps go
+    void reloadVertexColorFile(Project& project, const std::string& assetPath);
     // the file's values differ from the disk's (tests, the Inspector)
     bool vertexColorFileDirty(Project& project, const std::string& assetPath);
     // a project closing: queued writes are written, the live values forgotten

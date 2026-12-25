@@ -10,7 +10,6 @@
 #include "command/CommandHandle.h"
 #include "command/type/VoxelEditCmd.h"
 #include "component/VoxelVolumeComponent.h"
-#include "io/AtomicFile.h"
 #include "io/FileData.h"
 #include "io/watch/FileWatchService.h"
 #include "util/FileUtils.h"
@@ -18,7 +17,6 @@
 
 #include <span>
 #include <sstream>
-#include <string_view>
 
 namespace fs = std::filesystem;
 using namespace jasperengine;
@@ -46,18 +44,16 @@ namespace {
         return true;
     }
 
+    EditedAssetFiles::AsRead volumeAsRead(const VoxelAsset& asset) {
+        return [hash = asset.fileHash](std::span<const uint8_t> bytes) { return hash == 0 || hash == voxel::volumeFileHash(bytes); };
+    }
+
     bool writeTo(VoxelAsset& asset, const fs::path& file, std::string* error) {
         if (refused(asset, error)) return false;
         const std::vector<uint8_t> bytes = encodeEditorFile(asset);
         // the watcher's report of this write is the write arriving, not somebody's change (S05 R10)
         ScopedExpectedWrite expected(file);
-        io::AtomicWriteOptions options;
-        options.skipIfUnchanged = true;
-        const io::WriteResult written = io::writeFileAtomic(file, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), options);
-        if (!written.ok()) {
-            if (error) *error = io::describeWriteError(written);
-            return false;
-        }
+        if (EditedAssetFiles::get().write(file, bytes, volumeAsRead(asset), error) != EditedAssetFiles::Written::Yes) return false;
         asset.fileHash = voxel::volumeFileHash(std::span<const uint8_t>(bytes));
         asset.dirty = false;
         return true;
@@ -129,6 +125,14 @@ void editor::saveSceneVoxelAssets(Project& project, SceneProject& sceneProject) 
     });
 }
 
+void editor::eachEditedVoxelFile(Project& project, SceneProject& sceneProject,
+                                 const std::function<void(const fs::path&, const EditedAssetFiles::AsRead&)>& visit) {
+    eachVolume(sceneProject, [&](VoxelSystem& system, Entity entity, VoxelVolumeComponent&) {
+        const std::shared_ptr<VoxelAsset> asset = system.getAsset(entity);
+        if (asset && asset->dirty) visit((project.getAssetsPath() / FileUtils::pathFromUtf8(asset->path)).lexically_normal(), volumeAsRead(*asset));
+    });
+}
+
 std::vector<VoxelBackup> editor::collectVoxelBackups(Project& project, SceneProject& sceneProject, std::map<std::string, uint64_t>& versions) {
     std::vector<VoxelBackup> backups;
     eachVolume(sceneProject, [&](VoxelSystem& system, Entity entity, VoxelVolumeComponent&) {
@@ -183,6 +187,8 @@ std::vector<std::shared_ptr<VoxelAsset>> editor::restoreVoxelBackups(Project& pr
             continue;
         }
         asset->dirty = true;
+        // (the copy was made from the file as it is: the save writes over it)
+        EditedAssetFiles::get().keepMine(project.getProjectPath() / source);
         Out::info("Restored Voxel Volume '%s' from its auto-saved copy (%s); save to keep it.", assetPath.c_str(), info.savedAt.c_str());
         restored.push_back(std::move(asset));
     }

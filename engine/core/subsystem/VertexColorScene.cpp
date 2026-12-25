@@ -312,6 +312,7 @@ namespace jasperengine::vertexcolor::detail {
         }
         colors.loaded = data;
         colors.loadedPath = path;
+        colors.loadedHash = hashContent64(file.getMemPtr(), file.length());
         colors.loadFailed = false;
         colors.revision++;
         if (read) *read = true;

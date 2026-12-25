@@ -16,6 +16,7 @@
 #include "AppSettings.h"
 #include "EditorHost.h"
 #include "Project.h"
+#include "asset/EditedAssetFiles.h"
 #include "graph/GraphRegistry.h"
 #include "project/ProjectFileList.h"
 #include "util/FileUtils.h"
@@ -1007,6 +1008,15 @@ void HotReloadService::reloadPrefabFromDisk(const fs::path& prefab) {
     getEditorHost().registerConfirmAlert("Reload " + name, "\"" + name + "\" has unsaved changes. Reload it from disk and lose them?",
         [this, prefab]() {
             if (project) project->reloadPrefabFile(prefab);
+        });
+}
+
+void HotReloadService::reloadAssetFileFromDisk(const fs::path& file) {
+    if (!project) return;
+    const std::string name = FileUtils::pathToGenericUtf8(file.filename());
+    getEditorHost().registerConfirmAlert("Reload " + name, "\"" + name + "\" has unsaved changes. Reload it from disk and lose them?",
+        [this, file]() {
+            if (project) EditedAssetFiles::get().reload(*project, file);
         });
 }
 

@@ -9,6 +9,7 @@
 #include "SceneWindow.h"
 
 #include "Project.h"
+#include "asset/EditedAssetFiles.h"
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "reload/HotReloadService.h"
@@ -22,14 +23,18 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     const bool sceneChanged = reloads.hasExternalChange(sceneProject.id);
     const bool projectChanged = reloads.hasProjectFileChange();
     const bool prefabChanged = !project->getReplacedPrefabs().empty();
-    if (!sceneChanged && !projectChanged && !prefabChanged) {
+    const std::set<std::filesystem::path> assetFiles = EditedAssetFiles::get().waiting();
+    if (!sceneChanged && !projectChanged && !prefabChanged && assetFiles.empty()) {
         return;
     }
     // one at a time, the scene's own first
     const std::filesystem::path prefab = !sceneChanged && prefabChanged ? *project->getReplacedPrefabs().begin() : std::filesystem::path();
 
+    const std::filesystem::path assetFile = !sceneChanged && !prefabChanged && !assetFiles.empty() ? *assetFiles.begin() : std::filesystem::path();
+
     ImGui::PushID("ExternalChangeBar");
     const std::string name = sceneChanged ? sceneProject.name : !prefab.empty() ? FileUtils::pathToGenericUtf8(prefab.filename()) :
+                             !assetFile.empty() ? FileUtils::pathToGenericUtf8(assetFile.filename()) :
                              std::string("project.yaml");
     const std::string message = std::string(ICON_FA_TRIANGLE_EXCLAMATION "  ") + name + " changed on disk.";
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -53,6 +58,8 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
                                          "Keep Mine keeps the editor's copy, written over the file on the next save."
                           : !prefab.empty() ? "Another program wrote the prefab's file and the prefab has unsaved changes. Reload reads the file\n"
                                          "(the changes go); Keep Mine keeps them, written over the file on the next save."
+                          : !assetFile.empty() ? "Another program wrote the file and the scene has unsaved changes for it. Reload reads the file\n"
+                                         "(the changes go); Keep Mine keeps them, written over the file on the next save."
                                        : "Another program wrote the project settings. Reload opens the project again;\n"
                                          "Keep Mine keeps the editor's settings, written over the file on the next save.");
     if (oneRow) ImGui::SameLine();
@@ -60,12 +67,14 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     if (ImGui::Button("Reload")) {
         if (sceneChanged) reloads.reloadFromDisk(sceneProject.id);
         else if (!prefab.empty()) reloads.reloadPrefabFromDisk(prefab);
+        else if (!assetFile.empty()) reloads.reloadAssetFileFromDisk(assetFile);
         else reloads.reloadProjectFile();
     }
     ImGui::SameLine();
     if (ImGui::Button("Keep Mine")) {
         if (sceneChanged) reloads.keepMine(sceneProject.id);
         else if (!prefab.empty()) reloads.keepMinePrefab(prefab);
+        else if (!assetFile.empty()) EditedAssetFiles::get().keepMine(assetFile);
         else reloads.keepMineProjectFile();
     }
     ImGui::PopID();

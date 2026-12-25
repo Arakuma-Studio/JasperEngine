@@ -37,6 +37,7 @@
 #include "command/type/SetChildSceneStartActiveCmd.h"
 #include "command/type/SetMainCameraCmd.h"
 #include "asset/AssetFileWrite.h"
+#include "asset/EditedAssetFiles.h"
 #include "lighting/ExtractSun.h"
 #include "pool/ShaderPool.h"
 #include "render/FogResolve.h"
@@ -377,16 +378,18 @@ void openSceneTool(const CallPtr& call) {
                 std::string reloadNote;
                 const char* diskChange = nullptr;
                 const std::vector<fs::path> prefabs = project->getReplacedPrefabs(knownId);
-                if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty()) && !project->isPrefabStage(knownId)) {
+                const std::set<fs::path> assetFiles = EditedAssetFiles::get().waiting(*project, *known);
+                if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty() || !assetFiles.empty()) && !project->isPrefabStage(knownId)) {
                     const bool unsavedEdits = project->hasSceneUnsavedChanges(knownId);
                     if (unsavedEdits && unsaved == UnsavedChoice::Cancel) {
-                        call->fail("\"" + known->name + "\"" + (prefabs.empty() ? "" : " or a prefab it uses") + " changed on disk and its open copy has unsaved changes: pass unsaved: "
+                        call->fail("\"" + known->name + "\"" + (prefabs.empty() && assetFiles.empty() ? "" : " or a file it uses") + " changed on disk and its open copy has unsaved changes: pass unsaved: "
                                    "\"discard\" to reload the file, or \"save\" to write the open copy over it.");
                         return;
                     }
                     std::string reloadError;
                     if (unsavedEdits && unsaved == UnsavedChoice::Save) {
                         for (const fs::path& prefab : prefabs) project->keepPrefabFile(prefab);
+                        for (const fs::path& file : assetFiles) EditedAssetFiles::get().keepMine(file);
                         HotReloadService::get().keepMine(knownId);
                         if (!project->saveSceneNow(knownId, {}, &reloadError)) {
                             call->fail("Saving the open copy failed: " + reloadError);

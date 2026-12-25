@@ -159,6 +159,8 @@ namespace jasperengine::editor {
         // Prefab Mode is answered with its stage
         void reloadPrefabFromDisk(const std::filesystem::path& prefab);
         void keepMinePrefab(const std::filesystem::path& prefab);
+        // The same choice for a file beside a scene that holds edits of it (EditedAssetFiles): Reload asks first
+        void reloadAssetFileFromDisk(const std::filesystem::path& file);
         // The MCP calls that choose for a prefab open in Prefab Mode: "... takes the file"
         static std::string prefabFileCalls(const Project& project, const PrefabStage& stage);
         void reloadProjectFile();

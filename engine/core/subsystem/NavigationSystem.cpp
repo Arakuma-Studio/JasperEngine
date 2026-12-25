@@ -35,6 +35,7 @@
 #include "profiler/Profile.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/PhysicsSystem.h"
+#include "util/ContentHash.h"
 
 #ifdef JASPERENGINE_PHYSICS_2D
 #include "component/CharacterController2DComponent.h"
@@ -2124,6 +2125,11 @@ namespace {
 
 }
 
+void NavigationSystem::reloadGrid(Entity grid) {
+    if (const auto it = rt().grids.find(grid); it != rt().grids.end())
+        it->second.loaded = false;
+}
+
 nav::NavGridMap* NavigationSystem::getGridMap(Entity grid) {
     NavGridComponent* component = scene->findComponent<NavGridComponent>(grid);
     if (!component)
@@ -2139,6 +2145,7 @@ nav::NavGridMap* NavigationSystem::getGridMap(Entity grid) {
             if (readAsset(component->gridData.path, bytes, error) && map->read(bytes.data(), bytes.size(), error)) {
                 component->map = map;
                 component->mapDirty = false;
+                component->mapFileHash = hashContent64(bytes.data(), bytes.size());
                 read = true;
             } else {
                 Log::error("NavGrid '%s': %s", scene->getEntityName(grid).c_str(), error.c_str());

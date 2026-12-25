@@ -13,6 +13,7 @@
 
 #include "Project.h"
 #include "Stream.h"
+#include "asset/EditedAssetFiles.h"
 #include "command/CommandHandle.h"
 #include "command/UndoFakeCommand.h"
 #include "command/type/PropertyCmd.h"
@@ -41,6 +42,8 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <set>
 
 namespace NavigationEditorTest_cpp {
 
@@ -297,6 +300,43 @@ TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
     NavigationEditor::get().saveSceneAssets(project.get(), *scene);
     EXPECT_TRUE(TestTempDir::read(file) == external) << "the other program's file is left";
     EXPECT_TRUE(component.mapDirty) << "the cells stay unsaved";
+    scene->isModified = true;
+    EXPECT_FALSE(project->saveSceneNow(sceneId)) << "the scene's save waits for the answer";
+    EXPECT_TRUE(component.mapDirty);
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    EXPECT_EQ(files.waiting(*project, *scene), std::set<std::filesystem::path>{file.lexically_normal()});
+
+    // Keep Mine
+    files.keepMine(file);
+    EXPECT_TRUE(project->saveSceneNow(sceneId));
+    EXPECT_FALSE(component.mapDirty);
+    EXPECT_NE(TestTempDir::read(file), external);
+
+    // Reload: the file's cells
+    TestTempDir::write(file, external);
+    paint(3);
+    scene->isModified = true;
+    EXPECT_FALSE(project->saveSceneNow(sceneId));
+    files.reload(*project, file);
+    EXPECT_TRUE(files.waiting().empty());
+    nav::NavGridMap* map = system->getGridMap(grid);
+    ASSERT_NE(map, nullptr);
+    EXPECT_EQ(map->getArea(GridCell{0, 0}), 1);
+    EXPECT_NE(map->getArea(GridCell{3, 0}), 1);
+    EXPECT_FALSE(component.mapDirty);
+
+    // two grids of one file: the write of one is no change of another program for the other
+    const Entity twin = addObject("Twin");
+    scene->scene->addComponent<NavGridComponent>(twin, component);
+    NavGridComponent& first = scene->scene->getComponent<NavGridComponent>(grid);
+    NavGridComponent& second = scene->scene->getComponent<NavGridComponent>(twin);
+    second.map = std::make_shared<nav::NavGridMap>(*first.map);
+    first.map->setArea(GridCell{4, 0}, 1);
+    second.map->setArea(GridCell{5, 0}, 1);
+    first.mapDirty = second.mapDirty = true;
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    EXPECT_FALSE(first.mapDirty);
+    EXPECT_FALSE(second.mapDirty);
 }
 
 // AC29 (R47): a scene saved before S76 has no Activated or Apply At Runtime: they load as their

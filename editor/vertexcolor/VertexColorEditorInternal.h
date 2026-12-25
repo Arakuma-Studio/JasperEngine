@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -116,6 +117,8 @@ namespace jasperengine::editor::vertexcolor::detail {
         // the file's format changed with the values (setFormat)
         void setFormatChange(Entity entity, vc::Format before, vc::Format after);
         bool empty() const { return targets.empty() && formats.empty(); }
+        // it changed the values of one of the GameObjects
+        bool paints(const std::set<Entity>& entities) const;
 
         bool execute() override;
         void undo() override;
