@@ -484,10 +484,32 @@ async def test_open_scene_takes_changed_file(ed: Editor):
     refused = await open_after_change(with_second.replace(b"Second", b"Renamed"))
     ed.check(refused.is_error and "unsaved" in refused.text, refused.text)
     ed.check(await has("Unsaved"), "a refused open keeps the edits")
+    # nor does a save write over it (#1599)
+    theirs = (ed.project / path).read_bytes()
+    for args in ({"scene": sid}, {"all": True}):
+        refused = await ed.call_raw("save_scene", args)
+        ed.check(refused.is_error and f"{path} was not written" in refused.text and "allow_data_loss" in refused.text, refused.text)
+        ed.check((ed.project / path).read_bytes() == theirs, "the file is the other program's")
+    # and Play runs it from memory
+    played = await ed.call("play", action="start", scene=sid)
+    ed.check_eq([(s["scene"], s["why"]) for s in played.get("not_saved", [])], [("Reopened", "changed_on_disk")], played)
+    ed.check("discard" in played.get("next", "") and "allow_data_loss" in played["next"], played)
+    ed.check((ed.project / path).read_bytes() == theirs, "Play leaves the file alone")
+    await ed.call("play", action="stop")
+    ed.check(await has("Unsaved"), "the edits are there after Stop")
     r = await ed.call_raw("open_scene", {"scene": path, "unsaved": "discard"})
     ed.check(not r.is_error, r.text)
     ed.check_eq(r.structured.get("disk_change"), "reloaded", r.text)
     ed.check(await has("Renamed") and not await has("Unsaved"), "discard took the file")
+
+    # the open copy over the file, by both calls that say so
+    for tool, args, name in (("open_scene", {"scene": path, "unsaved": "save"}, "Kept"), ("save_scene", {"scene": sid, "allow_data_loss": True}, "Forced")):
+        await ed.call("create_entity", scene=sid, type="empty", name=name, select=False)
+        safe_save(ed.project / path, only_first)
+        await status(ed)
+        r = await ed.call_raw(tool, args)
+        ed.check(not r.is_error and "was not written" not in r.text, r.text)
+        ed.check(name.encode() in (ed.project / path).read_bytes(), f"{tool} wrote the open copy")
 
     # no change on disk: opening it again only selects it
     r = await ed.call_raw("open_scene", {"scene": path})

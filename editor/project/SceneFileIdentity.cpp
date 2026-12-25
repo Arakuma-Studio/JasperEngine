@@ -103,12 +103,13 @@ bool editor::sceneid::rewriteSceneHeader(const std::filesystem::path& file, std:
         if (error) *error = "cannot read " + file.generic_string();
         return false;
     }
+    const std::string before = text;
     if (!rewriteSceneHeaderText(text, id, name)) {
         if (error) *error = file.generic_string() + " has no scene id or name at its root";
         return false;
     }
     bool superseded = false;
-    if (!assetio::rewriteFile(file, text, assetio::Durability::Document, read, &superseded, error)) {
+    if (!assetio::rewriteOwnLines(file, before, text, read, &superseded, error)) {
         if (superseded && error) *error = file.generic_string() + " changed while its scene id was written";
         return false;
     }

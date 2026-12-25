@@ -9340,6 +9340,12 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
 
     refusedSaves.erase(sceneId);
     if (!sceneProject->filepath.empty()) {
+        // (first: Reload may bring the whole file)
+        if (refuseReplacedSceneFile(*sceneProject, sceneProject->filepath)) {
+            refusedSaves.insert(sceneId);
+            if (callback) callback(false);
+            return;
+        }
         if (isSceneSaveGated(sceneProject)) {
             // never through the default alerts: the host decides (a modal in the editor,
             // Refuse when headless)
@@ -9438,6 +9444,58 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
     return target.lexically_normal() == (getProjectPath() / sceneProject->filepath).lexically_normal();
 }
 
+bool editor::Project::isFileAsRead(const fs::path& path, const std::string& read) const {
+    const fs::path file = getProjectPath() / path;
+    std::string bytes;
+    std::error_code ec;
+    if (read.empty() || !fs::is_regular_file(file, ec) || !DocumentFiles::readBytes(file, bytes)) {
+        return false;
+    }
+    const std::string onDisk = DocumentFiles::sha1(bytes);
+    if (onDisk == read || assetio::sameButOwnLines(read, onDisk)) {
+        return true;
+    }
+    // Other line endings alone (git's, another editor's) are no change: a save keeps those the file has
+    std::string lf, crlf;
+    for (size_t i = 0; i < bytes.size(); i++) {
+        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
+        if (bytes[i] == '\n') crlf += '\r';
+        lf += bytes[i];
+        crlf += bytes[i];
+    }
+    return DocumentFiles::sha1(lf) == read || DocumentFiles::sha1(crlf) == read;
+}
+
+bool editor::Project::isSceneFileAsRead(const SceneProject& sceneProject) const {
+    return isFileAsRead(sceneProject.filepath, sceneProject.diskSha1);
+}
+
+bool editor::Project::isSceneFileReplaced(const SceneProject& sceneProject) const {
+    std::error_code ec;
+    // (one that is gone is written again)
+    return !sceneProject.filepath.empty() && !sceneProject.diskSha1.empty() &&
+           fs::is_regular_file(getProjectPath() / sceneProject.filepath, ec) && !isSceneFileAsRead(sceneProject);
+}
+
+bool editor::Project::refuseReplacedSceneFile(const SceneProject& sceneProject, const fs::path& path) {
+    // (Save As writes another file)
+    if ((getProjectPath() / path).lexically_normal() != (getProjectPath() / sceneProject.filepath).lexically_normal() ||
+            !isSceneFileReplaced(sceneProject)) {
+        return false;
+    }
+    HotReloadService::get().noteExternalChange(sceneProject.id);
+    refusedChangedSaves++;
+    Out::warning("Scene \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+                 sceneProject.filepath.generic_string().c_str());
+    return true;
+}
+
+void editor::Project::keepSceneFile(uint32_t sceneId) {
+    if (SceneProject* sceneProject = getScene(sceneId); sceneProject && !sceneProject->filepath.empty()) {
+        sceneProject->diskSha1 = DocumentFiles::fileSha1(getProjectPath() / sceneProject->filepath);
+    }
+}
+
 struct editor::Project::PreparedSceneSave {
     fs::path fullPath;
     fs::path relPath;
@@ -9493,6 +9551,11 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
         if (outcome) {
             *outcome = SaveResult::RefusedDegraded;
         }
+        return false;
+    }
+
+    // Nor is one another program changed since (a background save looked before it became one)
+    if (policy == DegradedSavePolicy::Refuse && sceneProject->playState != ScenePlayState::SAVING && refuseReplacedSceneFile(*sceneProject, path)) {
         return false;
     }
 
@@ -9675,6 +9738,7 @@ bool editor::Project::finishSceneSave(SceneProject* sceneProject, const Prepared
             return false;
         }
         markSceneSaved(sceneProject, prepared.savedAt);
+        HotReloadService::get().clearExternalChange(sceneProject->id); // (the file is the editor's)
         if (changedSince) {
             sceneProject->isModified = true;
         }
@@ -10817,6 +10881,11 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     // refused here, before the worker, so a dialog hears of it at once
     if (const std::string problem = sceneSavePathProblem(sceneId, path); !problem.empty()) {
         reportSceneSaveFailure("Couldn't save scene \"" + sceneProject->name + "\": " + problem + ".");
+        if (callback) callback(false);
+        return;
+    }
+
+    if (policy == DegradedSavePolicy::Refuse && refuseReplacedSceneFile(*sceneProject, path)) {
         if (callback) callback(false);
         return;
     }
@@ -13076,6 +13145,14 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                     saveIt = false;
                     playSaveReport.notSaved.push_back(std::move(unsaved));
                 }
+            }
+            // Nor is one whose file another program changed written over: its question stays open (#1599)
+            if (saveIt && isSceneFileReplaced(currentSceneProject)) {
+                saveIt = false;
+                HotReloadService::get().noteExternalChange(currentSceneProject.id);
+                playSaveReport.notSaved.push_back({currentSceneProject.name, "changed_on_disk", {}});
+                Out::warning("Scene \"%s\" plays unsaved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+                             currentSceneProject.filepath.generic_string().c_str());
             }
             if (saveIt) {
                 if (isSceneSaveGated(&currentSceneProject)) {
