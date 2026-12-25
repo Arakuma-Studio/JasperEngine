@@ -23,8 +23,10 @@
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
 #include "Stream.h"
+#include "support/AllocationCounter.h"
 #include "util/Prefab.h"
 
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -459,6 +461,71 @@ TEST_F(PrefabMissingMember, EditsOfTheInstanceMeanwhile) {
     }
     switchTo(ENEMY, enemyFile);
     expectEdits();
+}
+
+// #1604: a refresh takes as long for each instance however many the scenes hold. Counted in allocations,
+// which are the same in every run. The instances are where they were, in the list and in the world
+TEST_F(PrefabMissingMember, ARefreshCostsNoMoreForEachInstanceWithMoreOfThem) {
+    const auto bodyAt = [&](const std::string& height) {
+        std::string file = enemyFile;
+        const std::string line = "position: [0, 1, 0]";
+        const size_t at = file.find(line, file.find("name: Body"));
+        EXPECT_NE(at, std::string::npos);
+        return at == std::string::npos ? file : file.replace(at, line.size(), "position: [0, " + height + ", 0]");
+    };
+    const auto instantiate = [&](uint32_t id) {
+        auto* import = new ImportPrefabCmd(project.get(), id, ENEMY);
+        import->setQuiet(true);
+        EXPECT_TRUE(CommandHandle::get(id)->addCommandNoMerge(import));
+        return import->getRootEntity();
+    };
+    const uint32_t first = sceneId();
+    project->createNewScene("Second", SceneType::SCENE_3D);
+    const uint32_t second = project->getSelectedSceneId();
+    ASSERT_NE(second, first);
+    ASSERT_NE(project->getScene(second), nullptr);
+    ASSERT_NO_FATAL_FAILURE(open());   // the new one took its place
+    ASSERT_NE(project->getScene(second)->scene, nullptr);
+    const Entity far = instantiate(second);
+
+    std::vector<Entity> roots;
+    const auto allocationsForEach = [&](size_t count, const std::string& height, float expected) {
+        while (roots.size() < count) {
+            roots.push_back(instantiate(sceneId()));
+            if (roots.size() % 10 == 0) {
+                // without a Transform: its place is the one it has in the list
+                const Entity loose = scene()->createEntity();
+                scene()->setEntityName(loose, "Loose");
+                sceneProject()->entities.push_back(loose);
+            }
+        }
+        const std::vector<Entity> before = sceneProject()->entities;
+        dir.write(ENEMY, bodyAt(height));
+        const testsupport::ThreadAllocationCount allocations;
+        project->refreshAssetDatabase(true);
+        const double each = (double)allocations.count() / (double)count;
+        EXPECT_TRUE(sceneProject()->entities == before) << "the list keeps its order";
+        for (Entity root : roots) {
+            const Transform& rootTransform = scene()->getComponent<Transform>(root);
+            const Transform& body = scene()->getComponent<Transform>(childNamed(root, "Body"));
+            EXPECT_FLOAT_EQ(body.position.y, expected);
+            EXPECT_FLOAT_EQ(body.worldPosition.y, rootTransform.worldPosition.y + expected);
+        }
+        const SceneProject& other = *project->getScene(second);
+        const Entity farBody = childIn(other, far, "Body");
+        EXPECT_NE(farBody, NULL_ENTITY);
+        if (farBody != NULL_ENTITY) {
+            EXPECT_FLOAT_EQ(other.scene->getComponent<Transform>(farBody).position.y, expected);
+        }
+        return each;
+    };
+    const double few = allocationsForEach(20, "4.5", 4.5f);
+    const double many = allocationsForEach(120, "6.25", 6.25f);
+    std::printf("[ measure ] a refresh: %.0f allocations an instance with 20, %.0f with 120\n", few, many);
+    if (testsupport::countsAllocations()) {
+        EXPECT_GT(few, 0.0);
+        EXPECT_LT(many, few * 1.1);
+    }
 }
 
 }  // namespace PrefabMissingMemberTest_cpp

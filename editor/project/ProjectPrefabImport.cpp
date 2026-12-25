@@ -10,6 +10,7 @@
 #include "util/FileUtils.h"
 #include "util/WorldTransforms.h"
 #include "PrefabImportTemplates.h"
+#include "PrefabReimportBatch.h"
 #include "ProjectPrefabInternal.h"
 #include "Out.h"
 #include "Stream.h"
@@ -39,8 +40,8 @@
 using namespace jasperengine;
 
 void editor::Project::updateScenePrefabs(SceneProject* sceneProject) {
-    if (!sceneProject) {
-        return;
+    if (!sceneProject || (reimportBatch && reimportBatch->holds(sceneProject))) {
+        return;   // (a batch lists them when it ends)
     }
 
     sceneProject->prefabs.clear();

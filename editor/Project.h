@@ -1725,6 +1725,11 @@ namespace jasperengine::editor{
         // Puts a GameObject of an instance at its Prefab place among the siblings it holds
         void placeInPrefabOrder(SceneProject* sceneProject, const Prefab& prefab, const Prefab::Instance& instance,
             Entity registryEntity, Entity localEntity, Entity localParent, bool keepWorldTransform);
+        // Several instances of a scene reimported in a row (editor/project/PrefabReimportBatch.h)
+        class PrefabReimportBatch;
+        PrefabReimportBatch* reimportBatch = nullptr;
+        // After a reimport: the list in Transform order, what has none where `order` had it
+        static void placeReimported(SceneProject* sceneProject, const std::vector<Entity>& order);
 
         std::vector<SceneScriptSource> collectAllSceneCppScripts() const;
         // The prefabs of the build, sorted by path (PrefabManager ids are their positions +
