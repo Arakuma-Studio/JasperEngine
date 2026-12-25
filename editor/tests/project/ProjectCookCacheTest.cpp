@@ -30,7 +30,6 @@
 #include "reload/HotReloadService.h"
 #include "SceneBackup.h"
 #include "subsystem/MeshSystem.h"
-#include "subsystem/RenderSystem.h"
 #include "io/AtomicFile.h"
 #include "serialization/CookedScene.h"
 #include "support/PosixCompat.h"
@@ -1255,11 +1254,9 @@ TEST_F(SceneSaveWhileEditingTest, AnEditWhileTheSaveWaitsForTheDiskIsNotInTheFil
 
 namespace {
 
-    // (with the attribute flags of one the editor drew)
     MeshComponent savedCube(Scene& scene) {
         MeshComponent mesh;
         scene.getSystem<MeshSystem>()->createBox(mesh, 1, 1, 1, 1);
-        RenderSystem::scanSubmeshAttributes(mesh.submeshes[0], {&mesh.buffer, &mesh.indices});
         return mesh;
     }
 

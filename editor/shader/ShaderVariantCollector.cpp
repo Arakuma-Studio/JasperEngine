@@ -90,7 +90,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -1058,22 +1057,16 @@ namespace {
         // draws with the lattice variants (the bindings can be switched off at runtime: both).
         // vat: a Vertex Animator plays it, so it also draws with those variants (and at rest
         // until its animation is on the GPU, or when the animator is off: both)
-        void collectSubmesh(const MeshComponent& mesh, const Submesh& given, const std::vector<const Buffer*>* buffers,
+        void collectSubmesh(const MeshComponent& mesh, Submesh submesh, const std::vector<const Buffer*>* buffers,
                             const TerrainComponent* terrain, const InstancedMeshComponent* instmesh, bool mirror,
                             bool lattice = false, const VatTarget& vat = VatTarget()){
-            // as the mesh loads: MeshSystem::update turns the texture rect path on before, and
-            // RenderSystem::loadMesh finds its attributes. One the editor drew is so already: it is
-            // read in place (a save asks for every mesh of the scene, #1456)
-            std::optional<Submesh> loaded;
-            if ((MeshSystem::usesTextureRect(given) && !given.hasTextureRect) ||
-                    (buffers && RenderSystem::findSubmeshAttributes(given, *buffers) != RenderSystem::getSubmeshAttributes(given))){
-                loaded = given;
-                loaded->hasTextureRect = MeshSystem::usesTextureRect(given);
-                if (buffers){
-                    RenderSystem::scanSubmeshAttributes(*loaded, *buffers);
-                }
+            // MeshSystem::update turns the texture rect path on before the mesh loads
+            if (MeshSystem::usesTextureRect(submesh)){
+                submesh.hasTextureRect = true;
             }
-            const Submesh& submesh = loaded ? *loaded : given;
+            if (buffers){
+                RenderSystem::scanSubmeshAttributes(submesh, *buffers);
+            }
             if (vertexColorKeys && !submesh.hasVertexColor4){
                 Submesh painted = submesh;
                 painted.hasVertexColor3 = false;

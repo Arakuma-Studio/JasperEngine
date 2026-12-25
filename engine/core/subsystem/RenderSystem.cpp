@@ -4889,40 +4889,53 @@ uint32_t RenderSystem::getSceneInputUsage() const{
     return ((lastSceneInputStats.depthPrePasses + lastSceneInputStats.sharedDepth) ? 1u : 0u) | (lastSceneInputStats.colorCopies ? 2u : 0u);
 }
 
-SubmeshAttributeFlags RenderSystem::findSubmeshAttributes(const Submesh& submesh, const std::vector<const Buffer*>& buffers){
-    SubmeshAttributeFlags flags;
+void RenderSystem::scanSubmeshAttributes(Submesh& submesh, const std::vector<const Buffer*>& buffers){
+    // Reset before rescanning: model reloads can replace and reorder submeshes, so
+    // retaining a flag from the previous slot may select a shader attribute that the
+    // rebuilt submesh does not provide.
+    submesh.hasTexCoord1 = false;
+    submesh.hasTexCoord2 = false;
+    submesh.hasNormal = false;
+    submesh.hasNormalMap = false;
+    submesh.hasTangent = false;
+    submesh.hasVertexColor3 = false;
+    submesh.hasVertexColor4 = false;
+    submesh.hasSkinning = false;
+    submesh.hasMorphTarget = false;
+    submesh.hasMorphNormal = false;
+    submesh.hasMorphTangent = false;
 
-    auto scanAttribute = [&flags](AttributeType type, const Attribute& attribute){
+    auto scanAttribute = [&submesh](AttributeType type, const Attribute& attribute){
         if (type == AttributeType::TEXCOORD1){
-            flags.hasTexCoord1 = true;
+            submesh.hasTexCoord1 = true;
         }
         if (type == AttributeType::TEXCOORD2){
-            flags.hasTexCoord2 = true;
+            submesh.hasTexCoord2 = true;
         }
         if (type == AttributeType::NORMAL){
-            flags.hasNormal = true;
+            submesh.hasNormal = true;
         }
         if (type == AttributeType::TANGENT){
-            flags.hasTangent = true;
+            submesh.hasTangent = true;
         }
         if (type == AttributeType::COLOR){
             if (attribute.getElements() == 3){
-                flags.hasVertexColor3 = true;
+                submesh.hasVertexColor3 = true;
             }else{
-                flags.hasVertexColor4 = true;
+                submesh.hasVertexColor4 = true;
             }
         }
         if (type == AttributeType::BONEIDS || type == AttributeType::BONEWEIGHTS){
-            flags.hasSkinning = true;
+            submesh.hasSkinning = true;
         }
         if (type == AttributeType::MORPHTARGET0){
-            flags.hasMorphTarget = true;
+            submesh.hasMorphTarget = true;
         }
         if (type == AttributeType::MORPHNORMAL0){
-            flags.hasMorphNormal = true;
+            submesh.hasMorphNormal = true;
         }
         if (type == AttributeType::MORPHTANGENT0){
-            flags.hasMorphTangent = true;
+            submesh.hasMorphTangent = true;
         }
     };
 
@@ -4938,43 +4951,8 @@ SubmeshAttributeFlags RenderSystem::findSubmeshAttributes(const Submesh& submesh
     }
 
     if (!submesh.material.normalTexture.empty()){
-        flags.hasNormalMap = true;
+        submesh.hasNormalMap = true;
     }
-    return flags;
-}
-
-SubmeshAttributeFlags RenderSystem::getSubmeshAttributes(const Submesh& submesh){
-    SubmeshAttributeFlags flags;
-    flags.hasTexCoord1 = submesh.hasTexCoord1;
-    flags.hasTexCoord2 = submesh.hasTexCoord2;
-    flags.hasNormal = submesh.hasNormal;
-    flags.hasNormalMap = submesh.hasNormalMap;
-    flags.hasTangent = submesh.hasTangent;
-    flags.hasVertexColor3 = submesh.hasVertexColor3;
-    flags.hasVertexColor4 = submesh.hasVertexColor4;
-    flags.hasSkinning = submesh.hasSkinning;
-    flags.hasMorphTarget = submesh.hasMorphTarget;
-    flags.hasMorphNormal = submesh.hasMorphNormal;
-    flags.hasMorphTangent = submesh.hasMorphTangent;
-    return flags;
-}
-
-void RenderSystem::scanSubmeshAttributes(Submesh& submesh, const std::vector<const Buffer*>& buffers){
-    // Every flag anew: model reloads can replace and reorder submeshes, so
-    // retaining a flag from the previous slot may select a shader attribute that the
-    // rebuilt submesh does not provide.
-    const SubmeshAttributeFlags flags = findSubmeshAttributes(submesh, buffers);
-    submesh.hasTexCoord1 = flags.hasTexCoord1;
-    submesh.hasTexCoord2 = flags.hasTexCoord2;
-    submesh.hasNormal = flags.hasNormal;
-    submesh.hasNormalMap = flags.hasNormalMap;
-    submesh.hasTangent = flags.hasTangent;
-    submesh.hasVertexColor3 = flags.hasVertexColor3;
-    submesh.hasVertexColor4 = flags.hasVertexColor4;
-    submesh.hasSkinning = flags.hasSkinning;
-    submesh.hasMorphTarget = flags.hasMorphTarget;
-    submesh.hasMorphNormal = flags.hasMorphNormal;
-    submesh.hasMorphTangent = flags.hasMorphTangent;
 }
 
 // a mesh with a blended submesh draws whole in the transparent queue unless it splits (splitQueues)
