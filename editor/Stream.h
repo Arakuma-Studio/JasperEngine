@@ -495,11 +495,14 @@ namespace jasperengine::editor {
 
         // A scene's GameObjects that are plain values, copied as the scene is encoded for the save's
         // worker to make their nodes (#1456). The copies are all it reads: never the scene, its registry
-        // or the project, which the main thread goes on editing. Plain is a Transform and nothing else,
-        // no prefab's member, with nothing kept that this editor could not read: any other component
-        // stays with the main thread until its encode is known to read its own values alone (a Script's
-        // paths, a Mesh's owning model, a Text's UI and a joint's bodies read more). The scene's node is
-        // whole only after encode()
+        // or the project, which the main thread goes on editing. Plain is a Transform, with a Mesh, a
+        // Model or both or neither, no prefab's member, with nothing kept that this editor could not read:
+        // any other component stays with the main thread until its encode is known to read its own values
+        // alone (a Script's paths, a Text's UI and a joint's bodies read more). A Prefab's never joins: a
+        // Missing Prefab's node is not one encode() may add keys to (encodeMissingPrefab).
+        // What a Mesh's encode asks the scene (is it a model's?) is answered as it is taken, and one that
+        // writes bytes it only points at (an embedded texture's pixels, a model file's) is not taken.
+        // The scene's node is whole only after encode()
         class PlainObjects {
         public:
             PlainObjects();
@@ -510,6 +513,8 @@ namespace jasperengine::editor {
             size_t size() const;
             // makes the nodes, on any thread, once
             void encode();
+            // lets the copies go, on the main thread: a Mesh's hold textures and shaders of the GPU
+            void clear();
 
         private:
             friend class Stream;

@@ -412,11 +412,27 @@ bool editor::Stream::hasTexturePath(const Texture& texture) {
     return false;
 }
 
+namespace {
+
+    // On the worker that encodes the copies, a texture's pixels are not there to read: take() leaves
+    // a mesh that embeds one to the main thread
+    thread_local bool encodingCopies = false;
+
+    struct EncodingCopies {
+        EncodingCopies() { encodingCopies = true; }
+        ~EncodingCopies() { encodingCopies = false; }
+    };
+
+}
+
 bool editor::Stream::getEmbeddedTextureData(const Texture& texture, TextureData*& data){
     if (texture.empty() || texture.isFramebuffer()){
         return false;
     }
 
+    if (encodingCopies) {
+        throw std::logic_error("the texture \"" + texture.getId() + "\" has its pixels in the scene");
+    }
     Texture& mutableTexture = const_cast<Texture&>(texture);
     TextureLoadResult result = mutableTexture.load();
     if (result.state != ResourceLoadState::Finished || !result.data){
@@ -6477,7 +6493,44 @@ struct editor::Stream::PlainObjects::Object {
     int layer = 0;
     bool active = true;
     Transform transform;
+    std::unique_ptr<MeshComponent> mesh;
+    std::unique_ptr<ModelComponent> model;
+    // the mesh's geometry is its model file's (isModelBackedMesh)
+    bool modelBacked = false;
 };
+
+namespace {
+
+    // Does the encode of this mesh write its texture's pixels, or a buffer's bytes that are not its
+    // own? Those may change or go while the worker reads
+    bool writesBorrowedBytes(const MeshComponent& mesh, bool (*hasPath)(const Texture&)) {
+        const auto embeds = [&](const Texture& texture) { return !texture.empty() && !hasPath(texture); };
+        const auto anyEmbeds = [&](const std::vector<std::pair<std::string, Texture>>& textures) {
+            return std::any_of(textures.begin(), textures.end(), [&](const auto& entry) { return embeds(entry.second); });
+        };
+        // (a .mesh asset's geometry is not written)
+        for (unsigned int i = 0; mesh.meshAsset.empty() && i < mesh.numExternalBuffers; i++) {
+            const ExternalBuffer& buffer = mesh.eBuffers[i];
+            if (buffer.getData() && buffer.getSize() > 0 && !buffer.ownsData()) return true;
+        }
+        if (anyEmbeds(mesh.propertyOverrides->textures)) return true;
+        for (unsigned int i = 0; i < mesh.numSubmeshes; i++) {
+            const Material& material = mesh.submeshes[i].material;
+            if (embeds(material.baseColorTexture) || embeds(material.emissiveTexture) || embeds(material.metallicRoughnessTexture) ||
+                embeds(material.occlusionTexture) || embeds(material.normalTexture) || anyEmbeds(material.shaderTextures) ||
+                anyEmbeds(material.extraPass->shaderTextures) || anyEmbeds(mesh.submeshes[i].propertyOverrides->textures)) {
+                return true;
+            }
+            if (!material.pbr.isSet()) continue;
+            MaterialPbrExtensions& pbr = const_cast<MaterialPbrExtensions&>(material.pbr.get());
+            for (const PbrField& field : MaterialPbr::getFields()) {
+                if (field.type == PbrFieldType::Texture && embeds(*static_cast<const Texture*>(field.ref(pbr)))) return true;
+            }
+        }
+        return false;
+    }
+
+}
 
 editor::Stream::PlainObjects::PlainObjects() = default;
 editor::Stream::PlainObjects::~PlainObjects() = default;
@@ -6487,23 +6540,47 @@ size_t editor::Stream::PlainObjects::size() const {
 }
 
 bool editor::Stream::PlainObjects::take(Entity entity, const EntityRegistry* registry, YAML::Node& node) {
+    const Signature signature = registry->getSignature(entity);
+    const ComponentId meshId = registry->getComponentId<MeshComponent>();
+    const ComponentId modelId = registry->getComponentId<ModelComponent>();
     Signature plain;
     plain.set(registry->getComponentId<Transform>());
-    if (registry->getSignature(entity) != plain) {
+    if (signature.test(meshId)) plain.set(meshId);
+    if (signature.test(modelId)) plain.set(modelId);
+    if (signature != plain) {
         return false;
     }
     if (const PreservedStore* store = findPreservedStore(registry); store && store->holds(entity)) {
         return false;
     }
+    Object object;
+    if (signature.test(meshId)) {
+        const MeshComponent& mesh = registry->getComponent<MeshComponent>(entity);
+        object.modelBacked = isModelBackedMesh(entity, registry, signature);
+        if (!object.modelBacked && writesBorrowedBytes(mesh, &hasTexturePath)) {
+            return false;
+        }
+        object.mesh = std::make_unique<MeshComponent>(mesh);
+    }
+    if (signature.test(modelId)) {
+        object.model = std::make_unique<ModelComponent>(registry->getComponent<ModelComponent>(entity));
+    }
+    object.entity = entity;
+    object.name = registry->getEntityName(entity);
+    object.tag = registry->getEntityTag(entity);
+    object.layer = registry->getEntityLayer(entity);
+    object.active = registry->isEntityActive(entity);
+    object.transform = registry->getComponent<Transform>(entity);
     node = YAML::Node(YAML::NodeType::Map);
-    objects.push_back({node, entity, registry->getEntityName(entity), registry->getEntityTag(entity), registry->getEntityLayer(entity),
-                       registry->isEntityActive(entity), registry->getComponent<Transform>(entity)});
+    object.node = node;
+    objects.push_back(std::move(object));
     return true;
 }
 
 void editor::Stream::PlainObjects::encode() {
     // (the scene's document, as encodeSceneProject)
     const reflect::DocumentEncodeScope document;
+    const EncodingCopies copies;
     for (Object& object : objects) {
         YAML::Node& node = object.node;
         // the children came first: after its own keys, as encodeEntity puts them
@@ -6516,11 +6593,25 @@ void editor::Stream::PlainObjects::encode() {
         node["entity"] = YamlNumbers::integerText(object.entity);
         node["name"] = object.name;
         encodeEntityState(node, object.active, object.tag, object.layer);
-        node["components"][reflect::kTransformDesc.key] = reflect::encode(reflect::kTransformDesc, &object.transform, reflect::EncodeContext());
+        // (in serializationOrder()'s order)
+        YAML::Node components = node["components"];
+        components[reflect::kTransformDesc.key] = reflect::encode(reflect::kTransformDesc, &object.transform, reflect::EncodeContext());
+        if (object.mesh) {
+            components[reflect::kMeshDesc.key] = encodeMeshComponent(*object.mesh, !object.modelBacked, !object.modelBacked, !object.modelBacked,
+                                                                     object.mesh->numSubmeshes, true);
+        }
+        if (object.model) {
+            components[reflect::kModelDesc.key] = reflect::encode(reflect::kModelDesc, object.model.get(), reflect::EncodeContext());
+        }
         if (parent) {
             node["children"] = children;
         }
+        // the document's node only: the copy waits for clear()
+        node.reset();
     }
+}
+
+void editor::Stream::PlainObjects::clear() {
     objects.clear();
 }
 

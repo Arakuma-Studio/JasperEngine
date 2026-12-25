@@ -33,6 +33,10 @@ pointer) before creating or merging nodes. Nodes stay alive as before: every hol
 reaches, through the forwards, the memory that now owns its nodes. `~memory` unlinks
 forward chains iteratively.
 
+Correctness rests on it too: a save's worker fills nodes that the main thread already put in
+the scene's document (`Stream::PlainObjects::encode()`). A node held across merges must
+create its children in the merged memory, which the forwards give it.
+
 Also in this group: `std::make_shared` instead of `shared_ptr(new ...)` for `node`,
 `node_ref`, `node_data`, `memory` and `memory_holder` (`node.h`, `node_ref.h`,
 `node/impl.h`, `src/nodebuilder.cpp`): one allocation instead of two each.
