@@ -9582,6 +9582,8 @@ struct editor::Project::PreparedSceneSave {
     // the scene as the file will hold it, encoded on the main thread; it shares no node with the live
     // scene, so a background save's worker makes the text (over half of a large scene's save, #1456)
     YAML::Node root;
+    // its GameObjects of plain values, whose nodes the worker makes too, from copies
+    Stream::PlainObjects plainObjects;
     std::string text;
     // when `root` was made: the save's stamp, and how often the scene had been marked modified.
     // A change marked since (a bake ending, a sculpt stroke: what does not go through the
@@ -9707,7 +9709,7 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     }
 
     try {
-        prepared.root = Stream::encodeSceneProject(this, sceneProject);
+        prepared.root = Stream::encodeSceneProject(this, sceneProject, &prepared.plainObjects);
         prepared.guid = prepareDocumentIdentity(prepared.root, prepared.relPath);
     } catch (const Stream::IncompleteSave& e) {
         // the encode would have lost a GameObject: nothing written, the scene stays modified
@@ -9726,6 +9728,7 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
 
 void editor::Project::writePreparedScene(PreparedSceneSave& prepared) {
     try {
+        prepared.plainObjects.encode();
         // a file of a Windows checkout keeps its \r\n (what is hashed is what is on disk)
         prepared.text = FileUtils::withLineEndings(prepared.fullPath, DocumentFiles::text(prepared.root));
         prepared.root.reset();

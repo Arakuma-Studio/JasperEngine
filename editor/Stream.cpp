@@ -40,6 +40,7 @@
 #include "component/DecalProjectorComponent.h"
 #include "object/sound/AudioSourceSlots.h"
 #include "util/WorldTransforms.h"
+#include "reflect/Components.h"
 #include "reflect/Reflect.h"
 #include "log/Logger.h"
 #include "StreamSchema.h"
@@ -129,10 +130,13 @@ namespace {
     // and the scene's list. An encode changes neither
     class SceneEncodeIndex {
     public:
-        SceneEncodeIndex(const editor::Project* project, const editor::SceneProject* sceneProject):
-                project(project), sceneProject(sceneProject), outer(current),
+        SceneEncodeIndex(const editor::Project* project, const editor::SceneProject* sceneProject, editor::Stream::PlainObjects* later = nullptr):
+                project(project), sceneProject(sceneProject), outer(current), later(later),
                 entities(sceneProject->entities.begin(), sceneProject->entities.end()) {
             if (project) prefabPaths = project->getPrefabPathsForScene(sceneProject->id);
+            const std::span<const editor::reflect::ComponentDesc* const> order = editor::reflect::serializationOrder();
+            componentIds.reserve(order.size());
+            for (const editor::reflect::ComponentDesc* desc : order) componentIds.push_back(desc->componentId(sceneProject->scene));
             current = this;
         }
         ~SceneEncodeIndex() { current = outer; }
@@ -152,11 +156,35 @@ namespace {
             return std::find(sceneProject->entities.begin(), sceneProject->entities.end(), entity) != sceneProject->entities.end();
         }
 
+        // The ids of serializationOrder()'s components in this registry, null when it is not the scene's
+        static const std::vector<ComponentId>* componentIdsOf(const EntityRegistry* registry) {
+            return current && current->sceneProject->scene == registry ? &current->componentIds : nullptr;
+        }
+
+        // Who takes this registry's plain GameObjects, null when nobody does
+        static editor::Stream::PlainObjects* laterOf(const EntityRegistry* registry) {
+            return current && current->sceneProject->scene == registry ? current->later : nullptr;
+        }
+
+        // While one lives every GameObject is encoded at once: its node is read again here
+        class EncodeNow {
+        public:
+            EncodeNow(): index(current), later(index ? index->later : nullptr) { if (index) index->later = nullptr; }
+            ~EncodeNow() { if (index) index->later = later; }
+            EncodeNow(const EncodeNow&) = delete;
+            EncodeNow& operator=(const EncodeNow&) = delete;
+        private:
+            SceneEncodeIndex* index;
+            editor::Stream::PlainObjects* later;
+        };
+
     private:
         static thread_local SceneEncodeIndex* current;
         const editor::Project* project;
         const editor::SceneProject* sceneProject;
         SceneEncodeIndex* outer;
+        editor::Stream::PlainObjects* later;
+        std::vector<ComponentId> componentIds;
         std::unordered_map<Entity, std::filesystem::path> prefabPaths;
         std::unordered_set<Entity> entities;
     };
@@ -5201,7 +5229,7 @@ YAML::Node editor::Stream::encodePlaySnapshot(const Project* project, const Scen
     return root;
 }
 
-YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject) {
+YAML::Node editor::Stream::encodeSceneProject(const Project* project, const SceneProject* sceneProject, PlainObjects* later) {
     StoredLayoutScope storedLayout(sceneProject->scene);
     // a scene file: without the values loading computes (S29 R20)
     reflect::DocumentEncodeScope document;
@@ -5306,7 +5334,7 @@ YAML::Node editor::Stream::encodeSceneProject(const Project* project, const Scen
     // Every GameObject of the scene goes into the node, or nothing does: a save (or an autosave,
     // a Play snapshot) that would lose one fails, naming them, and the file stays as it was
     SavedEntitiesCheck check(sceneProject);
-    const SceneEncodeIndex index(project, sceneProject);
+    const SceneEncodeIndex index(project, sceneProject, later);
     YAML::Node entitiesNode;
     for (Entity entity : sceneProject->entities) {
         // Skip prefab children (they are stored in the prefab file)
@@ -6410,10 +6438,15 @@ YAML::Node editor::Stream::encodeEntityAux(const Entity entity, const EntityRegi
                 }
 
                 // Encode prefab overrides and local entities
+                const SceneEncodeIndex::EncodeNow now;
                 encodePrefabInstance(entityNode, entity, registry, project, sceneProject, prefab);
             }
         // Prefab children are not encoded (they live in the prefab file)
     }else{
+        if (PlainObjects* later = SceneEncodeIndex::laterOf(registry); later && later->take(entity, registry, entityNode)) {
+            SavedEntitiesCheck::written(registry, entity);
+            return entityNode;
+        }
         entityNode["type"] = "Entity";
 
         entityNode["entity"] = YamlNumbers::integerText(entity);
@@ -6436,16 +6469,73 @@ YAML::Node editor::Stream::encodeEntityAux(const Entity entity, const EntityRegi
     return entityNode;
 }
 
+struct editor::Stream::PlainObjects::Object {
+    YAML::Node node;
+    Entity entity = NULL_ENTITY;
+    std::string name;
+    std::string tag;
+    int layer = 0;
+    bool active = true;
+    Transform transform;
+};
+
+editor::Stream::PlainObjects::PlainObjects() = default;
+editor::Stream::PlainObjects::~PlainObjects() = default;
+
+size_t editor::Stream::PlainObjects::size() const {
+    return objects.size();
+}
+
+bool editor::Stream::PlainObjects::take(Entity entity, const EntityRegistry* registry, YAML::Node& node) {
+    Signature plain;
+    plain.set(registry->getComponentId<Transform>());
+    if (registry->getSignature(entity) != plain) {
+        return false;
+    }
+    if (const PreservedStore* store = findPreservedStore(registry); store && store->holds(entity)) {
+        return false;
+    }
+    node = YAML::Node(YAML::NodeType::Map);
+    objects.push_back({node, entity, registry->getEntityName(entity), registry->getEntityTag(entity), registry->getEntityLayer(entity),
+                       registry->isEntityActive(entity), registry->getComponent<Transform>(entity)});
+    return true;
+}
+
+void editor::Stream::PlainObjects::encode() {
+    // (the scene's document, as encodeSceneProject)
+    const reflect::DocumentEncodeScope document;
+    for (Object& object : objects) {
+        YAML::Node& node = object.node;
+        // the children came first: after its own keys, as encodeEntity puts them
+        const bool parent = node.size() != 0;
+        const YAML::Node children = parent ? YAML::Node(node["children"]) : YAML::Node();
+        if (parent) {
+            node.remove("children");
+        }
+        node["type"] = "Entity";
+        node["entity"] = YamlNumbers::integerText(object.entity);
+        node["name"] = object.name;
+        encodeEntityState(node, object.active, object.tag, object.layer);
+        node["components"][reflect::kTransformDesc.key] = reflect::encode(reflect::kTransformDesc, &object.transform, reflect::EncodeContext());
+        if (parent) {
+            node["children"] = children;
+        }
+    }
+    objects.clear();
+}
+
 void editor::Stream::encodeEntityState(YAML::Node& entityNode, const Entity entity, const EntityRegistry* registry) {
+    encodeEntityState(entityNode, registry->isEntityActive(entity), registry->getEntityTag(entity), registry->getEntityLayer(entity));
+}
+
+void editor::Stream::encodeEntityState(YAML::Node& entityNode, bool active, const std::string& tag, int layer) {
     // only what differs from a new GameObject is written
-    if (!registry->isEntityActive(entity)) {
+    if (!active) {
         entityNode["active"] = false;
     }
-    std::string tag = registry->getEntityTag(entity);
     if (tag != DEFAULT_ENTITY_TAG) {
         entityNode["tag"] = tag;
     }
-    int layer = registry->getEntityLayer(entity);
     if (layer != 0) {
         entityNode["layer"] = layer;
     }
@@ -7175,9 +7265,11 @@ YAML::Node editor::Stream::encodeComponentsLive(const Entity entity, const Entit
     ctx.entity = entity;
     ctx.signature = signature;
     EntityRegistry* mutableRegistry = const_cast<EntityRegistry*>(registry);
-    for (const reflect::ComponentDesc* desc : reflect::serializationOrder()) {
-        if (!signature.test(desc->componentId(registry))) continue;
-        compNode[desc->key] = reflect::encode(*desc, desc->find(mutableRegistry, entity), ctx);
+    const std::span<const reflect::ComponentDesc* const> order = reflect::serializationOrder();
+    const std::vector<ComponentId>* ids = SceneEncodeIndex::componentIdsOf(registry);
+    for (size_t i = 0; i < order.size(); i++) {
+        if (!signature.test(ids ? (*ids)[i] : order[i]->componentId(registry))) continue;
+        compNode[order[i]->key] = reflect::encode(*order[i], order[i]->find(mutableRegistry, entity), ctx);
     }
     return compNode;
 }
