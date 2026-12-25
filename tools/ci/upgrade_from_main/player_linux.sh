@@ -11,6 +11,7 @@
 # Writes <work-dir>/export.log, game-build.log, game.log and transcript.txt (the T| lines).
 # Exit 1 when a step fails, the game logs an error or it does not reach its end.
 set -euo pipefail
+TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 EDITOR="$1" PROJECT="$2" WORK="$3" METHOD="${4:-compile}"
 rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -45,6 +46,8 @@ Xvfb :97 -screen 0 1280x720x24 > /dev/null 2>&1 &
 XVFB=$!
 trap 'kill $XVFB 2>/dev/null || true' EXIT
 export DISPLAY=:97
+# shellcheck source=../../llvmpipe-guard.sh
+. "$TOOLS/llvmpipe-guard.sh"
 sleep 1
 status=0
 (cd "$(dirname "$GAME")" && UPGRADE_AUTOPILOT=1 UPGRADE_EXIT_AT_END=1 JASPERENGINE_READY_SIGNAL=1 \

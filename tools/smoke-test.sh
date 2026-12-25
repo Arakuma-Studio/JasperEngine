@@ -248,6 +248,7 @@ docker run --rm ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
 
         Xvfb :99 -screen 0 1600x900x24 > /dev/null 2>&1 &
         export DISPLAY=:99
+        . /src/tools/llvmpipe-guard.sh
         sleep 1
 
         # run <name> <log> <seconds...> <command...>: start, wait, require it still runs,

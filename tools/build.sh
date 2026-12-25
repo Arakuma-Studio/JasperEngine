@@ -382,6 +382,9 @@ ENV_FLAGS+=(
     -e "LSAN_OPTIONS=suppressions=$SUPP/lsan.supp"
     -e "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=$SUPP/tsan.supp"
 )
+# A sanitizer's runtime must be the first library loaded: no llvmpipe guard before it (#1634,
+# tools/llvmpipe-guard.sh)
+[[ -n "$SANITIZE_LIST" ]] && ENV_FLAGS+=(-e "JASPER_LLVMPIPE_GUARD=")
 # ccache with precompiled headers (JASPERENGINE_PCH, docs/testing.md "Build speed"): it can only
 # cache a unit that uses one when told not to look for #defines and time macros it cannot see
 # through the header; no unit of a Linux build uses __DATE__ or __TIME__ (the web image's build

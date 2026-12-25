@@ -345,6 +345,40 @@ def _glibc() -> tuple[int, ...]:
 GLIBC = _glibc()
 
 
+class LlvmpipeGuard(unittest.TestCase):
+    """The images' guard against llvmpipe freeing a fence another of its threads still uses (#1634):
+    tools/llvmpipe-guard.sh preloads it, a sanitizer build (JASPER_LLVMPIPE_GUARD emptied, tools/build.sh) has
+    none, and one that is not there fails instead of leaving the run without it. docker/llvmpipe-guard/install.sh
+    tests the library."""
+
+    def preload(self, guard: str, preloaded: str = "") -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", 'set -euo pipefail; . "$1"; . "$1"; echo "$LD_PRELOAD"', "sh",
+                               str(harness.REPO / "tools/llvmpipe-guard.sh")],
+                              env={**os.environ, "JASPER_LLVMPIPE_GUARD": guard, "LD_PRELOAD": preloaded},
+                              capture_output=True, text=True, timeout=60)
+
+    def test_it_is_preloaded_once(self):
+        # (not a library: the loader says so on stderr and goes on)
+        with tempfile.NamedTemporaryFile(suffix=".so") as guard:
+            self.assertEqual(self.preload(guard.name).stdout.strip(), guard.name)
+            self.assertEqual(self.preload(guard.name, "/other.so").stdout.strip(), f"{guard.name} /other.so")
+
+    def test_none_without_the_image_or_with_a_sanitizer(self):
+        self.assertEqual(self.preload("").stdout.strip(), "")
+
+    def test_a_missing_one_fails(self):
+        run = self.preload("/nowhere/guard.so")
+        self.assertEqual(run.returncode, 2, run.stdout)
+        self.assertIn("no llvmpipe guard at /nowhere/guard.so", run.stderr)
+
+    def test_the_editors_inherit_it_beside_the_heap_checks(self):
+        scratch = harness.Scratch.make(create=True)
+        self.addCleanup(shutil.rmtree, scratch.root, True)
+        with unittest.mock.patch.dict(os.environ, {"LD_PRELOAD": "/guard.so", "JASPER_MCP_HEAP_CHECK": "1"}):
+            env = harness.launch_spec(scratch, create=True, command=["jasperengine-editor"])[1]
+        self.assertEqual(env["LD_PRELOAD"], f"{harness.HEAP_CHECK_PRELOAD} /guard.so")
+
+
 class HeapCheck(unittest.TestCase):
     """JASPER_MCP_HEAP_CHECK=1 (the nightly): the editors' environment turns glibc's heap checks on, and
     this glibc acts on it: a one-byte overrun past an allocation aborts at its free."""
@@ -396,6 +430,11 @@ class GraphicsRecord(unittest.TestCase):
         self.assertLessEqual(set(keys), set(report.GRAPHICS_KEYS), lines)
         for key in ("mesa", "renderer", "LP_NUM_THREADS", "cpus", "heap check"):
             self.assertIn(key, keys, lines)
+
+    def test_the_guard_only_when_it_is_loaded(self):
+        for preload, line in (("/libc_malloc_debug.so.0 /guard.so", "llvmpipe guard: /guard.so"), ("", "llvmpipe guard: not loaded")):
+            with unittest.mock.patch.dict(os.environ, {"JASPER_LLVMPIPE_GUARD": "/guard.so", "LD_PRELOAD": preload}):
+                self.assertIn(line, harness.graphics_record())
 
     def test_one_record_a_run(self):
         import run_tests

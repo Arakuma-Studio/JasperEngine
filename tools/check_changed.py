@@ -116,7 +116,7 @@ GAP = ("coverage gap: this is the change's own selection; the full gate is CI's:
 
 # a change here builds and runs everything
 ALL_TRIGGERS = ("CMakeLists.txt", "CMakePresets.json", "CopyEditorEngine.cmake", "docker/*", "tools/build.sh",
-                "tools/with-xvfb.sh", "tools/ci/gtest-gate.py", "tools/mcp/requirements.txt", "engine/cmake/*",
+                "tools/with-xvfb.sh", "tools/llvmpipe-guard.sh", "tools/ci/gtest-gate.py", "tools/mcp/requirements.txt", "engine/cmake/*",
                 "*.lock", "uv.lock", "package-lock.json", "pnpm-lock.yaml")
 # a change here runs the whole MCP suite (the harness every test goes through)
 MCP_ALL_TRIGGERS = ("tools/mcp/harness.py", "tools/mcp/run_tests.py", "tools/mcp/run-tests.sh",

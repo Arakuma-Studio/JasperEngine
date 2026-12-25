@@ -108,6 +108,7 @@ if [[ "${SHOT_GPU:-0}" == 1 ]]; then
 else
     Xvfb :99 -screen 0 1600x900x24 > /dev/null 2>&1 &
     export DISPLAY=:99
+    . /src/tools/llvmpipe-guard.sh
 fi
 sleep 1
 dbus-run-session -- "/src/$EDITOR" > "../$NAME.log" 2>&1 &

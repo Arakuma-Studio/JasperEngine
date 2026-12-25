@@ -173,7 +173,7 @@ NIGHTLY_LEFT_OUT = {
 # vendored libraries, the test runner and gate). CI's own scripts, docs, MCP tests, assets and test
 # data change no instrumented code: the advisory run on main runs ASan over them after the merge
 SANITIZER_INPUTS = (*(f"*{ext}" for ext in (*cc.CXX, ".inc", ".cmake")), "*CMakeLists.txt", "CMakePresets.json",
-                    "engine/cmake/*", "docker/*", "tools/build.sh", "tools/with-xvfb.sh", "tools/ci/gtest-gate.py",
+                    "engine/cmake/*", "docker/*", "tools/build.sh", "tools/with-xvfb.sh", "tools/llvmpipe-guard.sh", "tools/ci/gtest-gate.py",
                     "libs/*", "engine/libs/*", "editor/libs/*")
 # the lane's own settings and definition (ci.yml's asan job and the workflow's env, definition_change):
 # no selection sees what they change, so every test of both binaries runs under them
