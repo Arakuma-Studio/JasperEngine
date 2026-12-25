@@ -1148,6 +1148,27 @@ TEST_F(VertexColorEditing, SceneSaveWritesTheFileWithItsSnapshot) {
     EXPECT_EQ(vc::hashTarget(onDisk.targets[0]), hashOf(box)) << "the debounced write landed";
 }
 
+// #1632: another program changed the file since the editor read or wrote it
+TEST_F(VertexColorEditing, PaintLeavesAFileAnotherProgramChanged) {
+    const Entity box = addBox();
+    ASSERT_TRUE(edit(box, {fillAll(kRed)}).ok);
+    const std::string path = colorsOf(box)->data.path;
+    const fs::path file = project->getAssetsPath() / path;
+    ASSERT_TRUE(project->saveSceneNow(sceneId));
+    const std::vector<uint8_t> external = fileBytes(file);
+    ASSERT_TRUE(edit(box, {fillAll(kBlue)}).ok);
+    ASSERT_TRUE(flushVertexColorFiles());
+    ASSERT_NE(fileBytes(file), external);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(external.data()), (std::streamsize)external.size());
+    }
+    ASSERT_TRUE(edit(box, {fillAll(Vector4(0.0f, 1.0f, 0.0f, 1.0f))}).ok);
+    flushVertexColorFiles();
+    EXPECT_TRUE(fileBytes(file) == external) << "the other program's file is left";
+    EXPECT_TRUE(vertexColorFileDirty(*project, path)) << "the paint stays unsaved";
+}
+
 // The editor's quit flushes the queue on the main thread: the drain waits on the one-at-a-time
 // io-write channel, and the job system's shutdown cancels a drain still pending there (V1 R8)
 TEST_F(VertexColorEditing, QuitFlushWritesWhatWaitsBehindABusyWriteChannel) {

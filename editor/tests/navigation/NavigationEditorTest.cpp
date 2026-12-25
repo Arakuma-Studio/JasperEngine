@@ -24,6 +24,7 @@
 #include "component/NavMeshSurfaceComponent.h"
 #include "component/Transform.h"
 #include "navigation/NavGridBrush.h"
+#include "navigation/NavigationEditor.h"
 #include "navigation/NavigationOverlay.h"
 #include "navigation/NavigationProjectSettings.h"
 #include "object/Primitive.h"
@@ -266,6 +267,36 @@ namespace {
         }
     };
 
+}
+
+// #1632: another program changed the grid's file under unsaved cells
+TEST_F(NavigationEditorTest, SceneSaveLeavesAGridFileAnotherProgramChanged){
+    const Entity grid = addObject("Grid");
+    scene->scene->addComponent<NavGridComponent>(grid, {});
+    const auto system = scene->scene->getSystem<NavigationSystem>();
+    NavGridComponent& component = scene->scene->getComponent<NavGridComponent>(grid);
+    const auto paint = [&](int x) {
+        nav::NavGridMap* map = system->getGridMap(grid);
+        ASSERT_NE(map, nullptr);
+        map->setArea(GridCell{x, 0}, 1);
+        component.mapDirty = true;
+    };
+    paint(0);
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    ASSERT_FALSE(component.gridData.path.empty());
+    ASSERT_FALSE(component.mapDirty);
+    const std::filesystem::path file = project->getAssetsPath() / component.gridData.path;
+    const std::string external = TestTempDir::read(file);
+    paint(1);
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    ASSERT_FALSE(component.mapDirty);
+    ASSERT_NE(TestTempDir::read(file), external);
+
+    TestTempDir::write(file, external);
+    paint(2);
+    NavigationEditor::get().saveSceneAssets(project.get(), *scene);
+    EXPECT_TRUE(TestTempDir::read(file) == external) << "the other program's file is left";
+    EXPECT_TRUE(component.mapDirty) << "the cells stay unsaved";
 }
 
 // AC29 (R47): a scene saved before S76 has no Activated or Apply At Runtime: they load as their

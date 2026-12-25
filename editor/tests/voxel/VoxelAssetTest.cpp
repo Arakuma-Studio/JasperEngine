@@ -224,6 +224,18 @@ TEST_F(VoxelAssetTest, ExternalChangeReloads) {
 }
 
 // A step that came before the reload, folded into a bigger step, acts on nothing
+// #1632: another program changed the file under unsaved edits (the watcher has not said so yet)
+TEST_F(VoxelAssetTest, SceneSaveLeavesAFileAnotherProgramChanged) {
+    addVolume();
+    ASSERT_FALSE(edit(1).empty());
+    ASSERT_TRUE(asset->dirty);
+    const std::string external = otherContent(3);
+    TestTempDir::write(assetFile(), external);
+    saveSceneVoxelAssets(*project, *sceneProject);
+    EXPECT_TRUE(TestTempDir::read(assetFile()) == external) << "the other program's file is left";
+    EXPECT_TRUE(asset->dirty) << "the edits stay unsaved";
+}
+
 TEST_F(VoxelAssetTest, StepOfTheOldContentDoesNothing) {
     addVolume();
     auto stale = std::make_unique<VoxelEditCmd>(project.get(), sceneProject->id, owner, "Dig Sphere", edit(1));
