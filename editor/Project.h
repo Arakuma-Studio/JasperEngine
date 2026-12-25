@@ -1957,6 +1957,8 @@ namespace jasperengine::editor{
             // was of what they were then, and they are written again
             uint64_t writtenSince = 0;
             bool prefabsDone = false;   // game.json's list too: only the build files are left
+            // the prefabs that went with a cooked scene, freed a few a step (#1602)
+            std::vector<std::map<std::filesystem::path, Prefab>::node_type> unloaded;
             // the scene being decoded, closed or loaded, a few top-level GameObjects a step (#1397)
             std::unique_ptr<CookSlice> slice;
             // the prefabs' GameObjects as the scenes' decodes and the bakes take them, made before
@@ -2038,8 +2040,9 @@ namespace jasperengine::editor{
         // step or waits for its read
         bool stepCookSlice(SceneProject& sceneProject, const std::function<bool()>& spent, bool& cooked);
         // The slice's probe deleted and its prefab instances forgotten (a pass reset, Play, the
-        // project closing, the script build's own cook)
-        void dropCookSlice();
+        // project closing, the script build's own cook). `inSteps`, the pass's own once a scene is
+        // cooked: its document goes on a job and the prefabs no scene uses any more a few a step
+        void dropCookSlice(bool inSteps = false);
         std::vector<CookSlice::PrefabStamp> stampCookSlicePrefabs() const;
         // the stamps of these prefabs as they are now (one gone: a stamp with no prefab)
         std::vector<CookSlice::PrefabStamp> stampPrefabs(const std::vector<std::filesystem::path>& paths) const;
@@ -3254,6 +3257,8 @@ namespace jasperengine::editor{
             double lastStepMs = 0;
             // a job reads the file of the queue's next scene, queued or running (false without a pass)
             bool reading = false;
+            // prefabs only a cooked scene used, unloaded and still to free, a few a step
+            size_t prefabsToFree = 0;
         };
         CookProgress getCookProgress() const;
         bool isCookPassActive() const { return cookPass.active; }
@@ -3956,7 +3961,8 @@ namespace jasperengine::editor{
         // prefab bookkeeping) back, what Play created destroyed; false without a snapshot
         bool restorePlaySnapshot(SceneProject* sceneProject);
 
-        void cleanupPrefabsForScene(uint32_t sceneId);
+        // `unloaded`: takes the prefabs no scene uses any more, for the caller to free (many take a while)
+        void cleanupPrefabsForScene(uint32_t sceneId, std::vector<std::map<std::filesystem::path, Prefab>::node_type>* unloaded = nullptr);
 
         // Root of the outermost prefab instance holding each entity (a nested instance root
         // resolves to the instance above it), NULL_ENTITY outside any instance. The result
