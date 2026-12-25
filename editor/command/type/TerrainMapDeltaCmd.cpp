@@ -102,6 +102,10 @@ std::string editor::TerrainMapDeltaCmd::refusal() const {
     TerrainComponent* terrain = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<TerrainComponent>(entity) : nullptr;
     // T4 R30: a World's maps are its tiles, which only this history writes in the editor
     if (terrain && terrain->world) return std::string();
+    // the tiles it made and its large edits go back on the World's store only
+    if (!undoHooks.empty() || !largeEdits.empty()) {
+        return "The Terrain World this step edited is not running: turn its component on (the Console says why it did not start), then try again.";
+    }
     for (const MapDelta& delta : maps) {
         Texture* texture = terrain ? terrainMapTexture(*terrain, delta.map) : nullptr;
         const std::string name = delta.path.empty() ? delta.id : delta.path;
