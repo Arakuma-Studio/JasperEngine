@@ -90,6 +90,8 @@ namespace jasperengine::terraincore {
         Vector2 worldOfTexel(MapId map, int x, int y) const override;
         Vector2 texelOfWorld(MapId map, float localX, float localZ) const override;
         TexelRect preferredBlock(MapId map) const override;
+        bool sparse() const override { return baseStore->sparse(); }
+        std::vector<TexelRect> blocksOf(MapId map, TexelRect rect, bool makes) const override;
         std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) override;
         std::unique_ptr<TerrainStoreUndoHook> takeUndoHook() override;
 
@@ -114,6 +116,8 @@ namespace jasperengine::terraincore {
             MapId id;
             MapFormat format;
             bool created = false;
+            // created on a lattice the base knows already (a World's maps have theirs before they are made)
+            bool baseLattice = false;
             bool removed = false;
             float fill = 0.0f;
             // ordered, so every walk over the tiles is the same on every platform

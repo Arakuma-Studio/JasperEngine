@@ -160,6 +160,32 @@ namespace jasperengine::terraincore {
         // The unit a large edit works in (T4's tile rectangle); kernels hold no more than this
         // plus a margin at once. The single-map store answers the whole map.
         virtual TexelRect preferredBlock(MapId map) const = 0;
+        // Whether a map holds only parts of its bounds (a World's tiles, in a lattice that is mostly
+        // empty): walking the bounds is then never the way to its texels, blocksOf is
+        virtual bool sparse() const { return false; }
+        // The blocks an edit of rect goes through, from its top row down, none past preferredBlock and
+        // no texel in two: every texel of rect the store holds. makes: the edit may also make what is
+        // absent (one given a place); without it only what is there (a whole map's edit).
+        virtual std::vector<TexelRect> blocksOf(MapId map, TexelRect rect, bool makes) const {
+            (void)makes;
+            std::vector<TexelRect> blocks;
+            if (rect.empty()) return blocks;
+            const TexelRect preferred = preferredBlock(map);
+            const int stepX = preferred.w > 0 ? preferred.w : rect.w;
+            const int stepY = preferred.h > 0 ? preferred.h : rect.h;
+            // always the same cells for the same store, whatever the rectangle
+            const auto firstOf = [](int value, int origin, int step) {
+                const int from = value - origin;
+                return origin + (from >= 0 ? from / step : -((-from + step - 1) / step)) * step;
+            };
+            for (int y = firstOf(rect.y, preferred.y, stepY); y < rect.bottom(); y += stepY) {
+                for (int x = firstOf(rect.x, preferred.x, stepX); x < rect.right(); x += stepX) {
+                    const TexelRect block = intersect(TexelRect{x, y, stepX, stepY}, rect);
+                    if (!block.empty()) blocks.push_back(block);
+                }
+            }
+            return blocks;
+        }
         // Null: use the overlay (R87)
         virtual std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) = 0;
         // Null: nothing created since the last take

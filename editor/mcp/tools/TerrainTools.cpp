@@ -1018,6 +1018,10 @@ void exportTerrainHeightmapTool(const CallPtr& call) {
         call->fail("path is required: where under the project to write, such as \"assets/heights.r16\".");
         return;
     }
+    if (terrain.world) {
+        call->fail("This is a Terrain World: its heights are its tiles' files, and this tool writes the one height map of a Terrain. Nothing was written.");
+        return;
+    }
     HeightExportOptions options;
     const std::string formatName = hasKey(args, "format") && args["format"].is_string() ? args["format"].get<std::string>() : "r16";
     if (!TerrainRawIO::formatFromName(formatName, options.format) || options.format == HeightFileFormat::Auto) {

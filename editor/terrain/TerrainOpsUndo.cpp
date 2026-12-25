@@ -83,6 +83,16 @@ bool editor::applyTerrainOpsWithUndo(Project* project, SceneProject* scene, Enti
     std::vector<MapId> madeIds;
     for (const MapId& map : preview.createdMaps) {
         EditorTerrainStore store(project, scene->id, engineScene, entity, engineScene->getComponent<TerrainComponent>(entity));
+        if (store.sparse()) {
+            // a World's map is its tiles' sections: making it writes nothing, so the delta below holds all
+            // of the edit, and an undo leaves a map no tile has
+            const terraincore::WriteResult empty = store.createMap(map, terraincore::MapFormat(), map.kind == MapKind::Hole ? 1.0f : 0.0f);
+            if (!empty.ok) {
+                error = empty.error;
+                return false;
+            }
+            continue;
+        }
         terraincore::MapFormat format = store.format(MapId{MapKind::Height, 0});
         if (options.newMapResolution > 0) format.bounds = terraincore::TexelRect{0, 0, options.newMapResolution, options.newMapResolution};
         made.emplace_back();

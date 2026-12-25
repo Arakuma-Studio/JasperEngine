@@ -751,6 +751,16 @@ terraincore::TexelRect TerrainComponentStore::preferredBlock(terraincore::MapId 
     return sync(map) ? bytes.preferredBlock(map) : terraincore::TexelRect{};
 }
 
+bool TerrainComponentStore::sparse() const {
+    const TerrainMapStore* world = worldStoreOf(*terrainPtr);
+    return world && world->sparse();
+}
+
+std::vector<terraincore::TexelRect> TerrainComponentStore::blocksOf(terraincore::MapId map, terraincore::TexelRect rect, bool makes) const {
+    if (const TerrainMapStore* world = worldStoreOf(*terrainPtr)) return world->blocksOf(map, rect, makes);
+    return TerrainMapStore::blocksOf(map, rect, makes);
+}
+
 std::unique_ptr<terraincore::TerrainLargeEdit> TerrainComponentStore::beginLarge(terraincore::MapId map, terraincore::TexelRect rect) {
     if (TerrainMapStore* world = worldStoreOf(*terrainPtr)) return world->beginLarge(map, rect);
     return nullptr;

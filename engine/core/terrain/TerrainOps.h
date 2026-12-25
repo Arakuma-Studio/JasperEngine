@@ -165,6 +165,9 @@ namespace jasperengine::terraincore {
         int newMapResolution = 0;
         // The caller's block buffers; without them each op allocates its own
         OpScratch* scratch = nullptr;
+        // The most a transaction over a Terrain World may come to hold: past it the list is refused
+        // before anything runs (T4 R30's snapshot cap, for the edits that take no snapshot)
+        uint64_t worldEditBytes = 2ull << 30;
     };
 
     struct OpError {
