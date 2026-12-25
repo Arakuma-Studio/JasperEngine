@@ -45,7 +45,10 @@ namespace jasperengine::editor::mcp {
             lastProgressMs = nowMs;
         }
 
+        // a view's own frames start: what stalled before them (the wait for the shaders of any view)
+        // does not count against it
         void startView() {
+            stalledFrames = 0;
             frames = readyFrames = mostReadyFrames = lastUnreadyFrame = 0;
             lastUnmet.clear();
         }
