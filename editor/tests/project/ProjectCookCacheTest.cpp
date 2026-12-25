@@ -1858,9 +1858,11 @@ TEST_F(SceneSaveWhileEditingTest, TheFirstBackgroundSaveMakesTheBuildFilesThePas
 
 namespace {
 
-    // #1431's measure: the fixture's Main Scene with 5000 GameObjects more (or cubes) and 200 instances of 50
+    // #1431's measure: the fixture's Main Scene with 5000 GameObjects more and 200 instances of 50
     // prefabs (copies of Enemy under GUIDs of their own, each nesting a Wheel)
     constexpr int BENCH_GAMEOBJECTS = 5000;
+    // (or that many cubes: their cook takes most of the test, 38 s in CI with 5000)
+    constexpr int BENCH_CUBES = 1500;
     constexpr int BENCH_PREFABS = 50;
     constexpr int BENCH_INSTANCES = 200;
     constexpr int BENCH_SAVES = 3;
@@ -1904,7 +1906,8 @@ void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     HostScope scope(host);
-    for (int i = 0; i < BENCH_GAMEOBJECTS; i++) {
+    const int added = cubes ? BENCH_CUBES : BENCH_GAMEOBJECTS;
+    for (int i = 0; i < added; i++) {
         const Entity entity = saved->scene->createUserEntity();
         saved->scene->setEntityName(entity, "Bench" + std::to_string(i));
         saved->scene->addComponent<Transform>(entity, Transform());
@@ -1916,7 +1919,7 @@ void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
         instantiate.setQuiet(true);
         ASSERT_TRUE(instantiate.execute()) << n;
     }
-    ASSERT_GE(saved->entities.size(), static_cast<size_t>(BENCH_GAMEOBJECTS + 4 * BENCH_INSTANCES));
+    ASSERT_GE(saved->entities.size(), static_cast<size_t>(added + 4 * BENCH_INSTANCES));
     // watched, as in the editor: what a save keeps for the next one (#1456) is kept only then
     HotReloadService::get().startWatching(*project);
     ASSERT_TRUE(FileWatchService::get().isAttached());
