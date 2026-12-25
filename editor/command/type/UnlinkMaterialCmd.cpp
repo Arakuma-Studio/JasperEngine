@@ -26,6 +26,8 @@ editor::UnlinkMaterialCmd::UnlinkMaterialCmd(Project* project, uint32_t sceneId,
         }
         // Save linked file path
         data.linkedFilePath = project->getMaterialFilePath(sceneId, entity, submeshIndex);
+        if (!data.linkedFilePath.empty())
+            data.linkedVersion = project->getMaterialFileVersion(sceneId, entity, submeshIndex, data.linkedFilePath);
         entities[entity] = data;
     }
 }
@@ -90,7 +92,7 @@ void editor::UnlinkMaterialCmd::undo(){
 
         // Re-link the material file if it was linked
         if (!data.linkedFilePath.empty()) {
-            project->linkMaterialFile(sceneId, entity, submeshIndex, data.linkedFilePath);
+            project->linkMaterialFile(sceneId, entity, submeshIndex, data.linkedFilePath, data.linkedVersion);
         }
     }
 

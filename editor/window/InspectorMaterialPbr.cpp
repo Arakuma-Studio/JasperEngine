@@ -268,7 +268,7 @@ void editor::InspectorWindow::drawMaterialAsset(const std::filesystem::path& ass
             view.scenesModified.clear();
             for (const SceneProject* scene : project->getScenesAndPrefabStages()) view.scenesModified[scene->id] = scene->isModified;
         }
-        project->applyLinkedMaterialFile(view.inFile.name, edited());
+        project->applyLinkedMaterialFile(view.inFile.name, edited(), false);
         view.inLinked = edited();
         // back to what the file has (Esc, a drag back): nothing changed, so no scene did (docs/undo.md)
         if (view.inLinked == view.inFile) {

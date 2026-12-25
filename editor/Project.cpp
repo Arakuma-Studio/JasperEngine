@@ -1095,10 +1095,12 @@ bool editor::Project::removeMissingChildSceneReferences(SceneProject& sceneProje
     return changed;
 }
 
-void editor::Project::linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath) {
+void editor::Project::linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath,
+                                       const std::string& version) {
     MaterialLinkKey key{sceneId, entity, submeshIndex};
     MaterialLinkEntry entry;
     entry.filePath = fs::path(filePath).lexically_normal().generic_string();
+    entry.fileSha1 = version.empty() ? DocumentFiles::fileSha1(projectPath / entry.filePath) : version;
     materialFileLinks[key] = entry;
 }
 
@@ -1112,6 +1114,13 @@ std::string editor::Project::getMaterialFilePath(uint32_t sceneId, Entity entity
         return it->second.filePath;
     }
     return {};
+}
+
+std::string editor::Project::getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex,
+                                                    const std::string& filePath) const {
+    const std::string file = fs::path(filePath).lexically_normal().generic_string();
+    const auto it = materialFileLinks.find(MaterialLinkKey{sceneId, entity, submeshIndex});
+    return it != materialFileLinks.end() && it->second.filePath == file ? it->second.fileSha1 : DocumentFiles::fileSha1(projectPath / file);
 }
 
 void editor::Project::unlinkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex) {
@@ -1369,8 +1378,9 @@ bool editor::Project::sameLinkedMaterial(const Material& copy, const Material& f
     return resolvedCopy == resolvedFile;
 }
 
-void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, const Material& fileMaterial) {
+void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, const Material& fileMaterial, bool inFile) {
     const std::string filePath = fs::path(relativePath).lexically_normal().generic_string();
+    const std::string version = inFile ? DocumentFiles::fileSha1(projectPath / filePath) : std::string();
     Material updatedMaterial = fileMaterial;
     updatedMaterial.name = filePath;
 
@@ -1392,6 +1402,7 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             ++it;
             continue;
         }
+        if (inFile) it->second.fileSha1 = version;
         // a Sprite or Tilemap keeps its own texture (#978)
         Material applied = updatedMaterial;
         MeshSystem::keepRendererTexture(sceneProject->scene, keyEntity, mesh->submeshes[keySubmeshIndex].material, applied);
@@ -7329,6 +7340,8 @@ void editor::Project::loadSceneProjectData(SceneProject* sceneProject, const YAM
                      sceneProject->name.c_str(), corrected);
     }
 
+    // each file read once: many submeshes share a material
+    std::map<std::string, std::string> materialVersions;
     for (Entity entity : sceneProject->entities) {
         MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
         if (!mesh) continue;
@@ -7336,7 +7349,9 @@ void editor::Project::loadSceneProjectData(SceneProject* sceneProject, const YAM
             Material& material = mesh->submeshes[submeshIndex].material;
             if (material.name.empty()) continue;
             std::string normalizedPath = fs::path(material.name).lexically_normal().generic_string();
-            linkMaterialFile(sceneProject->id, entity, submeshIndex, normalizedPath);
+            auto [version, first] = materialVersions.try_emplace(normalizedPath);
+            if (first) version->second = DocumentFiles::fileSha1(projectPath / normalizedPath);
+            linkMaterialFile(sceneProject->id, entity, submeshIndex, normalizedPath, version->second);
         }
     }
 

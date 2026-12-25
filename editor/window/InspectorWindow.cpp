@@ -318,12 +318,16 @@ void editor::InspectorWindow::markMaterialDirty(unsigned int sceneId, Entity ent
     for (auto& entry : dirtyMaterials) {
         if (entry.sceneId == sceneId && entry.entity == entity && entry.submeshIndex == submeshIndex) {
             entry.timer = 0.0f;
-            entry.relativePath = relativePath;
+            if (entry.relativePath != relativePath) {
+                entry.relativePath = relativePath;
+                entry.fileSha1 = project->getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath);
+            }
             return;
         }
     }
 
-    dirtyMaterials.push_back({sceneId, entity, submeshIndex, relativePath, 0.0f, DocumentFiles::fileSha1(project->getProjectPath() / relativePath)});
+    dirtyMaterials.push_back({sceneId, entity, submeshIndex, relativePath, 0.0f,
+                              project->getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath)});
 }
 
 void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry) {

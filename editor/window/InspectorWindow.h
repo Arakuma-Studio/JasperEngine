@@ -445,7 +445,7 @@ namespace jasperengine::editor{
             int submeshIndex;
             std::string relativePath;
             float timer;
-            std::string fileSha1;   // the file as the edit found it
+            std::string fileSha1;   // the version of the file the edit was made on
         };
 
         static std::vector<DirtyMaterialEntry> dirtyMaterials;

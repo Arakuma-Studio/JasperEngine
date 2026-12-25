@@ -63,6 +63,7 @@ namespace jasperengine::editor::tilemap {
         std::string loadError;
         std::filesystem::file_time_type fileTime{};
         std::string fileText;   // as last read or written
+        uint64_t poolRevision = 0;
         double lastDiskCheck = -1.0;
         std::string notice;
         bool noticeIsError = false;

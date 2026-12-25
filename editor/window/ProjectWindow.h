@@ -148,6 +148,7 @@ namespace jasperengine::editor {
         };
 
     private:
+        friend struct ChangedOnDiskTestAccess;
         Project* project;
         CodeEditor* codeEditor;
         ImageViewerWindow* imageViewerWindow;

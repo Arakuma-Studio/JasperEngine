@@ -430,6 +430,11 @@ editor::SaveResult editor::Project::writeMaterialFile(const fs::path& relativePa
     if (saved == SaveResult::Saved) {
         assetDatabase.registerAsset(relative, guid.str());
         assetIndex.updateReferrer(relative.generic_string());
+        // what is linked to it takes it through the hot reload; an edit until then is no edit of another program's version
+        const std::string written = DocumentFiles::fileSha1(projectPath / relative);
+        for (auto& [key, link] : materialFileLinks) {
+            if (link.filePath == relative.generic_string()) link.fileSha1 = written;
+        }
     }
     return saved;
 }

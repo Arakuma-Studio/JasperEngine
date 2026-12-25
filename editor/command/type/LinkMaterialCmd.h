@@ -29,6 +29,7 @@ namespace jasperengine::editor{
         Material newMaterial;
         Material oldMaterial;
         std::string oldLinkedFilePath;
+        std::string newVersion, oldVersion;   // of the files the materials were read from (Project::linkMaterialFile)
         uint64_t oldOverrideFields = 0;
 
     public:

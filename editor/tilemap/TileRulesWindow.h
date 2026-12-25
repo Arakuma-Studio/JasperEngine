@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -99,6 +100,7 @@ namespace jasperengine::editor::tilemap {
         uint64_t documentGeneration = 0;             // moves on with every change of `document`
         bool loaded = false;
         std::string loadError;
+        std::optional<std::string> unreadableText;  // the file's bytes when they do not parse: nothing is loaded then
         double lastDiskCheck = -1.0;
         uint64_t poolRevision = 0;
         std::string notice;
@@ -189,6 +191,7 @@ namespace jasperengine::editor::tilemap {
 
         void reload();
         void pollDisk();
+        void setUnreadable(std::string text, const std::vector<TilesetProblem>& parseProblems);
         void setDocument(TileRulesData data, std::string text);
         void applyPending();
         // the newest document: an edit's result not shown yet, else the one shown

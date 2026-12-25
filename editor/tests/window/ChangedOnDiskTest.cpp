@@ -11,6 +11,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
+#include "Backend.h"
 #include "DocumentFile.h"
 #include "Project.h"
 #include "Scene.h"
@@ -20,6 +21,7 @@
 #include "buildprofile/BuildProfile.h"
 #include "command/CommandHistory.h"
 #include "command/type/ParticleEffectAssetCmd.h"
+#include "command/type/UnlinkMaterialCmd.h"
 #include "component/MeshComponent.h"
 #include "input/InputActions.h"
 #include "particles/ParticleEffectCodec.h"
@@ -33,6 +35,7 @@
 #include "window/InputActionsWindow.h"
 #include "window/InspectorWindow.h"
 #include "window/PaletteWindow.h"
+#include "window/ProjectWindow.h"
 #include "window/dialog/BuildProfilesPane.h"
 
 #include "imgui.h"
@@ -40,6 +43,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace jasperengine::editor {
@@ -73,6 +77,30 @@ namespace jasperengine::editor {
             window.markMaterialDirty(sceneId, entity, 0, file);
         }
         static void flush(InspectorWindow& window, uint32_t sceneId) { window.flushDirtyMaterialsForScene(sceneId); }
+
+        // A frame's look at the disk; `later`: half a second after the last one
+        template<class Window>
+        static void poll(Window& window, bool later) {
+            if (later) window.lastDiskCheck = -1.0;
+            window.pollDisk();
+        }
+        static bool isLoaded(const tilemap::TileRulesWindow& window) { return window.loaded; }
+
+        // A written material asks for its thumbnail, whose job waits for a main loop that no unit test
+        // runs: the end of the process would wait for the job
+        static void pauseThumbnails() {
+            if (ProjectWindow* window = Backend::getApp().getProjectWindow()) window->thumbnailWorkPaused = true;
+        }
+        static void dropThumbnails() {
+            ProjectWindow* window = Backend::getApp().getProjectWindow();
+            if (!window) return;
+            {
+                std::lock_guard<std::mutex> lock(window->thumbnailMutex);
+                window->thumbnailQueue = {};
+                window->pendingThumbnailRequests.clear();
+            }
+            window->thumbnailWorkPaused = false;
+        }
     };
 }
 
@@ -226,6 +254,59 @@ TEST_F(ChangedOnDisk, TileRulesAreReadAgain) {
     EXPECT_EQ(now.nextId, 40);
 }
 
+// a merge's conflict markers, say: the window has nothing to edit until the file parses again
+TEST_F(ChangedOnDisk, TileRulesThatDoNotParseAreNotWrittenOver) {
+    const fs::path file = asset("walls.tilerules");
+    TileRulesData data;
+    data.name = "Walls";
+    dir.write(file, tilerules::write(data));
+    tilemap::TileRulesWindow window(project.get());
+    window.open(file);
+    const auto rename = [](TileRulesData& next) { next.name = "Ours"; };
+    const std::string broken = "<<<<<<< HEAD\n" + tilerules::write(data);
+    // found by the edit, then by the window's own look at the disk
+    for (const bool polled : {false, true}) {
+        dir.write(file, broken);
+        if (polled) Access::poll(window, true);
+        EXPECT_FALSE(Access::edit(window, rename));
+        EXPECT_FALSE(Access::edit(window, rename)) << "the edit made again";
+        EXPECT_FALSE(Access::isLoaded(window));
+        EXPECT_EQ(dir.read(file), broken) << "written over, polled " << polled;
+
+        dir.write(file, tilerules::write(data));
+        Access::poll(window, true);
+        EXPECT_TRUE(Access::isLoaded(window));
+    }
+    EXPECT_TRUE(Access::edit(window, rename));
+    EXPECT_NE(dir.read(file).find("Ours"), std::string::npos);
+}
+
+// An undo writes the file: the edit right after it is on what the undo wrote
+TEST_F(ChangedOnDisk, ATileEditRightAfterAnUndoIsTaken) {
+    const fs::path tilesetFile = asset("ground.tileset"), rulesFile = asset("walls.tilerules");
+    TilesetData tiles;
+    tiles.name = "Ground";
+    dir.write(tilesetFile, tileset::write(tiles));
+    TileRulesData rules;
+    rules.name = "Walls";
+    dir.write(rulesFile, tilerules::write(rules));
+    tilemap::TilesetEditorWindow tilesetWindow(project.get());
+    tilesetWindow.open(tilesetFile);
+    tilemap::TileRulesWindow rulesWindow(project.get());
+    rulesWindow.open(rulesFile);
+    const auto check = [&](auto& window, const fs::path& file, const auto& rename) {
+        Access::poll(window, true);
+        ASSERT_TRUE(Access::edit(window, rename));
+        Access::poll(window, false);
+        ASSERT_TRUE(history()->undo());
+        Access::poll(window, false);
+        EXPECT_TRUE(Access::edit(window, rename)) << file.filename() << ": refused as another program's change";
+        EXPECT_NE(dir.read(file).find("Ours"), std::string::npos) << file.filename();
+    };
+    check(tilesetWindow, tilesetFile, [](TilesetData& next) { next.name = "Ours"; });
+    check(rulesWindow, rulesFile, [](TileRulesData& next) { next.name = "Ours"; });
+}
+
 // a drag writes at every step, merged into one: the steps after their change are a step of their own,
 // so undoing them does not take it back
 TEST_F(ChangedOnDisk, APaletteIsReadAgainInTheMiddleOfADrag) {
@@ -280,33 +361,97 @@ TEST_F(ChangedOnDisk, ABuildProfileEditGoesOnTheNewFile) {
 }
 
 // a mesh's linked .material is written a moment after the edit
-TEST_F(ChangedOnDisk, ALinkedMaterialKeepsTheirFile) {
-    const fs::path file = asset("stone.material");
-    Material material;
-    material.name = "assets/stone.material";
-    ASSERT_EQ(project->writeMaterialFile("assets/stone.material", material), SaveResult::Saved);
-    project->createNewScene("Materials", SceneType::SCENE_3D);
-    SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
-    ASSERT_TRUE(sceneProject && sceneProject->scene);
-    const Entity entity = sceneProject->scene->createEntity();
-    sceneProject->scene->addComponent<MeshComponent>(entity, {});
-    sceneProject->entities.push_back(entity);
-    MeshComponent& mesh = sceneProject->scene->getComponent<MeshComponent>(entity);
-    mesh.numSubmeshes = 1;
-    mesh.submeshes[0].material = material;
-    project->linkMaterialFile(sceneProject->id, entity, 0, "assets/stone.material");
+namespace {
 
-    InspectorWindow window(project.get());
-    mesh.submeshes[0].material.metallicFactor = 0.25f;
-    Access::materialEdited(window, sceneProject->id, entity, "assets/stone.material");
-    material.roughnessFactor = 0.125f;
-    ASSERT_EQ(project->writeMaterialFile("assets/stone.material", material), SaveResult::Saved);
-    const std::string theirs = dir.read(file);
-    Access::flush(window, sceneProject->id);
-    EXPECT_EQ(dir.read(file), theirs) << "their material was written over";
-    const Material& shown = sceneProject->scene->getComponent<MeshComponent>(entity).submeshes[0].material;
-    EXPECT_FLOAT_EQ(shown.roughnessFactor, 0.125f) << "the mesh shows the file";
-    sceneProject->isModified = false;
+    // a mesh whose first submesh is linked to assets/stone.material
+    class LinkedMaterialOnDisk : public ChangedOnDisk {
+    protected:
+        fs::path file;
+        Material material;
+        SceneProject* scene = nullptr;
+        Entity entity = NULL_ENTITY;
+        std::unique_ptr<InspectorWindow> window;
+
+        void SetUp() override {
+            ChangedOnDisk::SetUp();
+            Access::pauseThumbnails();
+            file = asset("stone.material");
+            material.name = "assets/stone.material";
+            ASSERT_EQ(project->writeMaterialFile("assets/stone.material", material), SaveResult::Saved);
+            project->createNewScene("Stones", SceneType::SCENE_3D);
+            scene = project->getScene(project->getSelectedSceneId());
+            ASSERT_TRUE(scene && scene->scene);
+            entity = scene->scene->createEntity();
+            scene->scene->addComponent<MeshComponent>(entity, {});
+            scene->entities.push_back(entity);
+            MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(entity);
+            mesh.numSubmeshes = 1;
+            mesh.submeshes[0].material = material;
+            project->linkMaterialFile(scene->id, entity, 0, "assets/stone.material");
+            window = std::make_unique<InspectorWindow>(project.get());
+        }
+
+        void TearDown() override {
+            if (scene) scene->isModified = false;
+            window.reset();
+            Access::dropThumbnails();
+            ChangedOnDisk::TearDown();
+        }
+
+        Material& shown() { return scene->scene->getComponent<MeshComponent>(entity).submeshes[0].material; }
+        void edit(float metallic) {
+            shown().metallicFactor = metallic;
+            Access::materialEdited(*window, scene->id, entity, "assets/stone.material");
+        }
+        // another program's version: no save of the editor's
+        std::string theyWrite(float roughness) {
+            Material theirs = material;
+            theirs.roughnessFactor = roughness;
+            const std::string text = project->materialFileText(file, theirs);
+            dir.write(file, text);
+            return text;
+        }
+        void expectTheirs(const std::string& theirs, float roughness) {
+            EXPECT_EQ(dir.read(file), theirs) << "their material was written over";
+            EXPECT_FLOAT_EQ(shown().roughnessFactor, roughness) << "the mesh shows the file";
+        }
+    };
+
+}
+
+TEST_F(LinkedMaterialOnDisk, AChangeDuringAnEditStays) {
+    edit(0.25f);
+    const std::string theirs = theyWrite(0.125f);
+    Access::flush(*window, scene->id);
+    expectTheirs(theirs, 0.125f);
+}
+
+// the file changed before the edit, and the hot reload has not brought it yet
+TEST_F(LinkedMaterialOnDisk, AChangeBeforeAnEditStays) {
+    const std::string theirs = theyWrite(0.125f);
+    edit(0.25f);
+    Access::flush(*window, scene->id);
+    expectTheirs(theirs, 0.125f);
+
+    // the edit made again is on their version, and so is the one after it
+    for (const float metallic : {0.25f, 0.75f}) {
+        edit(metallic);
+        Access::flush(*window, scene->id);
+        const Material written = Stream::decodeMaterial(DocumentFiles::read(file, DocumentKind::Material).root);
+        EXPECT_FLOAT_EQ(written.metallicFactor, metallic);
+        EXPECT_FLOAT_EQ(written.roughnessFactor, 0.125f);
+    }
+}
+
+// Undo of an unlink brings back the material as the submesh had it, not as the file is by then
+TEST_F(LinkedMaterialOnDisk, AnUndoneUnlinkKeepsItsVersion) {
+    UnlinkMaterialCmd unlink(project.get(), scene->id, ComponentType::MeshComponent, "submeshes[0].material", 0, {entity});
+    ASSERT_TRUE(unlink.execute());
+    const std::string theirs = theyWrite(0.125f);
+    unlink.undo();
+    edit(0.25f);
+    Access::flush(*window, scene->id);
+    expectTheirs(theirs, 0.125f);
 }
 
 }  // namespace ChangedOnDiskTest_cpp
