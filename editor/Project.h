@@ -351,6 +351,9 @@ namespace jasperengine::editor{
         // member ids, added GameObjects). A prefab member without a saved id never takes one
         // of these, which a GameObject further down the file needs.
         std::unordered_set<Entity> reservedEntityIds;
+        // Every id kept, since the scene opened, for a GameObject its prefab did not have
+        // (Prefab::Instance::unused): the scene's references can name them, so no other GameObject gets one
+        std::unordered_set<Entity> keptEntityIds;
         // A scene of Project::instantiatePrefabPreview (a thumbnail): its Missing Prefabs are
         // not reported
         bool prefabPreview = false;
@@ -1313,6 +1316,8 @@ namespace jasperengine::editor{
         int prefabSaveScopeDepth = 0;
         DegradedSavePolicy prefabSaveScopePolicy = DegradedSavePolicy::Refuse;
         std::vector<std::filesystem::path> refusedPrefabSaves;
+        std::set<std::filesystem::path> replacedPrefabs;
+        uint64_t refusedPrefabFileSaves = 0;
 
         // Data safety state (ProjectDataSafety.cpp)
         std::unique_ptr<io::ScopedFileLock> projectLock;
@@ -3818,13 +3823,24 @@ namespace jasperengine::editor{
         std::vector<std::filesystem::path> findPrefabFiles() const;
 
         // Refused (RefusedDegraded, nothing written) while the prefab's load report has dropped
-        // issues, unless policy is SaveAnyway
+        // issues, unless policy is SaveAnyway. A prefab with unsaved changes whose file another program
+        // changed is not written either (Failed): the user chooses, the Scene view's bar
         SaveResult savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy = DegradedSavePolicy::Refuse);
         // Whether a loaded prefab's file holds other bytes than this session read or wrote, or none
         bool prefabFileDiffers(const std::filesystem::path& filepath) const;
         // Such a prefab read again, its instances with it: false when it still is not its file's (the
         // file cannot be read, or a scene using the prefab is being saved and cannot follow)
         bool readPrefabIfChanged(const std::filesystem::path& filepath);
+        // The prefabs with unsaved changes whose file another program changed: not saved until
+        // reloadPrefabFile (their changes go) or keepPrefabFile (the next save writes over the file)
+        const std::set<std::filesystem::path>& getReplacedPrefabs() const { return replacedPrefabs; }
+        std::vector<std::filesystem::path> getReplacedPrefabs(uint32_t sceneId) const;
+        bool reloadPrefabFile(const std::filesystem::path& filepath);
+        void keepPrefabFile(const std::filesystem::path& filepath);
+        // Once a frame: one whose changes were undone follows its file again
+        void updateReplacedPrefabs();
+        // How many saves left such a file alone (an MCP call reports its own)
+        uint64_t getRefusedPrefabFileSaves() const { return refusedPrefabFileSaves; }
         // The prefabs a save of the scene writes: with changes, or read in an older format
         std::vector<std::filesystem::path> prefabsSavedWith(uint32_t sceneId) const;
         // While an API call (an MCP tool) edits prefab assets: the policy of the saves it
@@ -4134,6 +4150,9 @@ namespace jasperengine::editor{
             std::filesystem::path* resolved = nullptr) const;
         // Every level rooted at `root`, outermost first (one for an original prefab)
         std::vector<PrefabInstanceLevel> getInstanceLevels(SceneProject* sceneProject, Entity root);
+        // The one that keeps the place of a GameObject added below one its prefab does not have now
+        // (Prefab::Instance::unusedParents), while it is below that instance's root; no instance when none does
+        PrefabInstanceLevel findUnusedParentLevel(SceneProject* sceneProject, Entity entity);
         // The instances nested in an instance of `path`: its variant base level first, then
         // its members that are nested roots (a Missing one without instance)
         std::vector<NestedInstanceLevel> getNestedInstanceLevels(SceneProject* sceneProject, const std::filesystem::path& path,
@@ -4192,6 +4211,8 @@ namespace jasperengine::editor{
             const HolderRoot* holderRoot, bool skipRoot, size_t depth = 0, const std::filesystem::path& level = {});
         void applySceneData(SceneProject* sceneProject, Entity instanceRoot, const PrefabInstanceData& data, size_t depth = 0,
             const std::filesystem::path& level = {});
+        // Whether an instance keeps the id for a GameObject its prefab does not have now (Prefab::Instance::unused)
+        bool isKeptMemberId(const SceneProject& sceneProject, Entity id) const;
         void decodeSceneAddedGameObjects(SceneProject* sceneProject, std::vector<Entity>* entities, Entity instanceRoot, const PrefabInstanceData& data,
             std::unordered_map<Entity, Entity>* entityRemap, std::vector<Entity>& allResult, size_t depth = 0, const std::filesystem::path& level = {});
         // What the prefabs holding the instance rooted at instanceRoot (outwards) override of
@@ -4272,7 +4293,8 @@ namespace jasperengine::editor{
         bool canInstantiatePrefabIn(uint32_t sceneId, const std::filesystem::path& prefabPath);
         // Whether a GameObject (with its branch) may go into the prefab at target (add_to_prefab,
         // an added GameObject applied): not when an instance in the branch is of target or of a
-        // prefab holding it, at any depth (the prefab would contain itself)
+        // prefab holding it, at any depth (the prefab would contain itself), nor while the GameObject it was
+        // added to is not in the prefab
         bool canAddToPrefab(uint32_t sceneId, Entity entity, const std::filesystem::path& target, std::string* reason = nullptr);
         // Once a frame: Auto Save (when the user is not in the middle of an edit), changes the
         // asset got from outside the stage, the stage root kept single, lost contexts

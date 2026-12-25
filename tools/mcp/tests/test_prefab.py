@@ -1,5 +1,7 @@
 """Prefab MCP transactions on authored two-object assets, independent of sample games."""
 
+import re
+
 from harness import Editor
 
 EDITOR = {"create": True, "name": "Prefab contracts"}
@@ -90,6 +92,62 @@ async def test_instantiate_name_and_rotation(ed: Editor):
     await ed.call("create_prefab", scene=sid, entity=big, path="prefabs/Big.prefab")
     placed = (await ed.call("instantiate_prefab", scene=sid, prefab="prefabs/Big.prefab", scale=[1, 3, 1]))["instance"]
     ed.check_eq(await value(ed, sid, placed["id"], "scale"), [1, 3, 1], "the given scale, not times the root's [2,2,2]")
+
+
+async def test_edited_prefab_changed_outside(ed: Editor):
+    """#1591: a prefab with an apply not saved yet, whose file another program changed, is not written: the save says
+    so and names the two ways out, and each works."""
+    sid, root, child, other, path = await fixture(ed, "Shared")
+    await ed.call("save_scene", scene=sid)
+    file = ed.project / path
+
+    async def clash(scale, height):
+        await edit(ed, sid, "Other/Child", "scale", [scale] * 3)
+        await ed.call("prefab_overrides", scene=sid, entity="Other/Child", action="apply", component="transform", properties=["scale"])
+        theirs, moved = re.subn(r"position: \[0, [17], 0\]", f"position: [0, {height}, 0]", file.read_text())
+        ed.check_eq(moved, 1, "another program moves Child")
+        file.write_text(theirs)
+        saved = await ed.call("save_scene", scene=sid)
+        ed.check(f"{path} was not written" in saved.get("next", ""), f"the save says it: {saved}")
+        ed.check_eq(file.read_text(), theirs, "the file is the other program's")
+
+    await clash(2, 7)
+    await ed.check_error("open_scene", scene="scenes/Shared.scene", contains="a prefab it uses changed on disk")
+    await ed.call("open_scene", scene="scenes/Shared.scene", unsaved="discard")
+    ed.check_eq(await value(ed, sid, "Other/Child", "position"), [0, 7, 0], "discard takes the file")
+    ed.check_eq(await value(ed, sid, "Other/Child", "scale"), [1, 1, 1], "and the apply goes")
+
+    await clash(3, 9)
+    await ed.call("save_scene", scene=sid, allow_data_loss=True)
+    ed.check("scale: [3, 3, 3]" in file.read_text() and "[0, 9, 0]" not in file.read_text(), "allow_data_loss writes over it")
+
+
+async def test_prefab_mode_changed_outside(ed: Editor):
+    """#1591: the same in Prefab Mode: the stage is not saved over the other program's file, and the error's two ways out work."""
+    sid, root, child, other, path = await fixture(ed, "Staged")
+    await ed.call("save_scene", scene=sid)
+    file = ed.project / path
+
+    async def clash(scale, height):
+        stage = await ed.call("prefab_mode", action="open", prefab=path, auto_save=False)
+        await edit(ed, stage["scene_id"], stage["root"]["name"] + "/Child", "scale", [scale] * 3)
+        theirs, moved = re.subn(r"position: \[0, [17], 0\]", f"position: [0, {height}, 0]", file.read_text())
+        ed.check_eq(moved, 1, "another program moves Child")
+        file.write_text(theirs)
+        await ed.check_error("prefab_mode", action="save", contains=f"{path} was not written")
+        ed.check_eq(file.read_text(), theirs, "the file is the other program's")
+        return theirs
+
+    theirs = await clash(2, 7)
+    await ed.check_error("prefab_mode", action="close", contains="allow_data_loss: true} writes over it")
+    await ed.call("prefab_mode", action="close", unsaved="discard")
+    ed.check_eq(file.read_text(), theirs, "discard leaves the file")
+    ed.check_eq(await value(ed, sid, "Other/Child", "position"), [0, 7, 0], "and the instances follow it")
+
+    await clash(3, 9)
+    await ed.call("prefab_mode", action="save", allow_data_loss=True)
+    ed.check("scale: [3, 3, 3]" in file.read_text() and "[0, 9, 0]" not in file.read_text(), "allow_data_loss writes over it")
+    await ed.call("prefab_mode", action="close", auto_save=True)
 
 
 async def test_undo_overrides(ed: Editor):

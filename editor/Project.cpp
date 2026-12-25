@@ -6282,20 +6282,24 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
         return false;
     };
     if (isAnyScenePlaying()) return fail("A scene is playing: stop it to reload a file from disk.");
+    if (const PrefabStage* stage = getPrefabStage(sceneId)) {
+        // Prefab Mode: the stage is left without saving and opened on the file again, its asset with it
+        const fs::path asset = stage->assetPath;
+        const uint32_t contextSceneId = stage->contextSceneId;
+        const Entity contextRoot = stage->contextRoot;
+        if (const Prefab* prefab = getPrefab(asset); prefab && (prefab->isModified || prefabFileDiffers(asset)) && !reloadPrefabFile(asset)) {
+            return fail("Cannot reload " + asset.generic_string() + ": its file cannot be read (see the Console).");
+        }
+        bool opened = false;
+        closePrefabStages(getPrefabStageDepth(sceneId) - 1, [&](bool closed) {
+            opened = closed && openPrefabStage(asset, contextSceneId, contextRoot);
+        }, 2);
+        return opened || fail("Cannot reload " + asset.generic_string() + ": Prefab Mode did not open it again (see the Console).");
+    }
     SceneProject* sceneProject = getScene(sceneId);
     if (!sceneProject || sceneProject->filepath.empty()) return fail("The scene has no file to reload.");
     fs::path fullPath = sceneProject->filepath;
     if (fullPath.is_relative()) fullPath = getProjectPath() / fullPath;
-
-    if (getPrefabStage(sceneId)) {
-        // Prefab Mode: the stage is left without saving and opened on the file again
-        const fs::path prefab = fullPath;
-        const size_t depth = getPrefabStageDepth(sceneId);
-        closePrefabStages(depth > 0 ? depth - 1 : 0, [this, prefab](bool closed) {
-            if (closed) openPrefabStage(prefab);
-        }, 2);
-        return true;
-    }
 
     // read it first: a file that does not parse leaves the open copy as it is
     try {
@@ -6304,6 +6308,12 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
         }
     } catch (const std::exception& e) {
         return fail(std::string("Cannot reload ") + sceneProject->name + ": " + e.what());
+    }
+    // its prefabs whose file changed under unsaved changes come from their files too
+    for (const fs::path& prefab : getReplacedPrefabs(sceneId)) {
+        if (!reloadPrefabFile(prefab)) {
+            return fail("Cannot reload " + sceneProject->name + ": its prefab " + prefab.generic_string() + " cannot be read (see the Console).");
+        }
     }
     const bool selected = selectedScene == sceneId;
     editor::getEditorHost().clearSceneWindowState(sceneId);
@@ -9519,6 +9529,10 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
     for (const fs::path& filepath : prefabsSavedWith(sceneProject->id)) {
+        // (one that is only upgraded starts from its file as it is now)
+        if (const Prefab* prefab = getPrefab(filepath); prefab && prefab->isModified && policy == DegradedSavePolicy::SaveAnyway) {
+            keepPrefabFile(filepath);
+        }
         savePrefabToDisk(filepath);
     }
 

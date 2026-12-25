@@ -438,9 +438,12 @@ comes back with that instance re-imported (`relinkMissingPrefabs`). Every entry 
 against the GameObject it names (registry entity -> this instance's local entity): a
 property or whole-component override needs the component on that GameObject, a removed
 component the prefab GameObject's component, an added one only adds when absent (when the
-prefab has it now, the instance's values become a `"*"` override); a GameObject the prefab
-lost or a property that no longer exists is dropped and logged, never applied to whatever
-else holds that id. A legacy nested root (prefab file older than v3) is converted once by
+prefab has it now, the instance's values become a `"*"` override); a property that no longer
+exists is dropped and logged, never applied to whatever else holds that id. What the scene holds
+for a GameObject the prefab does not have now stays in the scene, unused and logged
+(`Instance::unused`: its overrides, its removal, its id, all of an instance nested there; `unusedParents`:
+the place of what was added below it, which sits below the root meanwhile), and applies again when the
+GameObject returns. A legacy nested root (prefab file older than v3) is converted once by
 `nestedAssetLayer`: its values in the containing registry diffed against the nested prefab's
 root become that prefab's asset-level overrides (written on its next save); the copies of
 the nested prefab's GameObjects such files held below it are dropped when read.
@@ -502,7 +505,8 @@ prefab records the value in that prefab's asset-level data for the nested instan
 (`Prefab::nestedInstances`, nested chain), references in that prefab's ids
 (`encodeComponentForPrefab`), and refreshes it. External edits: the asset
 database reports `Modified` for a prefab file changed on disk; a loaded prefab without
-unsaved changes is re-read and refreshed (`applyAssetChanges`).
+unsaved changes is re-read and refreshed (`applyAssetChanges`), one with them is not saved until
+the user chooses (`getReplacedPrefabs`, the Scene view's Reload / Keep Mine bar).
 
 Apply to the prefab of a nested instance root (`isNestedRootApplyTarget`, the first apply
 target of such a root) writes onto that prefab's root GameObject (its default overrides
