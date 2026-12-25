@@ -173,6 +173,39 @@ async def test_paint_nav_grid(ed: Editor):
     ed.check((ed.project / "assets" / asset).exists() or (ed.project / asset).exists(), f"the .navgrid is on disk: {asset}")
 
 
+async def test_grid_file_changed_outside(ed: Editor):
+    """#1632: a grid with cells not saved yet, whose .navgrid another program changed: no save writes over it; the error
+    names the two ways out, and each works."""
+    s = await setup(ed)
+    paint = lambda cell: ed.call("paint_nav_grid", scene=s["scene"], grid=s["grid"], strokes=[{"mode": "paint", "cells": [cell]}])
+    await paint([1, 1])
+    await ed.call("save_scene", scene=s["scene"])
+    info = await ed.call("get_navigation_info", scene=s["scene"])
+    asset = info["grids"][0]["asset"]
+    file = next(f for f in (ed.project / "assets" / asset, ed.project / asset) if f.exists())
+    theirs = file.read_bytes()
+    await paint([2, 1])
+    await ed.call("save_scene", scene=s["scene"])
+    ed.check(file.read_bytes() != theirs, "the second cell is saved")
+    path = next(c["path"] for c in (await ed.call("list_scenes"))["scenes"] if c["id"] == s["scene"])
+
+    file.write_bytes(theirs)
+    await paint([3, 1])
+    await ed.check_error("save_scene", scene=s["scene"], contains="was not written: it has unsaved changes and another program changed its file")
+    ed.check(file.read_bytes() == theirs, "the file is the other program's")
+    await ed.check_error("open_scene", scene=path, contains="a file with its edits changed on disk")
+    await ed.call("save_scene", scene=s["scene"], allow_data_loss=True)
+    mine = file.read_bytes()
+    ed.check(mine != theirs, "allow_data_loss writes over it")
+
+    file.write_bytes(theirs)
+    await paint([4, 1])
+    await ed.check_error("save_scene", scene=s["scene"], contains="unsaved: \"discard\" takes the file")
+    opened = await ed.call("open_scene", scene=path, unsaved="discard")
+    await ed.call("save_scene", scene=opened["scene"]["id"])
+    ed.check(file.read_bytes() == theirs, "discard takes the file")
+
+
 async def test_visualize_screenshot(ed: Editor):
     s = await setup(ed)
     await bake(ed, s)

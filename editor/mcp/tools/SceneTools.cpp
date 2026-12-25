@@ -382,7 +382,7 @@ void openSceneTool(const CallPtr& call) {
                 if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty() || !assetFiles.empty()) && !project->isPrefabStage(knownId)) {
                     const bool unsavedEdits = project->hasSceneUnsavedChanges(knownId);
                     if (unsavedEdits && unsaved == UnsavedChoice::Cancel) {
-                        call->fail("\"" + known->name + "\"" + (prefabs.empty() && assetFiles.empty() ? "" : " or a file it uses") + " changed on disk and its open copy has unsaved changes: pass unsaved: "
+                        call->fail("\"" + known->name + "\"" + (!prefabs.empty() ? " or a prefab it uses" : !assetFiles.empty() ? " or a file with its edits" : "") + " changed on disk and its open copy has unsaved changes: pass unsaved: "
                                    "\"discard\" to reload the file, or \"save\" to write the open copy over it.");
                         return;
                     }
