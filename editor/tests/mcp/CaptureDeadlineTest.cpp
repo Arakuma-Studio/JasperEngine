@@ -62,6 +62,65 @@ TEST(CaptureDeadline, GivesUpAfterTenFramesWithoutProgress) {
     EXPECT_LE(w.waited(), 33000);
 }
 
+TEST(CaptureDeadline, AGoodFramePastItsTimeGetsTheFramesItLacks) {
+    Wait w(false);
+    w.d.startView();
+    // nothing the stamp counts moves, and the view is good only from past 30 s on
+    while (w.waited() + 3000 < 30000) {
+        EXPECT_FALSE(w.d.viewReady("objects"));
+        EXPECT_FALSE(w.frameWith(100));
+    }
+    for (int i = 1; i < CaptureDeadline::kReadyFrames; i++) {
+        EXPECT_FALSE(w.d.viewReady(""));
+        EXPECT_FALSE(w.frameWith(100)) << "good frame " << i;
+    }
+    EXPECT_TRUE(w.d.viewReady("")) << "shot";
+    EXPECT_TRUE(w.frameWith(100)) << "a wait after it gives up by the same rule";
+}
+
+TEST(CaptureDeadline, AViewIsNotGivenUpForTheFramesBeforeIt) {
+    Wait w(false);
+    // the wait before the view's ends past 30 s, one stalled frame short of giving up
+    EXPECT_FALSE(w.frameWith(101));
+    for (int i = 1; i < CaptureDeadline::kStalledFrames; i++) EXPECT_FALSE(w.frameWith(101, 4000));
+    ASSERT_GT(w.waited(), 30000);
+    w.d.startView();
+    EXPECT_FALSE(w.frameWith(101)) << "the view's first frame, which is not judged";
+    for (int i = 1; i < CaptureDeadline::kReadyFrames; i++) {
+        EXPECT_FALSE(w.d.viewReady(""));
+        EXPECT_FALSE(w.frameWith(101)) << "good frame " << i;
+    }
+    EXPECT_TRUE(w.d.viewReady("")) << "shot";
+}
+
+TEST(CaptureDeadline, AViewThatKeepsTurningBadGivesUpOnABadFrame) {
+    Wait w(false);
+    w.d.startView();
+    bool gaveUp = false;
+    int frame = 0;
+    while (!gaveUp && w.waited() < CaptureDeadline::kMaxMs) {
+        const bool good = ++frame % 3 != 0;  // two good, one bad
+        EXPECT_FALSE(w.d.viewReady(good ? "" : "objects"));
+        gaveUp = w.frameWith(100);
+        EXPECT_FALSE(gaveUp && good);
+    }
+    EXPECT_TRUE(gaveUp);
+    EXPECT_LE(w.waited(), 39000);
+}
+
+TEST(CaptureDeadline, SaysWhatAGivenUpViewLacked) {
+    Wait w(false);
+    w.d.startView();
+    EXPECT_FALSE(w.d.viewReady("objects"));
+    EXPECT_FALSE(w.frameWith(101));
+    EXPECT_FALSE(w.d.viewReady(""));
+    EXPECT_FALSE(w.frameWith(101));
+    EXPECT_FALSE(w.d.viewReady("texture loads"));
+    EXPECT_FALSE(w.frameWith(101));
+    EXPECT_EQ(w.d.describeView(w.now), "waited 9000 ms, 3 frames, at most 1 good in a row of the 3 needed, "
+                                       "last progress 6000 ms before the end, frame 3 still lacked: texture loads");
+}
+
 TEST(CaptureDeadline, EndsAtItsCapWithItsWorkStillMoving) {
     Wait w(false);
     uint64_t stamp = 100;

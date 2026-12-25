@@ -246,6 +246,25 @@ std::string describeLoading(SceneProject* sp) {
     return out.empty() ? std::string("nothing (it settled as the wait ended)") : out;
 }
 
+// What a drawn frame of a stopped view still lacked, cheap enough for every frame of a wait
+std::string unmetByFrame(SceneProject* sp) {
+    std::string out;
+    auto add = [&out](const char* part) { out += (out.empty() ? "" : ", ") + std::string(part); };
+    if (!ShaderPool::isCreationIdle()) add("shaders or pipelines");
+    if (TextureDataPool::getLoadingCount() > 0) add("texture loads");
+    if (TextureDataPool::getPendingReplacementCount() > 0) add("texture cooks");
+    if (SystemRender::getDeferredUploadCount() > 0) add("queued uploads");
+    if (out.empty() && !Engine::isSettledForCapture()) add("a frame after a texture's new image");
+    if (sp && sp->scene) {
+        if (auto rs = sp->scene->getSystem<RenderSystem>(); rs && !rs->isAllLoaded()) add("objects");
+        if (auto us = sp->scene->getSystem<UISystem>(); us && us->hasPendingImages()) add("UI images");
+        if (auto ds = sp->scene->getSystem<UIDocumentSystem>(); ds && !ds->isAllLoaded()) add("HTML UI documents");
+        if (UIDocument::getPendingEffectReplays() > 0) add("UI effect replays");
+        if (auto ms = sp->scene->getSystem<MeshSystem>(); ms && ms->hasPendingAsyncModelLoads()) add("models");
+    }
+    return out.empty() ? std::string("content") : out;
+}
+
 bool isTransitional(ScenePlayState state) {
     return state == ScenePlayState::LOADING || state == ScenePlayState::SAVING || state == ScenePlayState::CANCELLING;
 }
@@ -854,8 +873,8 @@ void captureGame(const CaptureJobPtr& job) {
     const uint32_t sceneId = sp->id;
     sp->needUpdateRender = true;
     auto frames = std::make_shared<int>(0);
-    auto stable = std::make_shared<int>(0);
-    waitForCapture(job, [call, job, sceneId, frames, stable]() {
+    job->waits.startView();
+    waitForCapture(job, [call, job, sceneId, frames]() {
         McpContext& c = call->ctx();
         GameWindow* g = c.gameWindow();
         SceneProject* s = c.project()->getScene(sceneId);
@@ -867,10 +886,11 @@ void captureGame(const CaptureJobPtr& job) {
         if (*frames % 15 == 0 && !g->isVisible()) g->requestFocus();
         // each counted frame drawn with nothing still being created: what these frames ask for
         // (the scene this shot selects, its post-processing pass) draws a stand-in until it is in
-        const bool ready = g->isVisible() && g->getWidth() > 0 && g->getHeight() > 0 && !g->isEditPassDirty() &&
-                           Engine::isSettledForCapture() && job->contentReady(s);
-        *stable = ready ? *stable + 1 : 0;
-        return *stable >= 3;
+        std::string unmet;
+        if (!g->isVisible() || g->getWidth() <= 0 || g->getHeight() <= 0) unmet = "the view shown";
+        else if (g->isEditPassDirty()) unmet = "a current preview";
+        else if (!Engine::isSettledForCapture() || !job->contentReady(s)) unmet = unmetByFrame(s);
+        return job->waits.viewReady(std::move(unmet));
     }, [job, sceneId](bool timedOut) {
         McpContext& c = job->call->ctx();
         if (c.project()->getPlaySessionSceneId() != NULL_PROJECT_SCENE) {
@@ -889,7 +909,8 @@ void captureGame(const CaptureJobPtr& job) {
                 else
                     job->fail("The Game view preview did not finish rendering in time (preview current " +
                               std::to_string(!g->isEditPassDirty()) + ", content loaded " + std::to_string(sceneContentLoaded(s)) +
-                              ", UI effect replays pending " + std::to_string(UIDocument::getPendingEffectReplays()) + ")");
+                              ", UI effect replays pending " + std::to_string(UIDocument::getPendingEffectReplays()) + "; " +
+                              job->waits.describeView(CaptureJob::nowMs()) + ")");
             }
             return;
         }
@@ -933,8 +954,8 @@ void captureScene(const CaptureJobPtr& job) {
         }
         s->needUpdateRender = true;
         auto frames = std::make_shared<int>(0);
-        auto stable = std::make_shared<int>(0);
-        waitForCapture(job, [c, job, sceneId, frames, stable]() {
+        job->waits.startView();
+        waitForCapture(job, [c, job, sceneId, frames]() {
             McpContext& cx = c->ctx();
             SceneProject* sc = cx.project()->getScene(sceneId);
             if (!sc) return true;
@@ -950,9 +971,10 @@ void captureScene(const CaptureJobPtr& job) {
             // windows raise it again every frame in places.) Each of them drawn with nothing
             // still being created: what these frames ask for (a draw mode's variants, a batch's)
             // draws a stand-in until it is in, as what was pending before the shot would.
-            const bool ready = sceneViewShown(cx, sc) && Engine::isSettledForCapture() && job->contentReady(sc);
-            *stable = ready ? *stable + 1 : 0;
-            return *stable >= 3;
+            std::string unmet;
+            if (!sceneViewShown(cx, sc)) unmet = "the view shown";
+            else if (!Engine::isSettledForCapture() || !job->contentReady(sc)) unmet = unmetByFrame(sc);
+            return job->waits.viewReady(std::move(unmet));
         }, [job, sceneId](bool timedOut) {
             McpContext& cx = job->call->ctx();
             Project* p = cx.project();
@@ -971,7 +993,8 @@ void captureScene(const CaptureJobPtr& job) {
                 job->fail(std::string(sceneViewShown(cx, sc) ? "The Scene view did not finish rendering in time."
                                                              : "The Scene view is not shown.") +
                           " (visible " + std::to_string(sc->isVisible) + ", size " + std::to_string(sw->getWidth(sceneId)) + "x" +
-                          std::to_string(sw->getHeight(sceneId)) + ", content loaded " + std::to_string(sceneContentLoaded(sc)) + ")");
+                          std::to_string(sw->getHeight(sceneId)) + ", content loaded " + std::to_string(sceneContentLoaded(sc)) + "; " +
+                          job->waits.describeView(CaptureJob::nowMs()) + ")");
                 return;
             }
             Json info = {{"scene", McpRefs::sceneJson(p, *sc)}};
