@@ -270,4 +270,52 @@ TEST_F(TerrainWorldImportJobTest, StepsUndoAfterTheWorldRestarts) {
     }
 }
 
+// With its component off a World has no store: a step on it stays in the history until there is one
+TEST_F(TerrainWorldImportJobTest, StepsWaitWhileTheWorldIsOff) {
+    const MapId height{MapKind::Height, 0};
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    live->store().options().largeEditTexels = 16;
+    const auto before = importFolderFiles(folder);
+    const int m = live->lattice().heightOrigin();
+    TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(world);
+    {
+        // past the size kept as a delta: the step holds no delta that would refuse it
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, terrain);
+        const TexelRect rect{m + 20, m + 20, 8, 8};
+        std::shared_ptr<TerrainLargeEdit> edit = store.beginLarge(height, rect);
+        ASSERT_NE(edit, nullptr);
+        ASSERT_TRUE(store.write(height, rect, std::vector<float>(64, 0.5f)).ok);
+        OverlayMapStore overlay(store);
+        auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, world, world, overlay, true);
+        step->addLargeEdit(edit);
+        ASSERT_TRUE(history()->addCommandNoMerge(step));
+    }
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    const auto after = importFolderFiles(folder);
+    ASSERT_NE(after, before);
+
+    const auto turn = [&](bool on) {
+        scene->scene->getComponent<TerrainWorldComponent>(world).enabled = on;
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
+        EXPECT_EQ(terrain.world != nullptr, on);
+    };
+    turn(false);
+    EXPECT_FALSE(history()->undo()) << "the step left the history without being undone";
+    turn(true);
+    ASSERT_TRUE(history()->undo());
+    ASSERT_NE(live = runtime(), nullptr);
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(importFolderFiles(folder), before);
+
+    turn(false);
+    EXPECT_FALSE(history()->redo());
+    turn(true);
+    ASSERT_TRUE(history()->redo());
+    ASSERT_NE(live = runtime(), nullptr);
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(importFolderFiles(folder), after);
+}
+
 }  // namespace TerrainWorldImportJobTest_cpp
