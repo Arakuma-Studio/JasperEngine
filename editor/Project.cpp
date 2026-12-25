@@ -11126,6 +11126,8 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
         }
 
         editor::getEditorHost().enqueueMainThreadTask([this, sceneId, prepared, oldFilepath, callback = std::move(callback)]() mutable {
+            // (the worker may let go of `prepared` last)
+            prepared->plainObjects.clear();
             bool success = false;
             try {
                 if (SceneProject* sceneProject = getScene(sceneId)) {

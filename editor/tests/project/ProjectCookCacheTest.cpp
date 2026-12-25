@@ -16,6 +16,8 @@
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/ImportPrefabCmd.h"
 #include "command/type/PropertyCmd.h"
+#include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/Transform.h"
 #include "cook/GameConfig.h"
 #include "cook/SceneCooker.h"
@@ -27,6 +29,7 @@
 #include "player/PlayerConfig.h"
 #include "reload/HotReloadService.h"
 #include "SceneBackup.h"
+#include "subsystem/MeshSystem.h"
 #include "io/AtomicFile.h"
 #include "serialization/CookedScene.h"
 #include "support/PosixCompat.h"
@@ -1249,6 +1252,16 @@ TEST_F(SceneSaveWhileEditingTest, AnEditWhileTheSaveWaitsForTheDiskIsNotInTheFil
     EXPECT_EQ(project->getScene(id)->playState, ScenePlayState::STOPPED);
 }
 
+namespace {
+
+    MeshComponent savedCube(Scene& scene) {
+        MeshComponent mesh;
+        scene.getSystem<MeshSystem>()->createBox(mesh, 1, 1, 1, 1);
+        return mesh;
+    }
+
+}
+
 // #1456: the worker makes the nodes of the GameObjects of plain values, from copies: edits of those
 // GameObjects while it does are the next save's (under ThreadSanitizer: it reads nothing of the scene)
 TEST_F(SceneSaveWhileEditingTest, EditsOfPlainGameObjectsWhileTheSaveRunsAreNotInTheFile) {
@@ -1261,6 +1274,9 @@ TEST_F(SceneSaveWhileEditingTest, EditsOfPlainGameObjectsWhileTheSaveRunsAreNotI
         plain.push_back(saved->scene->createUserEntity());
         saved->scene->setEntityName(plain.back(), "Plain" + std::to_string(i));
         saved->scene->addComponent<Transform>(plain.back(), Transform());
+        // (a cube with every second one, a Model with every fourth)
+        if (i % 2 == 0) saved->scene->addComponent<MeshComponent>(plain.back(), savedCube(*saved->scene));
+        if (i % 4 == 0) saved->scene->addComponent<ModelComponent>(plain.back(), ModelComponent());
         saved->entities.push_back(plain.back());
     }
     ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
@@ -1277,6 +1293,14 @@ TEST_F(SceneSaveWhileEditingTest, EditsOfPlainGameObjectsWhileTheSaveRunsAreNotI
             saved->scene->getComponent<Transform>(entity).position = Vector3(static_cast<float>(rounds), 0, 0);
             saved->scene->setEntityName(entity, "Edited" + std::to_string(rounds));
             saved->scene->setEntityTag(entity, "Edited");
+            if (MeshComponent* mesh = saved->scene->findComponent<MeshComponent>(entity)) {
+                mesh->submeshes[0].material.metallicFactor = static_cast<float>(rounds % 100) / 100.0f;
+                mesh->submeshes[0].material.baseColorTexture.setPath("textures/edited" + std::to_string(rounds) + ".png");
+                saved->scene->getSystem<MeshSystem>()->createBox(*mesh, 1.0f + static_cast<float>(rounds), 1, 1, 1);
+            }
+            if (ModelComponent* model = saved->scene->findComponent<ModelComponent>(entity)) {
+                model->filename = "models/edited" + std::to_string(rounds) + ".glb";
+            }
         }
         host.processMainThreadTasks();
     }
@@ -1837,6 +1861,8 @@ namespace {
     // #1431's measure: the fixture's Main Scene with 5000 GameObjects more and 200 instances of 50
     // prefabs (copies of Enemy under GUIDs of their own, each nesting a Wheel)
     constexpr int BENCH_GAMEOBJECTS = 5000;
+    // (or that many cubes: their cook takes most of the test, 38 s in CI with 5000)
+    constexpr int BENCH_CUBES = 1500;
     constexpr int BENCH_PREFABS = 50;
     constexpr int BENCH_INSTANCES = 200;
     constexpr int BENCH_SAVES = 3;
@@ -1859,6 +1885,7 @@ namespace {
             HotReloadService::get().stopWatching();
             SceneSaveWhileEditingTest::TearDown();
         }
+        void saveLargeScene(bool cubes);
     };
 
     double median(std::vector<double> values) {
@@ -1873,16 +1900,18 @@ namespace {
 // parsed the file for the asset index (1266 ms on Namespace 8x16 before #1431). The worker reads
 // the file now, and the pass cooks the scene from it: that is checked, the times reported against a
 // frame budget (how much a step does depends on the machine: the pass runs with its real budget here)
-TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) {
+void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
     SceneProject* saved = mainScene();
     ASSERT_NE(saved, nullptr);
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     HostScope scope(host);
-    for (int i = 0; i < BENCH_GAMEOBJECTS; i++) {
+    const int added = cubes ? BENCH_CUBES : BENCH_GAMEOBJECTS;
+    for (int i = 0; i < added; i++) {
         const Entity entity = saved->scene->createUserEntity();
         saved->scene->setEntityName(entity, "Bench" + std::to_string(i));
         saved->scene->addComponent<Transform>(entity, Transform());
+        if (cubes) saved->scene->addComponent<MeshComponent>(entity, savedCube(*saved->scene));
         saved->entities.push_back(entity);
     }
     for (int n = 0; n < BENCH_INSTANCES; n++) {
@@ -1890,10 +1919,13 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
         instantiate.setQuiet(true);
         ASSERT_TRUE(instantiate.execute()) << n;
     }
-    ASSERT_GE(saved->entities.size(), static_cast<size_t>(BENCH_GAMEOBJECTS + 4 * BENCH_INSTANCES));
+    ASSERT_GE(saved->entities.size(), static_cast<size_t>(added + 4 * BENCH_INSTANCES));
     // watched, as in the editor: what a save keeps for the next one (#1456) is kept only then
     HotReloadService::get().startWatching(*project);
     ASSERT_TRUE(FileWatchService::get().isAttached());
+    // (as a frame of the editor does: until then a save reads the labels from the whole scene file)
+    project->getAssetLabels().waitUntilReady();
+    ASSERT_TRUE(project->getAssetLabels().isReady());
 
     std::vector<double> calls;
     std::vector<double> ends;
@@ -1932,12 +1964,20 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
     EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";
 
     const double end = median(ends);
-    std::printf("[ bench ] background save of %zu GameObjects (%d prefab instances), median of %d: call %.1f ms (the first save's %.1f), its end %.1f ms "
+    std::printf("[ bench ] background save of %zu GameObjects (%s, %d prefab instances), median of %d: call %.1f ms (the first save's %.1f), its end %.1f ms "
                 "(budget 50); the pass after it: %zu steps, longest %.1f ms\n",
-                saved->entities.size(), BENCH_INSTANCES, BENCH_SAVES, median(calls), firstCall, end, pass.steps, pass.longestStepMs);
+                saved->entities.size(), cubes ? "cubes" : "empty", BENCH_INSTANCES, BENCH_SAVES, median(calls), firstCall, end, pass.steps, pass.longestStepMs);
     if (const double slack = perfSlack(); slack > 0.0) {
         EXPECT_LE(end, 50.0 * slack);
     }
+}
+
+TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) {
+    saveLargeScene(false);
+}
+
+TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneOfCubesEndsWithoutItsCook) {
+    saveLargeScene(true);
 }
 
 }  // namespace ProjectCookCacheTest_cpp
