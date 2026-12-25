@@ -128,6 +128,14 @@ std::string editor::TerrainMapDeltaCmd::redoRefusal() const {
     return why.empty() ? refusal() : why;
 }
 
+void editor::TerrainMapDeltaCmd::onStore(const std::function<void(terraincore::TerrainMapStore&)>& run) {
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    TerrainComponent* terrain = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<TerrainComponent>(entity) : nullptr;
+    if (!terrain) return;
+    EditorTerrainStore store(project, sceneId, sceneProject->scene, entity, *terrain);
+    run(store);
+}
+
 void editor::TerrainMapDeltaCmd::applyXor(bool makesTiles) {
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     TerrainComponent* terrain = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<TerrainComponent>(entity) : nullptr;
@@ -169,15 +177,15 @@ bool editor::TerrainMapDeltaCmd::execute() {
         // the map already holds it: only the next redo has work to do
         applied = false;
     } else {
-        for (const auto& edit : largeEdits) {
-            edit->redo();
-        }
+        onStore([&](terraincore::TerrainMapStore& store) {
+            for (const auto& edit : largeEdits) edit->redo(store);
+        });
         // the hooks of this step so far: one the first application adds has nothing to redo yet
         const std::vector<std::shared_ptr<terraincore::TerrainStoreUndoHook>> hooks = undoHooks;
         applyXor(!replayed);
-        for (const auto& hook : hooks) {
-            hook->redo();
-        }
+        onStore([&](terraincore::TerrainMapStore& store) {
+            for (const auto& hook : hooks) hook->redo(store);
+        });
     }
     replayed = true;
     // Painting writes the map's file, an asset like Unity's TerrainData: no override, and every
@@ -189,13 +197,13 @@ bool editor::TerrainMapDeltaCmd::execute() {
 void editor::TerrainMapDeltaCmd::undo() {
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     if (!sceneProject) return;
-    for (auto it = undoHooks.rbegin(); it != undoHooks.rend(); ++it) {
-        (*it)->undo();
-    }
+    onStore([&](terraincore::TerrainMapStore& store) {
+        for (auto it = undoHooks.rbegin(); it != undoHooks.rend(); ++it) (*it)->undo(store);
+    });
     applyXor(false);
-    for (auto it = largeEdits.rbegin(); it != largeEdits.rend(); ++it) {
-        (*it)->undo();
-    }
+    onStore([&](terraincore::TerrainMapStore& store) {
+        for (auto it = largeEdits.rbegin(); it != largeEdits.rend(); ++it) (*it)->undo(store);
+    });
     sceneProject->isModified = wasModified;
 }
 

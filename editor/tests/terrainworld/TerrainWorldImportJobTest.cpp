@@ -7,6 +7,7 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
+#include "command/type/TerrainMapDeltaCmd.h"
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/TerrainWorldRuntime.h"
@@ -176,6 +177,63 @@ TEST_F(TerrainWorldImportJobTest, EditDuringTheJobRefusesTheSwap) {
     EXPECT_NE(result.error.find("changed while"), std::string::npos) << result.error;
     EXPECT_EQ(history()->position(), steps);
     EXPECT_EQ(importFolderFiles(folder), edited);
+}
+
+// Play makes a World's runtime again when it starts and when it stops, and the steps taken before it
+// stay in the history: they undo on the store the World has now
+TEST_F(TerrainWorldImportJobTest, StepsUndoAfterTheWorldRestarts) {
+    const MapId height{MapKind::Height, 0};
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    live->store().options().autoAddTiles = true;
+    live->store().options().largeEditTexels = 16;
+    const auto before = importFolderFiles(folder);
+    const int m = live->lattice().heightOrigin();
+    TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(world);
+
+    // a stroke past the edge, which makes tile (1, 0)
+    {
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, terrain);
+        OverlayMapStore overlay(store);
+        ASSERT_TRUE(overlay.write(height, TexelRect{m + 64 + 10, m + 10, 4, 4}, std::vector<float>(16, 0.75f)).ok);
+        auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, world, world, overlay, false);
+        overlay.discard();
+        ASSERT_TRUE(history()->addCommandNoMerge(step));
+    }
+    ASSERT_TRUE(live->store().tiles().present(TileCoord(1, 0))) << "the stroke made no tile";
+    // an edit past the size kept as a delta, on tile (0, 0)
+    {
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, terrain);
+        const TexelRect rect{m + 20, m + 20, 8, 8};
+        std::shared_ptr<TerrainLargeEdit> edit = store.beginLarge(height, rect);
+        ASSERT_NE(edit, nullptr);
+        ASSERT_TRUE(store.write(height, rect, std::vector<float>(64, 0.5f)).ok);
+        OverlayMapStore overlay(store);
+        auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, world, world, overlay, true);
+        step->addLargeEdit(edit);
+        ASSERT_TRUE(history()->addCommandNoMerge(step));
+    }
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    const auto after = importFolderFiles(folder);
+    ASSERT_NE(after, before);
+
+    for (int round = 0; round < 2; round++) {
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        ASSERT_NE(live = runtime(), nullptr);
+        ASSERT_TRUE(history()->undo());
+        ASSERT_TRUE(history()->undo());
+        EXPECT_FALSE(live->store().tiles().present(TileCoord(1, 0))) << "the tile the stroke made is still there";
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+        EXPECT_EQ(importFolderFiles(folder), before) << "round " << round;
+
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        ASSERT_NE(live = runtime(), nullptr);
+        ASSERT_TRUE(history()->redo());
+        ASSERT_TRUE(history()->redo());
+        EXPECT_TRUE(live->store().tiles().present(TileCoord(1, 0)));
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+        EXPECT_EQ(importFolderFiles(folder), after) << "round " << round;
+    }
 }
 
 }  // namespace TerrainWorldImportJobTest_cpp

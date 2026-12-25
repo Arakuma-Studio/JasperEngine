@@ -265,7 +265,7 @@ TEST(TiledMapStore, UndoRemovesCreatedTilesBytesIdentical) {
 
     // undo as TerrainMapDeltaCmd does with a world's store: hooks first, then the bytes, never making a tile
     world.store.options().autoAddTiles = false;
-    hook->undo();
+    hook->undo(world.store);
     for (const Delta& delta : deltas) {
         std::vector<uint8_t> current(delta.before.size());
         ASSERT_TRUE(world.store.readBytes(delta.map, delta.rect, current));
@@ -282,7 +282,7 @@ TEST(TiledMapStore, UndoRemovesCreatedTilesBytesIdentical) {
         for (size_t i = 0; i < current.size(); i++) current[i] ^= delta.before[i] ^ delta.after[i];
         ASSERT_TRUE(world.store.writeBytes(delta.map, delta.rect, current).ok);
     }
-    hook->redo();
+    hook->redo(world.store);
     EXPECT_EQ(fileOf(*world.access.tile(TileCoord(0, 0))), afterOwn);
     EXPECT_EQ(fileOf(*world.access.tile(TileCoord(1, 0))), afterMade);
 }
@@ -303,9 +303,9 @@ TEST(TiledMapStore, LargeEditSnapshots) {
     ASSERT_EQ(result.largeEdits.size(), 1u) << "past largeEditTexels the op runs straight on the tiles";
     EXPECT_NE(fileOf(*world.access.tile(TileCoord(1, 1))), before);
     const std::vector<uint8_t> after = fileOf(*world.access.tile(TileCoord(1, 1)));
-    result.largeEdits[0]->undo();
+    result.largeEdits[0]->undo(world.store);
     EXPECT_EQ(fileOf(*world.access.tile(TileCoord(1, 1))), before);
-    result.largeEdits[0]->redo();
+    result.largeEdits[0]->redo(world.store);
     EXPECT_EQ(fileOf(*world.access.tile(TileCoord(1, 1))), after);
 }
 

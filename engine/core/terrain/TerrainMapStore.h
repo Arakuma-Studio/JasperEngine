@@ -92,13 +92,17 @@ namespace jasperengine::terraincore {
         int tilesCreated = 0;
     };
 
+    class TerrainMapStore;
+    class TiledMapStore;
+
     // R87: the undo of a block-by-block edit, which writes straight to the store. The caller keeps
-    // it with its undo step.
+    // it with its undo step, and gives the store the maps have now: a World makes its store again
+    // when Play starts and stops.
     class TerrainLargeEdit {
     public:
         virtual ~TerrainLargeEdit() = default;
-        virtual void undo() = 0;
-        virtual void redo() = 0;
+        virtual void undo(TerrainMapStore& store) = 0;
+        virtual void redo(TerrainMapStore& store) = 0;
     };
 
     // R86: undo and redo of what a store created on write (T4's auto-created tiles), and of the
@@ -106,8 +110,8 @@ namespace jasperengine::terraincore {
     class TerrainStoreUndoHook {
     public:
         virtual ~TerrainStoreUndoHook() = default;
-        virtual void undo() = 0;
-        virtual void redo() = 0;
+        virtual void undo(TerrainMapStore& store) = 0;
+        virtual void redo(TerrainMapStore& store) = 0;
     };
 
     class TerrainMapStore {
@@ -160,6 +164,8 @@ namespace jasperengine::terraincore {
         virtual std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) = 0;
         // Null: nothing created since the last take
         virtual std::unique_ptr<TerrainStoreUndoHook> takeUndoHook() = 0;
+        // The World's store these maps are in now, null for any other store: what its undo works on
+        virtual TiledMapStore* tiled() { return nullptr; }
     };
 
     // Floats per texel through read and write

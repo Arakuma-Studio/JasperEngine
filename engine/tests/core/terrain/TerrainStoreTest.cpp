@@ -343,8 +343,8 @@ TEST(TerrainStore, UndoHookRunsWithTheDelta) {
     // tile a write made. TerrainMapDeltaCmd keeps this with the step.
     struct TileHook final : TerrainStoreUndoHook {
         explicit TileHook(int& exists): exists(exists) {}
-        void undo() override { exists = 0; }
-        void redo() override { exists = 1; }
+        void undo(TerrainMapStore&) override { exists = 0; }
+        void redo(TerrainMapStore&) override { exists = 1; }
         int& exists;
     };
     int tileExists = 1;
@@ -359,17 +359,17 @@ TEST(TerrainStore, UndoHookRunsWithTheDelta) {
 
     std::unique_ptr<TerrainStoreUndoHook> hook = fake.takeUndoHook();
     ASSERT_NE(hook, nullptr) << "the op did not take it";
-    hook->undo();
+    hook->undo(fake);
     EXPECT_EQ(tileExists, 0);
-    hook->redo();
+    hook->redo(fake);
     EXPECT_EQ(tileExists, 1);
     EXPECT_EQ(fake.takeUndoHook(), nullptr) << "handed over once";
 }
 
 TEST(TerrainStore, OverlayForwardsUndoHookAndRefusesLargeEdits) {
     struct Hook final : TerrainStoreUndoHook {
-        void undo() override {}
-        void redo() override {}
+        void undo(TerrainMapStore&) override {}
+        void redo(TerrainMapStore&) override {}
     };
     FakeTiledStore fake(65, 1.0f, 16.0f, 16);
     fake.backing().addMap(HEIGHT, 65, 65, 1, 16);
