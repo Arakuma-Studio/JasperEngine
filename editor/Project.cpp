@@ -9897,7 +9897,8 @@ bool editor::Project::writeCookedPrefab(const PrefabSceneInfo& prefab) {
     if (!loaded || !loaded->registry || loaded->root == NULL_ENTITY) {
         return false;
     }
-    if (loaded->isModified) prefabsCookedUnsaved.insert(prefab.prefabPath);
+    // (every changed one: its bake holds the unsaved changes of those it nests too)
+    notePrefabsCookedUnsaved();
     const std::shared_ptr<BakedPrefab> baked = bakePrefabForExport(prefab.prefabPath);
     if (!baked) {
         return false;

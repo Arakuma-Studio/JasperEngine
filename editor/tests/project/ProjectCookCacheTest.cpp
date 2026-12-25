@@ -1631,6 +1631,52 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedPrefabChangeAsSav
     for (const auto& [file, bytes] : expected) EXPECT_TRUE(after.at(file) == bytes) << file << " holds the prefab's unsaved change";
 }
 
+// The same when the pass ends between two prefabs (#1602, each is written in its own step): Enemy, which nests
+// Wheel, was written with Wheel's unsaved change, and Wheel was not
+TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedNestedPrefabChangeAsSaved) {
+    HostScope scope(host);
+    SceneProject* saved = mainScene();
+    ASSERT_NE(saved, nullptr);
+    ASSERT_NE(saved->scene, nullptr);
+    const uint32_t id = saved->id;
+    ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
+    project->prepareScriptBuild();
+    const std::map<std::string, std::string> expected = cooked();
+    const std::string enemy = "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb";
+    const std::string wheel = "prefabs/f0f0f0f0f0f0f0f0f0f0f0f0f0f00002.jpfb";
+    ASSERT_TRUE(expected.count(enemy) && expected.count(wheel));
+
+    std::error_code ec;
+    fs::remove_all(abs(".jasperengine/cooked"), ec);
+    project->markGeneratedSourcesDirty();
+    const OneNodeAStep budget;
+    bool changed = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    do {
+        project->updateGeneratedSources();
+        std::this_thread::yield();
+        if (!changed && fs::exists(abs(cookedScene(id)))) {
+            changed = true;
+            Prefab* asset = project->getPrefab("prefabs/Wheel.prefab");
+            ASSERT_NE(asset, nullptr);
+            ASSERT_NE(asset->registry, nullptr);
+            ASSERT_NE(asset->root, NULL_ENTITY);
+            asset->registry->getComponent<Transform>(asset->root).scale = Vector3(7, 7, 7);
+            asset->isModified = true;
+        }
+    } while (!fs::exists(abs(".jasperengine/cooked/" + enemy)) && project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+    ASSERT_TRUE(changed);
+    ASSERT_TRUE(fs::exists(abs(".jasperengine/cooked/" + enemy)));
+    ASSERT_FALSE(fs::exists(abs(".jasperengine/cooked/" + wheel))) << "the pass is between the two";
+    ASSERT_NE(text(".jasperengine/cooked/" + enemy), expected.at(enemy)) << "Enemy's file holds Wheel's change";
+    project->endProjectSession();
+    const std::map<std::string, std::string> after = cooked();
+    for (const auto& [file, bytes] : expected) {
+        ASSERT_TRUE(after.count(file)) << file;
+        EXPECT_TRUE(after.at(file) == bytes) << file << " holds the nested prefab's unsaved change";
+    }
+}
+
 // The same when the change is undone after the cook: the prefab is not modified any more, the cooked files
 // still hold it
 TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksAnUndonePrefabChangeAsSaved) {
