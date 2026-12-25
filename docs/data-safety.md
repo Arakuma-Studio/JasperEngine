@@ -32,8 +32,9 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   **Reload** or **Keep Mine**. Save As to another file goes on. Play runs such a scene from memory and
   leaves it modified (`play` start's `not_saved`, why `changed_on_disk`).
 - **Nor is a file that holds a scene's edits beside it**: a navigation grid (`.navgrid`), Vertex Colors
-  (`.vcolors`) or a voxel volume (`.voxelvolume`). One with unsaved edits that another program changed is
-  asked about in the same bar, by its name. Until the answer it is not written, by a save of the scene or by
+  (`.vcolors`), a voxel volume (`.voxelvolume`) or a terrain map (`terrain_maps/terrain_edit_*.png`). One with
+  unsaved edits that another program changed is asked about in the same bar, by its name. A terrain map without
+  them is read again at once. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
 - **Read-only files are not written over.** Git LFS and Perforce lock files by making them

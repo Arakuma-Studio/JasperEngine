@@ -8,6 +8,7 @@
 #include "terrain/TerrainMapPersistence.h"
 #include "util/TerrainMapUtils.h"
 
+#include <algorithm>
 #include <cstdlib>
 
 using namespace jasperengine;
@@ -116,13 +117,25 @@ void editor::EditorTerrainStore::afterEdit(){
     }
 }
 
+void editor::EditorTerrainStore::beforeEdit(MapId map){
+    if (!project || component().world || std::find(noted.begin(), noted.end(), map) != noted.end()){
+        return;
+    }
+    noted.push_back(map);
+    if (Texture* texture = terrainMapTexture(component(), map)){
+        TerrainMapPersistence::get().beforeEdit(project, *texture);
+    }
+}
+
 WriteResult editor::EditorTerrainStore::write(MapId map, TexelRect rect, std::span<const float> in){
+    beforeEdit(map);
     const WriteResult result = TerrainComponentStore::write(map, rect, in);
     afterEdit();
     return result;
 }
 
 WriteResult editor::EditorTerrainStore::writeBytes(MapId map, TexelRect rect, std::span<const uint8_t> in){
+    beforeEdit(map);
     const WriteResult result = TerrainComponentStore::writeBytes(map, rect, in);
     afterEdit();
     return result;

@@ -33,6 +33,10 @@ namespace jasperengine::editor{
         // A steady clock's seconds: what the forms without a time below read
         static double clockSeconds();
 
+        // Before an edit of the map. The first one keeps the pixels as they were loaded, by which a
+        // change another program made to the file is told (#1637)
+        void beforeEdit(Project* project, Texture& texture);
+
         // A map without a file has nothing to write
         void markDirty(Project* project, Texture& texture);
         void markDirty(Project* project, Texture& texture, double nowSeconds);
@@ -49,6 +53,15 @@ namespace jasperengine::editor{
 
         // Hands this map over and waits for its write (absolute path)
         void flushPath(const std::string& absolutePath);
+        // The map has edits its file does not (absolute path)
+        bool hasEdits(const std::string& absolutePath) const;
+        // Drops the edits of the map: it takes its file
+        void forget(const std::string& absolutePath);
+        // No scene shows the map any more: its edits reach the file, and what was known of the file goes.
+        // True when they could not, as another program had changed it: they are gone
+        bool release(const std::string& absolutePath);
+        // The project closes: the same for every map, said in the log
+        void endSession();
         // Hands every dirty map over, without waiting for the writes
         void handOverAll();
         // Hands every dirty map over and waits. False when a write failed: it stays with the writer
@@ -58,8 +71,8 @@ namespace jasperengine::editor{
         // engine's shutdown, when the write path's statics are gone
         void abandonAll();
 
-        // Whether the file may not hold every edit of the map: one waits, its write failed, or a stroke
-        // is in progress (absolute path)
+        // Whether the file may not hold every edit of the map: one waits (for its write, or for the user's
+        // answer), its write failed, or a stroke is in progress (absolute path)
         bool isUnwritten(const std::string& absolutePath) const;
         // How many maps wait for their debounce
         size_t pendingCount() const;

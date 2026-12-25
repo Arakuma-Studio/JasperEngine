@@ -12,12 +12,19 @@
 #include "terrain/TerrainMapPersistence.h"
 #include "terrain/TerrainSurface.h"
 #include "util/TerrainMapFileWriter.h"
+#include "asset/AssetFileWrite.h"
+#include "command/CommandHandle.h"
+#include "command/type/TerrainMapDeltaCmd.h"
+#include "pool/TexturePool.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <map>
+#include <set>
 #include <system_error>
 
 using namespace jasperengine;
@@ -190,7 +197,7 @@ bool editor::TerrainMapUtils::isScalarTarget(TerrainMapTarget target){
     return target != TerrainMapTarget::BlendMap;
 }
 
-bool editor::TerrainMapUtils::loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data){
+bool editor::TerrainMapUtils::loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data, bool toEdit){
     if (path.empty()){
         return false;
     }
@@ -201,7 +208,16 @@ bool editor::TerrainMapUtils::loadTextureDataFromPath(Project* project, const st
     // observe it (T1 R30).
     TerrainMapPersistence::get().flushPath(texturePath.string());
 
-    if (!data.loadTextureFromFile(texturePath.string().c_str())){
+    if (toEdit){
+        std::string bytes;
+        if (!assetio::readFile(texturePath, bytes) ||
+            !data.loadTextureFromFileData(texturePath.string().c_str(), reinterpret_cast<unsigned char*>(bytes.data()), static_cast<unsigned int>(bytes.size()))){
+            return false;
+        }
+        if (isEditableTexturePath(path) && !TerrainMapPersistence::get().hasEdits(texturePath.string())){
+            TerrainMapFileWriter::get().noteRead(texturePath.string(), {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()});
+        }
+    }else if (!data.loadTextureFromFile(texturePath.string().c_str())){
         return false;
     }
 
@@ -594,7 +610,7 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
 
     if (TerrainMapUtils::hasLoadedData(texture)){
         data = &texture.getData();
-    }else if (!path.empty() && loadTextureDataFromPath(project, path, fileData)){
+    }else if (!path.empty() && loadTextureDataFromPath(project, path, fileData, true)){
         data = &fileData;
         loadedFromFile = true;
     }else{
@@ -606,6 +622,10 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
     if (shouldConvert){
         std::vector<unsigned char> pixels = convertTexturePixels(*data, target);
         const std::string editablePath = needsEditableFile ? makeEditableTexturePath(project, sceneProject->id, entity, ref) : path;
+        // (the pixels read from the file above were noted there)
+        if (!needsEditableFile && !loadedFromFile){
+            TerrainMapPersistence::get().beforeEdit(project, texture);
+        }
         if (!setFileBackedTextureData(project, texture, editablePath, data->getWidth(), data->getHeight(), format, channels, pixels)){
             setOwnedTextureData(texture, makeEditableTextureId(sceneProject->id, entity, ref), data->getWidth(), data->getHeight(), format, channels, pixels);
         }
@@ -614,4 +634,132 @@ bool editor::TerrainMapUtils::ensureEditableMap(Project* project, SceneProject* 
     }
 
     return true;
+}
+
+static void forEachTerrainMap(SceneProject& sceneProject, const std::function<void(Entity, const editor::TerrainMapRef&, Texture&)>& visit){
+    if (!sceneProject.scene){
+        return;
+    }
+    auto terrains = sceneProject.scene->getComponentArray<TerrainComponent>();
+    for (size_t i = 0; i < terrains->size(); i++){
+        TerrainComponent& terrain = terrains->getComponentFromIndex(i);
+        const Entity entity = terrains->getEntity(i);
+        auto map = [&](const editor::TerrainMapRef& ref){
+            Texture* texture = editor::TerrainMapUtils::findTexture(terrain, ref);
+            if (texture && !texture->getPath(0).empty()) visit(entity, ref, *texture);
+        };
+        map(editor::TerrainMapRef(editor::TerrainMapTarget::HeightMap));
+        map(editor::TerrainMapRef(editor::TerrainMapTarget::HoleMap));
+        for (size_t layer = 0; layer < terrain.blendMaps.size(); layer++) map(editor::TerrainMapRef(editor::TerrainMapTarget::BlendMap, static_cast<int>(layer)));
+        for (size_t layer = 0; layer < terrain.foliageLayers.size(); layer++) map(editor::TerrainMapRef(editor::TerrainMapTarget::DensityMap, static_cast<int>(layer)));
+    }
+}
+
+void editor::eachEditedTerrainMap(Project& project, SceneProject& sceneProject,
+                                  const std::function<void(const fs::path&, const EditedAssetFiles::AsRead&)>& visit){
+    std::set<std::string> seen;
+    forEachTerrainMap(sceneProject, [&](Entity, const TerrainMapRef&, Texture& texture){
+        const fs::path file = project.resolveAssetPath(texture.getPath(0));
+        if (!TerrainMapPersistence::get().hasEdits(file.string()) || !seen.insert(file.string()).second) return;
+        visit(file, TerrainMapFileWriter::get().asRead(file.string()));
+    });
+}
+
+void editor::noteTerrainMapFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes){
+    const std::string path = project.resolveAssetPath(assetPath).string();
+    if (TerrainMapPersistence::get().hasEdits(path)) TerrainMapFileWriter::get().noteFile(path, bytes);
+}
+
+// The terrains showing the file take its pixels; the map's edits and their undo steps go
+static bool takeTerrainMapFile(Project& project, const fs::path& file){
+    std::string bytes;
+    bool read = assetio::readFile(file, bytes);
+    const std::span<const uint8_t> content(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+    std::map<std::string, std::shared_ptr<std::array<TextureData, 6>>> decoded;
+    std::map<SceneProject*, std::vector<std::pair<Entity, editor::TerrainMapRef>>> shown;
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()){
+        forEachTerrainMap(*sceneProject, [&](Entity entity, const editor::TerrainMapRef& ref, Texture& texture){
+            // (one not loaded yet reads the file as it is)
+            if (!read || project.resolveAssetPath(texture.getPath(0)) != file || !texture.hasData()) return;
+            shown[sceneProject].emplace_back(entity, ref);
+            std::shared_ptr<std::array<TextureData, 6>>& data = decoded[texture.getId()];
+            if (data) return;
+            try {
+                data = TextureDataPool::shareDecoded(TextureDataPool::decodeBytes(texture.getPath(0), content));
+            } catch (const std::exception&) {
+                // (half written, say: told below)
+            }
+            read = read && data && data->at(0).getData();
+        });
+    }
+    if (!read){
+        Out::error("Terrain map \"%s\" could not be read again: the terrain keeps the map it shows.", FileUtils::pathToGenericUtf8(file).c_str());
+        return false;
+    }
+    TerrainMapPersistence::get().forget(file.string());
+    if (shown.empty()) return true;
+    TerrainMapFileWriter::get().noteFile(file.string(), content);
+    for (const auto& [id, data] : decoded){
+        TextureDataPool::replace(id, data);
+        // stale, rebuilt in place by the next getRender() with the new pixels
+        TexturePool::invalidate(id);
+    }
+    for (const auto& [sceneProject, maps] : shown){
+        for (const auto& [entity, ref] : maps) editor::TerrainMapUtils::refresh(sceneProject, entity, ref);
+        sceneProject->needUpdateRender = true;
+        CommandHistory* history = CommandHandle::find(sceneProject->id);
+        if (!history) continue;
+        history->dropSteps([&file](Command& command){
+            const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command);
+            if (!delta) return false;
+            const std::vector<Command::Touched> touched = delta->touchedPaths(false);
+            return std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one){ return one.path == file; });
+        });
+    }
+    return true;
+}
+
+bool editor::reloadTerrainMapFile(Project& project, const std::string& assetPath){
+    const fs::path file = project.resolveAssetPath(assetPath);
+    return !TerrainMapPersistence::get().hasEdits(file.string()) || takeTerrainMapFile(project, file);
+}
+
+std::map<fs::path, std::string> editor::terrainMapsOnlyIn(Project& project, SceneProject& sceneProject){
+    std::map<fs::path, std::string> maps;
+    forEachTerrainMap(sceneProject, [&](Entity, const TerrainMapRef&, Texture& texture){
+        maps[project.resolveAssetPath(texture.getPath(0))] = texture.getId();
+    });
+    if (maps.empty()) return maps;
+    for (SceneProject* other : project.getScenesAndPrefabStages()){
+        if (other == &sceneProject) continue;
+        forEachTerrainMap(*other, [&](Entity, const TerrainMapRef&, Texture& texture){ maps.erase(project.resolveAssetPath(texture.getPath(0))); });
+    }
+    return maps;
+}
+
+void editor::releaseTerrainMaps(const std::map<fs::path, std::string>& maps){
+    TerrainMapPersistence& persistence = TerrainMapPersistence::get();
+    for (const auto& [file, id] : maps){
+        const bool lost = persistence.release(file.string());
+        // (a write that failed is tried again, and these pixels are the only copy)
+        if (persistence.hasEdits(file.string())) continue;
+        // the pixels too: nobody follows the file now, and the scene opened again shows it as it is then
+        TextureDataPool::remove(id);
+        TexturePool::invalidate(id);
+        if (!lost) continue;
+        Out::warning("The unsaved strokes of terrain map \"%s\" went with its scene: another program had changed the file, which was not written over.",
+                     FileUtils::pathToGenericUtf8(file).c_str());
+    }
+}
+
+bool editor::terrainMapFileChanged(Project& project, const fs::path& changed){
+    const fs::path file = project.resolveAssetPath(project.normalizeToAssetsRelative(changed));
+    TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
+    if (TerrainMapPersistence::get().hasEdits(file.string())){
+        EditedAssetFiles::get().askIfChanged(file, writer.asRead(file.string()));
+        return true;
+    }
+    std::string bytes;
+    if (!assetio::readFile(file, bytes) || writer.isKnownFile(file.string(), {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()})) return true;
+    return takeTerrainMapFile(project, file);
 }

@@ -4,15 +4,16 @@
 #include "TerrainMapPersistence.h"
 #include "component/TerrainComponent.h"
 
+#include "Out.h"
 #include "Project.h"
 #include "pool/TextureDataPool.h"
 #include "util/SafeWrite.h"
 #include "util/TerrainMapFileWriter.h"
+#include "util/TerrainMapUtils.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldFiles.h"
 #endif
 
-#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <utility>
@@ -26,6 +27,30 @@ editor::TerrainMapPersistence& editor::TerrainMapPersistence::get(){
 
 double editor::TerrainMapPersistence::clockSeconds(){
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void editor::TerrainMapPersistence::beforeEdit(Project* project, Texture& texture){
+    const std::string relativePath = texture.getPath(0);
+    if (!project || project->getProjectPath().empty() || relativePath.empty()){
+        return;
+    }
+    const std::string path = project->resolveAssetPath(relativePath).string();
+    TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
+    if (dirtyMaps.count(path) || writer.knowsFile(path)){
+        return;
+    }
+    if (!TerrainMapUtils::hasLoadedData(texture)){
+        return;
+    }
+    TerrainMapFileWriter::LoadedMap map;
+    map.assetPath = relativePath;
+    TextureData& data = texture.getData();
+    const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
+    map.width = data.getWidth();
+    map.height = data.getHeight();
+    map.channels = data.getChannels();
+    map.pixels.assign(pixels, pixels + data.getSize());
+    writer.noteLoaded(path, std::move(map));
 }
 
 void editor::TerrainMapPersistence::markDirty(Project* project, Texture& texture){
@@ -99,6 +124,32 @@ void editor::TerrainMapPersistence::flushPath(const std::string& absolutePath){
     TerrainMapFileWriter::get().flushPath(absolutePath);
 }
 
+bool editor::TerrainMapPersistence::hasEdits(const std::string& absolutePath) const{
+    return dirtyMaps.count(absolutePath) || TerrainMapFileWriter::get().holds(absolutePath);
+}
+
+void editor::TerrainMapPersistence::forget(const std::string& absolutePath){
+    dirtyMaps.erase(absolutePath);
+    TerrainMapFileWriter::get().forget(absolutePath);
+}
+
+bool editor::TerrainMapPersistence::release(const std::string& absolutePath){
+    // (one handed over is waited for too: the writer forgets no file it is about to write)
+    if (hasEdits(absolutePath)){
+        flushPath(absolutePath);
+    }
+    return TerrainMapFileWriter::get().release(absolutePath);
+}
+
+void editor::TerrainMapPersistence::endSession(){
+    handOverAll();
+    TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
+    writer.flushAll();
+    for (const std::string& path : writer.releaseAll()){
+        Out::warning("The unsaved strokes of terrain map \"%s\" went with the project: another program had changed the file, which was not written over.", path.c_str());
+    }
+}
+
 void editor::TerrainMapPersistence::handOverAll(){
     for (const auto& [path, dirty] : dirtyMaps){
         handOver(path, dirty);
@@ -126,11 +177,7 @@ void editor::TerrainMapPersistence::abandonAll(){
 }
 
 bool editor::TerrainMapPersistence::isUnwritten(const std::string& absolutePath) const{
-    if (strokes > 0 || dirtyMaps.count(absolutePath) > 0){
-        return true;
-    }
-    const std::vector<std::string> failed = failedPaths();
-    return std::find(failed.begin(), failed.end(), absolutePath) != failed.end();
+    return strokes > 0 || hasEdits(absolutePath);
 }
 
 size_t editor::TerrainMapPersistence::pendingCount() const{

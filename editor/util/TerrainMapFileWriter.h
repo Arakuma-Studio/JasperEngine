@@ -5,12 +5,16 @@
 
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "asset/EditedAssetFiles.h"
 #include "jobs/JobSystem.h"
 
 namespace jasperengine::editor {
@@ -29,6 +33,10 @@ namespace jasperengine::editor {
 // the next restart. A flush that retries and fails again still returns — the job
 // simply stays queued for the next flush.
 //
+// A file another program changed since the editor read or wrote it is not written over
+// (EditedAssetFiles, #1637): its pixels wait in refusedJobs for the user's answer, which is no
+// failed write and is not retried by a flush.
+//
 // Lives in the editor utility layer (not in any feature/UI module) so the terrain
 // editor and the AI terrain capability can share one coordinated write queue.
 class TerrainMapFileWriter {
@@ -40,6 +48,37 @@ public:
     // beneath it (util/SafeWrite.h: no link on the way followed)
     void enqueue(const std::filesystem::path& path, int width, int height, int channels, int bytesPerChannel, std::vector<unsigned char> pixels,
                  const std::filesystem::path& root = {});
+
+    // A map as the editor loaded it, kept from its first edit to its first write: until then its
+    // file has no known hash, and the file is as read when it still decodes to these pixels
+    struct LoadedMap {
+        std::string assetPath;
+        int width = 0;
+        int height = 0;
+        int channels = 0;
+        std::vector<unsigned char> pixels;
+    };
+    // Whether a change of the path's file can be told already
+    bool knowsFile(const std::string& path);
+    void noteLoaded(const std::string& path, LoadedMap map);
+    // The map's edits count as made on these bytes of its file (Keep Mine); a refused write is queued again
+    void noteFile(const std::string& path, std::span<const uint8_t> bytes);
+    // The bytes the map's pixels were read from just now, for a map edited right after (a conversion)
+    void noteRead(const std::string& path, std::span<const uint8_t> bytes);
+    // The map takes its file: what waits to be written goes, with what was known of the file
+    void forget(const std::string& path);
+    // No scene shows the map any more: what was known of its file goes, as the map is loaded again when
+    // it is wanted. True when edits the user had not answered for went with it
+    bool release(const std::string& path);
+    // The project's session ends: release() of every map. The paths whose edits went
+    std::vector<std::string> releaseAll();
+    // Pixels of this path are queued, being written, refused or failed
+    bool holds(const std::string& path);
+    // The file's bytes are those the editor last read or wrote (false: not known either)
+    bool isKnownFile(const std::string& path, std::span<const uint8_t> bytes);
+    // Whether a file's bytes are the ones the edits of the path were made on (false when nothing is
+    // known of a file that is there: it is not written over). Any thread
+    EditedAssetFiles::AsRead asRead(const std::string& path);
 
     // Blocks until a pending write for this path (if any) has been attempted;
     // previously failed writes get one retry first.
@@ -74,11 +113,12 @@ private:
 
     TerrainMapFileWriter() = default;
 
-    static bool writeJob(const std::string& path, const Job& job);
+    EditedAssetFiles::Written writeJob(const std::string& path, const Job& job);
     void startWorkerLocked();
     void retryFailedLocked(const std::string& path);
     // Writes the queued jobs until none is left, unless another thread is writing them (false)
     bool drainLocked(std::unique_lock<std::mutex>& lock);
+    bool releaseLocked(const std::string& path);
     // the drain job's body
     void run();
 
@@ -86,6 +126,12 @@ private:
     std::condition_variable condition;
     std::map<std::string, Job> jobs;
     std::map<std::string, Job> failedJobs;
+    // another program changed their files: they wait for noteFile or forget
+    std::map<std::string, Job> refusedJobs;
+    // hashContent64 of each file as last read or written, and of the write under way
+    std::map<std::string, uint64_t> fileHashes;
+    std::map<std::string, uint64_t> writingHashes;
+    std::map<std::string, std::shared_ptr<const LoadedMap>> loadedMaps;
     std::string writingPath;
     // a thread is in drainLocked's loop
     bool draining = false;

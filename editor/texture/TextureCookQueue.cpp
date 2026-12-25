@@ -18,6 +18,7 @@
 #include "terrain/TerrainMapPersistence.h"
 #include "texture/CookedTextures.h"
 #include "util/AssetDatabase.h"
+#include "util/TerrainMapUtils.h"
 #include "util/TestJobHold.h"
 
 #include "stb_image.h"
@@ -1403,6 +1404,10 @@ void TextureCookQueue::readTerrainMapAgain(const std::string& assetPath){
     TerrainMapPersistence& maps = TerrainMapPersistence::get();
     maps.flushPath(file);
     if (maps.isUnwritten(file))
+        return;
+    // another program's version is taken as the watcher takes it: known from now on, without the steps of
+    // the one that went. What is left below is the same file read with other import settings
+    if (!terrainMapFileChanged(*project, file))
         return;
     for (const std::string& id : TextureDataPool::findIdsUsingFile(absoluteOf(assetPath).string())){
         TextureSource source;

@@ -119,6 +119,7 @@
 #include "window/TerrainEditWindow.h"
 #include "terrain/TerrainMapPersistence.h"
 #include "util/TerrainMapFileWriter.h"
+#include "util/TerrainMapUtils.h"
 
 #include <cctype>
 #include <cmath>
@@ -7637,6 +7638,9 @@ void editor::Project::deleteSceneProject(SceneProject* sceneProject){
         if (auto meshSystem = sceneProject->scene->getSystem<MeshSystem>())
             meshSystem->cancelAsyncModelLoads();
     }
+    std::map<fs::path, std::string> terrainMaps;
+    // (a clone whose decode failed goes on its worker: it was never edited)
+    if (sceneProject->scene && !destroying && jobs::isMainThread()) terrainMaps = terrainMapsOnlyIn(*this, *sceneProject);
 
     if (sceneProject->sceneRender)
         delete sceneProject->sceneRender;
@@ -7645,6 +7649,7 @@ void editor::Project::deleteSceneProject(SceneProject* sceneProject){
 
     sceneProject->sceneRender = nullptr;
     sceneProject->scene = nullptr;
+    releaseTerrainMaps(terrainMaps);
     // the pose rigs and animation builds of its models, now that their model data is freed
     pose::PoseRigCache::shared().prune();
     pose::PoseBuildCache::shared().prune();
@@ -7760,6 +7765,8 @@ void editor::Project::resetConfigs() {
 
         // vertex colors' queued writes land, and their live values and remap issues go (V1 R8)
         releaseVertexColorFiles();
+        // and what is known of the terrain maps' files: the next project reads its own
+        TerrainMapPersistence::get().endSession();
         EditedAssetFiles::get().clear();
 
         deleteScenes();

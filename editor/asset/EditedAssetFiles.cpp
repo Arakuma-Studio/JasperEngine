@@ -10,6 +10,7 @@
 #include "navigation/NavigationEditor.h"
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
+#include "util/TerrainMapUtils.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "voxel/VoxelAssetFile.h"
 
@@ -36,6 +37,7 @@ namespace {
         NavigationEditor::eachEditedGridFile(project, sceneProject, visit);
         eachEditedVoxelFile(project, sceneProject, visit);
         eachEditedVertexColorFile(project, sceneProject, visit);
+        eachEditedTerrainMap(project, sceneProject, visit);
     }
 
 }
@@ -144,6 +146,7 @@ void EditedAssetFiles::keepMine(Project& project, const fs::path& file) {
         NavigationEditor::noteGridFile(project, assetPath, bytesOf(onDisk));
         noteVoxelVolumeFile(project, assetPath, bytesOf(onDisk));
         noteVertexColorFile(project, assetPath, bytesOf(onDisk));
+        noteTerrainMapFile(project, assetPath, bytesOf(onDisk));
     }
     answered(editedFileKey(file));
 }
@@ -156,8 +159,10 @@ void EditedAssetFiles::keepMine(Project& project, SceneProject& sceneProject) {
 
 void EditedAssetFiles::reload(Project& project, const fs::path& file) {
     const std::string key = editedFileKey(file);
-    answered(key);
     const std::string assetPath = project.normalizeToAssetsRelative(file).generic_string();
+    // (one that does not read now keeps its edits, and the question)
+    if (!reloadTerrainMapFile(project, assetPath)) return;
+    answered(key);
     NavigationEditor::get().reloadGridFile(project, assetPath);
     reloadVoxelVolumeFile(project, assetPath);
     reloadVertexColorFile(project, assetPath);
