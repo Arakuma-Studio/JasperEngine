@@ -651,7 +651,6 @@ def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch"
     else:
         env.pop("JASPER_UI_PROBE", None)
     env.update(heap_check_env(env))
-    env.update(llvmpipe_guard_env(env))
     env.update(extra_env or {})
     _empty_compile_home(env)
     return cmd + args, env, scratch.root
@@ -840,22 +839,8 @@ def heap_check_env(env: dict[str, str]) -> dict[str, str]:
             "LD_PRELOAD": " ".join(p for p in (HEAP_CHECK_PRELOAD, env.get("LD_PRELOAD", "")) if p)}
 
 
-# what the guard writes to stderr each time it waits (docker/llvmpipe-guard/guard.c)
+# what the llvmpipe guard writes to stderr each time it waits (tools/llvmpipe-guard.sh loads it)
 LLVMPIPE_GUARD_LINE = "[llvmpipe guard] waited"
-
-
-def llvmpipe_guard_env(env: dict[str, str]) -> dict[str, str]:
-    """LD_PRELOAD of an editor with the images' guard against llvmpipe freeing a fence another of its
-    threads still uses (#1634, docker/llvmpipe-guard/guard.c), added to what `env` already has. Empty when
-    JASPER_LLVMPIPE_GUARD is: outside the images, and for a sanitizer build (tools/build.sh), whose runtime
-    must load first. The dynamic loader only warns about a library it cannot find: a missing one fails here."""
-    guard = env.get("JASPER_LLVMPIPE_GUARD", "")
-    if not guard:
-        return {}
-    if not os.access(guard, os.R_OK):
-        raise HarnessError(f"no llvmpipe guard at {guard} (JASPER_LLVMPIPE_GUARD)")
-    loaded = env.get("LD_PRELOAD", "").split()
-    return {} if guard in loaded else {"LD_PRELOAD": " ".join([*loaded, guard])}
 
 
 def graphics_record() -> list[str]:

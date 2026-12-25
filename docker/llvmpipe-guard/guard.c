@@ -14,10 +14,15 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <threads.h>
 #include <unistd.h>
+
+static atomic_long waits;
+// for scenes.c, which draws until there are some
+long llvmpipeGuardWaits(void) { return waits; }
 
 static int calledByMesa(const void* caller) {
     Dl_info info;
@@ -33,6 +38,7 @@ static void waitForHolder(pthread_mutex_t* mutex, const void* caller) {
     if (mutex->__data.__owner == gettid() || !calledByMesa(caller)) return;
     pthread_mutex_lock(mutex);
     pthread_mutex_unlock(mutex);
+    waits++;
     // (one write, so lines of several processes do not mix)
     dprintf(STDERR_FILENO, "[llvmpipe guard] waited for a mutex the driver was about to free (#1634)\n");
 }

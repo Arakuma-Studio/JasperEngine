@@ -63,7 +63,7 @@ RUN wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-ht
     && rm -rf /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu \
     && uv --version
 
-# tools/with-xvfb.sh and tools/mcp/harness.py preload it
+# tools/llvmpipe-guard.sh preloads it
 COPY --from=llvmpipe-guard /usr/local/lib/jasper-llvmpipe-guard.so /usr/local/lib/
 ENV JASPER_LLVMPIPE_GUARD=/usr/local/lib/jasper-llvmpipe-guard.so
 

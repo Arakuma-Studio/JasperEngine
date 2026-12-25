@@ -1,8 +1,10 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// check.sh's program: draws into two targets in turn, which gives llvmpipe a scene, and so a fence,
-// for each draw. scenes <seconds> [own]: "own" also destroys a mutex another of its threads holds.
+// install.sh's program: draws into two targets in turn, which gives llvmpipe a scene, and so a fence,
+// for each draw. scenes <seconds> [held | waited | own]: "held" stops at the first mutex destroyed while
+// held (probe.c), "waited" once the guard has waited some times; "own" also destroys a mutex another of
+// its threads holds.
 
 #define _GNU_SOURCE
 #define GL_GLEXT_PROTOTYPES
@@ -38,8 +40,16 @@ static void* holdOwn(void* unused) {
     return unused;
 }
 
+// a counter of the preloaded libraries, -1 without its library
+static long counter(const char* name) {
+    long (*read)(void) = (long (*)(void))dlsym(RTLD_DEFAULT, name);
+    return read ? read() : -1;
+}
+
 int main(int argc, char** argv) {
     const double seconds = argc > 1 ? atof(argv[1]) : 5;
+    const char* mode = argc > 2 ? argv[2] : "";
+    const int untilHeld = !strcmp(mode, "held"), untilWaited = !strcmp(mode, "waited");
     PFNEGLGETPLATFORMDISPLAYEXTPROC getDisplay = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
     EGLDisplay display = getDisplay ? getDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL) : EGL_NO_DISPLAY;
     const EGLint version[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3, EGL_NONE};
@@ -80,10 +90,11 @@ int main(int argc, char** argv) {
         const int i = rand() % 256;
         free(blocks[i]);
         blocks[i] = malloc(64 + rand() % 2048);
+        if ((untilHeld && counter("probeHeld") > 0) || (untilWaited && counter("llvmpipeGuardWaits") >= 20)) break;
     }
     glFinish();
 
-    if (argc > 2 && !strcmp(argv[2], "own")) {
+    if (!strcmp(mode, "own")) {
         pthread_t holder;
         pthread_create(&holder, NULL, holdOwn, NULL);
         while (pthread_mutex_trylock(&own) == 0) {
@@ -93,9 +104,7 @@ int main(int argc, char** argv) {
         pthread_mutex_destroy(&own);
         puts("own mutex destroyed while held");
     }
-    long (*destroyed)(void) = (long (*)(void))dlsym(RTLD_DEFAULT, "probeDestroyed");
-    long (*held)(void) = (long (*)(void))dlsym(RTLD_DEFAULT, "probeHeld");
-    printf("scenes=%ld destroyed=%ld held=%ld\n", scenes, destroyed ? destroyed() : -1, held ? held() : -1);
+    printf("scenes=%ld destroyed=%ld held=%ld\n", scenes, counter("probeDestroyed"), counter("probeHeld"));
     // (the holder of `own` never ends)
     fflush(stdout);
     _exit(0);

@@ -248,8 +248,7 @@ docker run --rm ${CPU_FLAGS[@]+"${CPU_FLAGS[@]}"} \
 
         Xvfb :99 -screen 0 1600x900x24 > /dev/null 2>&1 &
         export DISPLAY=:99
-        # the image's guard against llvmpipe freeing a fence another of its threads still uses (#1634)
-        [[ -z "${JASPER_LLVMPIPE_GUARD:-}" ]] || export LD_PRELOAD="$JASPER_LLVMPIPE_GUARD"
+        . /src/tools/llvmpipe-guard.sh
         sleep 1
 
         # run <name> <log> <seconds...> <command...>: start, wait, require it still runs,

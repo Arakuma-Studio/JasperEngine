@@ -1,10 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// check.sh's other preloaded library, loaded after the guard. It holds a drawing thread back between
-// the fence's broadcast and the release of its mutex, where the system seldom stops one by itself, and
-// counts the mutexes that are destroyed while held. PROBE_OWN=1: the test's own held mutex, which the
-// guard must leave alone, is among them.
+// The library install.sh preloads after the guard. It holds a drawing thread back between the fence's
+// broadcast and the release of its mutex, where the system seldom stops one by itself, and counts the
+// mutexes that are destroyed while held (scenes.c's own one too, `scenes <seconds> own`).
 
 #define _GNU_SOURCE
 #include <dlfcn.h>

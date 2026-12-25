@@ -4,5 +4,8 @@
 # --keep, --split-seconds N, --plan FILE, files... The harness's packages are pinned in tools/mcp/requirements.txt.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# every editor and player the tests start inherits it
+# shellcheck source=../llvmpipe-guard.sh
+. "$HERE/../llvmpipe-guard.sh"
 UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
 exec "$UV" run --quiet --no-project --with-requirements "$HERE/requirements.txt" python "$HERE/run_tests.py" "$@"

@@ -114,20 +114,24 @@ class Xvfb:
         self.process = None
         if os.environ.get("DISPLAY"):
             return self
-        # The helper reports a free display once ready and keeps it until we close stdin.
-        self.process = subprocess.Popen([REPO / "tools/with-xvfb.sh", "sh", "-c", 'echo "$DISPLAY"; cat >/dev/null'],
+        # The helper reports a free display once ready and keeps it until we close stdin. The players need
+        # what it preloads too (tools/llvmpipe-guard.sh).
+        self.process = subprocess.Popen([REPO / "tools/with-xvfb.sh", "sh", "-c", 'echo "$DISPLAY"; echo "$LD_PRELOAD"; cat >/dev/null'],
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         display = self.process.stdout.readline().strip()
         if not display:
             self.process.communicate()
             raise Failure(f"with-xvfb.sh gave no display (exit {self.process.returncode})")
         os.environ["DISPLAY"] = display
+        self.preload = os.environ.get("LD_PRELOAD", "")
+        os.environ["LD_PRELOAD"] = self.process.stdout.readline().strip()
         return self
 
     def __exit__(self, *exc):
         if self.process:
             self.process.communicate()
             os.environ.pop("DISPLAY", None)
+            os.environ["LD_PRELOAD"] = self.preload
 
 
 def editor_env(players: Path) -> dict:

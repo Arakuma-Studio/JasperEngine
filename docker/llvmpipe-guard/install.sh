@@ -17,15 +17,16 @@ export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=4
 value() { local n; n="$(sed -n "s/.*$2=\([0-9]*\).*/\1/p" <<< "$1" | tail -1)"; echo "${n:--1}"; }
 fail() { echo "llvmpipe guard: $1" >&2; exit 1; }
 
+# Both draw until they have met the race, up to 2 minutes: how often a scene does depends on the machine.
 # without the guard: the probe sees fences destroyed while held. The damaged heap may end the program
 # before it prints: that is the bug too
 status=0
-bare="$(LD_PRELOAD="$work/probe.so" "$work/scenes" 5 2>&1)" || status=$?
+bare="$(LD_PRELOAD="$work/probe.so" "$work/scenes" 120 held 2>&1)" || status=$?
 echo "without the guard: exit $status, $bare"
 (( status >= 128 || $(value "$bare" held) > 0 )) \
     || fail "this Mesa freed no fence while it was held: if it has the fix of #1634, the guard can go; if not, probe.c no longer meets the race"
 # with it: none, and the guard says it waited
-guarded="$(LD_PRELOAD="$guard $work/probe.so" "$work/scenes" 5 2>"$work/err")" || fail "the program failed with the guard: $guarded $(tail -3 "$work/err")"
+guarded="$(LD_PRELOAD="$guard $work/probe.so" "$work/scenes" 120 waited 2>"$work/err")" || fail "the program failed with the guard: $guarded $(tail -3 "$work/err")"
 waited="$(grep -c '^\[llvmpipe guard\]' "$work/err" || true)"
 echo "with the guard: $guarded, waited $waited times"
 [[ "$(value "$guarded" held)" == 0 ]] || fail "a fence was still freed while held"

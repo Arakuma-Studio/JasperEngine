@@ -188,7 +188,7 @@ RUN wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-ht
 
 # The test runs' guard against a race in Mesa's software drivers that damages the heap (#1634;
 # docker/llvmpipe-guard/guard.c says what it does). install.sh fails the image when it does not work
-# with this Mesa. tools/with-xvfb.sh and tools/mcp/harness.py preload it. A layer of its own, last.
+# with this Mesa. tools/llvmpipe-guard.sh preloads it. A layer of its own, last.
 COPY llvmpipe-guard /tmp/llvmpipe-guard
 RUN /tmp/llvmpipe-guard/install.sh /usr/local/lib/jasper-llvmpipe-guard.so && rm -rf /tmp/llvmpipe-guard
 ENV JASPER_LLVMPIPE_GUARD=/usr/local/lib/jasper-llvmpipe-guard.so

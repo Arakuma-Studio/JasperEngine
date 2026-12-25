@@ -796,7 +796,8 @@ its tests plus 2 to 3 s for its editor inside its first test, not the 20 s of `s
   drawing threads is still releasing its mutex. The thread then writes into freed memory, and the program
   dies later, anywhere: a `malloc` abort, a segfault. Mesa 23.2.1 to 26.0.0 have it. The linux and runtime
   images carry a small library (`docker/llvmpipe-guard/guard.c`, `JASPER_LLVMPIPE_GUARD`) that makes the
-  driver wait for that thread. `tools/with-xvfb.sh`, `tools/mcp/harness.py` and `tools/smoke-test.sh` preload it;
+  driver wait for that thread. `tools/llvmpipe-guard.sh` preloads it, for what draws in them
+  (`tools/with-xvfb.sh`, the MCP tests, the smoke tests, the upgrade check, the player CLI test);
   nothing of it ships. It is not in sanitizer runs, whose runtime must load first, so one of those can
   still die of the race. Each wait prints `[llvmpipe guard] waited ...` to stderr, and the MCP harness a count per
   test. It catches no crash and leaves the engine's own mutexes alone. The image's build runs
