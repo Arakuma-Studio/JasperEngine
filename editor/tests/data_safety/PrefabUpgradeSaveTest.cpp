@@ -515,6 +515,17 @@ TEST_F(EditedPrefabFileChanged, ASaveRefusedForLostValuesNamesItToo) {
     EXPECT_EQ(text(ENEMY), theirs);
 }
 
+// Nor do the values its own file lost hide it (#1639)
+TEST_F(EditedPrefabFileChanged, ItsOwnLostValuesDoNotHideIt) {
+    LoadIssue lost;
+    lost.fate = LoadIssueFate::Dropped;
+    enemy().loadReport.issues.push_back(lost);
+    EXPECT_EQ(project->savePrefabToDisk(ENEMY), SaveResult::RefusedDegraded);
+    EXPECT_TRUE(asks());
+    EXPECT_EQ(project->getRefusedPrefabFileSaves(), 1u);
+    EXPECT_EQ(text(ENEMY), theirs);
+}
+
 // The user's answers to the questions the bar asks
 class AnsweringHost : public EditorHost {
 public:
@@ -630,6 +641,22 @@ TEST_P(PrefabStageFileChanged, ARefusedSaveThenKeepMineWritesOverTheFile) {
     EXPECT_EQ(text(ENEMY), theirs) << "the next save writes";
     EXPECT_TRUE(project->savePrefabStage(id()));
     expectMine();
+}
+
+// An agent's allow_data_loss accepts both, so the save refused before it names both (#1639)
+TEST_P(PrefabStageFileChanged, ASaveRefusedForLostValuesAsksToo) {
+    LoadIssue lost;
+    lost.fate = LoadIssueFate::Dropped;
+    project->getPrefab(ENEMY)->loadReport.issues.push_back(lost);
+    const uint64_t refusals = project->getRefusedChangedSaves();
+    SaveResult outcome = SaveResult::Failed;
+    EXPECT_FALSE(project->saveSceneNow(id(), {}, nullptr, DegradedSavePolicy::Refuse, &outcome));
+    EXPECT_TRUE(bar.hasExternalChange(id()));
+    EXPECT_GT(project->getRefusedChangedSaves(), refusals);
+    EXPECT_EQ(text(ENEMY), theirs);
+    // (an asset without edits of its own took their file, which loads completely)
+    EXPECT_EQ(project->isPrefabStageDegraded(id()), GetParam());
+    EXPECT_EQ(outcome, GetParam() ? SaveResult::RefusedDegraded : SaveResult::Failed);
 }
 
 // The bar of a scene behind the stage asks for the prefab's edit: its answer is the stage's too

@@ -732,6 +732,8 @@ void saveProjectTool(const CallPtr& call) {
     Json refused;
     std::string error;
     if (!saveEverything(ctx, sceneDir, true, saved, error, policy, &refused)) {
+        // the next call may accept the loss in all of them at once: it hears of each now
+        if (!allowDataLoss) project->refuseFilesSaveAllWritesOver();
         Json data = refused.is_object() ? refused : Json::object();
         data["unsaved"] = unsavedState(ctx);
         call->fail(refused.is_object() ? error + " Pass allow_data_loss=true to write anyway." : error, data);
@@ -740,6 +742,7 @@ void saveProjectTool(const CallPtr& call) {
     const LoadReport& projectReport = project->getProjectLoadReport();
     if (projectReport.dropped() > 0) {
         if (!allowDataLoss) {
+            project->refuseFilesSaveAllWritesOver();
             Json data = degradedDocumentError("project.yaml", projectReport);
             data["saved"] = saved;
             call->fail("project.yaml did not load completely (" + std::to_string(projectReport.dropped()) +

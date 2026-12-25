@@ -410,6 +410,26 @@ TEST(ProjectSaveTest, AnotherProgramsProjectFileIsNotWrittenOver) {
     EXPECT_NE(dir.read("project.yaml").find("name: mine"), std::string::npos);
 }
 
+// The values the file lost as it was read do not hide that: the answer to both is one (#1639)
+TEST(ProjectSaveTest, ARefusalForLostValuesNamesAnotherProgramsChangeToo) {
+    jasperengine::editor::test::ensureEngine();
+    jasperengine::test::TempDir dir;
+    fs::create_directories(dir.path() / "assets");
+    dir.write("project.yaml", "formatVersion: 999\nname: mine\nassetsDir: assets\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    ASSERT_GT(project.getProjectLoadReport().dropped(), 0u) << "a newer format";
+
+    const std::string theirs = "formatVersion: 999\nname: theirs\nassetsDir: assets\n";
+    dir.write("project.yaml", theirs);
+    SaveResult outcome = SaveResult::Failed;
+    EXPECT_FALSE(project.saveProjectFile(DegradedSavePolicy::Refuse, &outcome));
+    EXPECT_EQ(outcome, SaveResult::RefusedDegraded);
+    EXPECT_EQ(project.getRefusedProjectFileSaves(), 1u);
+    EXPECT_EQ(dir.read("project.yaml"), theirs);
+}
+
 // ... and it does not keep the scenes from their files: Save All writes every modified one
 TEST(ProjectSaveTest, SaveAllWritesTheScenesBesideAnotherProgramsProjectFile) {
     jasperengine::editor::test::ensureEngine();

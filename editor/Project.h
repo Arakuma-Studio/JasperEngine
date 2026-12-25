@@ -1874,6 +1874,10 @@ namespace jasperengine::editor{
         // The files a Save Anyway writes over without a question (the scene's, those above and its prefabs
         // with changes): whether another program changed one. Each is asked about in the bar
         bool refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject);
+        // project.yaml on disk is another program's: the bar asks about it
+        bool refuseReplacedProjectFile();
+        // The same for the file of an open prefab stage
+        bool refuseReplacedPrefabStage(uint32_t sceneId);
         // A prefab with unsaved changes whose file another program wrote: the bar asks about it
         bool refuseReplacedPrefabFile(const std::filesystem::path& filepath);
         // `path` is the scene's own file (Save As writes another)
@@ -3137,6 +3141,9 @@ namespace jasperengine::editor{
         bool isProjectFileReplaced() const;
         // the saves of project.yaml that left it alone for that, so far (an MCP call says that one of its did)
         uint64_t getRefusedProjectFileSaves() const { return refusedProjectFileSaves; }
+        // Asks about every file a save of all unsaved documents and project.yaml would write over, for a
+        // refusal whose way out (save_project allow_data_loss) accepts them together
+        void refuseFilesSaveAllWritesOver();
         // Keep Mine: the next save writes over project.yaml as it is on disk now
         void keepProjectFile();
         // Per-user editor state (.jasperengine/user/workspace.yaml), never project.yaml
@@ -4356,6 +4363,8 @@ namespace jasperengine::editor{
         bool savePrefabStage(uint32_t sceneId, DegradedSavePolicy policy = DegradedSavePolicy::Refuse);
         // The stage's asset has dropped load issues: its saves are gated, Auto Save is paused
         bool isPrefabStageDegraded(uint32_t sceneId) const;
+        // That, for a save that is refused for it: a change of another program in the file is asked about too
+        bool refuseDegradedPrefabStage(uint32_t sceneId);
         bool isPrefabStage(uint32_t sceneId) const;
         // Inside Prefab Mode every edit is an edit of the asset, not an instance override
         bool isEditingPrefabAsset(const SceneProject* sceneProject) const;

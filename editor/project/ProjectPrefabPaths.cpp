@@ -946,6 +946,10 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
     if (prefabSaveScopeDepth > 0 && prefabSaveScopePolicy == DegradedSavePolicy::SaveAnyway) {
         policy = DegradedSavePolicy::SaveAnyway;
     }
+    // Another program wrote the file since this session read or wrote it: this save does not replace
+    // what the user has not seen (a file that is gone is written again). Looked at first: the answer to
+    // the lost values (allow_data_loss) writes over both, so a refusal names both
+    const bool replaced = policy == DegradedSavePolicy::Refuse && refuseReplacedPrefabFile(filepath);
     if (prefab->loadReport.dropped() > 0 && policy == DegradedSavePolicy::Refuse) {
         if (prefabSaveScopeDepth > 0 &&
                 std::find(refusedPrefabSaves.begin(), refusedPrefabSaves.end(), filepath) == refusedPrefabSaves.end()) {
@@ -955,9 +959,7 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
                      "this editor could not read.", filepath.generic_string().c_str(), prefab->loadReport.dropped());
         return SaveResult::RefusedDegraded;
     }
-    // another program wrote the file since this session read or wrote it: this save does not replace
-    // what the user has not seen (a file that is gone is written again)
-    if (policy == DegradedSavePolicy::Refuse && refuseReplacedPrefabFile(filepath)) {
+    if (replaced) {
         return SaveResult::Failed;
     }
     if (prefab->registry && editor::getEditorHost().isMainThread()) {
