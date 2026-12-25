@@ -146,7 +146,7 @@ std::vector<TileCoord> MemoryTileAccess::takeChanged() {
 
 // ------------------------------------------------------------------ TiledMapStore
 
-TiledMapStore::TiledMapStore(const WorldLattice& lattice, const WorldMaps& maps, TileAccess& access, TiledStoreOptions options)
+TiledMapStore::TiledMapStore(const WorldLattice& lattice, WorldMaps& maps, TileAccess& access, TiledStoreOptions options)
     : worldLattice(lattice), worldMaps(maps), access(&access), storeOptions(options) {}
 
 TiledMapStore::MapGeometry TiledMapStore::geometry(MapId map) const {

@@ -102,7 +102,8 @@ namespace jasperengine::terraincore {
 
     class JASPERENGINE_API TiledMapStore final : public TerrainMapStore {
     public:
-        TiledMapStore(const WorldLattice& lattice, const WorldMaps& maps, TileAccess& access, TiledStoreOptions options = {});
+        // `maps` stays the owner's and outlives the store: a map made here is one of the world's
+        TiledMapStore(const WorldLattice& lattice, WorldMaps& maps, TileAccess& access, TiledStoreOptions options = {});
 
         const WorldLattice& lattice() const { return worldLattice; }
         const WorldMaps& maps() const { return worldMaps; }
@@ -175,7 +176,7 @@ namespace jasperengine::terraincore {
         void markDirty(MapId map, TexelRect rect);
 
         WorldLattice worldLattice;
-        WorldMaps worldMaps;
+        WorldMaps& worldMaps;
         TileAccess* access;
         TiledStoreOptions storeOptions;
         std::vector<std::pair<MapId, TexelRect>> dirty;

@@ -195,7 +195,8 @@ namespace {
         }
 
         // R3: a gutter where no tile is repeats the border, as the world keeps it
-        terraincore::TiledMapStore store(lattice, mapsOf(source), access);
+        terraincore::WorldMaps maps = mapsOf(source);
+        terraincore::TiledMapStore store(lattice, maps, access);
         for (const terraincore::TileCoord& coord : coords) store.syncGutters(coord);
         for (const terraincore::TileCoord& coord : coords) {
             std::shared_ptr<terraincore::WorldTile> tile = access.writable(coord);
