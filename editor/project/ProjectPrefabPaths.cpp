@@ -325,6 +325,7 @@ void editor::Project::applyAssetChanges(const std::vector<AssetDatabase::Change>
         if (change.type == AssetDatabase::Change::Type::Removed) {
             convertPrefabInstancesToMissing(change.path);
             prefabFileCache.erase(projectPath / change.path);
+            shaderKeyPreviews.scenes.erase(change.path);
         }
     }
     for (const AssetDatabase::Change& change : changes) {

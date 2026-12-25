@@ -56,6 +56,13 @@ auto-sync reads (the watcher's journal, behind the same barrier); the auto-sync 
   scripts' prefab properties and C++ scripts) is kept by the file's size and time; the registry
   the keys read of it (linked `.material` files applied) by its serial and the serials of every
   `.material` file.
+- The instances the keys read of the build's Prefab Variants and prefabs holding others are kept
+  between saves (`Project::ShaderKeyPreviews`, #1456). All are made again when a file changed (scenes,
+  C++ sources and `project.yaml` aside: a preview reads the settings in memory, which count), a GUID
+  leads elsewhere (`AssetDatabase::getPlacesVersion`), or a prefab in memory changed, was undone, read
+  again or unloaded; one goes at once with its prefab, all with the project. None is kept where the
+  list cannot vouch for a file. A save asks the watcher once for all its shader keys
+  (`ProjectFileList::Hold`).
 
 ## 3. The cooked scenes
 
@@ -108,6 +115,8 @@ about a millisecond each. The asset database's walks run on workers.
   (the watcher stopped, a new index), and no walk was made.
 - `ProjectFileListShaderKeys.ClosedScenesReadTogetherAsOneByOne`: the closed scenes' keys read in
   one pass equal those read a scene per call.
+- `ShaderKeyPreviews.EachChangeOfWhatTheyAreMadeFromGivesTheListAFreshSaveDoes`: after each such
+  change the keys equal those of previews made afresh.
 - `ProjectCookPassTest.AScenePerFrameWritesWhatOneFrameDid`: the pass writes the files the script
   build's cook writes, the selected scene first; a cancelled pass's rest is cooked by the script
   build.

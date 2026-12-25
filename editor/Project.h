@@ -1011,6 +1011,8 @@ namespace jasperengine::editor{
     struct PlaySessionTestAccess;
     // editor/tests/project/ProjectPrefabMaterialsTest.cpp: Play's prefab templates
     struct PrefabMaterialsTestAccess;
+    // editor/tests/project/SceneShaderKeysTest.cpp: the previews kept between saves
+    struct ShaderKeyPreviewsTestAccess;
     // What a Play start saved of the open modified scenes, and what it played unsaved (#598)
     struct PlaySaveReport {
         struct Unsaved {
@@ -1076,6 +1078,7 @@ namespace jasperengine::editor{
     class Project{
         friend struct PlaySessionTestAccess;
         friend struct PrefabMaterialsTestAccess;
+        friend struct ShaderKeyPreviewsTestAccess;
         friend struct ModelReloadTestAccess;
     private:
 
@@ -2026,7 +2029,10 @@ namespace jasperengine::editor{
         // What a cook of a scene from its file reads, as one number: equal numbers, equal cooked files.
         // 0 when that cannot be told (the file list not vouched for, Excluded Folders, an assets or Lua
         // folder outside the project). Main thread
-        uint64_t cookInputs();
+        uint64_t cookInputs() const;
+        // The part of it that is no prefab's state in memory: the project's files but those `leftOut`
+        // takes, `database` (a version of the asset database) and the Project Settings, saved or not
+        uint64_t projectInputs(const std::function<bool(const std::string&)>& leftOut, uint64_t database) const;
         // cookInputs() when prepareScriptBuild last cooked each open scene (by scene id) and the build's
         // prefabs: equal now, their cooked files are current (#1489). A write of such a file by anything
         // else drops its entry. Of this session alone: the first script build cooks every open scene
@@ -2133,6 +2139,30 @@ namespace jasperengine::editor{
         };
         mutable std::map<std::string, std::shared_ptr<ShaderKeyPrefabFile>> shaderKeyPrefabFiles;
         uint64_t materialFilesKey() const;
+        // The instances the shader keys read of the build's Prefab Variants and prefabs holding others
+        // (gatherShaderKeyPrefabs), kept between saves: making them again was a third of a large scene's
+        // save call (#1456). All go when anything they were made from may have changed: a wrong shader
+        // list is worse than a slow save. Main thread
+        struct ShaderKeyPreviews {
+            // A prefab that was loaded when they were made
+            struct LoadedPrefab {
+                std::string sha1;
+                // which load of it, when it held more than its file (0: as its file)
+                uint64_t changedLoad = 0;
+                uint64_t modifiedSets = 0;
+                uint64_t contentVersion = 0;
+                // loaded before the previews were (else they loaded it, from its file as it was then)
+                bool before = false;
+            };
+            uint64_t inputs = 0;   // shaderKeyPreviewInputs()
+            std::map<std::filesystem::path, LoadedPrefab> prefabs;
+            // (shared: who gathered them reads them on after a later gathering drops them)
+            std::map<std::filesystem::path, std::shared_ptr<Scene>> scenes;
+        };
+        mutable ShaderKeyPreviews shaderKeyPreviews;
+        uint64_t shaderKeyPreviewInputs() const;
+        bool shaderKeyPreviewsCurrent(uint64_t inputs) const;
+        static ShaderKeyPreviews::LoadedPrefab stampShaderKeyPrefab(const Prefab& prefab);
         const std::map<std::string, std::pair<uint64_t, std::string>>& projectScriptTexts() const;
         // the list answers on the main thread; another thread (an export's) walks and reads
         bool usesProjectFileList() const;

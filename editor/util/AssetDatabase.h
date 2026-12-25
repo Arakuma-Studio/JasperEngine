@@ -225,6 +225,10 @@ namespace jasperengine::editor {
 
         // Bumped by every change; listeners (Missing Assets, the dependency index) compare it
         uint64_t getVersion() const;
+        // Bumped by the changes of which assets there are, where, and of the GUIDs and sub-assets that
+        // lead to them: equal, every GUID resolves as it did. An asset's file written again where it is
+        // (every scene save) leaves it
+        uint64_t getPlacesVersion() const;
 
         // ---- queries (string GUIDs: the prefab code's form)
 
@@ -334,6 +338,7 @@ namespace jasperengine::editor {
         std::filesystem::path assetsDir;
         bool caseInsensitive = false;
         std::atomic<uint64_t> version{0};
+        std::atomic<uint64_t> placesVersion{0};
         // the metas open()'s walk found, while it reads identities (no existence check each)
         const std::unordered_set<std::string>* walkMetas = nullptr;
         // the atomic-write temporaries the last open() walked past (takeTemporaryFiles)

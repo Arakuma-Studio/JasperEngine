@@ -723,6 +723,7 @@ void editor::AssetDatabase::installLinks(std::shared_ptr<const LinkTable> table)
     if (same) return;
     std::atomic_store(&links, std::move(table));
     version++;
+    placesVersion++;
 }
 
 void editor::AssetDatabase::renameInLinks(const std::string& oldRelative, const std::string& newRelative) {
@@ -1299,6 +1300,15 @@ void editor::AssetDatabase::statFile(const std::string& relative, fs::file_time_
 void editor::AssetDatabase::insert(Entry entry) {
     const std::string k = relativeKeyOf(entry.path);
     auto old = byPath.find(k);
+    const auto owner = byGuid.find(entry.guid);
+    const auto sameSubAsset = [](const SubAsset& a, const SubAsset& b) {
+        return a.guid == b.guid && a.key == b.key && a.name == b.name && a.kind == b.kind;
+    };
+    const bool stays = old != byPath.end() && owner != byGuid.end() && owner->second == k && old->second.path == entry.path &&
+                       old->second.type == entry.type && old->second.guid == entry.guid && old->second.formerGuids == entry.formerGuids &&
+                       std::equal(old->second.subAssets.begin(), old->second.subAssets.end(), entry.subAssets.begin(), entry.subAssets.end(),
+                                  sameSubAsset);
+    if (!stays) placesVersion++;
     if (old != byPath.end()) {
         auto guidIt = byGuid.find(old->second.guid);
         if (guidIt != byGuid.end() && guidIt->second == k) {
@@ -1328,9 +1338,12 @@ void editor::AssetDatabase::erase(const std::string& relative) {
     byPath.erase(it);
     readOnlyLinked.erase(k);
     version++;
+    placesVersion++;
 }
 
 void editor::AssetDatabase::reindexRedirects() {
+    const auto formerBefore = std::move(byFormer);
+    const auto subAssetBefore = std::move(bySubAsset);
     byFormer.clear();
     bySubAsset.clear();
     conflicts.clear();
@@ -1352,6 +1365,7 @@ void editor::AssetDatabase::reindexRedirects() {
             conflict.guid.str().c_str(), conflict.livePath.c_str(), conflict.formerOwnerPath.c_str(), conflict.livePath.c_str());
     }
     version++;
+    if (byFormer != formerBefore || bySubAsset != subAssetBefore) placesVersion++;
 }
 
 void editor::AssetDatabase::indexRedirectsOf(const std::string& relative) {
@@ -1368,6 +1382,7 @@ void editor::AssetDatabase::indexRedirectsOf(const std::string& relative) {
         bySubAsset[sub.guid] = {it->first, sub.key};
     }
     version++;
+    placesVersion++;
 }
 
 bool editor::AssetDatabase::guidInUse(const Guid& guid) const {
@@ -2563,6 +2578,7 @@ void editor::AssetDatabase::close() {
     readOnlyLinked.clear();
     warnedReadOnly.clear();
     version++;
+    placesVersion++;
 }
 
 bool editor::AssetDatabase::isOpen() const {
@@ -2572,6 +2588,10 @@ bool editor::AssetDatabase::isOpen() const {
 
 uint64_t editor::AssetDatabase::getVersion() const {
     return version.load();
+}
+
+uint64_t editor::AssetDatabase::getPlacesVersion() const {
+    return placesVersion.load();
 }
 
 // ==================================================================== refresh
@@ -2803,6 +2823,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         }
         it = byPath.erase(it);
         version++;
+        placesVersion++;
         dirty = true;
     }
     if (!gone.empty()) {
@@ -3221,6 +3242,7 @@ bool editor::AssetDatabase::removeOrphanMeta(const std::string& metaPath, const 
     orphanLast.erase(relativeKeyOf(it->second.assetPath));
     orphans.erase(it);
     version++;
+    placesVersion++;
     requestCacheSave();
     return true;
 }

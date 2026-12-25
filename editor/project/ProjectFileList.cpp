@@ -128,6 +128,7 @@ void ProjectFileList::setProject(const fs::path& rootIn, const Walk& walkIn, con
 
 void ProjectFileList::clear() {
     valid = false;
+    heldAnswer = false;
     barrierTaken = false;
     entries.clear();
     checksOnly.clear();
@@ -312,6 +313,7 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
         sorted.clear();
         return sorted;
     }
+    if (holds > 0 && heldAnswer) return sorted;
     // the Excluded Folders decide what the walk keeps: a change (the setting, its undo, the MCP
     // tool, project.yaml reloaded) is read here, by every caller, not left to the next listing
     const uint64_t excludedVersion = ExcludedFolders::version();
@@ -347,5 +349,6 @@ const std::vector<std::string>& ProjectFileList::files(bool barrier) {
         for (const auto& [path, serial] : entries) sorted.push_back(path);
         sortedDirty = false;
     }
+    heldAnswer = holds > 0 && barrier;
     return sorted;
 }

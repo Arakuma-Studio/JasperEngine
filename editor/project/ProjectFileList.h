@@ -76,6 +76,19 @@ namespace jasperengine::editor {
         // The last files() came from the journal (or a walk it can follow from)
         bool vouched() const { return journalVouched; }
 
+        // While one lives, files() asks the watcher (or walks) once and answers every later call with
+        // that: for one pass of the main thread that asks many times and writes no project file, as a
+        // scene save's shader keys (18 calls). A change made meanwhile comes with the next pass
+        class Hold {
+        public:
+            explicit Hold(ProjectFileList* list): list(list) { if (list && list->holds++ == 0) list->heldAnswer = false; }
+            ~Hold() { if (list) list->holds--; }
+            Hold(const Hold&) = delete;
+            Hold& operator=(const Hold&) = delete;
+        private:
+            ProjectFileList* list;
+        };
+
         // ProjectChecks::findProjectFiles of the project (its rules: only watch::isExcludedName's and
         // Excluded folders left out), absolute and sorted: this list, the folders only it enters walked.
         // False when this list cannot answer (no journal, a link): the caller walks
@@ -103,6 +116,8 @@ namespace jasperengine::editor {
         bool linked = false;
         bool journalVouched = false;
         bool barrierTaken = false;
+        int holds = 0;
+        bool heldAnswer = false;   // files() answered since the hold began
         uint64_t barrierFrame = 0;
         uint64_t cursor = 0;
         uint64_t nextSerial = 1;

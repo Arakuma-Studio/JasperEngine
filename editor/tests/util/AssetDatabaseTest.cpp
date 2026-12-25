@@ -557,6 +557,45 @@ TEST_F(AssetDatabaseTest, RefreshSeesModifiedFiles){
     EXPECT_EQ(changes[0].guid, assetDatabaseGuidA);
 }
 
+// #1456: what is kept of GUIDs resolved lasts as long as the places version, which a scene's save leaves
+TEST_F(AssetDatabaseTest, ThePlacesVersionChangesWithWhatAGuidLeadsToAndNotWithAFilesContents){
+    project.write("a.prefab", prefab(assetDatabaseGuidA));
+    open();
+    uint64_t places = database.getPlacesVersion();
+    const auto moved = [&](){
+        const uint64_t before = places;
+        places = database.getPlacesVersion();
+        return places != before;
+    };
+    uint64_t version = database.getVersion();
+    project.write("a.prefab", prefab(assetDatabaseGuidA, "Written again"));
+    database.registerAsset("a.prefab", assetDatabaseGuidA);
+    EXPECT_NE(database.getVersion(), version);
+    EXPECT_FALSE(moved()) << "written by the editor";
+    version = database.getVersion();
+    project.write("a.prefab", prefab(assetDatabaseGuidA, "Written by another program"));
+    ASSERT_EQ(count(database.refresh(), AssetDatabaseChange::Type::Modified), 1u);
+    EXPECT_NE(database.getVersion(), version);
+    EXPECT_FALSE(moved()) << "written by another program";
+
+    project.write("b.prefab", prefab(assetDatabaseGuidB));
+    database.refresh();
+    EXPECT_TRUE(moved()) << "a file added";
+    std::filesystem::rename(project.file("b.prefab"), project.file("c.prefab"));
+    database.refresh();
+    EXPECT_TRUE(moved()) << "a file moved";
+    std::filesystem::remove(project.file("c.prefab"));
+    database.refresh();
+    EXPECT_TRUE(moved()) << "a file removed";
+    database.registerAsset("a.prefab", assetDatabaseGuidB);
+    EXPECT_TRUE(moved()) << "another GUID for the file";
+    project.write("a.prefab", "guid: " + assetDatabaseGuidB + "\nformerGuids: [" + assetDatabaseGuidA + "]\nname: Thing\nentities: []\n");
+    database.refresh();
+    EXPECT_TRUE(moved()) << "a former GUID leading to the file";
+    database.registerAsset("a.prefab", assetDatabaseGuidB);
+    EXPECT_FALSE(moved()) << "a file with a former GUID written again";
+}
+
 TEST_F(AssetDatabaseTest, RefreshPutsBackAGuidAnotherToolDropped){
     project.write("a.prefab", prefab(assetDatabaseGuidA));
     open();
