@@ -105,6 +105,7 @@ namespace jasperengine::editor::l10n {
         std::vector<std::string> languages() const;
         // the files this set is, as written: absolute path -> text
         std::map<std::filesystem::path, std::string> files() const;
+        std::vector<std::filesystem::path> paths() const;   // files() without their texts
         // per language the share of entries with a text (the source: 1)
         double coverage(const std::string& language) const;
         size_t missing(const std::string& language) const;

@@ -148,7 +148,7 @@ std::vector<Command::Touched> StringTableEditCmd::touchedPaths(bool) const {
 
 bool editor::l10n::commitSet(Project* project, const StringTableSet* before, const StringTableSet& after, const std::string& label, std::string* error,
                      const std::string& mergeKey) {
-    std::map<fs::path, std::string> old = before ? before->files() : std::map<fs::path, std::string>();
+    const std::vector<fs::path> old = before ? before->paths() : std::vector<fs::path>();
     const std::map<fs::path, std::string> now = after.files();
     std::vector<StringTableEditCmd::FileChange> changes;
     for (const auto& [path, text] : now) {
@@ -156,12 +156,11 @@ bool editor::l10n::commitSet(Project* project, const StringTableSet* before, con
         std::string disk;
         if (ProjectChecks::readFile(path, disk)) was = disk;
         if (was != text) changes.push_back({path, was, text});
-        old.erase(path);
     }
     // files of the old set the new one does not have (a removed language, a moved owner)
-    for (const auto& [path, text] : old) {
+    for (const fs::path& path : old) {
         std::string disk;
-        if (ProjectChecks::readFile(path, disk)) changes.push_back({path, disk, std::nullopt});
+        if (!now.count(path) && ProjectChecks::readFile(path, disk)) changes.push_back({path, disk, std::nullopt});
     }
     if (changes.empty()) return false;
     CommandHistory* history = project ? project->getProjectCommandHistory() : nullptr;
