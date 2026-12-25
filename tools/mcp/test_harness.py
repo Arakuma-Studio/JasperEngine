@@ -431,6 +431,11 @@ class GraphicsRecord(unittest.TestCase):
         for key in ("mesa", "renderer", "LP_NUM_THREADS", "cpus", "heap check"):
             self.assertIn(key, keys, lines)
 
+    def test_the_guard_only_when_it_is_loaded(self):
+        for preload, line in (("/libc_malloc_debug.so.0 /guard.so", "llvmpipe guard: /guard.so"), ("", "llvmpipe guard: not loaded")):
+            with unittest.mock.patch.dict(os.environ, {"JASPER_LLVMPIPE_GUARD": "/guard.so", "LD_PRELOAD": preload}):
+                self.assertIn(line, harness.graphics_record())
+
     def test_one_record_a_run(self):
         import run_tests
         tmp = Path(tempfile.mkdtemp(prefix="jasper-graphics-record-"))

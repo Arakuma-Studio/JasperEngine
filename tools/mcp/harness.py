@@ -884,8 +884,10 @@ def graphics_record() -> list[str]:
     heap = heap_check_env({})
     if heap:
         lines.append("heap check: " + " ".join(f"{k}={v}" for k, v in heap.items()))
-    if os.environ.get("JASPER_LLVMPIPE_GUARD"):
-        lines.append(f"llvmpipe guard: {os.environ['JASPER_LLVMPIPE_GUARD']}")
+    guard = os.environ.get("JASPER_LLVMPIPE_GUARD")
+    if guard:   # (tools/mcp/run-tests.sh preloads it, the harness itself does not)
+        loaded = guard in os.environ.get("LD_PRELOAD", "").replace(":", " ").split()
+        lines.append(f"llvmpipe guard: {guard if loaded else 'not loaded'}")
     return lines
 
 
