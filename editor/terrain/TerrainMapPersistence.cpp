@@ -8,6 +8,7 @@
 #include "pool/TextureDataPool.h"
 #include "util/SafeWrite.h"
 #include "util/TerrainMapFileWriter.h"
+#include "util/TerrainMapUtils.h"
 #if JASPERENGINE_TERRAIN_WORLD
 #include "terrainworld/TerrainWorldFiles.h"
 #endif
@@ -25,6 +26,31 @@ editor::TerrainMapPersistence& editor::TerrainMapPersistence::get(){
 
 double editor::TerrainMapPersistence::clockSeconds(){
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+void editor::TerrainMapPersistence::beforeEdit(Project* project, Texture& texture){
+    const std::string relativePath = texture.getPath(0);
+    if (!project || project->getProjectPath().empty() || relativePath.empty()){
+        return;
+    }
+    const std::string path = project->resolveAssetPath(relativePath).string();
+    TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
+    if (dirtyMaps.count(path) || writer.knowsFile(path)){
+        return;
+    }
+    TerrainMapFileWriter::LoadedMap map;
+    map.id = texture.getId();
+    // (no source: the map was made in memory, its first write makes the file)
+    if (!TextureDataPool::getSource(map.id, map.source) || !TerrainMapUtils::hasLoadedData(texture)){
+        return;
+    }
+    TextureData& data = texture.getData();
+    const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
+    map.width = data.getWidth();
+    map.height = data.getHeight();
+    map.channels = data.getChannels();
+    map.pixels.assign(pixels, pixels + data.getSize());
+    writer.noteLoaded(path, std::move(map));
 }
 
 void editor::TerrainMapPersistence::markDirty(Project* project, Texture& texture){
@@ -96,6 +122,15 @@ void editor::TerrainMapPersistence::flushPath(const std::string& absolutePath){
         dirtyMaps.erase(it);
     }
     TerrainMapFileWriter::get().flushPath(absolutePath);
+}
+
+bool editor::TerrainMapPersistence::hasEdits(const std::string& absolutePath) const{
+    return dirtyMaps.count(absolutePath) || TerrainMapFileWriter::get().holds(absolutePath);
+}
+
+void editor::TerrainMapPersistence::forget(const std::string& absolutePath){
+    dirtyMaps.erase(absolutePath);
+    TerrainMapFileWriter::get().forget(absolutePath);
 }
 
 void editor::TerrainMapPersistence::handOverAll(){

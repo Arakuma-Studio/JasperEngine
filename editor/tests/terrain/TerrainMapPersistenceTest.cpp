@@ -4,9 +4,15 @@
 // When an edited map reaches its file (T1 R29-R32; AC21, AC22)
 
 #include "TerrainProjectFixture.h"
+#include "Engine.h"
+#include "System.h"
 #include "component/TerrainComponent.h"
 
+#include "asset/EditedAssetFiles.h"
 #include "command/type/TerrainMapDeltaCmd.h"
+#include "io/AtomicFile.h"
+#include "reload/HotReloadService.h"
+#include "support/SystemTestAccess.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
 #include "window/TerrainEditWindow.h"
@@ -15,7 +21,11 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
+#include <memory>
+#include <set>
 #include <sstream>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace TerrainMapPersistenceTest_cpp {
@@ -102,6 +112,161 @@ TEST_F(TerrainMapPersistenceTest, UndoDoesNotEncode) {
 
     settleFiles();
     EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+}
+
+// relative asset paths are below the project's assets, as the editor's Platform says: a map is read again from its file
+class TerrainAssetsSystem : public System {
+public:
+    explicit TerrainAssetsSystem(std::string assets) : assets(std::move(assets)), previous(SystemTestAccess::swap(this)) {}
+    ~TerrainAssetsSystem() override { SystemTestAccess::swap(previous); }
+    std::string getAssetPath() override { return assets; }
+    int getScreenWidth() override { return 1280; }
+    int getScreenHeight() override { return 720; }
+private:
+    std::string assets;
+    System* previous;
+};
+
+// #1637: another program changed the map's file (a pull)
+class TerrainMapFileChangedTest : public TerrainMapPersistenceTest {
+protected:
+    std::string theirs;
+    std::unique_ptr<TerrainAssetsSystem> assetsSystem;
+
+    void SetUp() override {
+        TerrainMapPersistenceTest::SetUp();
+        assetsSystem = std::make_unique<TerrainAssetsSystem>(project->getAssetsPath().string());
+        commitEdit(2.0f);
+        settleFiles();
+        theirs = fileText(fileOf(HEIGHT_MAP));
+        ASSERT_NE(theirs, onDisk);
+        ASSERT_TRUE(history()->undo());
+        settleFiles();
+        ASSERT_EQ(fileText(fileOf(HEIGHT_MAP)), onDisk);
+        EditedAssetFiles::get().clear();
+    }
+    void TearDown() override {
+        TerrainMapPersistence::get().forget(fileOf(HEIGHT_MAP).string());
+        EditedAssetFiles::get().clear();
+        TerrainMapPersistenceTest::TearDown();
+        assetsSystem.reset();
+    }
+
+    void pull(const std::string& text) { jasperengine::test::TestTempDir::write(fileOf(HEIGHT_MAP), text); }
+    void watcherReports() {
+        HotReloadService& service = HotReloadService::get();
+        service.attach(*project);
+        service.apply(ChangeSet::fromPaths({fileOf(HEIGHT_MAP)}), ApplyOptions());
+        service.detach();
+    }
+    std::set<fs::path> waits() { return {fileOf(HEIGHT_MAP).lexically_normal()}; }
+    // the map as a new session has it: loaded from its file, nothing written yet
+    void loadAgain() {
+        Texture& texture = terrain().heightMap;
+        const std::string path = texture.getPath(0);
+        TerrainMapPersistence::get().forget(fileOf(HEIGHT_MAP).string());
+        const std::string id = texture.getId();
+        texture.destroy();
+        TextureDataPool::remove(id);
+        texture = Texture(path);
+        const bool wasAsync = Engine::isAsyncLoading();
+        Engine::setAsyncLoading(false);
+        const bool loaded = TerrainMapUtils::hasLoadedData(texture);
+        Engine::setAsyncLoading(wasAsync);
+        ASSERT_TRUE(loaded);
+        madeIds.push_back(texture.getId());
+    }
+};
+
+TEST_F(TerrainMapFileChangedTest, AMapWithoutUnsavedStrokesFollowsIt) {
+    commitEdit();
+    settleFiles();
+    pull(theirs);
+    watcherReports();
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    EXPECT_FALSE(history()->canUndo()) << "the steps of the map that went";
+
+    // the next stroke is made on it, and its write is nobody else's change
+    commitEdit(1.0f);
+    settleFiles();
+    EXPECT_NE(fileText(fileOf(HEIGHT_MAP)), theirs);
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    watcherReports();
+    EXPECT_TRUE(history()->canUndo());
+}
+
+TEST_F(TerrainMapFileChangedTest, AStrokeLeavesItAndAsks) {
+    pull(theirs);
+    commitEdit();
+    const std::vector<unsigned char> mine = bytesOf(HEIGHT_MAP);
+    settleFiles();
+    EXPECT_TRUE(fileText(fileOf(HEIGHT_MAP)) == theirs) << "the stroke's write";
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    EXPECT_EQ(files.waiting(), waits());
+    watcherReports();
+    EXPECT_EQ(bytesOf(HEIGHT_MAP), mine) << "the edits stay";
+    scene->isModified = true;
+    EXPECT_FALSE(project->saveSceneToPath(scene->id, project->getProjectPath() / scene->filepath)) << "the scene's save waits for the answer";
+    EXPECT_TRUE(fileText(fileOf(HEIGHT_MAP)) == theirs) << "the scene's save";
+    EXPECT_EQ(files.waiting(*project, *scene), waits());
+
+    // Keep Mine
+    files.keepMine(*project, fileOf(HEIGHT_MAP));
+    settleFiles();
+    EXPECT_EQ(decodedFile(), mine);
+    EXPECT_TRUE(files.waiting().empty());
+
+    // Reload
+    pull(theirs);
+    commitEdit(1.0f);
+    settleFiles();
+    ASSERT_EQ(files.waiting(), waits());
+    files.reload(*project, fileOf(HEIGHT_MAP));
+    settleFiles();
+    EXPECT_TRUE(files.waiting().empty());
+    EXPECT_TRUE(fileText(fileOf(HEIGHT_MAP)) == theirs);
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+}
+
+// Asked while the map's own write has just reached the file (a scene saved at that moment)
+TEST_F(TerrainMapFileChangedTest, TheEditorsOwnWriteIsNoChange) {
+    commitEdit();
+    const fs::path file = fileOf(HEIGHT_MAP);
+    fs::path temp;
+    int asked = 0;
+    bool changed = false;
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) -> std::error_code {
+        if (step == "write") temp = path;
+        if (step != "rename" || path.filename() != file.filename()) return {};
+        // the new file is in place, and the write has not returned yet
+        fs::copy_file(temp, file, fs::copy_options::overwrite_existing);
+        asked++;
+        changed = EditedAssetFiles::get().askIfChanged(file, TerrainMapFileWriter::get().asRead(file.string()));
+        return {};
+    });
+    settleFiles();
+    io::setAtomicFileFaultInjector(nullptr);
+    EXPECT_EQ(asked, 1);
+    EXPECT_FALSE(changed);
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+}
+
+// Nothing was written in this session yet: the file is compared with what was loaded
+TEST_F(TerrainMapFileChangedTest, TheFirstStrokeOfASessionAsksToo) {
+    ASSERT_NO_FATAL_FAILURE(loadAgain());
+    commitEdit();
+    settleFiles();
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP)) << "the file is as it was loaded: written";
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+
+    ASSERT_NO_FATAL_FAILURE(loadAgain());
+    pull(theirs);
+    commitEdit();
+    settleFiles();
+    EXPECT_TRUE(fileText(fileOf(HEIGHT_MAP)) == theirs);
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), waits());
 }
 
 // R29: no write during a stroke, however long it holds

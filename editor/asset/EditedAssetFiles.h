@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // The files beside a scene that hold what the editor edits in it: navigation grids (.navgrid), Vertex
-// Colors (.vcolors) and voxel volumes (.voxelvolume). One that another program changed since the
+// Colors (.vcolors), voxel volumes (.voxelvolume) and terrain maps (terrain_edit_*.png). One that another program changed since the
 // editor read or wrote it is not written over until the user chooses (#1632), as for the scene, its
 // prefabs and project.yaml: the write is refused, the edits stay in memory and the Scene view's bar asks.
 

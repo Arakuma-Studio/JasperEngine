@@ -29,7 +29,8 @@ namespace jasperengine::editor::reload {
     std::string kindOf(const std::filesystem::path& path);
     // project-relative, '/' separators
     std::string rel(Project& project, const std::filesystem::path& path);
-    // terrain_maps/terrain_edit_*.png: written from the editor's terrain, never reloaded
+    // terrain_maps/terrain_edit_*.png: written from the editor's terrain, reloaded only when
+    // another program changed them (terrainMapFileChanged)
     bool isEditorOwnedFile(const std::string& relativePath);
 
     // Textures (images, .svg): a new pool entry with the same settings, swapped in (R13)

@@ -21,6 +21,7 @@
 #include "project/ProjectFileList.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
+#include "util/TerrainMapUtils.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
 #include "tilemap/import/TilemapImportApply.h"
@@ -514,7 +515,8 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
     reload::reloadShaders(ctx, files(external, "shader"));
     std::vector<fs::path> textures;
     for (const fs::path& path : both("texture")) {
-        if (!reload::isEditorOwnedFile(relative(path))) textures.push_back(path);
+        if (reload::isEditorOwnedFile(relative(path))) terrainMapFileChanged(*project, path);
+        else textures.push_back(path);
     }
     reload::reloadTextures(ctx, textures);
     reload::reloadModels(ctx, files(external, "model"));

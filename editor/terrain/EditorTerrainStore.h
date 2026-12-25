@@ -53,6 +53,7 @@ namespace jasperengine::editor{
             std::vector<Sharer> others;
         };
 
+        void beforeEdit(terraincore::MapId map);
         void afterEdit();
         const std::vector<Sharer>& sharersOf(terraincore::MapId map);
 
@@ -62,6 +63,8 @@ namespace jasperengine::editor{
         std::shared_ptr<TerrainEditState> strokeState;
         std::vector<std::pair<terraincore::MapId, terraincore::TexelRect>> edits;
         std::vector<Sharing> sharing;
+        // the maps beforeEdit has seen
+        std::vector<terraincore::MapId> noted;
         bool keepsMaps = false;
     };
 
