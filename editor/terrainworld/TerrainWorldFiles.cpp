@@ -65,6 +65,21 @@ namespace {
         return true;
     }
 
+    // A map a tile holds is one of the world's, whatever manifest.yaml says: until #1647 one made in
+    // the editor (a first hole) never got there
+    void addTileMaps(std::span<const uint8_t> file, terraincore::WorldMaps& maps) {
+        terraincore::TileHeader header;
+        if (parseTileHeader(file, header) != terraincore::TileError::None) return;
+        for (const terraincore::TileSectionEntry& section : header.sections) {
+            const int count = static_cast<int>(std::min<uint32_t>(section.index, 63)) + 1;
+            if (section.id == terraincore::TILE_SECTION_HOLE) maps.hasHoles = true;
+            if (section.id == terraincore::TILE_SECTION_DENSITY) maps.densityMaps = std::max(maps.densityMaps, count);
+            if (section.id != terraincore::TILE_SECTION_BLEND || count > 3) continue;
+            // (what a made blend map is where a tile has none: no layer, opaque)
+            for (; maps.blendMaps < count; maps.blendMaps++) maps.blendFill[maps.blendMaps][3] = 1.0f;
+        }
+    }
+
     // the editor's runtimes of worlds that are files here, out of Play (Play never writes, R31)
     template<typename F>
     void forEachEditableWorld(F&& fn) {
@@ -158,13 +173,15 @@ bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore
         info.coord = tile;
         std::string bytes;
         terraincore::WorldTile data;
-        if (readWorldFile(folder / terrainWorldTileName(tile), bytes) &&
-            decodeTile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()), codec, data, only) == terraincore::TileError::None &&
-            !data.minMax.empty()) {
-            const terraincore::TileMinMax whole = tileNodeMinMax(data, manifest.lattice, manifest.lattice.tileLevel(), 0, 0);
-            info.minHeight = whole.min;
-            info.maxHeight = whole.max;
-            manifest.skirtDepth = std::max(manifest.skirtDepth, data.skirtDepth);
+        if (readWorldFile(folder / terrainWorldTileName(tile), bytes)) {
+            const std::span<const uint8_t> file(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+            if (decodeTile(file, codec, data, only) == terraincore::TileError::None && !data.minMax.empty()) {
+                const terraincore::TileMinMax whole = tileNodeMinMax(data, manifest.lattice, manifest.lattice.tileLevel(), 0, 0);
+                info.minHeight = whole.min;
+                info.maxHeight = whole.max;
+                manifest.skirtDepth = std::max(manifest.skirtDepth, data.skirtDepth);
+            }
+            addTileMaps(file, manifest.maps);
         }
         std::error_code ec;
         info.trees = fs::is_regular_file(folder / terrainWorldTreeName(tile), ec);

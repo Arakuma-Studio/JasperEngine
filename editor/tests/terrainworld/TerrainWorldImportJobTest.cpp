@@ -178,4 +178,38 @@ TEST_F(TerrainWorldImportJobTest, EditDuringTheJobRefusesTheSwap) {
     EXPECT_EQ(importFolderFiles(folder), edited);
 }
 
+// A map made in the editor (a World's first hole, its first painted layer) is one of the world's: the
+// renderer asks the world for holes, and so does whoever opens it again
+TEST_F(TerrainWorldImportJobTest, AMadeMapIsOneOfTheWorlds) {
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    ASSERT_FALSE(live->manifest().maps.hasHoles);
+    const MapId hole{MapKind::Hole, 0}, blend{MapKind::Blend, 0};
+    ASSERT_TRUE(live->store().createMap(hole, MapFormat(), 1.0f).ok);
+    ASSERT_TRUE(live->store().createMap(blend, MapFormat(), 0.0f).ok);
+    EXPECT_TRUE(live->manifest().maps.hasHoles) << "the hole is not drawn";
+    const TexelRect cut = live->store().tileRect(hole, TileCoord(0, 0)), painted = live->store().tileRect(blend, TileCoord(0, 0));
+    ASSERT_TRUE(live->store().writeBytes(hole, TexelRect{cut.x + 4, cut.y + 4, 2, 2}, std::vector<uint8_t>(4, 0)).ok);
+    ASSERT_TRUE(live->store().writeBytes(blend, TexelRect{painted.x + 4, painted.y + 4, 2, 2}, std::vector<uint8_t>(16, 200)).ok);
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+
+    std::string text = importFolderFiles(folder)["manifest.yaml"];
+    EXPECT_NE(text.find("hasHoles: true"), std::string::npos) << text;
+    EXPECT_NE(text.find("blendMaps: 1"), std::string::npos) << text;
+
+    // a world saved without them has the maps its tiles hold
+    for (const auto& [saved, lost] : {std::pair<std::string, std::string>{"hasHoles: true", "hasHoles: false"}, {"blendMaps: 1", "blendMaps: 0"}}) {
+        const size_t at = text.find(saved);
+        if (at != std::string::npos) text.replace(at, saved.size(), lost);
+    }
+    std::ofstream(folder / "manifest.yaml", std::ios::binary | std::ios::trunc) << text;
+    WorldManifest back;
+    std::string error;
+    ASSERT_TRUE(readWorldManifest(folder, back, error)) << error;
+    EXPECT_TRUE(back.maps.hasHoles);
+    EXPECT_EQ(back.maps.blendMaps, 1);
+    EXPECT_EQ(back.maps.densityMaps, 0);
+    EXPECT_EQ(back.maps.blendFill[0][3], 1.0f);
+}
+
 }  // namespace TerrainWorldImportJobTest_cpp
