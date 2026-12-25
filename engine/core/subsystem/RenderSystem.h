@@ -676,6 +676,23 @@ namespace jasperengine{
 		uint32_t draws = 0;                // its full-screen draws last frame (0 or 1)
 	};
 
+	// A submesh's vertex attribute flags (Submesh::hasNormal, ...) and hasNormalMap
+	struct SubmeshAttributeFlags {
+		bool hasTexCoord1 = false;
+		bool hasTexCoord2 = false;
+		bool hasNormal = false;
+		bool hasNormalMap = false;
+		bool hasTangent = false;
+		bool hasVertexColor3 = false;
+		bool hasVertexColor4 = false;
+		bool hasSkinning = false;
+		bool hasMorphTarget = false;
+		bool hasMorphNormal = false;
+		bool hasMorphTangent = false;
+
+		bool operator==(const SubmeshAttributeFlags&) const = default;
+	};
+
 	// What the shader variant of a submesh depends on in its mesh and GameObject
 	struct SubmeshShaderInputs {
 		// vertex attributes, see RenderSystem::scanSubmeshAttributes
@@ -4772,6 +4789,9 @@ namespace jasperengine{
 		// Sets the submesh's vertex attribute flags (hasTexCoord1, hasNormal, ...) from the
 		// buffers it draws from and its own attributes, and hasNormalMap from its material.
 		static void scanSubmeshAttributes(Submesh& submesh, const std::vector<const Buffer*>& buffers);
+		// what scanSubmeshAttributes sets, and what the submesh has now
+		static SubmeshAttributeFlags findSubmeshAttributes(const Submesh& submesh, const std::vector<const Buffer*>& buffers);
+		static SubmeshAttributeFlags getSubmeshAttributes(const Submesh& submesh);
 		static bool drawsInTransparentQueue(const MeshComponent& mesh, const std::string& sceneMeshShader);
 		// sceneMeshShader: the scene's default mesh shader (Scene::getDefaultMeshShader)
 		static SubmeshShaderInputs getSubmeshShaderInputs(const MeshComponent& mesh, const Submesh& submesh, const TerrainComponent* terrain, const InstancedMeshComponent* instmesh, bool mirror,

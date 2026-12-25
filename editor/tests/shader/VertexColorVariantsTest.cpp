@@ -101,6 +101,45 @@ TEST_F(VertexColorVariants, PaintedSubmeshesShipTheColourStreamVariant){
     EXPECT_EQ(paintedKeys, plainKeys + painted.size()) << "the plain variants stay (the component can be off at runtime)";
 }
 
+// A submesh the editor drew has its attribute flags, which the list reads in place (#1456); one never
+// drawn has none, one whose geometry changed since has old ones: the list is the same
+TEST_F(VertexColorVariants, TheListIsTheGeometrysWhateverFlagsTheSubmeshHas){
+    Scene scene;
+    Mesh quad(&scene);
+    buildQuad(scene, quad);
+    const auto list = [&scene]() {
+        ShaderVariantContent content;
+        content.registry = &scene;
+        content.entities = scene.getEntityList();
+        std::set<ShaderKey> keys;
+        ShaderVariantCollector::collectScene(&scene, content, {}, keys);
+        return keys;
+    };
+    MeshComponent& mesh = quad.getComponent<MeshComponent>();
+    Submesh& submesh = mesh.submeshes[0];
+    for (const bool painted : {false, true}){
+        SCOPED_TRACE(painted ? "with Vertex Colors" : "without Vertex Colors");
+        if (painted)
+            scene.addComponent<VertexColorsComponent>(quad.getEntity(), VertexColorsComponent());
+        for (const bool tiled : {false, true}){
+            SCOPED_TRACE(tiled ? "with Tiling" : "without Tiling");
+            submesh.textureRect = tiled ? Rect(0.0f, 0.0f, 2.0f, 2.0f) : Rect(0.0f, 0.0f, 1.0f, 1.0f);
+            submesh.hasTextureRect = tiled;
+            RenderSystem::scanSubmeshAttributes(submesh, {&mesh.buffer, &mesh.indices});
+            const std::set<ShaderKey> drawn = list();
+            ASSERT_FALSE(drawn.empty());
+            submesh.hasTextureRect = false;
+            submesh.hasNormal = false;
+            EXPECT_EQ(list(), drawn) << "never drawn";
+            submesh.hasTexCoord1 = true;
+            submesh.hasSkinning = true;
+            submesh.hasVertexColor4 = true;
+            EXPECT_EQ(list(), drawn) << "drawn with other geometry";
+            EXPECT_TRUE(submesh.hasSkinning) << "the scene's own is left alone";
+        }
+    }
+}
+
 namespace {
 
     // Both draw paths upload a prefix ending with this vec4. An offset change can
