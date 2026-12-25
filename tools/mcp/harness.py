@@ -839,6 +839,10 @@ def heap_check_env(env: dict[str, str]) -> dict[str, str]:
             "LD_PRELOAD": " ".join(p for p in (HEAP_CHECK_PRELOAD, env.get("LD_PRELOAD", "")) if p)}
 
 
+# what the llvmpipe guard writes to stderr each time it waits (tools/llvmpipe-guard.sh loads it)
+LLVMPIPE_GUARD_LINE = "[llvmpipe guard] waited"
+
+
 def graphics_record() -> list[str]:
     """What the editors render with, as "key: value" lines (tools/ci/mcp_shard.sh appends them to the
     shard's mcp-build-ids.txt, through JASPER_MCP_GRAPHICS_RECORD): the Mesa package, glxinfo's renderer
@@ -880,6 +884,10 @@ def graphics_record() -> list[str]:
     heap = heap_check_env({})
     if heap:
         lines.append("heap check: " + " ".join(f"{k}={v}" for k, v in heap.items()))
+    guard = os.environ.get("JASPER_LLVMPIPE_GUARD")
+    if guard:   # (tools/mcp/run-tests.sh preloads it, the harness itself does not)
+        loaded = guard in os.environ.get("LD_PRELOAD", "").replace(":", " ").split()
+        lines.append(f"llvmpipe guard: {guard if loaded else 'not loaded'}")
     return lines
 
 
@@ -1153,6 +1161,11 @@ class Editor:
             self._stderr_file.close()
             self._stderr_file = None
         if self.scratch:
+            waits = 0
+            with contextlib.suppress(OSError):
+                waits = self.scratch.stderr_log.read_text(errors="replace").count(LLVMPIPE_GUARD_LINE)
+            if waits:
+                print(f"[harness] the llvmpipe guard waited {waits} times in {label or 'an editor'} (#1634)")
             self.scratch.save_crash_reports(label, self.failed, self._closing_since)
             if self.failed and (not self._logs_saved or self.exit_crash):
                 self.scratch.save_failed_logs(label)

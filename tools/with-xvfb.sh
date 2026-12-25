@@ -48,6 +48,8 @@ if ! read -r -t "$TIMEOUT" -u 4 display || [[ ! "$display" =~ ^[0-9]+$ ]]; then
 fi
 exec 4<&-
 
+# shellcheck source=llvmpipe-guard.sh
+. "$(dirname "${BASH_SOURCE[0]}")/llvmpipe-guard.sh"
 status=0
 DISPLAY=":$display" "$@" || status=$?
 exit "$status"

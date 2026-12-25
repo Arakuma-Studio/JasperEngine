@@ -3,6 +3,19 @@
 # runtimes come from the build images (tools/build.sh linux, tools/build.sh players); here they
 # build games (jasperengine-editor build) and run them under Xvfb (Mesa software GL and Vulkan),
 # and the web build in Chrome's headless shell. The last layer proves there is no compiler.
+
+# The test runs' guard against a race in Mesa's software drivers that damages the heap (#1634;
+# docker/llvmpipe-guard/guard.c), built and tried here with this Ubuntu's Mesa: the image itself has no
+# compiler.
+FROM ubuntu:24.04 AS llvmpipe-guard
+ARG DEBIAN_FRONTEND=noninteractive
+COPY apt-retries.conf /etc/apt/apt.conf.d/80-retries
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc libc6-dev libegl-dev libgl-dev libegl1 libgl1 libegl-mesa0 libgl1-mesa-dri \
+    && rm -rf /var/lib/apt/lists/*
+COPY llvmpipe-guard /tmp/llvmpipe-guard
+RUN /tmp/llvmpipe-guard/install.sh /usr/local/lib/jasper-llvmpipe-guard.so
+
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -49,6 +62,10 @@ RUN wget --tries=5 --waitretry=10 --timeout=60 --retry-connrefused --retry-on-ht
     && install -m 0755 /tmp/uv-x86_64-unknown-linux-gnu/uv /tmp/uv-x86_64-unknown-linux-gnu/uvx /usr/local/bin/ \
     && rm -rf /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu \
     && uv --version
+
+# tools/llvmpipe-guard.sh preloads it
+COPY --from=llvmpipe-guard /usr/local/lib/jasper-llvmpipe-guard.so /usr/local/lib/
+ENV JASPER_LLVMPIPE_GUARD=/usr/local/lib/jasper-llvmpipe-guard.so
 
 # no compiler of any kind: a prebuilt build must not need one
 RUN for tool in cc c++ gcc g++ clang clang++ emcc cmake make ninja; do \
