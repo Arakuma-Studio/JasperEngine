@@ -2130,16 +2130,26 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     for (int c = 0; c < 3; c++)
         ASSERT_GT(before[c], 20) << "channel " << c;
     EXPECT_GE(batchedBefore, 6u);
-    // the frames after a change without the pane, the sprites and the outline (a change is over within two on
-    // GL; where its pipelines are made in the background, once all is loaded)
-    auto missing = [&](){
+    // the frames after a change without the pane, the sprites and the outline: watched until every object is
+    // loaded and nothing is still being created in the background, and 3 frames more, 10 at least
+    auto missing = [&](const std::string& change){
         std::array<int, 3> frames = {0, 0, 0};
-        for (int frame = 0; frame < 10 || (frame < 3000 && !renderSystem().isAllLoaded()); frame++){
+        int lastMissing = -1;
+        int frame = 0;
+        for (int settled = 0; frame < 3000 && (frame < 10 || settled < 3); frame++){
             GpuEnvironment::drawFrames(1);
             const std::array<int, 3> now = counts();
-            for (int c = 0; c < 3; c++)
-                frames[c] += now[c] < before[c] / 2;
+            for (int c = 0; c < 3; c++){
+                if (now[c] < before[c] / 2){
+                    frames[c]++;
+                    lastMissing = frame;
+                }
+            }
+            settled = renderSystem().isAllLoaded() && SystemRender::isGpuCreationIdle() ? settled + 1 : 0;
         }
+        std::printf("[atmosphere] %s: %d frames without the pane, %d without the sprites, %d without the outline; the last of them %d, watched %d\n",
+                    change.c_str(), frames[0], frames[1], frames[2], lastMissing, frame);
+        EXPECT_LT(frame, 3000) << change << " never settled";
         return frames;
     };
     auto drawsAll = [&](){
@@ -2148,9 +2158,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     };
     for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::OFF, AtmosphereQuality::HIGH, AtmosphereQuality::LOW}){
         Engine::setAtmosphereQuality(quality);
-        const std::array<int, 3> frames = missing();
-        std::printf("[atmosphere] to %s: %d frames without the pane, %d without the sprites, %d without the outline\n", AtmosphereTiers::getName(quality),
-                    frames[0], frames[1], frames[2]);
+        const std::array<int, 3> frames = missing(std::string("to ") + AtmosphereTiers::getName(quality));
         EXPECT_EQ(frames[0], 0) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(frames[1], 0) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(frames[2], 0) << AtmosphereTiers::getName(quality);
@@ -2166,9 +2174,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     ASSERT_TRUE(render());
     for (bool volumetric : {false, true}){
         fog.setVolumetric(volumetric);
-        const std::array<int, 3> frames = missing();
-        std::printf("[atmosphere] volumetric %d: %d frames without the pane, %d without the sprites, %d without the outline\n", (int)volumetric,
-                    frames[0], frames[1], frames[2]);
+        const std::array<int, 3> frames = missing(volumetric ? "volumetric on" : "volumetric off");
         EXPECT_EQ(frames[0], 0) << volumetric;
         EXPECT_EQ(frames[1], 0) << volumetric;
         if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){

@@ -36,7 +36,8 @@ namespace jasperengine { namespace test {
         static void resetView();
 
         // Engine::systemDraw until ready() holds, no shader or pipeline is pending (spec S32) and
-        // no mesh waits for its detail levels (spec S54), then 2 more frames; false if it never did within maxFrames frames and a minute
+        // no mesh waits for its detail levels (spec S54), then 2 more frames; false if it never did within maxFrames frames
+        // and a minute, which counts from the last shader or pipeline made (ten minutes in all)
         static bool runFrames(std::function<bool()> ready, int maxFrames = 300);
         static void drawFrames(int count);
 
