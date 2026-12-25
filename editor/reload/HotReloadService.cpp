@@ -22,6 +22,8 @@
 #include "project/ProjectFileList.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
+#include "foliage/TreeDataFile.h"
+#include "terrainworld/TerrainWorldFiles.h"
 #include "util/TerrainMapUtils.h"
 #include "model/ModelCookQueue.h"
 #include "texture/TextureCookQueue.h"
@@ -345,6 +347,8 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
     std::vector<fs::path> openDocuments, gone;
     // graph files removed or moved away: their open documents learn the file is gone
     std::vector<fs::path> graphsGone;
+    // the files of Terrain Worlds, removed ones too, and Terrains' trees
+    std::vector<fs::path> worldFiles;
     for (const FileChange& change : changes) {
         const std::string relPath = relative(change.path);
         result.handled.push_back(change.path);
@@ -360,6 +364,10 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
             case FileChangeKind::Rescan: break;
         }
         if (change.directory) continue;
+        if (change.origin == ChangeOrigin::External) {
+            if (isWorldFile(change.path) || change.path.extension() == ".jetrees") worldFiles.push_back(change.path);
+            if (change.kind == FileChangeKind::Moved && isWorldFile(change.oldPath)) worldFiles.push_back(change.oldPath);
+        }
         if (change.kind == FileChangeKind::Removed) gone.push_back(change.path);
         if (change.kind == FileChangeKind::Moved) gone.push_back(change.oldPath);
         if (change.kind == FileChangeKind::Removed && reload::kindOf(change.path) == "graph") graphsGone.push_back(change.path);
@@ -554,6 +562,10 @@ ApplyResult HotReloadService::apply(const ChangeSet& set, const ApplyOptions& op
     }
     reload::reloadParticleEffects(ctx, files(external, "particles"));
     reload::reloadVoxelVolumes(ctx, files(external, "voxel"));
+    for (const fs::path& path : worldFiles) {
+        if (isWorldFile(path)) worldFileChanged(*project, path);
+        else TreeDataFile::changed(*project, path);
+    }
     reload::reloadPalettes(ctx, both("palette"));
     reload::reloadMeshAssets(ctx, files(external, "mesh"));
     reload::reloadTilesets(ctx, both("tileset"));

@@ -247,8 +247,14 @@ namespace jasperengine {
         void treesChanged(Entity terrainEntity, const terraincore::TreeDelta& delta);
         // Everything may have changed; a new store may come with it
         void treeStoreReplaced(Entity terrainEntity, std::shared_ptr<terraincore::TreeStore> store = nullptr);
-        // The file now holds the store (a save, by whoever wrote it)
-        void treeFileWritten(Entity terrainEntity, const std::string& path);
+        // The file now holds the store (a save, by whoever wrote it); hash: hashContent64 of its bytes, 0 when
+        // there is no file yet
+        void treeFileWritten(Entity terrainEntity, const std::string& path, uint64_t hash = 0);
+        // hashContent64 of the file's bytes as the store was read from them or saved to them (0: no file)
+        uint64_t treeFileHash(Entity terrainEntity) const;
+        void noteTreeFile(Entity terrainEntity, uint64_t hash);
+        // The store goes, with what was changed in it, and the file is read again
+        void rereadTreeFile(Entity terrainEntity);
 
         // ---- runtime overlay (R30, R31)
 

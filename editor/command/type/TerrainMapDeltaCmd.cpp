@@ -103,7 +103,8 @@ std::string editor::TerrainMapDeltaCmd::refusal() const {
     // T4 R30: a World's maps are its tiles, which only this history writes in the editor
     if (terrain && terrain->world) return std::string();
     // the tiles it made and its large edits go back on the World's store only
-    if (!undoHooks.empty() || !largeEdits.empty()) {
+    const bool madeTiles = std::any_of(undoHooks.begin(), undoHooks.end(), [](const auto& hook) { return hook->needsWorld(); });
+    if (madeTiles || !largeEdits.empty()) {
         return "The Terrain World this step edited is not running: turn its component on (the Console says why it did not start), then try again.";
     }
     for (const MapDelta& delta : maps) {
@@ -218,6 +219,18 @@ std::vector<editor::Command::Touched> editor::TerrainMapDeltaCmd::touchedPaths(b
         if (!delta.path.empty()) touched.push_back({project->resolveAssetPath(delta.path), false});
     }
     return touched;
+}
+
+bool editor::TerrainMapDeltaCmd::reachesTile(const terraincore::TiledMapStore& world, terraincore::TileCoord coord) const {
+    for (const MapDelta& delta : maps) {
+        const terraincore::TexelRect held = world.tileRect(delta.map, coord);
+        // (a height's gutter holds its neighbours' samples)
+        const terraincore::TexelRect reach{held.x - 1, held.y - 1, held.w + 2, held.h + 2};
+        for (const Tile& tile : delta.tiles) {
+            if (!intersect(deltaTileRect(tile.x, tile.y, delta.bounds), reach).empty()) return true;
+        }
+    }
+    return false;
 }
 
 std::string editor::TerrainMapDeltaCmd::describe() const {

@@ -7708,6 +7708,8 @@ void editor::Project::deleteSceneProject(SceneProject* sceneProject){
         if (auto meshSystem = sceneProject->scene->getSystem<MeshSystem>())
             meshSystem->cancelAsyncModelLoads();
     }
+    // (not a clone, which has the id of the scene it was made of)
+    if (sceneProject->scene && !destroying && jobs::isMainThread() && getScene(sceneProject->id) == sceneProject) TreeDataFile::forgetScene(sceneProject->id);
     std::map<fs::path, std::string> terrainMaps;
     // (a clone whose decode failed goes on its worker: it was never edited)
     if (sceneProject->scene && !destroying && jobs::isMainThread()) terrainMaps = terrainMapsOnlyIn(*this, *sceneProject);

@@ -6,11 +6,13 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "asset/EditedAssetFiles.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/TreeEditCmd.h"
 #include "support/QueuedEditorHost.h"
 #include "foliage/FoliageOpRunner.h"
+#include "foliage/TreeDataFile.h"
 #include "component/TerrainComponent.h"
 #include "object/Terrain.h"
 #include "subsystem/FoliageSystem.h"
@@ -28,6 +30,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include "support/PosixCompat.h"
 #include <memory>
 #include <vector>
@@ -349,6 +352,55 @@ TEST(TreeEditCmdTests, OpRunnerCancelMidListAppliesNothing) {
     EXPECT_TRUE(outcome.error.empty()) << outcome.error;
     EXPECT_EQ(scene.store->size(), treesBefore) << "a cancelled run placed its trees";
     EXPECT_EQ(history->position(), stepsBefore) << "a cancelled run added an undo step";
+}
+
+// #1637: another program changed the Terrain's .jetrees file (a pull) since the editor wrote it
+TEST(TreeEditCmdTests, AFileAnotherProgramChangedIsNotWrittenOver) {
+    TreeScene scene;
+    CommandHistory* history = CommandHandle::get(scene.sceneId);
+    const auto plant = [&](float at) { history->addCommand(new TreeEditCmd(&scene.project, scene.sceneId, scene.entity, "Paint Trees", scene.stamp(3, at))); };
+    plant(0.1f);
+    ASSERT_TRUE(TreeDataFile::flushAll(&scene.project));
+    const fs::path file = scene.project.resolveAssetPath(scene.project.getScene(scene.sceneId)->scene->getComponent<TerrainComponent>(scene.entity).treeData.str());
+    ASSERT_TRUE(fs::is_regular_file(file));
+
+    TreeStore pulled = *scene.store;
+    TreeRecord theirs{};
+    theirs.u = 0.9f;
+    theirs.v = 0.9f;
+    theirs.scale = 1.0f;
+    theirs.prototypeId = 1;
+    pulled.add(theirs);
+    std::vector<uint8_t> bytes;
+    TreeDataFile::encode(pulled, bytes);
+    std::ofstream(file, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+
+    plant(0.3f);
+    const auto inFile = [&file]() {
+        std::ifstream in(file, std::ios::binary);
+        return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    TreeDataFile::flushAll(&scene.project);
+    ASSERT_TRUE(inFile() == bytes) << "their tree was written over";
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    ASSERT_EQ(files.waiting().size(), 1u);
+    const fs::path asked = *files.waiting().begin();
+
+    files.keepMine(scene.project, asked);
+    EXPECT_TRUE(TreeDataFile::flushAll(&scene.project));
+    std::vector<uint8_t> mine;
+    TreeDataFile::encode(*scene.store, mine);
+    EXPECT_TRUE(inFile() == mine);
+
+    std::ofstream(file, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    plant(0.5f);
+    EXPECT_FALSE(TreeDataFile::flushAll(&scene.project));
+    files.reload(scene.project, asked);
+    EXPECT_FALSE(history->canUndo()) << "the steps were cut from trees that went";
+    EXPECT_TRUE(TreeDataFile::flushAll(&scene.project));
+    EXPECT_TRUE(inFile() == bytes);
+    EXPECT_TRUE(files.waiting().empty());
+    files.clear();
 }
 
 }  // namespace TreeEditCmdTest_cpp

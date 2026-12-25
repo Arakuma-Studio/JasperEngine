@@ -6,6 +6,7 @@
 #include "command/Command.h"
 #include "ecs/Entity.h"
 #include "terrain/OverlayMapStore.h"
+#include "terrain/world/TiledMapStore.h"
 #include "texture/TextureData.h"
 
 #include <cstdint>
@@ -53,6 +54,10 @@ namespace jasperengine::editor{
         size_t memoryBytes() const override;
         // The destructor frees bytes and strings; what a hook holds is not known here (S24 R8)
         bool releaseOffThread() const override { return undoHooks.empty() && largeEdits.empty(); }
+
+        // Whether the step is of this World (T4) and changes this tile of it
+        bool isOf(Entity world) const { return entity == world; }
+        bool reachesTile(const terraincore::TiledMapStore& world, terraincore::TileCoord tile) const;
 
         // Tests: how many tiles the step holds, and how many of them stayed raw
         size_t tileCount() const;

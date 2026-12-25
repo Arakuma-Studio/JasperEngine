@@ -110,6 +110,8 @@ namespace jasperengine::terraincore {
     class TerrainStoreUndoHook {
     public:
         virtual ~TerrainStoreUndoHook() = default;
+        // Whether it changes a World's tiles, so its step waits while the World has no store
+        virtual bool needsWorld() const { return false; }
         virtual void undo(TerrainMapStore& store) = 0;
         virtual void redo(TerrainMapStore& store) = 0;
     };
