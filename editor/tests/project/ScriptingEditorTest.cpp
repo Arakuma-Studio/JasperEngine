@@ -58,16 +58,18 @@
 namespace jasperengine::editor {
     struct CodeEditorTestAccess {
         // openFile without the window
-        static void open(CodeEditor& code, const std::string& path) {
+        static CustomTextEditor& open(CodeEditor& code, const std::string& path) {
             EditorInstance& instance = code.editors[path];
             instance.filepath = path;
             instance.editor = std::make_unique<CustomTextEditor>();
             EXPECT_TRUE(code.loadFileContent(instance)) << path;
+            return *instance.editor;
         }
         static void edit(CodeEditor& code, const std::string& path, const std::string& text) {
             EditorInstance& instance = code.editors[path];
             instance.editor->SetTextUndoable(text);
-            instance.isModified = true;
+            // as each frame of the window does
+            instance.isModified = code.isFileModified(path);
         }
     };
 }
@@ -359,7 +361,6 @@ TEST_F(ScriptingEditor, AnAgentsSaveIsRefusedUntilItIsTold) {
     EXPECT_FALSE(code.isFileChangedOnDisk(path));
 
     // a refused project save tells it too
-    CodeEditorTestAccess::open(code, path);
     CodeEditorTestAccess::edit(code, path, "ours: 3\n");
     theyWrite("theirs: 3\n");
     code.agentToldOfChanges();
@@ -367,14 +368,12 @@ TEST_F(ScriptingEditor, AnAgentsSaveIsRefusedUntilItIsTold) {
     EXPECT_EQ(textOf(), "ours: 3\n");
 
     // the same lines with other line endings are no change, and the file keeps its own
-    CodeEditorTestAccess::open(code, path);
     CodeEditorTestAccess::edit(code, path, "ours: 4\n");
     theyWrite("ours: 3\r\n");
     EXPECT_TRUE(code.saveFile(path));
     EXPECT_EQ(textOf(), "ours: 4\r\n");
 
     // one that is there and cannot be read (a directory here) is not written over
-    CodeEditorTestAccess::open(code, path);
     CodeEditorTestAccess::edit(code, path, "ours: 5\n");
     fs::remove(file);
     fs::create_directories(file);
@@ -382,6 +381,49 @@ TEST_F(ScriptingEditor, AnAgentsSaveIsRefusedUntilItIsTold) {
     EXPECT_TRUE(code.isFileChangedOnDisk(path));
     EXPECT_FALSE(code.saveFile(path));
     EXPECT_TRUE(code.hasUnsavedChanges());
+}
+
+// What the buffer holds decides whether it is saved, not how many steps can be undone
+TEST_F(ScriptingEditor, AnEditAfterASaveIsUnsaved) {
+    const std::string path = "scripts/saved_mark.lua";
+    scriptingWriteFile(scriptingProject()->getProjectPath() / path, "a = 1\n");
+    CodeEditor code(scriptingProject());
+    CustomTextEditor& text = CodeEditorTestAccess::open(code, path);
+    EXPECT_FALSE(code.isFileModified(path));
+
+    // an edit in the place of the undone one
+    text.SetTextUndoable("a = 2\n");
+    EXPECT_TRUE(code.isFileModified(path));
+    ASSERT_TRUE(code.saveFile(path));
+    text.Undo();
+    EXPECT_TRUE(code.isFileModified(path));
+    text.Redo();
+    EXPECT_FALSE(code.isFileModified(path)) << "the saved text again";
+    text.Undo();
+    text.SetTextUndoable("a = 3\n");
+    EXPECT_TRUE(code.isFileModified(path)) << "an edit after an undo";
+
+    // typed at once after the save: the two join in one undo step
+    ASSERT_TRUE(code.saveFile(path));
+    text.SetTextUndoable("a = 4\n");
+    EXPECT_TRUE(code.isFileModified(path)) << "an edit that joined the saved step";
+
+    // redo of a step that leaves no text
+    text.SetTextUndoable("");
+    ASSERT_TRUE(code.saveFile(path));
+    text.Undo();
+    text.Redo();
+    EXPECT_EQ(code.bufferText(path), "");
+    EXPECT_FALSE(code.isFileModified(path));
+
+    // a full undo history drops its oldest step at each new one (up to two edits join in one)
+    for (int i = 0; i < 2100; i++) text.SetTextUndoable("a = " + std::to_string(i) + "\n");
+    ASSERT_TRUE(code.saveFile(path));
+    EXPECT_FALSE(code.isFileModified(path));
+    for (const char* edit : {"b = 1\n", "b = 2\n", "b = 3\n"}) {
+        text.SetTextUndoable(edit);
+        EXPECT_TRUE(code.isFileModified(path)) << edit;
+    }
 }
 
 TEST_F(ScriptingEditor, SceneOpenRefreshes) {

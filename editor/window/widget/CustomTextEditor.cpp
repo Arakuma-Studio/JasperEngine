@@ -504,6 +504,7 @@ void CustomTextEditor::SetText(const std::string& text) {
 
     undoBuffer.clear();
     undoIndex = 0;
+    firstTextVersion = ++newestTextVersion;
 }
 
 std::string CustomTextEditor::GetText() const {
@@ -1319,15 +1320,13 @@ void CustomTextEditor::Redo(int steps) {
     if (showParamHint) closeParamHint();
 
     for (int i = 0; i < steps && undoIndex < static_cast<int>(undoBuffer.size()); ++i) {
-        if (!undoBuffer[undoIndex].afterText.empty()) {
-            setLinesFromText(undoBuffer[undoIndex].afterText);
-            tokenizeAll();
+        setLinesFromText(undoBuffer[undoIndex].afterText);
+        tokenizeAll();
 
-            if (!undoBuffer[undoIndex].afterCursors.empty()) {
-                cursors = undoBuffer[undoIndex].afterCursors;
-            }
-            ensureValidCursors();
+        if (!undoBuffer[undoIndex].afterCursors.empty()) {
+            cursors = undoBuffer[undoIndex].afterCursors;
         }
+        ensureValidCursors();
         ++undoIndex;
     }
 }
@@ -1341,9 +1340,13 @@ void CustomTextEditor::addUndoRecord(bool mergeable) {
     UndoRecord record;
     record.beforeText = GetText();
     record.beforeCursors = cursors;
+    // (an operation that ends up changing nothing does not finalize it)
+    record.afterText = record.beforeText;
+    record.afterCursors = cursors;
     record.timestamp = std::chrono::steady_clock::now();
     // a step that never merges (Revert Change) takes nothing typed after it either
     record.isMerged = !mergeable;
+    record.textVersion = ++newestTextVersion;
 
     // Try to merge with previous record if it's recent
     if (!undoBuffer.empty()) {
@@ -1353,6 +1356,7 @@ void CustomTextEditor::addUndoRecord(bool mergeable) {
         if (mergeable && elapsed < 300 && !last.isMerged) {
             // Keep the previous record and its beforeText, finalize updates its afterText
             last.isMerged = true;
+            last.textVersion = record.textVersion;
             return;
         }
     }
@@ -1361,6 +1365,7 @@ void CustomTextEditor::addUndoRecord(bool mergeable) {
     ++undoIndex;
 
     while (undoBuffer.size() > maxUndoSteps) {
+        firstTextVersion = undoBuffer.front().textVersion;
         undoBuffer.erase(undoBuffer.begin());
         if (undoIndex > 0) --undoIndex;
     }

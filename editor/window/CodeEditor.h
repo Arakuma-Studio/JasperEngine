@@ -34,7 +34,7 @@ namespace jasperengine::editor {
         // the file's content the buffer comes from, or was last written as; a save over any other asks
         uint64_t fileHash = 0;
         bool isModified;
-        int savedUndoIndex;
+        uint64_t savedTextVersion = 0;
         int propertyInsertUndoIndex; // undo index after a drag-drop insertion, -1 if none pending
         bool pendingWindowFocus; // focus the window when it is drawn next
         uint64_t baselineVersion = 0; // of the vcs::TextBaseline the change markers come from
@@ -44,14 +44,14 @@ namespace jasperengine::editor {
         // a refused breakpoint's reason, shown in the status row for a while
         std::string breakpointMessage;
         double breakpointMessageTime = 0.0;
-        // the buffer's lines with code (its breakpoints' dots are grey off them), at that undo index
+        // the buffer's lines with code (its breakpoints' dots are grey off them), at that text version
         std::set<int> codeLines;
         // its breakpoints (by id) whose text is gone from the buffer: follow() left them where they were
         std::set<uint32_t> breakpointsAway;
-        int codeLinesUndoIndex = -1;
+        uint64_t codeLinesTextVersion = 0;  // 0: not looked at yet
         size_t breakpointsSeen = 0;  // ScriptBreakpoints::revision() when breakpointsAway was found
 
-        EditorInstance() : isOpen(true), languageType(SyntaxLanguage::None), isModified(false), savedUndoIndex(0), propertyInsertUndoIndex(-1), pendingWindowFocus(false) {}
+        EditorInstance() : isOpen(true), languageType(SyntaxLanguage::None), isModified(false), propertyInsertUndoIndex(-1), pendingWindowFocus(false) {}
     };
 
     class CodeEditor {
