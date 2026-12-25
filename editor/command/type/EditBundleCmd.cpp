@@ -64,9 +64,9 @@ bool editor::EditBundleCmd::mergeWith(Command* previousCommand){
     if (!previous || mergeKey.empty() || previous->mergeKey != mergeKey || previous->changes.size() != changes.size()) return false;
     for (size_t i = 0; i < changes.size(); i++)
         if (previous->changes[i].path != changes[i].path) return false;
-    // the merged step undoes to what the files held before the first edit
-    for (size_t i = 0; i < changes.size(); i++) previous->changes[i].after = changes[i].after;
-    previous->stepName = stepName;
+    // the merged step undoes to what the files held before the first edit (the history keeps this
+    // command and drops the older one)
+    for (size_t i = 0; i < changes.size(); i++) changes[i].before = previous->changes[i].before;
     return true;
 }
 

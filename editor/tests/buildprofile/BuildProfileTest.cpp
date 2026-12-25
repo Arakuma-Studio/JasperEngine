@@ -10,6 +10,7 @@
 #include "Stream.h"
 #include "asset/AssetMap.h"
 #include "buildprofile/BuildProfile.h"
+#include "command/CommandHistory.h"
 #include "command/type/EditBuildProfileCmd.h"
 #include "cook/GameConfig.h"
 #include "render/LightingTiers.h"
@@ -581,6 +582,35 @@ TEST(BuildProfileFile, UndoOfARenameToTheSameFileKeepsIt) {
     EXPECT_EQ(editor::test::readText(oldName), text);
     ASSERT_TRUE(project.getProjectCommandHistory()->redo());
     ASSERT_TRUE(fs::is_regular_file(newName)) << "redo removed the profile it wrote";
+    editor::test::closeProject(project);
+}
+
+// Typing in a field writes at every key, merged into one step
+TEST(BuildProfileFile, UndoOfTypingGoesBackToTheStart) {
+    jasperengine::test::TestTempDir dir("build-profile-typing");
+    Project project;
+    std::ofstream(dir.path() / "project.yaml") << "name: Box\n";
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    BuildProfile profile;
+    profile.name = "demo";
+    const fs::path file = BuildProfileFile::pathOf(dir.path(), profile.name);
+    fs::create_directories(file.parent_path());
+    ASSERT_TRUE(BuildProfileFile::write(file, profile).ok());
+    const std::string original = editor::test::readText(file);
+    CommandHistory* history = project.getProjectCommandHistory();
+    for (const char* typed : {"B", "Bo", "Box"}) {
+        profile.productName = typed;
+        auto* command = new EditBuildProfileCmd("Edit Build Profile 'demo'", {{file, editor::test::readText(file), BuildProfileFile::encode(profile)}});
+        command->setMergeKey("demo:productName");
+        ASSERT_TRUE(history->addCommand(command));
+    }
+    const std::string typed = editor::test::readText(file);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(editor::test::readText(file), original) << "undo took back the last key only";
+    EXPECT_FALSE(history->canUndo()) << "the typing is one step";
+    ASSERT_TRUE(history->redo());
+    EXPECT_EQ(editor::test::readText(file), typed);
     editor::test::closeProject(project);
 }
 
