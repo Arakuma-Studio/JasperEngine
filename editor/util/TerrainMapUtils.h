@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -128,7 +129,7 @@ namespace jasperengine::editor{
         static void encodeHeightTexel(unsigned char* pixels, size_t texelIndex, int bytesPerChannel, float value);
 
         // A disk read of a map: a pending edit reaches the file first (T1 R30)
-        static bool loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data);
+        static bool loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data, bool toEdit = false);
         // The texture bound to the file, with the pixels in the pool: the running editor never
         // depends on the file being current
         static bool setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels);
@@ -158,8 +159,13 @@ namespace jasperengine::editor{
                               const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
     // The edits of the map of the file count as made on these bytes of it (Keep Mine)
     void noteTerrainMapFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes);
-    // The terrains showing the file read it again; its edits and their undo steps go
-    void reloadTerrainMapFile(Project& project, const std::string& assetPath);
+    // The terrains showing the file read it again; its edits and their undo steps go. False, with the
+    // edits kept, when it does not read
+    bool reloadTerrainMapFile(Project& project, const std::string& assetPath);
+    // A scene closes: the map files no other open scene shows, with their textures' ids, taken before
+    // it goes and released after. Strokes that wait for the user's answer go with the scene
+    std::map<std::filesystem::path, std::string> terrainMapsOnlyIn(Project& project, SceneProject& sceneProject);
+    void releaseTerrainMaps(const std::map<std::filesystem::path, std::string>& maps);
     // The watcher's report of a map's file. The editor's own write is nothing new; a map without unsaved
     // edits takes the file, and the bar asks about one with them
     void terrainMapFileChanged(Project& project, const std::filesystem::path& changed);

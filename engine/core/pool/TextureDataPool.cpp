@@ -358,6 +358,19 @@ std::array<TextureData,6> TextureDataPool::decode(const std::string& id, const T
                                findCooked(source.paths, source.numFaces));
 }
 
+std::array<TextureData,6> TextureDataPool::decodeBytes(const std::string& path, std::span<const uint8_t> bytes){
+    std::array<TextureData,6> data;
+    // (the decoders read only)
+    if (!data[0].loadTextureFromFileData(path.c_str(), const_cast<uint8_t*>(bytes.data()), static_cast<unsigned int>(bytes.size()))){
+        throw std::runtime_error("Failed to load texture from file: " + path);
+    }
+    // a source .ktx2 already holds its levels
+    if (!data[0].hasLevels()) {
+        prepareLevels(data, 1, path, false);
+    }
+    return data;
+}
+
 std::shared_ptr<std::array<TextureData,6>> TextureDataPool::shareDecoded(std::array<TextureData,6> data){
     // The faces (one pixel allocation each, see loadCubeMapFromSingleFile) go through the render
     // queue's cleanup like the release after an upload: queued after it, they are released (a

@@ -12,6 +12,7 @@
 #include "jobs/JobSystem.h"
 
 #include <chrono>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <array>
@@ -19,6 +20,7 @@
 
 #include <mutex>
 #include <shared_mutex>
+#include <span>
 #include <unordered_map>
 #include <atomic>
 #include <string>
@@ -256,6 +258,9 @@ namespace jasperengine{
         static std::vector<std::string> findIdsUsingFile(const std::string& systemPath);
         // Decodes `source` as loadFromFile would; any thread. Throws with the decoder's message.
         static std::array<TextureData,6> decode(const std::string& id, const TextureSource& source);
+        // Decodes these bytes of the image at `path` as loadFromFile would decode the file, no cook of
+        // it asked for; any thread. Throws with the decoder's message.
+        static std::array<TextureData,6> decodeBytes(const std::string& path, std::span<const uint8_t> bytes);
         // Faces the pool decoded from files, shared: when the last holder lets go, their pixels
         // are freed (an upload with releaseDataAfterLoad frees them earlier; a texture kept on the
         // CPU, or replaced by a hot reload before it was drawn, had nobody to free them)

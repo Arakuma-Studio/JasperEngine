@@ -57,6 +57,11 @@ namespace jasperengine::editor{
         bool hasEdits(const std::string& absolutePath) const;
         // Drops the edits of the map: it takes its file
         void forget(const std::string& absolutePath);
+        // No scene shows the map any more: its edits reach the file, and what was known of the file goes.
+        // True when they could not, as another program had changed it: they are gone
+        bool release(const std::string& absolutePath);
+        // The project closes: the same for every map, said in the log
+        void endSession();
         // Hands every dirty map over, without waiting for the writes
         void handOverAll();
         // Hands every dirty map over and waits. False when a write failed: it stays with the writer

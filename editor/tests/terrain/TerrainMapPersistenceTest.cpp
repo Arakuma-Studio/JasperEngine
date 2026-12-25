@@ -13,6 +13,7 @@
 #include "io/AtomicFile.h"
 #include "reload/HotReloadService.h"
 #include "support/SystemTestAccess.h"
+#include "texture/CookedTextures.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
 #include "window/TerrainEditWindow.h"
@@ -131,11 +132,13 @@ private:
 class TerrainMapFileChangedTest : public TerrainMapPersistenceTest {
 protected:
     std::string theirs;
+    fs::path mapFile;
     std::unique_ptr<TerrainAssetsSystem> assetsSystem;
 
     void SetUp() override {
         TerrainMapPersistenceTest::SetUp();
         assetsSystem = std::make_unique<TerrainAssetsSystem>(project->getAssetsPath().string());
+        mapFile = fileOf(HEIGHT_MAP);
         commitEdit(2.0f);
         settleFiles();
         theirs = fileText(fileOf(HEIGHT_MAP));
@@ -146,20 +149,29 @@ protected:
         EditedAssetFiles::get().clear();
     }
     void TearDown() override {
-        TerrainMapPersistence::get().forget(fileOf(HEIGHT_MAP).string());
+        TerrainMapPersistence::get().forget(mapFile.string());
         EditedAssetFiles::get().clear();
+        CookedTextures::reset();
         TerrainMapPersistenceTest::TearDown();
         assetsSystem.reset();
     }
 
-    void pull(const std::string& text) { jasperengine::test::TestTempDir::write(fileOf(HEIGHT_MAP), text); }
+    void pull(const std::string& text) { jasperengine::test::TestTempDir::write(mapFile, text); }
+    // a flat height map of their own
+    static std::string flatMap(int side, unsigned char fill) {
+        const std::vector<unsigned char> pixels(static_cast<size_t>(side) * side * 2, fill);
+        std::vector<unsigned char> png;
+        EXPECT_TRUE(encodePng16(side, side, 1, pixels.data(), pixels.size(), png));
+        return std::string(png.begin(), png.end());
+    }
     void watcherReports() {
         HotReloadService& service = HotReloadService::get();
         service.attach(*project);
         service.apply(ChangeSet::fromPaths({fileOf(HEIGHT_MAP)}), ApplyOptions());
         service.detach();
     }
-    std::set<fs::path> waits() { return {fileOf(HEIGHT_MAP).lexically_normal()}; }
+    std::set<fs::path> waits() { return {mapFile.lexically_normal()}; }
+    bool knownOrHeld() { return TerrainMapFileWriter::get().knowsFile(mapFile.string()) || TerrainMapFileWriter::get().holds(mapFile.string()); }
     // the map as a new session has it: loaded from its file, nothing written yet
     void loadAgain() {
         Texture& texture = terrain().heightMap;
@@ -267,6 +279,107 @@ TEST_F(TerrainMapFileChangedTest, TheFirstStrokeOfASessionAsksToo) {
     settleFiles();
     EXPECT_TRUE(fileText(fileOf(HEIGHT_MAP)) == theirs);
     EXPECT_EQ(EditedAssetFiles::get().waiting(), waits());
+}
+
+// What is known of a map's file ends with the last scene that shows it: opened again, the map is the
+// file as it is then
+TEST_F(TerrainMapFileChangedTest, AClosedSceneLeavesNothingBehind) {
+    commitEdit();
+    settleFiles();
+    ASSERT_TRUE(knownOrHeld());
+    pull(theirs);
+    commitEdit(1.0f);
+    settleFiles();
+    ASSERT_EQ(EditedAssetFiles::get().waiting(), waits());
+    const std::string id = terrain().heightMap.getId();
+    project->closeScene(scene->id, true);
+    EXPECT_FALSE(knownOrHeld());
+    EXPECT_EQ(TextureDataPool::get(id), nullptr) << "the strokes that went would be drawn again";
+    EditedAssetFiles::get().update(*project);
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty()) << "asked about strokes nobody sees";
+    EXPECT_TRUE(TerrainMapFileWriter::get().flushAll());
+    EXPECT_TRUE(fileText(mapFile) == theirs);
+}
+
+TEST_F(TerrainMapFileChangedTest, AClosedProjectLeavesNothingBehind) {
+    pull(theirs);
+    commitEdit();
+    settleFiles();
+    ASSERT_EQ(EditedAssetFiles::get().waiting(), waits());
+    project->releaseScenes();
+    EXPECT_FALSE(knownOrHeld());
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    EXPECT_TRUE(fileText(mapFile) == theirs);
+}
+
+// A map of another format is converted in its own file at its first stroke
+TEST_F(TerrainMapFileChangedTest, AConversionAsksToo) {
+    const std::vector<unsigned char> grey(64 * 64, 0x40);
+    const TerrainMapRef height(TerrainMapTarget::HeightMap);
+    for (const bool changed : {false, true}) {
+        ASSERT_TRUE(writePng(mapFile, 64, 64, 1, grey.data(), 64));
+        ASSERT_NO_FATAL_FAILURE(loadAgain());
+        ASSERT_EQ(terrain().heightMap.getData().getColorFormat(), ColorFormat::RED);
+        if (changed) pull(theirs);
+        ASSERT_TRUE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, height, 64, false));
+        settleFiles();
+        EXPECT_EQ(terrain().heightMap.getData().getColorFormat(), ColorFormat::RED16);
+        EXPECT_EQ(EditedAssetFiles::get().waiting(), changed ? waits() : std::set<fs::path>());
+        if (changed) EXPECT_TRUE(fileText(mapFile) == theirs);
+        else EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    }
+}
+
+// Nothing was read or written of a file that is there
+TEST_F(TerrainMapFileChangedTest, AFileNobodyReadIsNotWrittenOver) {
+    TerrainMapPersistence::get().forget(mapFile.string());
+    pull(theirs);
+    TerrainMapFileWriter::get().enqueue(mapFile, 2, 2, 1, 2, std::vector<unsigned char>(8, 0x10));
+    TerrainMapFileWriter::get().flushAll();
+    EXPECT_TRUE(fileText(mapFile) == theirs);
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), waits());
+}
+
+TEST_F(TerrainMapFileChangedTest, AMapOfAnotherSizeIsTaken) {
+    pull(flatMap(129, 0x30));
+    watcherReports();
+    ASSERT_EQ(bytesOf(HEIGHT_MAP).size(), 129u * 129u * 2u);
+    commitEdit();
+    settleFiles();
+    EXPECT_NE(fileText(mapFile), flatMap(129, 0x30));
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+}
+
+// The file is read, never a cook of it that may be older
+TEST_F(TerrainMapFileChangedTest, ACookOfItIsNotRead) {
+    int asked = 0;
+    CookedTextures::setProvider([&asked](const std::string&, CookedTextureEntry& out) {
+        asked++;
+        out.file = "no-such-cook.ktx2";
+        return true;
+    }, "desktop");
+    pull(theirs);
+    watcherReports();
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    EXPECT_EQ(asked, 0);
+}
+
+// Reload of a file that does not decode: the strokes stay, and so does the question
+TEST_F(TerrainMapFileChangedTest, AReloadThatFailsStillAsks) {
+    pull("no image");
+    commitEdit();
+    const std::vector<unsigned char> mine = bytesOf(HEIGHT_MAP);
+    settleFiles();
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    ASSERT_EQ(files.waiting(), waits());
+    files.reload(*project, mapFile);
+    EXPECT_EQ(files.waiting(), waits());
+    EXPECT_EQ(bytesOf(HEIGHT_MAP), mine);
+    pull(theirs);
+    files.reload(*project, mapFile);
+    EXPECT_TRUE(files.waiting().empty());
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
 }
 
 // R29: no write during a stroke, however long it holds

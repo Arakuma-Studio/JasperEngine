@@ -4,6 +4,7 @@
 #include "TerrainMapPersistence.h"
 #include "component/TerrainComponent.h"
 
+#include "Out.h"
 #include "Project.h"
 #include "pool/TextureDataPool.h"
 #include "util/SafeWrite.h"
@@ -38,12 +39,11 @@ void editor::TerrainMapPersistence::beforeEdit(Project* project, Texture& textur
     if (dirtyMaps.count(path) || writer.knowsFile(path)){
         return;
     }
-    TerrainMapFileWriter::LoadedMap map;
-    map.id = texture.getId();
-    // (no source: the map was made in memory, its first write makes the file)
-    if (!TextureDataPool::getSource(map.id, map.source) || !TerrainMapUtils::hasLoadedData(texture)){
+    if (!TerrainMapUtils::hasLoadedData(texture)){
         return;
     }
+    TerrainMapFileWriter::LoadedMap map;
+    map.assetPath = relativePath;
     TextureData& data = texture.getData();
     const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
     map.width = data.getWidth();
@@ -131,6 +131,22 @@ bool editor::TerrainMapPersistence::hasEdits(const std::string& absolutePath) co
 void editor::TerrainMapPersistence::forget(const std::string& absolutePath){
     dirtyMaps.erase(absolutePath);
     TerrainMapFileWriter::get().forget(absolutePath);
+}
+
+bool editor::TerrainMapPersistence::release(const std::string& absolutePath){
+    if (dirtyMaps.count(absolutePath)){
+        flushPath(absolutePath);
+    }
+    return TerrainMapFileWriter::get().release(absolutePath);
+}
+
+void editor::TerrainMapPersistence::endSession(){
+    handOverAll();
+    TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
+    writer.flushAll();
+    for (const std::string& path : writer.releaseAll()){
+        Out::warning("The unsaved strokes of terrain map \"%s\" went with the project: another program had changed the file, which was not written over.", path.c_str());
+    }
 }
 
 void editor::TerrainMapPersistence::handOverAll(){

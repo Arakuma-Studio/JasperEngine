@@ -7,11 +7,13 @@
 #include "util/FileUtils.h"
 #include "util/ContentHash.h"
 #include "util/PngWriter.h"
+#include "pool/TextureDataPool.h"
 #include "stb_image_write.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <exception>
+#include <set>
 #include <utility>
 
 using namespace jasperengine;
@@ -48,7 +50,7 @@ namespace {
                data.getSize() == map.pixels.size() && std::equal(map.pixels.begin(), map.pixels.end(), pixels);
     }
 
-    // The bytes still give the pixels the editor loaded: decoded as they are, or as the pool did (the
+    // The bytes still give the pixels the editor loaded: decoded as they are, or as the pool does (the
     // map's import settings)
     bool decodesToLoadedMap(std::span<const uint8_t> bytes, const TerrainMapFileWriter::LoadedMap& map) {
         TextureData plain;
@@ -58,7 +60,7 @@ namespace {
             if (sameTerrainPixels(plain, map)) return true;
         }
         try {
-            const std::shared_ptr<std::array<TextureData, 6>> pooled = TextureDataPool::shareDecoded(TextureDataPool::decode(map.id, map.source));
+            const std::shared_ptr<std::array<TextureData, 6>> pooled = TextureDataPool::shareDecoded(TextureDataPool::decodeBytes(map.assetPath, bytes));
             return sameTerrainPixels(pooled->at(0), map);
         } catch (const std::exception&) {
             return false;   // it does not decode any more: not the file the map was loaded from
@@ -69,7 +71,7 @@ namespace {
 
 bool TerrainMapFileWriter::knowsFile(const std::string& path){
     std::unique_lock<std::mutex> lock(mutex);
-    // (a write that waits without a loaded map is of a file the editor made)
+    // (a write that waits without either is of a file the editor makes)
     return fileHashes.count(path) || loadedMaps.count(path) || jobs.count(path) || failedJobs.count(path) || writingHashes.count(path);
 }
 
@@ -90,6 +92,39 @@ void TerrainMapFileWriter::noteFile(const std::string& path, std::span<const uin
     refusedJobs.erase(refused);
     startWorkerLocked();
     condition.notify_all();
+}
+
+void TerrainMapFileWriter::noteRead(const std::string& path, std::span<const uint8_t> bytes){
+    const uint64_t hash = hashContent64(bytes.data(), bytes.size());
+    std::unique_lock<std::mutex> lock(mutex);
+    fileHashes[path] = hash;
+    loadedMaps.erase(path);
+}
+
+bool TerrainMapFileWriter::releaseLocked(const std::string& path){
+    // (a write that failed is tried again, on the file as it was known)
+    if (jobs.count(path) || failedJobs.count(path) || writingPath == path) return false;
+    fileHashes.erase(path);
+    loadedMaps.erase(path);
+    return refusedJobs.erase(path) > 0;
+}
+
+bool TerrainMapFileWriter::release(const std::string& path){
+    std::unique_lock<std::mutex> lock(mutex);
+    return releaseLocked(path);
+}
+
+std::vector<std::string> TerrainMapFileWriter::releaseAll(){
+    std::unique_lock<std::mutex> lock(mutex);
+    std::set<std::string> paths;
+    for (const auto& [path, hash] : fileHashes) paths.insert(path);
+    for (const auto& [path, map] : loadedMaps) paths.insert(path);
+    for (const auto& [path, job] : refusedJobs) paths.insert(path);
+    std::vector<std::string> lost;
+    for (const std::string& path : paths){
+        if (releaseLocked(path)) lost.push_back(path);
+    }
+    return lost;
 }
 
 void TerrainMapFileWriter::forget(const std::string& path){
@@ -126,7 +161,8 @@ EditedAssetFiles::AsRead TerrainMapFileWriter::asRead(const std::string& path){
             const auto known = fileHashes.find(path);
             if (known != fileHashes.end()) return known->second == hash;
             const auto map = loadedMaps.find(path);
-            if (map == loadedMaps.end()) return true;   // a file the editor makes
+            // (a file the editor makes is not there yet; one nobody read is not written over)
+            if (map == loadedMaps.end()) return false;
             loaded = map->second;
         }
         return decodesToLoadedMap(bytes, *loaded);

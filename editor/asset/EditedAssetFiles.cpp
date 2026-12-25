@@ -159,12 +159,13 @@ void EditedAssetFiles::keepMine(Project& project, SceneProject& sceneProject) {
 
 void EditedAssetFiles::reload(Project& project, const fs::path& file) {
     const std::string key = editedFileKey(file);
-    answered(key);
     const std::string assetPath = project.normalizeToAssetsRelative(file).generic_string();
+    // (one that does not read now keeps its edits, and the question)
+    if (!reloadTerrainMapFile(project, assetPath)) return;
+    answered(key);
     NavigationEditor::get().reloadGridFile(project, assetPath);
     reloadVoxelVolumeFile(project, assetPath);
     reloadVertexColorFile(project, assetPath);
-    reloadTerrainMapFile(project, assetPath);
     Out::info("\"%s\" reloaded from disk", key.c_str());
 }
 
