@@ -588,6 +588,8 @@ editor::Project::~Project(){
         static auto* const leftToExit = new std::vector<SceneProject>();
         leftToExit->insert(leftToExit->end(), std::make_move_iterator(scenes.begin()), std::make_move_iterator(scenes.end()));
         scenes.clear();
+        static auto* const previewsLeftToExit = new std::vector<ShaderKeyPreviews>();
+        previewsLeftToExit->push_back(std::move(shaderKeyPreviews));
     }
     if (shaderForkReaderProject == this){
         shaderForkReaderProject = nullptr;
@@ -5397,7 +5399,7 @@ struct editor::Project::ShaderKeyPrefabs {
     std::vector<ShaderVariantContent> prefabContents;
     ScriptedSSAO scriptedSSAO;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
-    std::vector<std::unique_ptr<Scene>> previewScenes;
+    std::vector<std::shared_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
     // the cached files read (kept alive while their registries are read)
     std::vector<std::shared_ptr<ShaderKeyPrefabFile>> files;
@@ -5426,7 +5428,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     gathered->project = this;
     std::vector<ShaderVariantContent>& prefabContents = gathered->prefabContents;
     std::vector<std::unique_ptr<EntityRegistry>>& fileRegistries = gathered->fileRegistries;
-    std::vector<std::unique_ptr<Scene>>& previewScenes = gathered->previewScenes;
+    std::vector<std::shared_ptr<Scene>>& previewScenes = gathered->previewScenes;
     std::set<fs::path>& loadedBefore = gathered->loadedBefore;
     // The prefabs the build registers (Generator, registerPrefabManager): a script can spawn
     // any of them into this scene. One not loaded here is read from its file.
@@ -5470,6 +5472,13 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     // a file read before, unchanged with every .material file, is not read again (the file list's
     // serials say so: main thread, with the watcher's journal)
     const uint64_t materials = cacheFiles ? materialFilesKey() : 0;
+    // (another thread, an export's, makes its own and leaves the kept ones alone)
+    const uint64_t previewInputs = cacheFiles ? shaderKeyPreviewInputs() : 0;
+    if (cacheFiles && (previewInputs == 0 || !shaderKeyPreviewsCurrent(previewInputs))) {
+        shaderKeyPreviews = ShaderKeyPreviews();
+    }
+    // this build's, all the next gathering finds: the preview of a prefab that left the build goes
+    std::map<fs::path, std::shared_ptr<Scene>> previewsOfTheBuild;
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
         ShaderVariantContent content;
         const Prefab* loadedPrefab = getPrefab(info.prefabPath);
@@ -5512,9 +5521,19 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
             }
         }
         if (layered) {
-            auto previewScene = std::make_unique<Scene>();
-            const Entity previewRoot = const_cast<Project*>(this)->instantiatePrefabPreview(previewScene.get(), info.prefabPath);
-            if (previewRoot != NULL_ENTITY) {
+            std::shared_ptr<Scene> previewScene;
+            if (previewInputs != 0) {
+                const auto kept = shaderKeyPreviews.scenes.find(info.prefabPath);
+                if (kept != shaderKeyPreviews.scenes.end()) previewScene = kept->second;
+            }
+            if (!previewScene) {
+                previewScene = std::make_shared<Scene>();
+                if (const_cast<Project*>(this)->instantiatePrefabPreview(previewScene.get(), info.prefabPath) == NULL_ENTITY) {
+                    previewScene.reset();
+                }
+            }
+            if (previewScene) {
+                if (previewInputs != 0) previewsOfTheBuild[info.prefabPath] = previewScene;
                 content.registry = previewScene.get();
                 content.entities = previewScene->getEntityList();
                 previewScenes.push_back(std::move(previewScene));
@@ -5532,7 +5551,63 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
         }
         prefabContents.push_back(std::move(content));
     }
+    if (previewInputs != 0) {
+        shaderKeyPreviews.inputs = previewInputs;
+        shaderKeyPreviews.scenes = std::move(previewsOfTheBuild);
+        // every level they were made from is loaded now
+        for (const auto& [path, prefab] : prefabAssets) {
+            if (projectFileList->serialOf(FileUtils::pathToGenericUtf8(path)) == 0) {
+                // its file is not in the list (below a nested project): nothing would tell of its change
+                shaderKeyPreviews = ShaderKeyPreviews();
+                break;
+            }
+            ShaderKeyPreviews::LoadedPrefab stamp = stampShaderKeyPrefab(prefab);
+            stamp.before = loadedBefore.count(path) != 0;
+            shaderKeyPreviews.prefabs.emplace(path, std::move(stamp));
+        }
+    }
     return gathered;
+}
+
+uint64_t editor::Project::shaderKeyPreviewInputs() const {
+    // What a save itself writes is left out: a preview reads no scene's file and the settings as they
+    // are in memory (in the key), and takes of the asset database which file a GUID names. No C++
+    // source either, as cookInputs
+    return projectInputs([](const std::string& file) { return Util::isSceneFile(file) || file == "project.yaml" || Util::isSourceFile(file); },
+                         assetDatabase.getPlacesVersion());
+}
+
+editor::Project::ShaderKeyPreviews::LoadedPrefab editor::Project::stampShaderKeyPrefab(const Prefab& prefab) {
+    ShaderKeyPreviews::LoadedPrefab stamp;
+    stamp.sha1 = prefab.diskSha1;
+    if (prefab.isModified.setCount() != 0 || prefab.contentVersion > 1) {
+        stamp.changedLoad = prefab.loadId;
+        stamp.modifiedSets = prefab.isModified.setCount();
+        stamp.contentVersion = prefab.contentVersion;
+    }
+    return stamp;
+}
+
+bool editor::Project::shaderKeyPreviewsCurrent(uint64_t inputs) const {
+    if (shaderKeyPreviews.inputs != inputs) {
+        return false;
+    }
+    // The prefabs in memory, by what each held: a file the editor reads again some frames after it
+    // changed, an unsaved edit, its undo, a reload that discards it
+    for (const auto& [path, then] : shaderKeyPreviews.prefabs) {
+        const Prefab* prefab = getPrefab(path);
+        if (!prefab) {
+            // unloaded since: its file is read now, which may not be what was in memory
+            if (then.before) return false;
+            continue;
+        }
+        const ShaderKeyPreviews::LoadedPrefab now = stampShaderKeyPrefab(*prefab);
+        if (now.sha1 != then.sha1 || now.changedLoad != then.changedLoad || now.modifiedSets != then.modifiedSets ||
+            now.contentVersion != then.contentVersion) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
@@ -7619,6 +7694,7 @@ void editor::Project::resetConfigs() {
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
     shaderKeyPrefabFiles.clear();
+    shaderKeyPreviews = ShaderKeyPreviews();
     dropCookSlice();
     cookPass = CookPass();
     cooksLeftBySaves.clear();
@@ -9467,7 +9543,10 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     updateSceneImports(sceneProject);
 
     std::set<ShaderKey> shaderKeys;
-    collectSavedShaderKeys(sceneProject, shaderKeys);
+    {
+        const ProjectFileList::Hold oneAnswer(projectFileList.get());
+        collectSavedShaderKeys(sceneProject, shaderKeys);
+    }
     // the variants of a fork whose files are gone: the export could only fail building them
     dropDeadForkKeys(shaderKeys);
     sceneProject->shaderKeys = std::move(shaderKeys);
@@ -10501,7 +10580,7 @@ void editor::Project::configureGenerator() {
                         getBuildScriptDirs(), getCxxStandard(), vsyncEnabled, getWindowSettings());
 }
 
-uint64_t editor::Project::cookInputs() {
+uint64_t editor::Project::projectInputs(const std::function<bool(const std::string&)>& leftOut, uint64_t database) const {
     // the files under an Excluded Folder and outside the project are in no list, and a scene may name one
     const auto outside = [this](const fs::path& folder) {
         const fs::path relative = normalizeToProjectRelative(folder);
@@ -10520,23 +10599,32 @@ uint64_t editor::Project::cookInputs() {
         for (const char c : text) addNumber(static_cast<unsigned char>(c));
         addNumber(text.size());
     };
-    // (a C++ source is compiled, never read by a decode: a Script's properties come from its header)
     for (const std::string& file : files) {
-        if (Util::isSourceFile(file)) continue;
+        if (leftOut(file)) continue;
         addText(file);
         addNumber(projectFileList->serialOf(file));
     }
+    addNumber(database);
+    // the Project Settings as they are, saved or not
+    addText(YAML::Dump(Stream::encodeProject(const_cast<Project*>(this))));
+    return key != 0 ? key : 1;
+}
+
+uint64_t editor::Project::cookInputs() const {
+    // (a C++ source is compiled, never read by a decode: a Script's properties come from its header)
+    uint64_t key = projectInputs([](const std::string& file) { return Util::isSourceFile(file); }, assetDatabase.getVersion());
+    if (key == 0) {
+        return 0;
+    }
     // the prefabs' changes in memory, saved or not. One as its file was loaded adds nothing: the
     // file's serial is in already, and the cook itself loads and unloads prefabs
+    const auto addNumber = [&key](uint64_t value) { key = (key ^ value) * 1099511628211ull; };
     for (const auto& [path, prefab] : prefabAssets) {
         if (prefab.isModified.setCount() == 0 && prefab.contentVersion <= 1) continue;
-        addText(path.generic_string());
+        for (const char c : path.generic_string()) addNumber(static_cast<unsigned char>(c));
         addNumber(prefab.isModified.setCount());
         addNumber(prefab.contentVersion);
     }
-    addNumber(assetDatabase.getVersion());
-    // the Project Settings as they are, saved or not
-    addText(YAML::Dump(Stream::encodeProject(this)));
     return key != 0 ? key : 1;
 }
 

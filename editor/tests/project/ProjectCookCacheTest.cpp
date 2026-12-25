@@ -1676,6 +1676,10 @@ namespace {
                 dir.write("prefabs/Enemy" + std::to_string(k) + ".prefab", copy);
             }
         }
+        void TearDown() override {
+            HotReloadService::get().stopWatching();
+            SceneSaveWhileEditingTest::TearDown();
+        }
     };
 
     double median(std::vector<double> values) {
@@ -1708,19 +1712,20 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
         ASSERT_TRUE(instantiate.execute()) << n;
     }
     ASSERT_GE(saved->entities.size(), static_cast<size_t>(BENCH_GAMEOBJECTS + 4 * BENCH_INSTANCES));
-    // the build's files there, as after a first save
-    ASSERT_TRUE(saveInTheBackground(id));
-    runCookPass();
-    ASSERT_TRUE(exists(cookedScene(id)));
+    // watched, as in the editor: what a save keeps for the next one (#1456) is kept only then
+    HotReloadService::get().startWatching(*project);
+    ASSERT_TRUE(FileWatchService::get().isAttached());
 
     std::vector<double> calls;
     std::vector<double> ends;
-    for (int save = 0; save < BENCH_SAVES; save++) {
+    double firstCall = 0;
+    // (the first makes the build's files too, and what the later ones find)
+    for (int save = -1; save < BENCH_SAVES; save++) {
         saved->isModified = true;
         auto result = std::make_shared<std::pair<bool, bool>>(false, false);
         const auto callStart = std::chrono::steady_clock::now();
         project->saveSceneToPathAsync(id, saved->filepath, [result](bool success) { *result = {true, success}; });
-        calls.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - callStart).count());
+        const double call = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - callStart).count();
         // the longest main-thread task until the save ends: its end
         double longest = 0;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
@@ -1731,6 +1736,13 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
         }
         ASSERT_TRUE(result->first) << "save " << save << " ended";
         ASSERT_TRUE(result->second) << "save " << save << " succeeded";
+        if (save < 0) {
+            firstCall = call;
+            runCookPass();
+            ASSERT_TRUE(exists(cookedScene(id)));
+            continue;
+        }
+        calls.push_back(call);
         ends.push_back(longest);
         EXPECT_FALSE(exists(cookedScene(id))) << "save " << save << ": its end left the cook to the pass";
     }
@@ -1741,9 +1753,9 @@ TEST_F(SceneSaveFrameBenchSlow, ABackgroundSaveOfALargeSceneEndsWithoutItsCook) 
     EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";
 
     const double end = median(ends);
-    std::printf("[ bench ] background save of %zu GameObjects (%d prefab instances), median of %d: call %.1f ms, its end %.1f ms "
+    std::printf("[ bench ] background save of %zu GameObjects (%d prefab instances), median of %d: call %.1f ms (the first save's %.1f), its end %.1f ms "
                 "(budget 50); the pass after it: %zu steps, longest %.1f ms\n",
-                saved->entities.size(), BENCH_INSTANCES, BENCH_SAVES, median(calls), end, pass.steps, pass.longestStepMs);
+                saved->entities.size(), BENCH_INSTANCES, BENCH_SAVES, median(calls), firstCall, end, pass.steps, pass.longestStepMs);
     if (const double slack = perfSlack(); slack > 0.0) {
         EXPECT_LE(end, 50.0 * slack);
     }

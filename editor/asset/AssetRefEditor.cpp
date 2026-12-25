@@ -516,6 +516,8 @@ namespace {
         }
         if (loaded.prefab) {
             loaded.prefab->isModified = undo.wasModified;
+            // (unmodified again, but no longer what whoever read it since the edit saw)
+            loaded.prefab->contentVersion++;
         }
     }
 
