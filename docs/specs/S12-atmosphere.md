@@ -640,7 +640,8 @@ The `gpuMs` value is present when S15 timings exist.
     15 % of the fog's the plan computed. On the software renderer at 1280 x 720 the pass takes 37 % of the
     fog's time at High (104 of 278 ms) and 43 % at Medium (74 of 174). An unlit full-screen layer costs 5.4 ms, 2.9 without, a
     lit one 114 and 113. The fifth row adds about 6 ms at High and 3 at Medium. No real GPU and no phone was timed; those numbers say nothing of their ratio.
-  - Owner's approval: 2026-12-24, Medium and High on, Low off (it would cost 0.50 MB and 34 ms beside 47 of fog).
+  - Owner's approval: 2026-12-24, Medium and High on, Low off (it would cost 0.50 MB and 34 ms beside 47 of fog);
+    2026-12-25, the measured time above.
 - **Sun shadow (§6.4).** The light shafts sample S10's interface: the volumetric fog includes
   `includes/shadow_sampling.glsl` and calls `sampleDirectionalShadow1(worldPos)` on the camera
   pass's `u_fs_shadow_data` and projective atlas (its cascades, depth bias and distance fade);
