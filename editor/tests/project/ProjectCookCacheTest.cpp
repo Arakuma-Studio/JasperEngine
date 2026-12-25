@@ -1923,6 +1923,9 @@ void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
     // watched, as in the editor: what a save keeps for the next one (#1456) is kept only then
     HotReloadService::get().startWatching(*project);
     ASSERT_TRUE(FileWatchService::get().isAttached());
+    // (as a frame of the editor does: until then a save reads the labels from the whole scene file)
+    project->getAssetLabels().waitUntilReady();
+    ASSERT_TRUE(project->getAssetLabels().isReady());
 
     std::vector<double> calls;
     std::vector<double> ends;
