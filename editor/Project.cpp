@@ -10228,6 +10228,13 @@ void editor::Project::stepCookPass(double budgetMs) {
             held.quietSteps++;
         }
     }
+    while (!cookPass.unloaded.empty()) {
+        cookPass.workThisStep |= CookClosed;
+        cookPass.unloaded.pop_back();
+        if (spent()) {
+            return;
+        }
+    }
     // a scene a few of its top-level GameObjects a step, a closed one once a job has read its file
     // (#1371), the frame going on without it until then (#1397: a scene of many prefab instances was
     // one frame of 400 ms). More while the frame's budget lasts
@@ -10475,7 +10482,7 @@ bool editor::Project::stepCookSlice(SceneProject& sceneProject, const std::funct
     }
     // (a loaded scene counts as cooked, as writeCookedScene's did: the build's prefabs follow)
     cooked = cooked || loaded;
-    dropCookSlice();
+    dropCookSlice(true);
     return true;
 }
 
@@ -10612,16 +10619,28 @@ std::vector<editor::Project::CookSlice::PrefabStamp> editor::Project::stampPrefa
     return stamps;
 }
 
-void editor::Project::dropCookSlice() {
+void editor::Project::dropCookSlice(bool inSteps) {
+    if (!inSteps) {
+        cookPass.unloaded.clear();
+    }
     if (!cookPass.slice) {
         return;
     }
-    std::unique_ptr<CookSlice> slice = std::move(cookPass.slice);
+    std::shared_ptr<CookSlice> slice = std::move(cookPass.slice);
     if (slice->probe) {
         deleteSceneProject(slice->probe.get());
+        slice->probe.reset();
     }
     // forget the prefab instances the probe registered
-    cleanupPrefabsForScene(COOK_SLICE_SCENE_ID);
+    cleanupPrefabsForScene(COOK_SLICE_SCENE_ID, inSteps ? &cookPass.unloaded : nullptr);
+    if (inSteps) {
+        // only its document is left, which nothing else holds: freeing that of a large scene takes
+        // longer than its cook
+        jobs::SubmitOptions options;
+        options.lane = jobs::Lane::Background;
+        options.name = "cook-free-scene";
+        jobs::system().submit([slice = std::move(slice)]() mutable { slice.reset(); }, options);
+    }
 }
 
 editor::Project::CookProgress editor::Project::getCookProgress() const {
@@ -10641,6 +10660,7 @@ editor::Project::CookProgress editor::Project::getCookProgress() const {
     progress.longestBakeMs = cookPass.longestBakeMs;
     progress.lastStepMs = cookPass.lastStepMs;
     progress.reading = cookPass.active && cookPass.read && !cookPass.read.isReady();
+    progress.prefabsToFree = cookPass.unloaded.size();
     return progress;
 }
 
