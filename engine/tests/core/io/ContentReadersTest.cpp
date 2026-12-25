@@ -14,6 +14,7 @@
 #include "model/CookedModels.h"
 #include "pool/ShaderPool.h"
 #include "pool/SoundPool.h"
+#include "render/SystemRender.h"
 #include "script/LuaBinding.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderDataSerializer.h"
@@ -140,6 +141,9 @@ TEST(ContentReaders, AVariantMountedAfterAMissIsFound){
         EXPECT_FALSE(ShaderPool::isShaderBuildFailed(READERS_SHADER_TYPE, READERS_SHADER_PROPERTIES));
     }
     ShaderPool::remove(READERS_SHADER_TYPE, READERS_SHADER_PROPERTIES);
+    // with a device the driver still creates the shader, and only frames settle that: a later test that
+    // draws none would find it pending
+    EXPECT_TRUE(SystemRender::waitGpuCreationIdle(30000));
 }
 
 // A build without an embedded list ships shader://warmup.json
