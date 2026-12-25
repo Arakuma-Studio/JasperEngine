@@ -31,6 +31,19 @@ namespace {
         static OwnLinesGroups groups;
         return groups;
     }
+    void joinOwnLines(const std::string& from, const std::string& to) {
+        OwnLinesGroups& groups = ownLinesGroups();
+        std::lock_guard<std::mutex> lock(groups.mutex);
+        const auto [known, added] = groups.groupOf.try_emplace(from, groups.next);
+        if (added) groups.next++;
+        const size_t group = known->second;
+        const auto [left, first] = groups.groupOf.try_emplace(to, group);
+        if (const size_t old = left->second; !first && old != group) {
+            for (auto& [sha1, of] : groups.groupOf) {
+                if (of == old) of = group;
+            }
+        }
+    }
 
 }
 
@@ -89,26 +102,13 @@ bool assetio::rewriteFile(const fs::path& target, std::string_view bytes, Durabi
 
 bool assetio::rewriteOwnLines(const fs::path& target, const std::string& before, const std::string& bytes, const ReadStamp& read,
                               bool* superseded, std::string* error) {
-    if (!rewriteFile(target, bytes, Durability::Document, read, superseded, error)) {
-        return false;
-    }
+    // the group first: a scene save's worker can read the file as soon as it is there. (One for bytes that
+    // are not written after all says nothing false)
     const std::string name = FileUtils::pathToUtf8(target);
-    if (bytes == before || !(Util::isSceneFile(name) || Util::isPrefabFile(name))) {
-        return true;
+    if (bytes != before && (Util::isSceneFile(name) || Util::isPrefabFile(name))) {
+        joinOwnLines(DocumentFiles::sha1(before), DocumentFiles::sha1(bytes));
     }
-    const std::string from = DocumentFiles::sha1(before), to = DocumentFiles::sha1(bytes);
-    OwnLinesGroups& groups = ownLinesGroups();
-    std::lock_guard<std::mutex> lock(groups.mutex);
-    const auto [known, added] = groups.groupOf.try_emplace(from, groups.next);
-    if (added) groups.next++;
-    const size_t group = known->second;
-    const auto [left, first] = groups.groupOf.try_emplace(to, group);
-    if (const size_t old = left->second; !first && old != group) {
-        for (auto& [sha1, of] : groups.groupOf) {
-            if (of == old) of = group;
-        }
-    }
-    return true;
+    return rewriteFile(target, bytes, Durability::Document, read, superseded, error);
 }
 
 bool assetio::createFile(const fs::path& target, std::string_view bytes, Durability durability, bool* superseded, std::string* error) {
