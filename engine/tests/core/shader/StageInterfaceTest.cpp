@@ -3,6 +3,7 @@
 
 // What a fragment stage reads, its vertex stage writes. An input whose output is declared but never
 // written is undefined: most drivers read 0, and Mesa 25's llvmpipe read the varyings beside it wrong (#1620).
+// An output counts as written when any store to it exists: one written on some paths only is not seen here.
 
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"

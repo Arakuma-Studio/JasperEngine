@@ -1564,6 +1564,7 @@ ANDROID_RELEASE_VARIANTS = ("full", "ui", "core", "lite3d-bundles", "lite2d-bund
 WORKFLOW_JOBS = {
     "nightly": {"nightly-htmlui-vulkan": "linux", "nightly-htmlui-asan": "linux", "nightly-asan-gpu-slow": "linux",
                 "nightly-tsan": "linux", "nightly-texture-formats-vulkan": "linux", "nightly-draw-range-check": "linux",
+                "nightly-core-gpu-vulkan": "linux",
                 "nightly-unity": "linux",
                 "nightly-unity-core-tests": "linux", "nightly-unity-editor-tests": "linux", "nightly-smoke": "linux",
                 "nightly-web-threads": "linux", "nightly-parity-1": "linux", "nightly-parity-2": "linux",
@@ -1595,7 +1596,7 @@ NIGHTLY_CI_CACHE = {"nightly-asan-gpu-slow": "asan-core", "nightly-mcp-editor": 
 # which the nightly on main commits as CI's jobs on main commit theirs, for the next night (as Actions-cache
 # entries, about 11 GB together, they would crowd CI's, about 10 GB, out of the repository's 20 GB)
 NIGHTLY_OWN_CACHE = ("nightly-htmlui-vulkan", "nightly-htmlui-asan", "nightly-tsan", "nightly-texture-formats-vulkan",
-                     "nightly-draw-range-check", "nightly-unity", "nightly-unity-core-tests", "nightly-unity-editor-tests",
+                     "nightly-core-gpu-vulkan", "nightly-draw-range-check", "nightly-unity", "nightly-unity-core-tests", "nightly-unity-editor-tests",
                      "nightly-web-threads", "nightly-export-checks", "nightly-coverage-editor",
                      # AC6's shared-tree builds of a C++ game, per platform (the engine compiled once a night)
                      "nightly-prebuilt-enginelib-linux", "nightly-prebuilt-enginelib-windows", "nightly-prebuilt-enginelib-macos",

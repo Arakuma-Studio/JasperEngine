@@ -4,8 +4,8 @@ name: Nightly
 # §7.2, §10.2, §12.1:
 # - the suites too slow or too heavy for every PR (docs/testing.md): the HTML UI suite on Vulkan and
 #   under ASan + UBSan, the unit tests under TSan (shuffled, seeded by the commit), the cooked texture
-#   formats on lavapipe, the core GPU tests built with the draw range check, the unity builds, the
-#   threaded web build through the browser gate, and the prebuilt player's parity with the Compile path;
+#   formats on lavapipe, the core GPU suites on Vulkan with the players' Mesa, the core GPU tests built
+#   with the draw range check, the unity builds, the threaded web build through the browser gate, and the prebuilt player's parity with the Compile path;
 # - the whole MCP suite CI can run (tools/ci/plan_lanes.py --event nightly), sharded, with the slow
 #   opt-ins, and the two export comparisons that need a smoke run first; its per-test seconds become the `mcp-timings` cache PRs plan shards with;
 # - the coverage map, recorded by a coverage-instrumented editor over the same shards and merged,
@@ -252,6 +252,62 @@ jobs:
         if: always()
         with:
           lane: web-threads
+          status: ${{ job.status }}
+
+  # the core tests' GPU suites on Vulkan with the players' Mesa, which is newer than the build image's (#1619).
+  # No job waits for it but the report: a failure opens the nightly issue and does not hold the release back
+  core-gpu-vulkan:
+    name: Core GPU suites (Vulkan, the players' Mesa)
+    needs: runners
+    if: ${{ !inputs.dry_run }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-core-gpu-vulkan'] || 'ubuntu-latest' }}
+    timeout-minutes: 180
+    env:
+      JASPER_CI_REPRO: GRAPHIC_BACKEND=vulkan UNIT_SUITE=core RUN=0 tools/build.sh unit-tests && tools/build.sh exec runtime tools/ci/core_gpu_vulkan.sh
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 40
+      - uses: ./.github/actions/image
+        id: image
+        with:
+          target: linux
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: nightly-core-gpu-vulkan
+          max-size: 0.7G
+          toolchain: ${{ steps.image.outputs.tag }}
+      - name: Build the core tests on Vulkan
+        run: tools/ci/logged.sh core-gpu-vulkan-build 'GRAPHIC_BACKEND=vulkan UNIT_SUITE=core RUN=0 tools/build.sh unit-tests'
+      # (before the no-compiler image, whose ccache it runs)
+      - uses: ./.github/actions/ccache-save
+        if: ${{ !cancelled() && env.JASPER_CCACHE_VOLUME == '1' }}
+        with:
+          lane: nightly-core-gpu-vulkan
+          status: ${{ job.status }}
+      # (the no-compiler image from here on)
+      - uses: ./.github/actions/image
+        with:
+          target: runtime
+      - name: The GPU suites in the runtime image
+        timeout-minutes: 90
+        run: tools/ci/logged.sh core-gpu-vulkan 'tools/build.sh exec runtime tools/ci/core_gpu_vulkan.sh'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: nightly-evidence-core-gpu-vulkan
+          path: |
+            build/linux/core-tests-vulkan/tests/core/test-output/**
+            build/linux/core-tests-vulkan/tests/core/**/crash/**
+          if-no-files-found: ignore
+          retention-days: 14
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: core-gpu-vulkan
           status: ${{ job.status }}
 
   # S30 AC5: every Lua-only fixture looks the same built from source and with the prebuilt player (sharded in 2)
@@ -1795,7 +1851,7 @@ jobs:
   # closes it
   report:
     name: Report failures
-    needs: [runners, slow, web-threads, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune,
+    needs: [runners, slow, web-threads, core-gpu-vulkan, parity, windows-engine, plan, mcp-editor, mcp, export-checks, ios, mcp-timings, coverage-editor, coverage, coverage-map, decide, release, prune,
             prebuilt-enginelib-linux, enginelib-linux-toolchain, prebuilt-enginelib-windows, prebuilt-enginelib-macos, enginelib-floors-macos,
             prebuilt-enginelib-ios, prebuilt-enginelib-web, prebuilt-enginelib-android, android-compile, android-template, export-parity, enginelib-gate, smoke]
     if: >-

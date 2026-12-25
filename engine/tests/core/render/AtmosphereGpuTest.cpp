@@ -319,6 +319,12 @@ namespace {
         const AtmosphereInfo& info(){
             return renderSystem().getAtmosphereInfo(0);
         }
+
+        // for a test of many volumetric pictures that compares them with each other, not with a golden: a
+        // quarter of the pixels to march (the slices are as many whatever the view). Each test starts at the whole view
+        static void smallView(){
+            GpuEnvironment::setView(320, 180, 320, 180, Scaling::FITWIDTH);
+        }
     };
 
 }
@@ -1356,8 +1362,12 @@ namespace {
         const double previous = Engine::getFixedDeltatime();
         Engine::setFixedDeltatime(1.0 / 20.0);
         GpuEnvironment::drawFrames(20);
+        // the first frames ask for the clouds' own pipelines; made off the render thread (Vulkan), they
+        // can come after those twenty, and the fade and the refresh start with them
+        const bool made = GpuEnvironment::runFrames([](){ return true; });
+        GpuEnvironment::drawFrames(20);
         Engine::setFixedDeltatime(previous);
-        return true;
+        return made;
     }
 
 }
@@ -1564,6 +1574,7 @@ namespace {
 // have to look as in a fog without the sun's light.
 TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
     JASPER_REQUIRE_GPU();
+    smallView();
     Light sun(&scene);
     Fog fog(&scene);
     sealedRoom(sun, fog);
@@ -1604,18 +1615,25 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
         fog.setVolumetric(volumetric);
         fog.setDirectionalInscattering(volumetric ? 0.5f : 0.0f);
         EXPECT_TRUE(render());
-        GpuEnvironment::drawFrames(3);
         return readAtmosphereTarget();
     };
+    // every picture without the volumetric fog first: turning it on or off loads each mesh again
     const std::vector<uint8_t> empty = picture(false);
+    std::vector<std::vector<uint8_t>> unlitPictures;
     for (const Drawable& drawable : drawables){
         drawable.show(true);
-        const std::vector<uint8_t> unlit = picture(false);
-        // marched past them, and only to the middle of the way (#1529)
-        for (const auto& [quality, distance] : {std::pair(AtmosphereQuality::MEDIUM, 40.0f), std::pair(AtmosphereQuality::HIGH, 40.0f),
-                                                std::pair(AtmosphereQuality::MEDIUM, 4.0f), std::pair(AtmosphereQuality::HIGH, 4.0f)}){
-            Engine::setAtmosphereQuality(quality);
-            fog.setVolumetricDistance(distance);
+        unlitPictures.push_back(picture(false));
+        drawable.show(false);
+    }
+    // marched past them, and only to the middle of the way (#1529)
+    for (const auto& [quality, distance] : {std::pair(AtmosphereQuality::MEDIUM, 40.0f), std::pair(AtmosphereQuality::HIGH, 40.0f),
+                                            std::pair(AtmosphereQuality::HIGH, 4.0f), std::pair(AtmosphereQuality::MEDIUM, 4.0f)}){
+        Engine::setAtmosphereQuality(quality);
+        fog.setVolumetricDistance(distance);
+        for (size_t d = 0; d < unlitPictures.size(); d++){
+            const Drawable& drawable = drawables[d];
+            const std::vector<uint8_t>& unlit = unlitPictures[d];
+            drawable.show(true);
             const std::vector<uint8_t> shadowed = picture(true);
             EXPECT_TRUE(ranFogSlices(info())) << drawable.name;
             size_t covered = 0;
@@ -1636,8 +1654,8 @@ TEST_F(AtmosphereGpu, WhatDrawsAfterTheFogTakesItsShadow){
                         AtmosphereTiers::getName(quality), distance, drawable.name, covered, mean);
             EXPECT_GE(covered, 50u) << drawable.name;
             EXPECT_LE(mean, 3.0) << drawable.name << " " << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
+            drawable.show(false);
         }
-        drawable.show(false);
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -1747,6 +1765,7 @@ TEST_F(AtmosphereGpu, AnOpaqueSubmeshOfASplitMeshLeavesTheSunToTheComposite){
 // takes the fog an opaque one has at its distance, before the curtain none of its light.
 TEST_F(AtmosphereGpu, TheFogSlicesFollowTheDepth){
     JASPER_REQUIRE_GPU();
+    smallView();
     const Vector3 grey(0.25f, 0.22f, 0.2f);
     // a hall whose roof has a slit 1 m wide, 4.9 to 5.9 m before the camera
     box(Vector3(0.0f, -1.0f, -5.0f), Vector3(24.0f, 1.0f, 34.0f), grey);
@@ -1781,24 +1800,25 @@ TEST_F(AtmosphereGpu, TheFogSlicesFollowTheDepth){
         pane.setColor(0.0f, 0.0f, 0.0f, blended ? 0.998f : 1.0f);
         pane.setPosition(0.0f, 2.4f, 5.4f - distance);
         EXPECT_TRUE(render());
-        GpuEnvironment::drawFrames(2);
         return readAtmosphereTarget();
     };
     // the curtain within the marched distance, and behind it (#1529). There an opaque surface has few jittered
-    // taps for it, so what is right is the opaque one marched through, at High
+    // taps for it, so what is right is the opaque one marched through, at High: the pictures of the first round
+    std::map<float, std::vector<uint8_t>> through;
+    std::vector<uint8_t> opaque;
     for (float marched : {40.0f, 4.0f}){
         for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::HIGH}){
             const std::string name = std::string(AtmosphereTiers::getName(quality)) + ", " + std::to_string((int)marched) + " m marched";
             for (float distance : {2.5f, 7.0f, 12.0f, 24.0f}){
-                Engine::setAtmosphereQuality(marched < distance ? AtmosphereQuality::HIGH : quality);
-                fog.setVolumetricDistance(marched < distance ? 40.0f : marched);
-                const std::vector<uint8_t> opaque = at(distance, false);
                 Engine::setAtmosphereQuality(quality);
                 fog.setVolumetricDistance(marched);
+                if (marched >= distance){
+                    opaque = at(distance, false);
+                    if (quality == AtmosphereQuality::HIGH)
+                        through[distance] = opaque;
+                }else
+                    opaque = through.at(distance);
                 const std::vector<uint8_t> blended = at(distance, true);
-                if (marched < distance)
-                    std::printf("[atmosphere] curtain %s, an opaque pane there against one marched through: mean %.2f\n", name.c_str(),
-                                atmosphereMeanDifference(opaque, at(distance, false)));
                 int largest = 0;
                 for (size_t i = 0; i < opaque.size(); i++)
                     largest = std::max(largest, std::abs((int)opaque[i] - (int)blended[i]));
@@ -1954,6 +1974,7 @@ TEST_F(AtmosphereGpu, AShaderWithoutATextureLeftKeepsTheAnalyticFog){
 // them, no transparent surface in view. Their target goes with the last reader.
 TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
     JASPER_REQUIRE_GPU();
+    smallView();
     Light sun(&scene);
     Fog fog(&scene);
     sealedRoom(sun, fog);
@@ -1979,7 +2000,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
         const size_t with = info().vramBytes;
         // behind the camera
         pane.setPosition(0.0f, 1.0f, 30.0f);
-        GpuEnvironment::drawFrames(120);
+        GpuEnvironment::drawFrames(3);
         EXPECT_FALSE(ranFogSlices(info())) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(with - info().vramBytes, slices) << AtmosphereTiers::getName(quality) << ": one target, freed with its last reader";
         if (quality == AtmosphereQuality::HIGH){
@@ -2056,6 +2077,7 @@ TEST_F(AtmosphereGpu, ASceneSetAgainEveryFrameKeepsItsFogSlices){
 // missing from a frame meanwhile, and sprites batch with them as without
 TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     JASPER_REQUIRE_GPU();
+    smallView();
     scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
     Light sun(&scene);
     sun.setType(LightType::DIRECTIONAL);
@@ -2108,15 +2130,26 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     for (int c = 0; c < 3; c++)
         ASSERT_GT(before[c], 20) << "channel " << c;
     EXPECT_GE(batchedBefore, 6u);
-    // the frames after a change without the pane, the sprites and the outline
-    auto missing = [&](){
+    // the frames after a change without the pane, the sprites and the outline: watched until every object is
+    // loaded and nothing is still being created in the background, and 3 frames more, 10 at least
+    auto missing = [&](const std::string& change){
         std::array<int, 3> frames = {0, 0, 0};
-        for (int frame = 0; frame < 30 || (frame < 3000 && !renderSystem().isAllLoaded()); frame++){
+        int lastMissing = -1;
+        int frame = 0;
+        for (int settled = 0; frame < 3000 && (frame < 10 || settled < 3); frame++){
             GpuEnvironment::drawFrames(1);
             const std::array<int, 3> now = counts();
-            for (int c = 0; c < 3; c++)
-                frames[c] += now[c] < before[c] / 2;
+            for (int c = 0; c < 3; c++){
+                if (now[c] < before[c] / 2){
+                    frames[c]++;
+                    lastMissing = frame;
+                }
+            }
+            settled = renderSystem().isAllLoaded() && SystemRender::isGpuCreationIdle() ? settled + 1 : 0;
         }
+        std::printf("[atmosphere] %s: %d frames without the pane, %d without the sprites, %d without the outline; the last of them %d, watched %d\n",
+                    change.c_str(), frames[0], frames[1], frames[2], lastMissing, frame);
+        EXPECT_LT(frame, 3000) << change << " never settled";
         return frames;
     };
     auto drawsAll = [&](){
@@ -2125,9 +2158,7 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     };
     for (AtmosphereQuality quality : {AtmosphereQuality::MEDIUM, AtmosphereQuality::OFF, AtmosphereQuality::HIGH, AtmosphereQuality::LOW}){
         Engine::setAtmosphereQuality(quality);
-        const std::array<int, 3> frames = missing();
-        std::printf("[atmosphere] to %s: %d frames without the pane, %d without the sprites, %d without the outline\n", AtmosphereTiers::getName(quality),
-                    frames[0], frames[1], frames[2]);
+        const std::array<int, 3> frames = missing(std::string("to ") + AtmosphereTiers::getName(quality));
         EXPECT_EQ(frames[0], 0) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(frames[1], 0) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(frames[2], 0) << AtmosphereTiers::getName(quality);
@@ -2143,14 +2174,13 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
     ASSERT_TRUE(render());
     for (bool volumetric : {false, true}){
         fog.setVolumetric(volumetric);
-        const std::array<int, 3> frames = missing();
-        std::printf("[atmosphere] volumetric %d: %d frames without the pane, %d without the sprites, %d without the outline\n", (int)volumetric,
-                    frames[0], frames[1], frames[2]);
+        const std::array<int, 3> frames = missing(volumetric ? "volumetric on" : "volumetric off");
         EXPECT_EQ(frames[0], 0) << volumetric;
         EXPECT_EQ(frames[1], 0) << volumetric;
         if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
             EXPECT_LE(frames[2], 1) << volumetric;
         }
+        ASSERT_TRUE(render());
         EXPECT_TRUE(drawsAll()) << volumetric;
     }
     EXPECT_NO_ENGINE_ERRORS();
