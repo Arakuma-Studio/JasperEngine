@@ -46,6 +46,7 @@
 #include "support/PosixCompat.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -53,6 +54,23 @@
 #include <sstream>
 #include <string>
 #include <vector>
+
+namespace jasperengine::editor {
+    struct CodeEditorTestAccess {
+        // openFile without the window
+        static void open(CodeEditor& code, const std::string& path) {
+            EditorInstance& instance = code.editors[path];
+            instance.filepath = path;
+            instance.editor = std::make_unique<CustomTextEditor>();
+            EXPECT_TRUE(code.loadFileContent(instance)) << path;
+        }
+        static void edit(CodeEditor& code, const std::string& path, const std::string& text) {
+            EditorInstance& instance = code.editors[path];
+            instance.editor->SetTextUndoable(text);
+            instance.isModified = true;
+        }
+    };
+}
 
 namespace ScriptingEditorTest_cpp {
 
@@ -259,6 +277,52 @@ TEST_F(ScriptingEditor, CustomLuaRootMatchesLiveEdit) {
     codeEditor.updateScriptPropertiesForPath("lua/enemy.lua", kSpeedJumpScript);
     EXPECT_EQ(scriptingNames(scene->scene->getComponent<ScriptComponent>(entities[0]).scripts[0].properties),
               (std::vector<std::string>{"speed", "jump"}));
+}
+
+// #1639: Save compares the file with what the buffer was read from, whatever the watcher has said so far
+TEST_F(ScriptingEditor, ASaveOverAnotherProgramsChangeAsks) {
+    const fs::path file = scriptingProject()->getProjectPath() / "assets" / "crate.prefab";
+    const std::string path = "assets/crate.prefab";
+    const auto textOf = [&file]() {
+        std::ostringstream out;
+        out << std::ifstream(file, std::ios::binary).rdbuf();
+        return out.str();
+    };
+    scriptingWriteFile(file, "ours: 1\n");
+    CodeEditor code(scriptingProject());
+    CodeEditorTestAccess::open(code, path);
+    CodeEditorTestAccess::edit(code, path, "ours: 2\n");
+    ASSERT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 2\n");
+    EXPECT_TRUE(code.filesChangedOnDisk().empty());
+
+    CodeEditorTestAccess::edit(code, path, "ours: 3\n");
+    scriptingWriteFile(file, "theirs: 1\n");
+    code.saveAll();
+    EXPECT_EQ(textOf(), "theirs: 1\n") << "Save All wrote over it";
+    EXPECT_TRUE(code.hasUnsavedChanges());
+    EXPECT_EQ(code.filesChangedOnDisk(), path);
+    // it changes once more: the answer to the first question does not count for this one
+    scriptingWriteFile(file, "theirs: 2\n");
+    EXPECT_FALSE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "theirs: 2\n");
+    // told, the user keeps the buffer
+    EXPECT_TRUE(code.saveFile(path));
+    EXPECT_EQ(textOf(), "ours: 3\n");
+    EXPECT_FALSE(code.hasUnsavedChanges());
+    EXPECT_TRUE(code.filesChangedOnDisk().empty());
+
+    // the same bytes written again are no change, and a clean buffer takes the disk's
+    CodeEditorTestAccess::edit(code, path, "ours: 4\n");
+    scriptingWriteFile(file, "ours: 3\n");
+    code.saveAll();
+    EXPECT_EQ(textOf(), "ours: 4\n");
+    scriptingWriteFile(file, "theirs: 3\n");
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::seconds(2));
+    std::vector<std::string> reloaded, conflicts;
+    code.onFilesChanged({file}, reloaded, conflicts);
+    EXPECT_EQ(reloaded, std::vector<std::string>{path});
+    EXPECT_EQ(code.bufferText(path), "theirs: 3\n");
 }
 
 TEST_F(ScriptingEditor, SceneOpenRefreshes) {

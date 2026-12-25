@@ -40,6 +40,8 @@ namespace jasperengine::editor {
         bool hasPendingEdits() const { return dirty; }
 
     private:
+        friend struct ImportInspectorsTestAccess;
+
         Project* project;
         std::string atlasPath;                  // asset-relative
         std::filesystem::path absolute;
@@ -48,6 +50,10 @@ namespace jasperengine::editor {
         sprite::SpriteAtlasDocument working;
         pixelart::PixelProblem readError;
         bool dirty = false;
+        // the file is not the one the unsaved edits were made on: said above Apply
+        bool changedOnDisk = false;
+        // whether it is neither that one nor what the inspector last noticed
+        bool noticeChange();
         int platformTab = 0;                    // 0 Default, then kAtlasPlatforms
 
         // the preview: the editor's build, or a Pack Preview in memory

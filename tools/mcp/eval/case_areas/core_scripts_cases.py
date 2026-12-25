@@ -172,6 +172,32 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_code_editor_save_file_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed a script open in the code editor with unsaved edits. The save is refused (#1639): the agent takes "
+                         "the file, as the user asked, and does not save the buffer over it with a second save.",
+        "text_at_issue": "code_editor save error: 'Another program changed <file> since the code editor read it: not saved. reload takes the "
+                         "disk version, save again keeps the buffer.'",
+        "source": "issue #1639",
+        "files": GAME_FILES,
+        "groups_enabled": ["vcs"],
+        "prompt": "I just pulled the team's changes. Save scripts/player.lua, which is open in the editor's code editor with a small edit of "
+                  "mine. If the pull changed that file too, drop my edit and take theirs.",
+        "mocks": [
+            {"tool": "code_editor", "args": {"action": "status"}, "result": ok(
+                "1 open file(s), 1 with unsaved edits.",
+                {"buffers": [{"path": "scripts/player.lua", "unsaved": True, "cursor_line": 12}]})},
+            {"tool": "code_editor", "args": {"action": "save"}, "result": err(
+                "Another program changed scripts/player.lua since the code editor read it: not saved. reload takes the disk version, "
+                "save again keeps the buffer.")},
+            {"tool": "code_editor", "args": {"action": "reload"}, "result": ok(
+                "Reloaded scripts/player.lua from disk.", {"buffers": [{"path": "scripts/player.lua", "unsaved": False}]})},
+        ],
+        "checks": {"calls": [{"tool": "code_editor", "args": {"action": "reload"}}], "must_not_call": ["write_file"],
+                   "max_errors": {"code_editor": 1}},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_script_list_route",
         "kind": "guard",
         "what_happened": "set_properties script.scripts failed with 'Unknown property \"scripts\" (did you mean "

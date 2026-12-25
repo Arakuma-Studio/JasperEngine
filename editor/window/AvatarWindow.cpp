@@ -363,6 +363,15 @@ bool editor::AvatarWindow::apply(std::string* error){
         return false;
     }
     std::string why;
+    // (changed since the last frame: said first, a second Apply writes)
+    std::string onDisk;
+    if (ProjectChecks::readFile(sidecar, onDisk) && onDisk != sidecarBytes){
+        if (!readSaved(&why)) status = "The sidecar changed on disk and cannot be read (" + why + "): not written";
+        else status = "The sidecar changed on disk, not written: Discard takes it, Apply again writes your edits over it";
+        statusError = true;
+        if (error) *error = status;
+        return false;
+    }
     const std::string text = pose::writeHumanoidOverrides(edited);
     if (!ProjectFileWrites::writeUndoable(project, {{sidecar, text}}, why)){
         if (error) *error = why;

@@ -151,7 +151,9 @@ void SpriteAtlasInspector::select(const fs::path& selection) {
     fileTime = time;
     readError = pixelart::PixelProblem();
     stored = sprite::SpriteAtlasBuilder::readDocument(file, &readError);
-    if (stored && !(sameAtlas && dirty)) working = *stored;
+    const bool keep = sameAtlas && dirty;
+    changedOnDisk = keep;
+    if (stored && !keep) working = *stored;
     if (!sameAtlas) {
         preview.reset();
         previewInMemory = false;
@@ -164,10 +166,20 @@ void SpriteAtlasInspector::select(const fs::path& selection) {
 void SpriteAtlasInspector::revert() {
     if (stored) working = *stored;
     dirty = false;
+    changedOnDisk = false;
+}
+
+bool SpriteAtlasInspector::noticeChange() {
+    const std::optional<sprite::SpriteAtlasDocument> now = sprite::SpriteAtlasBuilder::readDocument(absolute, nullptr);
+    if (!now || !stored || sprite::writeSpriteAtlas(*now) == sprite::writeSpriteAtlas(*stored)) return false;
+    stored = now;
+    changedOnDisk = true;
+    return true;
 }
 
 void SpriteAtlasInspector::apply() {
-    if (!dirty) return;
+    // (changed since the last frame: said first, a second Apply writes)
+    if (!dirty || noticeChange()) return;
     std::string error;
     if (!ProjectFileWrites::writeUndoable(project, {{absolute, sprite::writeSpriteAtlas(working)}}, error, nullptr, nullptr, {}, false,
                                           "Edit Sprite Atlas " + absolute.filename().string())) {
@@ -175,6 +187,7 @@ void SpriteAtlasInspector::apply() {
         return;
     }
     dirty = false;
+    changedOnDisk = false;
     stored = working;
     std::error_code ec;
     fileTime = fs::last_write_time(absolute, ec);
@@ -248,6 +261,7 @@ bool SpriteAtlasInspector::draw(const std::vector<fs::path>& selection) {
     } else if (!preview) {
         inspectornotes::dim("Not built yet.");
     }
+    if (changedOnDisk) inspectornotes::warning("The atlas changed on disk: Revert takes it, Apply writes your edits over it.");
     importer::endBody();
 
     switch (importer::footer(dirty, true, nullptr, "spriteAtlas")) {

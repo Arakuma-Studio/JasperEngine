@@ -7,6 +7,7 @@
 #include "Platform.h"
 #include "Project.h"
 #include "Theme.h"
+#include "util/ProjectChecks.h"
 #include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "external/IconsFontAwesome6.h"
@@ -61,6 +62,8 @@ void VcsConflictsWindow::startSmartMerge(const RepoPath& key) {
         sides = outcome.sides;
         result = outcome.merge;
         conflicts = result.conflicts;
+        mergedOver.clear();
+        ProjectChecks::readFile(ui->getProject()->getVcs().toAbsolute(key), mergedOver);
         merged = true;
     });
 }
@@ -75,6 +78,13 @@ void VcsConflictsWindow::markResolved() {
     Project* project = ui->getProject();
     VcsService& service = project->getVcs();
     const fs::path file = service.toAbsolute(selected);
+    std::string now;
+    if (ProjectChecks::readFile(file, now) && now != mergedOver) {
+        mergedOver = std::move(now);
+        error = file.filename().string() + " changed on disk since the merge, and nothing was written. Mark Resolved again writes the merge over it.";
+        return;
+    }
+    error.clear();
     const io::WriteResult written = io::writeFileAtomic(file, result.text);
     if (!written.ok()) {
         error = "Could not write " + file.filename().string() + ": " + io::describeWriteError(written);

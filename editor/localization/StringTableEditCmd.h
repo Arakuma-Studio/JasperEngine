@@ -36,6 +36,8 @@ namespace jasperengine::editor {
 
         static uint64_t addChangeListener(ChangeListener listener);
         static void removeChangeListener(uint64_t id);
+        // Files of tables changed on disk: the listeners and the editor's lookups read them again
+        static void filesChanged(Project* project, const std::vector<std::filesystem::path>& files);
 
         bool execute() override;
         void undo() override;
@@ -68,6 +70,10 @@ namespace jasperengine::editor {
         // language removed deletes its old files); false when nothing changed or the history refused
         bool commitSet(Project* project, const StringTableSet* before, const StringTableSet& after, const std::string& label,
                        std::string* error = nullptr, const std::string& mergeKey = {});
+        // An edit of the set a window shows, made on its files as they are now: what another program
+        // changed in them since the window read them stays. `set` becomes the result
+        bool editSet(Project* project, StringTableSet& set, const std::function<bool(StringTableSet& set, std::string& error)>& edit,
+                     const std::string& label, std::string* error = nullptr, const std::string& mergeKey = {});
     }
 
 }

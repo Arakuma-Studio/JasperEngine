@@ -94,10 +94,14 @@ bool StringTableEditCmd::apply(bool forward) {
         }
         written.push_back(change.path);
     }
-    notifyStringTableFiles(written);
+    filesChanged(project, written);
+    return true;
+}
+
+void StringTableEditCmd::filesChanged(Project* project, const std::vector<fs::path>& files) {
+    notifyStringTableFiles(files);
     // the editor's lookups (edit mode and Play) read the files as they are now
     l10n::refreshEditorLocalization(project);
-    return true;
 }
 
 bool StringTableEditCmd::execute() {
@@ -111,6 +115,11 @@ void StringTableEditCmd::undo() {
 bool StringTableEditCmd::mergeWith(Command* other) {
     auto* older = dynamic_cast<StringTableEditCmd*>(other);
     if (!older || mergeKey.empty() || older->mergeKey != mergeKey) return false;
+    // (another program changed a file between the two: undoing them as one would lose that)
+    for (const FileChange& change : older->changes) {
+        const auto it = std::find_if(changes.begin(), changes.end(), [&](const FileChange& c) { return c.path == change.path; });
+        if (it != changes.end() && it->before != change.after) return false;
+    }
     // the first step's befores, the last step's afters (the history keeps this command and drops the
     // older one)
     for (const FileChange& change : older->changes) {
@@ -166,4 +175,22 @@ bool editor::l10n::commitSet(Project* project, const StringTableSet* before, con
     const bool ok = mergeKey.empty() ? history->addCommandNoMerge(command) : history->addCommand(command);
     if (!ok && error) *error = history->lastRefusal().empty() ? std::string("the edit could not be written") : history->lastRefusal();
     return ok;
+}
+
+bool editor::l10n::editSet(Project* project, StringTableSet& set, const std::function<bool(StringTableSet& set, std::string& error)>& edit,
+                           const std::string& label, std::string* error, const std::string& mergeKey) {
+    std::string why;
+    StringTableSet before;
+    if (!loadSet(project ? project->getProjectPath() : set.owner.parent_path(), set.owner, before, why)) {
+        if (error) *error = why;
+        return false;
+    }
+    StringTableSet after = before;
+    if (!edit(after, why)) {
+        if (error) *error = why;
+        return false;
+    }
+    if (!commitSet(project, &before, after, label, error, mergeKey)) return false;
+    set = std::move(after);
+    return true;
 }

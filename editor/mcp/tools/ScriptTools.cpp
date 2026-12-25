@@ -1662,6 +1662,11 @@ void codeEditorTool(const CallPtr& call) {
         call->fail("action must be status, open, save, reload, close or revert_change.");
         return;
     }
+    if (!done && action == "save" && !editor->filesChangedOnDisk().empty()) {
+        call->fail("Another program changed " + rel + " since the code editor read it: not saved. "
+                   "reload takes the disk version, save again keeps the buffer.");
+        return;
+    }
     if (!done) {
         call->fail("Couldn't " + action + " " + rel + ".");
         return;

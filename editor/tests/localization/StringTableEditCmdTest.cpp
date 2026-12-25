@@ -14,6 +14,7 @@
 #include "util/ProjectChecks.h"
 
 #include "TempDir.h"
+#include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
@@ -112,6 +113,45 @@ TEST(StringTableEditCmd, TypingInACellKeepsEveryKey) {
         ASSERT_TRUE(history->redo());
         EXPECT_EQ(fileText(file), typed);
     }
+}
+
+// #1639: the window's copy of a table is as old as its last read; another program changes the files meanwhile
+TEST(StringTableEditCmd, AnEditKeepsWhatAnotherProgramChanged) {
+    jasperengine::test::TempDir dir;
+    st::StringTableSet shown = makeTable(dir);
+    const fs::path de = st::translationPathFor(shown.owner, "de");
+    const auto setText = [](const std::string& key, const std::string& language, const std::string& text) {
+        return [=](st::StringTableSet& set, std::string& why) {
+            st::Json op = {{"op", "set"}, {"key", key}, {"text", text}};
+            if (!language.empty()) op["language"] = language;
+            return st::applyOps(set, st::Json::array({op}), why);
+        };
+    };
+    // a pull: an entry more, the translation done again and a language more
+    std::string error;
+    st::StringTableSet pulled = shown;
+    ASSERT_TRUE(st::applyOps(pulled, st::Json::parse(R"([{"op": "set", "key": "menu.quit", "text": "Quit"},
+        {"op": "set", "key": "menu.play", "language": "de", "text": "Los"}, {"op": "add_language", "language": "fr"},
+        {"op": "set", "key": "menu.play", "language": "fr", "text": "Jouer"}])"), error)) << error;
+    for (const auto& [path, text] : pulled.files()) jasperengine::test::TestTempDir::write(path, text);
+    const std::string pulledDe = fileText(de), pulledFr = fileText(st::translationPathFor(shown.owner, "fr"));
+
+    ASSERT_TRUE(st::editSet(nullptr, shown, setText("menu.back", "", "Back"), "Edit", &error)) << error;
+    EXPECT_NE(shown.table.find("menu.back"), nullptr);
+    EXPECT_NE(shown.table.find("menu.quit"), nullptr) << "the pulled entry went";
+    EXPECT_EQ(fileText(de), pulledDe) << "the pulled translation went";
+    EXPECT_EQ(fileText(st::translationPathFor(shown.owner, "fr")), pulledFr) << "the pulled language went";
+
+    // a deleted table is not brought back
+    fs::remove(shown.owner);
+    EXPECT_FALSE(st::editSet(nullptr, shown, setText("menu.back", "", "Return"), "Edit", &error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(fs::exists(shown.owner));
+
+    // one undo of a typing session must not take a change from between its steps along
+    StringTableEditCmd first({{de, std::string("A"), std::string("B")}}, "Edit Cell", "cell:ui:menu.play:de");
+    StringTableEditCmd second({{de, std::string("theirs"), std::string("BC")}}, "Edit Cell", "cell:ui:menu.play:de");
+    EXPECT_FALSE(second.mergeWith(&first));
 }
 
 TEST(StringTableEditCmd, RenameMovesTranslationsAndListsReferences) {

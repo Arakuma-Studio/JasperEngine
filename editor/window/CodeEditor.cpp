@@ -13,6 +13,7 @@
 
 #include "Backend.h"
 #include "AppSettings.h"
+#include "util/ContentHash.h"
 #include "util/FileUtils.h"
 #include "util/ProjectUtils.h"
 #include "Generator.h"
@@ -521,6 +522,7 @@ bool editor::CodeEditor::loadFileContent(EditorInstance& instance) {
         instance.editor->SetText(content);
         instance.savedUndoIndex = instance.editor->GetUndoIndex();
         instance.lastWriteTime = fs::last_write_time(fullPath);
+        instance.fileHash = hashContent64(content.data(), content.size());
         instance.isModified = false;
 
         return true;
@@ -619,14 +621,33 @@ bool editor::CodeEditor::reloadIfChangedOnDisk(EditorInstance& instance) {
         return true;
     }
 
-    auto it = std::find_if(changedFilesQueue.begin(), changedFilesQueue.end(),
-        [&](const PendingFileChange& change) {
-            return change.filepath == instance.filepath;
-        });
-    if (it == changedFilesQueue.end()) {
-        changedFilesQueue.push_back({instance.filepath, currentWriteTime});
-    }
+    askIfChanged(instance, instance.editor->GetText(), false);
     return false;
+}
+
+bool editor::CodeEditor::askIfChanged(EditorInstance& instance, const std::string& text, bool keepMine) {
+    const fs::path fullPath = resolveFilepath(instance.filepath);
+    std::string onDisk;
+    // (a file that is gone is written again)
+    if (!readFile(fullPath, onDisk)) return false;
+    const uint64_t hash = hashContent64(onDisk.data(), onDisk.size());
+    auto it = std::find_if(changedFilesQueue.begin(), changedFilesQueue.end(),
+        [&](const PendingFileChange& change) { return change.filepath == instance.filepath; });
+    if (hash == instance.fileHash || onDisk == text || (keepMine && it != changedFilesQueue.end() && it->newHash == hash)) {
+        if (it != changedFilesQueue.end()) changedFilesQueue.erase(it);
+        return false;
+    }
+    std::error_code ec;
+    const PendingFileChange change{instance.filepath, fs::last_write_time(fullPath, ec), hash};
+    if (it != changedFilesQueue.end()) *it = change;
+    else changedFilesQueue.push_back(change);
+    return true;
+}
+
+std::string editor::CodeEditor::filesChangedOnDisk() const {
+    std::string names;
+    for (const PendingFileChange& change : changedFilesQueue) names += (names.empty() ? "" : ", ") + change.filepath.generic_string();
+    return names;
 }
 
 void editor::CodeEditor::onFilesChanged(const std::vector<fs::path>& files, std::vector<std::string>& reloaded, std::vector<std::string>& conflicts) {
@@ -708,6 +729,7 @@ void editor::CodeEditor::handleFileChangePopup() {
                 auto it = editors.find(change.filepath.string());
                 if (it != editors.end()) {
                     it->second.lastWriteTime = change.newWriteTime;
+                    it->second.fileHash = change.newHash;
                 }
             }
             changedFilesQueue.clear();
@@ -1351,11 +1373,17 @@ void editor::CodeEditor::closeAll() {
     lastFocused = nullptr;
 }
 
-bool editor::CodeEditor::save(EditorInstance& instance) {
+bool editor::CodeEditor::save(EditorInstance& instance, bool keepMine) {
     try {
         fs::path fullPath = resolveFilepath(instance.filepath);
+        const std::string text = FileUtils::withLineEndings(fullPath, instance.editor->GetText());
+        if (askIfChanged(instance, text, keepMine)) {
+            Out::warning("%s was not saved: another program changed it. Take the disk version or keep the editor's text.",
+                         instance.filepath.generic_string().c_str());
+            return false;
+        }
         // a script of a Windows checkout keeps its \r\n; a failed write keeps it as it was on disk
-        const io::WriteResult written = DocumentFiles::write(fullPath, FileUtils::withLineEndings(fullPath, instance.editor->GetText()));
+        const io::WriteResult written = DocumentFiles::write(fullPath, text);
         if (!written.ok()) {
             Out::error(DocumentFiles::saveFailureMessage(instance.filepath, written));
             return false;
@@ -1365,6 +1393,8 @@ bool editor::CodeEditor::save(EditorInstance& instance) {
         instance.isModified = false;
         instance.propertyInsertUndoIndex = -1;
         instance.lastWriteTime = fs::last_write_time(fullPath);
+        std::string onDisk;
+        if (readFile(fullPath, onDisk)) instance.fileHash = hashContent64(onDisk.data(), onDisk.size());
 
         updateAllProjectSymbols();
         // what reads the file follows now, as with any change on disk: script properties, Lua
@@ -1521,7 +1551,7 @@ void editor::CodeEditor::syncWithDisk(std::vector<std::string>& reloaded, std::v
 bool editor::CodeEditor::saveFile(const std::string& filepath) {
     auto it = editors.find(toRelativePath(filepath));
     if (it == editors.end()) return false;
-    return save(it->second);
+    return save(it->second, true);
 }
 
 bool editor::CodeEditor::reloadFile(const std::string& filepath) {
@@ -2016,7 +2046,8 @@ void editor::CodeEditor::show() {
             if (fit == editors.end()) return;
 
             if (saveFirst) {
-                save(fit->second);
+                // (not written: the tab keeps the text, and a file another program changed has its own prompt)
+                if (!save(fit->second)) return;
             } else {
                 updateScriptProperties(fit->second);
             }

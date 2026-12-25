@@ -43,6 +43,8 @@ namespace jasperengine::editor::vcs {
         std::string status;
         ConflictSides sides;
         scene::MergeResult result;
+        // the file as it was when the merge was made: Mark Resolved writes over that one
+        std::string mergedOver;
         // every conflict Smart Merge reported, by key, and the side chosen for it
         std::vector<scene::MergeConflict> conflicts;
         std::map<std::string, scene::MergeSide> resolutions;
