@@ -317,6 +317,7 @@ jobs:
             build/parity/**
             build/player-cli/**/*.png
             build/player-cli/**/*.log
+            build/player-cli/**/crash/**
           if-no-files-found: ignore
           retention-days: 14
       - uses: ./.github/actions/report
