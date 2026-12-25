@@ -748,14 +748,14 @@ void editor::releaseTerrainMaps(const std::map<fs::path, std::string>& maps){
     }
 }
 
-void editor::terrainMapFileChanged(Project& project, const fs::path& changed){
+bool editor::terrainMapFileChanged(Project& project, const fs::path& changed){
     const fs::path file = project.resolveAssetPath(project.normalizeToAssetsRelative(changed));
     TerrainMapFileWriter& writer = TerrainMapFileWriter::get();
     if (TerrainMapPersistence::get().hasEdits(file.string())){
         EditedAssetFiles::get().askIfChanged(file, writer.asRead(file.string()));
-        return;
+        return true;
     }
     std::string bytes;
-    if (!assetio::readFile(file, bytes) || writer.isKnownFile(file.string(), {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()})) return;
-    takeTerrainMapFile(project, file);
+    if (!assetio::readFile(file, bytes) || writer.isKnownFile(file.string(), {reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()})) return true;
+    return takeTerrainMapFile(project, file);
 }

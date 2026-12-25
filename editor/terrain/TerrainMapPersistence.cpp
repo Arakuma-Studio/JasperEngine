@@ -14,7 +14,6 @@
 #include "terrainworld/TerrainWorldFiles.h"
 #endif
 
-#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <utility>
@@ -177,11 +176,7 @@ void editor::TerrainMapPersistence::abandonAll(){
 }
 
 bool editor::TerrainMapPersistence::isUnwritten(const std::string& absolutePath) const{
-    if (strokes > 0 || dirtyMaps.count(absolutePath) > 0){
-        return true;
-    }
-    const std::vector<std::string> failed = failedPaths();
-    return std::find(failed.begin(), failed.end(), absolutePath) != failed.end();
+    return strokes > 0 || hasEdits(absolutePath);
 }
 
 size_t editor::TerrainMapPersistence::pendingCount() const{

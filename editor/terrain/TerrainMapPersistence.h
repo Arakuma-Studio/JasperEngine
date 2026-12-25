@@ -71,8 +71,8 @@ namespace jasperengine::editor{
         // engine's shutdown, when the write path's statics are gone
         void abandonAll();
 
-        // Whether the file may not hold every edit of the map: one waits, its write failed, or a stroke
-        // is in progress (absolute path)
+        // Whether the file may not hold every edit of the map: one waits (for its write, or for the user's
+        // answer), its write failed, or a stroke is in progress (absolute path)
         bool isUnwritten(const std::string& absolutePath) const;
         // How many maps wait for their debounce
         size_t pendingCount() const;

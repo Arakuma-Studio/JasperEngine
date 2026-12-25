@@ -167,7 +167,7 @@ namespace jasperengine::editor{
     std::map<std::filesystem::path, std::string> terrainMapsOnlyIn(Project& project, SceneProject& sceneProject);
     void releaseTerrainMaps(const std::map<std::filesystem::path, std::string>& maps);
     // The watcher's report of a map's file. The editor's own write is nothing new; a map without unsaved
-    // edits takes the file, and the bar asks about one with them
-    void terrainMapFileChanged(Project& project, const std::filesystem::path& changed);
+    // edits takes the file, and the bar asks about one with them. False when the file does not read
+    bool terrainMapFileChanged(Project& project, const std::filesystem::path& changed);
 
 }

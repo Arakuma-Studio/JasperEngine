@@ -14,6 +14,8 @@
 #include "reload/HotReloadService.h"
 #include "support/SystemTestAccess.h"
 #include "texture/CookedTextures.h"
+#include "texture/TextureCookQueue.h"
+#include "util/AssetDatabase.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
 #include "window/TerrainEditWindow.h"
@@ -169,6 +171,13 @@ protected:
         service.attach(*project);
         service.apply(ChangeSet::fromPaths({fileOf(HEIGHT_MAP)}), ApplyOptions());
         service.detach();
+    }
+    void reimport() {
+        project->getAssetIndex().waitUntilReady();
+        TextureCookQueue& queue = TextureCookQueue::get();
+        queue.attach(project.get());
+        queue.invalidate(terrain().heightMap.getPath(0));
+        queue.attach(nullptr);
     }
     std::set<fs::path> waits() { return {mapFile.lexically_normal()}; }
     bool knownOrHeld() { return TerrainMapFileWriter::get().knowsFile(mapFile.string()) || TerrainMapFileWriter::get().holds(mapFile.string()); }
@@ -363,6 +372,39 @@ TEST_F(TerrainMapFileChangedTest, ACookOfItIsNotRead) {
     watcherReports();
     EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
     EXPECT_EQ(asked, 0);
+}
+
+// Reimport, with the watcher off or before its report
+TEST_F(TerrainMapFileChangedTest, AReimportTakesItToo) {
+    commitEdit();
+    settleFiles();
+    pull(theirs);
+    reimport();
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    EXPECT_FALSE(history()->canUndo()) << "the steps of the map that went";
+
+    commitEdit(1.0f);
+    settleFiles();
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty()) << "the version that was taken is asked about";
+    EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
+    // the same file again: the strokes' steps stay
+    reimport();
+    EXPECT_TRUE(history()->canUndo());
+}
+
+TEST_F(TerrainMapFileChangedTest, AReimportLeavesStrokesThatWaitForTheAnswer) {
+    pull(theirs);
+    commitEdit();
+    const std::vector<unsigned char> mine = bytesOf(HEIGHT_MAP);
+    settleFiles();
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    ASSERT_EQ(files.waiting(), waits());
+    reimport();
+    EXPECT_EQ(bytesOf(HEIGHT_MAP), mine);
+    EXPECT_EQ(files.waiting(), waits());
+    files.keepMine(*project, mapFile);
+    settleFiles();
+    EXPECT_EQ(decodedFile(), mine);
 }
 
 // Reload of a file that does not decode: the strokes stay, and so does the question
