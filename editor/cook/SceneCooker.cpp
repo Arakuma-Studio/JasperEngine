@@ -447,40 +447,24 @@ bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor
     return true;
 }
 
+editor::cook::CookedPrefabInfo editor::cook::SceneCooker::cookedPrefabInfo(const PrefabSceneInfo& prefab) {
+    std::filesystem::path noExtension = prefab.prefabPath;
+    noExtension.replace_extension();
+    return {prefab.guid, noExtension.generic_string(), "prefabs/" + prefab.guid + ".jpfb"};
+}
+
 bool editor::cook::SceneCooker::cookPrefabs(Project* project, std::vector<editor::cook::CookedFileBytes>& files,
-                                            std::vector<editor::cook::CookedPrefabInfo>& prefabs, const std::set<std::string>* prefabGuids,
-                                            const std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>>* bakedBefore) {
+                                            std::vector<editor::cook::CookedPrefabInfo>& prefabs, const std::set<std::string>* prefabGuids) {
     // the build's prefabs from their baked instances, each named after its GUID: what else the
     // build holds (another prefab, a scene) never renames one, so content exported apart (a bundle)
     // names a prefab as the base game does
     bool defaultSky = false;
-    std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked;
-    std::vector<PrefabSceneInfo> all;
-    if (bakedBefore) {
-        // each bake stands alone (a scratch scene of its own): one made a frame earlier is the one
-        // made now. The build's list can grow as what it names loads (what a prefab nests)
-        baked = *bakedBefore;
-        for (bool grew = true; grew;) {
-            grew = false;
-            all = project->collectAllPrefabs();
-            for (const PrefabSceneInfo& info : all) {
-                if (baked.count(info.prefabPath)) continue;
-                const Prefab* loaded = project->loadPrefabAsset(info.prefabPath);
-                if (!loaded) Out::error("Prefab %s could not be read: it is left out of the build", info.prefabPath.string().c_str());
-                baked[info.prefabPath] = loaded && loaded->registry && loaded->root != NULL_ENTITY ? project->bakePrefabForExport(info.prefabPath) : nullptr;
-                grew = true;
-            }
-        }
-    } else {
-        project->loadBuildPrefabs();
-        baked = project->bakePrefabsForExport();
-        all = project->collectAllPrefabs();
-    }
+    project->loadBuildPrefabs();
+    std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked = project->bakePrefabsForExport();
+    const std::vector<PrefabSceneInfo> all = project->collectAllPrefabs();
     for (size_t i = 0; i < all.size(); i++) {
         if (prefabGuids && !prefabGuids->count(all[i].guid)) continue;
-        std::filesystem::path noExtension = all[i].prefabPath;
-        noExtension.replace_extension();
-        CookedPrefabInfo info{all[i].guid, noExtension.generic_string(), "prefabs/" + all[i].guid + ".jpfb"};
+        CookedPrefabInfo info = cookedPrefabInfo(all[i]);
         auto bakedIt = baked.find(all[i].prefabPath);
         static const BakedPrefab unbaked;
         files.push_back({info.file, cookPrefab(all[i].prefabPath, bakedIt != baked.end() && bakedIt->second ? *bakedIt->second : unbaked,
