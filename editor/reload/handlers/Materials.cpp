@@ -27,6 +27,7 @@ void reload::reloadMaterials(Context& ctx, const std::vector<fs::path>& filesIn)
             if (std::find(files.begin(), files.end(), path) == files.end()) files.push_back(path);
         }
     }
+    if (files.empty()) return;
     const std::vector<std::string> linked = ctx.project.getLinkedMaterialFiles();
     Project* project = &ctx.project;
     for (const fs::path& path : files) {

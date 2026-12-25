@@ -334,6 +334,8 @@ TEST(SpriteNormalsApply, LinkedMaterialWarns) {
     writePng(dir + "/hero_normal.png", 8, 8);
     const uint32_t sceneId = spriteNormalsApplyNewScene();
     const Entity hero = spriteNormalsApplySprite(sceneId, dir + "/hero.png");
+    AssetRef& linked = spriteNormalsApplySceneOf(sceneId)->getComponent<MeshComponent>(hero).submeshes[0].material.name;
+    linked = dir + "/hero.material";
     spriteNormalsApplyProject()->linkMaterialFile(sceneId, hero, 0, dir + "/hero.material");
     const sn::ApplyResult r = sn::applyToSprite(spriteNormalsApplyProject(), still(sceneId, hero, dir + "/hero_normal.png", dir + "/hero.png"));
     ASSERT_TRUE(r.ok) << r.error.message;
@@ -341,6 +343,7 @@ TEST(SpriteNormalsApply, LinkedMaterialWarns) {
     EXPECT_EQ(r.warnings[0].kind, "material_linked");
     EXPECT_EQ(r.warnings[0].message, "The sprite's material comes from " + dir + "/hero.material; the scene's copy changed, the file did not.");
     spriteNormalsApplyProject()->unlinkMaterialFile(sceneId, hero, 0);
+    linked.clear();
 }
 
 TEST(SpriteNormalsApply, AnimatedSourceMakesTheAnimation) {

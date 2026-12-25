@@ -1105,23 +1105,63 @@ void editor::Project::linkMaterialFile(uint32_t sceneId, Entity entity, unsigned
     materialFileLinks[key] = entry;
 }
 
+// Which version of the file the submesh of a link made now shows: the one of a link that shows the same
+// (its source, for a copy), or the file's when it shows what the file has
+std::string editor::Project::shownMaterialVersion(EntityRegistry* registry, Entity entity, const Material& shown, const std::string& filePath) const {
+    const auto same = [&](Material other) {
+        other.name = shown.name;
+        MeshSystem::keepRendererTexture(registry, entity, shown, other);
+        return sameLinkedMaterial(shown, other);
+    };
+    for (const auto& [key, link] : materialFileLinks) {
+        if (link.filePath != filePath) continue;
+        const auto& [otherScene, otherEntity, otherSubmesh] = key;
+        const SceneProject* sceneProject = getScene(otherScene);
+        const MeshComponent* mesh = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<MeshComponent>(otherEntity) : nullptr;
+        if (mesh && otherSubmesh < mesh->numSubmeshes && same(mesh->submeshes[otherSubmesh].material)) return link.fileSha1;
+    }
+    const fs::path file = projectPath / filePath;
+    try {
+        const std::string version = DocumentFiles::fileSha1(file);
+        if (version.empty() || same(Stream::decodeMaterial(DocumentFiles::read(file, DocumentKind::Material).root))) return version;
+    } catch (const std::exception&) {
+        // (does not read: it is not what the submesh shows)
+    }
+    return MaterialLinkEntry::NOT_THE_FILES;
+}
+
+const editor::Project::MaterialLinkEntry* editor::Project::findMaterialLink(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
+    const MaterialLinkKey key{sceneId, entity, submeshIndex};
+    const auto it = materialFileLinks.find(key);
+    const MaterialLinkEntry* link = it != materialFileLinks.end() ? &it->second : nullptr;
+    const SceneProject* sceneProject = findScene<const SceneProject>(sceneId);
+    const MeshComponent* mesh = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<MeshComponent>(entity) : nullptr;
+    if (!mesh || submeshIndex >= mesh->numSubmeshes) return link;
+    const Material& material = mesh->submeshes[submeshIndex].material;
+    if (link && link->filePath == material.name.path) return link;
+    const std::string filePath = fs::path(material.name.path).lexically_normal().generic_string();
+    if (link && link->filePath == filePath) return link;
+    if (!Util::isMaterialFile(filePath)) return nullptr;
+    // (made before the entry is there: it is not its own source)
+    materialFileLinks.erase(key);
+    MaterialLinkEntry made{filePath, shownMaterialVersion(sceneProject->scene, entity, material, filePath)};
+    return &(materialFileLinks[key] = std::move(made));
+}
+
 bool editor::Project::isMaterialFileLinked(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
-    return materialFileLinks.find(MaterialLinkKey{sceneId, entity, submeshIndex}) != materialFileLinks.end();
+    return findMaterialLink(sceneId, entity, submeshIndex) != nullptr;
 }
 
 std::string editor::Project::getMaterialFilePath(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
-    auto it = materialFileLinks.find(MaterialLinkKey{sceneId, entity, submeshIndex});
-    if (it != materialFileLinks.end()) {
-        return it->second.filePath;
-    }
-    return {};
+    const MaterialLinkEntry* link = findMaterialLink(sceneId, entity, submeshIndex);
+    return link ? link->filePath : std::string();
 }
 
 std::string editor::Project::getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex,
                                                     const std::string& filePath) const {
     const std::string file = fs::path(filePath).lexically_normal().generic_string();
-    const auto it = materialFileLinks.find(MaterialLinkKey{sceneId, entity, submeshIndex});
-    return it != materialFileLinks.end() && it->second.filePath == file ? it->second.fileSha1 : DocumentFiles::fileSha1(projectPath / file);
+    const MaterialLinkEntry* link = findMaterialLink(sceneId, entity, submeshIndex);
+    return link && link->filePath == file ? link->fileSha1 : DocumentFiles::fileSha1(projectPath / file);
 }
 
 void editor::Project::unlinkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex) {
@@ -1302,7 +1342,7 @@ namespace {
         for (size_t i = 0; i < meshes->size(); i++) {
             const jasperengine::MeshComponent& mesh = meshes->getComponentFromIndex(i);
             for (unsigned int s = 0; s < mesh.numSubmeshes; s++) {
-                if (!mesh.submeshes[s].material.name.empty()) {
+                if (jasperengine::editor::Util::isMaterialFile(mesh.submeshes[s].material.name.path)) {
                     files.insert(std::filesystem::path(mesh.submeshes[s].material.name).lexically_normal().generic_string());
                 }
             }
@@ -1346,6 +1386,7 @@ std::vector<std::string> editor::Project::getLinkedMaterialFiles() const {
     for (const auto& [key, entry] : materialFileLinks) {
         files.insert(entry.filePath);
     }
+    for (const SceneProject& sceneProject : scenes) collectRegistryMaterialFiles(sceneProject.scene, files);
     // what the loaded prefab assets and their Prefab Mode stages name follows the files too (S98 REQ-29)
     for (const auto& [path, prefab] : prefabAssets) {
         if (prefab.followMaterialFiles) collectRegistryMaterialFiles(prefab.registry.get(), files);
@@ -1384,6 +1425,20 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
     const std::string version = inFile ? DocumentFiles::fileSha1(projectPath / filePath) : std::string();
     Material updatedMaterial = fileMaterial;
     updatedMaterial.name = filePath;
+
+    // the submeshes that name the file and have no entry yet
+    for (const SceneProject& sceneProject : scenes) {
+        if (!sceneProject.scene) continue;
+        auto meshes = sceneProject.scene->getComponentArray<MeshComponent>();
+        for (size_t i = 0; i < meshes->size(); i++) {
+            const MeshComponent& mesh = meshes->getComponentFromIndex(i);
+            for (unsigned int s = 0; s < mesh.numSubmeshes; s++) {
+                const std::string& name = mesh.submeshes[s].material.name.path;
+                if (name == filePath || (Util::isMaterialFile(name) && fs::path(name).lexically_normal().generic_string() == filePath))
+                    findMaterialLink(sceneProject.id, meshes->getEntity(i), s);
+            }
+        }
+    }
 
     for (auto it = materialFileLinks.begin(); it != materialFileLinks.end();) {
         const auto [keySceneId, keyEntity, keySubmeshIndex] = it->first;

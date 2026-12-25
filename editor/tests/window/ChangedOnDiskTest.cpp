@@ -20,6 +20,8 @@
 #include "audio/AudioMixerIO.h"
 #include "buildprofile/BuildProfile.h"
 #include "command/CommandHistory.h"
+#include "command/type/DeleteEntityCmd.h"
+#include "command/type/DuplicateEntityCmd.h"
 #include "command/type/ParticleEffectAssetCmd.h"
 #include "command/type/UnlinkMaterialCmd.h"
 #include "component/MeshComponent.h"
@@ -411,10 +413,19 @@ namespace {
             ChangedOnDisk::TearDown();
         }
 
-        Material& shown() { return scene->scene->getComponent<MeshComponent>(entity).submeshes[0].material; }
-        void edit(float metallic) {
-            shown().metallicFactor = metallic;
-            Access::materialEdited(*window, scene->id, entity, "assets/stone.material");
+        Material& shown(Entity mesh) { return scene->scene->getComponent<MeshComponent>(mesh).submeshes[0].material; }
+        Material& shown() { return shown(entity); }
+        void edit(Entity mesh, float metallic) {
+            // (the Inspector draws the material's row before anybody edits it)
+            EXPECT_TRUE(project->isMaterialFileLinked(scene->id, mesh, 0));
+            shown(mesh).metallicFactor = metallic;
+            Access::materialEdited(*window, scene->id, mesh, "assets/stone.material");
+        }
+        void edit(float metallic) { edit(entity, metallic); }
+        Entity duplicated() {
+            DuplicateEntityCmd duplicate(project.get(), scene->id, {entity});
+            EXPECT_TRUE(duplicate.execute());
+            return duplicate.getCreatedRoots().empty() ? NULL_ENTITY : duplicate.getCreatedRoots()[0];
         }
         // another program's version: no save of the editor's
         std::string theyWrite(float roughness) {
@@ -475,6 +486,52 @@ TEST_F(LinkedMaterialOnDisk, AnUndoneUnlinkKeepsItsVersion) {
     ASSERT_TRUE(unlink.execute());
     const std::string theirs = theyWrite(0.125f);
     unlink.undo();
+    edit(0.25f);
+    Access::flush(*window, scene->id);
+    expectTheirs(theirs, 0.125f);
+}
+
+// #1654: a copy follows the file too, with its source and once it is the only one that names the file
+TEST_F(LinkedMaterialOnDisk, ACopyFollowsTheFile) {
+    const Entity copy = duplicated();
+    ASSERT_NE(copy, NULL_ENTITY);
+    theyWrite(0.125f);
+    project->reapplyLinkedMaterialFiles();
+    EXPECT_FLOAT_EQ(shown().roughnessFactor, 0.125f);
+    EXPECT_FLOAT_EQ(shown(copy).roughnessFactor, 0.125f);
+
+    const Entity last = duplicated();
+    ASSERT_NE(last, NULL_ENTITY);
+    UnlinkMaterialCmd unlink(project.get(), scene->id, ComponentType::MeshComponent, "submeshes[0].material", 0, {entity, copy});
+    ASSERT_TRUE(unlink.execute());
+    theyWrite(0.5f);
+    project->reapplyLinkedMaterialFiles();
+    EXPECT_FLOAT_EQ(shown(copy).roughnessFactor, 0.125f) << "unlinked";
+    EXPECT_FALSE(project->isMaterialFileLinked(scene->id, copy, 0));
+    EXPECT_FLOAT_EQ(shown(last).roughnessFactor, 0.5f);
+}
+
+// A copy shows its source's version of the file, not the one the file has when the copy is first edited
+TEST_F(LinkedMaterialOnDisk, AnEditOfACopyStaysOffTheirs) {
+    const Entity copy = duplicated();
+    ASSERT_NE(copy, NULL_ENTITY);
+    const std::string theirs = theyWrite(0.125f);
+    edit(copy, 0.25f);
+    Access::flush(*window, scene->id);
+    expectTheirs(theirs, 0.125f);
+    EXPECT_FLOAT_EQ(shown(copy).roughnessFactor, 0.125f);
+    edit(copy, 0.25f);
+    Access::flush(*window, scene->id);
+    EXPECT_FLOAT_EQ(Stream::decodeMaterial(DocumentFiles::read(file, DocumentKind::Material).root).metallicFactor, 0.25f) << "made again on theirs";
+}
+
+// The mesh comes back with the values it had, which no version of the file on the disk has
+TEST_F(LinkedMaterialOnDisk, AnEditAfterAnUndoneDeleteStaysOffTheirs) {
+    DeleteEntityCmd remove(project.get(), scene->id, std::vector<Entity>{entity});
+    ASSERT_TRUE(remove.execute());
+    const std::string theirs = theyWrite(0.125f);
+    project->reapplyLinkedMaterialFiles();
+    remove.undo();
     edit(0.25f);
     Access::flush(*window, scene->id);
     expectTheirs(theirs, 0.125f);
