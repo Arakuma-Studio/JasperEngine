@@ -41,6 +41,10 @@ namespace jasperengine::editor {
     uint64_t terrainWorldTreeId(terraincore::TileCoord tile, uint32_t record);
     bool splitTerrainWorldTreeId(uint64_t id, terraincore::TileCoord& tile, uint32_t& record);
 
+    // Another program changed a tile's tree file (none: it is gone): the World draws what it holds now.
+    // False when that is what it had
+    bool worldTreesChanged(TerrainWorldRuntime& runtime, terraincore::TileCoord tile, const std::optional<std::string>& bytes);
+
     class TerrainWorldTreeEdit {
     public:
         TerrainWorldTreeEdit(Project* project, uint32_t sceneId, Entity world);

@@ -211,6 +211,15 @@ namespace jasperengine {
         std::vector<terraincore::TileCoord> takeDirtyFiles();
         std::vector<terraincore::TileCoord> takeRemovedFiles();
         bool hasDirtyFiles() const { return !dirtyFiles.empty() || !removedFiles.empty(); }
+        // #1637: the tiles whose file does not have what was done to them, taken or not
+        std::vector<terraincore::TileCoord> editedFiles() const;
+        // Such a tile as its file had it when it was first changed (null: there was no file), so the
+        // editor can tell the file another program changed since
+        std::shared_ptr<const terraincore::WorldTile> fileBase(terraincore::TileCoord tile) const;
+        // A taken tile that was not written: the next take has it again
+        void keepUnwritten(terraincore::TileCoord tile);
+        // What was done to a tile since its file goes: the file is read again
+        void dropEdits(terraincore::TileCoord tile, bool exists);
         // A flushed tile no longer needs its pin (the editor keeps its cache under the caps)
         void releaseFlushed(terraincore::TileCoord tile);
         // R31: an external change (git pull): reload it
@@ -278,6 +287,7 @@ namespace jasperengine {
         void startOverviewLoad();
         void pollOverview();
         void refreshOverview(double now);
+        void keepFileBase(terraincore::TileCoord tile);
         void rebuildDerived(terraincore::TileCoord tile, terraincore::WorldTile& data);
         std::shared_ptr<terraincore::WorldTile> decodeFile(terraincore::TileCoord tile, std::string& error) const;
 
@@ -295,6 +305,8 @@ namespace jasperengine {
         // R31: edited tiles, the writer's copies
         std::map<uint32_t, std::shared_ptr<terraincore::WorldTile>> pinned;
         std::set<uint32_t> dirtyFiles, removedFiles, derivedDirty;
+        // of a world the editor writes: each tile from its first change until its file has it
+        std::map<uint32_t, std::shared_ptr<const terraincore::WorldTile>> fileBases;
         std::map<uint32_t, uint32_t> revisions;
 
         terraincore::WorldOverview overview;

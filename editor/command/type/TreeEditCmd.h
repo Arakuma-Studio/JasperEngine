@@ -34,6 +34,7 @@ namespace jasperengine::editor {
         size_t memoryBytes() const override { return sizeof(*this) + name.capacity() + delta.memoryBytes(); }
 
         const terraincore::TreeDelta& getDelta() const { return delta; }
+        bool isOf(Entity edited) const { return terrain == edited; }
 
         // Steps with more in them than the delta: called after the delta is applied or undone
         std::function<void(bool undone)> alongside;

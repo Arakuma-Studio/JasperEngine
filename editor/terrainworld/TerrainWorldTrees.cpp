@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -83,10 +84,8 @@ namespace {
         return runtime;
     }
 
-    // One side of a tile's file: written or removed, the manifest told (a region made later loads it)
-    bool putWorldTreeFile(TerrainWorldRuntime& runtime, const fs::path& folder, terraincore::TileCoord tile, const std::optional<std::string>& bytes, std::string& error) {
-        const bool ok = bytes ? editor::writeTreeBytes(folder, tile, *bytes, error) : editor::removeTreeFile(folder, tile, error);
-        if (!ok) return false;
+    // Whether the tile has a tree file, for a region made later
+    void noteWorldTreeFile(TerrainWorldRuntime& runtime, terraincore::TileCoord tile, bool there) {
         std::vector<terraincore::WorldTileInfo>& infos = runtime.manifest().tiles;
         auto info = std::find_if(infos.begin(), infos.end(), [&](const terraincore::WorldTileInfo& entry) { return entry.coord == tile; });
         if (info == infos.end()) {
@@ -95,8 +94,19 @@ namespace {
             infos.push_back(added);
             info = infos.end() - 1;
         }
-        info->trees = bytes.has_value();
-        return true;
+        info->trees = there;
+    }
+
+    // One side of a tile's file: written or removed, the manifest told
+    bool putWorldTreeFile(TerrainWorldRuntime& runtime, const fs::path& folder, terraincore::TileCoord tile, const std::optional<std::string>& bytes, std::string& error) {
+        const bool ok = bytes ? editor::writeTreeBytes(folder, tile, *bytes, error) : editor::removeTreeFile(folder, tile, error);
+        if (ok) noteWorldTreeFile(runtime, tile, bytes.has_value());
+        return ok;
+    }
+
+    bool sameWorldTrees(const terraincore::TreeStore& a, const terraincore::TreeStore& b) {
+        return a.nextId() == b.nextId() && a.size() == b.size() &&
+               (a.empty() || std::memcmp(a.records().data(), b.records().data(), a.size() * sizeof(terraincore::TreeRecord)) == 0);
     }
 
     // A resident tile's region draws what the file now holds
@@ -123,6 +133,17 @@ bool jasperengine::editor::splitTerrainWorldTreeId(uint64_t id, terraincore::Til
     tile = terraincore::TileCoord(static_cast<int>(cell / terraincore::WORLD_TILES_PER_SIDE) + terraincore::WORLD_TILE_MIN, static_cast<int>(cell % terraincore::WORLD_TILES_PER_SIDE) + terraincore::WORLD_TILE_MIN);
     record = static_cast<uint32_t>(id % WORLD_TREE_RECORD_SPAN);
     return record != 0;
+}
+
+bool jasperengine::editor::worldTreesChanged(TerrainWorldRuntime& runtime, terraincore::TileCoord tile, const std::optional<std::string>& bytes) {
+    std::shared_ptr<terraincore::TreeStore> store = worldTreeStoreOf(bytes);
+    FoliageSystem* foliage = runtime.getScene()->findSystem<FoliageSystem>().get();
+    const std::shared_ptr<terraincore::TreeStore> held = foliage ? foliage->getRegionTreeStore(runtime.getEntity(), tile.key()) : nullptr;
+    // (a checkout that wrote the same trees again)
+    if (held && sameWorldTrees(*held, *store)) return false;
+    noteWorldTreeFile(runtime, tile, bytes.has_value());
+    handWorldTreesToRegion(runtime.getScene(), runtime.getEntity(), tile, std::move(store));
+    return true;
 }
 
 // ------------------------------------------------------------------ TerrainWorldTreeEdit
@@ -215,8 +236,11 @@ editor::TerrainWorldTreeEdit::Tile* editor::TerrainWorldTreeEdit::tile(terrainco
     Scene* scene = worldTreeScene(project, sceneId);
     FoliageSystem* foliage = scene ? scene->findSystem<FoliageSystem>().get() : nullptr;
     if (foliage && foliage->hasRegion(entity, coord.key())) {
-        // a region still loading, or one that came with no file, takes the file's store now: its own load is then ignored
-        if (!foliage->getRegionTreeStore(entity, coord.key())) foliage->treeStoreReplaced(entity, coord.key(), fromFile);
+        // a region still loading, or one that came with no file, takes the file's store now: its own load is then
+        // ignored. Every edit is written as it ends, so trees that are not the file's are from before another
+        // program changed it (#1637)
+        const std::shared_ptr<terraincore::TreeStore> held = foliage->getRegionTreeStore(entity, coord.key());
+        if (!held || !sameWorldTrees(*held, *fromFile)) foliage->treeStoreReplaced(entity, coord.key(), fromFile);
         entry.store = foliage->getOrCreateTreeStore(entity, coord.key());
         entry.region = entry.store != nullptr;
     }
@@ -281,6 +305,15 @@ bool editor::TerrainWorldTreeEdit::commit(const std::string& name, std::string* 
     if (files.empty()) {
         tiles.clear();
         return true;
+    }
+
+    for (const TerrainWorldTreesCmd::TileFiles& file : files) {
+        std::string now;
+        const bool there = readWorldTreeFile(folder / terrainWorldTreeName(file.tile), now);
+        if (there == file.before.has_value() && (!there || now == *file.before)) continue;
+        revert();
+        if (error) *error = "another program changed " + terrainWorldTreeName(file.tile) + " during the edit. Nothing was changed.";
+        return false;
     }
 
     std::string why;

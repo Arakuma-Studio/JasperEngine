@@ -8,17 +8,21 @@
 // through S05's self-write suppression, flushed when the maps flush. A copy that shares a file gets
 // its own at its first write, as painted maps do.
 
+#include "asset/EditedAssetFiles.h"
 #include "ecs/Entity.h"
 #include "terrain/TreeStore.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace jasperengine::editor {
 
     class Project;
+    struct SceneProject;
 
     class TreeDataFile {
     public:
@@ -31,6 +35,22 @@ namespace jasperengine::editor {
         static bool isOwnedPath(const std::string& path, uint32_t sceneId, Entity terrain);
         // The path of a new file in the maps folder, relative to the assets as the component stores it
         static std::string makePath(Project* project, uint32_t sceneId, Entity terrain);
+
+        // ---- A tree file another program changed (#1637), for EditedAssetFiles
+
+        // The files (absolute) with edits of the scene that are not on the disk yet
+        static void eachEdited(Project& project, SceneProject& sceneProject,
+                               const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
+        // The edits count as made on these bytes of the file (Keep Mine)
+        static void note(Project& project, const std::filesystem::path& file, std::span<const uint8_t> bytes);
+        // The Terrains of the file read it again; its edits and their undo steps go
+        static void reload(Project& project, const std::filesystem::path& file);
+        // The watcher's report: a store without unsaved edits takes the file, and the bar asks about one with
+        static void changed(Project& project, const std::filesystem::path& file);
+
+        // The scene closes: its stores go with it, and its id may be another scene's next
+        static void forgetScene(uint32_t sceneId);
+
         // The bytes, compressed above the store's limit
         static void encode(const terraincore::TreeStore& store, std::vector<uint8_t>& bytes);
     };

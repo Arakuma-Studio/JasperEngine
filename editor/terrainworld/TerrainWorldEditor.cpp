@@ -3,6 +3,7 @@
 
 #include "terrainworld/TerrainWorldEditor.h"
 
+#include "Out.h"
 #include "Project.h"
 #include "Scene.h"
 #include "asset/AssetTypes.h"
@@ -79,13 +80,20 @@ void jasperengine::editor::installTerrainWorldHost(Project* project) {
         runtime.setLayerColours(terrainWorldLayerColours(*terrain, scene->findComponent<MeshComponent>(entity)),
                                 static_cast<int>(terrain->surfaceLayers.size()));
     };
-    host.released = [](Scene*, Entity, TerrainWorldRuntime& runtime) { TerrainWorldFiles::flushWorld(runtime); };
+    host.released = [](Scene*, Entity, TerrainWorldRuntime& runtime) {
+        TerrainWorldFiles::flushWorld(runtime);
+        const auto* source = dynamic_cast<const EditorWorldSource*>(&runtime.source());
+        if (!source || runtime.playing()) return;
+        for (const std::string& name : source->editedFiles(runtime)) {
+            Out::warning("The last edits of \"%s\" are not on the disk: it could not be written.", FileUtils::pathToGenericUtf8(source->folder() / name).c_str());
+        }
+    };
     TerrainWorldSystem::setHost(std::move(host));
 }
 
-void jasperengine::editor::updateTerrainWorlds(double nowSeconds) {
+void jasperengine::editor::updateTerrainWorlds(Project& project, double nowSeconds) {
     TerrainWorldSystem::pumpAll();
-    TerrainWorldFiles::update(nowSeconds);
+    TerrainWorldFiles::update(project, nowSeconds);
 }
 
 std::vector<float> jasperengine::editor::terrainWorldLayerColours(const TerrainComponent& terrain, const MeshComponent* mesh) {

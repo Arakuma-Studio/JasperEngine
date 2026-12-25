@@ -28,7 +28,7 @@ namespace jasperengine::editor {
     // fresh runtime that never writes (R31)
     void installTerrainWorldHost(Project* project);
     // The editor's frame: the pump (an idle editor runs no engine frame) and the tiles' debounce
-    void updateTerrainWorlds(double nowSeconds);
+    void updateTerrainWorlds(Project& project, double nowSeconds);
     // R44, R45: the world of a GameObject in this scene, its runtime made now if it has none yet;
     // null with why and its fix (a plain Terrain, not a world, a world that did not start)
     TerrainWorldRuntime* terrainWorldRuntimeOf(Scene* scene, Entity entity, std::string& error);

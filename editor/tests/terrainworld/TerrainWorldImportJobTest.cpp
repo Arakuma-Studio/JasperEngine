@@ -7,7 +7,9 @@
 
 #include "../terrain/TerrainProjectFixture.h"
 
+#include "asset/EditedAssetFiles.h"
 #include "command/type/TerrainMapDeltaCmd.h"
+#include "reload/HotReloadService.h"
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/TerrainWorldRuntime.h"
@@ -19,6 +21,7 @@
 
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 
 namespace TerrainWorldImportJobTest_cpp {
@@ -179,6 +182,180 @@ TEST_F(TerrainWorldImportJobTest, EditDuringTheJobRefusesTheSwap) {
     EXPECT_EQ(importFolderFiles(folder), edited);
 }
 
+// #1637: another program changed files of the world's folder (a pull) since the editor read them
+class TerrainWorldFilesChangedTest : public TerrainWorldImportJobTest {
+protected:
+    void TearDown() override {
+        EditedAssetFiles::get().clear();
+        TerrainWorldImportJobTest::TearDown();
+    }
+    // 2 x 2 samples of tile (0, 0), `at` samples from its corner
+    void sculpt(int at, float height) {
+        TerrainWorldRuntime* live = runtime();
+        const int m = live->lattice().heightOrigin();
+        ASSERT_TRUE(live->store().write(MapId{MapKind::Height, 0}, TexelRect{m + at, m + at, 2, 2}, std::vector<float>(4, height)).ok);
+    }
+    void put(const fs::path& file, const std::string& bytes) { jasperengine::test::TestTempDir::write(file, bytes); }
+    float heightAt(int at) {
+        TerrainWorldRuntime* live = runtime();
+        const int m = live->lattice().heightOrigin();
+        std::vector<float> value(1, -1.0f);
+        EXPECT_TRUE(live->store().read(MapId{MapKind::Height, 0}, TexelRect{m + at, m + at, 1, 1}, value));
+        return value[0];
+    }
+    // The world has ours, theirs (0.7 at sample 20) is pulled, and a stroke is made at sample 30
+    void pullUnderAStroke() {
+        ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+        const std::string ours = importFolderFiles(folder)[tileName];
+        ASSERT_NO_FATAL_FAILURE(sculpt(20, 0.7f));
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+        theirs = importFolderFiles(folder)[tileName];
+        ASSERT_NE(theirs, ours);
+        put(folder / tileName, ours);
+        runtime()->fileChanged(TileCoord(0, 0), true);
+        put(folder / tileName, theirs);
+        ASSERT_NO_FATAL_FAILURE(sculpt(30, 0.9f));
+        TerrainWorldFiles::flushWorld(*runtime());
+        ASSERT_TRUE(importFolderFiles(folder)[tileName] == theirs) << "their tile was written over";
+    }
+    void watcherReports(const fs::path& file) {
+        HotReloadService& service = HotReloadService::get();
+        service.attach(*project);
+        service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+        service.detach();
+    }
+    // The manifest as another program would leave it: its highest height is another one
+    std::string otherManifest() {
+        std::string manifest = importFolderFiles(folder)["manifest.yaml"];
+        const size_t at = manifest.find("maxHeight: 32");
+        EXPECT_NE(at, std::string::npos) << manifest;
+        if (at != std::string::npos) manifest.replace(at, 13, "maxHeight: 48");
+        return manifest;
+    }
+    // Theirs is pulled, and the editor adds a map, which the manifest names
+    void pullUnderANewMap() {
+        ASSERT_NE(runtime(), nullptr);
+        theirs = otherManifest();
+        put(folder / "manifest.yaml", theirs);
+        ASSERT_TRUE(runtime()->store().createMap(MapId{MapKind::Hole, 0}, MapFormat(), 1.0f).ok);
+        EXPECT_FALSE(TerrainWorldFiles::flushWorld(*runtime()));
+        ASSERT_EQ(importFolderFiles(folder)["manifest.yaml"], theirs) << "their manifest was written over";
+        ASSERT_EQ(EditedAssetFiles::get().waiting(), std::set<fs::path>{(folder / "manifest.yaml").lexically_normal()});
+    }
+    const std::string tileName = "tiles/0_0.jtile";
+    std::string theirs;
+};
+
+TEST_F(TerrainWorldFilesChangedTest, ATileIsNotWrittenOver) {
+    ASSERT_NO_FATAL_FAILURE(pullUnderAStroke());
+}
+
+TEST_F(TerrainWorldFilesChangedTest, KeepMineWritesTheTile) {
+    ASSERT_NO_FATAL_FAILURE(pullUnderAStroke());
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    ASSERT_EQ(files.waiting().size(), 1u);
+    files.keepMine(*project, *files.waiting().begin());
+    EXPECT_TRUE(files.waiting().empty());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    runtime()->fileChanged(TileCoord(0, 0), true);
+    EXPECT_NEAR(heightAt(30), 0.9f, 0.001f);
+    EXPECT_LT(heightAt(20), 0.6f);
+}
+
+TEST_F(TerrainWorldFilesChangedTest, ReloadTakesTheirTile) {
+    ASSERT_NO_FATAL_FAILURE(pullUnderAStroke());
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    ASSERT_EQ(files.waiting().size(), 1u);
+    files.reload(*project, *files.waiting().begin());
+    EXPECT_TRUE(files.waiting().empty());
+    EXPECT_NEAR(heightAt(20), 0.7f, 0.001f);
+    EXPECT_LT(heightAt(30), 0.6f);
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_TRUE(importFolderFiles(folder)[tileName] == theirs);
+}
+
+// The file watcher's word of a change: files nobody edits are read again, with no question
+TEST_F(TerrainWorldFilesChangedTest, AFileNobodyEditsIsReadAgain) {
+    ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string ours = importFolderFiles(folder)[tileName];
+    ASSERT_NO_FATAL_FAILURE(sculpt(20, 0.7f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    put(folder / tileName, ours);
+    watcherReports(folder / tileName);
+    EXPECT_NEAR(heightAt(10), 0.5f, 0.001f);
+    EXPECT_LT(heightAt(20), 0.6f);
+
+    const std::string manifest = otherManifest();
+    put(folder / "manifest.yaml", manifest);
+    watcherReports(folder / "manifest.yaml");
+    TerrainWorldFiles::update(*project, 0.0);
+    EXPECT_EQ(runtime()->manifest().maps.maxHeight, 48.0f);
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_EQ(importFolderFiles(folder)["manifest.yaml"], manifest);
+}
+
+TEST_F(TerrainWorldFilesChangedTest, AStrokeLeavesTheirManifest) {
+    ASSERT_NE(runtime(), nullptr);
+    theirs = otherManifest();
+    put(folder / "manifest.yaml", theirs);
+    ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+    TerrainWorldFiles::flushWorld(*runtime());
+    EXPECT_EQ(importFolderFiles(folder)["manifest.yaml"], theirs) << "a stroke changes nothing of the manifest";
+}
+
+TEST_F(TerrainWorldFilesChangedTest, KeepMineWritesTheManifest) {
+    ASSERT_NO_FATAL_FAILURE(pullUnderANewMap());
+    EditedAssetFiles::get().keepMine(*project, folder / "manifest.yaml");
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string mine = importFolderFiles(folder)["manifest.yaml"];
+    EXPECT_NE(mine.find("maxHeight: 32"), std::string::npos) << mine;
+    EXPECT_NE(mine.find("hasHoles: true"), std::string::npos) << mine;
+}
+
+TEST_F(TerrainWorldFilesChangedTest, ReloadTakesTheirManifest) {
+    ASSERT_NO_FATAL_FAILURE(pullUnderANewMap());
+    EditedAssetFiles::get().reload(*project, folder / "manifest.yaml");
+    TerrainWorldFiles::update(*project, 0.0);
+    ASSERT_NE(runtime(), nullptr);
+    EXPECT_EQ(runtime()->manifest().maps.maxHeight, 48.0f);
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_EQ(importFolderFiles(folder)["manifest.yaml"], theirs);
+}
+
+// A world saved before #1647: what its tiles add to the manifest is no edit, and no other program's change
+TEST_F(TerrainWorldFilesChangedTest, AMapOnlyTheTilesNameIsNoChange) {
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    const MapId hole{MapKind::Hole, 0};
+    ASSERT_TRUE(live->store().createMap(hole, MapFormat(), 1.0f).ok);
+    const TexelRect cut = live->store().tileRect(hole, TileCoord(0, 0));
+    ASSERT_TRUE(live->store().writeBytes(hole, TexelRect{cut.x + 4, cut.y + 4, 2, 2}, std::vector<uint8_t>(4, 0)).ok);
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    std::string old = importFolderFiles(folder)["manifest.yaml"];
+    const size_t at = old.find("hasHoles: true");
+    ASSERT_NE(at, std::string::npos) << old;
+    old.replace(at, 14, "hasHoles: false");
+    put(folder / "manifest.yaml", old);
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    ASSERT_NE(live = runtime(), nullptr);
+    ASSERT_TRUE(live->manifest().maps.hasHoles);
+
+    ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(importFolderFiles(folder)["manifest.yaml"], old) << "a stroke changes nothing of the manifest";
+    // an edit of the manifest is written over the file it was read from, with no question
+    ASSERT_TRUE(live->store().createMap(MapId{MapKind::Blend, 0}, MapFormat(), 0.0f).ok);
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    const std::string now = importFolderFiles(folder)["manifest.yaml"];
+    EXPECT_NE(now.find("hasHoles: true"), std::string::npos) << now;
+    EXPECT_NE(now.find("blendMaps: 1"), std::string::npos) << now;
+}
+
 // A map made in the editor (a World's first hole, its first painted layer) is one of the world's: the
 // renderer asks the world for holes, and so does whoever opens it again
 TEST_F(TerrainWorldImportJobTest, AMadeMapIsOneOfTheWorlds) {
@@ -316,6 +493,45 @@ TEST_F(TerrainWorldImportJobTest, StepsWaitWhileTheWorldIsOff) {
     ASSERT_NE(live = runtime(), nullptr);
     ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
     EXPECT_EQ(importFolderFiles(folder), after);
+}
+
+// A stroke past the edge that ends where it began: its step holds the tile it made and no delta
+TEST_F(TerrainWorldImportJobTest, AStepThatOnlyMadeATileWaitsWhileTheWorldIsOff) {
+    const MapId height{MapKind::Height, 0};
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    live->store().options().autoAddTiles = true;
+    const int m = live->lattice().heightOrigin();
+    TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(world);
+    {
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, terrain);
+        const TexelRect rect{m + 64 + 10, m + 10, 4, 4};
+        std::vector<float> flat(16);
+        ASSERT_TRUE(store.read(height, rect, flat));
+        ASSERT_TRUE(store.write(height, rect, std::vector<float>(16, 0.75f)).ok);
+        ASSERT_TRUE(store.write(height, rect, flat).ok);
+        OverlayMapStore overlay(store);
+        auto step = std::make_unique<TerrainMapDeltaCmd>(project.get(), scene->id, world, world, overlay, true);
+        ASSERT_TRUE(step->empty()) << "the step holds a delta, which would refuse it by itself";
+        step->addUndoHook(store.takeUndoHook());
+        ASSERT_FALSE(step->empty()) << "the stroke made no tile";
+        ASSERT_TRUE(history()->addCommandNoMerge(step.release()));
+    }
+    ASSERT_TRUE(live->store().tiles().present(TileCoord(1, 0)));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+
+    const auto turn = [&](bool on) {
+        scene->scene->getComponent<TerrainWorldComponent>(world).enabled = on;
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
+        EXPECT_EQ(terrain.world != nullptr, on);
+    };
+    turn(false);
+    EXPECT_FALSE(history()->undo()) << "the step left the history and its tile is still there";
+    turn(true);
+    ASSERT_TRUE(history()->undo());
+    ASSERT_NE(live = runtime(), nullptr);
+    EXPECT_FALSE(live->store().tiles().present(TileCoord(1, 0)));
 }
 
 }  // namespace TerrainWorldImportJobTest_cpp

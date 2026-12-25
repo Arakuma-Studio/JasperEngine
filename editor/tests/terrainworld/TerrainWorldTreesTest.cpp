@@ -12,6 +12,7 @@
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
 #include "foliage/FoliageOpRunner.h"
+#include "foliage/TreeDataFile.h"
 #include "subsystem/FoliageSystem.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
@@ -291,6 +292,33 @@ TEST_F(TerrainWorldTreesTest, MassPlaceDistributesPerTile) {
 
     ASSERT_TRUE(history()->undo());
     EXPECT_EQ(treesFolderFiles(folder), before) << "one undo takes the four files back out";
+}
+
+// #1637: another program changed a tile's tree file (a pull) while the tile is in memory
+TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
+    ASSERT_TRUE(makeResident());
+    const TileCoord tile(0, 0);
+    const std::string name = jasperengine::terrainWorldTreeName(tile);
+    int changed = 0;
+    std::string error;
+    ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{16, 16}, {20, 16}}), 4.0f, false, 0, 0.5f, changed, error)) << error;
+    ASSERT_GT(changed, 0);
+    TreeStore pulled = treesOfFile(treesFolderFiles(folder), tile);
+    TreeRecord theirs{};
+    theirs.u = 0.9f;
+    theirs.v = 0.9f;
+    theirs.scale = 1.0f;
+    theirs.prototypeId = 7;
+    theirs.rotation[3] = 32767;
+    pulled.add(theirs);
+    std::vector<uint8_t> bytes;
+    TreeDataFile::encode(pulled, bytes);
+    jasperengine::test::TestTempDir::write(folder / name, std::string(bytes.begin(), bytes.end()));
+
+    int more = 0;
+    ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{40, 40}, {44, 40}}), 4.0f, false, 0, 0.5f, more, error)) << error;
+    ASSERT_GT(more, 0);
+    EXPECT_EQ(treesOfFile(treesFolderFiles(folder), tile).size(), pulled.size() + static_cast<size_t>(more)) << "the pulled tree went";
 }
 
 }  // namespace TerrainWorldTreesTest_cpp

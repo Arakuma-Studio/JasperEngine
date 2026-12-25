@@ -107,6 +107,29 @@ TEST_F(TerrainMapDeltaCmdTest, RefusesAfterMapChanged) {
     EXPECT_EQ(bytesOf(HEIGHT_MAP), after);
 }
 
+// A registered op's own data (R89) is not a World's: its step does not wait for one
+TEST_F(TerrainMapDeltaCmdTest, AHookOfAPlainTerrainIsNotRefused) {
+    struct Counter final : terraincore::TerrainStoreUndoHook {
+        int undone = 0;
+        int redone = 0;
+        void undo(terraincore::TerrainMapStore&) override { undone++; }
+        void redo(terraincore::TerrainMapStore&) override { redone++; }
+    };
+    giveHeight16(64);
+    const auto hook = std::make_shared<Counter>();
+    {
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, terrainEntity, terrain());
+        terraincore::OverlayMapStore overlay(store);
+        auto step = std::make_unique<TerrainMapDeltaCmd>(project.get(), scene->id, terrainEntity, terrainEntity, overlay, true);
+        step->addUndoHook(hook);
+        ASSERT_TRUE(history()->addCommandNoMerge(step.release()));
+    }
+    ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
+    EXPECT_EQ(hook->undone, 1);
+    ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
+    EXPECT_EQ(hook->redone, 1);
+}
+
 TEST_F(TerrainMapDeltaCmdTest, RefusesAMapOfAnotherSize) {
     giveHeight16(64);
     {

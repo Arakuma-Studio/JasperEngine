@@ -5,9 +5,13 @@
 
 #include "Log.h"
 #include "Project.h"
+#include "asset/AssetFileWrite.h"
+#include "command/CommandHandle.h"
+#include "command/CommandHistory.h"
+#include "command/type/TreeEditCmd.h"
 #include "component/TerrainComponent.h"
 #include "subsystem/FoliageSystem.h"
-#include "io/AtomicFile.h"
+#include "util/ContentHash.h"
 
 #include "zstd.h"
 
@@ -37,6 +41,66 @@ namespace {
         return stores;
     }
 
+    editor::EditedAssetFiles::AsRead treeFileAsRead(const FoliageSystem& foliage, Entity terrain) {
+        return [hash = foliage.treeFileHash(terrain)](std::span<const uint8_t> bytes) { return hash != 0 && hashContent64(bytes.data(), bytes.size()) == hash; };
+    }
+
+    // The Terrains whose trees are in the file
+    template<typename F>
+    void forEachTerrainOfFile(editor::Project& project, const fs::path& file, F&& fn) {
+        const fs::path normal = file.lexically_normal();
+        for (editor::SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+            if (!sceneProject->scene) continue;
+            auto terrains = sceneProject->scene->getComponentArray<TerrainComponent>();
+            for (size_t i = 0; i < terrains->size(); i++) {
+                const TerrainComponent& terrain = terrains->getComponentFromIndex(i);
+                if (terrain.treeData.empty() || project.resolveAssetPath(terrain.treeData.str()).lexically_normal() != normal) continue;
+                fn(*sceneProject, terrains->getEntity(i), *sceneProject->scene->getSystem<FoliageSystem>());
+            }
+        }
+    }
+
+    // The store takes the file; the steps of its strokes were cut from the old one
+    void takeTreeFile(editor::SceneProject& sceneProject, Entity terrain, FoliageSystem& foliage) {
+        dirtyStores().erase({sceneProject.id, terrain});
+        foliage.rereadTreeFile(terrain);
+        sceneProject.needUpdateRender = true;
+        if (editor::CommandHistory* history = editor::CommandHandle::find(sceneProject.id)) {
+            history->dropSteps([terrain](editor::Command& command) {
+                const auto* edit = dynamic_cast<const editor::TreeEditCmd*>(&command);
+                return edit && edit->isOf(terrain);
+            });
+        }
+    }
+
+}
+
+void editor::TreeDataFile::eachEdited(Project& project, SceneProject& sceneProject, const std::function<void(const fs::path&, const EditedAssetFiles::AsRead&)>& visit) {
+    if (!sceneProject.scene) return;
+    for (const std::pair<uint32_t, Entity>& entry : dirtyStores()) {
+        const TerrainComponent* component = entry.first == sceneProject.id ? sceneProject.scene->findComponent<TerrainComponent>(entry.second) : nullptr;
+        if (component) visit(project.resolveAssetPath(component->treeData.str()), treeFileAsRead(*sceneProject.scene->getSystem<FoliageSystem>(), entry.second));
+    }
+}
+
+void editor::TreeDataFile::note(Project& project, const fs::path& file, std::span<const uint8_t> bytes) {
+    if (file.extension() != ".jetrees") return;
+    forEachTerrainOfFile(project, file, [&](SceneProject&, Entity terrain, FoliageSystem& foliage) { foliage.noteTreeFile(terrain, hashContent64(bytes.data(), bytes.size())); });
+}
+
+void editor::TreeDataFile::reload(Project& project, const fs::path& file) {
+    if (file.extension() != ".jetrees") return;
+    forEachTerrainOfFile(project, file, [](SceneProject& sceneProject, Entity terrain, FoliageSystem& foliage) { takeTreeFile(sceneProject, terrain, foliage); });
+}
+
+void editor::TreeDataFile::changed(Project& project, const fs::path& file) {
+    std::string bytes;
+    if (file.extension() != ".jetrees" || !assetio::readFile(file, bytes)) return;
+    const uint64_t hash = hashContent64(bytes.data(), bytes.size());
+    forEachTerrainOfFile(project, file, [&](SceneProject& sceneProject, Entity terrain, FoliageSystem& foliage) {
+        if (dirtyStores().count({sceneProject.id, terrain})) EditedAssetFiles::get().askIfChanged(file, treeFileAsRead(foliage, terrain));
+        else if (foliage.treeFileHash(terrain) != hash) takeTreeFile(sceneProject, terrain, foliage);
+    });
 }
 
 void editor::TreeDataFile::encode(const terraincore::TreeStore& store, std::vector<uint8_t>& bytes) {
@@ -78,12 +142,18 @@ void editor::TreeDataFile::markDirty(Project* project, uint32_t sceneId, Entity 
     sceneProject->isModified = true;
 }
 
+void editor::TreeDataFile::forgetScene(uint32_t sceneId) {
+    std::erase_if(dirtyStores(), [sceneId](const std::pair<uint32_t, Entity>& entry) { return entry.first == sceneId; });
+}
+
 bool editor::TreeDataFile::flush(Project* project, uint32_t sceneId, Entity terrain, std::string* error) {
     SceneProject* sceneProject = project->getScene(sceneId);
-    if (!sceneProject) return true;
+    TerrainComponent* component = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<TerrainComponent>(terrain) : nullptr;
+    if (!component) {
+        dirtyStores().erase({sceneId, terrain});
+        return true;
+    }
     FoliageSystem* foliage = sceneProject->scene->getSystem<FoliageSystem>().get();
-    TerrainComponent* component = sceneProject->scene->findComponent<TerrainComponent>(terrain);
-    if (!component) return true;
 
     std::string refusal;
     if (foliage->isTreeStoreRefused(terrain, &refusal)) {
@@ -96,12 +166,12 @@ bool editor::TreeDataFile::flush(Project* project, uint32_t sceneId, Entity terr
     std::vector<uint8_t> bytes;
     encode(*store, bytes);
     const fs::path target = project->resolveAssetPath(component->treeData.str());
-    const io::WriteResult written = io::writeFileAtomic(target, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    if (written.error != io::WriteError::None) {
-        if (error) *error = "Could not write " + target.string() + ": " + written.message;
+    std::string why;
+    if (EditedAssetFiles::get().write(target, bytes, treeFileAsRead(*foliage, terrain), &why) != EditedAssetFiles::Written::Yes) {
+        if (error) *error = "Could not write " + target.string() + ": " + why;
         return false;
     }
-    foliage->treeFileWritten(terrain, component->treeData);
+    foliage->treeFileWritten(terrain, component->treeData, hashContent64(bytes.data(), bytes.size()));
     dirtyStores().erase({sceneId, terrain});
     return true;
 }

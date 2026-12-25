@@ -4,10 +4,18 @@
 #include "terrainworld/TerrainWorldFiles.h"
 
 #include "Out.h"
+#include "Project.h"
+#include "asset/AssetFileWrite.h"
+#include "command/CommandHandle.h"
+#include "command/CommandHistory.h"
+#include "command/type/TerrainMapDeltaCmd.h"
 #include "io/AtomicFile.h"
 #include "io/watch/FileWatchService.h"
 #include "subsystem/TerrainWorldSystem.h"
+#include "terrainworld/TerrainWorldTrees.h"
 #include "util/AssetDatabase.h"
+#include "util/ContentHash.h"
+#include "util/FileUtils.h"
 
 #include "yaml-cpp/yaml.h"
 #include "zstd.h"
@@ -16,6 +24,8 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <optional>
+#include <set>
 #include <sstream>
 
 using namespace jasperengine;
@@ -90,6 +100,62 @@ namespace {
         });
     }
 
+    constexpr const char* WORLD_MANIFEST_NAME = "manifest.yaml";
+
+    bool sameTileMap(const terraincore::TileMap& a, const terraincore::TileMap& b) {
+        return a.bytes == b.bytes && (a.empty() || (a.width == b.width && a.channels == b.channels && a.bitsPerChannel == b.bitsPerChannel));
+    }
+
+    bool sameTileMaps(const std::vector<terraincore::TileMap>& a, const std::vector<terraincore::TileMap>& b) {
+        static const terraincore::TileMap none;
+        for (size_t i = 0; i < std::max(a.size(), b.size()); i++) {
+            if (!sameTileMap(i < a.size() ? a[i] : none, i < b.size() ? b[i] : none)) return false;
+        }
+        return true;
+    }
+
+    // What a tile is painted with; the rest of it is derived from that
+    bool sameTile(const terraincore::WorldTile& a, const terraincore::WorldTile& b) {
+        return sameTileMap(a.height, b.height) && sameTileMap(a.holes, b.holes) && sameTileMaps(a.blend, b.blend) && sameTileMaps(a.density, b.density);
+    }
+
+    // The steps that would put the file's old content, or a stroke on it, over what it has now
+    void dropWorldFileSteps(Project& project, TerrainWorldRuntime& runtime, const fs::path& file, const terraincore::TileCoord* tile) {
+        for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+            CommandHistory* history = sceneProject->scene == runtime.getScene() ? CommandHandle::find(sceneProject->id) : nullptr;
+            if (!history) continue;
+            history->dropSteps([&](Command& command) {
+                if (const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command)) {
+                    return tile && delta->isOf(runtime.getEntity()) && delta->reachesTile(runtime.store(), *tile);
+                }
+                const std::vector<Command::Touched> touched = command.touchedPaths(false);
+                return std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
+            });
+        }
+    }
+
+    // A world of the file and the file's name in its folder
+    template<typename F>
+    void forEachWorldOfFile(const fs::path& file, F&& fn) {
+        const fs::path normal = file.lexically_normal();
+        forEachEditableWorld([&](TerrainWorldRuntime& runtime, EditorWorldSource& source) {
+            const fs::path name = normal.lexically_relative(source.folder().lexically_normal());
+            if (!name.empty() && *name.begin() != "..") fn(runtime, source, FileUtils::pathToGenericUtf8(name));
+        });
+    }
+
+    bool parseTilePath(const std::string& name, terraincore::TileCoord& out) {
+        return name.rfind("tiles/", 0) == 0 && parseTileName(name.substr(6), out);
+    }
+
+    // The world reads a file again that has no unsaved edits, or none any more
+    void takeWorldTile(Project& project, TerrainWorldRuntime& runtime, EditorWorldSource& source, const fs::path& file, terraincore::TileCoord tile) {
+        std::error_code ec;
+        source.settled(terrainWorldTileName(tile));
+        runtime.dropEdits(tile, fs::is_regular_file(file, ec));
+        dropWorldFileSteps(project, runtime, file, &tile);
+    }
+
     std::map<const TerrainWorldRuntime*, double>& dirtySince() {
         static std::map<const TerrainWorldRuntime*, double> since;
         return since;
@@ -121,13 +187,40 @@ std::vector<terraincore::TileCoord> jasperengine::editor::scanWorldTiles(const f
     return tiles;
 }
 
-bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore::WorldManifest& out, std::string& error) {
-    std::string text;
-    if (!readWorldFile(folder / "manifest.yaml", text)) {
-        error = "the world has no manifest.yaml: " + folder.string();
-        return false;
+static std::string worldManifestText(const terraincore::WorldManifest& manifest) {
+    YAML::Emitter out;
+    out << YAML::BeginMap;
+    out << YAML::Key << "formatVersion" << YAML::Value << manifest.formatVersion;
+    out << YAML::Key << "guid" << YAML::Value << manifest.guid;
+    out << YAML::Key << "tileQuads" << YAML::Value << manifest.lattice.tileQuads;
+    out << YAML::Key << "spacing" << YAML::Value << manifest.lattice.spacing;
+    out << YAML::Key << "overviewStride" << YAML::Value << manifest.lattice.overviewStride;
+    out << YAML::Key << "blendQuads" << YAML::Value << manifest.lattice.blendQuadCount();
+    out << YAML::Key << "holeTexels" << YAML::Value << manifest.lattice.holeSide();
+    out << YAML::Key << "densityTexels" << YAML::Value << manifest.lattice.densitySide();
+    out << YAML::Key << "maxHeight" << YAML::Value << manifest.maps.maxHeight;
+    out << YAML::Key << "baseHeight" << YAML::Value << static_cast<int>(manifest.maps.baseHeight);
+    out << YAML::Key << "blendMaps" << YAML::Value << manifest.maps.blendMaps;
+    if (manifest.maps.blendMaps > 0) {
+        out << YAML::Key << "blendFill" << YAML::Value << YAML::BeginSeq;
+        for (int i = 0; i < manifest.maps.blendMaps; i++) {
+            out << YAML::Flow << YAML::BeginSeq;
+            for (float channel : manifest.maps.blendFill[i]) out << channel;
+            out << YAML::EndSeq;
+        }
+        out << YAML::EndSeq;
     }
-    terraincore::WorldManifest manifest;
+    out << YAML::Key << "hasHoles" << YAML::Value << manifest.maps.hasHoles;
+    out << YAML::Key << "densityMaps" << YAML::Value << manifest.maps.densityMaps;
+    out << YAML::Key << "layerHash" << YAML::Value << worldHex64(manifest.layerHash);
+    out << YAML::EndMap;
+    std::string text = out.c_str();
+    text += "\n";
+    return text;
+}
+
+// What manifest.yaml says: all but the tiles
+static bool parseWorldManifest(const std::string& text, terraincore::WorldManifest& manifest, std::string& error) {
     try {
         const YAML::Node root = YAML::Load(text);
         manifest.formatVersion = root["formatVersion"].as<uint32_t>(1);
@@ -165,6 +258,18 @@ bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore
         error = "manifest.yaml: " + why;
         return false;
     }
+    return true;
+}
+
+bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore::WorldManifest& out, std::string& error, std::string* inFile) {
+    std::string text;
+    if (!readWorldFile(folder / "manifest.yaml", text)) {
+        error = "the world has no manifest.yaml: " + folder.string();
+        return false;
+    }
+    terraincore::WorldManifest manifest;
+    if (!parseWorldManifest(text, manifest, error)) return false;
+    if (inFile) *inFile = worldManifestText(manifest);
     // R48: the tiles are the files present; their min and max from each one's own pyramid
     const uint32_t only[] = {terraincore::TILE_SECTION_MINMAX, terraincore::TILE_SECTION_EDGE};
     const terraincore::TileCodec codec = terrainWorldDecodeCodec();
@@ -192,42 +297,18 @@ bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore
 }
 
 bool jasperengine::editor::writeWorldManifest(const fs::path& folder, const terraincore::WorldManifest& manifest, std::string& error) {
-    YAML::Emitter out;
-    out << YAML::BeginMap;
-    out << YAML::Key << "formatVersion" << YAML::Value << manifest.formatVersion;
-    out << YAML::Key << "guid" << YAML::Value << manifest.guid;
-    out << YAML::Key << "tileQuads" << YAML::Value << manifest.lattice.tileQuads;
-    out << YAML::Key << "spacing" << YAML::Value << manifest.lattice.spacing;
-    out << YAML::Key << "overviewStride" << YAML::Value << manifest.lattice.overviewStride;
-    out << YAML::Key << "blendQuads" << YAML::Value << manifest.lattice.blendQuadCount();
-    out << YAML::Key << "holeTexels" << YAML::Value << manifest.lattice.holeSide();
-    out << YAML::Key << "densityTexels" << YAML::Value << manifest.lattice.densitySide();
-    out << YAML::Key << "maxHeight" << YAML::Value << manifest.maps.maxHeight;
-    out << YAML::Key << "baseHeight" << YAML::Value << static_cast<int>(manifest.maps.baseHeight);
-    out << YAML::Key << "blendMaps" << YAML::Value << manifest.maps.blendMaps;
-    if (manifest.maps.blendMaps > 0) {
-        out << YAML::Key << "blendFill" << YAML::Value << YAML::BeginSeq;
-        for (int i = 0; i < manifest.maps.blendMaps; i++) {
-            out << YAML::Flow << YAML::BeginSeq;
-            for (float channel : manifest.maps.blendFill[i]) out << channel;
-            out << YAML::EndSeq;
-        }
-        out << YAML::EndSeq;
-    }
-    out << YAML::Key << "hasHoles" << YAML::Value << manifest.maps.hasHoles;
-    out << YAML::Key << "densityMaps" << YAML::Value << manifest.maps.densityMaps;
-    out << YAML::Key << "layerHash" << YAML::Value << worldHex64(manifest.layerHash);
-    out << YAML::EndMap;
-    std::string text = out.c_str();
-    text += "\n";
-    return writeAtomic(folder / "manifest.yaml", text, io::Durability::Document, error);
+    return writeAtomic(folder / "manifest.yaml", worldManifestText(manifest), io::Durability::Document, error);
+}
+
+static bool encodeTileFile(const terraincore::WorldTile& tile, std::vector<uint8_t>& bytes, std::string& error) {
+    terraincore::TileEncodeOptions options;
+    options.level = 9;
+    return encodeTile(tile, terrainWorldEditorCodec(), options, bytes, &error);
 }
 
 bool jasperengine::editor::writeTileFile(const fs::path& folder, const terraincore::WorldTile& tile, std::string& error) {
     std::vector<uint8_t> bytes;
-    terraincore::TileEncodeOptions options;
-    options.level = 9;
-    if (!encodeTile(tile, terrainWorldEditorCodec(), options, bytes, &error)) return false;
+    if (!encodeTileFile(tile, bytes, error)) return false;
     return writeAtomic(folder / terrainWorldTileName(tile.coord), std::string(bytes.begin(), bytes.end()), io::Durability::Document, error);
 }
 
@@ -334,9 +415,45 @@ std::string jasperengine::editor::worldTileFingerprint(const fs::path& folder) {
 EditorWorldSource::EditorWorldSource(fs::path folder, fs::path projectInternal): worldFolder(std::move(folder)), internal(std::move(projectInternal)) {}
 
 bool EditorWorldSource::manifest(terraincore::WorldManifest& out, std::string& error) {
-    if (!readWorldManifest(worldFolder, out, error)) return false;
+    if (!readWorldManifest(worldFolder, out, error, &manifestInFile)) return false;
     guid = out.guid;
+    manifestText = worldManifestText(out);
     return true;
+}
+
+void EditorWorldSource::noteManifest(std::string text) {
+    manifestInFile = text;
+    manifestText = std::move(text);
+    settled(WORLD_MANIFEST_NAME);
+}
+
+void EditorWorldSource::keep(const std::string& name, std::span<const uint8_t> bytes) {
+    kept[name] = hashContent64(bytes.data(), bytes.size());
+}
+
+std::vector<std::string> EditorWorldSource::editedFiles(const TerrainWorldRuntime& runtime) const {
+    std::vector<std::string> names;
+    for (const terraincore::TileCoord& tile : runtime.editedFiles()) names.push_back(terrainWorldTileName(tile));
+    if (worldManifestText(runtime.manifest()) != manifestText) names.push_back(WORLD_MANIFEST_NAME);
+    return names;
+}
+
+EditedAssetFiles::AsRead EditorWorldSource::asRead(const TerrainWorldRuntime& runtime, const std::string& name) const {
+    std::shared_ptr<const terraincore::WorldTile> base;
+    terraincore::TileCoord tile;
+    if (parseTilePath(name, tile)) base = runtime.fileBase(tile);
+    const auto keptBytes = kept.find(name);
+    const bool isKept = keptBytes != kept.end();
+    return [base, name, isKept, hash = isKept ? keptBytes->second : 0, manifest = manifestInFile](std::span<const uint8_t> bytes) {
+        if (isKept && hashContent64(bytes.data(), bytes.size()) == hash) return true;
+        if (name == WORLD_MANIFEST_NAME) {
+            terraincore::WorldManifest onDisk;
+            std::string why;
+            return parseWorldManifest(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), onDisk, why) && worldManifestText(onDisk) == manifest;
+        }
+        terraincore::WorldTile onDisk;
+        return base && decodeTile(bytes, terrainWorldDecodeCodec(), onDisk) == terraincore::TileError::None && sameTile(onDisk, *base);
+    };
 }
 
 std::string EditorWorldSource::tilePath(terraincore::TileCoord tile) const {
@@ -367,8 +484,18 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
     runtime.settleEdits();
     bool ok = true;
     std::string why;
+    // (a file another program changed is not written over: the bar asks, and the edit waits)
+    EditedAssetFiles& files = EditedAssetFiles::get();
     for (const terraincore::TileCoord& tile : runtime.takeRemovedFiles()) {
-        if (!removeTileFile(source->folder(), tile, why)) {
+        const std::string name = terrainWorldTileName(tile);
+        if (files.askIfChanged(source->folder() / name, source->asRead(runtime, name))) {
+            runtime.keepUnwritten(tile);
+            why = name + ": another program changed the file";
+            ok = false;
+        } else if (removeTileFile(source->folder(), tile, why)) {
+            source->settled(name);
+            runtime.releaseFlushed(tile);
+        } else {
             ok = false;
             Out::error("Terrain World: %s", why.c_str());
         }
@@ -377,9 +504,18 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
     for (const terraincore::TileCoord& tile : runtime.takeDirtyFiles()) {
         std::shared_ptr<const terraincore::WorldTile> data = runtime.resident(tile);
         if (!data) continue;
-        if (writeTileFile(source->folder(), *data, why)) {
+        const std::string name = terrainWorldTileName(tile);
+        std::vector<uint8_t> bytes;
+        const EditedAssetFiles::Written written = encodeTileFile(*data, bytes, why)
+            ? files.write(source->folder() / name, bytes, source->asRead(runtime, name), &why)
+            : EditedAssetFiles::Written::Failed;
+        if (written == EditedAssetFiles::Written::Yes) {
+            source->settled(name);
             runtime.releaseFlushed(tile);
             wroteTiles = true;
+        } else if (written == EditedAssetFiles::Written::Changed) {
+            runtime.keepUnwritten(tile);
+            ok = false;
         } else {
             ok = false;
             // stays dirty and is tried again at the next flush (T1 R31)
@@ -387,11 +523,27 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
             Out::error("Terrain World: tile (%i, %i) could not be saved: %s", tile.x, tile.z, why.c_str());
         }
     }
-    if (!writeWorldManifest(source->folder(), runtime.manifest(), why)) {
-        ok = false;
-        Out::error("Terrain World: %s", why.c_str());
+    std::string manifest = worldManifestText(runtime.manifest());
+    if (manifest != source->manifestAsRead()) {
+        const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(manifest.data()), manifest.size());
+        switch (files.write(source->folder() / WORLD_MANIFEST_NAME, bytes, source->asRead(runtime, WORLD_MANIFEST_NAME), &why)) {
+            case EditedAssetFiles::Written::Yes:
+                source->noteManifest(std::move(manifest));
+                source->manifestWaits = false;
+                break;
+            case EditedAssetFiles::Written::Changed:
+                source->manifestWaits = true;
+                ok = false;
+                break;
+            case EditedAssetFiles::Written::Failed:
+                source->manifestWaits = true;
+                ok = false;
+                Out::error("Terrain World: %s", why.c_str());
+                break;
+        }
     }
-    if (runtime.overviewNeedsSave() || wroteTiles) {
+    // (the overview of tiles that are not on the disk is nobody's cache)
+    if (!runtime.hasDirtyFiles() && (runtime.overviewNeedsSave() || wroteTiles)) {
         std::vector<uint8_t> bytes;
         if (!runtime.getOverview().empty() &&
             encodeOverview(runtime.getOverview(), runtime.lattice(), terrainWorldEditorCodec(), 3, bytes, &why)) {
@@ -417,17 +569,107 @@ bool TerrainWorldFiles::flushAll() {
     return ok;
 }
 
-void TerrainWorldFiles::update(double nowSeconds) {
+// The world is made again from its files as they are; the steps of its strokes were cut from the old one
+static void restartWorld(Project& project, Scene* scene, Entity entity) {
+    TerrainWorldSystem* system = scene->findSystem<TerrainWorldSystem>().get();
+    TerrainWorldRuntime* runtime = system ? system->getRuntime(entity) : nullptr;
+    auto* source = runtime ? dynamic_cast<EditorWorldSource*>(&runtime->source()) : nullptr;
+    if (!source) return;
+    const fs::path folder = source->folder().lexically_normal();
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        CommandHistory* history = sceneProject->scene == scene ? CommandHandle::find(sceneProject->id) : nullptr;
+        if (!history) continue;
+        history->dropSteps([&](Command& command) {
+            if (const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command)) return delta->isOf(entity);
+            const std::vector<Command::Touched> touched = command.touchedPaths(false);
+            return std::any_of(touched.begin(), touched.end(), [&folder](const Command::Touched& one) {
+                const fs::path name = one.path.lexically_normal().lexically_relative(folder);
+                return !name.empty() && *name.begin() != ".." && *name.begin() != ".";
+            });
+        });
+    }
+    system->restart(entity);
+}
+
+void TerrainWorldFiles::update(Project& project, double nowSeconds) {
     std::map<const TerrainWorldRuntime*, double> seen;
-    forEachEditableWorld([&](TerrainWorldRuntime& runtime, EditorWorldSource&) {
-        if (!runtime.hasDirtyFiles() && !runtime.overviewNeedsSave()) return;
+    std::vector<std::pair<Scene*, Entity>> stale;
+    forEachEditableWorld([&](TerrainWorldRuntime& runtime, EditorWorldSource& source) {
+        const bool unwritten = runtime.hasDirtyFiles() || source.manifestWaits;
+        if (!unwritten && source.stale) {
+            stale.emplace_back(runtime.getScene(), runtime.getEntity());
+            return;
+        }
+        if (!unwritten && !runtime.overviewNeedsSave()) return;
         const auto it = dirtySince().find(&runtime);
         const double since = it == dirtySince().end() ? nowSeconds : it->second;
         if (nowSeconds - since >= DEBOUNCE_SECONDS) {
-            flushWorld(runtime);
+            // (files that all wait for the user's choice are not tried again until it is made)
+            const std::set<fs::path> waiting = EditedAssetFiles::get().waiting();
+            bool wait = unwritten && !waiting.empty();
+            if (wait) {
+                for (const std::string& name : source.editedFiles(runtime)) wait = wait && waiting.count((source.folder() / name).lexically_normal()) > 0;
+            }
+            if (!wait) flushWorld(runtime);
             return;
         }
         seen[&runtime] = since;
     });
     dirtySince() = std::move(seen);
+    for (const auto& [scene, entity] : stale) restartWorld(project, scene, entity);
+}
+
+bool jasperengine::editor::isWorldFile(const fs::path& file) {
+    const fs::path extension = file.extension(), parent = file.parent_path();
+    if (extension == ".jtile" || extension == ".jetrees") return parent.filename() == "tiles";
+    return file.filename() == WORLD_MANIFEST_NAME && parent.extension() == ".terrainworld";
+}
+
+void jasperengine::editor::eachEditedWorldFile(SceneProject& sceneProject, const std::function<void(const fs::path&, const EditedAssetFiles::AsRead&)>& visit) {
+    forEachEditableWorld([&](TerrainWorldRuntime& runtime, EditorWorldSource& source) {
+        if (runtime.getScene() != sceneProject.scene) return;
+        for (const std::string& name : source.editedFiles(runtime)) visit(source.folder() / name, source.asRead(runtime, name));
+    });
+}
+
+void jasperengine::editor::noteWorldFile(const fs::path& file, std::span<const uint8_t> bytes) {
+    forEachWorldOfFile(file, [&](TerrainWorldRuntime&, EditorWorldSource& source, const std::string& name) { source.keep(name, bytes); });
+}
+
+void jasperengine::editor::reloadWorldFile(Project& project, const fs::path& file) {
+    forEachWorldOfFile(file, [&](TerrainWorldRuntime& runtime, EditorWorldSource& source, const std::string& name) {
+        terraincore::TileCoord tile;
+        if (parseTilePath(name, tile)) {
+            takeWorldTile(project, runtime, source, file, tile);
+        } else if (name == WORLD_MANIFEST_NAME) {
+            source.noteManifest(worldManifestText(runtime.manifest()));
+            source.manifestWaits = false;
+            source.stale = true;
+        }
+    });
+}
+
+void jasperengine::editor::worldFileChanged(Project& project, const fs::path& file) {
+    std::string text;
+    const bool there = readWorldFile(file, text);
+    const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
+    forEachWorldOfFile(file, [&](TerrainWorldRuntime& runtime, EditorWorldSource& source, const std::string& name) {
+        const std::vector<std::string> edited = source.editedFiles(runtime);
+        if (std::find(edited.begin(), edited.end(), name) != edited.end()) {
+            EditedAssetFiles::get().askIfChanged(file, source.asRead(runtime, name));
+            return;
+        }
+        terraincore::TileCoord tile;
+        if (name == WORLD_MANIFEST_NAME) {
+            if (there && !source.asRead(runtime, name)(bytes)) source.stale = true;
+        } else if (parseTilePath(name, tile)) {
+            // (a checkout that wrote the same tile again)
+            const std::shared_ptr<const terraincore::WorldTile> held = runtime.resident(tile);
+            terraincore::WorldTile onDisk;
+            if (there && held && decodeTile(bytes, terrainWorldDecodeCodec(), onDisk) == terraincore::TileError::None && sameTile(onDisk, *held)) return;
+            takeWorldTile(project, runtime, source, file, tile);
+        } else if (fs::path(name).extension() == ".jetrees" && parseTilePath(fs::path(name).replace_extension(".jtile").generic_string(), tile)) {
+            if (worldTreesChanged(runtime, tile, there ? std::optional<std::string>(text) : std::nullopt)) dropWorldFileSteps(project, runtime, file, nullptr);
+        }
+    });
 }

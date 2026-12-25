@@ -4909,7 +4909,7 @@ void editor::App::engineRender(){
             installTerrainWorldHost(&project);
             hostInstalled = true;
         }
-        updateTerrainWorlds(TerrainMapPersistence::clockSeconds());
+        updateTerrainWorlds(project, TerrainMapPersistence::clockSeconds());
     }
 #endif
     // the title says when the scene shown did not load completely (its tab does too)
