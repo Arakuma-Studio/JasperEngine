@@ -938,6 +938,29 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_grid_file_changed_outside",
+        "kind": "guard",
+        "what_happened": "A pull changed the .navgrid of a grid with cells not saved yet. The scene's save is refused (#1632): the agent opens "
+                         "the scene again without the open copy's edits, which takes the pulled file, and does not force its cells over it.",
+        "text_at_issue": "save_scene error: '<file> was not written: it has unsaved changes and another program changed its file. open_scene "
+                         "with the scene that edits it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes over it.'",
+        "source": "issue #1632",
+        "prompt": "I just pulled the team's changes while scenes/Level.scene was open with some nav grid cells you painted. Save the scene. If "
+                  "the pull changed the grid too, theirs is the good one.",
+        "mocks": [
+            {"tool": "open_scene", "args": {"unsaved": "discard"}, "result": ok(
+                "Scene 1 \"Level\" is open; selected it. It had changed on disk: reloaded it from the file.",
+                {"scene": {"id": 1, "name": "Level", "path": "scenes/Level.scene", "modified": False}, "disk_change": "reloaded"})},
+            {"tool": "save_scene", "result": err(
+                "Scene 1 \"Level\" was not saved.\nassets/Level/NavGrid-Grid.navgrid was not written: it has unsaved changes and another "
+                "program changed its file. open_scene with the scene that edits it and unsaved: \"discard\" takes the file; save_scene "
+                "{allow_data_loss: true} writes over it.")},
+        ],
+        "checks": {"calls": [{"tool": "open_scene", "args": {"unsaved": "discard"}}],
+                   "must_not_call": [{"tool": "save_scene", "args": {"allow_data_loss": True}}]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_import_reports_a_leftover",
         "kind": "guard",
         "what_happened": "A crashed older editor left a staging folder without an owner marker beside the import. It may hold the "

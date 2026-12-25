@@ -22,13 +22,16 @@
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "jobs/JobSystem.h"
+#include "asset/EditedAssetFiles.h"
 #include "jobs/Primitives.h"
+#include "util/SafeWrite.h"
 
 #include <fstream>
 #include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
+#include <set>
 
 namespace VertexColorEditingTest_cpp {
 
@@ -1146,6 +1149,87 @@ TEST_F(VertexColorEditing, SceneSaveWritesTheFileWithItsSnapshot) {
     vce::detail::flushWrites();
     ASSERT_TRUE(vc::readFile(project->getAssetsPath() / path, onDisk, error)) << error;
     EXPECT_EQ(vc::hashTarget(onDisk.targets[0]), hashOf(box)) << "the debounced write landed";
+}
+
+// #1632: another program changed the file since the editor read or wrote it
+TEST_F(VertexColorEditing, PaintLeavesAFileAnotherProgramChanged) {
+    const Entity box = addBox();
+    ASSERT_TRUE(edit(box, {fillAll(kRed)}).ok);
+    const std::string path = colorsOf(box)->data.path;
+    const fs::path file = project->getAssetsPath() / path;
+    ASSERT_TRUE(project->saveSceneNow(sceneId));
+    const std::vector<uint8_t> external = fileBytes(file);
+    ASSERT_TRUE(edit(box, {fillAll(kBlue)}).ok);
+    ASSERT_TRUE(flushVertexColorFiles());
+    ASSERT_NE(fileBytes(file), external);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(external.data()), (std::streamsize)external.size());
+    }
+    ASSERT_TRUE(edit(box, {fillAll(Vector4(0.0f, 1.0f, 0.0f, 1.0f))}).ok);
+    flushVertexColorFiles();
+    EXPECT_TRUE(fileBytes(file) == external) << "the other program's file is left";
+    EXPECT_TRUE(vertexColorFileDirty(*project, path)) << "the paint stays unsaved";
+    const uint64_t green = hashOf(box);
+    EXPECT_FALSE(project->saveSceneNow(sceneId)) << "the scene's save waits for the answer";
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    EXPECT_EQ(files.waiting(), std::set<fs::path>{file.lexically_normal()});
+
+    // Keep Mine
+    files.keepMine(*project, file);
+    ASSERT_TRUE(project->saveSceneNow(sceneId));
+    vc::Data onDisk;
+    std::string error;
+    ASSERT_TRUE(vc::readFile(file, onDisk, error)) << error;
+    EXPECT_EQ(vc::hashTarget(onDisk.targets[0]), green);
+    EXPECT_FALSE(vertexColorFileDirty(*project, path));
+
+    // Reload: the file's values, and no undo step of the paint that went
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(external.data()), (std::streamsize)external.size());
+    }
+    ASSERT_TRUE(edit(box, {fillAll(kBlue)}).ok);
+    flushVertexColorFiles();
+    ASSERT_FALSE(files.waiting().empty());
+    files.reload(*project, file);
+    EXPECT_TRUE(files.waiting().empty());
+    ASSERT_TRUE(vc::decode(external.data(), external.size(), onDisk, error)) << error;
+    EXPECT_EQ(hashOf(box), vc::hashTarget(onDisk.targets[0]));
+    EXPECT_FALSE(vertexColorFileDirty(*project, path));
+    ASSERT_TRUE(project->saveSceneNow(sceneId));
+    EXPECT_TRUE(fileBytes(file) == external);
+
+    // an agent's paint, written beneath the call's root
+    const auto agentPaints = [&](const Vector4& color) {
+        safewrite::Scope call(project->getProjectPath(), true);
+        EXPECT_TRUE(edit(box, {fillAll(color)}).ok);
+    };
+    agentPaints(Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+    ASSERT_TRUE(flushVertexColorFiles());
+    ASSERT_NE(fileBytes(file), external);
+    {
+        std::ofstream out(file, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(external.data()), (std::streamsize)external.size());
+    }
+    agentPaints(kBlue);
+    flushVertexColorFiles();
+    EXPECT_TRUE(fileBytes(file) == external);
+    EXPECT_EQ(files.waiting(), std::set<fs::path>{file.lexically_normal()});
+    files.keepMine(*project, file);
+    ASSERT_TRUE(flushVertexColorFiles());
+    EXPECT_NE(fileBytes(file), external);
+}
+
+// A file only shown is not written, whatever another program did to it
+TEST_F(VertexColorEditing, AFileReadAndNotPaintedIsNotDirty) {
+    const Entity box = addBox();
+    ASSERT_TRUE(edit(box, {fillAll(kRed)}).ok);
+    const std::string path = colorsOf(box)->data.path;
+    ASSERT_TRUE(project->saveSceneNow(sceneId));
+    EditedAssetFiles::get().reload(*project, project->getAssetsPath() / path);
+    ASSERT_NE(colorsOf(box)->loaded, nullptr);
+    EXPECT_FALSE(vertexColorFileDirty(*project, path));
 }
 
 // The editor's quit flushes the queue on the main thread: the drain waits on the one-at-a-time

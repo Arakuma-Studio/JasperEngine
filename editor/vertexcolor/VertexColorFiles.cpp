@@ -11,11 +11,13 @@
 
 #include "Out.h"
 #include "Project.h"
+#include "asset/AssetFileWrite.h"
+#include "command/CommandHandle.h"
 #include "component/VertexColorsComponent.h"
-#include "io/AtomicFile.h"
 #include "io/watch/FileWatchService.h"
 #include "jobs/JobSystem.h"
 #include "subsystem/VertexColorScene.h"
+#include "util/ContentHash.h"
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 #include "vertexcolor/VertexColorFile.h"
@@ -23,7 +25,9 @@
 #include <condition_variable>
 #include <map>
 #include <mutex>
-#include <string_view>
+#include <optional>
+#include <set>
+#include <span>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -116,9 +120,36 @@ namespace {
             jobs.clear();
             failed.clear();
             written.clear();
+            readHashes.clear();
+        }
+        // a file read again: what waits to be written is of the old one
+        void forget(const std::string& file) {
+            std::unique_lock<std::mutex> lock(mutex);
+            while (draining) condition.wait(lock, [this]() { return !draining; });
+            jobs.erase(file);
+            failed.erase(file);
+            written.erase(file);
+            readHashes.erase(file);
         }
 
-        static bool write(const std::string& file, const Job& job, std::string& error);
+        // the bytes the live values were read from (hashContent64)
+        void noteRead(const std::string& file, uint64_t hash) {
+            std::unique_lock<std::mutex> lock(mutex);
+            readHashes[file] = hash;
+        }
+        // asked at the call: a write of the queue may land between the read of the file and this
+        EditedAssetFiles::AsRead asRead(const std::string& file) {
+            return [this, file](std::span<const uint8_t> bytes) {
+                const uint64_t hash = hashContent64(bytes.data(), bytes.size());
+                std::unique_lock<std::mutex> lock(mutex);
+                const auto read = readHashes.find(file);
+                if (read == readHashes.end() || read->second == 0 || read->second == hash) return true;
+                const auto own = writing.find(file);
+                return own != writing.end() && own->second == hash;
+            };
+        }
+
+        EditedAssetFiles::Written write(const std::string& file, const Job& job, std::string& error);
 
     private:
         VcFileWriter() = default;
@@ -133,8 +164,10 @@ namespace {
                 jobs.erase(it);
                 lock.unlock();
                 std::string error;
-                const bool ok = write(file, job, error);
-                if (!ok) Out::error("Vertex colors not written to %s: %s. The paint is kept in memory and written at the next save.", file.c_str(), error.c_str());
+                const EditedAssetFiles::Written result = write(file, job, error);
+                const bool ok = result == EditedAssetFiles::Written::Yes;
+                // (one another program changed asks on its own)
+                if (result == EditedAssetFiles::Written::Failed) Out::error("Vertex colors not written to %s: %s. The paint is kept in memory and written at the next save.", file.c_str(), error.c_str());
                 lock.lock();
                 if (ok) {
                     written[file] = std::max(written[file], job.version);
@@ -152,27 +185,30 @@ namespace {
         std::map<std::string, Job> jobs;
         std::map<std::string, Job> failed;
         std::map<std::string, uint64_t> written;
+        std::map<std::string, uint64_t> readHashes;
+        // hashContent64 of the writes under way: the editor's own from the moment they are in the file
+        std::map<std::string, uint64_t> writing;
         bool draining = false;
         bool running = false;
         jobs::Task<void> drainTask;
     };
 
-    bool VcFileWriter::write(const std::string& file, const Job& job, std::string& error) {
+    EditedAssetFiles::Written VcFileWriter::write(const std::string& file, const Job& job, std::string& error) {
         const std::vector<uint8_t> bytes = jasperengine::vertexcolor::encode(*job.data, true);
         const fs::path path = FileUtils::pathFromUtf8(file);
-        if (!job.root.empty()) {
-            return safewrite::writeFileResolvedBeneath(job.root, path, std::string(bytes.begin(), bytes.end()), error);
+        const uint64_t hash = hashContent64(bytes.data(), bytes.size());
+        {
+            std::unique_lock<std::mutex> lock(mutex);
+            writing[file] = hash;
         }
         // the watcher's report of this write is the write arriving, not somebody's change (S05 R10)
-        ScopedExpectedWrite expected(path);
-        io::AtomicWriteOptions options;
-        options.skipIfUnchanged = true;
-        const io::WriteResult result = io::writeFileAtomic(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), options);
-        if (!result.ok()) {
-            error = io::describeWriteError(result);
-            return false;
-        }
-        return true;
+        std::optional<ScopedExpectedWrite> expected;
+        if (job.root.empty()) expected.emplace(path);
+        const EditedAssetFiles::Written written = EditedAssetFiles::get().write(path, bytes, asRead(file), &error, job.root);
+        std::unique_lock<std::mutex> lock(mutex);
+        if (written == EditedAssetFiles::Written::Yes) readHashes[file] = hash;
+        writing.erase(file);
+        return written;
     }
 
     fs::path vcWriteRoot() {
@@ -225,6 +261,8 @@ std::shared_ptr<jasperengine::editor::vertexcolor::vc::Data> vcd::resolve(Projec
     if (component->loaded && component->loadedPath == component->data.path) {
         if (found == files.end()) {
             files[key].data = component->loaded;
+            VcFileWriter::get().noteRead(key, component->loadedHash);
+            VcFileWriter::get().noteWritten(key, files[key].version);
         } else if (found->second.data != component->loaded) {
             // the table's are the unsaved values of the file
             component->loaded = found->second.data;
@@ -239,12 +277,18 @@ std::shared_ptr<jasperengine::editor::vertexcolor::vc::Data> vcd::resolve(Projec
     } else {
         auto read = std::make_shared<jasperengine::vertexcolor::Data>();
         std::string why;
-        if (!jasperengine::vertexcolor::readFile(absoluteAssetPath(*project, component->data.path), *read, why)) {
+        std::string bytes;
+        bool ok = assetio::readFile(absoluteAssetPath(*project, component->data.path), bytes);
+        if (!ok) why = "cannot open it";
+        else ok = jasperengine::vertexcolor::decode(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), *read, why);
+        if (!ok) {
             if (error) *error = "'" + component->data.path + "' did not load (" + why + "), so it stays as it is. Fix or replace it, or clear the Data field.";
             return nullptr;
         }
         data = std::move(read);
         files[key].data = data;
+        VcFileWriter::get().noteRead(key, hashContent64(bytes.data(), bytes.size()));
+        VcFileWriter::get().noteWritten(key, files[key].version);
     }
     component->loaded = data;
     component->loadedPath = component->data.path;
@@ -308,7 +352,7 @@ bool vcd::writeNewFile(Project& project, const std::string& assetPath, const jas
     job.data = std::make_shared<const jasperengine::vertexcolor::Data>(data);
     job.root = vcWriteRoot();
     std::string why;
-    if (!VcFileWriter::write(file.generic_string(), job, why)) {
+    if (VcFileWriter::get().write(file.generic_string(), job, why) != EditedAssetFiles::Written::Yes) {
         if (error) *error = "Could not write '" + assetPath + "': " + why;
         return false;
     }
@@ -412,6 +456,55 @@ bool editor::saveSceneVertexColors(Project& project, SceneProject& sceneProject)
     }
     // the others' writes (other scenes' files) are on disk now too, or reported
     return ok && (flushed || written.empty());
+}
+
+void editor::eachEditedVertexColorFile(Project& project, SceneProject& sceneProject,
+                                       const std::function<void(const fs::path&, const EditedAssetFiles::AsRead&)>& visit) {
+    if (!sceneProject.scene) return;
+    auto array = sceneProject.scene->getComponentArray<VertexColorsComponent>();
+    std::set<std::string> seen;
+    for (size_t i = 0; i < array->size(); i++) {
+        const VertexColorsComponent& component = array->getComponentFromIndex(i);
+        if (!component.loaded || component.data.path.empty() || !vcd::isDirty(project, component.data.path)) continue;
+        const std::string key = vcFileKey(project, component.data.path);
+        if (seen.insert(key).second) visit(FileUtils::pathFromUtf8(key), VcFileWriter::get().asRead(key));
+    }
+}
+
+void editor::noteVertexColorFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes) {
+    const std::string key = vcFileKey(project, assetPath);
+    if (vcLiveFiles().count(key)) VcFileWriter::get().noteRead(key, hashContent64(bytes.data(), bytes.size()));
+}
+
+void editor::reloadVertexColorFile(Project& project, const std::string& assetPath) {
+    const std::string key = vcFileKey(project, assetPath);
+    VcFileWriter::get().forget(key);
+    vcLiveFiles().erase(key);
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        if (!sceneProject->scene) continue;
+        std::set<Entity> painted;
+        auto array = sceneProject->scene->getComponentArray<VertexColorsComponent>();
+        for (size_t i = 0; i < array->size(); i++) {
+            VertexColorsComponent& component = array->getComponentFromIndex(i);
+            if (component.data.path != assetPath) continue;
+            component.loaded.reset();
+            component.loadedPath.clear();
+            component.loadFailed = false;
+            painted.insert(array->getEntity(i));
+        }
+        for (const Entity entity : painted) {
+            std::string error;
+            if (!vcd::resolve(&project, sceneProject->id, entity, &error)) Out::error("%s", error.c_str());
+        }
+        if (painted.empty()) continue;
+        sceneProject->needUpdateRender = true;
+        if (CommandHistory* history = CommandHandle::find(sceneProject->id)) {
+            history->dropSteps([&painted](Command& command) {
+                const vcd::VertexColorEditCmd* edit = dynamic_cast<vcd::VertexColorEditCmd*>(&command);
+                return edit && edit->paints(painted);
+            });
+        }
+    }
 }
 
 bool editor::vertexColorFileDirty(Project& project, const std::string& assetPath) {

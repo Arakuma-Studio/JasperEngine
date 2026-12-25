@@ -240,6 +240,11 @@ size_t VertexColorEditCmd::memoryBytes() const {
     return bytes;
 }
 
+bool VertexColorEditCmd::paints(const std::set<Entity>& entities) const {
+    return std::any_of(targets.begin(), targets.end(), [&](const TargetDelta& delta) { return entities.count(delta.entity) > 0; }) ||
+           std::any_of(formats.begin(), formats.end(), [&](const FormatChange& change) { return entities.count(change.entity) > 0; });
+}
+
 size_t VertexColorEditCmd::chunkCount() const {
     size_t count = 0;
     for (const TargetDelta& delta : targets) count += delta.chunks.size();

@@ -37,6 +37,7 @@ namespace jasperengine::editor {
         bool execute() override;
         void undo() override;
         bool affectsStructure() const override { return false; }
+        Entity getGrid() const { return grid; }
         bool isNoOp() const override { return cells.empty() && before == after; }
         size_t memoryBytes() const override { return sizeof(*this) + cells.size() * sizeof(Cell) + before.size() + after.size(); }
 

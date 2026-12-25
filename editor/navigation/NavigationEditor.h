@@ -15,6 +15,7 @@
 //   (lastBake: the Inspector's "Bake failed" line, the Surfaces tab, get_navigation_info).
 
 #include "Scene.h"
+#include "asset/EditedAssetFiles.h"
 #include "subsystem/NavigationSystem.h"
 #include "math/Ray.h"
 
@@ -22,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -82,14 +84,22 @@ namespace jasperengine::editor {
         // Before a scene is encoded: the .navgrid of every grid whose cells changed is written
         // and its gridData set
         void saveSceneAssets(Project* project, SceneProject& sceneProject);
+        // The .navgrid files (absolute) of the grids whose cells changed
+        static void eachEditedGridFile(Project& project, SceneProject& sceneProject,
+                                       const std::function<void(const std::filesystem::path&, const EditedAssetFiles::AsRead&)>& visit);
+        // The cells of the grids of the file count as made on these bytes of it (the editor's own write, Keep Mine)
+        static void noteGridFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes);
+        // The grids of the file read it again; their unsaved cells and undo steps go
+        void reloadGridFile(Project& project, const std::string& assetPath);
 
         // assets/<scene dir>/<SceneName>/<prefix>-<EntityName>.<extension> (absolute)
         static std::filesystem::path defaultAssetPath(Project* project, const SceneProject& sceneProject, Entity entity,
                                                       const std::string& prefix, const std::string& extension);
         // Writes bytes to the asset (absolute path) atomically, gives it a GUID and returns its
-        // reference (path relative to the assets folder)
+        // reference (path relative to the assets folder). asRead: the bytes are the user's edits of what
+        // the file held (EditedAssetFiles::write)
         static bool writeAsset(Project* project, const std::filesystem::path& file, const std::vector<uint8_t>& bytes,
-                               AssetRef& ref, std::string& error);
+                               AssetRef& ref, std::string& error, const EditedAssetFiles::AsRead* asRead = nullptr);
         // The surface's navmesh file: its asset, else the default location
         static std::filesystem::path navMeshFileOf(Project* project, const SceneProject& sceneProject, Entity surface);
 

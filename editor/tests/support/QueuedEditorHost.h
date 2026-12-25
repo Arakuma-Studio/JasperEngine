@@ -57,6 +57,20 @@ namespace jasperengine::editor::test {
         }
     };
 
+    // Answers the question about the values a scene's file holds and the editor could not read
+    class DegradedSaveHost : public QueuedEditorHost {
+    public:
+        DegradedSavePolicy answer = DegradedSavePolicy::SaveAnyway;
+        int asked = 0;
+        // Save Anyway pressed later, as in the editor's dialog
+        std::function<void()> saveAnyway;
+        DegradedSavePolicy confirmDegradedSave(const DegradedSaveRequest& request) override {
+            asked++;
+            saveAnyway = request.saveAnyway;
+            return answer;
+        }
+    };
+
     struct HostScope {
         EditorHost& previous = getEditorHost();
         explicit HostScope(EditorHost& host) { setEditorHost(&host); }

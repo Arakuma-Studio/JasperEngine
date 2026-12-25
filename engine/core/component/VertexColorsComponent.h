@@ -43,6 +43,8 @@ namespace jasperengine{
         // the decoded file (editor: the live, possibly unsaved, values)
         std::shared_ptr<vertexcolor::Data> loaded;
         std::string loadedPath;
+        // hashContent64 of the bytes `loaded` was decoded from
+        uint64_t loadedHash = 0;
         // loadedPath could not be read (logged once; a new `data` path tries again)
         bool loadFailed = false;
         // bumped by every write to `loaded`; the render path re-uploads when it differs from what it bound

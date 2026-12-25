@@ -14,6 +14,7 @@
 #include "component/Transform.h"
 
 #include "Project.h"
+#include "asset/EditedAssetFiles.h"
 #include "EditorHost.h"
 #include "DocumentFile.h"
 #include "StreamPreserved.h"
@@ -1119,6 +1120,7 @@ void editor::Project::setPrefabContextVisibility(PrefabContextVisibility visibil
 void editor::Project::updatePrefabStages(bool userEditing) {
     if (!userEditing) {
         updateReplacedPrefabs();
+        EditedAssetFiles::get().update(*this);
     }
     // Prefabs saved in Prefab Mode during Play: the scenes Stop restored follow them now
     if (!prefabsSavedWhilePlaying.empty() && !isAnyScenePlaying()) {

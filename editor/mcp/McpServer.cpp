@@ -25,6 +25,7 @@
 #include "window/vcs/VcsUi.h"
 #include "thread/ResourceProgress.h"
 #include "Project.h"
+#include "asset/EditedAssetFiles.h"
 #include "McpModelImport.h"
 #include "util/ProjectFileWrites.h"
 #include "profiler/Profile.h"
@@ -1609,9 +1610,10 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
     const uint64_t refusedProjectSaves = app.getProject() ? app.getProject()->getRefusedProjectFileSaves() : 0;
     const uint64_t refusedPrefabSaves = app.getProject() ? app.getProject()->getRefusedPrefabFileSaves() : 0;
     const uint64_t refusedChangedSaves = app.getProject() ? app.getProject()->getRefusedChangedSaves() : 0;
+    const uint64_t refusedAssetFiles = EditedAssetFiles::get().refusals();
     const std::string toolTitle = def.title.empty() ? def.name : def.title;
     std::weak_ptr<McpCall> weakCall = call;
-    call->setFinalizer([this, alertSerial, refusedProjectSaves, refusedPrefabSaves, refusedChangedSaves, notes, toolTitle, weakCall, schema = &def.inputSchema](ToolResult& result) {
+    call->setFinalizer([this, alertSerial, refusedProjectSaves, refusedPrefabSaves, refusedChangedSaves, refusedAssetFiles, notes, toolTitle, weakCall, schema = &def.inputSchema](ToolResult& result) {
         // (the registry's definitions live as long as the server)
         if (result.isError) {
             if (CallPtr done = weakCall.lock()) McpRegistry::suggestNearestNames(*schema, done->args(), result.text);
@@ -1659,6 +1661,15 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             addAgentHint(result, names + " was not written: it has unsaved changes and another program changed its file. open_scene with a "
                                  "scene that uses it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes "
                                  "over it.");
+        }
+        if (EditedAssetFiles& files = EditedAssetFiles::get(); !(finished && finished->nested()) && files.refusals() != refusedAssetFiles) {
+            std::string names;
+            for (const std::filesystem::path& file : files.waiting())
+                names += (names.empty() ? "" : ", ") + FileUtils::pathToGenericUtf8(app.getProject() ? app.getProject()->normalizeToProjectRelative(file) : file);
+            if (!names.empty()) {
+                addAgentHint(result, names + " was not written: it has unsaved changes and another program changed its file. open_scene with the "
+                                     "scene that edits it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes over it.");
+            }
         }
         if (Project* project = app.getProject(); project && !(finished && finished->nested()) &&
             project->getRefusedChangedSaves() != refusedChangedSaves) {

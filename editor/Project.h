@@ -1867,6 +1867,14 @@ namespace jasperengine::editor{
         // (PreparedSceneSave::writesOver), so a change those two do not show, or a later one, is refused then
         bool refuseSceneFileThatLooksReplaced(SceneProject& sceneProject, const std::filesystem::path& path);
         void refuseSceneSave(SceneProject& sceneProject);
+        // The files beside the scene with unsaved edits in it (EditedAssetFiles): whether the save has to
+        // wait for an answer about one. SaveAnyway answers Keep Mine for them
+        bool refuseChangedAssetFiles(SceneProject& sceneProject, DegradedSavePolicy policy);
+        // The files a Save Anyway writes over without a question (the scene's, those above and its prefabs
+        // with changes): whether another program changed one. Each is asked about in the bar
+        bool refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject);
+        // A prefab with unsaved changes whose file another program wrote: the bar asks about it
+        bool refuseReplacedPrefabFile(const std::filesystem::path& filepath);
         // `path` is the scene's own file (Save As writes another)
         bool savesOverItsFile(const SceneProject& sceneProject, const std::filesystem::path& path) const;
         bool prepareSceneSave(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,

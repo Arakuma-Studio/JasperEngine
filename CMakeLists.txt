@@ -1277,6 +1277,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/AssetDatabase.cpp
     ${EDITOR_DIR}/asset/AssetClipboard.cpp
     ${EDITOR_DIR}/asset/AssetFileWrite.cpp
+    ${EDITOR_DIR}/asset/EditedAssetFiles.cpp
     ${EDITOR_DIR}/asset/AssetIndex.cpp
     ${EDITOR_DIR}/asset/AssetOps.cpp
     ${EDITOR_DIR}/asset/AssetRefEditor.cpp

@@ -906,6 +906,19 @@ std::vector<std::filesystem::path> editor::Project::prefabsSavedWith(uint32_t sc
     return paths;
 }
 
+bool editor::Project::refuseReplacedPrefabFile(const std::filesystem::path& filepath) {
+    const Prefab* prefab = getPrefab(filepath);
+    if (!prefab || !prefab->isModified || !prefabFileReplaced(filepath) ||
+            DocumentFiles::fileSha1(getProjectPath() / filepath).empty()) {
+        return false;
+    }
+    replacedPrefabs.insert(filepath);
+    refusedPrefabFileSaves++;
+    Out::warning("Prefab \"%s\" not saved: another program changed its file since it was read. Choose Reload or Keep Mine in the "
+                 "Scene view.", filepath.generic_string().c_str());
+    return true;
+}
+
 editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path& filepath, DegradedSavePolicy policy) {
     // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
     assetDatabase.writeMissingMetas();
@@ -944,12 +957,7 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
     }
     // another program wrote the file since this session read or wrote it: this save does not replace
     // what the user has not seen (a file that is gone is written again)
-    if (policy == DegradedSavePolicy::Refuse && prefab->isModified && prefabFileReplaced(filepath) &&
-            !DocumentFiles::fileSha1(getProjectPath() / filepath).empty()) {
-        replacedPrefabs.insert(filepath);
-        refusedPrefabFileSaves++;
-        Out::warning("Prefab \"%s\" not saved: another program changed its file since it was read. Choose Reload or Keep Mine in the "
-                     "Scene view.", filepath.generic_string().c_str());
+    if (policy == DegradedSavePolicy::Refuse && refuseReplacedPrefabFile(filepath)) {
         return SaveResult::Failed;
     }
     if (prefab->registry && editor::getEditorHost().isMainThread()) {

@@ -267,6 +267,8 @@ namespace jasperengine{
         // ---- grids (spec R15-R20)
         // the grid's cells (loading its asset, or sized empty), null when the entity has no NavGrid
         nav::NavGridMap* getGridMap(Entity grid);
+        // its asset changed on the disk: the next getGridMap reads it again
+        void reloadGrid(Entity grid);
         nav::GridPath findGridPath(Entity grid, nav::GridCell from, nav::GridCell to, const nav::GridQuery& query = {});
         // the path as world waypoints
         std::vector<Vector3> gridPathToWorld(Entity grid, const nav::GridPath& path);

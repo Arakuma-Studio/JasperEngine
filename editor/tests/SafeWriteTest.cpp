@@ -142,6 +142,25 @@ TEST(SafeWrite, WritesNewAndReplacesKeepingPermissions) {
     EXPECT_FALSE(fs::exists(d.root / "m"));
 }
 
+TEST(SafeWrite, TheLastQuestionStopsAWriteThatThenLeavesNothing) {
+    Dirs dirs("last-question");
+    safeWriteText(dirs.root / "a.txt", "old");
+    std::string error;
+    bool newIsThere = false;
+    const sw::BeforeReplace changed = [&]() {
+        // the new file is complete beside it by then
+        newIsThere = std::distance(fs::directory_iterator(dirs.root), fs::directory_iterator()) == 2;
+        return std::string("another program changed it");
+    };
+    EXPECT_FALSE(sw::writeFileResolvedBeneath(dirs.root, dirs.root / "a.txt", "new", error, nullptr, changed));
+    EXPECT_NE(error.find("another program changed it"), std::string::npos) << error;
+    EXPECT_TRUE(newIsThere);
+    EXPECT_EQ(safeWriteReadAll(dirs.root / "a.txt"), "old");
+    EXPECT_EQ(std::distance(fs::directory_iterator(dirs.root), fs::directory_iterator()), 1) << "no temporary file left";
+    EXPECT_TRUE(sw::writeFileResolvedBeneath(dirs.root, dirs.root / "a.txt", "new", error, nullptr, []() { return std::string(); })) << error;
+    EXPECT_EQ(safeWriteReadAll(dirs.root / "a.txt"), "new");
+}
+
 TEST(SafeWrite, ReadOnlyFilesAreRefused) {
     Dirs d("readonly");
     safeWriteText(d.root / "ro.txt", "keep");

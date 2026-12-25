@@ -22,6 +22,7 @@
 #include "pixelart/ScreenTransition.h"
 #include "util/ScriptPropertyCache.h"
 #include "util/ProjectChecks.h"
+#include "asset/EditedAssetFiles.h"
 #include "asset/AssetTypes.h"
 #include "asset/PathOnlyGuids.h"
 #include "asset/ModelSubAssets.h"
@@ -6393,6 +6394,8 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
             return fail("Cannot reload " + sceneProject->name + ": its prefab " + prefab.generic_string() + " cannot be read (see the Console).");
         }
     }
+    // and the files that hold its edits
+    for (const fs::path& file : EditedAssetFiles::get().waiting(*this, *sceneProject)) EditedAssetFiles::get().reload(*this, file);
     const bool selected = selectedScene == sceneId;
     editor::getEditorHost().clearSceneWindowState(sceneId);
     deleteSceneProject(sceneProject);
@@ -7757,6 +7760,7 @@ void editor::Project::resetConfigs() {
 
         // vertex colors' queued writes land, and their live values and remap issues go (V1 R8)
         releaseVertexColorFiles();
+        EditedAssetFiles::get().clear();
 
         deleteScenes();
         unresolvedScenes.clear();
@@ -9419,9 +9423,8 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
 
     refusedSaves.erase(sceneId);
     if (!sceneProject->filepath.empty()) {
-        // (first: Reload may bring the whole file)
-        // (Save Anyway's worker does not ask: the file is read here)
-        if (isSceneSaveGated(sceneProject) ? refuseReplacedSceneFile(*sceneProject, sceneProject->filepath) :
+        // (first: Reload may bring the whole file, and Save Anyway answers for the lost values alone)
+        if (isSceneSaveGated(sceneProject) ? refuseFilesSaveAnywayWritesOver(*sceneProject) :
                                              refuseSceneFileThatLooksReplaced(*sceneProject, sceneProject->filepath)) {
             refusedSaves.insert(sceneId);
             if (callback) callback(false);
@@ -9439,7 +9442,8 @@ void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> call
                 }
             }
             request.saveAnyway = [this, sceneId, finishWithChildren]() {
-                if (SceneProject* scene = getScene(sceneId)) {
+                // (again: the dialog may have been open for a while)
+                if (SceneProject* scene = getScene(sceneId); scene && !refuseFilesSaveAnywayWritesOver(*scene)) {
                     saveSceneToPathAsync(sceneId, scene->filepath, finishWithChildren, DegradedSavePolicy::SaveAnyway);
                 }
             };
@@ -9600,6 +9604,20 @@ void editor::Project::refuseSceneSave(SceneProject& sceneProject) {
                  sceneProject.filepath.generic_string().c_str());
 }
 
+bool editor::Project::refuseChangedAssetFiles(SceneProject& sceneProject, DegradedSavePolicy policy) {
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    if (policy == DegradedSavePolicy::Refuse) return files.askForScene(*this, sceneProject);
+    files.keepMine(*this, sceneProject);
+    return false;
+}
+
+bool editor::Project::refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject) {
+    bool refused = refuseReplacedSceneFile(sceneProject, sceneProject.filepath);
+    refused = refuseChangedAssetFiles(sceneProject, DegradedSavePolicy::Refuse) || refused;
+    for (const fs::path& prefab : prefabsSavedWith(sceneProject.id)) refused = refuseReplacedPrefabFile(prefab) || refused;
+    return refused;
+}
+
 void editor::Project::keepSceneFile(uint32_t sceneId) {
     if (SceneProject* sceneProject = getScene(sceneId); sceneProject && !sceneProject->filepath.empty()) {
         sceneProject->diskSha1 = DocumentFiles::fileSha1(getProjectPath() / sceneProject->filepath);
@@ -9664,24 +9682,35 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
     }
     const diag::BusyScope busy("Saving scene " + sceneProject->name, 120'000);
 
-    // A file that did not load completely is not written over unless the loss was accepted
+    // A file that did not load completely is not written over unless the loss was accepted, nor is one
+    // another program changed since (a background save looked before it became one)
     prepared.ownFile = isSceneSaveGated(sceneProject, path);
-    if (prepared.ownFile && policy == DegradedSavePolicy::Refuse) {
-        Out::warning("Not saved: \"%s\" did not load completely and saving it would remove %zu value(s) this editor could not read. "
-                     "Save Anyway (allow_data_loss) or Save As keeps the original.",
-                     sceneProject->filepath.filename().string().c_str(), sceneProject->loadReport.dropped());
-        if (outcome) {
-            *outcome = SaveResult::RefusedDegraded;
-        }
-        return false;
-    }
-
-    // Nor is one another program changed since (a background save looked before it became one)
+    const bool asks = sceneProject->playState != ScenePlayState::SAVING;
     if (policy == DegradedSavePolicy::Refuse) {
-        if (sceneProject->playState != ScenePlayState::SAVING && refuseSceneFileThatLooksReplaced(*sceneProject, path)) {
+        bool changed = false;
+        if (asks) {
+            changed = prepared.ownFile ? refuseReplacedSceneFile(*sceneProject, path) : refuseSceneFileThatLooksReplaced(*sceneProject, path);
+            changed = refuseChangedAssetFiles(*sceneProject, policy) || changed;
+            // an agent's next call may accept the loss in all of them at once: it hears of each now
+            if (changed || prepared.ownFile) {
+                for (const fs::path& prefab : prefabsSavedWith(sceneProject->id)) refuseReplacedPrefabFile(prefab);
+            }
+        }
+        if (prepared.ownFile) {
+            Out::warning("Not saved: \"%s\" did not load completely and saving it would remove %zu value(s) this editor could not read. "
+                         "Save Anyway (allow_data_loss) or Save As keeps the original.",
+                         sceneProject->filepath.filename().string().c_str(), sceneProject->loadReport.dropped());
+            if (outcome) {
+                *outcome = SaveResult::RefusedDegraded;
+            }
+            return false;
+        }
+        if (changed) {
             return false;
         }
         if (savesOverItsFile(*sceneProject, path)) prepared.writesOver = sceneProject->diskSha1;
+    } else if (asks) {
+        refuseChangedAssetFiles(*sceneProject, policy);
     }
 
     if (stopTransientPreviews) {
@@ -9748,6 +9777,8 @@ bool editor::Project::prepareSceneSave(SceneProject* sceneProject, const std::fi
         saveSceneVoxelAssets(*this, *sceneProject);
         // its paint not on disk yet, with each mesh's snapshot (V1 R8, R9)
         saveSceneVertexColors(*this, *sceneProject);
+        // (one changed since the question above)
+        if (!EditedAssetFiles::get().waiting(*this, *sceneProject).empty()) return false;
         // its large meshes to .mesh assets (S98 F1)
         MeshAssetFiles::extractScene(*this, *sceneProject, fullPath);
         resolveSceneAssetRefs(*sceneProject, false);
@@ -11111,6 +11142,11 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
         if (callback) callback(false);
         return;
     }
+    if (refuseChangedAssetFiles(*sceneProject, policy)) {
+        refusedSaves.insert(sceneId);
+        if (callback) callback(false);
+        return;
+    }
 
     editor::getEditorHost().stopTransientPreviews();
     stopVertexAnimatorPreviews();
@@ -11125,6 +11161,12 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     saveSceneVoxelAssets(*this, *sceneProject);
     // its paint not on disk yet (V1 R8): the live values belong to this thread too
     saveSceneVertexColors(*this, *sceneProject);
+    // (one changed since the question above)
+    if (!EditedAssetFiles::get().waiting(*this, *sceneProject).empty()) {
+        refusedSaves.insert(sceneId);
+        if (callback) callback(false);
+        return;
+    }
     // its large meshes to .mesh assets (S98 F1), here: they edit the scene's components
     MeshAssetFiles::extractScene(*this, *sceneProject, path.is_relative() ? getProjectPath() / path : path);
     resolveSceneAssetRefs(*sceneProject, false);
@@ -13374,9 +13416,11 @@ editor::Project::PlayStartupPrepared editor::Project::preparePlayStartup(const s
                 }
             }
             // Nor is one whose file another program changed written over: its question stays open (#1599)
-            if (saveIt && isSceneFileReplaced(currentSceneProject)) {
+            // (or a file beside it that holds its edits)
+            const bool sceneReplaced = saveIt && isSceneFileReplaced(currentSceneProject);
+            if (sceneReplaced || (saveIt && refuseChangedAssetFiles(currentSceneProject, DegradedSavePolicy::Refuse))) {
                 saveIt = false;
-                HotReloadService::get().noteExternalChange(currentSceneProject.id);
+                if (sceneReplaced) HotReloadService::get().noteExternalChange(currentSceneProject.id);
                 playSaveReport.notSaved.push_back({currentSceneProject.name, "changed_on_disk", {}});
                 Out::warning("Scene \"%s\" plays unsaved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
                              currentSceneProject.filepath.generic_string().c_str());

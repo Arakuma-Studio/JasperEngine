@@ -70,6 +70,8 @@ namespace jasperengine{
         std::shared_ptr<nav::NavGridMap> map;
         // the map has edits not in gridData yet
         bool mapDirty = false;
+        // hashContent64 of the file's bytes as the map read them or was saved to them (0: no file yet, or it did not load)
+        uint64_t mapFileHash = 0;
     };
 
 }

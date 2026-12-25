@@ -102,8 +102,12 @@ namespace jasperengine::editor::safewrite {
     // Creates or replaces `target` with `bytes` (missing folders made). An existing regular file
     // keeps its permissions; a read-only one is refused (POSIX: no write permission; Windows: the
     // read-only attribute); a folder at the name is refused.
+    // `beforeReplace` is asked last, right before the new file takes its place (a write that has to read
+    // its target first): what it returns is why nothing is written, "" to go on.
+    using BeforeReplace = std::function<std::string()>;
     bool writeFileBeneath(const std::filesystem::path& root, const std::filesystem::path& target, const std::string& bytes,
-                          std::string& error, std::vector<std::filesystem::path>* createdDirs = nullptr);
+                          std::string& error, std::vector<std::filesystem::path>* createdDirs = nullptr,
+                          const BeforeReplace& beforeReplace = nullptr);
     // Removes the entry at `target` (a file or a link; never a folder). True when nothing is there.
     bool removeFileBeneath(const std::filesystem::path& root, const std::filesystem::path& target, std::string& error);
     // Removes the folder `dir` when it is empty (and a real folder). True when nothing is there or
@@ -135,7 +139,8 @@ namespace jasperengine::editor::safewrite {
     std::string escapeOf(const std::filesystem::path& root, const std::filesystem::path& target, bool entry = false,
                          const std::string& shown = std::string());
     bool writeFileResolvedBeneath(const std::filesystem::path& root, const std::filesystem::path& target, const std::string& bytes,
-                                  std::string& error, std::vector<std::filesystem::path>* createdDirs = nullptr);
+                                  std::string& error, std::vector<std::filesystem::path>* createdDirs = nullptr,
+                                  const BeforeReplace& beforeReplace = nullptr);
     bool removeFileResolvedBeneath(const std::filesystem::path& root, const std::filesystem::path& target, std::string& error);
     bool removeEmptyDirResolvedBeneath(const std::filesystem::path& root, const std::filesystem::path& dir, std::string& error);
     bool removeTreeResolvedBeneath(const std::filesystem::path& root, const std::filesystem::path& target, std::string& error);

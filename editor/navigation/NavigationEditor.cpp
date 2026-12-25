@@ -19,10 +19,13 @@
 #include "component/NavMeshLinkComponent.h"
 #include "command/type/PropertyCmd.h"
 #include "command/CommandHandle.h"
+#include "util/ContentHash.h"
 
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <set>
+#include <span>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -106,17 +109,21 @@ fs::path NavigationEditor::navMeshFileOf(Project* project, const SceneProject& s
 }
 
 bool NavigationEditor::writeAsset(Project* project, const fs::path& file, const std::vector<uint8_t>& bytes, AssetRef& ref,
-                                  std::string& error) {
+                                  std::string& error, const EditedAssetFiles::AsRead* asRead) {
     if (!inside(file, project->getAssetsPath())) {
         error = "'" + file.generic_string() + "' is outside the assets folder";
         return false;
     }
-    io::AtomicWriteOptions options;
-    options.skipIfUnchanged = true;
-    const io::WriteResult written = io::writeFileAtomic(file, std::string_view((const char*)bytes.data(), bytes.size()), options);
-    if (!written.ok()) {
-        error = written.message;
-        return false;
+    if (asRead) {
+        if (EditedAssetFiles::get().write(file, bytes, *asRead, &error) != EditedAssetFiles::Written::Yes) return false;
+    } else {
+        io::AtomicWriteOptions options;
+        options.skipIfUnchanged = true;
+        const io::WriteResult written = io::writeFileAtomic(file, std::string_view((const char*)bytes.data(), bytes.size()), options);
+        if (!written.ok()) {
+            error = written.message;
+            return false;
+        }
     }
     AssetDatabase& database = project->getAssetDatabase();
     Guid guid = database.getAssetGuid(file);
@@ -382,6 +389,74 @@ void NavigationEditor::finish(Project* project, Pending& entry, const NavBakeRes
     for (BakeCallback& callback : entry.callbacks) callback(result);
 }
 
+namespace {
+
+    // where a grid's cells are saved: its asset, else empty
+    fs::path gridFileOf(Project& project, const NavGridComponent& grid) {
+        if (grid.gridData.path.empty()) return {};
+        const fs::path file = (project.getAssetsPath() / grid.gridData.path).lexically_normal();
+        return inside(file, project.getAssetsPath()) ? file : fs::path();
+    }
+
+    EditedAssetFiles::AsRead gridAsRead(const NavGridComponent& grid) {
+        // (0 with a file that is there: it did not load, a Git LFS pointer say, and these cells are not of it)
+        return [fresh = grid.gridData.path.empty(), hash = grid.mapFileHash](std::span<const uint8_t> bytes) {
+            return fresh || hash == hashContent64(bytes.data(), bytes.size());
+        };
+    }
+
+}
+
+void NavigationEditor::eachEditedGridFile(Project& project, SceneProject& sceneProject,
+                                          const std::function<void(const fs::path&, const EditedAssetFiles::AsRead&)>& visit) {
+    if (!sceneProject.scene) return;
+    auto array = sceneProject.scene->getComponentArray<NavGridComponent>();
+    for (size_t i = 0; i < array->size(); i++) {
+        const NavGridComponent& grid = array->getComponentFromIndex(i);
+        if (!grid.map || !grid.mapDirty) continue;
+        if (const fs::path file = gridFileOf(project, grid); !file.empty()) visit(file, gridAsRead(grid));
+    }
+}
+
+void NavigationEditor::noteGridFile(Project& project, const std::string& assetPath, std::span<const uint8_t> bytes) {
+    const uint64_t hash = hashContent64(bytes.data(), bytes.size());
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        if (!sceneProject->scene) continue;
+        auto array = sceneProject->scene->getComponentArray<NavGridComponent>();
+        for (size_t i = 0; i < array->size(); i++) {
+            NavGridComponent& grid = array->getComponentFromIndex(i);
+            if (grid.map && grid.gridData.path == assetPath) grid.mapFileHash = hash;
+        }
+    }
+}
+
+void NavigationEditor::reloadGridFile(Project& project, const std::string& assetPath) {
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        NavigationSystem* system = sceneProject->scene ? systemOf(*sceneProject) : nullptr;
+        if (!system) continue;
+        std::set<Entity> grids;
+        auto array = sceneProject->scene->getComponentArray<NavGridComponent>();
+        for (size_t i = 0; i < array->size(); i++) {
+            NavGridComponent& grid = array->getComponentFromIndex(i);
+            if (grid.gridData.path != assetPath) continue;
+            // (a file that does not load leaves an empty grid, not the cells that were let go)
+            grid.map.reset();
+            grid.mapFileHash = 0;
+            grid.mapDirty = false;
+            system->reloadGrid(array->getEntity(i));
+            grids.insert(array->getEntity(i));
+        }
+        if (grids.empty()) continue;
+        sceneProject->needUpdateRender = true;
+        if (CommandHistory* history = CommandHandle::find(sceneProject->id)) {
+            history->dropSteps([&grids](Command& command) {
+                const NavGridCellsCmd* cells = dynamic_cast<NavGridCellsCmd*>(&command);
+                return cells && grids.count(cells->getGrid()) > 0;
+            });
+        }
+    }
+}
+
 void NavigationEditor::saveSceneAssets(Project* project, SceneProject& sceneProject) {
     if (!sceneProject.scene) return;
     auto array = sceneProject.scene->getComponentArray<NavGridComponent>();
@@ -389,14 +464,16 @@ void NavigationEditor::saveSceneAssets(Project* project, SceneProject& sceneProj
         NavGridComponent& grid = array->getComponentFromIndex(i);
         const Entity entity = array->getEntity(i);
         if (!grid.map || !grid.mapDirty) continue;
-        fs::path file;
-        if (!grid.gridData.path.empty()) file = (project->getAssetsPath() / grid.gridData.path).lexically_normal();
-        if (file.empty() || !inside(file, project->getAssetsPath()))
+        fs::path file = gridFileOf(*project, grid);
+        if (file.empty())
             file = defaultAssetPath(project, sceneProject, entity, "NavGrid", "navgrid");
         AssetRef ref;
         std::string error;
-        if (writeAsset(project, file, grid.map->write(), ref, error)) {
+        const std::vector<uint8_t> bytes = grid.map->write();
+        const EditedAssetFiles::AsRead asRead = gridAsRead(grid);
+        if (writeAsset(project, file, bytes, ref, error, &asRead)) {
             grid.gridData = ref;
+            noteGridFile(*project, ref.path, bytes);
             grid.mapDirty = false;
         } else {
             Out::error("NavGrid '%s' not saved: %s", sceneProject.scene->getEntityName(entity).c_str(), error.c_str());
