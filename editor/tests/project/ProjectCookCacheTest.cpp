@@ -34,6 +34,7 @@
 #include "util/ParticleMigrationReport.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -1342,7 +1343,8 @@ TEST_F(SceneSaveWhileEditingTest, AFileChangedWithoutATraceIsNotWrittenOver) {
     EXPECT_NE(text("Main Scene.scene"), others);
 }
 
-// ...and one it changes while the save waits for the disk is left too; other line endings are no change
+// ...and one it changes while the save waits for the disk, or writes the new file beside it, is left
+// too; other line endings are no change
 TEST_F(SceneSaveWhileEditingTest, AFileChangedWhileTheSaveWaitsForTheDiskIsNotWrittenOver) {
     SceneProject* saved = mainScene();
     ASSERT_NE(saved, nullptr);
@@ -1371,6 +1373,29 @@ TEST_F(SceneSaveWhileEditingTest, AFileChangedWhileTheSaveWaitsForTheDiskIsNotWr
     EXPECT_FALSE(saveAsTheFileBecomes(others));
     EXPECT_EQ(text("Main Scene.scene"), others);
     EXPECT_TRUE(HotReloadService::get().hasExternalChange(id));
+
+    project->keepSceneFile(id);
+    const std::string later = own + "# another program's, later\n";
+    std::atomic<bool> changed{false};
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) -> std::error_code {
+        if (step == "sync" && path.filename().string().find("Main Scene.scene") != std::string::npos && !changed.exchange(true)) {
+            dir.write("Main Scene.scene", later);
+        }
+        return {};
+    });
+    const uint64_t refused = project->getRefusedChangedSaves();
+    EXPECT_FALSE(saveAsTheFileBecomes(others));
+    EXPECT_TRUE(changed.exchange(false)) << "the new file was being written";
+    EXPECT_EQ(text("Main Scene.scene"), later);
+    EXPECT_EQ(project->getRefusedChangedSaves(), refused + 1);
+    // the same for a save that runs whole on the main thread
+    dir.write("Main Scene.scene", others);
+    project->keepSceneFile(id);
+    EXPECT_FALSE(project->saveSceneToPath(id, project->getScene(id)->filepath));
+    io::setAtomicFileFaultInjector(nullptr);
+    EXPECT_TRUE(changed);
+    EXPECT_EQ(text("Main Scene.scene"), later);
+    EXPECT_EQ(project->getRefusedChangedSaves(), refused + 2);
 }
 
 // A save that cannot make the file (an encode that would lose a GameObject) writes nothing, tells

@@ -380,14 +380,22 @@ namespace {
         const int maxAttempts = std::max(1, options.attempts);
         attempts = 0;
         cancelled = false;
-        for (int attempt = 0; attempt < maxAttempts; attempt++){
-            if (options.shouldCancel && options.shouldCancel()){
-                cancelled = true;
-                error = std::make_error_code(std::errc::operation_canceled);
+        const auto stop = [&]{
+            if (!options.shouldCancel || !options.shouldCancel())
                 return false;
-            }
-            if (attempt > 0 && options.retryDelay.count() > 0)
+            cancelled = true;
+            error = std::make_error_code(std::errc::operation_canceled);
+            return true;
+        };
+        for (int attempt = 0; attempt < maxAttempts; attempt++){
+            if (stop())
+                return false;
+            if (attempt > 0 && options.retryDelay.count() > 0){
                 sleep_for(options.retryDelay);
+                // who held the target open may have changed it meanwhile
+                if (stop())
+                    return false;
+            }
             attempts++;
             error = injectedFault("rename", to);
             if (!error)

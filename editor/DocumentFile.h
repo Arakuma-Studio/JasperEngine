@@ -15,6 +15,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include <filesystem>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -61,8 +62,9 @@ namespace jasperengine::editor {
         static std::string fileSha1(const std::filesystem::path& path);
         static bool readBytes(const std::filesystem::path& path, std::string& bytes);
 
-        // An atomic Document write of a document's text
-        static io::WriteResult write(const std::filesystem::path& path, const std::string& text);
+        // An atomic Document write of a document's text (`shouldCancel`: AtomicWriteOptions')
+        static io::WriteResult write(const std::filesystem::path& path, const std::string& text,
+                                     std::function<bool()> shouldCancel = nullptr);
         // `Couldn't save "<path>": <reason>. Your changes are still in the editor.`
         static std::string saveFailureMessage(const std::filesystem::path& path, const io::WriteResult& result);
 

@@ -1860,12 +1860,12 @@ namespace jasperengine::editor{
         bool isSceneFileReplaced(const SceneProject& sceneProject) const;
         // Whether a save to `path` would write over such a file: then the Scene view's bar asks, and
         // the save is refused
-        bool refuseReplacedSceneFile(const SceneProject& sceneProject, const std::filesystem::path& path);
-        // The same as a background save starts, without reading a file that has the size and time it had
-        // (100 ms for one of 5000 cubes, #1630): its worker reads the file before it writes over it
-        // (PreparedSceneSave::writesOver), so a change those two do not show is refused then
+        bool refuseReplacedSceneFile(SceneProject& sceneProject, const std::filesystem::path& path);
+        // The same as a save starts, without reading a file that has the size and time it had (100 ms for
+        // one of 5000 cubes, #1630): the write reads the file right before it replaces it
+        // (PreparedSceneSave::writesOver), so a change those two do not show, or a later one, is refused then
         bool refuseSceneFileThatLooksReplaced(SceneProject& sceneProject, const std::filesystem::path& path);
-        void refuseSceneSave(const SceneProject& sceneProject);
+        void refuseSceneSave(SceneProject& sceneProject);
         // `path` is the scene's own file (Save As writes another)
         bool savesOverItsFile(const SceneProject& sceneProject, const std::filesystem::path& path) const;
         bool prepareSceneSave(SceneProject* sceneProject, const std::filesystem::path& path, bool stopTransientPreviews,

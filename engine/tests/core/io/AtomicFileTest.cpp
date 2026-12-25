@@ -262,6 +262,23 @@ TEST(AtomicFile, CancelStopsRetries){
     EXPECT_TRUE(temporarySiblings(dir.path()).empty());
 }
 
+// #1630: a target its holder changed while a retry waited is asked about again before the rename
+TEST(AtomicFile, CancelIsAskedAgainAfterTheWaitForARetry){
+    TestTempDir dir("atomic");
+    const fs::path target = dir / "x.txt";
+    TestTempDir::write(target, "old");
+    test::ManualClock clock;
+    FaultInjectorGuard guard(failNth("rename", 1, std::make_error_code(std::errc::permission_denied)));
+    io::AtomicWriteOptions options;
+    options.retryDelay = std::chrono::milliseconds(1);
+    options.shouldCancel = [&clock]{ return clock.elapsed > std::chrono::milliseconds(0); };
+    const io::WriteResult result = io::writeFileAtomic(target, "new", options);
+    EXPECT_EQ(result.error, io::WriteError::Cancelled);
+    EXPECT_EQ(result.attempts, 1);
+    EXPECT_EQ(TestTempDir::read(target), "old");
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
+}
+
 // createOnly (#704): a file that must not exist yet is created, never put over one another program
 // created, even at the very moment of the publish
 TEST(AtomicFile, CreateOnlyCreatesAnAbsentFile){

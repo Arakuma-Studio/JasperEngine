@@ -67,7 +67,8 @@ namespace jasperengine::io {
         // (antivirus, indexers, an editor on Windows); attempts * retryDelay bounds the wait
         int attempts = 5;
         std::chrono::milliseconds retryDelay{200};
-        // Polled before every rename attempt; true stops the write with Cancelled
+        // Polled before every rename attempt, and again after the wait for a retry; true stops the
+        // write with Cancelled
         std::function<bool()> shouldCancel;
         // Create the target, never replace it: the publish is a no-replace rename (a hard link of
         // the temp, or renameat2 RENAME_NOREPLACE / renamex_np RENAME_EXCL / a Windows rename
