@@ -12,6 +12,7 @@
 
 #include "pool/ShaderPool.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -138,36 +139,42 @@ namespace {
 
 bool GpuEnvironment::runFrames(std::function<bool()> ready, int maxFrames){
     // frames of a small scene are short: variants compiled and created off the render thread
-    // (spec S32) get at least a minute whatever the frame count, counted from the last one that
-    // finished (llvmpipe through Vulkan took over a minute for 18 on a busy machine), ten at most
+    // (spec S32) get a minute whatever the frame count, counted from the last one that finished
+    // (llvmpipe through Vulkan took over a minute for 18 on a busy machine), ten at most
     using Clock = std::chrono::steady_clock;
+    constexpr Clock::duration WITHOUT_PROGRESS = std::chrono::seconds(60);
+    constexpr Clock::duration IN_ALL = std::chrono::minutes(10);
     const auto start = Clock::now();
     auto progress = start;
     uint64_t created = 0;
-    for (int i = 0; i < maxFrames || (Clock::now() - progress < std::chrono::seconds(60) && Clock::now() - start < std::chrono::minutes(10)); i++){
+    for (int i = 1;; i++){
         Engine::systemDraw();
         const GpuCreationStats creation = SystemRender::getGpuCreationStats();
-        if (creation.createdShaders + creation.createdPipelines > created){
-            created = creation.createdShaders + creation.createdPipelines;
+        if (creation.createdShaders + creation.createdPipelines + creation.warmDraws > created){
+            created = creation.createdShaders + creation.createdPipelines + creation.warmDraws;
             progress = Clock::now();
         }
         // and nothing still being created off the render thread (spec S32): what is pending
         // is not drawn yet
-        if ((!ready || ready()) && SystemRender::isGpuCreationIdle() && !meshLodsPending()){
+        const bool creating = !SystemRender::isGpuCreationIdle();
+        if ((!ready || ready()) && !creating && !meshLodsPending()){
             drawFrames(2);
             return true;
         }
+        const Clock::duration waited = Clock::now() - progress;
+        if ((creating || i >= maxFrames) && (waited >= WITHOUT_PROGRESS || Clock::now() - start >= IN_ALL))
+            break;
         // Mesa's software Vulkan queue holds a lock for all it draws, and a creation takes the same one: frame
         // after frame, one waited over a minute. The longer it waits, the longer this pause, until the queue
         // runs empty. Where creation is synchronous nothing is pending, so nothing pauses
-        if (!SystemRender::isGpuCreationIdle())
-            std::this_thread::sleep_for((Clock::now() - progress) / 2);
+        if (creating)
+            std::this_thread::sleep_for(std::min(waited / 2, WITHOUT_PROGRESS - waited));
     }
     // a caller's own assertion says which view; this says what it waited for
     const GpuCreationStats creation = SystemRender::getGpuCreationStats();
     const auto seconds = [](Clock::duration time){ return std::chrono::duration<double>(time).count(); };
     std::fprintf(stderr, "[gpu] runFrames gave up after %.0f s: ready() %s, %zu shaders, %zu pipelines and %zu warm draws pending, "
-                         "%llu created, the last %.0f s ago%s\n",
+                         "%llu made, the last %.0f s ago%s\n",
                  seconds(Clock::now() - start), !ready || ready() ? "held" : "did not hold", creation.pendingShaders,
                  creation.pendingPipelines, creation.pendingWarmDraws, (unsigned long long)created,
                  seconds(Clock::now() - progress), meshLodsPending() ? ", mesh detail levels pending" : "");
