@@ -15,6 +15,7 @@
 #include "texsynth/SynthesisRecipe.h"
 #include "pool/TextureDataPool.h"
 #include "pool/TexturePool.h"
+#include "terrain/TerrainMapPersistence.h"
 #include "texture/CookedTextures.h"
 #include "util/AssetDatabase.h"
 #include "util/TestJobHold.h"
@@ -88,6 +89,16 @@ namespace {
         std::string extension = dot == std::string::npos || dot == 0 || name == ".." ? std::string() : name.substr(dot);
         std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c){ return (char)std::tolower(c); });
         return extension;
+    }
+
+    // A terrain map the editor paints (terrain_maps/terrain_edit_*.png): its pixels are edited in the
+    // pool's entry and its file follows, so its cook is for a build and for the reports, never shown.
+    // (A tree's impostor shares the name's start; it is baked, never painted. No fs::path: as above)
+    bool isTerrainMapInEdit(const std::string& assetPath){
+        static const std::string mapStart = "terrain_maps/terrain_edit_";
+        const size_t at = assetPath.rfind(mapStart);
+        return at != std::string::npos && (at == 0 || assetPath[at - 1] == '/') && assetPath.find('/', at + mapStart.size()) == std::string::npos &&
+               assetPath.compare(at + mapStart.size(), 9, "impostor_") != 0;
     }
 
     std::vector<std::string> cookWarnings(const TextureImportSettings& settings, const TextureInference& inference,
@@ -520,7 +531,7 @@ bool TextureCookQueue::processingFor(const std::string& assetPath, TextureProces
 }
 
 bool TextureCookQueue::cookedEntry(const std::string& assetPath, CookedTextureEntry& out){
-    if (!isCookableTexture(assetPath) || isEditorDerived(assetPath))
+    if (!isCookableTexture(assetPath) || isEditorDerived(assetPath) || isTerrainMapInEdit(assetPath))
         return false;
     std::lock_guard<std::mutex> lock(mutex);
     auto it = entries.find({assetPath, viewFamily.load()});
@@ -1082,7 +1093,7 @@ void TextureCookQueue::collectJobs(){
                     state.error.clear();
                     state.plan = job->result.plan;
                     state.record = job->result.record;
-                    swap = job->family == getViewFamily();
+                    swap = job->family == getViewFamily() && !isTerrainMapInEdit(job->assetPath);
                 }else if (job->result.cancelled || job->cancel || gone){
                     state.status = TextureCookStatus::None;
                 }else if (changed){
@@ -1376,6 +1387,9 @@ void TextureCookQueue::applyCpuRequests(){
 
 void TextureCookQueue::startSwap(const std::string& assetPath){
     const fs::path absolute = absoluteOf(assetPath);
+    // (new import settings: what is read again below holds the strokes made until now)
+    if (isTerrainMapInEdit(assetPath))
+        TerrainMapPersistence::get().flushPath(absolute.string());
     std::vector<std::pair<std::string, TextureSource>> sources;
     for (const std::string& id : TextureDataPool::findIdsUsingFile(absolute.string())){
         TextureSource source;
