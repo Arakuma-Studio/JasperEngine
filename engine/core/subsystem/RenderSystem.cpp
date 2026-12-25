@@ -1288,32 +1288,38 @@ VertexColorRenderer& RenderSystem::getVertexColors(){
 }
 
 void RenderSystem::load(){
-    ssrProbeOverflowWarned = false;
-    hasLights = false;
-    lightsWithoutLight = false;
-    hasShadows = false;
-    hasFog = false;
-    heightFogActive = false;
-    atmosphereDepthPrograms = false;
-    hasIBL = false;
-    hasReflectionProbes = false;
-    hasMultipleCameras = false;
-    lastMultiCameraDraw = false;
-    capturingReflectionProbe = false;
-    activeSky = NULL_ENTITY;
-    lastBatchSort = true;
-    lastMeshLodEnabled = false;
-    objectLightsCleared = false;
-    directionalLightsOnlyKnown = false;
-    nonDirectionalLightSeen = false;
-    areaLightSeen = false;
-    iesProfileSeen = false;
-    patternLightSeen = false;
-    loadedPipelines = 0;
-    hasLights2D = false;
-    hasShadows2D = false;
-    hasAmbient2D = false;
-    numLights2D = 0;
+    // A scene set again while its objects are loaded (the editor sets it before every pass of the
+    // Game view, a game a scene it had set aside) keeps them: reset, every object would load again
+    // in the first update, and what is made on its draw (an Outline's renders) would never be ready
+    if (!loadedSinceDestroy){
+        ssrProbeOverflowWarned = false;
+        hasLights = false;
+        lightsWithoutLight = false;
+        hasShadows = false;
+        hasFog = false;
+        heightFogActive = false;
+        atmosphereDepthPrograms = false;
+        hasIBL = false;
+        hasReflectionProbes = false;
+        hasMultipleCameras = false;
+        lastMultiCameraDraw = false;
+        capturingReflectionProbe = false;
+        activeSky = NULL_ENTITY;
+        lastBatchSort = true;
+        lastMeshLodEnabled = false;
+        objectLightsCleared = false;
+        directionalLightsOnlyKnown = false;
+        nonDirectionalLightSeen = false;
+        areaLightSeen = false;
+        iesProfileSeen = false;
+        patternLightSeen = false;
+        loadedPipelines = 0;
+        hasLights2D = false;
+        hasShadows2D = false;
+        hasAmbient2D = false;
+        numLights2D = 0;
+    }
+    loadedSinceDestroy = true;
 
     {
         // (scenes of two threads may load at once: a preview off the main thread's)
@@ -1329,6 +1335,7 @@ void RenderSystem::load(){
 }
 
 void RenderSystem::destroy(){
+    loadedSinceDestroy = false;
     paletteQuantizer.reset();
     // View teardown keeps the scene alive; retain CPU assets for its next load.
     const bool reloadView = !Engine::isViewLoaded();
@@ -21208,7 +21215,9 @@ uint16_t RenderSystem::getScenePipelines() const{
     }
 
 #ifdef JASPERENGINE_EDITOR
-    pipelines |= viewPipelines;
+    // the Scene view and the Game view take turns, each with its camera and target: the objects keep
+    // the pipelines of both, or each turn would load them all again
+    pipelines |= viewPipelines | (loadedPipelines & (PIP_DEFAULT | PIP_RTT | PIP_DEFAULT_NODEPTH | PIP_RTT_NODEPTH));
 #endif
 
     return pipelines;

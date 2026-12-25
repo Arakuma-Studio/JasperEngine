@@ -178,6 +178,22 @@ TEST_F(OutlineGpu, DisabledAddsNothing){
     EXPECT_TRUE(readTarget() == absentImage) << "the image is the one without an Outline";
 }
 
+// #1606: the editor sets the scene again before every pass of its Game view. The objects stay loaded,
+// so the outline's renders stay too, and the frame settles
+TEST_F(OutlineGpu, ASceneSetAgainEveryFrameKeepsItsOutline){
+    JASPER_REQUIRE_GPU();
+    OccludedCube objects(&scene);
+    Outline outline(&scene, objects.cube.getEntity());
+    outline.setColor(Vector4(0.0f, 1.0f, 0.0f, 1.0f));
+    outline.setWidth(6.0f);
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){
+        Engine::setScene(current);
+        return current->getSystem<RenderSystem>()->isAllLoaded() && Engine::isSettledForCapture();
+    }, 60)) << "every frame loads the objects again";
+    EXPECT_EQ(classify(readTarget(), VISIBLE_BAND[0], VISIBLE_BAND[1]), 'G');
+}
+
 namespace {
 
     // A model whose root holds no mesh: RootNode/Inner/Body, a box skinned to the joint Armature
