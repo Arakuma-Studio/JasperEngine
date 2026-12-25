@@ -1236,6 +1236,8 @@ namespace jasperengine{
 		bool objectLightsCleared = false;
 		// pipelines the objects were loaded with, to catch a destination change
 		uint16_t loadedPipelines = 0;
+		// load() ran since the last destroy(): the state the objects were loaded with is theirs
+		bool loadedSinceDestroy = false;
 
 		// Projected spotlight masks share one horizontal R8 atlas of SPOT_MASK_ATLAS_TILES
 		// fixed-size tiles, given to the masked spot lights in scene order

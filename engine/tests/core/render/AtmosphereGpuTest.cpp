@@ -2017,6 +2017,32 @@ TEST_F(AtmosphereGpu, TheFogSlicesRunOnlyForWhatReadsThem){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// The editor sets the scene again before every pass of its Game view (#1606): what reads the slices keeps
+// their variants, or it would load again each time and the frame never settle
+TEST_F(AtmosphereGpu, ASceneSetAgainEveryFrameKeepsItsFogSlices){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setDirection(0.0f, -1.0f, -0.3f);
+    sun.setShadows(true);
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setVolumetric(true);
+    camera.setPosition(0.0f, 0.0f, 6.0f);
+    camera.setTarget(0.0f, 0.0f, -6.0f);
+    Primitive& pane = box(Vector3(-2.0f, -1.0f, 0.0f), Vector3(1.5f, 1.5f, 0.05f), Vector3(1.0f, 0.0f, 0.0f));
+    pane.setColor(1.0f, 0.0f, 0.0f, 0.5f);
+    pane.setTransparent(true);
+    OutlinedBox crate(&scene, Vector3(2.0f, 0.0f, 0.0f), 1.5f);
+    Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){
+        Engine::setScene(current);
+        return current->getSystem<RenderSystem>()->isAllLoaded() && Engine::isSettledForCapture();
+    }, 600)) << "every frame loads the objects again";
+    EXPECT_TRUE(ranFogSlices(info()));
+}
+
 // A game that changes its quality while it runs takes the variants with the slices and back: nothing is
 // missing from a frame meanwhile, and sprites batch with them as without
 TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){

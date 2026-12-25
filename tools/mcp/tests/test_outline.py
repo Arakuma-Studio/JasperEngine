@@ -40,13 +40,13 @@ async def setup(ed: Editor) -> dict:
 SHOTS = REPO / "build" / "test-results" / "s94-outline"
 
 
-async def magenta_pixels(ed: Editor, name: str, expect_some: bool = False) -> int:
-    """the Scene view's pixels of the outline colour (kept as build/test-results/s94-outline/<name>.png).
+async def magenta_pixels(ed: Editor, name: str, expect_some: bool = False, view: str = "scene") -> int:
+    """the view's pixels of the outline colour (kept as build/test-results/s94-outline/<name>.png).
     expect_some: shot again for a while until some show (the outline's shader variant may still build)"""
     count = 0
     for _ in range(20 if expect_some else 1):
         await ed.call("wait", frames=4)
-        png = await ed.screenshot(view="scene", max_width=0, path=SHOTS / f"{name}.png")
+        png = await ed.screenshot(view=view, max_width=0, path=SHOTS / f"{name}.png")
         width, height, channels, rows = decode_png(png)
         count = 0
         for row in rows:
@@ -57,6 +57,26 @@ async def magenta_pixels(ed: Editor, name: str, expect_some: bool = False) -> in
         if count > 0 or not expect_some:
             break
     return count
+
+
+async def test_outline_in_the_game_view(ed: Editor):
+    """#1606: in edit mode every pass of the Game view loaded the scene's meshes again, so the outline's
+    shader was never ready and the shot always failed; the views take turns without losing it. The first test:
+    another Outline in an open scene would keep that shader made"""
+    await setup(ed)
+    made = await ed.call("create_scene", name="Outlined Game", type="3D", path="scenes/OutlinedGame")
+    scene = made["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 0.8, 4.0])
+    await ed.call("set_main_camera", scene=scene, entity="Main Camera")
+    await ed.call("create_entity", scene=scene, type="cube", name="Hero", select=False)
+    await ed.call("add_component", scene=scene, entity="Hero", component="outline", values={"outline": {"color": MAGENTA, "width": 4}})
+    await ed.call("set_scene_camera", scene=scene, position=[0, 0.8, 4.0], target=[0, 0, 0])
+    for turn in range(2):
+        for view in ("game", "scene"):
+            drawn = await magenta_pixels(ed, f"{view}_view_{turn}", view=view)
+            ed.check(drawn > 40, f"turn {turn}: the {view} view shows the outline: {drawn} magenta pixels")
+    await ed.call("save_scene", scene=scene)
+    await ed.call("open_scene", scene="scenes/Outlines.scene")
 
 
 async def test_outline_component(ed: Editor):
