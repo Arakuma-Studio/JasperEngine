@@ -455,15 +455,16 @@ TEST_F(EditedPrefabFileChanged, AnUndoneEditOrTheScenesReloadTakesTheFileToo) {
     EXPECT_TRUE(shows("Torso"));
 
     edit(3);
+    // (another length: two writes within one tick of the file clock, 16 ms on Windows, have the same time)
     std::string again = theirs;
-    again.replace(again.find("name: Torso\n"), 12, "name: Chest\n");
+    again.replace(again.find("name: Torso\n"), 12, "name: Ribcage\n");
     dir.write(ENEMY, again);
     project->refreshAssetDatabase(true);
     ASSERT_TRUE(asks());
     std::string error;
     ASSERT_TRUE(project->reloadSceneFromDisk(project->findSceneByPath(MAIN), &error)) << error;
     EXPECT_FALSE(asks());
-    EXPECT_TRUE(shows("Chest"));
+    EXPECT_TRUE(shows("Ribcage"));
     EXPECT_EQ(text(ENEMY), again);
 }
 
