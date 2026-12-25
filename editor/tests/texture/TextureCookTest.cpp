@@ -1456,6 +1456,11 @@ TEST(TextureCookQueue, ATerrainMapBeingEditedKeepsItsPixels){
         const bool map = path.filename().string().find("terrain_edit_") != std::string::npos;
         return step == "write" && map ? std::make_error_code(std::errc::io_error) : std::error_code();
     });
+    // as a terrain that loaded it does: the strokes were made on this file
+    std::ifstream onDisk(file, std::ios::binary);
+    const std::string asLoaded((std::istreambuf_iterator<char>(onDisk)), std::istreambuf_iterator<char>());
+    onDisk.close();
+    TerrainMapFileWriter::get().noteFile(mapFile, {reinterpret_cast<const uint8_t*>(asLoaded.data()), asLoaded.size()});
     TerrainMapFileWriter::get().enqueue(mapFile, side, side, 1, 2, std::vector<unsigned char>(side * side * 2, 0x71));
     queue.invalidate(mapPath);
     settle();
