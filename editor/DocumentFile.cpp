@@ -105,8 +105,9 @@ std::string DocumentFiles::fileSha1(const fs::path& path) {
     return readBytes(path, bytes) ? sha1(bytes) : std::string();
 }
 
-io::WriteResult DocumentFiles::write(const fs::path& path, const std::string& text) {
+io::WriteResult DocumentFiles::write(const fs::path& path, const std::string& text, std::function<std::error_code()> beforeReplace) {
     io::AtomicWriteOptions options;
+    options.beforeReplace = std::move(beforeReplace);
     options.durability = io::Durability::Document;
     return io::writeFileAtomic(path, text, options);
 }
