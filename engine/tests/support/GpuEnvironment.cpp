@@ -137,11 +137,19 @@ namespace {
 
 bool GpuEnvironment::runFrames(std::function<bool()> ready, int maxFrames){
     // frames of a small scene are short: variants compiled and created off the render thread
-    // (spec S32) get at least a minute whatever the frame count
-    const auto start = std::chrono::steady_clock::now();
-    const auto minimum = std::chrono::seconds(60);
-    for (int i = 0; i < maxFrames || std::chrono::steady_clock::now() - start < minimum; i++){
+    // (spec S32) get at least a minute whatever the frame count, counted from the last one that
+    // finished (llvmpipe through Vulkan took over a minute for 18 on a busy machine), ten at most
+    using Clock = std::chrono::steady_clock;
+    const auto start = Clock::now();
+    auto progress = start;
+    uint64_t created = 0;
+    for (int i = 0; i < maxFrames || (Clock::now() - progress < std::chrono::seconds(60) && Clock::now() - start < std::chrono::minutes(10)); i++){
         Engine::systemDraw();
+        const GpuCreationStats creation = SystemRender::getGpuCreationStats();
+        if (creation.createdShaders + creation.createdPipelines > created){
+            created = creation.createdShaders + creation.createdPipelines;
+            progress = Clock::now();
+        }
         // and nothing still being created off the render thread (spec S32): what is pending
         // is not drawn yet
         if ((!ready || ready()) && SystemRender::isGpuCreationIdle() && !meshLodsPending()){
