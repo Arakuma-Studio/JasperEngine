@@ -288,6 +288,14 @@ namespace jasperengine::editor {
         return entry != entries.end() ? entry->second.restarts : 0;
     }
 
+    bool PrefabImportTemplates::dropOne() {
+        if (entries.empty()) {
+            return false;
+        }
+        entries.erase(entries.begin());
+        return true;
+    }
+
     PrefabImportTemplates::Use::Use(PrefabImportTemplates& templates): previous(currentTemplates) {
         currentTemplates = &templates;
     }
