@@ -604,6 +604,7 @@ namespace jasperengine::editor{
         // submesh's material, on a mesh of a scene of its own. An edit reaches the linked submeshes
         // as it is made and the file once its gesture ends, as one project undo step
         void drawMaterialAsset(const std::filesystem::path& asset);
+        void createMaterialAsset();
         void readMaterialAsset(const std::filesystem::path& asset);
         void writeMaterialAsset();
         // the view stops: an edit still held goes to the file, nothing is held for later

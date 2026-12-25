@@ -78,6 +78,19 @@ namespace jasperengine::editor {
         }
         static void flush(InspectorWindow& window, uint32_t sceneId) { window.flushDirtyMaterialsForScene(sceneId); }
 
+        // the material's own Inspector: the file's rows, an edit of them and its release
+        static void inspect(InspectorWindow& window, const fs::path& file) {
+            window.createMaterialAsset();
+            window.readMaterialAsset(file);
+        }
+        static void editInspected(InspectorWindow& window, float metallic) {
+            InspectorWindow::MaterialAssetView& view = *window.materialAsset;
+            Material& edited = view.host.scene->getComponent<MeshComponent>(view.entity).submeshes[0].material;
+            edited.metallicFactor = metallic;
+            window.project->applyLinkedMaterialFile(view.inFile.name, edited, false);
+            window.writeMaterialAsset();
+        }
+
         // A frame's look at the disk; `later`: half a second after the last one
         template<class Window>
         static void poll(Window& window, bool later) {
@@ -441,6 +454,19 @@ TEST_F(LinkedMaterialOnDisk, AChangeBeforeAnEditStays) {
         EXPECT_FLOAT_EQ(written.metallicFactor, metallic);
         EXPECT_FLOAT_EQ(written.roughnessFactor, 0.125f);
     }
+}
+
+// The material's own Inspector refuses an edit too, and the mesh goes back to what it showed: that is
+// not their version, so an edit through the mesh is refused as well
+TEST_F(LinkedMaterialOnDisk, AnEditRefusedInItsInspectorKeepsTheLinksVersion) {
+    Access::inspect(*window, file);
+    const std::string theirs = theyWrite(0.125f);
+    Access::editInspected(*window, 0.5f);
+    EXPECT_EQ(dir.read(file), theirs);
+    EXPECT_FLOAT_EQ(shown().metallicFactor, material.metallicFactor);
+    edit(0.25f);
+    Access::flush(*window, scene->id);
+    expectTheirs(theirs, 0.125f);
 }
 
 // Undo of an unlink brings back the material as the submesh had it, not as the file is by then

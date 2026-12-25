@@ -138,6 +138,22 @@ void editor::InspectorWindow::leaveMaterialAsset(){
     view.path.clear();
 }
 
+void editor::InspectorWindow::createMaterialAsset(){
+    materialAsset = std::make_unique<MaterialAssetView>();
+    MaterialAssetView& created = *materialAsset;
+    created.project = project;
+    created.host.id = project->allocateSceneId();
+    created.host.name = "Material";
+    created.host.sceneType = SceneType::SCENE_3D;
+    created.host.scene = new Scene(EntityPool::System);
+    created.entity = created.host.scene->createSystemEntity();
+    created.host.scene->addComponent<MeshComponent>(created.entity, {});
+    created.host.scene->getComponent<MeshComponent>(created.entity).numSubmeshes = 1;
+    created.host.entities.push_back(created.entity);
+    project->setMaterialAssetScene(&created.host);
+    UndoTimeline::setAssetEditHistory(CommandHandle::get(created.host.id));
+}
+
 void editor::InspectorWindow::readMaterialAsset(const std::filesystem::path& asset){
     MaterialAssetView& view = *materialAsset;
     std::error_code ec;
@@ -160,10 +176,11 @@ void editor::InspectorWindow::writeMaterialAsset(){
     MaterialAssetView& view = *materialAsset;
     Material& edited = view.host.scene->getComponent<MeshComponent>(view.entity).submeshes[0].material;
     const Material material = edited;
-    // what cannot be written shows as the file has it, and the linked submeshes go back to that
+    // what cannot be written shows as the file was read, and the linked submeshes go back to that: the
+    // version each one's link has is still the one it shows (the file may be another by now)
     auto keepFile = [this, &view, &edited]() {
         edited = view.inFile;
-        project->applyLinkedMaterialFile(view.inFile.name, view.inFile);
+        project->applyLinkedMaterialFile(view.inFile.name, view.inFile, false);
         view.inLinked = view.inFile;
     };
     // the file changed or went while this edit was held: what it has now wins, and the edit says so
@@ -208,21 +225,7 @@ void editor::InspectorWindow::drawMaterialAsset(const std::filesystem::path& ass
     ImGui::Separator();
     materialAssetFrame = ImGui::GetFrameCount();
 
-    if (!materialAsset) {
-        materialAsset = std::make_unique<MaterialAssetView>();
-        MaterialAssetView& created = *materialAsset;
-        created.project = project;
-        created.host.id = project->allocateSceneId();
-        created.host.name = "Material";
-        created.host.sceneType = SceneType::SCENE_3D;
-        created.host.scene = new Scene(EntityPool::System);
-        created.entity = created.host.scene->createSystemEntity();
-        created.host.scene->addComponent<MeshComponent>(created.entity, {});
-        created.host.scene->getComponent<MeshComponent>(created.entity).numSubmeshes = 1;
-        created.host.entities.push_back(created.entity);
-        project->setMaterialAssetScene(&created.host);
-        UndoTimeline::setAssetEditHistory(CommandHandle::get(created.host.id));
-    }
+    if (!materialAsset) createMaterialAsset();
     MaterialAssetView& view = *materialAsset;
     auto edited = [&view]() -> Material& { return view.host.scene->getComponent<MeshComponent>(view.entity).submeshes[0].material; };
 
