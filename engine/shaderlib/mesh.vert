@@ -353,6 +353,10 @@ void main() {
         #else
             v_uv1 = getTerrainTiledTexture(pos.xyz);
         #endif
+    #elif defined(HAS_TERRAIN)
+        // no UV set (no texture on it), but the fragment stage reads the surface varyings all the same:
+        // left unwritten they are undefined, and llvmpipe (Mesa 25) then read the hole map's varying wrong too
+        getTerrainTiledTexture(pos.xyz);
     #endif
 
     #if defined(BAKED_LIGHTING_MASKS) && defined(USE_PUNCTUAL)
