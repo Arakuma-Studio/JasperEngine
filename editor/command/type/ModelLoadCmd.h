@@ -214,10 +214,8 @@ namespace jasperengine::editor{
         void recordPartMeshSettings(Scene* scene, const ModelComponent& model);
         void restorePartMeshSettings(Scene* scene, const ModelComponent& model);
 
-        // The .material links of the project's table (Project::linkMaterialFile) follow what the
-        // load put in the submeshes: a link of the Model's own mesh whose submesh no longer names
-        // the file is dropped, a submesh that names one without a link (a part the load made) is
-        // linked. Undo puts the table back.
+        // A link of the Model's own mesh whose submesh no longer names the .material file after the load is
+        // dropped; undo puts it back. A submesh that names one now is linked by its name (Project::findMaterialLink)
         struct MaterialLink {
             Entity entity = NULL_ENTITY;
             unsigned int submesh = 0;
@@ -226,8 +224,7 @@ namespace jasperengine::editor{
         };
         std::vector<MaterialLink> linksBefore;
         std::vector<MaterialLink> droppedLinks;
-        std::vector<MaterialLink> addedLinks;
-        void syncMaterialLinks(Scene* scene, const ModelComponent& model);
+        void dropMaterialLinks(Scene* scene);
         void restoreMaterialLinks();
 
         static std::vector<Entity> collectModelDeleteRoots(Scene* scene, const ModelComponent& model);
