@@ -437,6 +437,17 @@ bool TileRulesWindow::edit(const std::string& name, const std::function<void(Til
     TileRulesData next = base;
     change(next);
     if (next == base) return true;
+    if (std::string text = trw::readText(file); text != (pending ? pending->text : documentText)) {
+        std::vector<TilesetProblem> parseProblems;
+        auto inFile = std::make_unique<PendingDocument>();
+        // one that does not parse now: pollDisk says so
+        if (tilerules::parse(text, inFile->data, parseProblems)) {
+            inFile->text = std::move(text);
+            pending = std::move(inFile);
+        }
+        setNotice("The tile rules changed on disk: they were read again, make the edit again", true);
+        return false;
+    }
     const std::vector<TilesetProblem> nextProblems = trw::validated(next);
     if (const TilesetProblem* added = ruleswindow::newBlockingProblem(pending ? trw::validated(base) : problems, nextProblems)) {
         // a broken file is not written

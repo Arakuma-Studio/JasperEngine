@@ -252,7 +252,14 @@ void InputActionsWindow::checkFile(){
 
 bool InputActionsWindow::commit(const InputJson& edit){
     if (file.empty() || !loadError.empty()) return false;
-    InputActionAssetDesc copy = asset;
+    // the edit goes on the file as it is now: another program may have changed it since the last look
+    std::string current;
+    InputActionAssetDesc copy;
+    std::string problem;
+    if (!ProjectChecks::readFile(file, current) || !InputActionAssetDesc::parse(current, copy, problem)){
+        status = file.filename().string() + " changed on disk and cannot be read" + (problem.empty() ? std::string() : ": " + problem);
+        return false;
+    }
     std::string name;
     try {
         name = applyInputActionsOp(copy, edit);
@@ -261,7 +268,7 @@ bool InputActionsWindow::commit(const InputJson& edit){
         return false;
     }
     status.clear();
-    project->getProjectCommandHistory()->addCommandNoMerge(new InputActionsEditCmd(file, text, copy.save(), name));
+    project->getProjectCommandHistory()->addCommandNoMerge(new InputActionsEditCmd(file, current, copy.save(), name));
     reload();
     return true;
 }

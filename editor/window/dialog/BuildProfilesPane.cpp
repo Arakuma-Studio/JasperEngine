@@ -61,6 +61,35 @@ namespace {
         return true;
     }
 
+    // `onto` with what an edit changed between `from` and `to`, field by field
+    BuildProfile carryEdit(const BuildProfile& from, const BuildProfile& to, BuildProfile onto) {
+        const auto carry = [&](auto field) {
+            if (!(from.*field == to.*field)) onto.*field = to.*field;
+        };
+        carry(&BuildProfile::platform);
+        carry(&BuildProfile::productName);
+        carry(&BuildProfile::identifier);
+        carry(&BuildProfile::versionSuffix);
+        carry(&BuildProfile::icon);
+        carry(&BuildProfile::store);
+        carry(&BuildProfile::storeTitle);
+        carry(&BuildProfile::backend);
+        carry(&BuildProfile::outputDir);
+        carry(&BuildProfile::development);
+        carry(&BuildProfile::scenes);
+        carry(&BuildProfile::startScene);
+        carry(&BuildProfile::defines);
+        carry(&BuildProfile::excludeLabels);
+        carry(&BuildProfile::excludePaths);
+        for (const auto& [key, value] : from.overrides)
+            if (!to.overrides.count(key)) onto.overrides.erase(key);
+        for (const auto& [key, value] : to.overrides) {
+            const auto before = from.overrides.find(key);
+            if (before == from.overrides.end() || before->second != value) onto.overrides[key] = value;
+        }
+        return onto;
+    }
+
     std::string sceneGuidOf(Project* project, const SceneProject& scene) {
         return scene.filepath.empty() ? std::string() : project->getAssetDatabase().getAssetGuid(scene.filepath).str();
     }
@@ -127,9 +156,22 @@ bool BuildProfilesPane::writeFiles(Project* project, const std::string& step, st
 
 bool BuildProfilesPane::commit(Project* project, const BuildProfile& next, const std::string& mergeKey) {
     const fs::path file = BuildProfileFile::pathOf(project->getProjectPath(), next.name);
-    if (!writeFiles(project, "Edit Build Profile '" + next.name + "'", {{file, BuildProfileFile::encode(next)}}, {}, next.name + ":" + mergeKey))
+    BuildProfile inFile;
+    std::string error;
+    if (!BuildProfileFile::read(file, inFile, error)) {
+        message = "The Build Profile changed on disk and cannot be read: " + error;
+        buildprofiles::touch();
         return false;
-    working = next;
+    }
+    // another program changed the file since the pane read it: the edit goes on the file as it is
+    // now, as a step of its own (undoing the typing before it must not take that change back)
+    const bool changedOnDisk = BuildProfileFile::encode(inFile) != BuildProfileFile::encode(working);
+    const BuildProfile written = changedOnDisk ? carryEdit(working, next, std::move(inFile)) : next;
+    if (!writeFiles(project, "Edit Build Profile '" + next.name + "'", {{file, BuildProfileFile::encode(written)}}, {},
+                    changedOnDisk ? std::string() : next.name + ":" + mergeKey))
+        return false;
+    if (changedOnDisk) load(written);
+    else working = written;
     loadedRevision = buildprofiles::revision();
     return true;
 }

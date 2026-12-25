@@ -24,6 +24,8 @@ namespace jasperengine::editor{
         std::string before;
         std::string after;
         Guid guid;              // a created file's identity
+        bool executed = false;
+        std::string problem;    // why the edit was not made
 
         bool apply(const std::string& text);
 
@@ -38,6 +40,7 @@ namespace jasperengine::editor{
 
         bool affectsStructure() const override { return before.empty(); }
         std::string describe() const override;
+        std::string failure() const override { return problem; }
         const char* typeName() const override { return "ParticleEffectAssetCmd"; }
         bool isNoOp() const override { return before == after; }
         size_t memoryBytes() const override { return sizeof(*this) + before.capacity() + after.capacity(); }

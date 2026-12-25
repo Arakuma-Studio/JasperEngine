@@ -34,6 +34,7 @@ namespace jasperengine::editor {
         void resetForProjectSwitch();
 
     private:
+        friend struct ChangedOnDiskTestAccess;
         Project* project;
         bool windowOpen = false;
         bool focusRequested = false;

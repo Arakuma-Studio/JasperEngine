@@ -153,7 +153,8 @@ bool AudioMixerWindow::commit(const AudioMixerDef& next) {
 
 bool AudioMixerWindow::write(const AudioMixerDef& next) {
     std::string commitError;
-    if (!AudioMixerDocument::commit(project, file, next, "", &commitError)) {
+    if (readText(file) != fileText) commitError = "The mixer changed on disk: it was read again, make the edit again.";
+    if (!commitError.empty() || !AudioMixerDocument::commit(project, file, next, "", &commitError)) {
         error = commitError;
         // the file is what counts
         loaded = false;

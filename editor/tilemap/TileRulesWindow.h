@@ -34,6 +34,7 @@
 
 namespace jasperengine::editor {
     class Project;
+    struct ChangedOnDiskTestAccess;
     class CommandCatalog;
 }
 
@@ -82,6 +83,7 @@ namespace jasperengine::editor::tilemap {
         void clearCoverage();
 
     private:
+        friend struct editor::ChangedOnDiskTestAccess;
         Project* project;
         bool windowOpen = false;
         int sheetZoom = 2;                // of the tile picker's sheet, times the UI scale

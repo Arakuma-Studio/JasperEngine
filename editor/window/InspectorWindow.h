@@ -235,6 +235,7 @@ namespace jasperengine::editor{
 
     class InspectorWindow{
     private:
+        friend struct ChangedOnDiskTestAccess;
         // the Project window's texture files: their import settings (S14)
         std::unique_ptr<TextureImporterView> textureImporter;
         // and its model files (S53)
@@ -444,6 +445,7 @@ namespace jasperengine::editor{
             int submeshIndex;
             std::string relativePath;
             float timer;
+            std::string fileSha1;   // the file as the edit found it
         };
 
         static std::vector<DirtyMaterialEntry> dirtyMaterials;

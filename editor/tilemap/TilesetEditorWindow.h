@@ -24,6 +24,7 @@
 
 namespace jasperengine::editor {
     class Project;
+    struct ChangedOnDiskTestAccess;
 }
 
 namespace jasperengine::editor::tilemap {
@@ -46,6 +47,7 @@ namespace jasperengine::editor::tilemap {
         void resetForProjectSwitch();
 
     private:
+        friend struct editor::ChangedOnDiskTestAccess;
         Project* project;
         bool windowOpen = false;
         int tileZoom = 2;                 // of the sheet, times the UI scale
@@ -60,6 +62,7 @@ namespace jasperengine::editor::tilemap {
         bool loaded = false;
         std::string loadError;
         std::filesystem::file_time_type fileTime{};
+        std::string fileText;   // as last read or written
         double lastDiskCheck = -1.0;
         std::string notice;
         bool noticeIsError = false;
