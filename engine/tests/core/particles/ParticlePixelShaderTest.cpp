@@ -38,7 +38,14 @@ TEST(ParticlePixelShader, VariantBitsArePinned){
     EXPECT_EQ(ShaderPool::getParticlesProperties(none) & shaderPropertyBit(15), 0u);
     EXPECT_EQ(ShaderPool::getParticlesProperties(path) ^ ShaderPool::getParticlesProperties(analytic), shaderPropertyBit(15));
     EXPECT_EQ(ShaderPool::getShaderPropertyName(ShaderType::PARTICLES, 15, true), "Pth");
-    EXPECT_EQ(ShaderPool::getShaderPropertyCount(ShaderType::PARTICLES), 16);
+    // S12: the volumetric fog's slices, only with the scene's fog
+    ParticlesShaderFlags fog;
+    fog.fog = true;
+    ParticlesShaderFlags slices = fog;
+    slices.fogSlices = true;
+    EXPECT_EQ(ShaderPool::getParticlesProperties(slices) ^ ShaderPool::getParticlesProperties(fog), shaderPropertyBit(16));
+    EXPECT_EQ(ShaderPool::getShaderPropertyName(ShaderType::PARTICLES, 16, true), "Fsl");
+    EXPECT_EQ(ShaderPool::getShaderPropertyCount(ShaderType::PARTICLES), 17);
 }
 
 }  // namespace ParticlePixelShaderTest_cpp

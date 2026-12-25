@@ -138,8 +138,13 @@ are the same medium (no shadow, volume or noise) the image is exactly the analyt
 nothing is fogged twice. Behind the Distance the march adds only the sun's light of the analytic
 fog, with a quarter of its steps and one shadow tap each, up to the surface or the shadow distance
 (past that the fog is lit, as the surfaces are): a dark room longer than the Distance stays dark, and
-the lit fog outside its window stays lit. Transparent surfaces keep the analytic fog (no light shafts or volumes on
-them), and refractive shaders see the fogged scene.
+the lit fog outside its window stays lit. Refractive shaders see the fogged scene.
+
+Transparent surfaces, particles, outlines and Text Meshes draw after that. At Medium and High they take the
+same volumetric fog at their own depth, with its shadows, volumes and lights, from 16 depths marched in a pass of
+its own (up to 2.3 MB at High, 1.5 at Medium) that runs only while one of them is in view. At Low they keep the
+analytic fog, which the sun lights in a closed room too: use Medium there, or a dark fog without
+Directional Inscattering.
 
 ### Local Volumetric Fog
 
@@ -328,7 +333,12 @@ or a main camera. Compare it after a change instead of a screenshot.
 - The clouds, and the volumetric fog over the sky, blend in the engine's display space, as
   transparent surfaces do: exact where the fog is opaque or absent, an approximation in between.
 - Sky pixels behind volumetric fog take the marched fog in front of them on top of the sky fill.
-- Transparent surfaces take the analytic fog: no light shafts or volumes on them.
+- Transparent surfaces, particles, outlines and Text Meshes read the volumetric fog at 16 depths (Medium and
+  High). A narrow curtain of light starts up to a metre early on them, and a large one behind it can show faint
+  rings. At Low they take the analytic fog: no shafts, no volumes. Past the volumetric Distance the sun's shadow is in
+  their fog too, up to the shadow distance (Medium and High); volumes and other lights are not, as on opaque surfaces.
+- A transparent Lit surface with so many maps and light features that no texture unit is left keeps the
+  analytic fog, as at Low (the export log says "no volumetric fog slices").
 - Volumetric fog and Screen clouds draw for the main camera only; other cameras get the analytic
   fog, the sky fill and the Sky Map clouds.
 - Past the volumetric Distance the sun's shadows have few steps: many narrow light shafts there look

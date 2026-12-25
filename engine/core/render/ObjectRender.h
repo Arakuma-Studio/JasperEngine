@@ -120,6 +120,8 @@ namespace jasperengine {
         // the pipeline of that state from the pipeline cache (created on first use), applied
         // unless it is the one applied last in this pass; false while the shader is not ready
         bool beginDraw(const PipelineState& state);
+        // beginDraw would draw with this state now; its pipeline is asked for when it was not made yet
+        bool isStateReady(const PipelineState& state);
         void applyUniformBlock(int slot, unsigned int count, void* data);
 
         // Automatic GPU instancing (spec S55, SystemRender::beginDrawBatch). An object loaded on the

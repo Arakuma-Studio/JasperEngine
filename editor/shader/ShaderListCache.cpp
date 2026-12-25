@@ -16,8 +16,8 @@ using namespace jasperengine;
 using namespace jasperengine::editor;
 
 namespace {
-    // Recollect closed scenes missing ordinary depth for CORTAO's fallback with Cavity on.
-    constexpr int CACHE_VERSION = 3;
+    // Recollect closed scenes whose transparent surfaces miss the volumetric fog's slices (FOG_SLICES).
+    constexpr int CACHE_VERSION = 4;
 }
 
 const ShaderListCache::Entry* ShaderListCache::find(const std::string& scene) const {

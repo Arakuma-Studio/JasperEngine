@@ -49,6 +49,8 @@ namespace jasperengine{
         // PARTICLE_PATH: an Analytic effect with a Path shape or Follow Path reads the bound path
         // from its second block (docs/specs/VFX-visual-effects.md R11, D5)
         bool path = false;
+        // FOG_SLICES: with fog, the volumetric fog at the particle's depth (includes/height_fog.glsl)
+        bool fogSlices = false;
     };
 
     class JASPERENGINE_API ShaderPool{
@@ -194,6 +196,10 @@ namespace jasperengine{
         static uint64_t getPostColorProperty(ShaderType shaderType);
         // UI 'Wld': a Text Mesh's scene fog (HAS_FOG with HAS_HEIGHT_FOG, S107 R14)
         static uint64_t getUIWorldFogProperty();
+        // PARTICLES and UI (a Text Mesh's) 'Fsl': FOG_SLICES; a mesh takes it as a define of its reference
+        static uint64_t getFogSlicesProperty(ShaderType shaderType);
+        // the key without either of them: what draws while a build has no variant that reads the slices
+        static ShaderKey getKeyWithoutFogSlices(ShaderKey key);
         // 'Pxs': the pixel-snapped vertex stage of MESH, DEPTH, UI and PARTICLES (S41); 0 for the others
         static uint64_t getPixelSnapProperty(ShaderType shaderType);
         // the G-buffer's HAS_VOXEL ('Vox', T6 R49): Lit defines reach only colour shaders

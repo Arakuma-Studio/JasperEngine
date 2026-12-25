@@ -274,7 +274,7 @@ bool RenderSystem::appendParticleStream(ParticleStream& stream, const void* data
 
 // ---------------------------------------------------------------- loading
 
-RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particles::CompiledEffect& effect, bool fog){
+RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particles::CompiledEffect& effect, bool fog, bool fogSlices){
     const particles::RendererModule& r = effect.document.renderer;
     const particles::RenderParams& rp = effect.program.render;
     ParticleVariantSet set;
@@ -293,6 +293,7 @@ RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particl
     flags.customData = rp.customData != 0;
     flags.receiveShadows = r.receiveShadows;
     flags.fog = fog;
+    flags.fogSlices = fogSlices;
     // S49: pixel boxes, shapes and dither ('Pxl'); each particle from its slot ('Ana')
     flags.pixel = rp.pixel.active != 0;
     flags.analytic = effect.program.analytic;
@@ -313,6 +314,7 @@ RenderSystem::ParticleVariantSet RenderSystem::getParticleVariants(const particl
     trailFlags.trail = true;
     trailFlags.texture = !r.trailTexture.empty() || !r.texture.empty();
     trailFlags.fog = fog;
+    trailFlags.fogSlices = fogSlices;
     set.trailProperties = ShaderPool::getParticlesProperties(trailFlags);
     return set;
 }
@@ -362,7 +364,7 @@ uint64_t RenderSystem::particleRenderKey(const particles::CompiledEffect& effect
                ((uint64_t)(effect.program.pathShape || effect.program.followPath) << 3));
     h = mix(h, effect.program.analytic ? (uint64_t)particleSlotCapacity : 0u);
     h = mix(h, (uint64_t)effect.program.trails.enabled);
-    h = mix(h, (uint64_t)hasFog);
+    h = mix(h, (uint64_t)hasFog | ((uint64_t)fogSliceVariants << 1));
     h = mix(h, (uint64_t)postColorProperty(ShaderType::PARTICLES));
     h = mix(h, (uint64_t)pixelSnapVariants);
     h = mix(h, (uint64_t)particlePipelines);
@@ -536,7 +538,7 @@ bool RenderSystem::loadParticleEmitter(Entity entity, const particles::EmitterRu
     // variant bits of the effect's modules and the BLEND_* define of its blend
     const std::string base = r.shader;
     const MaterialBlendMode blend = materialBlend(r.blend);
-    const ParticleVariantSet variants = getParticleVariants(effect, hasFog);
+    const ParticleVariantSet variants = getParticleVariants(effect, hasFog, fogSliceVariants);
     const std::string& reference = variants.reference;
     const uint16_t customId = reference.empty() ? 0 : ShaderPool::registerCustomShader(reference);
     std::shared_ptr<const ShaderManifest> manifest = manifestOf(base);

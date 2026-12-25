@@ -301,11 +301,12 @@ BatchBreak RenderSystem::meshBatchForm(Entity entity, Signature signature, MeshC
     Submesh& submesh = mesh.submeshes[0];
     if (submesh.vertexCount == 0 || !submesh.shader)
         return BatchBreak::INELIGIBLE_NOT_READY;
-    // the built-in Lit with only the scene's High Lit Quality (a "builtin:lit" reference of its
-    // own, the same per-object inputs) batches as the plain built-in shader does
-    static const uint32_t litQualityBit = MaterialPbr::getDefineBit(MaterialPbr::LIT_QUALITY_DEFINE);
+    // the built-in Lit with only what the scene gives it (its High Lit Quality, the volumetric fog's
+    // slices: a "builtin:lit" reference of its own, the same per-object inputs) batches as the plain
+    // built-in shader does
+    static const uint64_t sceneBits = MaterialPbr::getDefineBit(MaterialPbr::LIT_QUALITY_DEFINE) | MaterialPbr::getDefineBit(MaterialPbr::FOG_SLICES_DEFINE);
     const bool builtinLit = submesh.customShaderId == 0 ||
-        (submesh.litDefineBits == litQualityBit && submesh.material.shader.empty() && scene->getDefaultCustomShader(ShaderType::MESH).empty());
+        (submesh.litDefineBits != 0 && (submesh.litDefineBits & ~sceneBits) == 0 && submesh.material.shader.empty() && scene->getDefaultCustomShader(ShaderType::MESH).empty());
     // a @batchable library shader (S52 R20): its textures and custom values are in the key, its
     // instance= amounts and frame rect per vertex; one reading per-object engine data is not
     const ShaderManifest* manifest = submesh.manifest.get();

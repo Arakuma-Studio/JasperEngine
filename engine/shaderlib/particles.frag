@@ -11,6 +11,10 @@
 
 out vec4 g_finalColor;
 
+#if defined(FOG_SLICES) && !defined(FOG_SLICES_OFF)
+    #define FOG_TERMS_ONCE
+#endif
+
 #include "includes/particles_fs.glsl"
 #include "includes/output.glsl"
 
@@ -18,6 +22,9 @@ void main() {
     vec4 color = particleSurfaceColor();
     color.a *= v_color.a;
     particleAlphaClip(color.a);
+    #ifdef FOG_TERMS_ONCE
+        readFogTerms();
+    #endif
     int blend = int(particlesFsParams.blend.x + 0.5);
     if (blend == 2){
         // additive: the fog fades it to black

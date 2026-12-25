@@ -89,6 +89,9 @@ namespace {
                     e.postColor = true; e.lights2D = true; }},
                 // a Terrain's patches (no UV or tangent attributes: uv1 is the terrain's own)
                 {"terrain", [](SubmeshShaderInputs& i, MeshShaderEnvironment&){ i.terrain = true; i.texCoord1 = false; i.tangent = false; }},
+                // S12: drawn after a volumetric fog, whose slices it reads
+                {"fog slices, shadows, high filters", [](SubmeshShaderInputs& i, MeshShaderEnvironment& e){
+                    i.transparentQueue = true; e.fog = true; e.fogSlices = true; e.lights = true; e.shadows = true; e.shadowsHQ = true; }},
                 {"terrain, fog, shadows", [](SubmeshShaderInputs& i, MeshShaderEnvironment& e){
                     i.terrain = true; i.texCoord1 = false; i.tangent = false; e.fog = true; e.lights = true; e.shadows = true; }},
                 {"terrain, fog, shadows, high filters", [](SubmeshShaderInputs& i, MeshShaderEnvironment& e){
@@ -236,7 +239,8 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
             // the features decide the feature= @require inputs
             inputs.features = ShaderReference::getFeatures(depthReference);
             const SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(environment, inputs);
-            add(label + " [" + featureLabel(ShaderReference::getFeatures(reference)) + "]", reference, ShaderType::MESH, variant.properties);
+            add(label + " [" + featureLabel(ShaderReference::getFeatures(reference)) + "]",
+                variant.litDefines.empty() ? reference : RenderSystem::withEngineDefines(reference, variant.litDefines), ShaderType::MESH, variant.properties);
             if (manifest.depth){
                 // the depth program, as the shadow and depth pre-passes draw it
                 environment.depthPrepass = true;
@@ -362,7 +366,9 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
                           {"texture", ShaderPool::getUIProperties(true, false, false, true)},
                           {"font atlas", ShaderPool::getUIProperties(false, true, false, false)},
                           // a Text Mesh's: its distance field in the scene fog (S107; the post colour rows add 'Pcl')
-                          {"text mesh fog", ShaderPool::getUIProperties(false, true, false, false, true) | ShaderPool::getUIWorldFogProperty()}};
+                          {"text mesh fog", ShaderPool::getUIProperties(false, true, false, false, true) | ShaderPool::getUIWorldFogProperty()},
+                          {"text mesh fog slices", ShaderPool::getUIProperties(false, true, false, false, true) | ShaderPool::getUIWorldFogProperty() |
+                                                   ShaderPool::getFogSlicesProperty(ShaderType::UI)}};
         }else if (type == ShaderType::POINTS){
             properties = {{"plain", ShaderPool::getPointsProperties(false, false, true, false)},
                           {"texture", ShaderPool::getPointsProperties(true, false, true, false)},
@@ -736,6 +742,15 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
             SubmeshShaderInputs inputs = mesh;
             inputs.lighting = lighting;
             add(tag + (lighting == MaterialLighting::PIXEL ? "pixel" : "mixed"), RenderSystem::getSubmeshShaderVariant(scene, inputs), true);
+        }
+        // the plain mesh drawn after a volumetric fog: past 16 textures its fog slices are left out
+        {
+            MeshShaderEnvironment sliced = scene;
+            sliced.fogSlices = true;
+            SubmeshShaderInputs inputs = mesh;
+            inputs.lighting = MaterialLighting::PIXEL;
+            inputs.transparentQueue = true;
+            add(tag + "pixel, fog slices", RenderSystem::getSubmeshShaderVariant(sliced, inputs), true);
         }
         SubmeshShaderInputs inputs = mesh;
         inputs.lighting = MaterialLighting::PIXEL;

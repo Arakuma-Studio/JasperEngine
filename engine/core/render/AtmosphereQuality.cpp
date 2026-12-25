@@ -27,6 +27,10 @@ AtmosphereTier AtmosphereTiers::get(AtmosphereQuality quality){
         case AtmosphereQuality::MEDIUM:
             tier.fogDivisor = 2;
             tier.fogSteps = 32;
+            tier.fogSlices = 16;
+            tier.fogSliceWidth = 128;
+            tier.fogSliceHeight = 72;
+            tier.fogSliceSunTaps = 2;
             tier.fogLocalLights = 2;
             tier.fogVolumes = 4;
             tier.fogSunShadowTaps = 2;
@@ -41,6 +45,10 @@ AtmosphereTier AtmosphereTiers::get(AtmosphereQuality quality){
         case AtmosphereQuality::HIGH:
             tier.fogDivisor = 2;
             tier.fogSteps = 64;
+            tier.fogSlices = 16;
+            tier.fogSliceWidth = 160;
+            tier.fogSliceHeight = 90;
+            tier.fogSliceSunTaps = 4;
             tier.fogLocalLights = 4;
             tier.fogVolumes = 8;
             tier.fogSunShadowTaps = 2;

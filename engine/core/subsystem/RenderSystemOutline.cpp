@@ -33,6 +33,7 @@
 #include "pool/ShaderPool.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderManifest.h"
+#include "texture/MaterialPbr.h"
 
 using namespace jasperengine;
 
@@ -87,9 +88,10 @@ MaterialPass RenderSystem::getOutlinePass(OutlineWidthUnits units){
     return pass;
 }
 
-std::string RenderSystem::getOutlineReference(OutlineWidthUnits units){
+std::string RenderSystem::getOutlineReference(OutlineWidthUnits units, bool fogSlices){
     const MaterialPass pass = getOutlinePass(units);
-    return ShaderReference::getColorVariantReference(pass.shader, pass.shaderFeatures, pass.blendMode);
+    const std::string reference = ShaderReference::getColorVariantReference(pass.shader, pass.shaderFeatures, pass.blendMode);
+    return fogSlices ? withEngineDefines(reference, {MaterialPbr::FOG_SLICES_DEFINE}) : reference;
 }
 
 bool RenderSystem::outlinesNeedStencilTarget() const{
@@ -103,7 +105,22 @@ bool RenderSystem::outlinesNeedStencilTarget() const{
     return false;
 }
 
+bool RenderSystem::isOutlineShaderReady(Entity entity, unsigned int submesh) const{
+    const auto found = outlineRenders.find(outlineRenderKey(entity, submesh));
+    const bool fogSlices = fogSliceVariants && hasFog;
+    if (found == outlineRenders.end() || !found->second->pass.loaded || found->second->fogSlices == fogSlices)
+        return true;
+    const uint64_t properties = found->second->pass.shaderProperties;
+    const uint16_t customId = ShaderPool::registerCustomShader(getOutlineReference(found->second->units, fogSlices));
+    return ShaderPool::get(ShaderType::MESH, properties, customId)->isCreated() ||
+           ShaderPool::isShaderBuildFailed(ShaderType::MESH, properties, customId);
+}
+
 void RenderSystem::releaseOutlineRender(OutlineRender& outline){
+    if (outline.next){
+        releaseOutlineRender(*outline.next);
+        outline.next.reset();
+    }
     SubmeshExtraPass& extra = outline.pass;
     if (extra.loaded)
         extra.render.destroy();
@@ -161,9 +178,15 @@ void RenderSystem::drawOutlines(CameraComponent& camera, Transform& cameraTransf
             if (it->second->coveredFrame + OUTLINE_RENDER_KEEP_FRAMES < frame){
                 releaseOutlineRender(*it->second);
                 it = outlineRenders.erase(it);
-            }else{
-                ++it;
+                continue;
             }
+            if (it->second->next && it->second->next->drawnFrame > it->second->drawnFrame){
+                std::unique_ptr<OutlineRender> drawn = std::move(it->second->next);
+                drawn->coveredFrame = it->second->coveredFrame;
+                releaseOutlineRender(*it->second);
+                it->second = std::move(drawn);
+            }
+            ++it;
         }
     }
 
@@ -251,15 +274,13 @@ void RenderSystem::drawOutlines(CameraComponent& camera, Transform& cameraTransf
         for (const OutlineDraw& target : outlineDraws){
             const OutlineComponent& outline = *target.outline;
             const OutlineDepthTests tests = outlineDepthTests(outline.mode);
-            PipelineState state = phase == 0 ? mask : fill;
-            if (camera.depthTest){
-                state.depthCompare = phase == 0 ? tests.mask : tests.fill;
-            }else{
-                // nothing is ever covered without a depth test: no hidden parts to draw
-                if (phase == 1 && tests.fill == CompareFunc::GREATER)
-                    continue;
-                state.depthCompare = CompareFunc::ALWAYS;
-            }
+            // nothing is ever covered without a depth test: no hidden parts to draw
+            const bool fills = camera.depthTest || tests.fill != CompareFunc::GREATER;
+            if (phase == 1 && !fills)
+                continue;
+            mask.depthCompare = camera.depthTest ? tests.mask : CompareFunc::ALWAYS;
+            fill.depthCompare = camera.depthTest ? tests.fill : CompareFunc::ALWAYS;
+            const PipelineState& state = phase == 0 ? mask : fill;
             const float width = (phase == 1 && tests.fillWidth) ? outline.width : 0.0f;
 
             // the pass's object block; library shaders read the normal matrix whatever the lighting
@@ -290,7 +311,34 @@ void RenderSystem::drawOutlines(CameraComponent& camera, Transform& cameraTransf
                         render->indexBufferId != submesh.render.getIndexBufferId())){
                     releaseOutlineRender(*render);
                 }
+                // the variant with or without the fog slices: the loaded one draws until both draws of
+                // the other are ready (a mask of one and a fill of the other would lose the outline)
+                const bool fogSlices = fogSliceVariants && hasFog;
+                if (render->pass.loaded && render->fogSlices != fogSlices){
+                    if (phase == 0){
+                        if (!render->next)
+                            render->next = std::make_unique<OutlineRender>();
+                        OutlineRender& next = *render->next;
+                        next.units = outline.widthUnits;
+                        next.fogSlices = fogSlices;
+                        const bool loaded = next.pass.loaded || loadOutlineRender(target.entity, mesh, s, target.instmesh, next);
+                        const bool maskReady = loaded && next.pass.render.isStateReady(mask);
+                        const bool fillReady = loaded && (!fills || next.pass.render.isStateReady(fill));
+                        render->drawNext = maskReady && fillReady;
+                    }
+                    if (render->drawNext){
+                        drawOutlineRender(*render->next, target, s, instanceView, objectBlock, state, width, outline.color);
+                        render->next->drawnFrame = frame;
+                        continue;
+                    }
+                }else if (render->next){
+                    releaseOutlineRender(*render->next);
+                    render->next.reset();
+                }
+                render->drawnFrame = frame;
                 render->units = outline.widthUnits;
+                if (!render->pass.loaded)
+                    render->fogSlices = fogSlices;
                 if (!render->pass.loaded && !loadOutlineRender(target.entity, mesh, s, target.instmesh, *render))
                     continue;
                 drawOutlineRender(*render, target, s, instanceView, objectBlock, state, width, outline.color);

@@ -201,7 +201,8 @@ namespace jasperengine{
         Framebuffer fog[2];
         Framebuffer clouds[2];
         Framebuffer skyMap[3];
-        bool used[4] = {};             // depth, fog, clouds, sky map this frame
+        Framebuffer fogSlices;
+        bool used[5] = {};             // depth, fog, clouds, sky map, fog slices this frame
         bool compressed = false;       // RGBA8 targets (no float colour targets)
 
         // the Sky Map's refresh: the index of the map composited as current and previous, the
@@ -238,6 +239,7 @@ namespace jasperengine{
             bool skyMapClouds = false;
             bool volumetricFog = false;
             bool screenClouds = false;
+            bool fogSlices = false;       // something this pass draws after the volumetric fog reads its slices
             bool needsDepth() const { return volumetricFog || screenClouds; }
             bool any() const { return skyComposite || volumetricFog || screenClouds; }
         };
@@ -260,6 +262,13 @@ namespace jasperengine{
         // it is volumetric and the quality marches it: the main camera's pass needs a target it can read
         bool hasVolumetricFog() const { return volumetricFogActive; }
         bool needsDepthPrograms() const { return depthPrograms; }
+        // the quality gives what is drawn after the volumetric fog its slices (AtmosphereTier::fogSlices):
+        // the fogged variants of transparent surfaces, particles and outlines read them
+        bool hasFogSlices() const { return fogSlicesActive; }
+        // the slices renderPassTargets marched for a pass, null without; and u_fs_heightFog's values of
+        // what is drawn after the volumetric fog with them
+        TextureRender* getPassFogSlices() const { return passFogSlices; }
+        void applyFogSlices(height_fog_t& block) const;
 
         // the per-pass block of the height fog (also the sky fill's and the passes'): the
         // camera's matrices, its viewport in a target targetHeight high and whether it draws
@@ -344,6 +353,7 @@ namespace jasperengine{
         bool fogPresent = false;
         bool heightFogActive = false;
         bool volumetricFogActive = false;
+        bool fogSlicesActive = false;
         bool depthPrograms = false;
         FogComponent* fog = nullptr;
         VolumetricCloudsComponent* clouds = nullptr;
@@ -379,6 +389,10 @@ namespace jasperengine{
         // full-resolution depth) and the reduced depth level the fog marched against
         TextureRender* passSceneDepth = nullptr;
         int fogDepthLevel = 0;
+        // the fog slices of the pass and their count
+        TextureRender* passFogSlices = nullptr;
+        int passFogSliceCount = 0;
+        float passFogSliceEnd = 0.0f;
         height_fog_t passFog;
         volumetric_fog_t fogBlock;
         clouds_t cloudsBlock;
@@ -401,7 +415,11 @@ namespace jasperengine{
         void fillClouds(clouds_t& block, const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier,
                         bool skyMap, float cameraAltitudeFade);
         void renderDepth(Framebuffer& target, TextureRender* sceneDepth, int factor, const CameraComponent& camera, float volumetricDistance);
-        void renderFog(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);
+        // how far behind the volumetric distance the sun's shadow reaches into the fog of the pass (0: not
+        // at all, or no light shafts): the end of the fog slices' far row
+        float fogSliceEnd(const CameraComponent& camera) const;
+        // the volumetric fog of the pass, and with `slices` its fog slices
+        void renderFog(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier, bool slices);
         void renderScreenClouds(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);
         void renderSkyMap(const CameraComponent& camera, const Transform& cameraTransform, const AtmosphereTier& tier);
         void renderDenoise(Framebuffer& source, Framebuffer& target, Framebuffer& depth, const char* label, int radius, const CameraComponent& camera, float volumetricDistance);
