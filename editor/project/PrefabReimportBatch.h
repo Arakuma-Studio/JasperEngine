@@ -10,9 +10,11 @@
 #pragma once
 
 #include "Project.h"
+#include "Out.h"
 #include "PrefabImportTemplates.h"
 #include "util/WorldTransforms.h"
 
+#include <exception>
 #include <optional>
 #include <vector>
 
@@ -28,8 +30,14 @@ namespace jasperengine::editor {
 
         ~PrefabReimportBatch() {
             project.reimportBatch = previous;
-            project.placeReimported(sceneProject, order);
-            project.updateScenePrefabs(sceneProject);
+            // (an exception out of a destructor ends the editor: a path a script names that is no valid
+            // text throws on Windows)
+            try {
+                project.placeReimported(sceneProject, order);
+                project.updateScenePrefabs(sceneProject);
+            } catch (const std::exception& e) {
+                Out::error("Scene \"%s\": the list of the prefabs it uses is not up to date: %s", sceneProject->name.c_str(), e.what());
+            }
         }
 
         PrefabReimportBatch(const PrefabReimportBatch&) = delete;
