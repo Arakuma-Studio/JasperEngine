@@ -279,6 +279,37 @@ TEST(AtomicFile, CancelIsAskedAgainAfterTheWaitForARetry){
     EXPECT_TRUE(temporarySiblings(dir.path()).empty());
 }
 
+// #1630: a target that cannot be read yet is waited for like one that cannot be replaced yet
+TEST(AtomicFile, BeforeReplaceIsRetriedOrStopsTheWrite){
+    TestTempDir dir("atomic");
+    const fs::path target = dir / "x.txt";
+    TestTempDir::write(target, "old");
+    test::ManualClock clock;
+    io::AtomicWriteOptions options;
+    options.retryDelay = std::chrono::milliseconds(1);
+    int asked = 0;
+    options.beforeReplace = [&asked]{ return ++asked < 3 ? std::make_error_code(std::errc::permission_denied) : std::error_code(); };
+    io::WriteResult result = io::writeFileAtomic(target, "new", options);
+    EXPECT_TRUE(result.ok()) << result.message;
+    EXPECT_EQ(asked, 3);
+    EXPECT_EQ(clock.elapsed, std::chrono::milliseconds(2));
+    EXPECT_EQ(TestTempDir::read(target), "new");
+
+    options.beforeReplace = [&asked]{ asked++; return std::make_error_code(std::errc::permission_denied); };
+    asked = 0;
+    result = io::writeFileAtomic(target, "newer", options);
+    EXPECT_EQ(result.error, io::WriteError::Replace);
+    EXPECT_EQ(asked, options.attempts);
+
+    options.beforeReplace = [&asked]{ asked++; return std::make_error_code(std::errc::operation_canceled); };
+    asked = 0;
+    result = io::writeFileAtomic(target, "newer", options);
+    EXPECT_EQ(result.error, io::WriteError::Cancelled);
+    EXPECT_EQ(asked, 1);
+    EXPECT_EQ(TestTempDir::read(target), "new");
+    EXPECT_TRUE(temporarySiblings(dir.path()).empty());
+}
+
 // createOnly (#704): a file that must not exist yet is created, never put over one another program
 // created, even at the very moment of the publish
 TEST(AtomicFile, CreateOnlyCreatesAnAbsentFile){

@@ -9526,18 +9526,21 @@ bool editor::Project::isSceneSaveGated(const SceneProject* sceneProject, const f
 }
 
 bool editor::Project::isFileAsRead(const fs::path& path, const std::string& read) const {
-    return isFileAsReadAt(getProjectPath() / path, read);
+    return fileSinceRead(getProjectPath() / path, read) == FileSinceRead::AsRead;
 }
 
-bool editor::Project::isFileAsReadAt(const fs::path& file, const std::string& read) {
+editor::Project::FileSinceRead editor::Project::fileSinceRead(const fs::path& file, const std::string& read) {
     std::string bytes;
     std::error_code ec;
-    if (read.empty() || !fs::is_regular_file(file, ec) || !DocumentFiles::readBytes(file, bytes)) {
-        return false;
+    if (read.empty() || !fs::is_regular_file(file, ec)) {
+        return FileSinceRead::Changed;
+    }
+    if (!assetio::readFile(file, bytes)) {
+        return FileSinceRead::Unreadable;
     }
     const std::string onDisk = DocumentFiles::sha1(bytes);
     if (onDisk == read || assetio::sameButOwnLines(read, onDisk)) {
-        return true;
+        return FileSinceRead::AsRead;
     }
     // Other line endings alone (git's, another editor's) are no change: a save keeps those the file has
     std::string lf, crlf;
@@ -9547,7 +9550,7 @@ bool editor::Project::isFileAsReadAt(const fs::path& file, const std::string& re
         lf += bytes[i];
         crlf += bytes[i];
     }
-    return DocumentFiles::sha1(lf) == read || DocumentFiles::sha1(crlf) == read;
+    return DocumentFiles::sha1(lf) == read || DocumentFiles::sha1(crlf) == read ? FileSinceRead::AsRead : FileSinceRead::Changed;
 }
 
 bool editor::Project::isSceneFileAsRead(const SceneProject& sceneProject) const {
@@ -9777,14 +9780,19 @@ void editor::Project::writePreparedScene(PreparedSceneSave& prepared) {
         prepared.text = FileUtils::withLineEndings(prepared.fullPath, DocumentFiles::text(prepared.root));
         prepared.root.reset();
         // asked as the new file, complete on the disk, takes the old one's place
-        prepared.written = DocumentFiles::write(prepared.fullPath, prepared.text, [&prepared]() {
+        FileSinceRead found = FileSinceRead::AsRead;
+        prepared.written = DocumentFiles::write(prepared.fullPath, prepared.text, [&prepared, &found]() {
             std::error_code ec;
             // (one that is gone is written again)
-            prepared.replaced = !prepared.writesOver.empty() && fs::is_regular_file(prepared.fullPath, ec) &&
-                                !isFileAsReadAt(prepared.fullPath, prepared.writesOver);
-            return prepared.replaced;
+            const bool asks = !prepared.writesOver.empty() && fs::is_regular_file(prepared.fullPath, ec);
+            found = asks ? fileSinceRead(prepared.fullPath, prepared.writesOver) : FileSinceRead::AsRead;
+            if (found == FileSinceRead::Changed) return std::make_error_code(std::errc::operation_canceled);
+            // (a virus scanner, an indexer: waited for as when it keeps the file from being replaced)
+            if (found == FileSinceRead::Unreadable) return std::make_error_code(std::errc::permission_denied);
+            return std::error_code();
         });
-        if (prepared.replaced) return;
+        prepared.replaced = found == FileSinceRead::Changed;
+        if (!prepared.written.ok()) return;
         prepared.stamp = assetio::stampOf(prepared.fullPath);
     } catch (const std::exception& e) {
         // (finishSceneSave reports it: a scene never stays saving)

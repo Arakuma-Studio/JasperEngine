@@ -1854,8 +1854,9 @@ namespace jasperengine::editor{
         // The file holds what was read or written with that SHA-1, but for its line endings and for the
         // lines the editor writes in it on its own (assetio::rewriteOwnLines): a save keeps both
         bool isFileAsRead(const std::filesystem::path& path, const std::string& read) const;
-        // (an absolute path; any thread)
-        static bool isFileAsReadAt(const std::filesystem::path& file, const std::string& read);
+        // (an absolute path; any thread). A file another program holds cannot be read for a while
+        enum class FileSinceRead { AsRead, Changed, Unreadable };
+        static FileSinceRead fileSinceRead(const std::filesystem::path& file, const std::string& read);
         // The scene's file is there and another program changed it since this session read or wrote it
         bool isSceneFileReplaced(const SceneProject& sceneProject) const;
         // Whether a save to `path` would write over such a file: then the Scene view's bar asks, and

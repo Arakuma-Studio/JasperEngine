@@ -397,7 +397,13 @@ namespace {
                     return false;
             }
             attempts++;
-            error = injectedFault("rename", to);
+            error = options.beforeReplace ? options.beforeReplace() : std::error_code();
+            if (error == std::errc::operation_canceled){
+                cancelled = true;
+                return false;
+            }
+            if (!error)
+                error = injectedFault("rename", to);
             if (!error)
                 error = publish && options.createOnly ? renameNoReplace(from, to) : renameOnce(from, to, publish);
             if (!error)

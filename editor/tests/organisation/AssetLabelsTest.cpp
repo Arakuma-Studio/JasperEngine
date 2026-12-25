@@ -6,8 +6,11 @@
 // keeps them, and that one edit is one undo step.
 
 #include "organisation/AssetLabels.h"
+#include "DocumentFile.h"
 #include "Project.h"
+#include "asset/AssetFileWrite.h"
 #include "command/type/RenameFileCmd.h"
+#include "io/AtomicFile.h"
 #include "organisation/LabelOperations.h"
 #include "organisation/OrganisationCommands.h"
 #include "organisation/OrganisationTestProject.h"
@@ -154,6 +157,30 @@ TEST_F(AssetLabelsProjectTest, SavingAnOpenSceneKeepsItsLabels) {
     scene->isModified = true;
     EXPECT_FALSE(project->saveSceneNow(scene->id));
     EXPECT_EQ(AssetLabels::readInFileLabels(text(relative)), std::vector<std::string>{"Boss"});
+}
+
+// A scene save's worker can read the file as soon as the labels are in it: they count as the editor's by then
+TEST_F(AssetLabelsProjectTest, LabelsAreTheEditorsBeforeTheFileHasThem) {
+    const std::string path = "prefabs/Enemy.prefab";
+    const Guid guid = guidOf(path);
+    const std::string before = DocumentFiles::sha1(text(path));
+    int asked = 0;
+    bool known = false;
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& file) -> std::error_code {
+        if (step != "rename" || file.filename() != "Enemy.prefab") return {};
+        for (const fs::directory_entry& entry : fs::directory_iterator(file.parent_path())) {
+            const std::string name = entry.path().filename().string();
+            if (!assetio::isTemporarySiblingName(name) || name.find("Enemy.prefab") == std::string::npos) continue;
+            asked++;
+            known = assetio::sameButOwnLines(before, DocumentFiles::fileSha1(entry.path()));
+        }
+        return {};
+    });
+    const bool done = history().addCommand(new SetAssetLabelsCmd(project.get(), "Set Asset Labels", {{guid, {}}}, {{guid, {"Boss"}}}));
+    io::setAtomicFileFaultInjector(nullptr);
+    ASSERT_TRUE(done);
+    EXPECT_EQ(asked, 1);
+    EXPECT_TRUE(known);
 }
 
 TEST_F(AssetLabelsProjectTest, SavingAPrefabWithChangesKeepsItsLabels) {

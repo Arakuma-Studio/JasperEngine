@@ -70,6 +70,10 @@ namespace jasperengine::io {
         // Polled before every rename attempt, and again after the wait for a retry; true stops the
         // write with Cancelled
         std::function<bool()> shouldCancel;
+        // Asked last, right before every rename attempt, by a write that has to read its target first.
+        // An error counts as a rename that failed with it: one that may clear (permission_denied while
+        // another process holds the target) is tried again. operation_canceled stops with Cancelled
+        std::function<std::error_code()> beforeReplace;
         // Create the target, never replace it: the publish is a no-replace rename (a hard link of
         // the temp, or renameat2 RENAME_NOREPLACE / renamex_np RENAME_EXCL / a Windows rename
         // without replace), so a file another program creates at the same moment is not lost.
