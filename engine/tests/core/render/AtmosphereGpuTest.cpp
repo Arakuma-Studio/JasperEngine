@@ -1356,8 +1356,12 @@ namespace {
         const double previous = Engine::getFixedDeltatime();
         Engine::setFixedDeltatime(1.0 / 20.0);
         GpuEnvironment::drawFrames(20);
+        // the first frames ask for the clouds' own pipelines; made off the render thread (Vulkan), they
+        // can come after those twenty, and the fade and the refresh start with them
+        const bool made = GpuEnvironment::runFrames([](){ return true; });
+        GpuEnvironment::drawFrames(20);
         Engine::setFixedDeltatime(previous);
-        return true;
+        return made;
     }
 
 }

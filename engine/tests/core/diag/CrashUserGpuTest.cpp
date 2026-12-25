@@ -228,10 +228,18 @@ TEST_F(CrashUserGpu, AReportAskedWhileTheGameIsHeldWaitsForItsObjects) {
         ok = shot;
         error = why;
     });
-    GpuEnvironment::drawFrames(5);
-    EXPECT_FALSE(called) << "read while held: " << error;
-    Engine::setSimulationHeld(false);
-    drawCapture();
+    if (Engine::getGraphicBackend() == GraphicBackend::VULKAN) {
+        // stacked scenes always draw offscreen there (Engine::beginCompositeFramebuffer): the layer
+        // loaded for that target before the hold, so the held frame has it and is read at once
+        drawCapture();
+        EXPECT_TRUE(called) << "the held frame was not read";
+        Engine::setSimulationHeld(false);
+    } else {
+        GpuEnvironment::drawFrames(5);
+        EXPECT_FALSE(called) << "read while held: " << error;
+        Engine::setSimulationHeld(false);
+        drawCapture();
+    }
     ASSERT_TRUE(called) << "the callback never ran";
     ASSERT_TRUE(ok) << error;
     EXPECT_GT(reportGreenPixels(), 500u) << "the layer's plane is in the report";
