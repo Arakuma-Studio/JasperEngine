@@ -48,6 +48,8 @@ fi
 
 tests=$root/$build/jasperengine-editor-tests
 export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+# (the sanitizer's runtime must load first: no preloaded llvmpipe guard, tools/with-xvfb.sh)
+export JASPER_LLVMPIPE_GUARD=
 if [ "${SAN_LEAKS:-0}" = 1 ]; then
     export ASAN_OPTIONS=detect_leaks=1:halt_on_error=1
     export LSAN_OPTIONS=suppressions=$root/tools/sanitizers/lsan.supp:print_suppressions=0

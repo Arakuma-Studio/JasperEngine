@@ -125,7 +125,7 @@ REPRO_WHERE = {"windows": " (Windows, x64 Native Tools shell)", "macos": " (macO
 CRASH_FILE_RE = re.compile(r"^(?:crash|hang-\d{3,6})\.txt$")
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{8,128}$")
 # what the editors rendered with, "key: value" lines after the build IDs (tools/mcp/harness.py graphics_record)
-GRAPHICS_KEYS = ("mesa", "renderer", "gl", "LP_NUM_THREADS", "GALLIUM_DRIVER", "cpus", "heap check")
+GRAPHICS_KEYS = ("mesa", "renderer", "gl", "LP_NUM_THREADS", "GALLIUM_DRIVER", "cpus", "heap check", "llvmpipe guard")
 CRASH_REPORTS_SHOWN = 4
 # each failed MCP test's editor logs (tools/mcp/harness.py save_failed_logs): <dir>/<test>/test.txt names it
 FAILED_LOGS_DIR = "mcp-failed-logs"

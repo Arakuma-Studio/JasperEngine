@@ -651,6 +651,7 @@ def launch_spec(scratch: Scratch, *, create: bool = False, name: str = "Scratch"
     else:
         env.pop("JASPER_UI_PROBE", None)
     env.update(heap_check_env(env))
+    env.update(llvmpipe_guard_env(env))
     env.update(extra_env or {})
     _empty_compile_home(env)
     return cmd + args, env, scratch.root
@@ -839,6 +840,24 @@ def heap_check_env(env: dict[str, str]) -> dict[str, str]:
             "LD_PRELOAD": " ".join(p for p in (HEAP_CHECK_PRELOAD, env.get("LD_PRELOAD", "")) if p)}
 
 
+# what the guard writes to stderr each time it waits (docker/llvmpipe-guard/guard.c)
+LLVMPIPE_GUARD_LINE = "[llvmpipe guard] waited"
+
+
+def llvmpipe_guard_env(env: dict[str, str]) -> dict[str, str]:
+    """LD_PRELOAD of an editor with the images' guard against llvmpipe freeing a fence another of its
+    threads still uses (#1634, docker/llvmpipe-guard/guard.c), added to what `env` already has. Empty when
+    JASPER_LLVMPIPE_GUARD is: outside the images, and for a sanitizer build (tools/build.sh), whose runtime
+    must load first. The dynamic loader only warns about a library it cannot find: a missing one fails here."""
+    guard = env.get("JASPER_LLVMPIPE_GUARD", "")
+    if not guard:
+        return {}
+    if not os.access(guard, os.R_OK):
+        raise HarnessError(f"no llvmpipe guard at {guard} (JASPER_LLVMPIPE_GUARD)")
+    loaded = env.get("LD_PRELOAD", "").split()
+    return {} if guard in loaded else {"LD_PRELOAD": " ".join([*loaded, guard])}
+
+
 def graphics_record() -> list[str]:
     """What the editors render with, as "key: value" lines (tools/ci/mcp_shard.sh appends them to the
     shard's mcp-build-ids.txt, through JASPER_MCP_GRAPHICS_RECORD): the Mesa package, glxinfo's renderer
@@ -880,6 +899,8 @@ def graphics_record() -> list[str]:
     heap = heap_check_env({})
     if heap:
         lines.append("heap check: " + " ".join(f"{k}={v}" for k, v in heap.items()))
+    if os.environ.get("JASPER_LLVMPIPE_GUARD"):
+        lines.append(f"llvmpipe guard: {os.environ['JASPER_LLVMPIPE_GUARD']}")
     return lines
 
 
@@ -1153,6 +1174,11 @@ class Editor:
             self._stderr_file.close()
             self._stderr_file = None
         if self.scratch:
+            waits = 0
+            with contextlib.suppress(OSError):
+                waits = self.scratch.stderr_log.read_text(errors="replace").count(LLVMPIPE_GUARD_LINE)
+            if waits:
+                print(f"[harness] the llvmpipe guard waited {waits} times in {label or 'an editor'} (#1634)")
             self.scratch.save_crash_reports(label, self.failed, self._closing_since)
             if self.failed and (not self._logs_saved or self.exit_crash):
                 self.scratch.save_failed_logs(label)

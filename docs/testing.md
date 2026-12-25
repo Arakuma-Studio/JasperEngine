@@ -792,6 +792,16 @@ its tests plus 2 to 3 s for its editor inside its first test, not the 20 s of `s
   keep that cache (`MESA_SHADER_CACHE_DIR`) in the server's shared MCP cache (or the checkout's
   `build/.cache/mesa-shader-cache`) instead of a fresh one in every scratch HOME. It is Mesa's own
   cache, keyed by the shader and the driver build, on by default for every Mesa user.
+- **The llvmpipe guard** (#1634): Mesa's llvmpipe and lavapipe can free a scene's fence while one of their
+  drawing threads is still releasing its mutex. The thread then writes into freed memory, and the program
+  dies later, anywhere: a `malloc` abort, a segfault. Mesa 23.2.1 to 26.0.0 have it. The linux and runtime
+  images carry a small library (`docker/llvmpipe-guard/guard.c`, `JASPER_LLVMPIPE_GUARD`) that makes the
+  driver wait for that thread. `tools/with-xvfb.sh`, `tools/mcp/harness.py` and `tools/smoke-test.sh` preload it;
+  nothing of it ships. It is not in sanitizer runs, whose runtime must load first, so one of those can
+  still die of the race. Each wait prints `[llvmpipe guard] waited ...` to stderr, and the MCP harness a count per
+  test. It catches no crash and leaves the engine's own mutexes alone. The image's build runs
+  `docker/llvmpipe-guard/install.sh`, which fails when the guard does not work with that image's Mesa, or when a
+  Mesa no longer has the race and the guard can go.
 - **`LP_NUM_THREADS`**: Mesa's llvmpipe gives every editor a rasterizer thread per CPU of the host,
   not of the container's quota; at `-j N` that is N times the host's CPUs inside the quota, which
   throttles them all at once, main threads included (the 3-13 s stalls on A). The harness gives

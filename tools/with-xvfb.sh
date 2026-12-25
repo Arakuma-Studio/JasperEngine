@@ -48,6 +48,15 @@ if ! read -r -t "$TIMEOUT" -u 4 display || [[ ! "$display" =~ ^[0-9]+$ ]]; then
 fi
 exec 4<&-
 
+# The images' guard against llvmpipe freeing a fence another of its threads still uses (#1634,
+# docker/llvmpipe-guard/guard.c). The dynamic loader only warns about a library it cannot find: a missing
+# one fails here. tools/build.sh empties the variable for a sanitizer build, whose runtime must load first.
+preload="${LD_PRELOAD:-}"
+if [[ -n "${JASPER_LLVMPIPE_GUARD:-}" ]]; then
+    [[ -r "$JASPER_LLVMPIPE_GUARD" ]] || { echo "with-xvfb: no llvmpipe guard at $JASPER_LLVMPIPE_GUARD (JASPER_LLVMPIPE_GUARD)" >&2; exit 2; }
+    preload="$JASPER_LLVMPIPE_GUARD${preload:+ $preload}"
+fi
+
 status=0
-DISPLAY=":$display" "$@" || status=$?
+DISPLAY=":$display" LD_PRELOAD="$preload" "$@" || status=$?
 exit "$status"

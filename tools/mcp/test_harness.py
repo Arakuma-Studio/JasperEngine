@@ -345,6 +345,32 @@ def _glibc() -> tuple[int, ...]:
 GLIBC = _glibc()
 
 
+class LlvmpipeGuard(unittest.TestCase):
+    """The images' guard against llvmpipe freeing a fence another of its threads still uses (#1634): every
+    editor loads it, a sanitizer build (JASPER_LLVMPIPE_GUARD emptied, tools/build.sh) none, and one that is
+    not there fails instead of leaving the run without it. docker/llvmpipe-guard/install.sh tests the library."""
+
+    def editor_env(self, guard: str, **more: str) -> dict[str, str]:
+        scratch = harness.Scratch.make(create=True)
+        self.addCleanup(shutil.rmtree, scratch.root, True)
+        with unittest.mock.patch.dict(os.environ, {"JASPER_LLVMPIPE_GUARD": guard, "LD_PRELOAD": "", **more}):
+            return harness.launch_spec(scratch, create=True, command=["jasperengine-editor"])[1]
+
+    def test_the_editors_load_it(self):
+        with tempfile.NamedTemporaryFile(suffix=".so") as guard:
+            self.assertEqual(self.editor_env(guard.name)["LD_PRELOAD"], guard.name)
+            self.assertEqual(self.editor_env(guard.name, LD_PRELOAD=guard.name)["LD_PRELOAD"], guard.name, "once")
+            self.assertEqual(self.editor_env(guard.name, JASPER_MCP_HEAP_CHECK="1")["LD_PRELOAD"],
+                             f"{harness.HEAP_CHECK_PRELOAD} {guard.name}", "beside the heap checks")
+
+    def test_none_without_the_image_or_with_a_sanitizer(self):
+        self.assertEqual(self.editor_env("").get("LD_PRELOAD", ""), "")
+
+    def test_a_missing_one_fails(self):
+        with self.assertRaisesRegex(harness.HarnessError, "no llvmpipe guard at /nowhere/guard.so"):
+            self.editor_env("/nowhere/guard.so")
+
+
 class HeapCheck(unittest.TestCase):
     """JASPER_MCP_HEAP_CHECK=1 (the nightly): the editors' environment turns glibc's heap checks on, and
     this glibc acts on it: a one-byte overrun past an allocation aborts at its free."""
