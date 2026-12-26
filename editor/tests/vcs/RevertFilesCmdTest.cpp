@@ -134,6 +134,17 @@ TEST_F(RevertFilesTest, UndoRedo) {
     EXPECT_EQ(readFile(dir / "assets/hero.png.meta"), headMeta);
     EXPECT_EQ(readFile(dir / "Main Scene.scene"), headScene);
 
+    // an undo leaves what another program wrote since (#1640)
+    writeFile(dir / "assets/hero.png", "png of another program");
+    const std::vector<StepFile> listed = history->top()->cmd->stepFiles(true);
+    ASSERT_EQ(listed.size(), 1u) << "only the changed one, and none of the copies in memory";
+    EXPECT_TRUE(listed[0].changed && !listed[0].left && !listed[0].next);
+    EXPECT_FALSE(project->getProjectCommandHistory()->undo());
+    EXPECT_NE(project->getProjectCommandHistory()->lastRefusal().find("\"assets/hero.png\""), std::string::npos)
+        << project->getProjectCommandHistory()->lastRefusal();
+    EXPECT_EQ(readFile(dir / "assets/hero.png"), "png of another program");
+    EXPECT_EQ(readFile(dir / "Main Scene.scene"), headScene);
+
     // Check eviction before the project-wide cleanup can hide a leaked command backup.
     project->getProjectCommandHistory()->clear();
     CommandHistory::flushReleased();

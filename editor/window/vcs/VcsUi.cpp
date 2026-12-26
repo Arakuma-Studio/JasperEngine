@@ -9,6 +9,7 @@
 #include "Theme.h"
 #include "command/CommandGroup.h"
 #include "command/CommandHistory.h"
+#include "command/UndoPrompt.h"
 #include "command/UndoTimeline.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "external/IconsFontAwesome6.h"
@@ -994,12 +995,18 @@ void VcsUi::undoSteps(const std::vector<LockStep>& steps) {
         auto [it, added] = oldest.emplace(step.sceneId, step.id);
         if (!added) it->second = std::min(it->second, step.id);
     }
-    for (const auto& [sceneId, id] : oldest) {
-        CommandHistory* history = sceneId == 0 ? project->getProjectCommandHistory() : UndoTimeline::sceneHistory(sceneId);
-        while (history && history->top() && history->top()->info.id >= id) {
-            if (!history->undo()) break;
+    UndoPrompt::run([this, oldest](std::string*) {
+        for (const auto& [sceneId, id] : oldest) {
+            CommandHistory* history = sceneId == 0 ? project->getProjectCommandHistory() : UndoTimeline::sceneHistory(sceneId);
+            while (history && history->top() && history->top()->info.id >= id) {
+                if (history->undo()) continue;
+                // (one refused for good keeps its place, and the other histories go on)
+                if (CommandHistory::lastChangedFiles()) return false;
+                break;
+            }
         }
-    }
+        return true;
+    }, true);
 }
 
 }

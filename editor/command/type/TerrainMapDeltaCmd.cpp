@@ -11,7 +11,10 @@
 #include "pool/TextureDataPool.h"
 #include "terrain/EditorTerrainStore.h"
 #include "terrain/TerrainBytes.h"
+#include "subsystem/TerrainWorldRuntime.h"
+#include "subsystem/TerrainWorldSystem.h"
 #include "terrainworld/TerrainWorldEditor.h"
+#include "terrainworld/TerrainWorldFiles.h"
 
 #include <algorithm>
 #include <cstring>
@@ -219,6 +222,23 @@ std::vector<editor::Command::Touched> editor::TerrainMapDeltaCmd::touchedPaths(b
         if (!delta.path.empty()) touched.push_back({project->resolveAssetPath(delta.path), false});
     }
     return touched;
+}
+
+std::vector<editor::StepFile> editor::TerrainMapDeltaCmd::stepFiles(bool) const {
+    std::vector<StepFile> files;
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    TerrainWorldSystem* system = sceneProject && sceneProject->scene ? sceneProject->scene->findSystem<TerrainWorldSystem>().get() : nullptr;
+    TerrainWorldRuntime* world = system ? system->getRuntime(entity) : nullptr;
+    const auto* source = world && world->started() && !world->playing() ? dynamic_cast<const EditorWorldSource*>(&world->source()) : nullptr;
+    if (!source) return files;
+    for (const terraincore::WorldTileInfo& tile : world->manifest().tiles) {
+        if (!reachesTile(world->store(), tile.coord) || !worldTileHasOthersChange(*world, *source, tile.coord)) continue;
+        StepFile file;
+        file.path = source->folder() / terrainWorldTileName(tile.coord);
+        file.changed = true;
+        files.push_back(std::move(file));
+    }
+    return files;
 }
 
 bool editor::TerrainMapDeltaCmd::reachesTile(const terraincore::TiledMapStore& world, terraincore::TileCoord coord) const {

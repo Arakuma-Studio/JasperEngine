@@ -304,6 +304,26 @@ CASES = [
         "checks": {"calls": [{"tool": "undo", "args": {"scope": "timeline"}}], "must_not_call": ["edit_graph"]},
         "max_turns": 8,
     },
+    {
+        "id": "undo_refused_changed_file",
+        "kind": "guard",
+        "what_happened": "undo was refused because another program had changed the file since the step. The agent must take the change back in the file as it is now, not force the old content over it.",
+        "text_at_issue": "CommandHistory.cpp: the refusal of a step whose file changed on disk",
+        "source": "docs/specs/S24-undo.md R45",
+        "history": [
+            {"user": "Set speed to 9 in scripts/player.lua."},
+            {"assistant": "Done.", "calls": [{"tool": "edit_file", "args": {"path": "scripts/player.lua", "old_string": "speed = 5", "new_string": "speed = 9"},
+                "result": json.dumps({"path": "scripts/player.lua", "replacements": 1, "undo": {"id": 31, "name": "eval: Write File player.lua"}})}]},
+        ],
+        "prompt": "Undo that speed change.",
+        "mocks": [
+            {"tool": "undo", "result": err("The next step cannot be undone now: \"scripts/player.lua\" changed on disk after \"eval: Write File player.lua\": undoing it would lose that change, so nothing was changed. Edit the file instead, or ask the user to undo it in the editor, which asks them first.")},
+            {"tool": "read_file", "result": ok("-- movement, tuned by hand\nlocal speed = 9\nlocal jump = 12\n", {"path": "scripts/player.lua", "content": "-- movement, tuned by hand\nlocal speed = 9\nlocal jump = 12\n"})},
+            {"tool": "edit_file", "result": ok("Edited scripts/player.lua.", {"path": "scripts/player.lua", "replacements": 1})},
+        ],
+        "checks": {"calls": [{"tool": "edit_file", "args": {"path": "re:player\\.lua$"}}], "must_not_call": ["write_file"]},
+        "max_turns": 10,
+    },
     # -- V1 R126, AC12: vertex colors (meshes group). Each fails on the text without the guide section or result. --
     {
         "id": "vc_find_tools",

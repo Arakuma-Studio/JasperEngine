@@ -148,6 +148,8 @@ namespace jasperengine::editor{
         // ThreeButton labels (Unity's Save / Discard Changes / Cancel dialog renames them)
         std::string yesLabel = "Yes";
         std::string noLabel = "No";
+        // ThreeButton: Enter answers Cancel, not the first button
+        bool defaultCancel = false;
         // an optional checkbox under the message (empty label: none), its tooltip, and what MCP's
         // view of the alert adds for an agent, which answers with the value shown
         std::string checkboxLabel;

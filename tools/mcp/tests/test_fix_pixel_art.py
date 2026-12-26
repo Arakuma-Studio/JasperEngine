@@ -212,7 +212,10 @@ async def test_preview_then_write_then_rerun(ed: Editor):
     message = await ed.check_error("fix_pixel_art", {"source": HERO_CLEAN, "rerun": True, "output": True}, contains="output_edited")
     ed.check("force" in message, f"the fix offers force: {message[:300]}")
 
-    # one undo removes the write (the re-run's identical bytes made no step of its own)
+    # an undo would lose that edit: refused; one undo removes the write once its bytes are back (the
+    # re-run's identical bytes made no step of its own)
+    await ed.check_error("undo", {"scope": "project"}, contains="hero_clean.png")
+    (ed.project / HERO_CLEAN).write_bytes(png)
     await ed.call("undo", scope="project")
     ed.check(not (ed.project / HERO_CLEAN).exists(), "undo removes the written file")
 

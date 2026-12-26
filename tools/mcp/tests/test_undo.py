@@ -6,6 +6,7 @@ Runs in one new empty project; tests run in order and share the editor.
 """
 
 import uuid
+from pathlib import Path
 
 from harness import Editor
 
@@ -180,6 +181,34 @@ async def test_batch_undo_group_linked(ed: Editor):
     ed.check(exists.is_error, "the material file is gone")
     redone = await ed.call("redo", scope="timeline", scene=s["scene"])
     ed.check_eq(len(redone["redone"]), 2, f"one redo, both parts: {redone}")
+
+
+async def test_another_programs_change_is_refused(ed: Editor):
+    """AC19: an agent's undo or redo of a file step refuses, naming the file, once another program
+    changed it; nothing is written and the step stays where it was."""
+    s = await setup(ed)
+    path = "scripts/theirs_" + uuid.uuid4().hex[:6] + ".lua"
+    file = Path(ed.project) / path
+    await ed.call("write_file", path=path, content="-- one\n")
+    step = (await ed.call("write_file", path=path, content="-- two\n"))["undo"]["id"]
+
+    async def refused(tool: str, scope: str, applied: bool):
+        file.write_text("-- theirs\n")
+        r = await ed.call_raw(tool, {"scope": scope, "scene": s["scene"]})
+        ed.check(r.is_error, f"{tool} {scope} should refuse: {r.text}")
+        ed.check_in(path, r.text, "the error names the file")
+        ed.check_in("changed on disk", r.text, "and says why")
+        ed.check_eq(file.read_text(), "-- theirs\n", "their change stays")
+        entry = next(e for e in (await history(ed, limit=20))["entries"] if e["id"] == step)
+        ed.check_eq(entry["applied"], applied, "the step stays where it was")
+        ed.check(not (await ed.call("editor_status")).get("dialog"), "an agent opens no question")
+
+    await refused("undo", "timeline", True)
+    await refused("undo", "project", True)
+    file.write_text("-- two\n")
+    await ed.call("undo", scope="timeline", scene=s["scene"])
+    ed.check_eq(file.read_text(), "-- one\n", "undone once the file is the step's again")
+    await refused("redo", "timeline", False)
 
 
 async def test_select_entities_undo(ed: Editor):

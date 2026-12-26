@@ -165,6 +165,14 @@ TEST_F(TerrainWorldImportJobTest, UndoRedoByteIdentical) {
     EXPECT_EQ(importFolderFiles(folder), after) << "redo writes the import's files again";
     ASSERT_TRUE(history()->undo());
     EXPECT_EQ(importFolderFiles(folder), before);
+
+    // neither writes over another program's tile (#1640)
+    ASSERT_TRUE(history()->redo());
+    jasperengine::test::TestTempDir::write(folder / "tiles/1_1.jtile", "theirs");
+    EXPECT_FALSE(history()->undo());
+    auto theirs = after;
+    theirs["tiles/1_1.jtile"] = "theirs";
+    EXPECT_EQ(importFolderFiles(folder), theirs);
 }
 
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
@@ -418,6 +426,38 @@ TEST_F(TerrainWorldFilesChangedTest, AStepThatOnlyMadeTheTileGoes) {
     watcherReports(folder / made);
     EXPECT_EQ(history()->position(), position - 1);
     EXPECT_TRUE(runtime()->store().tiles().present(TileCoord(1, 0)));
+}
+
+// #1640: another program's tile is read, and a stroke on the old one is undone before the watcher's word
+TEST_F(TerrainWorldFilesChangedTest, AnUndoneStrokeLeavesTheirTile) {
+    const MapId height{MapKind::Height, 0};
+    ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string ours = importFolderFiles(folder)[tileName];
+    ASSERT_NO_FATAL_FAILURE(sculpt(20, 0.7f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    theirs = importFolderFiles(folder)[tileName];
+    put(folder / tileName, ours);
+    watcherReports(folder / tileName);
+    TerrainWorldRuntime* live = runtime();
+    const int m = live->lattice().heightOrigin();
+    EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
+    OverlayMapStore overlay(store);
+    ASSERT_TRUE(overlay.write(height, TexelRect{m + 30, m + 30, 2, 2}, std::vector<float>(4, 0.9f)).ok);
+    auto stroke = std::make_unique<TerrainMapDeltaCmd>(project.get(), scene->id, world, world, overlay, false);
+    overlay.discard();
+    ASSERT_TRUE(history()->addCommandNoMerge(stroke.release()));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(history()->redo()) << "the editor's own writes are nobody else's";
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+
+    put(folder / tileName, theirs);
+    live->fileChanged(TileCoord(0, 0), true);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_NE(history()->lastRefusal().find("0_0.jtile"), std::string::npos) << history()->lastRefusal();
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_TRUE(importFolderFiles(folder)[tileName] == theirs) << "their tile was written over";
 }
 
 TEST_F(TerrainWorldFilesChangedTest, AStrokeLeavesTheirManifest) {

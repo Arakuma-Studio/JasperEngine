@@ -47,6 +47,7 @@ namespace jasperengine::editor{
         void undo() override;
 
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
         bool affectsStructure() const override { return false; }
         std::string describe() const override;
         const char* typeName() const override { return "TerrainWorldImportCmd"; }

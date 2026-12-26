@@ -605,6 +605,7 @@ editor::Project::~Project(){
         UndoTimeline::setProjectHistory(nullptr);
         UndoTimeline::selectedScene = nullptr;
         UndoTimeline::historyName = nullptr;
+        CommandHistory::fileName = nullptr;
         CommandHistory::selectionHooks = CommandHistory::SelectionHooks();
         CommandHistory::beforeMutation = nullptr;
     }
@@ -621,6 +622,10 @@ void editor::Project::installUndoHooks(){
         }
         const SceneProject* sceneProject = getScene(sceneId);
         return "Scene '" + (sceneProject ? sceneProject->name : std::to_string(sceneId)) + "'";
+    };
+    CommandHistory::fileName = [this](const std::filesystem::path& file) {
+        const std::filesystem::path name = file.lexically_normal().lexically_relative(getProjectPath().lexically_normal());
+        return FileUtils::pathToGenericUtf8(name.empty() || *name.begin() == ".." ? file : name);
     };
     CommandHistory::selectionHooks.read = [this](size_t sceneId, SelectionState& state) {
         const uint32_t id = (uint32_t)sceneId;

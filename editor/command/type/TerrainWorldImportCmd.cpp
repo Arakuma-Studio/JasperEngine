@@ -80,10 +80,12 @@ TerrainWorldRuntime* editor::TerrainWorldImportCmd::runtime(std::string& error) 
 }
 
 bool editor::TerrainWorldImportCmd::put(TerrainWorldRuntime& world, bool after, std::string& error) {
+    auto* source = dynamic_cast<EditorWorldSource*>(&world.source());
     auto write = [&](size_t i, bool side, std::string& why) {
         const terraincore::TileCoord tile = tiles[i];
         if (!side && !existed[i]) {
             if (!removeTileFile(folder, tile, why)) return false;
+            if (source) source->noteTile(tile);
             world.fileChanged(tile, false);
             return true;
         }
@@ -94,6 +96,7 @@ bool editor::TerrainWorldImportCmd::put(TerrainWorldRuntime& world, bool after, 
             return false;
         }
         if (!writeTileBytes(folder, tile, bytes, why)) return false;
+        if (source) source->noteTile(tile);
         world.fileChanged(tile, true);
         return true;
     };
@@ -180,6 +183,22 @@ std::vector<editor::Command::Touched> editor::TerrainWorldImportCmd::touchedPath
     if (folder.empty()) return touched;
     for (const terraincore::TileCoord& tile : tiles) touched.push_back(Touched{folder / FileUtils::pathFromUtf8(terrainWorldTileName(tile)), true});
     return touched;
+}
+
+std::vector<editor::StepFile> editor::TerrainWorldImportCmd::stepFiles(bool) const {
+    // (a stroke since, undone, may have packed the same tile in other bytes: the world knows its files)
+    std::vector<StepFile> files;
+    std::string ignored;
+    TerrainWorldRuntime* world = runtime(ignored);
+    const auto* source = world ? dynamic_cast<const EditorWorldSource*>(&world->source()) : nullptr;
+    for (size_t i = 0; source && i < tiles.size(); i++) {
+        if (!source->tileChanged(tiles[i])) continue;
+        StepFile file;
+        file.path = folder / FileUtils::pathFromUtf8(terrainWorldTileName(tiles[i]));
+        file.changed = true;
+        files.push_back(std::move(file));
+    }
+    return files;
 }
 
 std::string editor::TerrainWorldImportCmd::describe() const {
