@@ -30,6 +30,7 @@ namespace jasperengine::editor{
         bool fileExisted = false;
         bool captured = false;
         bool ownWrite = false;
+        std::string leftSha1;           // the sidecar as the last write left it, "" when it removed it
         // the undo step's verb when the key alone does not say what was done
         std::string action;
 
@@ -54,6 +55,8 @@ namespace jasperengine::editor{
         static void removeWriteListener(const void* owner);
 
         bool execute() override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
         void undo() override;
         bool affectsStructure() const override { return false; }
 

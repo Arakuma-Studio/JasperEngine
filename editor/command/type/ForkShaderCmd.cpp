@@ -58,14 +58,17 @@ bool editor::ForkShaderCmd::execute() {
     if (!plan.valid)
         return false;
 
-    if (!ProjectUtils::writeShaderFork(plan))
+    std::error_code ec;
+    const bool there = filesLeft && std::filesystem::is_regular_file(plan.vertPath, ec) && std::filesystem::is_regular_file(plan.fragPath, ec);
+    if (!there && !ProjectUtils::writeShaderFork(plan))
         return false;
 
     if (propertyCmd && !propertyCmd->execute()) {
-        ProjectUtils::removeShaderFork(plan);
+        if (!there) ProjectUtils::removeShaderFork(plan);
         return false;
     }
 
+    filesLeft = false;
     project->invalidateCustomShaders();
     executed = true;
     return true;
@@ -78,9 +81,26 @@ void editor::ForkShaderCmd::undo() {
     if (propertyCmd)
         propertyCmd->undo();
 
-    ProjectUtils::removeShaderFork(plan);
+    filesLeft = leavingFiles();
+    if (!filesLeft)
+        ProjectUtils::removeShaderFork(plan);
     project->invalidateCustomShaders();
     executed = false;
+}
+
+std::vector<editor::StepFile> editor::ForkShaderCmd::stepFiles(bool undo) const {
+    // (a redo writes over no file)
+    std::vector<StepFile> out;
+    if (!undo || !executed) return out;
+    const auto add = [&out](const std::filesystem::path& path, const std::string& content) {
+        StepFile file{path, stepText(content), std::nullopt};
+        file.made = true;
+        out.push_back(std::move(file));
+    };
+    add(plan.vertPath, plan.vertContent);
+    add(plan.fragPath, plan.fragContent);
+    for (const auto& include : plan.includeFiles) add(include.path, include.content);
+    return out;
 }
 
 std::vector<editor::Command::Touched> editor::ForkShaderCmd::touchedPaths(bool undo) const {

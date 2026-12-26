@@ -16,10 +16,15 @@
 #include "command/PrefabEditUndo.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/ComponentValuesCmd.h"
+#include "command/type/CreateDirCmd.h"
 #include "command/type/CreateEntityCmd.h"
+#include "command/type/CreateMaterialFileCmd.h"
+#include "command/type/CreatePrefabCmd.h"
+#include "command/type/CreatePrefabVariantAssetCmd.h"
 #include "command/type/DeleteEntityCmd.h"
 #include "command/type/EntityNameCmd.h"
 #include "command/type/EntityStateCmd.h"
+#include "command/type/ForkShaderCmd.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/ObjectTransformCmd.h"
 #include "command/type/PropertyCmd.h"
@@ -628,6 +633,213 @@ TEST_F(SkippedStepTests, AnOlderStepStillHasItsGameObject) {
     EXPECT_EQ(scene->scene->findComponent<LightComponent>(GAME), nullptr);
     EXPECT_EQ(dir.read(file), "theirs");
     EXPECT_EQ(questions.size(), 1u);
+}
+
+// A step that made files does not take another program's change of them away with its undo
+TEST_F(SkippedStepTests, AForkedShaderChangedSinceIsAskedAbout) {
+    scene->scene->addComponent<MeshComponent>(GAME, MeshComponent{});
+    auto* fork = new ForkShaderCmd(project.get(), sceneId, GAME, ComponentType::MeshComponent, ShaderType::MESH, "shaders", "mine");
+    const std::string base = fork->getBase();
+    ASSERT_TRUE(history()->addCommandNoMerge(fork));
+    const auto shader = [&] { return scene->scene->getComponent<MeshComponent>(GAME).customShader; };
+    const fs::path vert = dir.path() / (base + ".vert");
+    const fs::path frag = dir.path() / (base + ".frag");
+    ASSERT_TRUE(fs::is_regular_file(frag));
+    const std::string made = dir.read(frag);
+
+    // as the step left them: no question, and the redo makes them again
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    EXPECT_FALSE(fs::exists(frag));
+    ASSERT_TRUE(UndoPrompt::redo(sceneId));
+    ASSERT_EQ(questions.size(), 0u);
+    EXPECT_EQ(dir.read(frag), made);
+
+    dir.write(frag, "theirs");
+    EXPECT_FALSE(history()->undo()) << "an agent's undo";
+    EXPECT_NE(history()->lastRefusal().find("mine.frag"), std::string::npos) << history()->lastRefusal();
+    EXPECT_EQ(dir.read(frag), "theirs");
+    EXPECT_EQ(shader(), base);
+
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    EXPECT_NE(questions[0].message.find("Undoing it removes the file"), std::string::npos) << questions[0].message;
+    questions[0].onSkip();
+    EXPECT_EQ(dir.read(frag), "theirs");
+    EXPECT_TRUE(fs::is_regular_file(vert));
+    EXPECT_EQ(shader(), "") << "the rest of the step is undone";
+    // the files it left are the fork again
+    ASSERT_TRUE(UndoPrompt::redo(sceneId));
+    EXPECT_EQ(shader(), base);
+    EXPECT_EQ(dir.read(frag), "theirs");
+    EXPECT_EQ(questions.size(), 1u);
+
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 2u);
+    questions[1].onAnyway();
+    EXPECT_FALSE(fs::exists(frag));
+    EXPECT_FALSE(fs::exists(vert));
+}
+
+TEST_F(SkippedStepTests, AFolderMadeKeepsWhatWasPutIntoIt) {
+    CommandHistory* files = project->getProjectCommandHistory();
+    ASSERT_TRUE(files->addCommand(new CreateDirCmd("made", (dir.path() / "assets").string())));
+    const fs::path made = dir.path() / "assets/made";
+    ASSERT_TRUE(files->undo());
+    EXPECT_FALSE(fs::exists(made)) << "nothing in it: it goes";
+    ASSERT_TRUE(files->redo());
+    dir.write(made / "sub/theirs.txt", "theirs");
+    ASSERT_TRUE(files->undo());
+    EXPECT_EQ(dir.read(made / "sub/theirs.txt"), "theirs");
+    ASSERT_TRUE(files->redo());
+    EXPECT_EQ(dir.read(made / "sub/theirs.txt"), "theirs");
+    EXPECT_EQ(questions.size(), 0u);
+}
+
+TEST_F(SkippedStepTests, AMaterialMadeAndChangedSinceIsAskedAbout) {
+    CommandHistory* files = project->getProjectCommandHistory();
+    const std::string content = YAML::Dump(Stream::encodeMaterial(Material()));
+    ASSERT_TRUE(files->addCommandNoMerge(new CreateMaterialFileCmd(project.get(), dir.path() / "assets", content.c_str(), content.size())));
+    const fs::path material = dir.path() / "assets/Material.material";
+    const std::string made = dir.read(material);
+    ASSERT_TRUE(files->undo());
+    EXPECT_FALSE(fs::exists(material));
+    // a file another program made there meanwhile
+    dir.write(material, "theirs");
+    EXPECT_FALSE(files->redo());
+    EXPECT_EQ(dir.read(material), "theirs");
+    fs::remove(material);
+    ASSERT_TRUE(files->redo());
+    EXPECT_EQ(dir.read(material), made);
+
+    dir.write(material, "theirs");
+    EXPECT_FALSE(files->undo());
+    EXPECT_EQ(dir.read(material), "theirs");
+}
+
+TEST_F(SkippedStepTests, APrefabMadeAndChangedSinceIsAskedAbout) {
+    const YAML::Node node = Stream::encodeEntity(GAME, scene->scene, project.get(), scene);
+    ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, "prefabs/Made.prefab", node)));
+    const fs::path prefab = dir.path() / "prefabs/Made.prefab";
+    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, GAME));
+    // the editor's own save of an edit undone since is no change of another program
+    project->getPrefab("prefabs/Made.prefab")->registry->setEntityName(project->getPrefab("prefabs/Made.prefab")->root, "Saved");
+    project->getPrefab("prefabs/Made.prefab")->isModified = true;
+    ASSERT_EQ(project->savePrefabToDisk("prefabs/Made.prefab"), SaveResult::Saved);
+    ASSERT_NE(dir.read(prefab).find("Saved"), std::string::npos);
+    // nor is a GUID it writes into the file by itself
+    const std::string saved = dir.read(prefab);
+    ASSERT_TRUE(project->getAssetDatabase().addFormerGuid("prefabs/Made.prefab", Guid::parse("9c1d0f3e5b7a42c8a1e06d2f4b8c7a19")));
+    ASSERT_NE(dir.read(prefab), saved);
+    ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
+    EXPECT_FALSE(fs::exists(prefab));
+    ASSERT_TRUE(history()->redo());
+
+    const std::string theirs = dir.read(prefab) + "\n# theirs\n";
+    dir.write(prefab, theirs);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_EQ(dir.read(prefab), theirs);
+    EXPECT_TRUE(project->isPrefabInstanceRoot(sceneId, GAME));
+
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    ASSERT_TRUE(questions[0].onSkip);
+    questions[0].onSkip();
+    EXPECT_FALSE(project->isPrefabInstanceRoot(sceneId, GAME));
+    EXPECT_EQ(dir.read(prefab), theirs);
+    // the redo has no file to make: it takes none over
+    EXPECT_FALSE(history()->redo());
+    EXPECT_EQ(dir.read(prefab), theirs);
+}
+
+// their change read back by the hot reload, then an edit saved over it: still theirs to lose
+TEST_F(SkippedStepTests, APrefabSavedOverAnothersChangeIsAskedAbout) {
+    const YAML::Node node = Stream::encodeEntity(GAME, scene->scene, project.get(), scene);
+    ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, "prefabs/Made.prefab", node)));
+    const fs::path prefab = dir.path() / "prefabs/Made.prefab";
+    // a change the editor's own save keeps (it drops a comment: the file is the made one again)
+    std::string theirs = dir.read(prefab);
+    const std::string name = "name: " + scene->scene->getEntityName(GAME);
+    ASSERT_NE(theirs.find(name), std::string::npos) << theirs;
+    dir.write(prefab, theirs.replace(theirs.find(name), name.size(), "name: Theirs"));
+    ASSERT_TRUE(project->readPrefabIfChanged("prefabs/Made.prefab"));
+    project->getPrefab("prefabs/Made.prefab")->isModified = true;
+    ASSERT_EQ(project->savePrefabToDisk("prefabs/Made.prefab"), SaveResult::Saved);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_NE(dir.read(prefab).find("name: Theirs"), std::string::npos);
+}
+
+TEST_F(SkippedStepTests, AnOverwrittenPrefabChangedSinceIsAskedAbout) {
+    const YAML::Node node = Stream::encodeEntity(GAME, scene->scene, project.get(), scene);
+    auto* overwrite = new CreatePrefabCmd(project.get(), sceneId, "prefabs/Enemy.prefab", node);
+    overwrite->setOverwrite(0, true);
+    const fs::path prefab = dir.path() / "prefabs/Enemy.prefab";
+    ASSERT_TRUE(history()->addCommandNoMerge(overwrite));
+    ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
+    ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
+    const std::string theirs = dir.read(prefab) + "\n# theirs\n";
+    dir.write(prefab, theirs);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_EQ(dir.read(prefab), theirs);
+}
+
+TEST_F(SkippedStepTests, AVariantMadeAndChangedSinceIsAskedAbout) {
+    CommandHistory* files = project->getProjectCommandHistory();
+    ASSERT_TRUE(files->addCommand(new CreatePrefabVariantAssetCmd(project.get(), "prefabs/Enemy.prefab", "prefabs/Made.prefab")));
+    const fs::path prefab = dir.path() / "prefabs/Made.prefab";
+    ASSERT_TRUE(files->undo()) << files->lastRefusal();
+    EXPECT_FALSE(fs::exists(prefab));
+    ASSERT_TRUE(files->redo());
+    const std::string theirs = dir.read(prefab) + "\n# theirs\n";
+    dir.write(prefab, theirs);
+    EXPECT_FALSE(files->undo());
+    EXPECT_EQ(dir.read(prefab), theirs);
+}
+
+TEST_F(UndoProjectTest, AnImportSettingChangedSinceIsNotWrittenOver) {
+    CommandHistory* files = project->getProjectCommandHistory();
+    const fs::path asset = project->getProjectPath() / "prefabs/Enemy.prefab";
+    const auto value = [&] { return SetAssetMetaCmd::read(asset, "import.settings.format").as<std::string>(); };
+    ASSERT_TRUE(files->addCommand(new SetAssetMetaCmd(project.get(), "prefabs/Enemy.prefab", "import.settings", YAML::Load("{format: 'yes', size: 0.50}"))));
+    ASSERT_TRUE(files->undo()) << files->lastRefusal();
+    ASSERT_TRUE(files->redo()) << files->lastRefusal();
+    // another key of the same file is not this step's
+    const fs::path meta = SetAssetMetaCmd::metaPathOf(asset);
+    dir.write(meta, dir.read(meta) + "labels: [theirs]\n");
+    ASSERT_TRUE(files->undo()) << files->lastRefusal();
+    ASSERT_TRUE(files->redo()) << files->lastRefusal();
+    dir.write(meta, "import:\n  settings:\n    format: theirs\n");
+    EXPECT_FALSE(files->undo());
+    EXPECT_EQ(value(), "theirs");
+}
+
+// The settings the editor infers where the undo left none do not stop the redo
+TEST_F(UndoProjectTest, ImportSettingsInferredSinceAreNotAnotherPrograms) {
+    CommandHistory* files = project->getProjectCommandHistory();
+    auto pixelArt = project->getPixelArtSettings();
+    pixelArt.enabled = true;
+    project->setPixelArtSettings(pixelArt);
+    const std::string relative = "sprites/coin.png";
+    const fs::path image = project->getAssetsPath() / relative;
+    const fs::path meta = SetAssetMetaCmd::metaPathOf(image);
+    dir.write(image, "png");
+    // (a checkout's, not one the editor made)
+    dir.write(meta, "metaVersion: 1\nguid: 0123456789abcdef0123456789abcdef\n");
+    project->getAssetDatabase().refresh();
+    const std::string key = TextureImportSettings::metaKey;
+    ASSERT_TRUE(files->addCommand(new SetAssetMetaCmd(project.get(), project->normalizeToProjectRelative(image), key, YAML::Load("{type: default, maxSize: 64}"))));
+    ASSERT_TRUE(files->undo()) << files->lastRefusal();
+    ASSERT_TRUE(writeImportSettingsNow(*project, relative));
+    ASSERT_TRUE(SetAssetMetaCmd::read(image, key).IsMap());
+    ASSERT_TRUE(files->redo()) << files->lastRefusal();
+    EXPECT_EQ(SetAssetMetaCmd::read(image, key)["maxSize"].as<int>(), 64);
+
+    // another program's settings, with the editor's GUID bookkeeping over them
+    ASSERT_TRUE(files->undo()) << files->lastRefusal();
+    dir.write(meta, "metaVersion: 1\nguid: 0123456789abcdef0123456789abcdef\nimport:\n  textureImporter: {maxSize: 32}\n");
+    project->getAssetDatabase().refresh();
+    ASSERT_TRUE(project->getAssetDatabase().addFormerGuid(project->normalizeToProjectRelative(image).generic_string(), Guid::parse("9c1d0f3e5b7a42c8a1e06d2f4b8c7a19")));
+    EXPECT_FALSE(files->redo());
+    EXPECT_EQ(SetAssetMetaCmd::read(image, key)["maxSize"].as<int>(), 32);
 }
 
 TEST_F(UndoProjectTest, SetAssetMetaCmdIsAProjectStep) {

@@ -4,6 +4,8 @@
 #include "CreatePrefabVariantAssetCmd.h"
 
 #include "Out.h"
+#include "command/MadeFiles.h"
+#include "DocumentFile.h"
 #include "util/FileUtils.h"
 
 #include <system_error>
@@ -32,6 +34,8 @@ bool editor::CreatePrefabVariantAssetCmd::execute() {
     created = project->createPrefabVariantAsset(base, filepath, guid);
     if (created) {
         guid = project->getPrefabGuid(filepath);
+        MadeDocuments::made(project->getProjectPath() / filepath);
+        leftSha1 = DocumentFiles::fileSha1(project->getProjectPath() / filepath);
     }
     return created;
 }
@@ -57,12 +61,26 @@ void editor::CreatePrefabVariantAssetCmd::undo() {
     created = false;
 }
 
-std::vector<editor::Command::Touched> editor::CreatePrefabVariantAssetCmd::touchedPaths(bool undo) const {
+std::filesystem::path editor::CreatePrefabVariantAssetCmd::currentFile() const {
     // where the variant is now (moved since: its GUID knows), as the undo will find it
     std::filesystem::path current = filepath;
     if (!guid.empty()) {
         const std::filesystem::path moved = project->resolvePrefabPath(guid, filepath);
         if (!moved.empty()) current = moved;
     }
-    return {{project->getProjectPath() / current, undo}};
+    return project->getProjectPath() / current;
+}
+
+std::vector<editor::Command::Touched> editor::CreatePrefabVariantAssetCmd::touchedPaths(bool undo) const {
+    return {{currentFile(), undo}};
+}
+
+std::vector<editor::StepFile> editor::CreatePrefabVariantAssetCmd::stepFiles(bool undo) const {
+    // (a redo writes over no file)
+    if (!undo || !created) return {};
+    StepFile file;
+    file.path = currentFile();
+    file.made = true;
+    file.changed = !MadeDocuments::holds(file.path) && DocumentFiles::fileSha1(file.path) != leftSha1;
+    return {file};
 }

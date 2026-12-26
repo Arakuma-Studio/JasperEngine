@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <unordered_map>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -40,13 +41,18 @@ namespace {
 
 std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& files) {
     std::vector<fs::path> changed;
+    // the entries of each file, in the steps' order (a copied folder can list thousands)
+    std::unordered_map<std::string, std::vector<const StepFile*>> entries;
     for (size_t i = 0; i < files.size(); i++) {
         const StepFile& file = files[i];
-        const auto isThis = [&file](const StepFile& other) { return sameStepFile(other.path, file.path); };
-        if (std::any_of(files.begin(), files.begin() + static_cast<std::ptrdiff_t>(i), isThis)) continue;
+        std::vector<const StepFile*>& same = entries[foldedStepPath(file.path) + '\n' + file.part];
+        const auto isThis = [&file](const StepFile* other) { return sameStepFile(other->path, file.path); };
+        const bool first = std::none_of(same.begin(), same.end(), isThis);
+        same.push_back(&file);
+        if (!first) continue;
         std::error_code ec;
-        if (!fs::is_regular_file(file.path, ec)) continue;
-        bool another = file.changed;
+        if (file.changed == false || !fs::is_regular_file(file.path, ec)) continue;
+        bool another = file.changed.has_value();
         if (!another) {
             std::ifstream in(file.path, std::ios::binary);
             // (one that can't be read can't be compared: the write says what is wrong with it)
@@ -54,7 +60,7 @@ std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& file
             const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             const auto isAnyText = [&](const auto& is) {
                 return is(file.left) || std::any_of(files.begin() + static_cast<std::ptrdiff_t>(i), files.end(), [&](const StepFile& other) {
-                    return is(other.next) && isThis(other);
+                    return is(other.next) && isThis(&other);
                 });
             };
             another = !isAnyText([&bytes](const auto& text) { return holdsStepText(bytes, text); });
@@ -65,7 +71,7 @@ std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& file
                 });
             }
         }
-        if (another) changed.push_back(file.path);
+        if (another && std::find(changed.begin(), changed.end(), file.path) == changed.end()) changed.push_back(file.path);
     }
     return changed;
 }

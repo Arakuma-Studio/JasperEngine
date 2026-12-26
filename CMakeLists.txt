@@ -1741,6 +1741,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/CommandHistory.cpp
     ${EDITOR_DIR}/command/CommandGroup.cpp
     ${EDITOR_DIR}/command/StepFiles.cpp
+    ${EDITOR_DIR}/command/MadeFiles.cpp
     ${EDITOR_DIR}/command/UndoPrompt.cpp
     ${EDITOR_DIR}/command/CommandNames.cpp
     ${EDITOR_DIR}/command/UndoOrigin.cpp

@@ -30,6 +30,7 @@
 #include "PrefabStage.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/PathOnlyGuids.h"
+#include "command/MadeFiles.h"
 #include "util/EntityPath.h"
 #include "Log.h"
 #include "registry/EntityRegistry.h"
@@ -426,8 +427,10 @@ editor::SaveResult editor::Project::writeMaterialFile(const fs::path& relativePa
     bindMaterialAssetRefs(bound);
     YAML::Node root = Stream::encodeMaterial(bound);
     const Guid guid = prepareDocumentIdentity(root, relative);
+    const bool held = MadeDocuments::holds(projectPath / relative);
     const SaveResult saved = DocumentFiles::saveMaterial(projectPath / relative, root, policy, error);
     if (saved == SaveResult::Saved) {
+        MadeDocuments::saved(projectPath / relative, held);
         assetDatabase.registerAsset(relative, guid.str());
         assetIndex.updateReferrer(relative.generic_string());
         // what is linked to it takes it through the hot reload; an edit until then is no edit of another program's version

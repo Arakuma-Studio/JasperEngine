@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "CreatePrefabCmd.h"
+#include "command/MadeFiles.h"
+#include "DocumentFile.h"
 #include "project/PrefabUnpackRecord.h"
 #include "editor/Out.h"
 #include "util/FileUtils.h"
@@ -87,6 +89,15 @@ bool editor::CreatePrefabCmd::execute(){
 
     // Store current selection for undo
     lastSelected = project->getSelectedEntities(sceneId);
+
+    // a redo makes the files again, over none that came there since (Skip This Step left one)
+    error.clear();
+    for (const Item& item : items) {
+        std::error_code ec;
+        if (item.overwrite || item.guid.empty() || !fs::exists(project->getProjectPath() / item.filepath, ec)) continue;
+        error = "\"" + item.filepath.generic_string() + "\" exists now: the step would write over it. Move or delete it, then redo again.";
+        return false;
+    }
 
     bool any = false;
     for (Item& item : items) {
@@ -192,6 +203,12 @@ bool editor::CreatePrefabCmd::execute(){
         }
     }
 
+    for (Item& item : items) {
+        if (!item.created) continue;
+        const fs::path file = project->getProjectPath() / item.filepath;
+        MadeDocuments::made(file);
+        item.leftSha1 = DocumentFiles::fileSha1(file);
+    }
     return any;
 }
 
@@ -222,7 +239,7 @@ void editor::CreatePrefabCmd::undo(){
         }
 
         // Delete the prefab file from disk if it exists
-        try {
+        if (!leavingFiles()) try {
             fs::path fullPath = project->getProjectPath() / item.filepath;
             if (fs::exists(fullPath)) {
                 // the entry itself (in a write scope: beneath its root)
@@ -296,9 +313,16 @@ void editor::CreatePrefabCmd::undoOverwrite(SceneProject* sceneProject, Item& it
     }
     sceneProject->structureVersion++;
 
-    // The old content and every instance as it was, on disk too (the overwrite wrote it)
-    project->restorePrefabUndoState(item.overwritten);
-    if (project->savePrefabToDisk(item.filepath) != SaveResult::Saved) {
+    // The old content and every instance as it was, on disk too (the overwrite wrote it). Skip This
+    // Step: the content of the file as it is
+    if (leavingFiles()) {
+        project->readPrefabIfChanged(item.filepath);
+    } else {
+        // another program's version there now is one the user was asked about
+        project->keepPrefabFile(item.filepath);
+        project->restorePrefabUndoState(item.overwritten);
+    }
+    if (!leavingFiles() && project->savePrefabToDisk(item.filepath) != SaveResult::Saved) {
         undoProblem += (undoProblem.empty() ? "" : "; ") + std::string("could not write ") + item.filepath.generic_string() + " back";
     }
 
@@ -313,19 +337,37 @@ void editor::CreatePrefabCmd::undoOverwrite(SceneProject* sceneProject, Item& it
     project->refreshScenePrefabList(sceneId);
 }
 
+fs::path editor::CreatePrefabCmd::currentFile(const Item& item) const{
+    // where the prefab is now (moved since: its GUID knows), as the undo will find it
+    fs::path current = item.filepath;
+    if (!item.guid.empty()){
+        const fs::path moved = project->resolvePrefabPath(item.guid, item.filepath);
+        if (!moved.empty()) current = moved;
+    }
+    return current.is_absolute() ? current : project->getProjectPath() / current;
+}
+
 std::vector<editor::Command::Touched> editor::CreatePrefabCmd::touchedPaths(bool undo) const{
     std::vector<Touched> out;
     for (const Item& item : items){
         if (item.filepath.empty()) continue;
-        // where the prefab is now (moved since: its GUID knows), as the undo will find it
-        fs::path current = item.filepath;
-        if (!item.guid.empty()){
-            const fs::path moved = project->resolvePrefabPath(item.guid, item.filepath);
-            if (!moved.empty()) current = moved;
-        }
-        const fs::path full = current.is_absolute() ? current : project->getProjectPath() / current;
         // made again (a write) or removed (the entry); an overwrite writes both ways
-        out.push_back({full, undo && !item.overwrite});
+        out.push_back({currentFile(item), undo && !item.overwrite});
+    }
+    return out;
+}
+
+std::vector<editor::StepFile> editor::CreatePrefabCmd::stepFiles(bool undo) const{
+    std::vector<StepFile> out;
+    if (!undo) return out;   // a redo makes no file over another; an overwrite reads the file first
+    for (const Item& item : items){
+        if (!item.created) continue;
+        StepFile file;
+        file.path = currentFile(item);
+        file.made = !item.overwrite;
+        // (an edit of the prefab saves its file: undone since, it left its own bytes there)
+        file.changed = !MadeDocuments::holds(file.path) && DocumentFiles::fileSha1(file.path) != item.leftSha1;
+        out.push_back(std::move(file));
     }
     return out;
 }

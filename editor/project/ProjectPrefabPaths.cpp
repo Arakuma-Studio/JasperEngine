@@ -12,6 +12,7 @@
 #include "component/AnimationPlayerComponent.h"
 #include "component/PrefabComponent.h"
 #include "command/CommandHistory.h"
+#include "command/MadeFiles.h"
 #include "asset/AssetFileWrite.h"
 #include "EditorHost.h"
 #include "DocumentFile.h"
@@ -976,6 +977,7 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
     const Guid guid = prepareDocumentIdentity(encodedNode, filepath);
     // a file of a Windows checkout keeps its \r\n
     const std::string text = FileUtils::withLineEndings(fullPrefabPath, YAML::Dump(encodedNode));
+    const bool held = MadeDocuments::holds(fullPrefabPath);
     const io::WriteResult written = DocumentFiles::write(fullPrefabPath, text);
     if (!written.ok()) {
         const std::string message = DocumentFiles::saveFailureMessage(filepath, written);
@@ -983,6 +985,7 @@ editor::SaveResult editor::Project::savePrefabToDisk(const std::filesystem::path
         alertUser("Error", message);
         return SaveResult::Failed;
     }
+    MadeDocuments::saved(fullPrefabPath, held);
     prefab->diskSha1 = DocumentFiles::sha1(text);
     if (prefab->loadReport.dropped() > 0) {
         Out::warning("Saved prefab \"%s\" without %zu value(s) this editor could not read.",

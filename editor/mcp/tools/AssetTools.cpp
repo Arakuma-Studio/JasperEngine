@@ -50,6 +50,7 @@
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/CommandNames.h"
+#include "command/MadeFiles.h"
 #include "command/type/CopyFileCmd.h"
 #include "command/type/CreateDirCmd.h"
 #include "command/type/DeleteFileCmd.h"
@@ -1820,7 +1821,7 @@ public:
         if (vat::renamedPair(from, to, pairFrom, pairTo)) {
             const AssetOps::Result pair = AssetOps::copy(*project, pairFrom, pairTo, &copyGuids, &copyScenes);
             if (!pair.ok) {
-                AssetOps::removeCopy(*project, to);
+                AssetOps::removeCopy(*project, to, AssetOps::copiedFiles(to));
                 report->ok = false;
                 report->error = pair.error;
                 pairTo.clear();
@@ -1835,12 +1836,26 @@ public:
         std::vector<std::pair<fs::path, fs::path>> went = {{from, to}};
         if (!pairTo.empty()) went.emplace_back(pairFrom, pairTo);
         vat::rebaseMovedVatMeshes(went);
+        made = AssetOps::copiedFiles(to);
+        pairMade = pairTo.empty() ? MadeFiles() : AssetOps::copiedFiles(pairTo);
         return true;
     }
+    // (a redo copies over no file)
+    std::vector<StepFile> stepFiles(bool undo) const override {
+        if (!undo) return {};
+        std::vector<StepFile> out = pairMade.stepFiles();
+        std::vector<StepFile> some = made.stepFiles();
+        out.insert(out.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
+        return out;
+    }
+    bool writesOnlyFiles() const override { return true; }
     void undo() override {
         // references to the copies stay (Missing until a redo)
-        if (!pairTo.empty()) AssetOps::removeCopy(*project, pairTo);
-        AssetOps::removeCopy(*project, to);
+        const auto removed = [this](const AssetOps::Result& result) {
+            if (!result.ok) undoProblem += (undoProblem.empty() ? "" : "; ") + result.error;
+        };
+        if (!pairTo.empty()) removed(AssetOps::removeCopy(*project, pairTo, pairMade));
+        removed(AssetOps::removeCopy(*project, to, made));
     }
     bool affectsStructure() const override { return false; }
 
@@ -1852,7 +1867,7 @@ public:
     size_t memoryBytes() const override {
         size_t bytes = sizeof(*this) + from.native().size() + to.native().size() + pairFrom.native().size() + pairTo.native().size();
         for (const auto& [path, guid] : copyGuids) bytes += path.size() + guid.size();
-        return bytes;
+        return bytes + made.memoryBytes() + pairMade.memoryBytes();
     }
 
 private:
@@ -1860,6 +1875,7 @@ private:
     fs::path from;
     fs::path to;
     fs::path pairFrom, pairTo;      // the other file of a Vertex Animation and its copy
+    MadeFiles made, pairMade;       // what the last copy left there
     std::map<std::string, std::string> copyGuids;
     std::map<std::string, AssetOps::SceneCopy> copyScenes;
     std::shared_ptr<AssetOps::Result> report;
