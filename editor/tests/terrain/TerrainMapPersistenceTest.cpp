@@ -427,6 +427,10 @@ TEST_F(TerrainMapFileChangedTest, AMapOfAnotherSizeIsTaken) {
 // The file is read, never a cook of it that may be older
 TEST_F(TerrainMapFileChangedTest, ACookOfItIsNotRead) {
     int asked = 0;
+    // (CookedTextures::reset, in TearDown, keeps the provider)
+    struct GiveBackProvider {
+        ~GiveBackProvider() { CookedTextures::setProvider(nullptr, ""); }
+    } giveBack;
     CookedTextures::setProvider([&asked](const std::string&, CookedTextureEntry& out) {
         asked++;
         out.file = "no-such-cook.ktx2";
