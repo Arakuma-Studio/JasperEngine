@@ -268,6 +268,14 @@ async def test_estimate_and_report(ed: Editor):
     ed.check_eq((fallbacks.get("frame_rate", {}).get("from"), fallbacks.get("frame_rate", {}).get("to")), ("5000", "3840"), f"{fallbacks}")
     ed.check_eq((fallbacks.get("resolution", {}).get("from"), fallbacks.get("resolution", {}).get("to")), ("8x180", "16x180"), f"{fallbacks}")
     ed.check_eq((state["result"]["fps"], state["result"]["width"]), (3840, 16), "what was recorded is what the fallbacks say")
+    # samples and shutter the same (their schema limits are not enforced on a call)
+    started = await ed.call("record_game", frames=1, fps=30, samples=300, shutter=3, format="png", width=64, height=36,
+                            output=str(ed.scratch.root / "rec-clamped-samples"), wait=False)
+    state = await finished_job(ed, started["job_id"])
+    ed.check_eq(state["status"], "succeeded", f"{json.dumps(state)[:800]}")
+    fallbacks = {f["step"]: (f["from"], f["to"]) for f in state["result"]["report"]["fallbacks"]}
+    ed.check_eq((fallbacks.get("samples"), fallbacks.get("shutter")), (("300", "256"), ("3", "1")), f"{fallbacks}")
+    ed.check_eq((state["result"]["samples"], state["result"]["shutter"]), (256, 1), "what was averaged is what the fallbacks say")
 
 
 async def test_frame_interval(ed: Editor):
@@ -835,9 +843,14 @@ async def test_sub_frames_average(ed: Editor):
         args = {"frames": 1, "fps": 30, "format": "png", **size}
         hard = await record(ed, samples=16, output=str(ed.scratch.root / "rec-hard"), **args)
         soft = await record(ed, samples=16, jitter=True, output=str(ed.scratch.root / "rec-soft"), **args)
+        # (a paused Play still draws every sub-frame)
+        await ed.call("play", action="start", scene=scene)
+        await ed.call("wait", frames=5)
+        await ed.call("play", action="pause")
+        paused = await record(ed, samples=16, jitter=True, output=str(ed.scratch.root / "rec-soft-paused"), **args)
         shades = [len({pixels[i:i + 3] for i in range(0, len(pixels), 4)}) for pixels in
-                  (bytes(pngdiff.decode(Path(take["files"][0]).read_bytes())[2]) for take in (hard, soft))]
-        ed.check(shades[1] >= shades[0] + 5, f"the jittered edge has the shades between: {shades[0]} colours, then {shades[1]}")
+                  (bytes(pngdiff.decode(Path(take["files"][0]).read_bytes())[2]) for take in (hard, soft, paused))]
+        ed.check(min(shades[1:]) >= shades[0] + 5, f"the jittered edge has the shades between: {shades[0]} colours, then {shades[1:]}")
     finally:
         await back_to(ed, s["scene"])
 

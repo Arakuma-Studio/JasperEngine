@@ -55,6 +55,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <future>
 
 namespace jasperengine::editor::mcp {
@@ -173,8 +174,10 @@ void recordGameTool(const CallPtr& call) {
     }
     const int askedFps = args.value("fps", 30);
     settings.frameRate = std::clamp(askedFps, recorder::kMinFrameRate, recorder::maxFrameRate(settings.kind));
-    settings.samples = args.value("samples", 1);
-    settings.shutter = args.value("shutter", 0.5f);
+    const int askedSamples = args.value("samples", 1);
+    settings.samples = std::clamp(askedSamples, 1, recorder::kMaxSamples);
+    const float askedShutter = args.value("shutter", 0.5f);
+    settings.shutter = std::clamp(askedShutter, recorder::kMinShutter, 1.0f);
     settings.subPixelJitter = args.value("jitter", false);
     settings.captureAudio = args.value("audio", false);
     settings.exitPlayMode = args.value("exit_play", true);
@@ -226,6 +229,19 @@ void recordGameTool(const CallPtr& call) {
     if (askedFps != settings.frameRate) {
         clamped.push_back({"frame_rate", std::to_string(askedFps), std::to_string(settings.frameRate),
                            "the Recorder records " + std::to_string(recorder::kMinFrameRate) + "-" + std::to_string(recorder::maxFrameRate(settings.kind)) + " fps" + (settings.kind == recorder::Kind::Movie ? " in a movie" : "")});
+    }
+    if (askedSamples > settings.samples) {
+        clamped.push_back({"samples", std::to_string(askedSamples), std::to_string(settings.samples),
+                           "the Recorder averages up to " + std::to_string(recorder::kMaxSamples) + " game frames"});
+    }
+    if (askedShutter != settings.shutter) {
+        const auto decimals = [](float value) {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%.4g", static_cast<double>(value));
+            return std::string(text);
+        };
+        clamped.push_back({"shutter", decimals(askedShutter), decimals(settings.shutter),
+                           "the shutter is open for " + decimals(recorder::kMinShutter) + "-1 of the frame"});
     }
     if (settings.resolution == recorder::Resolution::Custom &&
         (args.value("width", 1920) != settings.customWidth || args.value("height", 1080) != settings.customHeight)) {
@@ -909,9 +925,9 @@ void registerEditorToolsTools(McpRegistry& registry) {
             {"seconds", number("Or game seconds (frames = seconds x fps).")},
             {"start_frame", withDefault(integer("Frame 0: Play's first.", 0, 1000000), 0)},
             {"fps", withDefault(integer("", 1, recorder::kMaxSequenceFrameRate), 30)},
-            {"samples", withDefault(integer("Game frames averaged per frame: motion blur.", 1, recorder::kMaxSamples), 1)},
-            {"shutter", withDefault(number("Part of the frame averaged.", 0.01, 1), 0.5)},
-            {"jitter", boolean("Antialiases with samples.")},
+            {"samples", withDefault(integer("", 1, recorder::kMaxSamples), 1)},
+            {"shutter", withDefault(number("", 0.01, 1), 0.5)},
+            {"jitter", boolean("")},
             {"width", integer("", 16, 8192)},
             {"height", integer("", 16, 8192)},
             {"format", withDefault(stringEnum("", {"png", "exr", "mp4", "mov", "shots"}), "png")},

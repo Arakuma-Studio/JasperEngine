@@ -5546,16 +5546,16 @@ A job: enters Play when needed and records the Game view from start_frame at a f
 | `frames` | integer (1..100000) |  |  |
 | `height` | integer (16..8192) |  |  |
 | `input` | string |  |  |
-| `jitter` | boolean |  | Antialiases with samples. |
+| `jitter` | boolean |  |  |
 | `output` | string |  | Movie: a file; else a folder. |
 | `overwrite` | boolean |  |  |
 | `owner` | string |  |  |
 | `quality` | `"low"` \| `"medium"` \| `"high"` |  | Default: `"high"`. |
 | `resolutions` | array of string |  | A run per WxH. |
-| `samples` | integer (1..256) |  | Game frames averaged per frame: motion blur. Default: `1`. |
+| `samples` | integer (1..256) |  | Default: `1`. |
 | `seconds` | number |  | Or game seconds (frames = seconds x fps). |
 | `shadows_debug_view` | `"none"` \| `"shadow_factor"` \| `"cascades"` |  | Default: `"none"`. |
-| `shutter` | number (0.01..1) |  | Part of the frame averaged. Default: `0.5`. |
+| `shutter` | number (0.01..1) |  | Default: `0.5`. |
 | `start_frame` | integer (0..1000000) |  | Frame 0: Play's first. Default: `0`. |
 | `timeout_seconds` | number |  | Default: `300`. |
 | `wait` | boolean |  | Default: `true`. |
