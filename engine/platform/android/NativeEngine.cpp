@@ -252,6 +252,48 @@ constexpr int getJasperEngineGamepadButton(int32_t key) {
     return -1;
 }
 
+// The key at an evdev scan code's position, for the keys whose character is the layout's
+constexpr int getScanCodePosition(int32_t scanCode) {
+    constexpr int TOP[] = {D_KEY_1, D_KEY_2, D_KEY_3, D_KEY_4, D_KEY_5, D_KEY_6, D_KEY_7, D_KEY_8, D_KEY_9, D_KEY_0,
+                           D_KEY_MINUS, D_KEY_EQUAL};
+    constexpr int UPPER[] = {D_KEY_Q, D_KEY_W, D_KEY_E, D_KEY_R, D_KEY_T, D_KEY_Y, D_KEY_U, D_KEY_I, D_KEY_O, D_KEY_P,
+                             D_KEY_LEFT_BRACKET, D_KEY_RIGHT_BRACKET};
+    constexpr int HOME[] = {D_KEY_A, D_KEY_S, D_KEY_D, D_KEY_F, D_KEY_G, D_KEY_H, D_KEY_J, D_KEY_K, D_KEY_L,
+                            D_KEY_SEMICOLON, D_KEY_APOSTROPHE, D_KEY_GRAVE_ACCENT};
+    constexpr int LOWER[] = {D_KEY_BACKSLASH, D_KEY_Z, D_KEY_X, D_KEY_C, D_KEY_V, D_KEY_B, D_KEY_N, D_KEY_M,
+                             D_KEY_COMMA, D_KEY_PERIOD, D_KEY_SLASH};
+    if (scanCode >= KEY_1 && scanCode <= KEY_EQUAL)
+        return TOP[scanCode - KEY_1];
+    if (scanCode >= KEY_Q && scanCode <= KEY_RIGHTBRACE)
+        return UPPER[scanCode - KEY_Q];
+    if (scanCode >= KEY_A && scanCode <= KEY_GRAVE)
+        return HOME[scanCode - KEY_A];
+    if (scanCode >= KEY_BACKSLASH && scanCode <= KEY_SLASH)
+        return LOWER[scanCode - KEY_BACKSLASH];
+    return D_KEY_UNKNOWN;
+}
+
+// A key code follows the layout chosen for the keyboard, a scan code the position, which is what
+// a game's keys mean. A software keyboard sends no scan code: its key code is all there is
+constexpr int getJasperEngineKeyPosition(int32_t key, int32_t scanCode) {
+    const int named = getJasperEngineKey(key, scanCode);
+    if (named != D_KEY_UNKNOWN && (named <= D_KEY_SPACE || named > D_KEY_GRAVE_ACCENT))
+        return named;
+    const int position = getScanCodePosition(scanCode);
+    return position != D_KEY_UNKNOWN ? position : named;
+}
+
+static_assert(getJasperEngineKeyPosition(AKEYCODE_Z, KEY_W) == D_KEY_W, "a French keyboard's Z is the key at W");
+static_assert(getJasperEngineKeyPosition(AKEYCODE_A, KEY_Q) == D_KEY_Q, "a French keyboard's A is the key at Q");
+static_assert(getJasperEngineKeyPosition(AKEYCODE_UNKNOWN, KEY_2) == D_KEY_2, "a key with no key code has a position");
+static_assert(getJasperEngineKeyPosition(AKEYCODE_Z, 0) == D_KEY_Z, "a software keyboard's keys go by their key code");
+static_assert(getJasperEngineKeyPosition(AKEYCODE_M, KEY_SEMICOLON) == D_KEY_SEMICOLON && getScanCodePosition(KEY_0) == D_KEY_0 &&
+              getScanCodePosition(KEY_GRAVE) == D_KEY_GRAVE_ACCENT && getScanCodePosition(KEY_SLASH) == D_KEY_SLASH &&
+              getScanCodePosition(KEY_P) == D_KEY_P && getScanCodePosition(KEY_M) == D_KEY_M, "Android scan-code positions are broken");
+static_assert(getJasperEngineKeyPosition(AKEYCODE_ENTER, KEY_ENTER) == D_KEY_ENTER &&
+              getJasperEngineKeyPosition(AKEYCODE_SPACE, KEY_SPACE) == D_KEY_SPACE &&
+              getJasperEngineKeyPosition(AKEYCODE_BACK, KEY_BACK) == D_KEY_UNKNOWN, "other keys go by their key code");
+
 static_assert(getJasperEngineKey(AKEYCODE_0, 0) == D_KEY_0, "Android digit key mapping is broken");
 static_assert(getJasperEngineKey(AKEYCODE_9, 0) == D_KEY_9, "Android digit key range is broken");
 static_assert(getJasperEngineKey(AKEYCODE_A, 0) == D_KEY_A, "Android letter key mapping is broken");
@@ -298,7 +340,7 @@ static bool all_motion_filter(const GameActivityMotionEvent* event) {
 static bool key_filter(const GameActivityKeyEvent* event) {
   if (event->keyCode == AKEYCODE_BACK)
     return (event->flags & AKEY_EVENT_FLAG_SOFT_KEYBOARD) != 0;
-  return getJasperEngineKey(event->keyCode, event->scanCode) != D_KEY_UNKNOWN ||
+  return getJasperEngineKeyPosition(event->keyCode, event->scanCode) != D_KEY_UNKNOWN ||
          getJasperEngineGamepadButton(event->keyCode) >= 0;
 }
 
@@ -1474,8 +1516,12 @@ void NativeEngine::handleGameActivityInput(){
             }
 
             // metaState works with capslock, numlock and others
-            int keyCode = getJasperEngineKey(keyEvent->keyCode, keyEvent->scanCode);
+            int keyCode = getJasperEngineKeyPosition(keyEvent->keyCode, keyEvent->scanCode);
             int modifiers = getJasperEngineModifiers(keyEvent->metaState);
+            // what a key prints is known from its presses (negative: a dead key)
+            if (keyEvent->action == AKEY_EVENT_ACTION_DOWN && keyEvent->unicodeChar > 0 &&
+                !(modifiers & (D_MODIFIER_SHIFT | D_MODIFIER_ALT | D_MODIFIER_CONTROL | D_MODIFIER_SUPER)))
+                jasperengine::Input::setKeyLabel(keyCode, jasperengine::StringUtils::toUTF8(static_cast<char32_t>(keyEvent->unicodeChar)));
             bool repeat = keyEvent->repeatCount > 0;
 
             if (keyEvent->action == AKEY_EVENT_ACTION_DOWN) {

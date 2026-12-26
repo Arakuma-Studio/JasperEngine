@@ -6,6 +6,7 @@
 
 #include "HostServices.h"
 #include "JasperEngineWin.h"
+#include "KeyCodesWin.h"
 #include "WinInputRouter.h"
 #include "WindowWin.h"
 
@@ -319,4 +320,8 @@ int SystemWin::getMaxSwapInterval() {
     // wglSwapIntervalEXT and IDXGISwapChain::Present take an interval up to 4
     return 4;
 #endif
+}
+
+std::string SystemWin::getKeyLabel(int key) {
+    return winKeyLabel(key);
 }

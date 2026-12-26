@@ -305,6 +305,37 @@ async def test_fly_through_physical_keys(ed: Editor):
     command = ["sh", "-c", 'setxkbmap -layout fr && exec "$@"', "sh", *editor_command()]
     async with Editor(create=True, name="AZERTY fly through", xvfb="harness", command=command) as azerty:
         await check_fly_through(azerty, "fr", "zqsdae")
+        await check_play_keys(azerty)
+
+
+async def check_play_keys(ed: Editor):
+    """Play on the AZERTY keyboard: the game gets positions, the editor's commands and the text the letters (#1626)."""
+    ui = ui_input.for_editor(ed)
+    sid = await new_scene(ed, "Keys")
+    await ed.call("save_scene", scene=sid, path="scenes/Keys")
+    await ed.call("play", action="start", scene=sid)
+    try:
+        await ed.call("wait", frames=3)
+        await ed.call("eval_lua", code="""
+            downs, ups, text = {}, {}, ''
+            Engine.onKeyDown:add('t', function(key, again) if not again then downs[#downs + 1] = key end end)
+            Engine.onKeyUp:add('t', function(key) ups[#ups + 1] = key end)
+            Engine.onCharInput:add('t', function(char) text = text .. char end)""")
+        await ui.focus_window("game", scene=sid)
+        for letter in "zqa":
+            ui.xdo("keydown", letter)
+            await ui.frames(3)
+            ui.xdo("keyup", letter)
+            await ui.frames(3)
+        got = (await ed.call("eval_lua", code="""
+            local w, a, q = Input.KEY_W, Input.KEY_A, Input.KEY_Q
+            local function is(keys) return #keys == 3 and keys[1] == w and keys[2] == a and keys[3] == q end
+            return {downs = is(downs), ups = is(ups), text = text, w = Input.getKeyLabel('w'),
+                    q = Input.getKeyLabel(Input.KEY_Q), space = Input.getKeyLabel('space')}"""))["values"][0]
+        ed.check_eq(got, {"downs": True, "ups": True, "text": "zqa", "w": "Z", "q": "A", "space": "Space"},
+                    "the keys printed Z, Q and A are the positions W, A and Q")
+    finally:
+        await ed.call("play", action="stop")
 
 
 async def test_gizmo_cube_toggles_projection(ed: Editor):

@@ -378,6 +378,21 @@ namespace {
         return "";
     }
 
+    std::string titleWords(const std::string& name){
+        std::string out;
+        bool start = true;
+        for (char c : name){
+            if (c == '_'){
+                out += ' ';
+                start = true;
+                continue;
+            }
+            out += start ? (char)std::toupper(static_cast<unsigned char>(c)) : c;
+            start = false;
+        }
+        return out;
+    }
+
     const char* const mousePathSegments[] = {"left", "right", "middle", "button4", "button5", "button6", "button7", "button8"};
 
 }
@@ -386,6 +401,37 @@ std::string InputControlNames::keyName(int key) {
     const std::string name = canonicalKeyName(key);
     // a code without a name stays readable (and unique) in a path
     return name.empty() ? std::to_string(key) : name;
+}
+
+std::string InputControlNames::keyDisplayName(int key){
+    if (key >= D_KEY_A && key <= D_KEY_Z) return std::string(1, (char)('A' + key - D_KEY_A));
+    if (key >= D_KEY_0 && key <= D_KEY_9) return std::string(1, (char)('0' + key - D_KEY_0));
+    if (key >= D_KEY_KP_0 && key <= D_KEY_KP_9) return "Numpad " + std::to_string(key - D_KEY_KP_0);
+    if (key >= D_KEY_F1 && key <= D_KEY_F25) return "F" + std::to_string(key - D_KEY_F1 + 1);
+    switch (key){
+        case D_KEY_APOSTROPHE: return "'";
+        case D_KEY_COMMA: return ",";
+        case D_KEY_MINUS: return "-";
+        case D_KEY_PERIOD: return ".";
+        case D_KEY_SLASH: return "/";
+        case D_KEY_SEMICOLON: return ";";
+        case D_KEY_EQUAL: return "=";
+        case D_KEY_LEFT_BRACKET: return "[";
+        case D_KEY_BACKSLASH: return "\\";
+        case D_KEY_RIGHT_BRACKET: return "]";
+        case D_KEY_GRAVE_ACCENT: return "`";
+        case D_KEY_LEFT_CONTROL: return "Left Ctrl";
+        case D_KEY_RIGHT_CONTROL: return "Right Ctrl";
+        case D_KEY_KP_DECIMAL: return "Numpad .";
+        case D_KEY_KP_DIVIDE: return "Numpad /";
+        case D_KEY_KP_MULTIPLY: return "Numpad *";
+        case D_KEY_KP_SUBTRACT: return "Numpad -";
+        case D_KEY_KP_ADD: return "Numpad +";
+        case D_KEY_KP_ENTER: return "Numpad Enter";
+        case D_KEY_KP_EQUAL: return "Numpad =";
+        default: break;
+    }
+    return titleWords(keyName(key));
 }
 
 std::string InputControlNames::mouseButtonName(int button) {

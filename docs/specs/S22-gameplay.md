@@ -786,6 +786,10 @@ disagreed, S22's semantics stand and the choice is listed below.
 - `getInputString()` (Unity's `inputString`: typed text of the window, `\b`, `\n`),
   `getPressedControl()` (the first control pressed: control names, `left_x+`, `right_trigger`),
   `isAnyKeyPressed()` (`anyKey`), `isAnyKeyDown()`.
+- Keys are positions, as Unity's Input System `Key`: `D_KEY_W` is the key above S on every layout and
+  every target, Play included (#1626). `getKeyLabel(key)` is what the user's layout prints there
+  (`KeyControl.displayName`), `getPrintedKey(key)` the `D_KEY_*` of that letter, by which text fields'
+  shortcuts and the DOM's `key` go. Text, and the editor's own shortcuts, follow the letters.
 - The mouse delta counts moves outside the canvas too (`Engine::systemMouseMove` adds every
   movement; the position stays the last inside one). `addMouseMovement`, `addMouseDelta`,
   `resetMouseMovement`.

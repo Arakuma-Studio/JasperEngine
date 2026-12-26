@@ -50,6 +50,14 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // the keyboard layout; empty: the base's, which knows none
+        std::function<std::string(int)> keyLabel;
+        std::string getKeyLabel(int key) override { return keyLabel ? keyLabel(key) : System::getKeyLabel(key); }
+        // While it lives the keyboard is a French one (AZERTY)
+        struct FrenchKeyboard {
+            FrenchKeyboard();
+            ~FrenchKeyboard();
+        };
 
         // a window with nothing to draw into (minimized), on any backend: the swapchain reported
         // invalid with its size and formats still set, as VulkanContext and D3D11Context report it

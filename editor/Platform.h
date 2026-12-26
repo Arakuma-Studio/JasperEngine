@@ -183,6 +183,8 @@ namespace jasperengine::editor{
         bool hapticFeedback(HapticFeedback type) override;
         float getScreenDpi() override;
         float getRefreshRate() override;
+        // the host keyboard's: Play reads its keys
+        std::string getKeyLabel(int key) override;
         void applyOrientationPolicy(ScreenOrientation requested, uint8_t allowedMask) override;
         ScreenOrientation getScreenOrientation() override;
         DeviceOrientation getDeviceOrientation() override;

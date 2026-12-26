@@ -442,6 +442,43 @@ TEST_F(InputActionsTest, DisplayNames){
     EXPECT_EQ(InputActions::getBinding("00000003").getDisplayName(), "Cross");
 }
 
+// #1626: a key's path is its position; its label is what the user's keyboard prints there
+TEST_F(InputActionsTest, KeyLabelsFollowTheLayout){
+    load(R"({"version":1,"maps":[{"name":"Gameplay","actions":[
+     {"name":"Move","type":"VECTOR2","bindings":[{"id":"00000005","composite":"dpad2d","parts":{"up":{"path":"keyboard/w"},"down":{"path":"keyboard/s"},"left":{"path":"keyboard/a"},"right":{"path":"keyboard/d"}}}]}]}]})");
+    EXPECT_EQ(Input::getKeyLabel(D_KEY_W), "W");
+    EXPECT_EQ(Input::getPrintedKey(D_KEY_W), D_KEY_W);
+    {
+        const test::TestSystem::FrenchKeyboard azerty;
+        EXPECT_EQ(InputActions::getBindingDisplayName("00000005"), "Z/Q/S/D");
+        const std::pair<int, const char*> labels[] = {
+            {D_KEY_Q, "A"}, {D_KEY_SEMICOLON, "M"}, {D_KEY_M, ","}, {D_KEY_2, "\xC3\x89"}, {D_KEY_X, "X"},
+            {D_KEY_LEFT_BRACKET, "["},   // a dead key prints nothing: the key's own name
+            {D_KEY_SPACE, "Space"}, {D_KEY_LEFT_SHIFT, "Left Shift"}, {D_KEY_F5, "F5"}, {D_KEY_KP_4, "Numpad 4"},
+        };
+        for (const auto& [key, label] : labels)
+            EXPECT_EQ(Input::getKeyLabel(key), label) << key;
+        EXPECT_EQ(Input::getPrintedKey(D_KEY_Q), D_KEY_A);
+        EXPECT_EQ(Input::getPrintedKey(D_KEY_M), D_KEY_COMMA);
+        EXPECT_EQ(Input::getPrintedKey(D_KEY_2), D_KEY_2) << "no D_KEY_* has an e acute";
+        EXPECT_EQ(Input::getPrintedKey(D_KEY_SPACE), D_KEY_SPACE);
+
+        // the binding is still the key above S, whatever is printed on it
+        key(D_KEY_W, true);
+        frame();
+        expectNear(move(), Vector2(0.0f, 1.0f));
+        key(D_KEY_W, false);
+        frame();
+    }
+    // a platform that learns the layout as keys are pressed (iOS, Android, browsers)
+    Input::setKeyLabel(D_KEY_Y, "z");
+    Input::setKeyLabel(D_KEY_ENTER, "x");
+    EXPECT_EQ(Input::getKeyLabel(D_KEY_Y), "Z");
+    EXPECT_EQ(Input::getKeyLabel(D_KEY_ENTER), "Enter");
+    Input::setKeyLabel(D_KEY_Y, "y");
+    EXPECT_EQ(Input::getKeyLabel(D_KEY_Y), "Y");
+}
+
 // input-device-awareness AC8: the pad's family from its name, and each family's labels
 TEST_F(InputActionsTest, GamepadFamilyAndLabels){
     const std::pair<const char*, GamepadFamily> names[] = {

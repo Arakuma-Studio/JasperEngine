@@ -81,6 +81,7 @@ namespace jasperengine {
         void setKeepScreenOn(bool keepOn) override;
         void applyFramePacing(const FramePacing& pacing) override;
         int getMaxSwapInterval() override;
+        std::string getKeyLabel(int key) override;
 
         FILE* platformFopen(const char* fname, const char* mode) override;
 

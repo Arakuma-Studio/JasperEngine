@@ -483,7 +483,8 @@ bool UIDocumentSystem::eventOnKeyDown(int key, bool repeat, int mods){
         }
 
         // false: propagation was stopped (a text field handling the key) or the default prevented
-        const bool propagated = rmlContext->ProcessKeyDown(RmlKeyMap::toRmlKey(key), RmlKeyMap::toRmlModifiers(mods));
+        const RmlKeyMap::Dispatch dispatch(key);
+        const bool propagated = rmlContext->ProcessKeyDown(dispatch.rmlKey(), RmlKeyMap::toRmlModifiers(mods));
 
         if (inputIsTextControl(focus, true)){
             // a text field takes every key but Escape and the function keys. RmlUi's text
@@ -509,8 +510,10 @@ bool UIDocumentSystem::eventOnKeyUp(int key, int mods){
         inputState->consumedKeys.reset(key);
     }
 
-    if (HtmlUIContext* keys = keyContext())
-        keys->getRmlContext()->ProcessKeyUp(RmlKeyMap::toRmlKey(key), RmlKeyMap::toRmlModifiers(mods));
+    if (HtmlUIContext* keys = keyContext()){
+        const RmlKeyMap::Dispatch dispatch(key);
+        keys->getRmlContext()->ProcessKeyUp(dispatch.rmlKey(), RmlKeyMap::toRmlModifiers(mods));
+    }
 
     return consumed;
 }

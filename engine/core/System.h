@@ -271,6 +271,10 @@ namespace jasperengine {
         // string (headless runs, tests); every platform layer replaces it.
         virtual void setClipboardText(const std::string& utf8);
         virtual std::string getClipboardText();
+        // The character the user's keyboard layout prints on the key at this position (a D_KEY_*
+        // of the letters, digits and punctuation), UTF-8, without Shift; "" when the platform
+        // cannot say. For Input::getKeyLabel
+        virtual std::string getKeyLabel(int key);
         // Where text is being typed, in screen pixels from the top-left of the view: places
         // the IME candidate window or the platform's text field. The base does nothing.
         virtual void setTextInputArea(float x, float y, float width, float height);

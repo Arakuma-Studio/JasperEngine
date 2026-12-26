@@ -101,7 +101,7 @@ namespace {
     int engineKey(Rml::Event* event){
         if (!event || !event->GetParameters().count("key_identifier"))
             return -1;
-        return RmlKeyMap::fromRmlKey((Rml::Input::KeyIdentifier)event->GetParameter<int>("key_identifier", 0));
+        return RmlKeyMap::positionOf((Rml::Input::KeyIdentifier)event->GetParameter<int>("key_identifier", 0));
     }
 
     // the GamepadUIKey of a key event a gamepad sent (p4-input); -1 for a keyboard's and other events

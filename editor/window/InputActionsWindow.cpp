@@ -10,6 +10,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
+#include "backend/KeyPositions.h"
 #include "command/CommandHistory.h"
 #include "command/type/InputActionsEditCmd.h"
 #include "external/IconsFontAwesome6.h"
@@ -65,6 +66,7 @@ namespace {
     };
 
     int engineKeyOf(ImGuiKey key){
+        if (const int position = KeyPositions::engineKeyAt(key); position != D_KEY_UNKNOWN) return position;
         if (key >= ImGuiKey_0 && key <= ImGuiKey_9) return D_KEY_0 + (key - ImGuiKey_0);
         if (key >= ImGuiKey_A && key <= ImGuiKey_Z) return D_KEY_A + (key - ImGuiKey_A);
         if (key >= ImGuiKey_F1 && key <= ImGuiKey_F24) return D_KEY_F1 + (key - ImGuiKey_F1);

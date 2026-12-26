@@ -116,17 +116,27 @@ PLATFORM_LANES = ("linux", "linux-project", "web", "android", "windows", "macos"
 # (checkout, disk, the image, the editor install), median 236 + 6 s over 46 shards of runs 44666496445,
 # 44735818671, 44745111854, 44753600317, 44764139781, 44799402546
 SHARD_SETUP_SECONDS = 240.0
-HOSTED_SHARD_MIN_SAVE_SECONDS = 25.0  # free ubuntu-latest shards run in parallel (~74s setup); worth adding while cutting >=25s wall time
+# a CI shard's price in the lane's length. On Namespace all it adds, from the job's creation to its tests' first
+# second and from their last to the job's end: 33 s (median of 1,375 shards of 2026-12-19..26, 24 of them the
+# runner's own setup), where 240 s, the nightly's above, left a pull request's few files on one or two shards. On
+# free ubuntu-latest (49 s, beside the others) what it must cut: replayed with the measured waits, five more shards
+# cost the lane about 4 s each
+NAMESPACE_SHARD_SETUP_SECONDS = 35.0
+HOSTED_SHARD_MIN_SAVE_SECONDS = 15.0
 SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu-latest runner
 # Namespace 8x16 MCP shards run -j 2: at -j 4 each test took ~1.5x as long (4 editors on 8 vCPU; queue runs
 # 50047852296 at -j 2 and 50146986895 at -j 4, the hosted shards' 1.06x as the control), and the lane waits on
 # its longest chunk, which only a Namespace shard runs at speed 1 (simulated: 14.4 min at -j 2, 17.4 at -j 4)
 SHARD_WORKERS_MQ = 2
-MCP_NAMESPACE_SHARDS = 4    # shards 1..4 run on Namespace 8x16 (-j 2); shards 5..20 overflow to free ubuntu-latest (-j 2)
-MCP_HOSTED_SHARDS = 16      # up to 16 free GitHub-hosted ubuntu-latest shards alongside Namespace (or standalone in advisory)
-CHUNK_SECONDS = 600.0       # an independent file's chunks (shard.py plan --chunk-seconds)
+MCP_NAMESPACE_SHARDS = 4    # shards 1..4 run on Namespace 8x16 (-j 2); shards 5..24 overflow to free ubuntu-latest (-j 2)
+MCP_HOSTED_SHARDS = 20      # up to 20 free GitHub-hosted ubuntu-latest shards alongside Namespace (or standalone in advisory)
+# a hosted shard's time in the hybrid plan, x its files' timings: its machine is 0.80 to 1.27 times the usual one
+# (p10, p90 of 136 shards of 2026-12-24..26; a Namespace one 0.97 to 1.07), and the lane waits for the slowest of a
+# dozen. Simulated with those machines the longest shard is 675 s without a margin, 592 at 1.15, 572 at 1.3, 610 at 1.45
+HOSTED_MACHINE_MARGIN = 1.3
+CHUNK_SECONDS = 300.0       # an independent file's chunks (shard.py plan --chunk-seconds)
 COMMITTED_TIMINGS = "tools/mcp/ci-timings.json"
-MAX_PLANNED_SHARDS = MCP_NAMESPACE_SHARDS + MCP_HOSTED_SHARDS  # 4 Namespace 8x16 + up to 16 free ubuntu-latest = 20
+MAX_PLANNED_SHARDS = MCP_NAMESPACE_SHARDS + MCP_HOSTED_SHARDS  # 4 Namespace 8x16 + up to 20 free ubuntu-latest = 24
 MAX_SHARDS = 256            # a workflow's matrix limit: full and nightly take as many as they need
 FILTER_LIMIT = 60000        # a longer --gtest_filter runs everything instead (an argument's size)
 # Intra-runner parallel GTest execution (tools/ci/unit_split.py run, UNIT_PARALLEL=4 / HTMLUI_PARALLEL=4)
@@ -372,22 +382,27 @@ def list_tests(root: Path, files: list[str]) -> tuple[list[str] | None, str]:
     return names, ""
 
 
-def mcp_shard_spec(k: int, *, hybrid: bool = False, hosted_only: bool = False,
+def mcp_shard_spec(k: int, *, hybrid: bool = False,
                    workers: int = SHARD_WORKERS, ns_workers: int = SHARD_WORKERS_MQ,
                    ns_speed: float = 1.0) -> str:
     """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2, ns_speed:
     shard.py NAMESPACE_SPEED) shards 1..4 with free GitHub-hosted ubuntu-latest (-j 2) overflow shards
-    5..20 so all shards finish at the same wall-clock time. The timings are ubuntu-latest seconds, so a
-    hosted shard's speed is 1."""
+    5..24 so all shards finish at about the same wall-clock time. The timings are ubuntu-latest seconds; a hosted
+    shard beside Namespace ones counts HOSTED_MACHINE_MARGIN times as long, as its machine may be a slow one."""
     if hybrid and k <= MCP_NAMESPACE_SHARDS:
         return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
-    return f"{k}:{workers}"
+    return f"{k}:{workers}" + (f":speed={HOSTED_MACHINE_MARGIN}" if hybrid else "")
+
+
+def hybrid_shard_cost(k: int) -> float:
+    """What 1-based shard k of the hybrid pool must save the lane to be worth adding (shard_count setup_for)."""
+    return NAMESPACE_SHARD_SETUP_SECONDS if k <= MCP_NAMESPACE_SHARDS else HOSTED_SHARD_MIN_SAVE_SECONDS
 
 
 def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Path, cap: int,
                 workers: int = SHARD_WORKERS, *, shard_spec=None, setup_for=None) -> int:
     """The fewest shards that no more shards (up to cap) beat by more than the setup the added ones
-    cost (SHARD_SETUP_SECONDS on Namespace, HOSTED_SHARD_SETUP_SECONDS on ubuntu-latest): past that a
+    cost (setup_for; without it, SHARD_SETUP_SECONDS each): past that a
     shard costs a runner more than it saves the lane, and once the longest chunk sets the length it
     saves nothing."""
     chunks = shard.make_chunks(tests, times, CHUNK_SECONDS, tests_dir)
@@ -448,9 +463,9 @@ def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: in
     times = shard.load_timings(paths)
     if hybrid:
         spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers, ns_speed=shard.NAMESPACE_SPEED)
-        cost_fn = lambda k: SHARD_SETUP_SECONDS if k <= MCP_NAMESPACE_SHARDS else HOSTED_SHARD_MIN_SAVE_SECONDS
+        cost_fn = hybrid_shard_cost
     elif hosted_only:
-        spec_fn = lambda k: mcp_shard_spec(k, hosted_only=True, workers=workers)
+        spec_fn = lambda k: mcp_shard_spec(k, workers=workers)
         cost_fn = lambda _k: HOSTED_SHARD_MIN_SAVE_SECONDS
     else:
         spec_fn = None
@@ -1769,7 +1784,7 @@ def namespace_eligible(job: str, trigger: str, event: str = "") -> bool:
     """Jobs routed to Namespace when NAMESPACE_RUNNERS is on: lint and website stay on free
     ubuntu-latest (no ccache benefit); advisory/schedule MCP shards stay on free ubuntu-latest;
     PR/merge_group/full MCP shards use a hybrid pool: shards 1..MCP_NAMESPACE_SHARDS on Namespace
-    8x16 (-j 2) and overflow shards 5..20 on free GitHub-hosted ubuntu-latest (-j 2)."""
+    8x16 (-j 2) and overflow shards 5..24 on free GitHub-hosted ubuntu-latest (-j 2)."""
     if job in HOSTED_PREFERRED_JOBS:
         return False
     if job.startswith("mcp-"):
