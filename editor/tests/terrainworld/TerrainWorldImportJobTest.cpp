@@ -175,6 +175,64 @@ TEST_F(TerrainWorldImportJobTest, UndoRedoByteIdentical) {
     EXPECT_EQ(importFolderFiles(folder), theirs);
 }
 
+// A stroke on the imported tiles and the import undone (and redone) at once, before the stroke's undo is saved
+TEST_F(TerrainWorldImportJobTest, UndoRightAfterAStrokesUndo) {
+    const MapId height{MapKind::Height, 0};
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    const int m = live->lattice().heightOrigin();
+    const auto shown = [&]() {
+        std::vector<float> value(1, -1.0f);
+        EXPECT_TRUE(live->store().read(height, TexelRect{m + 20, m + 20, 1, 1}, value));
+        return value[0];
+    };
+    const float flat = shown();
+    const auto before = importFolderFiles(folder);
+    bool called = false;
+    startTerrainWorldImport(project.get(), scene->id, world, plan(), [&](const TerrainWorldImportResult& r) {
+        EXPECT_TRUE(r.ok) << r.error;
+        called = true;
+    });
+    ASSERT_TRUE(host.runUntil(called));
+    const auto imported = importFolderFiles(folder);
+    ASSERT_NE(imported, before);
+    ASSERT_NE(shown(), flat);
+    {
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
+        OverlayMapStore overlay(store);
+        ASSERT_TRUE(overlay.write(height, TexelRect{m + 20, m + 20, 2, 2}, std::vector<float>(4, 0.9f)).ok);
+        auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, world, world, overlay, false);
+        overlay.discard();
+        ASSERT_TRUE(history()->addCommandNoMerge(step));
+    }
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(history()->undo());
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty()) << "the import's own undo passes for another program's change";
+    EXPECT_EQ(importFolderFiles(folder), before);
+    EXPECT_EQ(shown(), flat) << "the World shows the imported heights";
+
+    ASSERT_TRUE(history()->redo());
+    EXPECT_EQ(importFolderFiles(folder), imported);
+
+    // another program's change between the two undos is one: nothing is written over it, and the question comes
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    ASSERT_TRUE(history()->undo());
+    const std::string tile = "tiles/0_0.jtile";
+    auto theirs = importFolderFiles(folder);
+    theirs[tile] = before.at(tile);
+    jasperengine::test::TestTempDir::write(folder / tile, theirs[tile]);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_NE(history()->lastRefusal().find("0_0.jtile"), std::string::npos) << history()->lastRefusal();
+    EXPECT_FALSE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), std::set<fs::path>{(folder / tile).lexically_normal()});
+    EXPECT_EQ(importFolderFiles(folder), theirs);
+    EditedAssetFiles::get().clear();
+}
+
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
 // the whole lattice, in one undo step; and an op without a shape is about the tiles there are
 TEST_F(TerrainWorldImportJobTest, EditTerrainMakesAMapOfTheWorlds) {

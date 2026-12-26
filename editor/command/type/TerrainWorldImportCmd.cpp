@@ -81,12 +81,14 @@ TerrainWorldRuntime* editor::TerrainWorldImportCmd::runtime(std::string& error) 
 
 bool editor::TerrainWorldImportCmd::put(TerrainWorldRuntime& world, bool after, std::string& error) {
     auto* source = dynamic_cast<EditorWorldSource*>(&world.source());
+    // (each tile is replaced whole: what a stroke undone a moment ago left of it unsaved goes too, or it would
+    // stay over the file and pass for another program's change of it)
     auto write = [&](size_t i, bool side, std::string& why) {
         const terraincore::TileCoord tile = tiles[i];
         if (!side && !existed[i]) {
             if (!removeTileFile(folder, tile, why)) return false;
             if (source) source->noteTile(tile);
-            world.fileChanged(tile, false);
+            world.dropEdits(tile, false);
             return true;
         }
         std::string bytes;
@@ -97,7 +99,7 @@ bool editor::TerrainWorldImportCmd::put(TerrainWorldRuntime& world, bool after, 
         }
         if (!writeTileBytes(folder, tile, bytes, why)) return false;
         if (source) source->noteTile(tile);
-        world.fileChanged(tile, true);
+        world.dropEdits(tile, true);
         return true;
     };
     for (size_t i = 0; i < tiles.size(); i++) {
