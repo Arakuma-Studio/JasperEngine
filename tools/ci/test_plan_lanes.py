@@ -532,8 +532,11 @@ class Rules(unittest.TestCase):
         self.assertIn("unit_run_editor=false", lines)
         # the unit lane's matrix: one job per planned test binary (parallel shards run inside one VM)
         self.assertIn('unit_jobs=[{"job":"core","suite":"core","part":"","other":""}]', lines)
-        # the htmlui lane's matrix: one job (HTMLUI_PARALLEL=4 runs shards inside one VM)
-        self.assertIn('htmlui_jobs=[{"job":"htmlui","shard":""}]', lines)
+        # the htmlui lane's matrix: one job when the filter leaves the performance suites out
+        self.assertIn('htmlui_jobs=[{"job":"htmlui","shard":""}]',
+                      pl.github_output(dict(doc, htmlui_filter="Foo.*"), r["unit_run"]).splitlines())
+        self.assertIn('htmlui_jobs=[{"job":"htmlui-1","shard":"tests"},{"job":"htmlui-2","shard":"perf-1/2"},'
+                      '{"job":"htmlui-3","shard":"perf-2/2"}]', lines)
         # the asan lane's matrix: one job per planned test binary
         self.assertIn('asan_jobs=[{"job":"core","suite":"core"}]', lines)
         self.assertIn("asan_filter_core=Foo.*:*/Foo.*:Foo/*.*", lines)
@@ -900,10 +903,27 @@ class Rules(unittest.TestCase):
         self.assertEqual(waits, {"caches", "report", "check"})
 
     def test_htmlui_jobs(self):
-        # Intra-runner parallel GTest (HTMLUI_PARALLEL=4) runs inside one VM
-        self.assertEqual(pl.htmlui_job_names(True), ["htmlui"])
-        self.assertEqual(pl.htmlui_job_names(True, split=False), ["htmlui"])
-        self.assertEqual(pl.htmlui_job_names(False), [])
+        # the performance tests, which run one at a time, in two jobs beside the others' when the filter holds
+        # both big suites ("": every test)
+        perf = [f"{s}.*:*/{s}.*:{s}/*.*" for s in pl.HTMLUI_PERF_SUITES]
+        split = [{"job": "htmlui-1", "shard": "tests"}, {"job": "htmlui-2", "shard": "perf-1/2"},
+                 {"job": "htmlui-3", "shard": "perf-2/2"}]
+        for flt in ("", ":".join(["Foo.*:*/Foo.*:Foo/*.*", *perf])):
+            self.assertEqual(pl.htmlui_jobs(flt), split, flt)
+            self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui-1", "htmlui-2", "htmlui-3"])
+        # a pull request of those suites alone: no job for the other tests, which would have none and fail
+        for flt in (":".join(perf), ":".join([*perf, "FooPerf.*:*/FooPerf.*:FooPerf/*.*"])):
+            self.assertEqual(pl.htmlui_jobs(flt), [{"job": "htmlui-1", "shard": "perf-1/2"}, {"job": "htmlui-2", "shard": "perf-2/2"}], flt)
+        # else one job, so no job is left without a test (Check fails one); a push builds in one
+        for flt in ("Foo.*:*/Foo.*:Foo/*.*", perf[0], f"Foo.*:{perf[1]}"):
+            self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui"], flt)
+        self.assertEqual(pl.htmlui_job_names(True, "", split=False), ["htmlui"])
+        self.assertEqual(pl.htmlui_job_names(False, ""), [])
+        # the suites are real, and ones the script isolates
+        build = (HERE.parent / "build.sh").read_text()
+        self.assertIn("HTMLUI_PERF_FILTER='*Perf*.*:", build)
+        recorded = json.loads((HERE / "unit-timings.json").read_text())["htmlui"]
+        self.assertTrue(all("Perf" in s and s in recorded for s in pl.HTMLUI_PERF_SUITES))
 
     def test_asan_jobs(self):
         # one job per test binary: in one job the cold core build, its tests and the editor's build left
@@ -1243,7 +1263,7 @@ class Routing(unittest.TestCase):
         r = decide("merge_group", plan(["engine/core/Foo.cpp", "engine/platform/apple/Renderer.mm"], unit="all",
                                        mcp=["test_a.py"]))
         doc = dict(r, unit_jobs=pl.unit_job_names(r["unit_run"]), asan_jobs=pl.asan_job_names(r["asan_run"]),
-                   htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"]), mcp=dict(r["mcp"], shards=["1", "2"]))
+                   htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"], "Foo.*"), mcp=dict(r["mcp"], shards=["1", "2"]))
         jobs = pl.planned_jobs(doc)
         self.assertEqual(set(jobs), {"lint", "linux", "linux-project", "htmlui", "smoke", "web", "android", "unit-core",
                                      "unit-editor", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
@@ -1880,7 +1900,7 @@ class Shards(unittest.TestCase):
     def test_hybrid_pool_uses_namespace_8x16_then_hosted_overflow(self):
         tests = [f"test_f{i}.py::test_x" for i in range(60)]
         times = {t: 300.0 for t in tests}
-        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True)
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
         cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
         n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS,
                            shard_spec=spec_fn, setup_for=cost_fn)
@@ -1888,9 +1908,32 @@ class Shards(unittest.TestCase):
         self.assertGreater(n, pl.MCP_NAMESPACE_SHARDS)
         self.assertLessEqual(n, pl.MAX_PLANNED_SHARDS)
         # 2 editors: at 4 each test took 1.5x as long on 8 vCPU, and the lane waits on its longest chunk
-        self.assertEqual(spec_fn(1), "1:2")
-        self.assertEqual(spec_fn(4), "4:2")
-        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MCP_SPEED}")
+        self.assertEqual(spec_fn(1), f"1:2:speed={self.shard.NAMESPACE_SPEED}")
+        self.assertEqual(spec_fn(4), f"4:2:speed={self.shard.NAMESPACE_SPEED}")
+        # (the timings are ubuntu-latest seconds)
+        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}")
+
+    def test_the_longest_file_goes_to_the_fast_pool_and_the_shards_end_together(self):
+        # measured 2026-12-25/26: a 710 s file on a hosted shard set the lane's length (18 min) in each of 14
+        # runs, while the Namespace shards, 2.5 times as fast, ended first: the plan had them the other way round
+        tests = ["test_long.py::test_x"] + [f"test_f{i}.py::test_x" for i in range(150)]
+        times = {t: 100.0 for t in tests} | {tests[0]: 710.0}
+        shards = [self.shard.parse_shard(pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED))
+                  for k in range(1, pl.MAX_PLANNED_SHARDS + 1)]
+        chunks = self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests)
+        self.shard.assign(chunks, shards)
+        long = next(c for c in chunks if c.file == "test_long.py")
+        self.assertLessEqual(int(long.shard), pl.MCP_NAMESPACE_SHARDS)
+        ends = [max(s.finish) for s in shards]
+        self.assertLess(max(ends), 1.4 * min(ends))
+        # nor does it end the count early: counted at its ubuntu-latest time the plan stopped at 7 shards, twice
+        # as long as all of them take
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
+        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS, shard_spec=spec_fn, setup_for=cost_fn)
+        planned = [self.shard.parse_shard(spec_fn(k)) for k in range(1, n + 1)]
+        self.shard.assign(self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests), planned)
+        self.assertLess(max(max(s.finish) for s in planned), 1.4 * max(ends), n)
 
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)
@@ -2084,7 +2127,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(doc["mcp"]["shards"], ["1"])
         # what check_gate and the report expect a report from (intra-runner parallel shards inside 1 VM per binary)
         self.assertEqual(doc["unit_jobs"], ["core", "editor"])
-        self.assertEqual(doc["htmlui_jobs"], ["htmlui"])
+        self.assertEqual(doc["htmlui_jobs"], ["htmlui-1", "htmlui-2", "htmlui-3"])
         self.assertEqual(doc["asan_jobs"], ["core", "editor"])
 
     def test_fuller_runs_carry_the_pr_selection_as_their_shadow(self):

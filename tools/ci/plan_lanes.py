@@ -117,7 +117,6 @@ PLATFORM_LANES = ("linux", "linux-project", "web", "android", "windows", "macos"
 # 44735818671, 44745111854, 44753600317, 44764139781, 44799402546
 SHARD_SETUP_SECONDS = 240.0
 HOSTED_SHARD_MIN_SAVE_SECONDS = 25.0  # free ubuntu-latest shards run in parallel (~74s setup); worth adding while cutting >=25s wall time
-HOSTED_MCP_SPEED = 1.6      # ubuntu-latest per-worker time relative to Namespace 4x8/8x16 (ci-timings.json)
 SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu-latest runner
 # Namespace 8x16 MCP shards run -j 2: at -j 4 each test took ~1.5x as long (4 editors on 8 vCPU; queue runs
 # 50047852296 at -j 2 and 50146986895 at -j 4, the hosted shards' 1.06x as the control), and the lane waits on
@@ -132,10 +131,13 @@ MAX_SHARDS = 256            # a workflow's matrix limit: full and nightly take a
 FILTER_LIMIT = 60000        # a longer --gtest_filter runs everything instead (an argument's size)
 # Intra-runner parallel GTest execution (tools/ci/unit_split.py run, UNIT_PARALLEL=4 / HTMLUI_PARALLEL=4)
 # runs 4 balanced shards inside one 8x16 VM instead of splitting across 2 VMs (which doubled Namespace Linux
-# vCPU demand and queue wait). Keep UNIT_PARTS / HTMLUI_PARTS at 1; unit_split.py objects/pack/wait stay
+# vCPU demand and queue wait). Keep UNIT_PARTS at 1; unit_split.py objects/pack/wait stay
 # available if a multi-runner split is ever needed again.
 UNIT_PARTS = {"core": 1, "editor": 1}
-HTMLUI_PARTS = 1
+# The HTML UI performance tests each need a machine to themselves, so on the other tests' machine they ran after
+# them: 13 to 17 of the job's 25 min (8 runs of 2026-12-24/26). When both of these suites are planned (nearly all
+# of that time) the performance tests get two jobs of their own beside the others'
+HTMLUI_PERF_SUITES = ("EffectPerfTest", "HtmlUIRenderPerf")
 # Minimum seconds between consecutive advisory dispatches from push runs (3 hours); ci.yml's 4-hour cron
 # catches up any commits that landed during a throttled window so no commit is ever missed.
 ADVISORY_MIN_INTERVAL = 10800
@@ -372,16 +374,13 @@ def list_tests(root: Path, files: list[str]) -> tuple[list[str] | None, str]:
 
 def mcp_shard_spec(k: int, *, hybrid: bool = False, hosted_only: bool = False,
                    workers: int = SHARD_WORKERS, ns_workers: int = SHARD_WORKERS_MQ,
-                   ns_speed: float = 1.0, hosted_speed: float = HOSTED_MCP_SPEED) -> str:
-    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2) shards 1..4
-    with free GitHub-hosted ubuntu-latest (-j 2, speed=1.6) overflow shards 5..20 so all shards finish
-    at the same wall-clock time."""
-    if hybrid:
-        if k <= MCP_NAMESPACE_SHARDS:
-            return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
-        return f"{k}:{workers}:speed={hosted_speed}"
-    if hosted_only:
-        return f"{k}:{workers}:speed={hosted_speed}"
+                   ns_speed: float = 1.0) -> str:
+    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2, ns_speed:
+    shard.py NAMESPACE_SPEED) shards 1..4 with free GitHub-hosted ubuntu-latest (-j 2) overflow shards
+    5..20 so all shards finish at the same wall-clock time. The timings are ubuntu-latest seconds, so a
+    hosted shard's speed is 1."""
+    if hybrid and k <= MCP_NAMESPACE_SHARDS:
+        return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
     return f"{k}:{workers}"
 
 
@@ -400,14 +399,16 @@ def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Pat
         # (past this many the longest chunk alone is the length)
         upper = max(1, min(cap, math.ceil(total / (workers * max(longest, 1.0))) + 1))
     else:
-        # heterogeneous capacities: stop once cumulative effective workers can run total within longest
+        # heterogeneous capacities: stop once cumulative effective workers can run total within longest, which
+        # takes its time on the fastest shard (shard.assign gives it that one)
         cap_sum = 0.0
         upper = 1
+        fastest = min(shard.parse_shard(spec_fn(k)).speed for k in range(1, max(1, cap) + 1))
         for k in range(1, max(1, cap) + 1):
             s = shard.parse_shard(spec_fn(k))
             cap_sum += s.workers / max(s.speed, 0.01)
             upper = k
-            if cap_sum * max(longest, 1.0) >= total:
+            if cap_sum * max(longest * fastest, 1.0) >= total:
                 upper = min(cap, k + 1)
                 break
 
@@ -446,7 +447,7 @@ def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: in
                                        if p and p.is_file()])
     times = shard.load_timings(paths)
     if hybrid:
-        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers)
+        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers, ns_speed=shard.NAMESPACE_SPEED)
         cost_fn = lambda k: SHARD_SETUP_SECONDS if k <= MCP_NAMESPACE_SHARDS else HOSTED_SHARD_MIN_SAVE_SECONDS
     elif hosted_only:
         spec_fn = lambda k: mcp_shard_spec(k, hosted_only=True, workers=workers)
@@ -1637,8 +1638,8 @@ def namespace_labels(job: str, os_: str, commit: str = "main"):
     gh-readonly-queue/main/pr-<N>-<sha>, which no allow-commit-from label can name, so none; a job without
     one commits, PR 621's probe), and never when commit is "" (route), for a nightly job that reads a CI
     lane's (NIGHTLY_CI_CACHE), nor for a unit part but the first (UNIT_PARTS), which compiles half the
-    objects and runs no ccache-save: the first part's trim holds both halves; nor for an htmlui part
-    but the first (HTMLUI_PARTS), which builds what the first does."""
+    objects and runs no ccache-save: the first part's trim holds both halves; nor for an htmlui job
+    but the first (htmlui_jobs), which builds what the first does."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
     tag = NIGHTLY_CI_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE + RELEASE_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
     if not tag:
@@ -1900,15 +1901,21 @@ def unit_job_names(unit_run: dict, split: bool = True) -> list[str]:
     return [j["job"] for j in unit_jobs(unit_run, split)]
 
 
-def htmlui_jobs(split: bool = True) -> list[dict]:
-    """The htmlui lane's matrix: shard K/N of its tests a job (HTMLUI_PARTS), or one job (a push)."""
-    if not split or HTMLUI_PARTS == 1:
+def htmlui_jobs(flt: str, split: bool = True) -> list[dict]:
+    """The htmlui lane's matrix (shard: tools/build.sh HTMLUI_SHARD): the tests but the performance ones, and
+    those in two halves, side by side when the filter ("": every test) holds both HTMLUI_PERF_SUITES (only the
+    halves when it holds nothing else); else, and on a push, one job."""
+    planned = flt.split(":")
+    if not split or (flt and not all(f"{s}.*" in planned for s in HTMLUI_PERF_SUITES)):
         return [{"job": "htmlui", "shard": ""}]
-    return [{"job": f"htmlui-{k}", "shard": f"{k}/{HTMLUI_PARTS}"} for k in range(1, HTMLUI_PARTS + 1)]
+    shards = ["perf-1/2", "perf-2/2"]
+    if any("Perf" not in p for p in planned):  # the script's *Perf*.*: else the tests' job would have no test
+        shards.insert(0, "tests")
+    return [{"job": f"htmlui-{k}", "shard": shard} for k, shard in enumerate(shards, 1)]
 
 
-def htmlui_job_names(run: bool, split: bool = True) -> list[str]:
-    return [j["job"] for j in htmlui_jobs(split)] if run else []
+def htmlui_job_names(run: bool, flt: str, split: bool = True) -> list[str]:
+    return [j["job"] for j in htmlui_jobs(flt, split)] if run else []
 
 
 def asan_jobs(asan_run: dict) -> list[dict]:
@@ -1943,8 +1950,8 @@ def github_output(doc: dict, unit_run: dict) -> str:
               f"asan_filter_core={doc['asan_filter']['core']}",
               f"asan_filter_editor={doc['asan_filter']['editor']}",
               f"htmlui_filter={doc['htmlui_filter']}",
-              # the htmlui lane's matrix: its shards, side by side (one job on a push)
-              f"htmlui_jobs={json.dumps(htmlui_jobs(doc.get('event') != 'push'), separators=(',', ':'))}",
+              # the htmlui lane's matrix: the performance tests beside the others (one job on a push)
+              f"htmlui_jobs={json.dumps(htmlui_jobs(doc['htmlui_filter'], doc.get('event') != 'push'), separators=(',', ':'))}",
               f"mcp_shards={json.dumps(doc['mcp']['shards'], separators=(',', ':'))}",
               # the windows lane's matrix: its legs (windows_legs)
               f"windows_parts={json.dumps(doc.get('windows_parts', []), separators=(',', ':'))}",
@@ -2140,7 +2147,7 @@ def main(argv: list[str]) -> int:
                "asan_run": result["asan_run"], "asan_filter": result["asan_filter"],
                "asan_jobs": asan_job_names(planned_asan_run(result["lanes"], result["asan_run"])),
                "htmlui_filter": result["htmlui_filter"],
-               "htmlui_jobs": htmlui_job_names(result["lanes"]["htmlui"]["run"], args.event != "push"),
+               "htmlui_jobs": htmlui_job_names(result["lanes"]["htmlui"]["run"], result["htmlui_filter"], args.event != "push"),
                "windows_parts": windows_legs(args.event, plan, result, windows_inputs(
                    root, plan["files"] if plan else [], definition(plan, WINDOWS_JOB), (plan or {}).get("base") or base),
                    args.full_selection, force if args.trigger == "workflow_dispatch" else (),

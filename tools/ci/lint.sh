@@ -62,6 +62,7 @@ check cmake -P tools/tests/check_toolchain_floor.cmake
 check cmake -P tools/tests/cxx-standard-check/run.cmake
 check cmake -P tools/tests/enginelib-fingerprint/run.cmake
 check cmake -P tools/tests/embedded-file-list/run.cmake
+check cmake -P tools/tests/box2d-simd/run.cmake
 # data safety (docs/data-safety.md)
 check python3 tools/check_raw_writes.py --self-test
 check python3 tools/check_raw_writes.py

@@ -342,7 +342,8 @@ void ShortcutsWindow::show() {
             }
             ImGui::SetItemTooltip("Every command back to its default shortcut");
         }
-        textfit::wrappedDisabled(catalog.isMac() ? "Cmd is the Command key." : "Shortcuts follow the keyboard layout's letters.");
+        textfit::wrappedDisabled(catalog.isMac() ? "Cmd is the Command key. Fly Through uses physical key positions." :
+                                  "Command shortcuts follow the keyboard layout's letters. Fly Through uses physical key positions.");
 
         if (listed) {
             ImGui::BeginChild("##ShortcutGroups", ImVec2(Theme::dpi(150.0f), 0.0f), ImGuiChildFlags_Borders);

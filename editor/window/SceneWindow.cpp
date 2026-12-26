@@ -2545,29 +2545,34 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 const SceneCameraSettings& cameraSettings = sceneProject->viewState.camera;
                 sceneRender3D->getUILayer()->showSpeedGauge(cameraSettings.speed, cameraSettings.speedMin, cameraSettings.speedMax);
 
-                const bool flying = ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_A) ||
-                                    ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_E) || ImGui::IsKeyDown(ImGuiKey_Q);
+                const bool forward = Backend::isPhysicalKeyDown(ImGuiKey_W);
+                const bool backward = Backend::isPhysicalKeyDown(ImGuiKey_S);
+                const bool left = Backend::isPhysicalKeyDown(ImGuiKey_A);
+                const bool right = Backend::isPhysicalKeyDown(ImGuiKey_D);
+                const bool up = Backend::isPhysicalKeyDown(ImGuiKey_E);
+                const bool down = Backend::isPhysicalKeyDown(ImGuiKey_Q);
+                const bool flying = forward || backward || left || right || up || down;
                 // Speed is per second, with the delta clamped so a stall cannot jump; Shift
                 // multiplies it and Camera Acceleration ramps it up
                 float finalSpeed = 1.2f * viewController->flySpeed(*sceneProject, flying, ImGui::IsKeyDown(ImGuiMod_Shift), io.DeltaTime) *
                                    distanceScaleFactor * std::min(io.DeltaTime, 0.1f);
 
-                if (ImGui::IsKeyDown(ImGuiKey_W)) {
+                if (forward) {
                     camera->slideForward(finalSpeed);
                 }
-                if (ImGui::IsKeyDown(ImGuiKey_S)) {
+                if (backward) {
                     camera->slideForward(-finalSpeed);
                 }
-                if (ImGui::IsKeyDown(ImGuiKey_A)) {
+                if (left) {
                     camera->slide(-finalSpeed);
                 }
-                if (ImGui::IsKeyDown(ImGuiKey_D)) {
+                if (right) {
                     camera->slide(finalSpeed);
                 }
-                if (ImGui::IsKeyDown(ImGuiKey_E)) {
+                if (up) {
                     camera->slideUp(finalSpeed);
                 }
-                if (ImGui::IsKeyDown(ImGuiKey_Q)) {
+                if (down) {
                     camera->slideUp(-finalSpeed);
                 }
 
