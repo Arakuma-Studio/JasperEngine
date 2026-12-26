@@ -11,6 +11,7 @@
 #include "pool/TextureDataPool.h"
 #include "voxel/VoxelGeneration.h"
 #include "voxel/VoxelGenerationTask.h"
+#include "voxel/VoxelVolumeOps.h"
 
 #include <gtest/gtest.h>
 
@@ -218,8 +219,65 @@ TEST_F(VoxelGenerate, CancelAfterThePollKeepsItsUndoStep) {
     EXPECT_TRUE(result.ok) << result.error << ": " << result.message;
     EXPECT_NE(hash(), hashBefore) << "the caves are not the solid ground they replaced";
     ASSERT_EQ(history->position(), stepsBefore + 1) << "the applied generation has no undo step";
+    const uint64_t generated = hash();
+    const std::string generator = voxel::generatorToJson(asset->generator);
     EXPECT_TRUE(history->undo());
     EXPECT_EQ(hash(), hashBefore);
+    EXPECT_TRUE(history->redo());
+    EXPECT_EQ(hash(), generated);
+    EXPECT_EQ(voxel::generatorToJson(asset->generator), generator) << "what the file says its base is";
+}
+
+// The steps of a content another program's file replaced go with it: undone, they would write the old
+// blocks over the new ones
+TEST_F(VoxelGenerate, StepsGoWhenTheFileIsReadAgain) {
+    addVolume();
+    system->finishPendingWork();
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    ASSERT_NE(history, nullptr);
+    history->clear();
+    const std::string theirs = jasperengine::test::TestTempDir::read(assetFile());
+
+    editor::test::QueuedEditorHost host;
+    editor::test::HostScope scope(host);
+    VoxelGenerationTask task;
+    VoxelGenerateRequest request;
+    request.source = "preset";
+    request.preset = "caves";
+    request.seed = 3;
+    std::string error;
+    ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
+    ASSERT_TRUE(host.waitForTask());
+    VoxelGenerateResult result;
+    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_EQ(history->entries().size(), 1u);
+    ASSERT_TRUE(saveVoxelAsset(*asset, &error)) << error;
+
+    jasperengine::test::TestTempDir::write(assetFile(), theirs);
+    ASSERT_TRUE(reloadVoxelVolumeFile(*project, assetPath));
+    system->update(0.0);
+    asset = system->getAsset(owner);
+    ASSERT_NE(asset, nullptr);
+    const uint64_t read = hash();
+    EXPECT_TRUE(history->entries().empty());
+    history->undo();
+    EXPECT_EQ(hash(), read);
+    EXPECT_FALSE(asset->dirty);
+
+    // Apply to Voxel Size, a step of two commands: the Scale's stays, the volume's has nothing to act on
+    sceneProject->scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
+    ASSERT_TRUE(applyScaleToVoxelSize(project.get(), sceneProject->id, owner, &error)) << error;
+    system->update(0.0);
+    ASSERT_EQ(history->entries().size(), 1u);
+    ASSERT_TRUE(reloadVoxelVolumeFile(*project, assetPath));
+    system->update(0.0);
+    asset = system->getAsset(owner);
+    ASSERT_NE(asset, nullptr);
+    history->undo();
+    system->update(0.0);
+    EXPECT_EQ(system->getAsset(owner), asset) << "the step put its own bytes over what was read";
+    EXPECT_FALSE(system->getAsset(owner)->dirty);
 }
 
 }  // namespace VoxelGenerationTest_cpp

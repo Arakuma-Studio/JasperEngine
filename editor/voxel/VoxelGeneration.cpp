@@ -435,7 +435,11 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
     if (data.request.dryRun) return out;
     voxel::Store& target = *data.asset->store;
     voxel::Store& source = *data.working;
+    const std::shared_ptr<const voxel::BaseSource> base = data.bake ? voxel::makeEmptyBase() : data.base;
     if (undo) {
+        undo->asset = data.asset;
+        undo->newGenerator = data.generator;
+        undo->newBase = base;
         undo->oldGenerator = data.asset->generator;
         undo->oldBase = target.base();
     }
@@ -457,7 +461,7 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
             }
         }
     }
-    target.replaceBase(data.bake ? voxel::makeEmptyBase() : data.base);
+    target.replaceBase(base);
     target.bumpVersion();
     data.asset->generator = data.generator;
     data.asset->baseResolved = true;
@@ -473,13 +477,11 @@ void VoxelGeneration::applyUndo(Scene* scene, Entity owner, const VoxelGenerateU
     std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>();
     if (!system) return;
     std::shared_ptr<VoxelAsset> asset = system->getAsset(owner);
-    if (!asset || !asset->store) return;
+    if (!asset || !asset->store || asset != undo.asset) return;
     voxel::Store& target = *asset->store;
     for (const voxel::SlotChange& change : undo.slots) target.applySlot(change.key, undoing ? change.before : change.after);
-    if (undoing) {
-        target.replaceBase(undo.oldBase);
-        asset->generator = undo.oldGenerator;
-    }
+    target.replaceBase(undoing ? undo.oldBase : undo.newBase);
+    asset->generator = undoing ? undo.oldGenerator : undo.newGenerator;
     target.bumpVersion();
     asset->dirty = true;
     const voxel::Int3 dim = target.desc().dimensions;

@@ -101,6 +101,8 @@ namespace jasperengine{
         // From bytes already in hand (tests, MCP create). keep may be null when the caller owns them.
         static std::shared_ptr<VoxelAsset> fromBytes(const std::string& path, std::shared_ptr<const std::vector<uint8_t>> bytes);
         static std::shared_ptr<VoxelAsset> create(const std::string& path, const voxel::VolumeDesc& desc, const voxel::GeneratorDesc& generator, int slotCount);
+        // The next acquire of its path gives this one: a content an undo step kept, back
+        static void put(const std::shared_ptr<VoxelAsset>& asset);
         // Forgets the path: the next acquire reads the file again (S05's external change)
         static void forget(const std::string& path);
         static void setBaseResolver(VoxelBaseResolver resolver);

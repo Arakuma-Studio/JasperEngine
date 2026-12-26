@@ -15,6 +15,7 @@
 #include "io/watch/FileWatchService.h"
 #include "util/FileUtils.h"
 #include "voxel/VoxelFile.h"
+#include "voxel/VoxelGenerationTask.h"
 
 #include <span>
 #include <sstream>
@@ -255,7 +256,7 @@ bool editor::reloadVoxelVolumeFile(Project& project, const std::string& assetPat
         if (CommandHistory* history = CommandHandle::find(sceneProject->id)) {
             dropped += history->dropSteps([&previous](Command& command) {
                 VoxelEditCmd* edit = dynamic_cast<VoxelEditCmd*>(&command);
-                return edit && edit->asset() == previous;
+                return (edit && edit->asset() == previous) || isVoxelGenerateStepOf(command, previous);
             });
         }
     }
