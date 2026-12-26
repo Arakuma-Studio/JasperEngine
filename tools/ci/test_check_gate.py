@@ -124,6 +124,21 @@ class GateTest(unittest.TestCase):
         self.assertEqual(status, 1, out)
         self.assertRegex(out, r"(?m)^players\s+skipped\s+FAIL: not in lanes\.json")
 
+    def test_the_sample_project_gates(self):
+        # linux-project, the half of linux no job waits for: only Check sees it fail
+        p = plan()
+        p["lanes"]["linux-project"] = dict(p["lanes"]["linux"])
+        self.assertEqual(self.gate(needs_for(p), p, reports_for(p), "unit asan htmlui mcp smoke")[0], 0)
+        for result, verdict in (("failure", "FAIL"), ("cancelled", "FAIL: cancelled"),
+                                ("skipped", "FAIL: skipped, but the plan needed it")):
+            for event in ("pull_request", "merge_group"):
+                q = dict(p, event=event)
+                status, out = self.gate(needs_for(q, **{"linux-project": result}), q, reports_for(q), "unit asan htmlui mcp smoke")
+                self.assertEqual(status, 1, (event, out))
+                self.assertRegex(out, rf"(?m)^linux-project\s+{result}\s+{verdict}$")
+        q = dict(p, lanes=dict(p["lanes"], **{"linux-project": {"run": False, "why": "not needed"}}))
+        self.assertEqual(self.gate(needs_for(q), q, reports_for(q), "unit asan htmlui mcp smoke")[0], 0)
+
     def test_windows_compile_is_part_of_the_windows_lane(self):
         # its own job (the editor leg's install), not a lane of lanes.json: planned with windows
         p = plan(off=("windows",))
