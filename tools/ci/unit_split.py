@@ -6,6 +6,12 @@
         sorted and dealt round-robin, so every job of the same configure gets the same parts; and
         DIR/unit-part.ninja to build them with: build.ninja without the libraries and executables CMake
         makes compiles and custom commands wait for (order-only), which would link everything first
+    python3 tools/ci/unit_split.py ahead --build-dir DIR --first TARGET --target TARGET [--jobs J] [--chunk N]
+            [--ninja NINJA]
+        compiles TARGET's objects from the last one to the first, those --first does not need before all
+        others, N at a time (default 128), with DIR/unit-part.ninja: beside a job that builds the same tree
+        the usual way round and shares a ccache remote storage, the two meet in the middle and each finds
+        the rest there. Stops at the first error, which the other job reports
     python3 tools/ci/unit_split.py args --binary BIN --shard K/N|tests|perf-K/N [--perf FILTER]
             [--timings JSON] [-- TEST_ARGS...]
         TEST_ARGS with --gtest_filter narrowed to shard K of N of the tests it selects: whole suites,
@@ -69,7 +75,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parents[1]
 
-OUTPUT_RE = re.compile(r"(?:^|\s)-o\s+(\S+\.o)(?=\s|$)")
+OUTPUT_RE = re.compile(r"(?:^|\s)(?:-o\s+(\S+\.o)|/Fo(\S+\.obj))(?=\s|$)")   # GCC and Clang, MSVC
 SUITE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_/]*)\.(?:\s+#.*)?$")
 TEST_RE = re.compile(r"^  ([A-Za-z_][A-Za-z0-9_/]*)(?:\s+#.*)?$")
 # ccache's own files, not cached objects
@@ -93,14 +99,31 @@ def parse_part(text: str) -> tuple[int, int]:
 
 def compile_objects(commands: str) -> list[str]:
     """The object files the compile steps of `ninja -t commands` write (not the PCH, links or generators)."""
-    out = set()
+    return sorted(build_order(commands))
+
+
+def build_order(commands: str) -> list[str]:
+    """compile_objects in the order `ninja -t commands` prints the steps in, what a step needs before it."""
+    out: dict[str, None] = {}
     for line in commands.splitlines():
         if " -c " not in line:
             continue
         m = OUTPUT_RE.search(line)
         if m:
-            out.add(m.group(1))
-    return sorted(out)
+            out[m.group(1) or m.group(2)] = None
+    return list(out)
+
+
+def ahead_order(first: str, target: str) -> list[str]:
+    """The objects of target from the last to the first of a build that makes first's before the others."""
+    early = build_order(first)
+    return [*early, *(o for o in build_order(target) if o not in set(early))][::-1]
+
+
+def write_part_ninja(build: Path) -> None:
+    tmp = build / "unit-part.ninja.tmp"
+    tmp.write_text(part_ninja((build / "build.ninja").read_text()))
+    os.replace(tmp, build / "unit-part.ninja")
 
 
 def part_ninja(build_ninja: str) -> str:
@@ -638,6 +661,13 @@ def main(argv: list[str]) -> int:
     a.add_argument("--perf", default="", help="the performance tests' patterns (tests, perf-K/N)")
     a.add_argument("--timings", type=Path, help="recorded seconds per suite (tools/ci/unit-timings.json)")
     a.add_argument("test_args", nargs="*")
+    ah = sub.add_parser("ahead")
+    ah.add_argument("--build-dir", required=True)
+    ah.add_argument("--first", required=True, help="the target whose objects the other job compiles first")
+    ah.add_argument("--target", required=True)
+    ah.add_argument("--jobs", type=int, default=0, help="ninja's -j (0: its default)")
+    ah.add_argument("--chunk", type=int, default=128)
+    ah.add_argument("--ninja", default="ninja")
     rn = sub.add_parser("run")
     rn.add_argument("--binary", required=True)
     rn.add_argument("--result-prefix", required=True)
@@ -691,13 +721,28 @@ def main(argv: list[str]) -> int:
             if not objects:
                 print(f"unit_split: {args.target} in {args.build_dir} has no compile step", file=sys.stderr)
                 return 1
-            build = Path(args.build_dir)
-            tmp = build / "unit-part.ninja.tmp"
-            tmp.write_text(part_ninja((build / "build.ninja").read_text()))
-            os.replace(tmp, build / "unit-part.ninja")
+            write_part_ninja(Path(args.build_dir))
             print("\n".join(take_part(objects, k, n)))
             print(f"unit_split: part {k}/{n} of {args.target}: {len(take_part(objects, k, n))} of {len(objects)} objects",
                   file=sys.stderr)
+            return 0
+        if args.cmd == "ahead":
+            commands = [subprocess.run([args.ninja, "-C", args.build_dir, "-t", "commands", t], capture_output=True, text=True, check=True).stdout
+                        for t in (args.first, args.target)]
+            objects = ahead_order(*commands)
+            if not objects:
+                print(f"unit_split: {args.target} in {args.build_dir} has no compile step", file=sys.stderr)
+                return 1
+            write_part_ninja(Path(args.build_dir))
+            for done in range(0, len(objects), args.chunk):
+                started = time.time()
+                r = subprocess.run([args.ninja, "-C", args.build_dir, "-f", "unit-part.ninja", "--quiet",
+                                    *(["-j", str(args.jobs)] if args.jobs else []), *objects[done:done + args.chunk]])
+                if r.returncode != 0:
+                    print(f"unit_split: stopped after {done} of {len(objects)} objects: ninja exited {r.returncode}", file=sys.stderr)
+                    return 1
+                print(f"unit_split: {min(done + args.chunk, len(objects))}/{len(objects)} objects, the last "
+                      f"{len(objects[done:done + args.chunk])} in {time.time() - started:.0f} s", flush=True)
             return 0
         if args.cmd == "args":
             rest, base = split_filter(args.test_args)
