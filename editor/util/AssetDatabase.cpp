@@ -1746,6 +1746,10 @@ std::vector<std::string> editor::AssetDatabase::waitingIdentities() const {
         const auto known = byPath.find(k);
         if (known != byPath.end() && known->second.guid == item.guid) paths.push_back(known->second.path);
     }
+    for (const auto& [k, item] : metasWaiting) {
+        const auto known = byPath.find(k);
+        if (known != byPath.end()) paths.push_back(AssetTypes::metaPathFor(known->second.path).generic_string());
+    }
     std::sort(paths.begin(), paths.end());
     return paths;
 }
@@ -1826,8 +1830,21 @@ bool editor::AssetDatabase::refreshSubAssets(Entry& entry, const Entry* previous
 
     // §6.4: match by key, then an unmatched old entry to an unmatched new one of the same
     // kind at the same index; what stays unmatched is dropped
-    const std::vector<SubAsset> old = previous ? previous->subAssets : entry.subAssets;
-    const std::vector<size_t> oldIndices = previous ? previous->subAssetIndices : entry.subAssetIndices;
+    // The entry's own win: its meta may have been read again. `previous` has the ones it lacks, and each one's index
+    std::vector<SubAsset> old = entry.subAssets;
+    std::vector<size_t> oldIndices = entry.subAssetIndices;
+    oldIndices.resize(old.size(), SIZE_MAX);
+    for (size_t p = 0; previous && p < previous->subAssets.size(); p++) {
+        const SubAsset& had = previous->subAssets[p];
+        const size_t index = p < previous->subAssetIndices.size() ? previous->subAssetIndices[p] : SIZE_MAX;
+        const auto own = std::find_if(old.begin(), old.end(), [&](const SubAsset& sub) { return sub.key == had.key || sub.guid == had.guid; });
+        if (own == old.end()) {
+            old.push_back(had);
+            oldIndices.push_back(index);
+        } else if (size_t& known = oldIndices[static_cast<size_t>(own - old.begin())]; known == SIZE_MAX) {
+            known = index;
+        }
+    }
     std::vector<bool> oldUsed(old.size(), false);
     std::vector<SubAsset> fresh;
     std::vector<size_t> freshIndices;
@@ -2997,7 +3014,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             continue;
         }
         forgetWaiting(k);
-        if (!fileSame || dueMetas.count(k)) {
+        if (!fileSame || metasWaiting.count(k)) {
             if (refreshSubAssets(updated, &known)) {
                 writeSettledMeta(updated);
                 if (sidecar) statFile(AssetTypes::metaPathFor(relative).generic_string(), updated.metaWriteTime, updated.metaSize);

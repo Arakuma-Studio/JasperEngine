@@ -328,7 +328,7 @@ namespace jasperengine::editor {
         static bool keptStill(const std::filesystem::path& file, Stillness& known);
         // A file waiting that long has to be looked at again: the next refresh writes its GUID
         bool identitiesDue() const;
-        // The files whose GUID is in memory only until they keep still (project-relative)
+        // The files whose GUID, or a .meta's sub-assets, are in memory only until they keep still (project-relative)
         std::vector<std::string> waitingIdentities() const;
         // The asset at `path` is one of them, and its file is not what it was when last looked at
         bool changedWhileWaiting(const std::filesystem::path& path) const;
@@ -542,7 +542,7 @@ namespace jasperengine::editor {
         // `unsettled` (a yielded in-file identity that adoptFileIdentity could not read): the next
         // refresh reads the file again once it changes, or at once when it parses by now
         void forgetStampOfUnsettled(Entry& entry, bool unsettled) const;
-        // Sub-assets of a model file matched against the ones it had (§6.4)
+        // Sub-assets of a model file matched against the entry's own, then the ones `previous` had (§6.4)
         bool refreshSubAssets(Entry& entry, const Entry* previous) const;
 
         // Tracked files and metas below a path (the path itself when it is a file), relative

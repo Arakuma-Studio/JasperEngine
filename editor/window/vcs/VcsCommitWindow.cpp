@@ -318,7 +318,7 @@ void VcsCommitWindow::commit(bool saveFirst) {
     project->getAssetDatabase().writeMissingMetas();
     // and a file that arrived a moment ago is committed with its GUID
     for (const std::string& file : project->settleAssetIdentities(std::chrono::seconds(3))) {
-        Out::warning("%s is still being written by another program: the commit may record it without its GUID", file.c_str());
+        Out::warning("%s is still being written by another program: the commit may record it without its GUIDs", file.c_str());
     }
     VcsService& service = project->getVcs();
     std::vector<RepoPath> keys;
