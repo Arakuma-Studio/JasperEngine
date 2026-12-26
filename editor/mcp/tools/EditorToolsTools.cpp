@@ -158,7 +158,8 @@ void recordGameTool(const CallPtr& call) {
     }
     recorder::Settings settings = ctx.app().getRecorderWindow().settings();
     const std::string format = args.value("format", std::string("png"));
-    settings.kind = format == "png" ? recorder::Kind::ImageSequence : recorder::Kind::Movie;
+    settings.kind = format == "png" || format == "exr" ? recorder::Kind::ImageSequence : recorder::Kind::Movie;
+    settings.imageFormat = format == "exr" ? recorder::ImageFormat::Exr : recorder::ImageFormat::Png;
     settings.format = format == "mov" ? recorder::Format::Mov : recorder::Format::Mp4;
     const std::string quality = args.value("quality", std::string("high"));
     settings.quality = quality == "low" ? recorder::Quality::Low : (quality == "medium" ? recorder::Quality::Medium : recorder::Quality::High);
@@ -295,6 +296,11 @@ void recordGameTool(const CallPtr& call) {
         }
         if (result.ok) {
             std::string message = "Recorded " + std::to_string(result.frames) + " frames to " + output + ".";
+            if (!result.leftOut.empty()) {
+                message += " Not in the EXR files: ";
+                for (size_t i = 0; i < result.leftOut.size(); i++) message += (i ? "; " : "") + result.leftOut[i];
+                message += ".";
+            }
             if (!result.requested.empty()) {
                 // in the text and `next`: a pipeline reading the name it asked for would read the old take
                 const std::string requested = FileUtils::pathToGenericUtf8(result.requested);
@@ -884,17 +890,17 @@ void registerEditorToolsTools(McpRegistry& registry) {
         tool.name = "record_game";
         tool.title = "Record Game";
         tool.description =
-            "The Recorder as a job: enters Play when needed and records the Game view from start_frame at a fixed fps "
-            "to a PNG sequence or an MP4 (H.264) / MOV (ProRes). cancel_job stops and finalises. "
+            "A job: enters Play when needed and records the Game view from start_frame at a fixed fps "
+            "to a PNG or EXR (linear HDR, no post-processing) sequence, an MP4 (H.264) or a MOV (ProRes). cancel_job stops and finalises. "
             "input: replays a .input.json, a new session per run; shots: only its shot steps.";
         tool.inputSchema = object({
-            {"frames", integer("Frames to record.", 1, 100000)},
+            {"frames", integer("", 1, 100000)},
             {"seconds", number("Or game seconds (frames = seconds x fps).")},
             {"start_frame", withDefault(integer("Frame 0: Play's first.", 0, 1000000), 0)},
             {"fps", withDefault(integer("", 1, 240), 30)},
             {"width", integer("", 16, 8192)},
             {"height", integer("", 16, 8192)},
-            {"format", withDefault(stringEnum("", {"png", "mp4", "mov", "shots"}), "png")},
+            {"format", withDefault(stringEnum("", {"png", "exr", "mp4", "mov", "shots"}), "png")},
             {"input", string("")},
             {"resolutions", array(Json{{"type", "string"}}, "A run per WxH.")},
             {"quality", withDefault(stringEnum("", {"low", "medium", "high"}), "high")},
@@ -902,7 +908,7 @@ void registerEditorToolsTools(McpRegistry& registry) {
             {"constant_quality", integer("mp4: CRF/CQ.", 1, recorder::kMaxConstantQuality)},
             {"chroma", withDefault(stringEnum("", {"420", "444"}), "420")},
             {"audio", withDefault(boolean("Movies; from Play's start."), false)},
-            {"output", string("png: a folder; movie: a file.")},
+            {"output", string("Movie: a file; else a folder.")},
             {"exit_play", withDefault(boolean(""), true)},
             {"overwrite", withDefault(boolean(""), false)},
             {"shadows_debug_view", withDefault(stringEnum("", {"none", "shadow_factor", "cascades"}), "none")},

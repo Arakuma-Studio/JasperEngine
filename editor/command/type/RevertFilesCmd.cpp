@@ -9,6 +9,7 @@
 #include "reload/HotReloadService.h"
 #include "vcs/VcsService.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -28,6 +29,21 @@ namespace {
         content << in.rdbuf();
         out = content.str();
         return static_cast<bool>(in) || in.eof();
+    }
+
+    // Whether the file holds the copy's bytes, a block of each in memory
+    bool holdsCopy(const fs::path& path, const fs::path& copy) {
+        std::error_code ec;
+        const auto size = fs::file_size(path, ec);
+        if (ec || size != fs::file_size(copy, ec) || ec) return false;
+        std::ifstream a(path, std::ios::binary), b(copy, std::ios::binary);
+        std::vector<char> blockA(1 << 16), blockB(1 << 16);
+        while (a && b) {
+            a.read(blockA.data(), static_cast<std::streamsize>(blockA.size()));
+            b.read(blockB.data(), static_cast<std::streamsize>(blockB.size()));
+            if (a.gcount() != b.gcount() || !std::equal(blockA.begin(), blockA.begin() + a.gcount(), blockB.begin())) return false;
+        }
+        return a.eof() && b.eof();
     }
 
 }
@@ -133,6 +149,25 @@ bool editor::RevertFilesCmd::execute() {
 
 void editor::RevertFilesCmd::undo() {
     restore(false);
+}
+
+std::vector<editor::StepFile> editor::RevertFilesCmd::stepFiles(bool undo) const {
+    // (compared here: the copies are on disk because together they can be larger than the memory)
+    std::vector<StepFile> out;
+    if (firstRun) return out;
+    for (size_t i = 0; i < files.size(); i++) {
+        std::error_code ec;
+        if (!fs::is_regular_file(files[i].path, ec)) continue;
+        const bool left = undo ? files[i].after : files[i].before;
+        const bool next = undo ? files[i].before : files[i].after;
+        if (left && holdsCopy(files[i].path, copyPath(backupDir, undo, i))) continue;
+        if (next && holdsCopy(files[i].path, copyPath(backupDir, !undo, i))) continue;
+        StepFile file;
+        file.path = files[i].path;
+        file.changed = true;
+        out.push_back(std::move(file));
+    }
+    return out;
 }
 
 std::string editor::RevertFilesCmd::describe() const {

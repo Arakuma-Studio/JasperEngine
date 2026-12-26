@@ -5532,7 +5532,7 @@ No parameters.
 
 Group: `editor_tools` (listed once `tool_groups` enables it, callable either way). Hints: open-world
 
-The Recorder as a job: enters Play when needed and records the Game view from start_frame at a fixed fps to a PNG sequence or an MP4 (H.264) / MOV (ProRes). cancel_job stops and finalises. input: replays a .input.json, a new session per run; shots: only its shot steps.
+A job: enters Play when needed and records the Game view from start_frame at a fixed fps to a PNG or EXR (linear HDR, no post-processing) sequence, an MP4 (H.264) or a MOV (ProRes). cancel_job stops and finalises. input: replays a .input.json, a new session per run; shots: only its shot steps.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -5541,12 +5541,12 @@ The Recorder as a job: enters Play when needed and records the Game view from st
 | `constant_quality` | integer (1..51) |  | mp4: CRF/CQ. |
 | `encoder` | string |  | mp4: e.g. h264_nvenc (GPU). Default: `"auto"`. |
 | `exit_play` | boolean |  | Default: `true`. |
-| `format` | `"png"` \| `"mp4"` \| `"mov"` \| `"shots"` |  | Default: `"png"`. |
+| `format` | `"png"` \| `"exr"` \| `"mp4"` \| `"mov"` \| `"shots"` |  | Default: `"png"`. |
 | `fps` | integer (1..240) |  | Default: `30`. |
-| `frames` | integer (1..100000) |  | Frames to record. |
+| `frames` | integer (1..100000) |  |  |
 | `height` | integer (16..8192) |  |  |
 | `input` | string |  |  |
-| `output` | string |  | png: a folder; movie: a file. |
+| `output` | string |  | Movie: a file; else a folder. |
 | `overwrite` | boolean |  |  |
 | `owner` | string |  |  |
 | `quality` | `"low"` \| `"medium"` \| `"high"` |  | Default: `"high"`. |

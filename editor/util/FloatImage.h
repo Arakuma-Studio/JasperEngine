@@ -37,6 +37,8 @@
 //   FLOAT, ZIP compression, scanline, increasing Y, data window = the image. The overload with
 //   ExrWriteOptions picks the pixel type (also UINT: values rounded and clamped to 0..2^32-1),
 //   the compression and tiles (tests and later tools).
+// - encodeExrHalfRgb: an EXR of three planes of halves, kept as they are (R G B, HALF, ZIP,
+//   scanline), into `bytes`: the Recorder's frames, with no float copy between.
 // - Errors: false with a sentence in *error naming the file (missing file, unknown format,
 //   truncated/corrupt data with tinyexr's or stb's reason, unsupported EXR feature); `out` is then
 //   empty. Paths are UTF-8.
@@ -77,6 +79,7 @@ namespace jasperengine::editor {
 
     bool writeExr(const std::string& path, const FloatImage& image, bool half, std::string* error);
     bool writeExr(const std::string& path, const FloatImage& image, const ExrWriteOptions& options, std::string* error);
+    bool encodeExrHalfRgb(const uint16_t* red, const uint16_t* green, const uint16_t* blue, int width, int height, std::string& bytes, std::string* error);
 
 } // namespace jasperengine::editor
 

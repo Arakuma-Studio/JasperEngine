@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "command/CommandHandle.h"
+#include "command/UndoPrompt.h"
 #include "external/IconsFontAwesome6.h"
 #include "Theme.h"
 #include "util/Responsive.h"
@@ -128,7 +129,7 @@ void UndoHistoryWindow::drawToolbar(uint32_t sceneId) {
     ImGui::BeginDisabled(!UndoTimeline::canUndo(sceneId));
     if (ImGui::Button(ICON_FA_ARROW_LEFT "##UndoHistoryBack")) {
         std::string why;
-        status = UndoTimeline::undo(sceneId, &why) ? std::string() : why;
+        status = UndoPrompt::undo(sceneId, &why) ? std::string() : why;
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", UndoTimeline::undoLabel(sceneId).c_str());
@@ -136,7 +137,7 @@ void UndoHistoryWindow::drawToolbar(uint32_t sceneId) {
     ImGui::BeginDisabled(!UndoTimeline::canRedo(sceneId));
     if (ImGui::Button(ICON_FA_ARROW_RIGHT "##UndoHistoryForward")) {
         std::string why;
-        status = UndoTimeline::redo(sceneId, &why) ? std::string() : why;
+        status = UndoPrompt::redo(sceneId, &why) ? std::string() : why;
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", UndoTimeline::redoLabel(sceneId).c_str());
@@ -306,5 +307,5 @@ void UndoHistoryWindow::drawFooter(uint32_t sceneId, bool wraps) {
 
 void UndoHistoryWindow::jump(uint32_t sceneId, uint64_t entryId) {
     std::string why;
-    status = UndoTimeline::jumpTo(sceneId, entryId, &why) ? std::string() : why;
+    status = UndoPrompt::jumpTo(sceneId, entryId, &why) ? std::string() : why;
 }

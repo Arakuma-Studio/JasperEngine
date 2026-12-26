@@ -461,6 +461,8 @@ namespace jasperengine::editor::mcp {
         bool affectsStructure() const override { return true; }
         // its steps' files and refusals (Command::touchedPaths; a step's own canUndo / canRedo)
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        std::vector<const Command*> parts() const override;
         std::string undoRefusal() const override;
         std::string redoRefusal() const override;
         std::string failure() const override { return !redoFailure.empty() ? redoFailure : error ? *error : std::string(); }

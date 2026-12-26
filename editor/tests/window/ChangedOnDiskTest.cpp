@@ -178,6 +178,10 @@ TEST_F(ChangedOnDisk, AParticleEffectIsReadAgain) {
     EXPECT_FLOAT_EQ(particles::ParticleEffectLibrary::get("smoke.particles").document->duration, 7.0f) << "the editor shows their effect now";
     EXPECT_TRUE(history()->addCommand(new ParticleEffectAssetCmd(project.get(), "smoke.particles", write(7.0f), write(2.0f))));
     EXPECT_EQ(dir.read(file), write(2.0f));
+    // nor does an undo write over it (#1640)
+    dir.write(file, write(9.0f));
+    EXPECT_FALSE(history()->undo());
+    EXPECT_EQ(dir.read(file), write(9.0f)) << "their effect was written over";
 }
 
 TEST_F(ChangedOnDisk, AnInputActionsEditGoesOnTheNewFile) {

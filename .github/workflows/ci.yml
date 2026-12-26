@@ -115,6 +115,7 @@ jobs:
       full: ${{ steps.plan.outputs.full }}
       run_lint: ${{ steps.plan.outputs.run_lint }}
       run_linux: ${{ steps.plan.outputs.run_linux }}
+      run_linux-project: ${{ steps.plan.outputs.run_linux-project }}
       run_unit: ${{ steps.plan.outputs.run_unit }}
       run_asan: ${{ steps.plan.outputs.run_asan }}
       run_htmlui: ${{ steps.plan.outputs.run_htmlui }}
@@ -311,7 +312,12 @@ jobs:
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      # a whole tree is 270 MB in about 10 s, but now and then GitHub sends one over 9 to 26 min: git gives up on
+      # a download under 1 MB/s for 30 s, and the action fetches again (up to 3 times)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: &checkout-guard
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000000
+          GIT_HTTP_LOW_SPEED_TIME: 30
 
       # downloads go through tools/ci/retry.sh: a one-off network failure is not a red lane
       - name: Install actionlint
@@ -345,11 +351,12 @@ jobs:
       contents: read
       actions: write  # ccache-save deletes the lane's older entry as soon as it saved the new one (push)
     env:
-      JASPER_CI_REPRO: WERROR=1 tools/build.sh linux
+      JASPER_CI_REPRO: SKIP_ENGINE=1 WERROR=1 tools/build.sh linux
     steps:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 30
@@ -364,10 +371,9 @@ jobs:
           volume-max-size: 4.0G
           toolchain: ${{ steps.image.outputs.tag }}
 
-      - name: Build the editor and the engine sample project
-        env:
-          SKIP_ENGINE_FLAG: ${{ env.ADVISORY_STAGE == 'true' && 'SKIP_ENGINE=1 ' || '' }}
-        run: tools/ci/logged.sh linux-build "${SKIP_ENGINE_FLAG}WERROR=1 tools/build.sh linux"
+      # (the engine sample project is linux-project's: the lanes that take the install do not wait for its link)
+      - name: Build the editor
+        run: tools/ci/logged.sh linux-build 'SKIP_ENGINE=1 WERROR=1 tools/build.sh linux'
 
       - name: Warnings
         if: always()
@@ -415,12 +421,6 @@ jobs:
           uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/mcp/tool_budget.py
           --check tools/mcp/budget.json'
 
-      - name: Cooked-texture runtime size (S14 R21, native Release)
-        if: env.MAIN_STAGE != 'true'
-        run: >-
-          tools/ci/logged.sh linux-texture-runtime-size 'python3 tools/textures/runtime_size.py
-          --binary build/linux/engine/jasperengine-project --json build/test-results/texture-runtime-size.json'
-
       # in the editor tree just built (build/linux/editor); main's push builds them for the cache only; advisory skips
       - name: HTML UI editor tests
         if: env.ADVISORY_STAGE != 'true'
@@ -438,6 +438,67 @@ jobs:
         if: always()
         with:
           lane: linux
+          status: ${{ job.status }}
+
+  # The engine sample project (engine/project), optimized as a game's player is: its link alone is about 2 min of
+  # one core, which mcp, smoke and prebuilt-enginelib-linux waited for while it was a step of linux. Planned with
+  # linux (tools/ci/plan_lanes.py); the advisory run builds only the editor.
+  linux-project:
+    name: linux-project
+    needs: changes
+    if: needs.changes.outputs.run_linux-project == 'true'
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['linux-project'] || 'ubuntu-latest' }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      actions: write  # ccache-save deletes the lane's older entry as soon as it saved the new one (push)
+    env:
+      JASPER_CI_REPRO: SKIP_EDITOR=1 WERROR=1 tools/build.sh linux
+    steps:
+      - name: Start
+        run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
+      - uses: ./.github/actions/free-disk
+        with:
+          need: 30
+      - uses: ./.github/actions/image
+        id: image
+        with:
+          target: linux
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: project-linux
+          max-size: 0.4G
+          volume-max-size: 2.0G
+          toolchain: ${{ steps.image.outputs.tag }}
+
+      - name: Build the engine sample project
+        run: tools/ci/logged.sh linux-project-build 'SKIP_EDITOR=1 WERROR=1 tools/build.sh linux'
+
+      - name: Warnings
+        if: always()
+        run: |
+          if [[ -f build/test-results/linux-project-build.log ]]; then
+              python3 tools/ci/warning-summary.py build/test-results/linux-project-build.log >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Cooked-texture runtime size (S14 R21, native Release)
+        if: env.MAIN_STAGE != 'true'
+        run: >-
+          tools/ci/logged.sh linux-texture-runtime-size 'python3 tools/textures/runtime_size.py
+          --binary build/linux/engine/jasperengine-project --json build/test-results/texture-runtime-size.json'
+
+      - uses: ./.github/actions/ccache-save
+        if: always()
+        with:
+          lane: project-linux
+          prune: 'true'
+          status: ${{ job.status }}
+      - uses: ./.github/actions/report
+        if: always()
+        with:
+          lane: linux-project
           status: ${{ job.status }}
 
   # ----------------------------------------------------------------- Unit ---
@@ -475,6 +536,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 60
@@ -663,6 +725,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 80
@@ -742,6 +805,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 30
@@ -828,6 +892,7 @@ jobs:
       # the tested commit's parents too: test_docs.py's title golden ledger compares the merge commit
       # with its first parent, the base (tools/titleart/check_golden_ledger.py)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
         with:
           fetch-depth: 2
       - uses: ./.github/actions/free-disk
@@ -896,6 +961,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 55
@@ -1000,6 +1066,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 35
@@ -1083,6 +1150,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 65
@@ -1174,6 +1242,7 @@ jobs:
       - name: LF checkout
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       # a second try when the first fails: on a cache miss the action downloads the installer, and its
       # HEAD check of the URL has no retry of its own
       - uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1.8.2
@@ -1302,6 +1371,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       # NASM: dav1d's x86-64 asm (the x86_64 slices of universal and simulator builds); Subversion:
       # the version control tests' svn and svnadmin (the Linux image has them); ccache: ccache-restore's.
       # One brew call: 10 s against 19 s for one each (Namespace 8x14, NS probe run 46478579543). `brew update`
@@ -1369,6 +1439,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       # dav1d's x86-64 asm: the simulator build has an x86_64 slice
       - name: NASM
         run: command -v nasm > /dev/null || tools/ci/retry.sh brew install nasm
@@ -1413,6 +1484,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 40
@@ -1473,6 +1545,7 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: ./.github/actions/free-disk
         with:
           need: 45
@@ -1635,6 +1708,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
@@ -1658,7 +1732,7 @@ jobs:
   # a lane: Check skips it.
   caches:
     name: caches
-    needs: [linux, unit, asan, htmlui, smoke, web, android, windows, macos, linux-clang, prebuilt-enginelib-linux]
+    needs: [linux, linux-project, unit, asan, htmlui, smoke, web, android, windows, macos, linux-clang, prebuilt-enginelib-linux]
     if: always() && github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1669,7 +1743,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for prefix in gradle- ccache-linux- ccache-web- ccache-android- ccache-windows-editor- \
+          for prefix in gradle- ccache-linux- ccache-project-linux- ccache-web- ccache-android- ccache-windows-editor- \
                         ccache-windows-engine-glcore- ccache-windows-engine-d3d11- ccache-windows-engine-vulkan- \
                         ccache-windows-compile- ccache-macos- ccache-unit-core- ccache-unit-editor- ccache-asan-core- \
                         ccache-asan-editor- ccache-htmlui- ccache-smoke- ccache-linux-clang- ccache-prebuilt-enginelib-linux- \
@@ -1698,7 +1772,7 @@ jobs:
   # run's advisory-red issue. It needs Check, so it knows the verdict; Check does not need it.
   report:
     name: report
-    needs: [changes, lint, linux, unit, asan, htmlui, mcp, smoke, web, android, windows, macos, ios, linux-clang, prebuilt-enginelib-linux, website, check]
+    needs: [changes, lint, linux, linux-project, unit, asan, htmlui, mcp, smoke, web, android, windows, macos, ios, linux-clang, prebuilt-enginelib-linux, website, check]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -1714,7 +1788,7 @@ jobs:
       # each needed job's result only: toJSON(needs) carries the changes job's filters, over Linux's 128 KiB
       # limit on one environment string (MAX_ARG_STRLEN) when a plan selects every unit test (run 45088926257).
       # One entry per job of needs (tools/ci/test_check_gate.py WorkflowEnv)
-      NEEDS: ${{ format('{{"changes":"{0}","lint":"{1}","linux":"{2}","unit":"{3}","asan":"{4}","htmlui":"{5}","mcp":"{6}","smoke":"{7}","web":"{8}","android":"{9}","windows":"{10}","macos":"{11}","ios":"{12}","linux-clang":"{13}","prebuilt-enginelib-linux":"{14}","website":"{15}","check":"{16}"}}', needs.changes.result, needs.lint.result, needs.linux.result, needs.unit.result, needs.asan.result, needs.htmlui.result, needs.mcp.result, needs.smoke.result, needs.web.result, needs.android.result, needs.windows.result, needs.macos.result, needs.ios.result, needs.linux-clang.result, needs.prebuilt-enginelib-linux.result, needs.website.result, needs.check.result) }}
+      NEEDS: ${{ format('{{"changes":"{0}","lint":"{1}","linux":"{2}","linux-project":"{3}","unit":"{4}","asan":"{5}","htmlui":"{6}","mcp":"{7}","smoke":"{8}","web":"{9}","android":"{10}","windows":"{11}","macos":"{12}","ios":"{13}","linux-clang":"{14}","prebuilt-enginelib-linux":"{15}","website":"{16}","check":"{17}"}}', needs.changes.result, needs.lint.result, needs.linux.result, needs.linux-project.result, needs.unit.result, needs.asan.result, needs.htmlui.result, needs.mcp.result, needs.smoke.result, needs.web.result, needs.android.result, needs.windows.result, needs.macos.result, needs.ios.result, needs.linux-clang.result, needs.prebuilt-enginelib-linux.result, needs.website.result, needs.check.result) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1792,7 +1866,7 @@ jobs:
   # and count it (tools/ci/test_check_gate.py WorkflowEnv pins the set)
   check:
     name: Check
-    needs: [changes, lint, linux, unit, htmlui, mcp, web, android, windows, macos, ios, linux-clang, website]
+    needs: [changes, lint, linux, linux-project, unit, htmlui, mcp, web, android, windows, macos, ios, linux-clang, website]
     if: always()
     runs-on: ubuntu-slim
     timeout-minutes: 10
@@ -1814,7 +1888,7 @@ jobs:
       - name: Gate
         env:
           # each needed job's result only, as the report job's NEEDS
-          NEEDS: ${{ format('{{"changes":"{0}","lint":"{1}","linux":"{2}","unit":"{3}","htmlui":"{4}","mcp":"{5}","web":"{6}","android":"{7}","windows":"{8}","macos":"{9}","ios":"{10}","linux-clang":"{11}","website":"{12}"}}', needs.changes.result, needs.lint.result, needs.linux.result, needs.unit.result, needs.htmlui.result, needs.mcp.result, needs.web.result, needs.android.result, needs.windows.result, needs.macos.result, needs.ios.result, needs.linux-clang.result, needs.website.result) }}
+          NEEDS: ${{ format('{{"changes":"{0}","lint":"{1}","linux":"{2}","linux-project":"{3}","unit":"{4}","htmlui":"{5}","mcp":"{6}","web":"{7}","android":"{8}","windows":"{9}","macos":"{10}","ios":"{11}","linux-clang":"{12}","website":"{13}"}}', needs.changes.result, needs.lint.result, needs.linux.result, needs.linux-project.result, needs.unit.result, needs.htmlui.result, needs.mcp.result, needs.web.result, needs.android.result, needs.windows.result, needs.macos.result, needs.ios.result, needs.linux-clang.result, needs.website.result) }}
         run: |
           printf '%s\n' "$NEEDS" > needs.json
           python3 tools/ci/check_gate.py --needs needs.json --lanes plan/lanes.json --reports reports \

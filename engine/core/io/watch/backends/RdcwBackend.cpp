@@ -91,6 +91,7 @@ namespace jasperengine::watch {
 
     private:
         fs::path root;
+        fs::path longRoot;   // root with no 8.3 short name in it
         WatchSink* sink = nullptr;
         HANDLE directory = INVALID_HANDLE_VALUE;
         HANDLE stopEvent = nullptr;
@@ -114,6 +115,8 @@ namespace jasperengine::watch {
         bool hasPendingOldName = false;
         ULONGLONG pendingOldNameAt = 0;
 
+        // What a record names, below the root as it was opened
+        fs::path recordPath(const fs::path& relative) const;
         bool issueReadLocked();
         // Handles a completed read (if there is one) and issues the next; false: none completed
         bool completeLocked(std::vector<RawEvent>& events);
@@ -130,6 +133,7 @@ namespace jasperengine::watch {
 bool RdcwBackend::start(const fs::path& rootIn, WatchSink& sinkIn, std::string& error) {
     stop();
     root = rootIn.lexically_normal();
+    longRoot = longName(root);
     sink = &sinkIn;
     directory = CreateFileW(longPathForm(root).c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                             nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, nullptr);
@@ -238,6 +242,14 @@ bool RdcwBackend::completeLocked(std::vector<RawEvent>& events) {
     return true;
 }
 
+fs::path RdcwBackend::recordPath(const fs::path& relative) const {
+    if (relative.native().find(L'~') == std::wstring::npos) return (root / relative).lexically_normal();
+    // the long form of both, then the root's own name back: a root opened by a short name
+    // (C:\Users\RUNNER~1\...) would otherwise hold none of its changes
+    const fs::path path = (longRoot / relative).lexically_normal();
+    return (root / longName(path).lexically_relative(longRoot)).lexically_normal();
+}
+
 void RdcwBackend::parse(const BYTE* data, DWORD size, std::vector<RawEvent>& events) {
     const BYTE* const end = data + size;
     const BYTE* ptr = data;
@@ -251,7 +263,7 @@ void RdcwBackend::parse(const BYTE* data, DWORD size, std::vector<RawEvent>& eve
         if (ptr + recordSize > end) break;
 
         const std::wstring relative(info->FileName, nameBytes / sizeof(wchar_t));
-        const fs::path path = longName((root / fs::path(relative)).lexically_normal());
+        const fs::path path = recordPath(relative);
         const bool excluded = isExcludedPath(root, path);
         const bool probe = !probePath.empty() && path == probePath;
 

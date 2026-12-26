@@ -13,6 +13,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <system_error>
 #include <unordered_set>
 
@@ -79,6 +80,18 @@ std::vector<editor::Command::Touched> editor::WriteFilesCmd::touchedPaths(bool u
     }
     if (undo) {
         for (const fs::path& dir : createdDirs) out.push_back({dir, true});
+    }
+    return out;
+}
+
+std::vector<editor::StepFile> editor::WriteFilesCmd::stepFiles(bool undo) const {
+    std::vector<StepFile> out;
+    for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
+        // (the redo of a file with its kept meta is refused while anything has its name: execute)
+        if (!undo && !previous[i].createdMeta.empty()) continue;
+        const auto before = stepText(previous[i].content, previous[i].existed);
+        const auto after = stepText(items[i].content);
+        out.push_back({items[i].path, undo ? after : before, undo ? before : after});
     }
     return out;
 }
@@ -252,7 +265,7 @@ bool editor::WriteFilesCmd::execute() {
         }
         metasWritten = i + 1;
     }
-    if (afterChange) afterChange(paths());
+    runAfterChange(false);
     return true;
 }
 
@@ -271,7 +284,32 @@ void editor::WriteFilesCmd::undo() {
         }
     }
     removeCreatedDirs();
-    if (afterChange) afterChange(paths());
+    runAfterChange(true);
+}
+
+void editor::WriteFilesCmd::runAfterChange(bool undone) {
+    if (!afterChange) return;
+    struct Stamp {
+        std::uintmax_t size = 0;
+        fs::file_time_type time;
+        bool operator==(const Stamp&) const = default;
+    };
+    const auto stampOf = [](const fs::path& path) {
+        std::error_code noSize, noTime;
+        const Stamp stamp{fs::file_size(path, noSize), fs::last_write_time(path, noTime)};
+        return noSize || noTime ? std::optional<Stamp>() : std::optional<Stamp>(stamp);
+    };
+    std::vector<std::optional<Stamp>> written;
+    for (const Item& item : items) written.push_back(stampOf(item.path));
+    afterChange(paths());
+    // the import gives a clip or a prefab with no GUID one, in the file: that is this step's text
+    // too, not another program's change
+    for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
+        if (undone && !previous[i].existed) continue;
+        std::string content;
+        if (!written[i] || stampOf(items[i].path) == written[i] || !readWhole(items[i].path, content)) continue;
+        (undone ? previous[i].content : items[i].content) = std::move(content);
+    }
 }
 
 bool editor::WriteFilesCmd::mergeWith(Command* previousCommand) {

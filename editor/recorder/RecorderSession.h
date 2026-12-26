@@ -8,8 +8,9 @@
 // 1/fps (Engine::setFixedDeltatime, restored after), the Game view renders at exactly the output
 // size, VSync is off and every editor frame renders one game frame. Each game frame is read back
 // at the start of the next editor frame (what the frame drew, submitted on every backend) and
-// pushed into a queue of at most 8 frames: when it is full the main thread waits, so no frame is
-// ever dropped. PNG sequences are encoded on background jobs (stbi_write_png, level 3); movies
+// pushed into a queue of at most 8 frames (queueLimit): when it is full the main thread waits, so no frame is
+// ever dropped. PNG sequences are encoded on background jobs (stbi_write_png, level 3), and so are EXR ones,
+// read from the main camera's half-float scene (RenderSystem::getFloatScene); movies
 // stream raw RGBA frames to FFmpeg's stdin from a writer thread (ProcessStream). Audio, when asked
 // for, is mixed offline in step with the frames (SoLoud's null driver) into a WAV that a second
 // FFmpeg pass muxes in. The Recorder window and MCP's record_game drive this one session. The
@@ -41,9 +42,17 @@
 namespace jasperengine {
     class Framebuffer;
     class Scene;
+    class TextureRender;
 }
 
 namespace jasperengine::editor::recorder {
+
+    // The linear scene of a scene's main camera (RenderSystem::getFloatScene)
+    struct LinearScene {
+        std::string refusal;               // why it cannot be captured ("": it can)
+        TextureRender* texture = nullptr;  // null: not drawn so
+        std::vector<std::string> leftOut;  // what of the scene's view it leaves out
+    };
 
     // What the session needs of the editor (App)
     struct Host {
@@ -55,9 +64,12 @@ namespace jasperengine::editor::recorder {
         std::function<void()> resetUiDocuments;         // fresh Play: CSS starts at the recording's clock origin
         std::function<Framebuffer*()> gameFramebuffer;
         std::function<Scene*()> gameScene;                // the running game's (null when none)
+        std::function<Scene*()> sceneToPlay;              // the one startPlay plays
         std::function<bool(Scene*)> isEditScene;          // an open scene of the project (it outlives Play)
         std::function<void(int, int)> setGameRenderSize;  // 0, 0: the view's own
         std::function<void(int&, int&)> gameViewSize;
+        std::function<void(bool)> captureLinearScene;     // RenderSystem::setFloatSceneCapture
+        std::function<LinearScene(Scene&)> linearScene;
         std::function<std::string()> sceneName;
         std::function<std::filesystem::path()> projectPath;
         std::function<int()> maxTextureSize;
@@ -68,7 +80,7 @@ namespace jasperengine::editor::recorder {
     struct Result {
         bool ok = false;
         std::string error;                // what failed and why, and what was kept
-        std::string failedStep;           // audio, video, mux, png, publish, readback, loading ("": no write failed)
+        std::string failedStep;           // audio, video, mux, png, exr, publish, readback, loading ("": no write failed)
         std::filesystem::path partial;    // what was recorded before the failure, when it decodes
         int64_t partialFrames = 0;
         uint64_t estimatedBytes = 0;      // the free-space check at the start
@@ -77,7 +89,12 @@ namespace jasperengine::editor::recorder {
         int fps = 0;
         int width = 0;
         int height = 0;
-        std::string encoder;              // "png" for a sequence
+        std::string encoder;              // "png" or "exr" for a sequence
+        // an EXR take: what of the Game view its files leave out, and the pixels they could not
+        // store as drawn (LinearFrameStats), over all its frames
+        std::vector<std::string> leftOut;
+        uint64_t invalidPixels = 0;
+        uint64_t clampedPixels = 0;
         std::string scene;
         int take = 0;
         int64_t startFrame = 0;
@@ -260,6 +277,9 @@ namespace jasperengine::editor::recorder {
         bool drawnWithAllReady(const FrameMarks& before, const FrameMarks& after) const;
         void releaseHold();
         void checkHold(const FrameMarks& before);
+        // the frame drawn has the linear scene an EXR take reads, at the output size (true for the others)
+        bool linearSceneReady() const;
+        bool readLinearFrame(std::vector<uint8_t>& pixels);
         void recordFrame();
         void applyDebugView();
         void restoreDebugView();

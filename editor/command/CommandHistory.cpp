@@ -8,12 +8,15 @@
 #include "UndoTimeline.h"
 #include "Out.h"
 #include "util/BackgroundRelease.h"
+#include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <optional>
+#include <utility>
 
 using namespace jasperengine;
 
@@ -61,6 +64,23 @@ namespace {
         std::optional<editor::safewrite::Scope> scope;
     };
 
+    editor::CommandHistory::Answered& answeredNow(){
+        static editor::CommandHistory::Answered answer;
+        return answer;
+    }
+
+    bool isAnswered(uint64_t step){
+        const std::vector<uint64_t>& steps = answeredNow().steps;
+        return std::find(steps.begin(), steps.end(), step) != steps.end();
+    }
+
+    int quietChangedFiles = 0;
+
+    editor::CommandHistory::ChangedFiles& changedFilesNow(){
+        static editor::CommandHistory::ChangedFiles changed;
+        return changed;
+    }
+
     uint64_t changes = 0;
 
     void notifyChanged(){
@@ -75,6 +95,7 @@ namespace {
 std::function<void(size_t, bool)> editor::CommandHistory::onSceneModified = nullptr;
 std::function<void(size_t)> editor::CommandHistory::onUndoPastSave = nullptr;
 std::function<void(size_t)> editor::CommandHistory::beforeStep = nullptr;
+std::function<std::string(const std::filesystem::path&)> editor::CommandHistory::fileName = nullptr;
 std::function<bool(std::string&)> editor::CommandHistory::beforeMutation = nullptr;
 std::function<bool(size_t, editor::CommandHistory::Change)> editor::CommandHistory::beforeChange = nullptr;
 editor::CommandHistory::SelectionHooks editor::CommandHistory::selectionHooks;
@@ -600,7 +621,55 @@ bool editor::CommandHistory::insertCommand(Command* raw){
     return true;
 }
 
+const editor::CommandHistory::ChangedFiles& editor::CommandHistory::lastChangedFiles(){
+    return changedFilesNow();
+}
+
+editor::CommandHistory::AnsweredScope::AnsweredScope(Answered answer): previous(std::exchange(answeredNow(), std::move(answer))){
+}
+
+editor::CommandHistory::AnsweredScope::~AnsweredScope(){
+    answeredNow() = std::move(previous);
+}
+
+editor::CommandHistory::QuietChangedFiles::QuietChangedFiles(){
+    quietChangedFiles++;
+}
+
+editor::CommandHistory::QuietChangedFiles::~QuietChangedFiles(){
+    quietChangedFiles--;
+}
+
+bool editor::CommandHistory::changedFilesRefuse(const std::vector<const UndoEntry*>& steps, bool undoing){
+    changedFilesNow() = ChangedFiles();
+    std::vector<StepFile> files;
+    ChangedFiles changed;
+    for (const UndoEntry* step : steps){
+        if (isAnswered(step->info.id)) continue;
+        std::vector<StepFile> some = step->cmd->stepFiles(undoing);
+        files.insert(files.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
+        changed.steps.push_back(step->info.id);
+    }
+    if (files.empty()) return false;
+    changed.files = changedStepFiles(files);
+    if (changed.files.empty()) return false;
+    changed.undoing = undoing;
+    changed.name = steps.front()->name();
+    std::string names;
+    for (const std::filesystem::path& file : changed.files){
+        names += (names.empty() ? "\"" : ", \"") + (fileName ? fileName(file) : FileUtils::pathToGenericUtf8(file)) + "\"";
+    }
+    const bool one = changed.files.size() == 1;
+    refusal = names + " changed on disk after \"" + changed.name + "\": " + (undoing ? "undoing" : "redoing") + " it would lose " +
+              (one ? "that change" : "those changes") + ", so nothing was changed. Edit the file" + (one ? "" : "s") + " instead, or ask the user to " +
+              (undoing ? "undo" : "redo") + " it in the editor, which asks them first.";
+    changedFilesNow() = std::move(changed);
+    if (quietChangedFiles == 0) safewrite::warn(std::string(undoing ? "Undo" : "Redo") + " not applied: " + refusal);
+    return true;
+}
+
 bool editor::CommandHistory::undo(){
+    changedFilesNow() = ChangedFiles();
     refusal.clear();
     undoProblemText.clear();
     // a Physics Placement gesture still running is cancelled instead
@@ -628,6 +697,7 @@ bool editor::CommandHistory::undo(){
             return false;
         }
     }
+    if (changedFilesRefuse({&entry}, true)) return false;
     refusedSerial = 0;
     if (beforeStep){
         beforeStep(sceneId);
@@ -637,7 +707,8 @@ bool editor::CommandHistory::undo(){
     {
         Applying applying;
         StepScope scope(entry.cmd.get());
-        entry.cmd->undo();
+        const Command::LeaveFiles leave(answeredNow().leaveFiles && isAnswered(entry.info.id));
+        if (!entry.cmd->isLeft()) entry.cmd->undo();
     }
     // a file it could not put back after its check passed (a link planted since; a write the
     // write scope refused inside it): said
@@ -660,6 +731,7 @@ bool editor::CommandHistory::undo(){
 }
 
 bool editor::CommandHistory::redo(){
+    changedFilesNow() = ChangedFiles();
     refusal.clear();
     undoProblemText.clear();
     if (beforeChange && !beforeChange(sceneId, Change::Redo)){
@@ -683,6 +755,7 @@ bool editor::CommandHistory::redo(){
             return false;
         }
     }
+    if (changedFilesRefuse({&entry}, false)) return false;
     refusedSerial = 0;
     if (beforeStep){
         beforeStep(sceneId);
@@ -692,7 +765,8 @@ bool editor::CommandHistory::redo(){
     {
         Applying applying;
         StepScope scope(entry.cmd.get());
-        executed = entry.cmd->execute();
+        const Command::LeaveFiles leave(answeredNow().leaveFiles && isAnswered(entry.info.id));
+        executed = entry.cmd->isLeft() || entry.cmd->execute();
     }
     // a step that could not be done again and says why (its failure, or a write the write
     // scope refused in it) is not taken; one that just found nothing to do (the GameObjects it

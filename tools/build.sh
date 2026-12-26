@@ -31,7 +31,8 @@
 #
 # JASPERENGINE_EDITOR_VERSION (or JASPERENGINE_VERSION) stamps the build with that version instead of git describe.
 # BUILD_TYPE overrides the CMake build type (default Release; Debug for web; RelWithDebInfo for
-# unit-tests; Debug for every sanitizer build). SKIP_ENGINE=1 builds only the editor for linux.
+# unit-tests; Debug for every sanitizer build). SKIP_ENGINE=1 builds only the editor for linux,
+# SKIP_EDITOR=1 only the engine sample project.
 # JASPERENGINE_DEBUG_INFO=lines (CI) gives every tree line tables only where it has debug information.
 # JOBS caps build parallelism (default: as many compiles as the memory holds, tools/ci/build_jobs.py)
 # and, with CPUS (default: DOCKER_CPUS, else JOBS), the CPUs the container may use (docker --cpus),
@@ -530,7 +531,8 @@ linux)
     # (a sanitizer's reports need the symbols)
     INSTALL_STRIP="--strip"
     [[ -n "$SANITIZE_LIST" ]] && INSTALL_STRIP=""
-    run bash -euo pipefail -c "
+    [[ "${SKIP_ENGINE:-0}" == 1 && "${SKIP_EDITOR:-0}" == 1 ]] && { echo "SKIP_ENGINE and SKIP_EDITOR leave nothing to build" >&2; exit 1; }
+    if [[ "${SKIP_EDITOR:-0}" != 1 ]]; then run bash -euo pipefail -c "
         python3 tools/check-cxx-subset.py
         python3 tools/check-pollers.py
         python3 tools/check_event_clears.py
@@ -563,12 +565,13 @@ linux)
             exit 1
         fi
         fi
-        [[ '${SKIP_ENGINE:-0}' == 1 ]] && exit 0
+    "; fi
+    if [[ "${SKIP_ENGINE:-0}" != 1 ]]; then run bash -euo pipefail -c "
         cmake --preset engine-linux-release -S engine -B $OUT/$ENGINE_DIR -DCMAKE_BUILD_TYPE=$BT $OPTION_FLAGS \
             $ENGINE_WARNING_FLAGS $DEV_ENGINE_FLAGS $CCACHE_FLAGS
         cmake --build $OUT/$ENGINE_DIR --target $ENGINE_TARGET $JOBS_FLAG
         ccache --show-stats --verbose | grep -E 'Hits|Misses' || true
-    "
+    "; fi
     ;;
 web)
     BT="${BUILD_TYPE:-Debug}"

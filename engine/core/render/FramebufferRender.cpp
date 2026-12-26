@@ -33,9 +33,9 @@ bool FramebufferRender::createFramebuffer(TextureType textureType, int width, in
         return false;
 }
 
-bool FramebufferRender::createMultisampleFramebuffer(int width, int height, int samples){
+bool FramebufferRender::createMultisampleFramebuffer(int width, int height, int samples, bool halfFloat){
     if (Engine::isViewLoaded() && !isCreated())
-        return backend.createMultisampleFramebuffer(width, height, samples);
+        return backend.createMultisampleFramebuffer(width, height, samples, halfFloat);
     else
         return false;
 }

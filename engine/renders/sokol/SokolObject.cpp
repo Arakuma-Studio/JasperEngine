@@ -1565,6 +1565,16 @@ bool SokolObject::isStateReady(const PipelineState& state){
     return isCurrentRenderContext(context) && selectDynamicPipeline(state, pipeline);
 }
 
+bool SokolObject::floatTargets = false;
+
+namespace {
+    // the open pass draws into an RGBA16F colour
+    bool floatPass = false;
+    bool floatVariantFailed = false;
+    // by the pipeline it stands for; the pipeline itself where the pass takes it as it is
+    std::unordered_map<uint32_t, sg_pipeline> floatVariants;
+}
+
 bool SokolObject::beginDraw(const PipelineState& state){
     // (an object of a lost context: its ids may name other objects now)
     if (!isCurrentRenderContext(context))
@@ -1578,6 +1588,8 @@ bool SokolObject::beginDraw(const PipelineState& state){
         waitingDraws += drawWaiting ? 1 : 0;
         return false;
     }
+    if (floatPass && !toFloatTarget(pipeline))
+        return false;
 
     // (drawn directly: what a batch holds goes first)
     SokolDrawBatch::flush();
@@ -1600,6 +1612,62 @@ void SokolObject::setOverdraw(bool overdraw){
 #else
     (void)overdraw;
 #endif
+}
+
+void SokolObject::setFloatTargets(bool on){
+#ifdef JE_VIEW_DRAW_MODES
+    if (on == floatTargets)
+        return;
+    floatTargets = on;
+    floatPass = false;
+    floatVariantFailed = false;
+    for (const auto& [id, variant] : floatVariants){
+        if (variant.id != id)
+            SokolAsyncCreate::destroyPipeline(variant);
+    }
+    floatVariants.clear();
+#else
+    (void)on;
+#endif
+}
+
+void SokolObject::beginFloatPass(const sg_pass& pass){
+    const sg_view color = pass.attachments.colors[0];
+    floatPass = color.id != SG_INVALID_ID &&
+        sg_query_image_desc(sg_query_view_desc(color).color_attachment.image).pixel_format == SG_PIXELFORMAT_RGBA16F;
+}
+
+void SokolObject::endFloatPass(){
+    floatPass = false;
+}
+
+size_t SokolObject::getFloatVariantCount(){
+    return (size_t)std::count_if(floatVariants.begin(), floatVariants.end(), [](const auto& entry){ return entry.second.id != entry.first; });
+}
+
+bool SokolObject::hasFloatVariantFailed(){
+    return floatVariantFailed;
+}
+
+bool SokolObject::toFloatTarget(sg_pipeline& pipeline){
+    auto found = floatVariants.find(pipeline.id);
+    if (found == floatVariants.end()){
+        sg_pipeline variant = pipeline;
+        sg_pipeline_desc desc = sg_query_pipeline_desc(pipeline);
+        if (desc.colors[0].pixel_format == SG_PIXELFORMAT_RGBA8){
+            // made at once: the capture is offline, a frame may wait for it
+            desc.colors[0].pixel_format = SG_PIXELFORMAT_RGBA16F;
+            desc.label = "float-target-pipeline";
+            variant = sg_make_pipeline(desc);
+        }
+        found = floatVariants.emplace(pipeline.id, variant).first;
+    }
+    if (found->second.id == SG_INVALID_ID || sg_query_pipeline_state(found->second) != SG_RESOURCESTATE_VALID){
+        floatVariantFailed = true;
+        return false;
+    }
+    pipeline = found->second;
+    return true;
 }
 
 SokolObject::Selection SokolObject::selectPipeline(PipelineType pipType, bool disableFaceCulling, bool mirrored, ShaderRender* lodFadeShader, ShaderRender* viewShader,
@@ -1780,6 +1848,9 @@ bool SokolObject::beginDraw(PipelineType pipType, bool disableFaceCulling, bool 
             return false;
         }
     }
+    // (its instanced batches have no copy: not the plain pipeline, so never batched)
+    if (floatPass && !toFloatTarget(selectedPipeline))
+        return false;
 
     appliedPipeline = selectedPipeline.id;
     lastPipelineIndex = pipelineIndex(pipType);

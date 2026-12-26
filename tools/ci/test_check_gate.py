@@ -124,6 +124,21 @@ class GateTest(unittest.TestCase):
         self.assertEqual(status, 1, out)
         self.assertRegex(out, r"(?m)^players\s+skipped\s+FAIL: not in lanes\.json")
 
+    def test_the_sample_project_gates(self):
+        # linux-project, the half of linux no job waits for: only Check sees it fail
+        p = plan()
+        p["lanes"]["linux-project"] = dict(p["lanes"]["linux"])
+        self.assertEqual(self.gate(needs_for(p), p, reports_for(p), "unit asan htmlui mcp smoke")[0], 0)
+        for result, verdict in (("failure", "FAIL"), ("cancelled", "FAIL: cancelled"),
+                                ("skipped", "FAIL: skipped, but the plan needed it")):
+            for event in ("pull_request", "merge_group"):
+                q = dict(p, event=event)
+                status, out = self.gate(needs_for(q, **{"linux-project": result}), q, reports_for(q), "unit asan htmlui mcp smoke")
+                self.assertEqual(status, 1, (event, out))
+                self.assertRegex(out, rf"(?m)^linux-project\s+{result}\s+{verdict}$")
+        q = dict(p, lanes=dict(p["lanes"], **{"linux-project": {"run": False, "why": "not needed"}}))
+        self.assertEqual(self.gate(needs_for(q), q, reports_for(q), "unit asan htmlui mcp smoke")[0], 0)
+
     def test_windows_compile_is_part_of_the_windows_lane(self):
         # its own job (the editor leg's install), not a lane of lanes.json: planned with windows
         p = plan(off=("windows",))
@@ -614,6 +629,20 @@ class WorkflowEnvTest(unittest.TestCase):
             m = re.fullmatch(r"needs\.changes\.outputs\.(\w+)", ref)
             size += len(self.outputs.get(m.group(1), "")) if m else 9 if ref.endswith(".result") else 1024
         return size
+
+    def test_a_checkout_of_the_whole_tree_gives_up_on_a_stalled_download(self):
+        # 13 of about 2,400 jobs of 2026-12-25 and 26 sat 9 to 26 min in it. A partial fetch (filter, sparse) is small
+        # enough for its server to be silent longer than it sends, so it keeps git's default.
+        limits = re.search(r"env: &checkout-guard\n +GIT_HTTP_LOW_SPEED_LIMIT: (\d+)\n +GIT_HTTP_LOW_SPEED_TIME: (\d+)\n", self.text)
+        self.assertTrue(limits, "no checkout-guard")
+        self.assertTrue(all(int(v) > 0 for v in limits.groups()), "git needs both to be set")
+        whole = 0
+        for job, block in self.jobs.items():
+            for step in re.findall(r"^      - uses: actions/checkout@.*\n((?:        .*\n)*)", block, re.M):
+                if "filter:" not in step and "sparse-checkout:" not in step:
+                    whole += 1
+                    self.assertRegex(step, r"env: [&*]checkout-guard\n", f"{job}: the checkout has no checkout-guard")
+        self.assertGreater(whole, 10)
 
     def test_every_env_value_fits_one_environment_string(self):
         blocks = {"(workflow)": self.text[:self.text.index("\njobs:\n")], **self.jobs}

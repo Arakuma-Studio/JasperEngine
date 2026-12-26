@@ -5487,12 +5487,12 @@ bool McpStepsCmd::execute() {
         redoFailure.clear();
         const unsigned long long mark = safewrite::scopedFailureCount();
         for (size_t i = 0; i < done.size(); i++) {
-            if (!done[i]->execute()) {
+            if (!done[i]->isLeft() && !done[i]->execute()) {
                 // the reason, before the rollback runs other steps
                 redoFailure = done[i]->failure();
                 if (redoFailure.empty()) redoFailure = safewrite::scopedFailureSince(mark);
                 while (i > 0) {
-                    done[--i]->undo();
+                    if (!done[--i]->isLeft()) done[i]->undo();
                     refresh();
                 }
                 return false;
@@ -5546,6 +5546,7 @@ size_t McpStepsCmd::memoryBytes() const {
 
 void McpStepsCmd::undo() {
     for (auto it = done.rbegin(); it != done.rend(); ++it) {
+        if ((*it)->isLeft()) continue;
         (*it)->undo();
         const std::string problem = (*it)->takeUndoProblem();
         if (!problem.empty()) undoProblem += (undoProblem.empty() ? "" : "; ") + problem;
@@ -5559,6 +5560,21 @@ std::vector<Command::Touched> McpStepsCmd::touchedPaths(bool undo) const {
         std::vector<Touched> some = step->touchedPaths(undo);
         all.insert(all.end(), some.begin(), some.end());
     }
+    return all;
+}
+
+std::vector<StepFile> McpStepsCmd::stepFiles(bool undo) const {
+    std::vector<StepFile> all;
+    for (size_t i = 0; i < done.size(); i++) {
+        std::vector<StepFile> some = done[undo ? done.size() - 1 - i : i]->stepFiles(undo);
+        all.insert(all.end(), some.begin(), some.end());
+    }
+    return all;
+}
+
+std::vector<const Command*> McpStepsCmd::parts() const {
+    std::vector<const Command*> all;
+    for (const std::unique_ptr<Command>& step : done) all.push_back(step.get());
     return all;
 }
 

@@ -1313,7 +1313,7 @@ void editVoxelsTool(const CallPtr& call) {
         if (hasOps) {
             std::string opsText;
             if (!applyOps(call, target, parsed, false, wantHash, data, opsText)) {
-                while (history->position() > mark && history->canUndo()) history->undo();
+                while (history->position() > mark && history->canUndo() && history->undo()) {}
                 return;
             }
             history->groupSince(mark, "Create Voxel Volume");

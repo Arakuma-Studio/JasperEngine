@@ -409,11 +409,28 @@ namespace jasperengine{
         static std::string describeVertexInputs(const ShaderData& shaderData, uint32_t locations);
     private:
         static const LoadOwner*& currentLoadOwner();
+        static bool floatTargets;
+        // the pipeline a draw of the open pass applies in place of `pipeline`; false when it
+        // could not be made (nothing is drawn)
+        static bool toFloatTarget(sg_pipeline& pipeline);
     public:
 
         // the colour draws until it is turned off take the Overdraw variant (the editor's Scene
         // view Draw Mode; ignored outside the editor)
         static void setOverdraw(bool overdraw);
+        // The Recorder's linear capture (RenderSystem::setFloatSceneCapture; ignored where the Draw
+        // Modes are not drawn): while on, a draw into an RGBA16F target with a pipeline made for the
+        // RGBA8 ones takes a copy of that pipeline for the float target, made on its first draw.
+        // Turning it off lets the copies go
+        static void setFloatTargets(bool on);
+        static bool hasFloatTargets(){ return floatTargets; }
+        // the pass that begins (SokolCamera, only while hasFloatTargets), and its end
+        static void beginFloatPass(const sg_pass& pass);
+        static void endFloatPass();
+        // the copies alive, and whether one could not be made since the capture began: its draws
+        // are missing
+        static size_t getFloatVariantCount();
+        static bool hasFloatVariantFailed();
         // pipelines made by every object and not destroyed yet (diagnostics)
         static int getLivePipelineCount();
         // the shared pipeline variants alive (SokolPipelineCache::variantCount)

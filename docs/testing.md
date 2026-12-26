@@ -1324,7 +1324,8 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 |---|---|
 | `changes` | `tools/ci/plan_lanes.py`: `tools/check-changed`'s plan for the diff, widened by CI's rules below; uploads it as the artifact `plan` |
 | `lint` | the repository's and the workflows' lints |
-| `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
+| `linux` | `SKIP_ENGINE=1 WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
+| `linux-project` | `SKIP_EDITOR=1 WERROR=1 tools/build.sh linux`: the engine sample project (`engine/project`) and its cooked-texture size check, beside `linux` so nothing that takes the editor install waits for its link |
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
 | `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM, the performance tests afterwards, one at a time. When the planned tests hold both big performance suites (`plan_lanes.py` `HTMLUI_PERF_SUITES`), three jobs side by side: `htmlui-1` (`HTMLUI_SHARD=tests`) runs all but the performance tests, `htmlui-2` and `htmlui-3` (`perf-1/2`, `perf-2/2`) those, still one at a time on a machine of their own; a plan of performance tests alone has just those two |
@@ -1431,7 +1432,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 |---|---|---|---|---|---|
 | `changes`, `Check` | yes | yes | yes | yes | yes |
 | `lint` | unless every path is one nothing reads | same | no | no | yes |
-| `linux`, `web`, `android`, `windows` | when anything that builds changed | yes | yes, to warm the caches (`windows`: the editor leg's build only) | `linux` when `mcp` or `smoke` runs (their editor install); `windows` for `windows-editor-tests` (the editor leg only) | yes |
+| `linux`, `web`, `android`, `windows` (`linux-project`: whenever `linux` runs, but not in the advisory run) | when anything that builds changed | yes | yes, to warm the caches (`windows`: the editor leg's build only) | `linux` when `mcp` or `smoke` runs (their editor install); `windows` for `windows-editor-tests` (the editor leg only) | yes |
 | `windows (engine-d3d11)`, `windows (engine-vulkan)` | with `windows`, when one of their inputs changed (below) | the same; the nightly builds both every night | yes (no build; `engine-vulkan` saves the Vulkan SDK's cache) | the same as the queue | yes |
 | `macos` | when an Apple-only input changed (below) | when the macOS build compiles or links the change (below) | yes, to warm its cache | no | yes |
 | `ios` | when an Apple-only input changed (below) | the same; the nightly builds it every night | no (no cache) | no | yes |
@@ -1714,6 +1715,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Windows editor | | 0.92 (cold, PR 176's run 45274919394) | 0.95G | 1.4G | |
   | Windows OpenGL | 2,703 | 1.50 (cold, same run) | 1.6G | 2.3G | 100 % (PR 621) |
   | Windows D3D11, Vulkan | | 0.35 each (cold, same run) | 0.4G | 0.55G | |
+  | project-linux (`linux-project`) | 2,300 | not measured (part of linux's before) | 0.4G | 2.0G | |
   | linux-clang | about 2,200 (one player) | not measured (Clang's objects are no GCC lane's) | 0.6G | 1.0G | |
   | prebuilt-enginelib-linux | the player and a game's shared tree | not measured | 0.8G | 1.4G | |
 
@@ -2109,6 +2111,8 @@ PR or in the queue, about 100 in the nightly).
   title golden ledger compares the merge commit with its base) and the nightly's and the release's
   build jobs (every commit and tag for `git describe`, `filter: blob:none`: the history without the
   old file contents).
+  A whole-tree checkout of `ci.yml` gives up on a download under 1 MB/s for 30 s and fetches again
+  (`checkout-guard`): GitHub now and then sends one over 9 to 26 min instead of 10 s.
 
 ### Overflow runners
 

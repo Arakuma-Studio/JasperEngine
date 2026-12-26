@@ -83,7 +83,8 @@ def time_budget():
 LANE_TITLES = {
     "changes": "change detection",
     "lint": "lint",
-    "linux": "Linux editor and engine build (GCC)",
+    "linux": "Linux editor build (GCC)",
+    "linux-project": "Linux engine sample project (GCC)",
     "unit": "unit tests",
     "asan": "unit tests under ASan and UBSan",
     "htmlui": "HTML UI tests",

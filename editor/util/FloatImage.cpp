@@ -524,4 +524,53 @@ namespace jasperengine::editor {
         return ok;
     }
 
+    bool encodeExrHalfRgb(const uint16_t* red, const uint16_t* green, const uint16_t* blue, int width, int height, std::string& bytes, std::string* error) {
+        bytes.clear();
+        if (!red || !green || !blue || width <= 0 || height <= 0) {
+            setError(error, "the EXR image is empty");
+            return false;
+        }
+        constexpr int channels = 3;
+        const char* const names[channels] = {"B", "G", "R"};
+        const uint16_t* const planes[channels] = {blue, green, red};
+        EXRChannelInfo channelInfos[channels];
+        int pixelTypes[channels];
+        unsigned char* planePointers[channels];
+        for (int c = 0; c < channels; c++) {
+            std::memset(&channelInfos[c], 0, sizeof(EXRChannelInfo));
+            std::snprintf(channelInfos[c].name, sizeof(channelInfos[c].name), "%s", names[c]);
+            channelInfos[c].pixel_type = TINYEXR_PIXELTYPE_HALF;
+            channelInfos[c].x_sampling = 1;
+            channelInfos[c].y_sampling = 1;
+            pixelTypes[c] = TINYEXR_PIXELTYPE_HALF;
+            // (tinyexr only reads them)
+            planePointers[c] = reinterpret_cast<unsigned char*>(const_cast<uint16_t*>(planes[c]));
+        }
+        EXRHeader header;
+        InitEXRHeader(&header);
+        header.num_channels = channels;
+        header.channels = channelInfos;
+        header.pixel_types = pixelTypes;
+        header.requested_pixel_types = pixelTypes;
+        header.compression_type = TINYEXR_COMPRESSIONTYPE_ZIP;
+        header.data_window.max_x = header.display_window.max_x = width - 1;
+        header.data_window.max_y = header.display_window.max_y = height - 1;
+        EXRImage exrImage;
+        InitEXRImage(&exrImage);
+        exrImage.width = width;
+        exrImage.height = height;
+        exrImage.num_channels = channels;
+        exrImage.images = planePointers;
+        unsigned char* memory = nullptr;
+        const char* message = nullptr;
+        const size_t written = SaveEXRImageToMemory(&exrImage, &header, &memory, &message);
+        const bool ok = written > 0 && memory;
+        if (ok) bytes.assign(reinterpret_cast<const char*>(memory), written);
+        else setError(error, "the EXR could not be encoded (" + exrReason(message, 0) + ")");
+        if (ok && message)
+            FreeEXRErrorMessage(message);
+        std::free(memory);
+        return ok;
+    }
+
 } // namespace jasperengine::editor
