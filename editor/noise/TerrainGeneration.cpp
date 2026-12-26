@@ -12,6 +12,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "graph/GraphRegistry.h"
 #include "noise/NoiseKernels.h"
 #include "object/TerrainEdit.h"
@@ -610,6 +611,14 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
     }
     if (sceneProject->playState != ScenePlayState::STOPPED) {
         addIssue(refused, "playing", "Scene " + std::to_string(sceneId) + " is playing: stop play mode before generating.");
+        done(refused);
+        return nullptr;
+    }
+    if (sceneProject->scene->findComponent<TerrainWorldComponent>(entity)) {
+        // a run makes or replaces the one map of a Terrain; a World's heights are its tiles
+        addIssue(refused, "terrain-world", "This is a Terrain World, and generation writes the maps of a Terrain: nothing was written. "
+                                           "Generate on a Terrain, then make the World from it with Convert to Terrain World "
+                                           "(edit_terrain_world create.from_terrain).");
         done(refused);
         return nullptr;
     }
