@@ -92,7 +92,7 @@ void editor::SpriteFxThumbnail::update(const Material& material, const std::stri
         mesh.needReload = true;
         sprite->getComponent<SpriteComponent>().needUpdateSprite = true;
     }
-    Engine::executeSceneOnce(scene);
+    Engine::executePreviewOnce(scene);
     rendered = true;
 }
 

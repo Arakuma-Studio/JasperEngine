@@ -35,6 +35,7 @@ Runs in one new empty project; tests run in order and share the editor.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shutil
@@ -460,6 +461,13 @@ async def test_flash_costs_one_draw_only_while_live(ed: Editor):
                 break
         ed.check_eq(live[0], idle[0], f"a live Flash adds no pass: idle {idle}, live {live}")
         ed.check_eq(live[1], idle[1] + 1, f"a live Flash is one draw: idle {idle}, live {live}")
+        # an effect's preview rendered meanwhile is the editor's draw, not the game's
+        counted, editor, _ = await asyncio.gather(ed.call("get_render_stats", view="game", samples=60),
+                                                  ed.call("get_render_stats", view=harness.EDITOR_DRAWS, samples=60),
+                                                  ed.call("preview_vfx", path=flash, frames=4))
+        draws = counted["samples"]["draw_calls"]
+        ed.check_eq([draws["min"], draws["max"]], [live[1], live[1]], "no frame counts the preview's draws")
+        ed.check(editor["samples"]["draw_calls"]["max"] > 0, f"the preview drew meanwhile: {editor['samples']}")
         # a paused Play draws the frame it paused on, its live Flash too, and Step and Resume go on with it
         # (owner decision 2026-12-08: the Pause put Visual Effects in Edit mode, which draws none)
         await ed.call("play", action="pause")

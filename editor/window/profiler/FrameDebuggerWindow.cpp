@@ -95,6 +95,8 @@ std::string FrameDebuggerWindow::viewName(uint32_t tag) const{
         return "Game";
     if (tag == SCENE_VIEW_ID)
         return playing ? "Scene" : "Scene overlays";
+    if (tag == SystemRender::EDITOR_DRAWS)
+        return "Editor";
     return "View " + std::to_string(tag);
 }
 

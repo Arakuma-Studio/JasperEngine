@@ -969,7 +969,7 @@ void ProceduralMaterialWindow::updateBall(){
     if (next != *ballMaterial || ball->isPending() || !ball->getFramebuffer()->isCreated()){
         *ballMaterial = next;
         ball->applyMaterial(next);
-        Engine::executeSceneOnce(ball->getScene());
+        Engine::executePreviewOnce(ball->getScene());
     }
 }
 

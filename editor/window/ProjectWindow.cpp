@@ -1011,7 +1011,7 @@ void editor::ProjectWindow::processMaterialThumbnails() {
         const bool stillLoading = materialRender.isPending() || materialThumbnailStuckForTest(project->getProjectPath());
         if (stillLoading && materialRenderWaits < maxMaterialRenderWaits) {
             materialRenderWaits++;
-            Engine::executeSceneOnce(materialRender.getScene());
+            Engine::executePreviewOnce(materialRender.getScene());
             return;
         }
         materialRenderWaits = 0;
@@ -1346,7 +1346,7 @@ void editor::ProjectWindow::processPrefabThumbnails() {
         prefabThumbnailActive = next;
         hasActivePrefabThumbnail = true;
         prefabThumbnailFrames = 0;
-        Engine::executeSceneOnce(prefabRender.getScene());
+        Engine::executePreviewOnce(prefabRender.getScene());
         return;
     }
 
@@ -1360,7 +1360,7 @@ void editor::ProjectWindow::processPrefabThumbnails() {
     }
     // a few frames, more while textures or models still load
     if (prefabThumbnailFrames < 3 || (ResourceProgress::hasActiveBuilds() && prefabThumbnailFrames < 60)) {
-        Engine::executeSceneOnce(scene);
+        Engine::executePreviewOnce(scene);
         return;
     }
 
@@ -4333,7 +4333,7 @@ void editor::ProjectWindow::thumbnailStep() {
         if (runWarmup) {
             try {
                 Engine::AsyncThreadScope asyncThreadScope;
-                Engine::executeSceneOnce(materialRender.getScene());
+                Engine::executePreviewOnce(materialRender.getScene());
             } catch (const std::exception& e) {
                 Log::error("Failed to warm thumbnail preview: %s", e.what());
             } catch (...) {
@@ -4409,7 +4409,7 @@ void editor::ProjectWindow::thumbnailStep() {
 
                     {
                         Engine::AsyncThreadScope asyncThreadScope;
-                        Engine::executeSceneOnce(materialRender.getScene());
+                        Engine::executePreviewOnce(materialRender.getScene());
                     }
 
                     // Set the pending flag before executing the scene
@@ -4479,7 +4479,7 @@ void editor::ProjectWindow::thumbnailStep() {
                         modelRender.fixDarkMaterials();
                         modelRender.positionCameraForModel();
                         // the scene's load queues its GPU objects, which read the preview's pixels
-                        Engine::executeSceneOnce(modelRender.getScene());
+                        Engine::executePreviewOnce(modelRender.getScene());
                     }
                     holdModelThumbnailCommitForTest([this]() {
                         std::lock_guard<std::mutex> lock(thumbnailMutex);

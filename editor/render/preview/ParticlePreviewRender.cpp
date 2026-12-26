@@ -152,7 +152,7 @@ void editor::ParticlePreviewRender::update(){
         emitter->restart();
     }
     frameCamera(true);
-    Engine::executeSceneOnce(scene);
+    Engine::executePreviewOnce(scene);
 }
 
 Texture editor::ParticlePreviewRender::getTexture(){
@@ -427,6 +427,6 @@ void editor::ParticlePreviewRender::sendTrigger(const std::string& name){
 void editor::ParticlePreviewRender::render(bool follow){
     if (!scene) return;
     frameCamera(follow);
-    Engine::executeSceneOnce(scene);
+    Engine::executePreviewOnce(scene);
     queued++;
 }

@@ -462,6 +462,6 @@ void editor::ImpostorBaker::update() {
     if (state.settleFrames < 1) {
         state.settleFrames++;
     }
-    Engine::executeSceneOnce(scene);
+    Engine::executePreviewOnce(scene);
     state.waitingFrame = true;
 }

@@ -124,7 +124,7 @@
 #include "math/Vector2.h"
 #include <atomic>
 #include <mutex>
-#include <unordered_set>
+#include <unordered_map>
 #include <vector>
 
 #define JASPERENGINE_INIT \
@@ -359,7 +359,9 @@ namespace jasperengine {
         // The scene lists and their mutex are never destroyed: a game's global Scene, made before
         // this class's statics, leaves them in the exit handlers (Scene::~Scene)
         static std::vector<Scene*>& sceneList();
-        static std::unordered_set<Scene*>& oneTimeScenes();
+        // with whether the editor asked, for a thumbnail or a preview (executePreviewOnce)
+        static std::unordered_map<Scene*, bool>& oneTimeScenes();
+        static void addOneTimeScene(Scene* scene, bool preview);
         // Scenes taken out of the draw list (a removed layer, a replaced main scene, a retired
         // one-shot) that may still hold render targets: each drawn frame ticks them until their
         // RenderSystem gives the targets back (RenderSystem::UNDRAWN_RELEASE_FRAMES). Guarded by
@@ -425,6 +427,12 @@ namespace jasperengine {
         static double frameDrawCpuTime;
         static FrameStats frameStats;
         static FrameStats currentFrameStats;
+#ifdef JASPERENGINE_EDITOR
+        // currentFrameStats as the last frame left it
+        static FrameStats drawnFrameStats;
+        static bool isPreview(Scene* scene);
+        static void drawPreviews();
+#endif
         
         static double updateTime;
         // Project Settings > Time > Fixed Timestep, and whether a scene's own step is applied (D-7)
@@ -623,6 +631,11 @@ namespace jasperengine {
         static Scene* getScene();
         static void addSceneLayer(Scene* scene);
         static void executeSceneOnce(Scene* scene);
+#ifdef JASPERENGINE_EDITOR
+        // executeSceneOnce for a scene of the editor's own (a thumbnail, a preview): its draws are
+        // not the game frame's
+        static void executePreviewOnce(Scene* scene);
+#endif
         static void removeScene(Scene* scene);
         static void removeAllSceneLayers(bool removeOneTimeScenes);
         static void removeAllScenes();

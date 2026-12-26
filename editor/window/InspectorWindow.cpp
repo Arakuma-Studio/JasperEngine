@@ -1922,7 +1922,7 @@ void editor::InspectorWindow::updateShapePreview(const PrimitiveParameters& shap
     shapePreviewRender.applyMesh(Stream::encodeMeshComponent(meshComp), true, true);
     shapePreviewRender.setBackground(Vector4(frameBgColor.x, frameBgColor.y, frameBgColor.z, frameBgColor.w));
 
-    Engine::executeSceneOnce(shapePreviewRender.getScene());
+    Engine::executePreviewOnce(shapePreviewRender.getScene());
 }
 
 void editor::InspectorWindow::updateMeshShape(MeshComponent& meshComp, MeshSystem* meshSys, const PrimitiveParameters& shapeParams){
