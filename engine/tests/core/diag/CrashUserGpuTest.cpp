@@ -4,7 +4,7 @@
 // A user report's capture through the engine's frames (docs/specs/shipped-game-diagnostics.md
 // R11-R13, AC11): Engine::systemDraw reads the frame Crash.beginReport asked for, but not while
 // shaders or pipelines are being made (a stand-in would be in the image): it reads the next one,
-// for up to 30 frames, then fails.
+// for up to 30 frames and 2 seconds, whichever ends later, then fails.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -37,12 +37,19 @@ namespace {
         return !creationHeld;
     }
 
-    // The capture itself has a frame limit. Give the encode job time off the render
-    // thread, then draw the delivery frame (two updates for a single-threaded encode).
+    // the test's clock for the capture's limit
+    double captureSeconds = 0.0;
+
+    double heldClock() {
+        return captureSeconds;
+    }
+
+    // The capture ends by its own limit (the time here is for one that would not). Give the encode job
+    // time off the render thread, then draw the delivery frame (two updates for a single-threaded encode).
     void drawCapture() {
         ReportEncode encode;
-        for (int i = 0; i < diag::userreport::kMaxCaptureFrames && diag::userreport::wantsCapture(); ++i)
-            GpuEnvironment::drawFrames(1);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (diag::userreport::wantsCapture() && std::chrono::steady_clock::now() < until) GpuEnvironment::drawFrames(1);
         ASSERT_TRUE(encode.wait());
         GpuEnvironment::drawFrames(encode.queued() ? 1 : 2);
     }
@@ -62,6 +69,7 @@ namespace {
 
         void TearDown() override {
             diag::userreport::setCreationIdleProbeForTesting(nullptr);
+            diag::userreport::setCaptureClockForTesting(nullptr);
             diag::userreport::reset();
             Engine::removeScene(&scene);
         }
@@ -116,14 +124,24 @@ TEST_F(CrashUserGpu, CaptureRetriesWhilePipelinesArePending) {
     stbi_image_free(pixels);
     diag::crash::markHandled(report->id);
 
-    // creation that never finishes: the capture fails after 30 frames
-    called = false;
+    // creation that never finishes: the capture fails after 30 frames and 2 seconds. Neither slow
+    // frames nor fast ones end it alone (a game without a frame limit draws 30 in a few ms)
+    diag::userreport::setCaptureClockForTesting(&heldClock);
     creationHeld = true;
-    diag::userreport::begin(callback);
-    GpuEnvironment::drawFrames(diag::userreport::kMaxCaptureFrames - 1);
-    EXPECT_FALSE(called) << "29 frames still wait";
-    GpuEnvironment::drawFrames(3);
-    ASSERT_TRUE(called);
+    for (const bool slowFrames : {true, false}) {
+        SCOPED_TRACE(slowFrames ? "slow frames" : "fast frames");
+        called = false;
+        captureSeconds = 100.0;
+        diag::userreport::begin(callback);
+        GpuEnvironment::drawFrames(1);
+        if (slowFrames) captureSeconds += diag::userreport::kMaxCaptureSeconds * 2;
+        GpuEnvironment::drawFrames(slowFrames ? diag::userreport::kMaxCaptureFrames - 2 : diag::userreport::kMaxCaptureFrames * 3);
+        EXPECT_FALSE(called) << error;
+        EXPECT_TRUE(diag::userreport::wantsCapture());
+        if (!slowFrames) captureSeconds += diag::userreport::kMaxCaptureSeconds;
+        GpuEnvironment::drawFrames(3);
+        ASSERT_TRUE(called);
+    }
     EXPECT_FALSE(ok);
     EXPECT_EQ(error, "screenshot_unavailable: shaders still building");
     EXPECT_FALSE(diag::userreport::draftHasScreenshot());

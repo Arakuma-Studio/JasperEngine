@@ -179,8 +179,8 @@ be copied**; nothing here is block- or world-specific.
   framebuffer and reads it after commit (`Engine::readCompositeFrame`). When the frame drew a
   stand-in or skipped a draw because a shader or pipeline for the composite's format was still
   being created (S32's creation stats for the frame), the next frame is drawn offscreen and read
-  instead, up to 30 frames; then the capture fails with `screenshot_unavailable: shaders still
-  building`. The player sees every frame normally (the composite is presented).
+  instead, for up to 30 frames and 2 seconds, whichever ends later (without a frame limit 30 frames
+  are a few ms); then the capture fails with `screenshot_unavailable: shaders still building`. The player sees every frame normally (the composite is presented).
 - **R13 Draft.** The read RGBA is handed to a job that box-downscales to at most `maxWidth`
   (default 1280; height by aspect) and encodes JPEG with `stbi_write_jpg_to_func` at quality 80,
   then 70, 60, 50, 40 until the bytes are <= `maxBytes` (default 600 KiB); at 40 still over:
@@ -443,7 +443,7 @@ Unit tests: `engine/tests/core/diag/JournalTest.cpp` (new file, suite `Journal`,
 | AC8 | R10 | Web gate `crash-diagnostics.json`: the fixture's Lua logs `gate.ready`; `eval_expect` adds `"journal":true` where `init_script` checks `report.journal.indexOf('gate.ready') >= 0`. Red: the field is undefined |
 | AC9 | R34, R38 | `test_crash.py::test_journal_in_console`: `eval_lua` `Journal.log("test.kind", {a = 1})` in Play: `read_console categories: ["journal"]` returns `test.kind a=1`; `Journal.getEntries(1)[1].kind == "test.kind"` |
 | AC10 | R11, R12, R13 | `test_crash.py::test_user_report_screenshot`: Play a scene with a red full-screen sprite; `eval_lua` `Crash.beginReport(function(ok) _G.shot = ok end)`; `wait` until `_G.shot == true`; `Crash.createReport{note = "x"}`; `get_crash_reports kinds: ["user"]` lists it; `screenshot.jpg` starts with `FF D8`, decodes to width <= 1280, its centre pixel is red within 24, size <= 600 KiB. Red: `Crash.beginReport` is nil |
-| AC11 | R12 | `CrashUserGpu.CaptureRetriesWhilePipelinesArePending` (`JASPER_REQUIRE_GPU()`, a test seam that holds one pipeline pending): the capture reads the first frame without stand-ins; with creation never finishing it fails after 30 frames with `screenshot_unavailable` and the callback gets `false` |
+| AC11 | R12 | `CrashUserGpu.CaptureRetriesWhilePipelinesArePending` (`JASPER_REQUIRE_GPU()`, a test seam that holds one pipeline pending): the capture reads the first frame without stand-ins; with creation never finishing it fails after 30 frames and 2 seconds with `screenshot_unavailable` and the callback gets `false` |
 | AC12 | R13 | `CrashUser.EncodeLadderFitsTheCap`: a noise image 1920x1080 with `maxBytes = 100 KiB` ends <= 100 KiB at a quality from the ladder or at half width; with `maxBytes = 1 KiB` the draft has no screenshot and reason `screenshot_too_large` |
 | AC13 | R14, R15, R18 | `CrashUser.CreateWritesAUserFolder`: installed handler in a `TempDir` root: `createReport{note, category, fields}` writes `<session>-user1/` with `user.txt` (keys of R14, tags, `field.*`, the note), `device.json` (every R18 key), `journal.txt`, `log-tail.txt`; `readReport` gives kind `user` and reason `user report (gameplay): first line` |
 | AC14 | R14, R31 | `CrashUserBench.CreateReportWrites` prints the write time; `perfSlack()` enforces <= 10 ms; capture main-thread cost and encode time are printed and enforced (<= 2 ms, <= 60 ms) the same way |

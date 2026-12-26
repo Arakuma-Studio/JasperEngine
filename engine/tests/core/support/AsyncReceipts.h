@@ -24,6 +24,8 @@ namespace jasperengine {
     namespace diag::userreport {
         // Test seam: what says whether shaders, pipelines or textures are still being made
         JASPERENGINE_API void setCreationIdleProbeForTesting(bool (*probe)());
+        // The clock (seconds) of how long a capture has waited for them
+        JASPERENGINE_API void setCaptureClockForTesting(double (*seconds)());
     }
 
     namespace NativeBridgeInternal {
