@@ -1607,6 +1607,8 @@ namespace jasperengine::editor{
         // a watcher batch arrived: walk again (after the walk in flight, if any)
         bool assetScanRequested = false;
         void waitForAssetScan();
+        // the scenes whose file does not hold their fresh id yet (giveSceneFileItsOwnId)
+        std::map<uint32_t, AssetDatabase::Stillness> sceneIdsWaiting;
         // Found while resolving references (in the middle of an import), applied on refresh
         std::vector<AssetDatabase::Change> pendingAssetChanges;
         // what the last open found new since the session before; the first `openAssetChangesDone` applied
@@ -3490,9 +3492,13 @@ namespace jasperengine::editor{
         // one project file share: project-relative, lexically normal, generic, lower case on a
         // case-insensitive project volume
         static std::string sceneFileKeyOf(const std::filesystem::path& relative, bool caseInsensitive);
-        // A scene whose file claims an id another (earlier) scene has gets a fresh one, written into
-        // its file at once (Unity regenerates a duplicate GUID the same way)
+        // A scene whose file claims an id another (earlier) scene has gets a fresh one (Unity regenerates a
+        // duplicate GUID the same way), written into its file once that keeps still: another program may
+        // still be writing it, and a replacement of what is there so far would take the rest (#1714)
         void giveSceneFileItsOwnId(SceneProject& sceneProject, const std::filesystem::path& fullPath);
+        void writeSceneFileId(SceneProject& sceneProject, const std::filesystem::path& fullPath);
+        // Every editor loop iteration: writes the ids whose files kept still. Not while a scene plays
+        void writeWaitingSceneIds();
         std::string sceneFileKey(const std::filesystem::path& path) const;
         // The scene (not `exceptSceneId`, not a Play copy) saved at `path`: by key, or the same file
         // through fs::equivalent when both exist. NULL_PROJECT_SCENE when none
@@ -3821,12 +3827,15 @@ namespace jasperengine::editor{
         // kept still since (AssetDatabase::identitiesDue). `force` (Assets > Refresh, a tool answering from
         // the database) looks at the disk now. Does nothing while a scene plays.
         void refreshAssetDatabase(bool force = false);
-        // Waits, `limit` at most, until every file the database chose a GUID for kept still for long
-        // enough and holds it (AssetDatabase::SETTLE_TIME). For the moments that hand the files on: the
+        // Waits, `limit` at most, until every file the database chose a GUID for, or a scene a fresh id, kept
+        // still for long enough and holds it (AssetDatabase::SETTLE_TIME). For the moments that hand the files on: the
         // end of a session, a commit. Returns those still being written; does not wait while a scene plays
         std::vector<std::string> settleAssetIdentities(std::chrono::milliseconds limit);
         // Every editor loop iteration: starts or applies the walk the watcher asked for
-        void updateAssetScan() { refreshAssetDatabase(false); }
+        void updateAssetScan() {
+            refreshAssetDatabase(false);
+            writeWaitingSceneIds();
+        }
         // Files added, removed, renamed or edited on disk by another program (the file
         // watcher, S05 R14): the database looks at the disk again, on a Background job. False
         // while a scene plays (nothing applied: refreshAssetDatabase after Play).

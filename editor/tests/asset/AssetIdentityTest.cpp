@@ -920,6 +920,51 @@ TEST_F(AssetSettling, TheEditorsOwnFileDoesNotWait) {
     EXPECT_TRUE(database.waitingIdentities().empty());
 }
 
+// #1714: a meta cut at the end of a line parses and has its GUID. The sub-assets the database has for it wait
+// until its writer is done with the rest
+TEST_F(AssetSettling, AMetaStillBeingWrittenKeepsItsRest) {
+    const std::string file = "assets/ship.gltf", meta = file + ".meta";
+    const std::string head = "metaVersion: 1\nguid: " + own.str() + "\n", rest = "labels: [hero]\n";
+    write(file, assetIdentityGltf({"Hull", "Mast"}));
+    {
+        std::ofstream out(dir.path / meta, std::ios::binary);
+        out << head << std::flush;
+        database.refresh();
+        EXPECT_EQ(database.getAssetGuid(file), own);
+        EXPECT_EQ(subAssetGuids(database, file).size(), 3u) << "it answers with them meanwhile";
+        EXPECT_EQ(read(meta), head) << "written over";
+        out << rest;
+    }
+    touchLater(dir.path / meta);
+    EXPECT_EQ(read(meta), head + rest) << "the writer's bytes";
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();   // it changed since: the time starts over
+    EXPECT_EQ(read(meta), head + rest);
+    EXPECT_FALSE(database.identitiesDue());
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();
+    AssetMeta written;
+    ASSERT_TRUE(AssetMeta::parse(read(meta), written));
+    EXPECT_EQ(written.guid, own);
+    EXPECT_EQ(written.subAssets.size(), 3u);
+    EXPECT_NE(read(meta).find("labels: [hero]"), std::string::npos) << read(meta);
+    EXPECT_FALSE(database.identitiesDue());
+}
+
+// Closed before that, the next session writes them
+TEST_F(AssetSettling, AMetaStillWaitingAtTheEndOfTheSessionIsReadAgain) {
+    const std::string file = "assets/ship.gltf", meta = file + ".meta";
+    write(file, assetIdentityGltf({"Hull"}));
+    write(meta, "metaVersion: 1\nguid: " + own.str() + "\n");
+    database.refresh();
+    database.close();
+    fs::last_write_time(dir.path / meta, fs::file_time_type::clock::now() - std::chrono::seconds(30));
+    database.open(dir.path, "assets");
+    EXPECT_NE(read(meta).find("mesh:Hull"), std::string::npos) << read(meta);
+}
+
 TEST_F(AssetSettling, AWaitingFileThatMovesOrOutlivesTheSessionStillGetsItsGuid) {
     write("assets/gold.material", "name: Gold\n");
     write("assets/kept.material", "name: Kept\n");

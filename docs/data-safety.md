@@ -96,8 +96,8 @@ the generated code and `SceneManager.loadScene("Level1")`).
   scene on it keeps its place in the build list, and `undo scope=project` puts the old file back.
 - **Two files claiming one id.** A copy made outside the editor, or a merge, can still bring two
   files with one id. As Unity regenerates a duplicate GUID, the scene listed first in
-  `project.yaml` (or open first) keeps it, and the other gets a fresh id written into its file at
-  once; the Console names the file and both ids. A read-only file (a version control lock) keeps
+  `project.yaml` (or open first) keeps it, and the other gets a fresh id at once, written into its
+  file when that kept still for 2 s, as a GUID is; the Console names the file and both ids. A read-only file (a version control lock) keeps
   the fresh id in the editor until the next save writes it.
 - **Save All saves every scene.** File > Save All saves the scenes with changes, then asks where
   to save each scene that was never saved (Ctrl+S on an untitled scene asks too, changed or not).

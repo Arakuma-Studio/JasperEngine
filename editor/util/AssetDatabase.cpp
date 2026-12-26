@@ -1649,6 +1649,37 @@ void editor::AssetDatabase::setSettling(std::chrono::milliseconds time, SettleCl
     settleClock = std::move(clock);
 }
 
+bool editor::AssetDatabase::keptStill(const fs::path& file, Stillness& known) {
+    if (settleTime.count() <= 0) {
+        return true;
+    }
+    const assetio::ReadStamp looked = assetio::stampOf(file);
+    if (!looked.exists || FileWatchService::get().ledger().isEchoOfOurWrite(file)) {
+        return true;
+    }
+    const auto time = settleNow();
+    if (!known.seen) {
+        known = {looked, time, true};
+        return fs::file_time_type::clock::now() - looked.modified >= settleTime;
+    }
+    if (known.stamp != looked) {
+        known.stamp = looked;
+        known.since = time;
+    }
+    return time - known.since >= settleTime;
+}
+
+bool editor::AssetDatabase::writeSettledMeta(const Entry& entry) const {
+    if (!readOnly && AssetTypes::info(entry.type).identity == AssetIdentity::Sidecar) {
+        const std::string k = relativeKeyOf(entry.path);
+        const bool still = keptStill(projectPath / AssetTypes::metaPathFor(entry.path), metasWaiting[k]);
+        if (still) metasWaiting.erase(k);
+        countWaiting();
+        if (!still) return false;
+    }
+    return writeIdentity(entry);
+}
+
 bool editor::AssetDatabase::keepsStill(const Entry& entry, std::optional<SeenStamp>& stamp) const {
     if (settleTime.count() <= 0) {
         return true;
@@ -1671,7 +1702,7 @@ bool editor::AssetDatabase::keepsStill(const Entry& entry, std::optional<SeenSta
     }
     const auto time = settleNow();
     const auto [it, added] = waiting.try_emplace(k, Waiting{looked, time, entry.guid});
-    waitingCount = waiting.size();
+    countWaiting();
     Waiting& known = it->second;
     known.guid = entry.guid;
     if (known.stamp.size != looked.size || known.stamp.time != looked.time) {
@@ -1692,7 +1723,7 @@ bool editor::AssetDatabase::isWaiting(const Entry& entry) const {
 
 void editor::AssetDatabase::forgetWaiting(const std::string& k) const {
     waiting.erase(k);
-    waitingCount = waiting.size();
+    countWaiting();
 }
 
 bool editor::AssetDatabase::identitiesDue() const {
@@ -1701,7 +1732,8 @@ bool editor::AssetDatabase::identitiesDue() const {
     }
     std::lock_guard<std::recursive_mutex> lock(mutex);
     const auto time = settleNow();
-    return std::any_of(waiting.begin(), waiting.end(), [&](const auto& item) { return time - item.second.since >= settleTime; });
+    const auto due = [&](const auto& item) { return time - item.second.since >= settleTime; };
+    return std::any_of(waiting.begin(), waiting.end(), due) || std::any_of(metasWaiting.begin(), metasWaiting.end(), due);
 }
 
 std::vector<std::string> editor::AssetDatabase::waitingIdentities() const {
@@ -2258,7 +2290,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::adoptOrphans(s
             entry.contentHash = previous->contentHash;
         }
         if (refreshSubAssets(entry, nullptr)) {
-            writeIdentity(entry);
+            writeSettledMeta(entry);
         }
         Out::info("%s moved outside the editor without its meta: it keeps its GUID (from %s)", relative.c_str(), orphan.metaPath.c_str());
         orphanLast.erase(relativeKeyOf(orphan.assetPath));
@@ -2357,11 +2389,14 @@ editor::AssetDatabase::CacheSnapshot editor::AssetDatabase::snapshotCache() cons
     snapshot.entries.reserve(byPath.size());
     for (const auto& [k, entry] : byPath) {
         snapshot.entries.push_back(entry);
-        // its file does not hold the GUID yet: the next session reads the file, not this
-        if (waiting.count(k)) {
+        // its file does not hold the GUID yet, or its meta the sub-assets: the next session reads the
+        // files, not this
+        const bool metaWaits = metasWaiting.count(k) != 0;
+        if (metaWaits || waiting.count(k)) {
             snapshot.entries.back().writeTime = fs::file_time_type{};
             snapshot.entries.back().size = 0;
         }
+        if (metaWaits) snapshot.entries.back().metaWriteTime = fs::file_time_type{};
     }
     // what is known of the assets whose metas are orphans, for R5 next session
     for (const auto& [k, entry] : orphanLast) {
@@ -2580,7 +2615,7 @@ void editor::AssetDatabase::open(const fs::path& path, const fs::path& assetsDir
     for (Found& file : found) {
         if (file.identified && !file.hardLink) {
             if (file.needsWrite) {
-                writeIdentity(file.entry);
+                writeSettledMeta(file.entry);
                 statFile(AssetTypes::metaPathFor(file.entry.path).generic_string(), file.entry.metaWriteTime, file.entry.metaSize);
             }
             insert(std::move(file.entry));
@@ -2707,6 +2742,7 @@ void editor::AssetDatabase::close() {
         saveCache();
     }
     waiting.clear();
+    metasWaiting.clear();
     waitingCount = 0;
     replacedGuids.clear();
     projectPath.clear();
@@ -2795,6 +2831,11 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
     for (const auto& [k, item] : waiting) {
         if (settleNow() - item.since >= settleTime) due.emplace(k, item.since);
     }
+    // the metas that kept still, which get the sub-assets the database has for them
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> dueMetas;
+    for (const auto& [k, item] : metasWaiting) {
+        if (settleNow() - item.since >= settleTime) dueMetas.emplace(k, item.since);
+    }
     // the identity a tracked file lost written again: it is still the same asset
     auto restoreIdentity = [&](const std::string& relative, const Entry& known, bool fileSame, bool overwriteFileGuid, std::optional<SeenStamp> seen) {
         Entry updated = known;
@@ -2875,7 +2916,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
         const bool metaPresent = file.metaPresent;
         const bool fileSame = time == known.writeTime && size == known.size;
         const bool metaSame = !sidecar || (metaPresent == known.hasMeta && metaTime == known.metaWriteTime && metaSize == known.metaSize &&
-                                           !metasToReread.count(k));
+                                           !metasToReread.count(k) && !dueMetas.count(k));
         if (!metaSame) metasToReread.erase(k);
         if (fileSame && metaSame && !due.count(k)) {
             continue;
@@ -2897,7 +2938,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             updated.size = size;
             updated.hasContentHash = false;
             if (refreshSubAssets(updated, &known)) {
-                writeIdentity(updated);
+                writeSettledMeta(updated);
                 statFile(AssetTypes::metaPathFor(relative).generic_string(), updated.metaWriteTime, updated.metaSize);
             }
             changes.push_back({Change::Type::Modified, updated.guid.str(), relative, {}});
@@ -2956,12 +2997,14 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             continue;
         }
         forgetWaiting(k);
-        if (!fileSame) {
-            updated.hasContentHash = false;
+        if (!fileSame || dueMetas.count(k)) {
             if (refreshSubAssets(updated, &known)) {
-                writeIdentity(updated);
+                writeSettledMeta(updated);
                 if (sidecar) statFile(AssetTypes::metaPathFor(relative).generic_string(), updated.metaWriteTime, updated.metaSize);
             }
+        }
+        if (!fileSame) {
+            updated.hasContentHash = false;
         } else {
             updated.hasContentHash = known.hasContentHash;
             updated.contentHash = known.contentHash;
@@ -3056,7 +3099,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             // moved with its identity (git mv, a file manager moving the meta too)
             entry.hasContentHash = moved->second.hasContentHash && moved->second.size == entry.size;
             entry.contentHash = moved->second.contentHash;
-            if (refreshSubAssets(entry, &moved->second)) writeIdentity(entry);
+            if (refreshSubAssets(entry, &moved->second)) writeSettledMeta(entry);
             changes.push_back({Change::Type::Moved, entry.guid.str(), relative, moved->second.path});
             orphanLast.erase(relativeKeyOf(moved->second.path));
             gone.erase(moved);
@@ -3091,7 +3134,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
             queueHash(relative);
             continue;
         }
-        if (refreshSubAssets(entry, nullptr)) writeIdentity(entry);
+        if (refreshSubAssets(entry, nullptr)) writeSettledMeta(entry);
         changes.push_back({Change::Type::Added, entry.guid.str(), relative, {}});
         insert(std::move(entry));
         indexRedirectsOf(relative);
@@ -3140,7 +3183,11 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::refresh(const 
                           (looked != due.end() && looked->second == it->second.since);
         it = over ? waiting.erase(it) : std::next(it);
     }
-    waitingCount = waiting.size();
+    // (one that was due and had nothing to be written: looked at once)
+    for (const auto& [k, since] : dueMetas) {
+        if (const auto it = metasWaiting.find(k); it != metasWaiting.end() && it->second.since == since) metasWaiting.erase(it);
+    }
+    countWaiting();
     // the files gone since, or whose metas are back, need nothing written
     for (auto it = metasMissing.begin(); it != metasMissing.end();) {
         it = stillMissing.count(*it) ? std::next(it) : metasMissing.erase(it);
@@ -3508,7 +3555,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::moveAssets(con
             if (entry.hasMeta) statFile(AssetTypes::metaPathFor(updated).generic_string(), entry.metaWriteTime, entry.metaSize);
             if (auto it = movedWaiting.find(oldEntryPath); it != movedWaiting.end()) {
                 waiting[relativeKeyOf(updated)] = it->second;
-                waitingCount = waiting.size();
+                countWaiting();
             }
             changes.push_back({Change::Type::Moved, entry.guid.str(), updated, oldEntryPath});
             insert(std::move(entry));
@@ -3597,7 +3644,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
         if (!newPath) {
             if (identified && existing->second.guid == entry.guid && !(copy && copyGuids && copyGuids->count(relative))) {
                 entry.hasContentHash = false;
-                if (refreshSubAssets(entry, &existing->second)) writeIdentity(entry);
+                if (refreshSubAssets(entry, &existing->second)) writeSettledMeta(entry);
                 insert(std::move(entry));
                 dirty = true;
                 continue;
@@ -3623,7 +3670,8 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
                 entry.subAssets.clear();
                 entry.subAssetIndices.clear();
                 refreshSubAssets(entry, nullptr);
-                if (!sameIdentity || AssetTypes::info(type).hasSubAssets) writeIdentity(entry);
+                if (!sameIdentity) writeIdentity(entry);
+                else if (AssetTypes::info(type).hasSubAssets) writeSettledMeta(entry);
                 statFile(relative, entry.writeTime, entry.size);
                 if (AssetTypes::info(type).identity == AssetIdentity::Sidecar) {
                     entry.hasMeta = true;
@@ -3671,7 +3719,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
                 // The file the database knew is gone: this is it, moved
                 const std::string otherPath = byPath.at(other->second).path;
                 erase(otherPath);
-                if (refreshSubAssets(entry, nullptr)) writeIdentity(entry);
+                if (refreshSubAssets(entry, nullptr)) writeSettledMeta(entry);
                 changes.push_back({Change::Type::Moved, entry.guid.str(), relative, otherPath});
                 if (copy && copyGuids) (*copyGuids)[relative] = entry.guid.str();
                 insert(std::move(entry));
@@ -3680,7 +3728,7 @@ std::vector<editor::AssetDatabase::Change> editor::AssetDatabase::importAssets(c
                 continue;
             }
         } else if (refreshSubAssets(entry, nullptr)) {
-            writeIdentity(entry);
+            writeSettledMeta(entry);
         }
         const std::string guid = entry.guid.str();
         changes.push_back({Change::Type::Added, guid, relative, {}});

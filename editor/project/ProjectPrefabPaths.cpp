@@ -243,10 +243,18 @@ void editor::Project::refreshAssetDatabase(bool force) {
 std::vector<std::string> editor::Project::settleAssetIdentities(std::chrono::milliseconds limit) {
     std::vector<std::string> waiting = assetDatabase.waitingIdentities();
     const auto start = std::chrono::steady_clock::now();
-    while (!waiting.empty() && !isAnyScenePlaying() && std::chrono::steady_clock::now() - start < limit) {
+    while (!isAnyScenePlaying()) {
+        writeWaitingSceneIds();
+        if ((waiting.empty() && sceneIdsWaiting.empty()) || std::chrono::steady_clock::now() - start >= limit) break;
         if (assetDatabase.identitiesDue()) refreshAssetDatabase(true);
         else std::this_thread::sleep_for(std::chrono::milliseconds(20));
         waiting = assetDatabase.waitingIdentities();
+    }
+    for (const auto& [id, still] : sceneIdsWaiting) {
+        const SceneProject* sceneProject = getScene(id);
+        if (!sceneProject) continue;
+        const std::string file = FileUtils::pathToGenericUtf8(sceneProject->filepath);
+        if (std::find(waiting.begin(), waiting.end(), file) == waiting.end()) waiting.push_back(file);
     }
     return waiting;
 }
