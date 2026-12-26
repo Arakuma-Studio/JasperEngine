@@ -23,6 +23,7 @@ namespace jasperengine::editor::recorder {
     enum class Resolution : uint8_t { MatchGameView, P480, P720, P1080, P1440, P2160, Custom };
     enum class Mode : uint8_t { Manual, SingleFrame, FrameInterval, TimeInterval };
     enum class Format : uint8_t { Mp4, Mov };
+    enum class ImageFormat : uint8_t { Png, Exr };
     enum class Quality : uint8_t { Low, Medium, High };
     enum class Chroma : uint8_t { Yuv420, Yuv444 };
 
@@ -45,6 +46,9 @@ namespace jasperengine::editor::recorder {
         std::string sequenceName = "<Scene>_<Take>/frame_<Frame>";
         int take = 1;
         Format format = Format::Mp4;
+        // a sequence's files: PNG, the Game view as it looks; EXR, its scene in linear half float
+        // before exposure, tone mapping and full-screen effects (RenderSystem::setFloatSceneCapture)
+        ImageFormat imageFormat = ImageFormat::Png;
         Quality quality = Quality::High;
         // MP4 only (a MOV is ProRes 422 HQ)
         std::string encoder = "auto";     // or one of h264Encoders: that one or an error, never another
@@ -69,6 +73,7 @@ namespace jasperengine::editor::recorder {
     constexpr int kAudioRate = 48000;
     constexpr int kAudioChannels = 2;
     constexpr size_t kQueueFrames = 8;
+    constexpr size_t kQueueBytes = (size_t)512 * 1024 * 1024;
 
     std::filesystem::path settingsFile(const std::filesystem::path& projectPath);
     bool load(const std::filesystem::path& file, Settings& settings, std::string& error);
@@ -81,6 +86,11 @@ namespace jasperengine::editor::recorder {
     // the recorded size: the preset's, the Game view's, or the custom one, kept within 16-8192 and
     // the device's largest texture, even on both sides for a movie
     void outputSize(const Settings& settings, int gameWidth, int gameHeight, int maxTextureSize, int& width, int& height);
+
+    // the frames waiting for their encoder at most: kQueueFrames, fewer where they are big (an EXR's
+    // at 4K are 66 MB each), never under 2
+    size_t queueLimit(const Settings& settings, int width, int height);
+    bool isExr(const Settings& settings);
 
     // the game frames recorded, first and last (last -1: until stopped); frame 0 is the first
     // game frame of the recording (of Play when it starts with Play)
@@ -97,7 +107,7 @@ namespace jasperengine::editor::recorder {
     };
     // <Scene>, <Take> (3 digits), <Date>, <Time>, <Resolution> (1920x1080) and <Frame> (4 digits)
     std::string expandName(const std::string& pattern, const NameContext& context);
-    // the folder of a recording and its file (".png" or ".mp4" / ".mov" appended)
+    // the folder of a recording and its file (".png", ".exr", ".mp4" or ".mov" appended)
     std::filesystem::path outputFolder(const Settings& settings, const std::filesystem::path& projectPath);
     std::filesystem::path outputFile(const Settings& settings, const std::filesystem::path& projectPath, const NameContext& context);
 

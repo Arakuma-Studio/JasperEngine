@@ -67,6 +67,10 @@ exactly 1/fps per frame (frame k is game time k/fps; `Time.time`, `Time.frameCou
 shader clock start at 0 with Play, so two takes of a scene see the same clocks) and writes:
 
 - `format: "png"`: a sequence `Recordings/<Scene>_<Take>/frame_0000.png...` (no FFmpeg needed);
+- `"exr"`: the same sequence as OpenEXR files, linear half float, for grading and compositing: the
+  scene before exposure, tone mapping and every full-screen effect. `left_out` in the result lists what
+  this scene has that the files do not (post-processing, SSR, overlay UI documents...): tell the user.
+  Fixed Resolution, a Pixel Perfect Camera or a main camera drawing to a texture fail the call: use png.
 - `"mp4"` (H.264) or `"mov"` (ProRes 422 HQ): through the user's FFmpeg (`JASPER_FFMPEG`,
   Preferences > External Tools, or PATH). Without one the call fails saying so: use png.
   `encoder: "h264_nvenc"` encodes an mp4 on an NVIDIA card (default `auto`: libx264 first); one that

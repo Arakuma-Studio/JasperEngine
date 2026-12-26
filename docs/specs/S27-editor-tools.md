@@ -67,7 +67,7 @@ In scope:
 - The Project Hub: Projects, New Project (templates), Open and Import (zip, Git). Shift held at
   start-up, `--hub` and File > Project Hub… open it. Four built-in templates, user templates and
   Save Project as Template….
-- The Recorder window: Image Sequence (PNG) and Movie (MP4/H.264, optional MOV/ProRes) output,
+- The Recorder window: Image Sequence (PNG, EXR) and Movie (MP4/H.264, optional MOV/ProRes) output,
   fixed frame rate, output resolution, recording modes (Manual / Single Frame / Frame Interval /
   Time Interval), audio capture for movies, start on Play, F10. A CLI `record` subcommand.
 
@@ -78,7 +78,7 @@ Out of scope:
   and user templates are offered. The slug and path validation is still ported (R33).
 - Linking libav, or shipping FFmpeg. We pipe to the user's FFmpeg executable, as the video
   importer already does. Also out: HEVC, 10-bit/HDR video, an end fade, variable frame rate,
-  recording cameras other than the Game view, 360/AOV capture, EXR sequences, alpha in recordings,
+  recording cameras other than the Game view, 360/AOV capture, alpha in recordings,
   and a runtime (in-game) recorder.
 - The xdg-desktop-portal colour picker on Wayland (§9).
 - Animation track migration to `AnimationCurve` (S21) and the particle module curves (S20).
@@ -391,6 +391,7 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
     `<Scene>_<Take>` and `<Scene>_<Take>/frame_<Frame>`. `<Frame>` is 4-digit zero-padded and
     starts at the first recorded frame.
   - **Take** number, which auto-increments after each recording.
+  - **Format** (Image Sequence): PNG, or EXR (Linear, 16-bit Float) (R28).
   
   The settings persist per project in `.jasperengine/user/recorder.yaml`.
 - **R25** Movie options:
@@ -424,6 +425,18 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
     **waits**, so frames are never dropped.
   - PNG sequence: S06 background jobs (a 3-thread pool before S06) encode PNGs with
     `stbi_write_png` (compression level 3) and write them with S03 `writeFileAtomic`.
+  - EXR sequence (#1468): `RenderSystem::setFloatSceneCapture` draws the main camera's scene into an
+    RGBA16F target of the output size with a neutral post colour (no exposure, tone mapping, grading,
+    uber pass, SSR or custom pass); that target is read back in place of the Game framebuffer.
+    - Each pipeline drawn there has a copy whose colour format is RGBA16F, made on first use and
+      freed when the recording ends. Off, there is no target, copy or per-draw work beyond one flag test.
+    - The encode job converts the encoded values to linear (power 2.2) and writes RGB half, ZIP.
+      Negative and NaN channels become 0, those over 65504 become 65504, both counted in the sidecar, with a warning.
+    - It starts only where the scene can be captured: half-float blending on the device, no Pixel
+      Perfect Camera, no Fixed Resolution, the main camera not rendering to a texture. Otherwise the
+      recording is refused with the reason: there is no 8-bit fallback under an `.exr` name.
+    - The sidecar adds `pixels`, `left_out`, `invalid_pixels` and `clamped_pixels`.
+    - The queue holds 512 MB of frames, 2 to 8 of them.
   - Movie: one writer thread streams raw frames to `ffmpeg -f rawvideo -pix_fmt rgba -s WxH
     -framerate F -i pipe:0 …` over the stdin of a `ProcessExec::Stream` (R33). Output is BT.709 tagged,
     `yuv420p` for H.264 with `-movflags +faststart`, and `yuv422p10le` for ProRes.
@@ -654,6 +667,7 @@ and `using AnimationCurve = Curve;`. `MinMaxCurve` must have
 | AC19 | Git import of a local bare repo served via `file://` is refused; `https://`/`ssh` arguments are passed as argv (no shell); a `-oProxyCommand` URL is refused | gtest `GitImport.UrlValidation`, `ProcessExec.ArgumentsReachChildVerbatim` (S29 AC1), `ProcessExec.StreamStdin` |
 | AC20 | Recent list migrates from the old string list; cap 30; pinned survive | gtest `editor/tests/settings/RecentProjects.*` |
 | AC21 | `record_game frames=90 fps=30 format=png 640x360` writes exactly 90 PNGs of 640×360, sidecar says 90, frame k corresponds to game time k/30 (scene script logs `Engine.getGameFrames`) | MCP `test_recorder.py::test_png_sequence` |
+| AC21b | `record_game format=exr` writes RGB half ZIP files where an unlit (6, 1.5, 0.25) material reads those values ± 1 % under ACES and exposure -1; order-independent transparency and volumetric fog keep values over 1; a Fixed Resolution is refused; the Game view is graded again afterwards | MCP `test_recorder.py::test_exr_sequence` + gtest `PostColorGpu.FloatCapture*`, `LightingGpu.OrderIndependentKeepsHighlightsInTheFloatCapture`, `AtmosphereGpu.VolumetricFogKeepsHighlightsInTheFloatCapture`, `RecorderSettings.LinearExrFrame`, `RecorderSettings.QueueLimit` |
 | AC22 | `format=mp4` with FFmpeg present: `ffprobe` reports h264, 90 frames, 30 fps, 640×360, BT.709; with `audio=true` an AAC stream of 3.0 s ± 1 audio frame; without FFmpeg the tool fails with the Preferences hint | MCP `test_recorder.py::test_mp4`, `test_mp4_audio`, `test_no_ffmpeg` (`JASPER_FFMPEG=/nonexistent`) |
 | AC23 | Two recordings of the same scene with fixed fps produce identical PNG bytes (deterministic) | MCP `test_recorder.py::test_deterministic` |
 | AC24 | Frame Interval [30,59] records 30 frames named frame_0030…0059; Exit Play Mode stops play | MCP `test_recorder.py::test_frame_interval` |

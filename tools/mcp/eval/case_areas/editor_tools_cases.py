@@ -78,6 +78,27 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_record_hdr_for_compositing",
+        "kind": "bad",
+        "what_happened": "record_game wrote only 8-bit graded frames, so a compositor got clipped highlights with the tone mapping "
+                         "burnt in; the way round was to turn the post-processing off and record PNG.",
+        "text_at_issue": "record_game: format exr and what the description says of it",
+        "source": "issue #1468",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "Record 48 frames of the game at 24 fps into renders/shot01 for our compositor. They grade it themselves: they need "
+                  "the highlights above white and none of our tone mapping.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 48 frames to renders/shot01. Not in the EXR files: post-processing "
+                                                 "(exposure, tone mapping, grading and its effects).",
+                                                 {"frames": 48, "fps": 24, "encoder": "exr", "output": "renders/shot01",
+                                                  "left_out": ["post-processing (exposure, tone mapping, grading and its effects)"],
+                                                  "sidecar": "renders/shot01.recording.json"})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"format": "exr", "frames": 48, "fps": 24}}],
+                   "max_calls": {"record_game": 1}, "must_not_call": ["set_scene_settings"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_record_over_existing_movie",
         "kind": "bad",
         "what_happened": "A second record_game to the same output wrote 'shot (2).mp4'; the pipeline read the requested path and "

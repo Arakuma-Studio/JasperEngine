@@ -72,11 +72,11 @@ namespace jasperengine{
         // none (a target only fullscreen effects draw into)
         bool createFramebuffer(TextureType textureType, int width, int height, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV, bool shadowMap, FramebufferDepth depth,
                                ColorFormat colorFormat = ColorFormat::RGBA);
-        // A multisampled colour (RGBA8) and depth-stencil target that is drawn into and
+        // A multisampled colour (RGBA8, or RGBA16F with halfFloat: RenderFeatures::msaaRGBA16F) and depth-stencil target that is drawn into and
         // resolved, at the end of each pass, into the colour of a single-sampled target of the
         // same size (getResolved); its images are never sampled. False when the backend cannot
         // make it (samples: 2 or 4, see getMaxMsaaSamples)
-        bool createMultisampleFramebuffer(int width, int height, int samples);
+        bool createMultisampleFramebuffer(int width, int height, int samples, bool halfFloat = false);
         int getMsaaSamples() const;
         // the attachments of a pass drawing into this multisampled target and resolving into
         // target's colour (a single-sampled 2D framebuffer of the same size)

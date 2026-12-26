@@ -40,6 +40,7 @@ namespace {
     constexpr Token<Mode> kModes[] = {{Mode::Manual, "manual"}, {Mode::SingleFrame, "single_frame"}, {Mode::FrameInterval, "frame_interval"},
                                       {Mode::TimeInterval, "time_interval"}};
     constexpr Token<Format> kFormats[] = {{Format::Mp4, "mp4"}, {Format::Mov, "mov"}};
+    constexpr Token<ImageFormat> kImageFormats[] = {{ImageFormat::Png, "png"}, {ImageFormat::Exr, "exr"}};
     constexpr Token<Quality> kQualities[] = {{Quality::Low, "low"}, {Quality::Medium, "medium"}, {Quality::High, "high"}};
     constexpr Token<Chroma> kChromas[] = {{Chroma::Yuv420, "420"}, {Chroma::Yuv444, "444"}};
 
@@ -81,7 +82,7 @@ bool Settings::operator==(const Settings& o) const {
            frameRate == o.frameRate && mode == o.mode && singleFrame == o.singleFrame && frameStart == o.frameStart && frameEnd == o.frameEnd &&
            timeStart == o.timeStart && timeEnd == o.timeEnd && exitPlayMode == o.exitPlayMode && recordOnPlay == o.recordOnPlay &&
            outputFolder == o.outputFolder && movieName == o.movieName && sequenceName == o.sequenceName && take == o.take &&
-           format == o.format && quality == o.quality && encoder == o.encoder && constantQuality == o.constantQuality &&
+           format == o.format && imageFormat == o.imageFormat && quality == o.quality && encoder == o.encoder && constantQuality == o.constantQuality &&
            chroma == o.chroma && captureAudio == o.captureAudio && overwrite == o.overwrite;
 }
 
@@ -118,6 +119,7 @@ bool load(const fs::path& file, Settings& settings, std::string& error) {
     readScalar(root["sequence_name"], settings.sequenceName);
     readScalar(root["take"], settings.take);
     readToken(root["format"], kFormats, settings.format);
+    readToken(root["image_format"], kImageFormats, settings.imageFormat);
     readToken(root["quality"], kQualities, settings.quality);
     readScalar(root["encoder"], settings.encoder);
     readScalar(root["constant_quality"], settings.constantQuality);
@@ -154,6 +156,7 @@ bool save(const fs::path& file, const Settings& s, std::string& error) {
     out << YAML::Key << "sequence_name" << YAML::Value << s.sequenceName;
     out << YAML::Key << "take" << YAML::Value << s.take;
     out << YAML::Key << "format" << YAML::Value << tokenOf(kFormats, s.format);
+    out << YAML::Key << "image_format" << YAML::Value << tokenOf(kImageFormats, s.imageFormat);
     out << YAML::Key << "quality" << YAML::Value << tokenOf(kQualities, s.quality);
     out << YAML::Key << "encoder" << YAML::Value << s.encoder;
     out << YAML::Key << "constant_quality" << YAML::Value << s.constantQuality;
@@ -215,6 +218,15 @@ void outputSize(const Settings& settings, int gameWidth, int gameHeight, int max
     }
 }
 
+bool isExr(const Settings& settings) {
+    return settings.kind == Kind::ImageSequence && settings.imageFormat == ImageFormat::Exr;
+}
+
+size_t queueLimit(const Settings& settings, int width, int height) {
+    const size_t frame = (size_t)std::max(width, 1) * (size_t)std::max(height, 1) * (isExr(settings) ? 8 : 4);
+    return std::clamp<size_t>(kQueueBytes / frame, 2, kQueueFrames);
+}
+
 void frameRange(const Settings& settings, int64_t& first, int64_t& last) {
     switch (settings.mode) {
         case Mode::Manual:
@@ -262,7 +274,7 @@ fs::path outputFolder(const Settings& settings, const fs::path& projectPath) {
 fs::path outputFile(const Settings& settings, const fs::path& projectPath, const NameContext& context) {
     const bool movie = settings.kind == Kind::Movie;
     const std::string name = expandName(movie ? settings.movieName : settings.sequenceName, context);
-    const char* extension = movie ? (settings.format == Format::Mov ? ".mov" : ".mp4") : ".png";
+    const char* extension = movie ? (settings.format == Format::Mov ? ".mov" : ".mp4") : (isExr(settings) ? ".exr" : ".png");
     return outputFolder(settings, projectPath) / fs::path(name + extension);
 }
 
@@ -428,6 +440,8 @@ uint64_t estimateRecordingBytes(const Settings& settings, int width, int height,
     const double count = (double)(frames >= 0 ? frames : (int64_t)settings.frameRate * 60);
     const double pixels = (double)width * (double)height * count;
     if (settings.kind == Kind::ImageSequence) {
+        // three halves a pixel, ZIP: the noise of their low bits hardly deflates
+        if (isExr(settings)) return (uint64_t)(pixels * 6.0 * 0.6);
         // RGBA at PNG's level 3: a game frame deflates to about a third
         return (uint64_t)(pixels * 4.0 * 0.35);
     }

@@ -1495,6 +1495,7 @@ namespace jasperengine{
 		struct SceneInputTarget{
 			Framebuffer framebuffer;
 			bool color = false;
+			bool halfFloat = false; // a colour copy of a float target (setFloatSceneCapture)
 			bool normals = false;  // a depth target with Cavity's normals attachment (S100)
 			unsigned int width = 0;
 			unsigned int height = 0;
@@ -1752,6 +1753,10 @@ namespace jasperengine{
 			// what the multisampled scene resolves into when the camera would draw to the
 			// swapchain (exported builds without another offscreen effect): blitted to it after
 			Framebuffer msaaResolveFramebuffer;
+			bool msaaHalfFloat = false;
+			// the main camera's scene in half float (setFloatSceneCapture), blitted to the view after
+			Framebuffer floatScene;
+			bool floatSceneDrawn = false;   // the last such pass filled it (getFloatScene)
 
 			// scene inputs (shader library phase 3) of the camera passes drawn in this view:
 			// packed depth and colour copies by size, reused across passes and frames, freed
@@ -2285,6 +2290,8 @@ namespace jasperengine{
 		// the camera pass being drawn: its contact mask (null: white), whether it draws OIT
 		TextureRender* passContactMask = nullptr;
 		bool passOit = false;
+		// the colour pass draws the float scene (setFloatSceneCapture): so are its colour copies
+		bool passFloatScene = false;
 		// a Capsule Shadow Caster set to Capsules Only was applied to the meshes
 		bool capsuleShadowsOnlyMarked = false;
 		fs_lighting2d_t fs_lighting2d;
@@ -3203,9 +3210,12 @@ namespace jasperengine{
 		static int getBlurLevels(float radius);
 	private:
 		// the multisampled scene target for a colour target of this size (made or resized)
-		bool ensureMsaaFramebuffer(unsigned int width, unsigned int height, int samples);
+		bool ensureMsaaFramebuffer(unsigned int width, unsigned int height, int samples, bool halfFloat);
 		// the target the multisampled scene resolves into before its blit to the swapchain
 		bool ensureMsaaResolveFramebuffer(unsigned int width, unsigned int height);
+		// the target of the float scene capture (made or resized)
+		bool ensureFloatScene(unsigned int width, unsigned int height);
+		static bool floatSceneCapture;
 		// binds the frame's blurred scene to a draw that reads it (includes/blurred_scene.glsl)
 		void applyBlurredScene(ObjectRender& render, const ShaderLibraryBindings& bindings);
 		// nearestSource: the source is a NEAREST target (fixed resolution): read through a linear
@@ -4685,6 +4695,21 @@ namespace jasperengine{
 		// editor always renders through Engine::getFramebuffer(), so PIP_RTT is
 		// already baked either way.
 		void setDisableFixedResolution(bool disableFixedResolution);
+
+		// The Recorder's linear capture (docs/specs/S27-editor-tools.md), every scene's: while on,
+		// the base scene's main camera draws its scene in half float with no exposure, tone mapping,
+		// grade or full-screen effect (post-processing, SSR, custom passes), and the view shows that
+		// image, clipped, under the overlay documents. Editor only; off, nothing of it is made
+		static void setFloatSceneCapture(bool on);
+		static bool isFloatSceneCapture(){ return floatSceneCapture; }
+		// Why this scene cannot be captured so (the device, a fixed resolution or Pixel Perfect
+		// Camera, a main camera that draws into a texture); empty when it can
+		std::string getFloatSceneRefusal() const;
+		// The scene the main camera last drew: RGBA16F, the size of the view's target, colours encoded
+		// with the engine's 2.2 power (includes/srgb.glsl) and not clipped. Null when it was not drawn so
+		TextureRender* getFloatScene();
+		// what of this scene's view that image leaves out, by the settings in use
+		std::vector<std::string> getFloatSceneLeftOut() const;
 
 		// Dynamic resolution (S13, PostProcessingSettings::dynamicResolution*): the render scale
 		// the post-processed main camera draws at (the controller's while it runs, the pinned

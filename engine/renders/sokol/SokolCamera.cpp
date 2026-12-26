@@ -68,6 +68,8 @@ void SokolCamera::setLabel(const char* label){
 static void beginPass(const sg_pass& pass){
     SokolPassRecorder::listPass(pass);
     SokolSystem::beginPass(pass);
+    if (SokolObject::hasFloatTargets())
+        SokolObject::beginFloatPass(pass);
 }
 
 void SokolCamera::setLoadActionLoad(){
@@ -272,6 +274,8 @@ void SokolCamera::endRenderPass(){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
     // (the Frame Debugger's preview of this pass, when it asked for it)
     SokolSystem::endPass();
+    if (SokolObject::hasFloatTargets())
+        SokolObject::endFloatPass();
     if (drawnTarget){
         drawnTarget->markDrawn();
         drawnTarget = nullptr;
