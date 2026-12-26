@@ -41,6 +41,7 @@ namespace jasperengine::editor{
 
         std::vector<Touched> touchedPaths(bool undo) const override;
         std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
         bool affectsStructure() const override { return false; }
         std::string describe() const override { return label; }
         const char* typeName() const override { return "InputActionsCmd"; }

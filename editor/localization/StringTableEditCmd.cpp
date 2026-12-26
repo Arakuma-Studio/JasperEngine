@@ -149,7 +149,7 @@ std::vector<Command::Touched> StringTableEditCmd::touchedPaths(bool) const {
 std::vector<StepFile> StringTableEditCmd::stepFiles(bool undo) const {
     std::vector<StepFile> out;
     for (const FileChange& change : changes) {
-        out.push_back({change.path, stepText(undo ? change.after : change.before), stepText(undo ? change.before : change.after), nullptr});
+        out.push_back({change.path, stepText(undo ? change.after : change.before), stepText(undo ? change.before : change.after)});
     }
     return out;
 }

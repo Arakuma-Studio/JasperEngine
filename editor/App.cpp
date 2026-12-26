@@ -2363,7 +2363,7 @@ void editor::App::showAlert(){
             switch (alert.type) {
                 case AlertType::Info: labels = {"OK"}; break;
                 // most of these throw something away: Enter answers No until the user moves to Yes
-                case AlertType::Confirm: labels = {"Yes", "No"}; initial = 1; break;
+                case AlertType::Confirm: labels = {alert.yesLabel, alert.noLabel}; initial = 1; break;
                 case AlertType::ThreeButton:
                     labels = {alert.yesLabel, alert.noLabel, "Cancel"};
                     if (alert.defaultCancel) initial = 2;
@@ -4045,9 +4045,14 @@ void editor::App::engineInit(int argc, char** argv) {
         requestRedraw();
     };
     UndoPrompt::ask = [this](UndoPrompt::Question question){
-        registerThreeButtonAlert(std::move(question.title), std::move(question.message), std::move(question.onAnyway), std::move(question.onSkip));
+        if (question.skip.empty()) {
+            registerConfirmAlert(std::move(question.title), std::move(question.message), std::move(question.onAnyway), nullptr);
+            alert.noLabel = "Cancel";
+        } else {
+            registerThreeButtonAlert(std::move(question.title), std::move(question.message), std::move(question.onAnyway), std::move(question.onSkip));
+            alert.noLabel = std::move(question.skip);
+        }
         alert.yesLabel = std::move(question.anyway);
-        alert.noLabel = std::move(question.skip);
         // it can lose another program's work: Enter answers Cancel until the user moves
         alert.defaultCancel = true;
     };
@@ -4645,6 +4650,7 @@ bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
                 break;
             case AlertType::Confirm:
                 out.choices = {"yes", "no"};
+                if (alert.yesLabel != "Yes") out.message += " [yes = " + alert.yesLabel + ", no = " + alert.noLabel + "]";
                 break;
             case AlertType::ThreeButton:
                 out.choices = {"yes", "no", "cancel"};
@@ -6697,6 +6703,8 @@ void editor::App::registerConfirmAlert(std::string title, std::string message, s
     alert.checkboxLabel.clear();
     alert.defaultCancel = false;
     alert.type = AlertType::Confirm;
+    alert.yesLabel = "Yes";
+    alert.noLabel = "No";
     alert.onYes = onYes;
     alert.onNo = onNo;
 }

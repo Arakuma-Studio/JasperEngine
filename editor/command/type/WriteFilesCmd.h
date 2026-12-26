@@ -88,6 +88,7 @@ namespace jasperengine::editor{
         void writeBeneathOwnFolders() { ownFolders = true; }
         std::vector<Touched> touchedPaths(bool undo) const override;
         std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
         std::string failure() const override { return lastFailure; }
         // The file execute() failed on (empty when it did not fail, or failed before writing)
         const std::filesystem::path& getFailedPath() const { return failedPath; }
@@ -119,6 +120,8 @@ namespace jasperengine::editor{
         bool restore(size_t i, bool removeMeta, std::string* why = nullptr);
         // the created directories that are empty, deepest first
         void removeCreatedDirs();
+        // afterChange, and the text of a file it wrote again as the step's own
+        void runAfterChange(bool undone);
         void fail(const std::string& message);
     };
 

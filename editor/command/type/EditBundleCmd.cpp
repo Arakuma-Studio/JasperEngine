@@ -97,7 +97,7 @@ std::vector<editor::StepFile> editor::EditBundleCmd::stepFiles(bool undo) const{
     for (size_t i = 0; i < changes.size(); i++){
         // (an undo goes through them in reverse, as apply does)
         const FileChange& change = changes[undo ? changes.size() - 1 - i : i];
-        files.push_back({change.path, stepText(undo ? change.after : change.before), stepText(undo ? change.before : change.after), nullptr});
+        files.push_back({change.path, stepText(undo ? change.after : change.before), stepText(undo ? change.before : change.after)});
     }
     return files;
 }

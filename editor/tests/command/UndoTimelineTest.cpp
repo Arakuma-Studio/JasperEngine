@@ -340,6 +340,54 @@ TEST_F(UndoPromptTests, LinkedStepsAreOneQuestion) {
     EXPECT_EQ(dir.read(file("b.txt")), "before");
 }
 
+// A step that only wrote files goes; the one linked to it, which edited the scene, is undone
+TEST_F(UndoPromptTests, ASkippedFileLeavesItsLinkedStep) {
+    a->addCommand(make("A1", 1));
+    a->addCommand(make("A2", 2));
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
+    UndoTimeline::link({a, &project});
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    ASSERT_EQ(questions.size(), 1u);
+    questions[0].onSkip();
+    EXPECT_EQ(state.value, 1);
+    EXPECT_EQ(dir.read(file("a.txt")), "theirs");
+    EXPECT_TRUE(project.entries().empty());
+    EXPECT_TRUE(UndoPrompt::redo(SCENE_A));
+    EXPECT_EQ(state.value, 2);
+    EXPECT_EQ(questions.size(), 1u);
+}
+
+// What the steps around it build on (a terrain stroke) is not left out of the history
+TEST_F(UndoPromptTests, AnEditWithAFileOfItsOwnCantBeSkipped) {
+    struct Stroke : Command {
+        std::filesystem::path tile;
+        int* undone;
+        bool execute() override { return true; }
+        void undo() override { ++*undone; }
+        std::vector<StepFile> stepFiles(bool) const override {
+            StepFile file;
+            file.path = tile;
+            file.changed = true;
+            return {file};
+        }
+        std::string describe() const override { return "Sculpt"; }
+        const char* typeName() const override { return "Stroke"; }
+    };
+    int undone = 0;
+    dir.write(file("tile"), "theirs");
+    auto* stroke = new Stroke;
+    stroke->tile = file("tile");
+    stroke->undone = &undone;
+    ASSERT_TRUE(a->addCommandNoMerge(stroke));
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    ASSERT_EQ(questions.size(), 1u);
+    EXPECT_EQ(questions[0].skip, "");
+    EXPECT_NE(questions[0].message.find("can't be skipped"), std::string::npos) << questions[0].message;
+    EXPECT_EQ(undone, 0);
+    questions[0].onAnyway();
+    EXPECT_EQ(undone, 1);
+}
+
 TEST_F(UndoPromptTests, AnAgentIsRefused) {
     ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
     UndoOrigin agent;

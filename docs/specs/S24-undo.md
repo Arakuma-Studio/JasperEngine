@@ -292,9 +292,14 @@ block anyway, they add the attribution.
     `lastRefusal()` names every changed file. An agent gets that refusal.
   - For the user (`UndoPrompt`: Ctrl+Z and Ctrl+Y, Edit ▸ Undo/Redo, the Undo History window, the windows'
     own Undo buttons) the refusal is a question, one for a step and the steps linked to it, that names
-    every changed file: **Undo Anyway** (**Redo Anyway**), **Skip This Step**, which takes the step out of
-    the history and leaves the files, so the older steps can be reached, and **Cancel**, the default. A
-    jump in the Undo History goes on after an answer; Ctrl+Z takes one step.
+    every changed file: **Undo Anyway** (**Redo Anyway**), **Skip This Step**, which leaves the files, so
+    the older steps can be reached, and **Cancel**, the default. A jump in the Undo History goes on after
+    an answer; Ctrl+Z takes one step.
+  - Skip This Step takes a step that only wrote files (`Command::writesOnlyFiles`) out of the history. One
+    that edited the scene too, itself or through a linked step, is undone or redone but for its files
+    (`Command::LeaveFiles`): the steps around it were made on the scene it left. A terrain World's stroke
+    or import can't be skipped, for the same reason, and the question has no such button; once the watcher
+    reports the new tile, the steps on that tile leave the history.
   - Edits held in memory and written later (terrain maps, World tiles in memory, vertex colours, voxels) are
     not listed: writing their file asks already (`docs/data-safety.md`).
 - **R22** Asset edits always go to `P`:
@@ -655,7 +660,7 @@ merge behaviour.
 - **AC19** Another program's change (R45):
   - `WriteFilesCmd.AStepLeavesAnotherProgramsChange` runs the file commands through a refused undo, a
     refused redo and an overwrite the user chose; `UndoPromptTests.*` cover the question's answers,
-    jumps, linked steps and an agent's refusal.
+    jumps, linked steps and an agent's refusal; `SkippedStepTests.*` the steps around a skipped one.
   - `test_undo.py::test_another_programs_change_is_refused` (an agent) and
     `test_undo_ui.py::test_undo_asks_before_it_writes_over_a_changed_file` (the dialog).
 

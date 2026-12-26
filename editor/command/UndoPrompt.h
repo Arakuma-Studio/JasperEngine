@@ -3,7 +3,9 @@
 
 // The user's undo and redo (Ctrl+Z, the Undo History window, the windows' own Undo buttons). A step that
 // writes a file another program changed since is not taken before the user chooses (#1640): Undo Anyway,
-// Skip This Step (it leaves the history and the file stays, so the older steps can be reached) or Cancel.
+// Skip This Step (the file stays, and the older steps can be reached) or Cancel. A step that only wrote
+// files leaves the history when skipped. One that edited the scene too is taken but for its files, as the
+// steps around it were made on the scene it left. A terrain stroke or import can't be skipped.
 // An agent's undo is refused instead, with the file's name (CommandHistory::undo).
 
 #pragma once
@@ -20,7 +22,7 @@ namespace jasperengine::editor::UndoPrompt {
         std::string title;
         std::string message;            // names every file
         std::string anyway;             // the buttons' labels; the third is Cancel, the default
-        std::string skip;
+        std::string skip;               // "": the step can't be skipped
         std::function<void()> onAnyway;
         std::function<void()> onSkip;
     };

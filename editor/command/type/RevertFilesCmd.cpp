@@ -9,12 +9,11 @@
 #include "reload/HotReloadService.h"
 #include "vcs/VcsService.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <fstream>
-#include <memory>
 #include <sstream>
-#include <string_view>
 
 using namespace jasperengine;
 namespace fs = std::filesystem;
@@ -30,6 +29,21 @@ namespace {
         content << in.rdbuf();
         out = content.str();
         return static_cast<bool>(in) || in.eof();
+    }
+
+    // Whether the file holds the copy's bytes, a block of each in memory
+    bool holdsCopy(const fs::path& path, const fs::path& copy) {
+        std::error_code ec;
+        const auto size = fs::file_size(path, ec);
+        if (ec || size != fs::file_size(copy, ec) || ec) return false;
+        std::ifstream a(path, std::ios::binary), b(copy, std::ios::binary);
+        std::vector<char> blockA(1 << 16), blockB(1 << 16);
+        while (a && b) {
+            a.read(blockA.data(), static_cast<std::streamsize>(blockA.size()));
+            b.read(blockB.data(), static_cast<std::streamsize>(blockB.size()));
+            if (a.gcount() != b.gcount() || !std::equal(blockA.begin(), blockA.begin() + a.gcount(), blockB.begin())) return false;
+        }
+        return a.eof() && b.eof();
     }
 
 }
@@ -138,20 +152,19 @@ void editor::RevertFilesCmd::undo() {
 }
 
 std::vector<editor::StepFile> editor::RevertFilesCmd::stepFiles(bool undo) const {
+    // (compared here: the copies are on disk because together they can be larger than the memory)
     std::vector<StepFile> out;
     if (firstRun) return out;
     for (size_t i = 0; i < files.size(); i++) {
-        // both copies in one text that the entry keeps
-        std::string left, next;
-        if (undo ? files[i].after : files[i].before) readBytes(copyPath(backupDir, undo, i), left);
-        if (undo ? files[i].before : files[i].after) readBytes(copyPath(backupDir, !undo, i), next);
-        const auto both = std::make_shared<const std::string>(left + next);
-        const std::string_view text(*both);
+        std::error_code ec;
+        if (!fs::is_regular_file(files[i].path, ec)) continue;
+        const bool left = undo ? files[i].after : files[i].before;
+        const bool next = undo ? files[i].before : files[i].after;
+        if (left && holdsCopy(files[i].path, copyPath(backupDir, undo, i))) continue;
+        if (next && holdsCopy(files[i].path, copyPath(backupDir, !undo, i))) continue;
         StepFile file;
         file.path = files[i].path;
-        if (undo ? files[i].after : files[i].before) file.left = text.substr(0, left.size());
-        if (undo ? files[i].before : files[i].after) file.next = text.substr(left.size());
-        file.owner = both;
+        file.changed = true;
         out.push_back(std::move(file));
     }
     return out;

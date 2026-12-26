@@ -138,7 +138,7 @@ std::vector<editor::Command::Touched> editor::PostProcessingProfileAssetCmd::tou
 std::vector<editor::StepFile> editor::PostProcessingProfileAssetCmd::stepFiles(bool undo) const {
     // (no text: the step made the file)
     const auto old = stepText(before, !before.empty());
-    return {{file(), undo ? stepText(after) : old, undo ? old : stepText(after), nullptr}};
+    return {{file(), undo ? stepText(after) : old, undo ? old : stepText(after)}};
 }
 
 std::string editor::PostProcessingProfileAssetCmd::describe() const {

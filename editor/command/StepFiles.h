@@ -7,7 +7,6 @@
 #pragma once
 
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,12 +16,11 @@
 namespace jasperengine::editor {
 
     // A file as a step left it and as the undo (or the redo) leaves it; no text: no file. The texts are the
-    // command's own, or `owner` keeps them.
+    // command's own: one that keeps them elsewhere compares by itself (`changed`), a file at a time.
     struct StepFile {
         std::filesystem::path path;                 // absolute
         std::optional<std::string_view> left;
         std::optional<std::string_view> next;
-        std::shared_ptr<const std::string> owner;
         // the command knows by itself that the file is another program's version
         bool changed = false;
     };

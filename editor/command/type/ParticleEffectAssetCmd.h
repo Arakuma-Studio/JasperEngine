@@ -36,6 +36,7 @@ namespace jasperengine::editor{
         void undo() override;
         bool mergeWith(Command* olderCommand) override;
         std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
 
         const std::string& getPath() const { return path; }
 

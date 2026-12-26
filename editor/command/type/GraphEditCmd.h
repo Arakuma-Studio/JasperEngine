@@ -56,8 +56,9 @@ namespace jasperengine::editor{
         std::vector<Touched> touchedPaths(bool) const override { return {{file, false}}; }
         std::vector<StepFile> stepFiles(bool undo) const override {
             const auto old = stepText(before, !creates);
-            return {{file, undo ? stepText(after) : old, undo ? old : stepText(after), nullptr}};
+            return {{file, undo ? stepText(after) : old, undo ? old : stepText(after)}};
         }
+        bool writesOnlyFiles() const override { return true; }
     };
 
 }

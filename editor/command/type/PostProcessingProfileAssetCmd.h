@@ -55,6 +55,7 @@ namespace jasperengine::editor{
         bool mergeWith(Command* olderCommand) override;
         std::vector<Touched> touchedPaths(bool undo) const override;
         std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
 
         const std::string& getPath() const { return path; }
         const std::string& getBefore() const { return before; }

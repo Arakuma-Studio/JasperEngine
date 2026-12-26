@@ -78,6 +78,6 @@ std::vector<editor::Command::Touched> editor::RemoveFilesCmd::touchedPaths(bool 
 std::vector<editor::StepFile> editor::RemoveFilesCmd::stepFiles(bool undo) const {
     // (a redo reads each file again before it removes it, so its undo gives that version back)
     std::vector<StepFile> out;
-    for (size_t i = 0; undo && i < files.size() && i < contents.size(); i++) out.push_back({files[i], std::nullopt, stepText(contents[i]), nullptr});
+    for (size_t i = 0; undo && i < files.size() && i < contents.size(); i++) out.push_back({files[i], std::nullopt, stepText(contents[i])});
     return out;
 }

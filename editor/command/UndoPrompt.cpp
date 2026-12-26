@@ -20,6 +20,7 @@ namespace {
 
     // a dialog holds these; the Console names the others
     constexpr size_t QUESTION_FILES = 12;
+    constexpr const char* HISTORY_MOVED = "The undo history changed while the question was open: nothing was undone or redone.";
 
     CommandHistory* historyOfStep(uint64_t id) {
         for (CommandHistory* history : CommandHistory::all()) {
@@ -35,16 +36,44 @@ namespace {
         return next && next->info.id == changed.steps.front();
     }
 
-    void dropAskedSteps(const std::vector<uint64_t>& steps) {
+    // What skipping the steps does (UndoPrompt.h)
+    enum class SkipKind { Drop, LeaveFiles, None };
+
+    bool onlyWritesFiles(const Command& command) {
+        const std::vector<const Command*> parts = command.parts();
+        if (parts.empty()) return command.writesOnlyFiles();
+        return std::all_of(parts.begin(), parts.end(), [](const Command* part) { return onlyWritesFiles(*part); });
+    }
+
+    bool canLeaveFiles(const Command& command, bool undoing) {
+        const std::vector<const Command*> parts = command.parts();
+        if (parts.empty()) return command.writesOnlyFiles() || command.stepFiles(undoing).empty();
+        return std::all_of(parts.begin(), parts.end(), [undoing](const Command* part) { return canLeaveFiles(*part, undoing); });
+    }
+
+    SkipKind skipKindOf(const CommandHistory::ChangedFiles& changed) {
+        SkipKind kind = SkipKind::Drop;
+        for (const uint64_t id : changed.steps) {
+            CommandHistory* history = historyOfStep(id);
+            if (!history) continue;
+            const Command& step = *history->find(id)->cmd;
+            if (onlyWritesFiles(step)) continue;
+            if (!canLeaveFiles(step, changed.undoing)) return SkipKind::None;
+            kind = SkipKind::LeaveFiles;
+        }
+        return kind;
+    }
+
+    void dropFileSteps(const std::vector<uint64_t>& steps) {
         for (const uint64_t id : steps) {
             CommandHistory* history = historyOfStep(id);
             if (!history) continue;
             const Command* step = history->find(id)->cmd.get();
-            history->dropSteps([step](Command& command) { return &command == step; });
+            if (onlyWritesFiles(*step)) history->dropSteps([step](Command& command) { return &command == step; });
         }
     }
 
-    UndoPrompt::Question questionFor(const CommandHistory::ChangedFiles& changed) {
+    UndoPrompt::Question questionFor(const CommandHistory::ChangedFiles& changed, SkipKind skip) {
         const bool one = changed.files.size() == 1;
         std::vector<std::string> names;
         for (const std::filesystem::path& file : changed.files) {
@@ -67,10 +96,17 @@ namespace {
         }
         const std::string what = one ? "the file as it was " : "the files as they were ";
         question.message += "\n\n" + (changed.undoing ? "Undoing it puts " + what + "before the step" : "Redoing it puts " + what + "after the step") +
-                            " and loses " + (one ? "that change." : "those changes.") + " Skipping it takes the step out of the undo history and leaves the file" +
-                            (one ? "" : "s") + ".";
+                            " and loses " + (one ? "that change." : "those changes.");
+        const std::string files = one ? "the file" : "the files";
+        if (skip == SkipKind::Drop) {
+            question.message += " Skipping it takes the step out of the undo history and leaves " + files + ".";
+        } else if (skip == SkipKind::LeaveFiles) {
+            question.message += " Skipping it leaves " + files + " and " + (changed.undoing ? "undoes" : "redoes") + " the rest of the step.";
+        } else {
+            question.message += " It can't be skipped: the terrain steps around it build on it.";
+        }
         question.anyway = changed.undoing ? "Undo Anyway" : "Redo Anyway";
-        question.skip = "Skip This Step";
+        if (skip != SkipKind::None) question.skip = "Skip This Step";
         return question;
     }
 
@@ -95,18 +131,32 @@ bool editor::UndoPrompt::run(std::function<bool(std::string* why)> take, bool go
         if (why) *why = std::move(stopped);
         return false;
     }
-    Question question = questionFor(changed);
+    const SkipKind skip = skipKindOf(changed);
+    Question question = questionFor(changed, skip);
     question.onAnyway = [take, goOn, changed]() {
         if (!stillNext(changed)) {
-            Out::warning("The undo history changed while the question was open: nothing was undone or redone.");
+            Out::warning(std::string(HISTORY_MOVED));
             return;
         }
-        const CommandHistory::OverwriteScope overwrite(changed.steps);
+        const CommandHistory::AnsweredScope overwrite({changed.steps, false});
         goOnAfter(take, goOn);
     };
-    question.onSkip = [take, goOn, changed]() {
-        dropAskedSteps(changed.steps);
-        if (goOn) goOnAfter(take, goOn);
+    question.onSkip = [take, goOn, changed, skip]() {
+        if (skip == SkipKind::Drop) {
+            dropFileSteps(changed.steps);
+            if (goOn) goOnAfter(take, goOn);
+            return;
+        }
+        if (!stillNext(changed)) {
+            Out::warning(std::string(HISTORY_MOVED));
+            return;
+        }
+        {
+            const CommandHistory::AnsweredScope leave({changed.steps, true});
+            goOnAfter(take, goOn);
+        }
+        // the steps linked to it that only wrote files
+        dropFileSteps(changed.steps);
     };
     ask(std::move(question));
     return true;

@@ -64,10 +64,14 @@ namespace {
         std::optional<editor::safewrite::Scope> scope;
     };
 
-    // CommandHistory::OverwriteScope's steps
-    std::vector<uint64_t>& overwrittenSteps(){
-        static std::vector<uint64_t> steps;
-        return steps;
+    editor::CommandHistory::Answered& answeredNow(){
+        static editor::CommandHistory::Answered answer;
+        return answer;
+    }
+
+    bool isAnswered(uint64_t step){
+        const std::vector<uint64_t>& steps = answeredNow().steps;
+        return std::find(steps.begin(), steps.end(), step) != steps.end();
     }
 
     int quietChangedFiles = 0;
@@ -621,11 +625,11 @@ const editor::CommandHistory::ChangedFiles& editor::CommandHistory::lastChangedF
     return changedFilesNow();
 }
 
-editor::CommandHistory::OverwriteScope::OverwriteScope(std::vector<uint64_t> steps): previous(std::exchange(overwrittenSteps(), std::move(steps))){
+editor::CommandHistory::AnsweredScope::AnsweredScope(Answered answer): previous(std::exchange(answeredNow(), std::move(answer))){
 }
 
-editor::CommandHistory::OverwriteScope::~OverwriteScope(){
-    overwrittenSteps() = std::move(previous);
+editor::CommandHistory::AnsweredScope::~AnsweredScope(){
+    answeredNow() = std::move(previous);
 }
 
 editor::CommandHistory::QuietChangedFiles::QuietChangedFiles(){
@@ -638,11 +642,10 @@ editor::CommandHistory::QuietChangedFiles::~QuietChangedFiles(){
 
 bool editor::CommandHistory::changedFilesRefuse(const std::vector<const UndoEntry*>& steps, bool undoing){
     changedFilesNow() = ChangedFiles();
-    const std::vector<uint64_t>& overwritten = overwrittenSteps();
     std::vector<StepFile> files;
     ChangedFiles changed;
     for (const UndoEntry* step : steps){
-        if (std::find(overwritten.begin(), overwritten.end(), step->info.id) != overwritten.end()) continue;
+        if (isAnswered(step->info.id)) continue;
         std::vector<StepFile> some = step->cmd->stepFiles(undoing);
         files.insert(files.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
         changed.steps.push_back(step->info.id);
@@ -704,7 +707,8 @@ bool editor::CommandHistory::undo(){
     {
         Applying applying;
         StepScope scope(entry.cmd.get());
-        entry.cmd->undo();
+        const Command::LeaveFiles leave(answeredNow().leaveFiles && isAnswered(entry.info.id));
+        if (!entry.cmd->isLeft()) entry.cmd->undo();
     }
     // a file it could not put back after its check passed (a link planted since; a write the
     // write scope refused inside it): said
@@ -761,7 +765,8 @@ bool editor::CommandHistory::redo(){
     {
         Applying applying;
         StepScope scope(entry.cmd.get());
-        executed = entry.cmd->execute();
+        const Command::LeaveFiles leave(answeredNow().leaveFiles && isAnswered(entry.info.id));
+        executed = entry.cmd->isLeft() || entry.cmd->execute();
     }
     // a step that could not be done again and says why (its failure, or a write the write
     // scope refused in it) is not taken; one that just found nothing to do (the GameObjects it

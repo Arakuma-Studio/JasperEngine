@@ -111,5 +111,5 @@ std::vector<editor::StepFile> editor::InputActionsCmd::stepFiles(bool undo) cons
         return {};
     const auto before = stepText(beforeText, !created);
     const auto now = stepText(afterText);
-    return {{project->getProjectPath() / afterAsset, undo ? now : before, undo ? before : now, nullptr}};
+    return {{project->getProjectPath() / afterAsset, undo ? now : before, undo ? before : now}};
 }

@@ -32,8 +32,9 @@ namespace jasperengine::editor{
         void undo() override;
         std::vector<StepFile> stepFiles(bool undo) const override {
             const auto old = stepText(before, !created);
-            return {{file, undo ? stepText(after) : old, undo ? old : stepText(after), nullptr}};
+            return {{file, undo ? stepText(after) : old, undo ? old : stepText(after)}};
         }
+        bool writesOnlyFiles() const override { return true; }
         bool affectsStructure() const override { return false; }
         std::string describe() const override { return label; }
         const char* typeName() const override { return "InputActionsEditCmd"; }

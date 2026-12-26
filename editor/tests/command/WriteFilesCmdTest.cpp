@@ -200,6 +200,29 @@ TEST(WriteFilesCmd, AFailedWriteRestoresWhatTheCommandWrote){
     EXPECT_FALSE(history.canUndo());
 }
 
+// The import after a step gives a clip with no GUID one, in the file: not another program's change
+TEST(WriteFilesCmd, WhatItsOwnImportWroteIsNoChange){
+    TempDir dir;
+    CommandHistory history;
+    const fs::path file = dir.path / "walk.anim";
+    writeFilesCmdWrite(file, "before");
+    const auto import = [](const std::vector<fs::path>& changed){
+        const std::string text = writeFilesCmdRead(changed.front());
+        if (text.find("guid") == std::string::npos) writeFilesCmdWrite(changed.front(), text + " guid");
+    };
+    ASSERT_TRUE(history.addCommandNoMerge(new WriteFilesCmd({{file, "after"}}, import)));
+    ASSERT_EQ(writeFilesCmdRead(file), "after guid");
+    for (int round = 0; round < 2; round++){
+        ASSERT_TRUE(history.undo()) << history.lastRefusal();
+        EXPECT_EQ(writeFilesCmdRead(file), "before guid");
+        ASSERT_TRUE(history.redo()) << history.lastRefusal();
+        EXPECT_EQ(writeFilesCmdRead(file), "after guid");
+    }
+    writeFilesCmdWrite(file, "theirs");
+    EXPECT_FALSE(history.undo());
+    EXPECT_EQ(writeFilesCmdRead(file), "theirs");
+}
+
 // #1640: a step holds whole files, and undoing or redoing it would put them over what another program
 // wrote there since
 TEST(WriteFilesCmd, AStepLeavesAnotherProgramsChange){
@@ -233,7 +256,7 @@ TEST(WriteFilesCmd, AStepLeavesAnotherProgramsChange){
         EXPECT_EQ(CommandHistory::lastChangedFiles().files, std::vector<fs::path>{file});
         ASSERT_TRUE(history.canUndo()) << "the step stays";
         {
-            const CommandHistory::OverwriteScope overwrite({step});
+            const CommandHistory::AnsweredScope overwrite({{step}, false});
             EXPECT_TRUE(history.undo());
         }
         EXPECT_EQ(writeFilesCmdRead(file), "before");

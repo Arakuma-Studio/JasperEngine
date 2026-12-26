@@ -45,6 +45,7 @@ namespace jasperengine::editor{
         std::string redoRefusal() const override;
         std::vector<Touched> touchedPaths(bool undo) const override;
         std::vector<StepFile> stepFiles(bool undo) const override;
+        std::vector<const Command*> parts() const override;
         std::string failure() const override { return failureText; }
 
         bool affectsStructure() const override;

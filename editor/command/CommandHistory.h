@@ -309,16 +309,21 @@ namespace jasperengine::editor{
         bool changedFilesRefuse(const std::vector<const UndoEntry*>& steps, bool undoing);
         // A file's name for messages (Project: relative to it); its path unless set
         static std::function<std::string(const std::filesystem::path&)> fileName;
-        // The user chose to write over what the files of these steps hold (UndoPrompt)
-        class OverwriteScope{
+        // The user answered for the files of these steps (UndoPrompt): write over what they hold, or leave
+        // them as they are and take the rest of each step (Command::LeaveFiles)
+        struct Answered{
+            std::vector<uint64_t> steps;
+            bool leaveFiles = false;
+        };
+        class AnsweredScope{
         private:
-            std::vector<uint64_t> previous;
+            Answered previous;
 
         public:
-            explicit OverwriteScope(std::vector<uint64_t> steps);
-            ~OverwriteScope();
-            OverwriteScope(const OverwriteScope&) = delete;
-            OverwriteScope& operator=(const OverwriteScope&) = delete;
+            explicit AnsweredScope(Answered answer);
+            ~AnsweredScope();
+            AnsweredScope(const AnsweredScope&) = delete;
+            AnsweredScope& operator=(const AnsweredScope&) = delete;
         };
 
         // While it lives, a refusal for changed files is not said in the Console: the user is asked

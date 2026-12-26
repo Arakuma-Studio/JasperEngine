@@ -50,6 +50,7 @@ namespace jasperengine::editor {
         bool releaseOffThread() const override { return true; }
         std::vector<Touched> touchedPaths(bool) const override;
         std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
         std::string failure() const override { return failed; }
 
         const std::vector<FileChange>& getChanges() const { return changes; }

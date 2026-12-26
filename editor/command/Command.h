@@ -55,6 +55,30 @@ namespace jasperengine::editor{
         // agent's undo (CommandHistory::undo, UndoPrompt). A command that keeps the document in memory
         // and leaves the file to a save that asks by itself (EditedAssetFiles) lists none.
         virtual std::vector<StepFile> stepFiles(bool /*undo*/) const { return {}; }
+        // The files it lists are all it changes (and a setting that names them, set whole). Then it can leave the history alone, or be passed over
+        // while the rest of its step is taken: a step around it compares the files it writes by itself.
+        // An edit of the scene or of a World's tiles can't: the steps around it were made on its result
+        virtual bool writesOnlyFiles() const { return false; }
+        // The commands it runs as one step. It asks each one whether it isLeft() before it runs it
+        virtual std::vector<const Command*> parts() const { return {}; }
+
+        // While it lives, the step being undone or redone leaves its files as they are (Skip This Step)
+        class LeaveFiles {
+        public:
+            explicit LeaveFiles(bool leave): previous(leaving()) { leaving() = leave; }
+            ~LeaveFiles() { leaving() = previous; }
+            LeaveFiles(const LeaveFiles&) = delete;
+            LeaveFiles& operator=(const LeaveFiles&) = delete;
+
+        private:
+            friend class Command;
+            static bool& leaving() {
+                static bool now = false;
+                return now;
+            }
+            bool previous;
+        };
+        bool isLeft() const { return LeaveFiles::leaving() && writesOnlyFiles(); }
 
         // "" when every touched path stays inside `root` once links are resolved, else why, with
         // the fix ("Remove the link, then undo again.")
