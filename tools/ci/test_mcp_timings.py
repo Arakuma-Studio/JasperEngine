@@ -75,6 +75,31 @@ class Refit(Base):
         self.assertEqual(data["runs"], ["1000", "1001", "1002"])
         self.assertTrue(changes)
 
+    def test_a_namespace_shard_counts_in_ubuntu_latest_seconds(self):
+        speed = mt.shard.NAMESPACE_SPEED
+        runs = self.tmp / "runs"
+        for i in range(4):
+            d = runs / str(1000 + i)
+            d.mkdir(parents=True)
+            # test_whole on Namespace in every run; test_other on Namespace in two runs of four
+            fast = [row("test_whole.py::test_a", 100.0 * speed)]
+            hosted = [row("test_other.py::test_x", 70.0)]
+            if i < 2:
+                fast.append(row("test_other.py::test_x", 200.0 * speed))
+                hosted = []
+            (d / "test-results-mcp-1.json").write_text(json.dumps({"results": fast}))
+            (d / "test-results-mcp-5.json").write_text(json.dumps({"results": hosted}))
+            (d / mt.RUNNERS).write_text(json.dumps({"namespace": ["test-results-mcp-1"]}))
+        data, _ = mt.refit(mt.empty(), mt.load_runs(runs), self.tests)
+        self.assertEqual(data["files"]["test_whole.py"], {"seconds": 100.0, "tests": 1})    # scaled: it has no other
+        self.assertEqual(data["files"]["test_other.py"], {"seconds": 70.0, "tests": 1})     # its own two, unscaled
+
+    def test_which_shards_ran_on_namespace(self):
+        jobs = [{"name": "mcp (1)", "labels": ["nscloud-ubuntu-24.04-amd64-8x16-with-cache", "nscloud-cache-size-20gb"]},
+                {"name": "mcp (5)", "labels": ["ubuntu-latest"]}, {"name": "linux", "labels": ["nscloud-ubuntu-24.04-amd64-8x16"]},
+                {"name": "mcp (2)", "labels": []}]
+        self.assertEqual(mt.namespace_shards(jobs), ["test-results-mcp-1"])
+
     def test_one_run_changes_nothing(self):
         data, changes = self.refit([run()])
         self.assertEqual((data["files"], data["tests"], changes), ({}, {}, []))

@@ -893,6 +893,9 @@ class Rules(unittest.TestCase):
         for flt in ("", ":".join(["Foo.*:*/Foo.*:Foo/*.*", *perf])):
             self.assertEqual(pl.htmlui_jobs(flt), split, flt)
             self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui-1", "htmlui-2", "htmlui-3"])
+        # a pull request of those suites alone: no job for the other tests, which would have none and fail
+        for flt in (":".join(perf), ":".join([*perf, "FooPerf.*:*/FooPerf.*:FooPerf/*.*"])):
+            self.assertEqual(pl.htmlui_jobs(flt), [{"job": "htmlui-1", "shard": "perf-1/2"}, {"job": "htmlui-2", "shard": "perf-2/2"}], flt)
         # else one job, so no job is left without a test (Check fails one); a push builds in one
         for flt in ("Foo.*:*/Foo.*:Foo/*.*", perf[0], f"Foo.*:{perf[1]}"):
             self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui"], flt)
@@ -1879,7 +1882,7 @@ class Shards(unittest.TestCase):
     def test_hybrid_pool_uses_namespace_8x16_then_hosted_overflow(self):
         tests = [f"test_f{i}.py::test_x" for i in range(60)]
         times = {t: 300.0 for t in tests}
-        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True)
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
         cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
         n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS,
                            shard_spec=spec_fn, setup_for=cost_fn)
@@ -1887,9 +1890,32 @@ class Shards(unittest.TestCase):
         self.assertGreater(n, pl.MCP_NAMESPACE_SHARDS)
         self.assertLessEqual(n, pl.MAX_PLANNED_SHARDS)
         # 2 editors: at 4 each test took 1.5x as long on 8 vCPU, and the lane waits on its longest chunk
-        self.assertEqual(spec_fn(1), "1:2")
-        self.assertEqual(spec_fn(4), "4:2")
-        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MCP_SPEED}")
+        self.assertEqual(spec_fn(1), f"1:2:speed={self.shard.NAMESPACE_SPEED}")
+        self.assertEqual(spec_fn(4), f"4:2:speed={self.shard.NAMESPACE_SPEED}")
+        # (the timings are ubuntu-latest seconds)
+        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}")
+
+    def test_the_longest_file_goes_to_the_fast_pool_and_the_shards_end_together(self):
+        # measured 2026-12-25/26: a 710 s file on a hosted shard set the lane's length (18 min) in each of 14
+        # runs, while the Namespace shards, 2.5 times as fast, ended first: the plan had them the other way round
+        tests = ["test_long.py::test_x"] + [f"test_f{i}.py::test_x" for i in range(150)]
+        times = {t: 100.0 for t in tests} | {tests[0]: 710.0}
+        shards = [self.shard.parse_shard(pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED))
+                  for k in range(1, pl.MAX_PLANNED_SHARDS + 1)]
+        chunks = self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests)
+        self.shard.assign(chunks, shards)
+        long = next(c for c in chunks if c.file == "test_long.py")
+        self.assertLessEqual(int(long.shard), pl.MCP_NAMESPACE_SHARDS)
+        ends = [max(s.finish) for s in shards]
+        self.assertLess(max(ends), 1.4 * min(ends))
+        # nor does it end the count early: counted at its ubuntu-latest time the plan stopped at 7 shards, twice
+        # as long as all of them take
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
+        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS, shard_spec=spec_fn, setup_for=cost_fn)
+        planned = [self.shard.parse_shard(spec_fn(k)) for k in range(1, n + 1)]
+        self.shard.assign(self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests), planned)
+        self.assertLess(max(max(s.finish) for s in planned), 1.4 * max(ends), n)
 
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)
