@@ -702,7 +702,7 @@ SSBO, no GPU-driven culling, no render graph. Upstream dropped the README's "Lic
   touches it.
 - **R77 Writes and identity.** All writes through `writeFileAtomic` (S03). Editor save happens with the scene's save and through a Save
   button, with S05's self-write suppression. An external change to the file reloads (S05) and drops the undo stack of that volume with a
-  note. `AssetType::VoxelVolume = 32` (after upstream's ProceduralMaterial took 29; stored in `assetmap.bin`), row in `AssetTypes.cpp` (sidecar GUID, S04), `AssetRefSchema.cpp` row, dependency edges to graph and mesh assets. `*.voxelvolume`
+  note; with unsaved edits it asks first, Reload or Keep Mine, as a scene does (#1638). `AssetType::VoxelVolume = 32` (after upstream's ProceduralMaterial took 29; stored in `assetmap.bin`), row in `AssetTypes.cpp` (sidecar GUID, S04), `AssetRefSchema.cpp` row, dependency edges to graph and mesh assets. `*.voxelvolume`
   joins S29's LFS pattern list. S03 Auto Save writes dirty volumes beside the scene backup, and `open_scene` recovery restores both.
 - **R78 Cook and export.** The component uses a hand-written runtime codec (`engine/core/serialization/codecs/`, `afterVoxelVolume` hook,
   `RuntimeFields.gen.inc` regenerated) and an editor encoder (`editor/cook/VoxelVolumeCook.{h,cpp}`), for its slots. The asset cook writes
@@ -893,7 +893,7 @@ Suites: CPU under `engine/tests/core/voxel/`, GPU `*Gpu` with goldens in `engine
 | AC46 | R66-R72 | `test_voxels.py`: `::test_group_hidden_until_enabled`; `::test_create` (R67: validation, undo); `::test_edit` (R68: every code, `dry_run`, batch is one step); `::test_sample` (R69: every mode, `hash` stable, `connectivity` on a known tunnel and a sealed cavity); `::test_visualize` (R70: slice image hash stable twice, overlay images non-empty); `::test_generate_job` (R71: all sources, undo, cancel); `::test_edit_in_play_leaves_edit_mode` (R66); `::test_guide_served` (R72). Also `test_tool_budget.py`, `test_docs.py`, `test_tool_coverage.py`, `test_autosync.py` |
 | AC47 | R74, R75 | `VoxelFile.RoundTripCanonicalBytes`, `.LittleEndianExplicit` (golden bytes for a tiny file), `.LoadsV1Fixture`, `.RefusesNewerMajor`, `VoxelCodec.Drle16RoundTrip`; `VoxelFileSlow.FuzzTruncateAndFlip` under ASan (10,000 mutations, every result a code, no crash) |
 | AC48 | R76 | `VoxelFile.ModifiedOnly`: one dig in a 256³ noise-based volume: file under 200 KiB; editing back to base stores nothing |
-| AC49 | R77 | Editor: `VoxelAsset.GuidSidecarAndRefs`, `.AtomicWriteOnFailure` (S03 fault injection), `.ExternalChangeReloads`, `.AutoSaveRecovery`; `.gitattributes` writer holds the pattern |
+| AC49 | R77 | Editor: `VoxelAsset.GuidSidecarAndRefs`, `.AtomicWriteOnFailure` (S03 fault injection), `.ExternalChangeReloads`, `.ExternalChangeAsksWhenThereAreUnsavedEdits`, `.AutoSaveRecovery`; `.gitattributes` writer holds the pattern |
 | AC50 | R78 | `VoxelCook.BakedLoadsWithoutSources`: player run (`run_build`, prebuilt) of a project with a noise-based volume, hash equals edit mode, no graph evaluated (counted), `tools/smoke-test.sh` stays green. `CookedScene` field round trip; `RuntimeFields.Generated` passes |
 | AC51 | R79 | `VoxelRuntime.SaveLoadChanges`: dig, save, new scene, load: hash equal. `.RefusesBaseChanged`, atomic on failure, `DRLE16` only. In a player build with no zstd compressor linked (`nm`) |
 | AC52 | R80 | S34's `upgrade-from-main`, `tools/smoke-test.sh`, the test project goldens with no volume unchanged |

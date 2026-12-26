@@ -473,6 +473,39 @@ async def test_edit_in_play_leaves_edit_mode(ed: Editor):
         ed.check(path.read_bytes() == bytes_before, f"{path.name} did not change on disk")
 
 
+async def test_file_changed_outside(ed: Editor):
+    """#1638: another program changes the .voxelvolume of a volume with unsaved edits. The edits stay, a save is refused
+    and says why, and each of its two ways out works."""
+    s = await setup(ed)
+    cave = await volume(ed, "Outside")
+    dig = lambda x: ed.call("edit_voxels", entity=cave, ops=[{"op": "dig", "shape": {"type": "sphere", "center": [x, 30, 32], "radius": 5}}])
+    await ed.call("save_scene", scene=s["scene"])
+    file = next(ed.project.rglob("Outside.voxelvolume"))
+    theirs = file.read_bytes()
+    await dig(16)
+    await ed.call("save_scene", scene=s["scene"])
+    ed.check(file.read_bytes() != theirs, "the first dig is saved")
+    path = next(c["path"] for c in (await ed.call("list_scenes"))["scenes"] if c["id"] == s["scene"])
+
+    await dig(32)
+    mine = await content_hash(ed, cave)
+    file.write_bytes(theirs)
+    await ed.call("sync_files", wait=True)
+    ed.check_eq(await content_hash(ed, cave), mine, "the unsaved dig stays")
+    await ed.check_error("save_scene", scene=s["scene"], contains="was not written: it has unsaved changes and another program changed its file")
+    ed.check(file.read_bytes() == theirs, "the file is the other program's")
+    await ed.call("save_scene", scene=s["scene"], allow_data_loss=True)
+    ed.check(file.read_bytes() != theirs, "allow_data_loss writes over it")
+
+    await dig(48)
+    file.write_bytes(theirs)
+    await ed.call("sync_files", wait=True)
+    opened = await ed.call("open_scene", scene=path, unsaved="discard")
+    S["scene"] = opened["scene"]["id"]
+    await ed.call("save_scene", scene=S["scene"])
+    ed.check(file.read_bytes() == theirs, "discard takes the file")
+
+
 async def test_guide_served(ed: Editor):
     """R72: jasper://docs/voxels is served, and the agent guide leads to it: the guide names the
     voxels group, whose tool_groups description routes to edit_voxels and the doc."""

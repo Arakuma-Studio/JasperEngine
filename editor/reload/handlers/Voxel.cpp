@@ -15,7 +15,6 @@ using namespace jasperengine::editor;
 
 void reload::reloadVoxelVolumes(Context& ctx, const std::vector<fs::path>& files) {
     for (const fs::path& path : files) {
-        const std::string assetPath = ctx.project.normalizeToAssetsRelative(path).generic_string();
-        if (reloadVoxelVolumeFile(ctx.project, assetPath)) ctx.service.recordDone("voxel", path, 0.0);
+        if (voxelVolumeFileChanged(ctx.project, path)) ctx.service.recordDone("voxel", path, 0.0);
     }
 }

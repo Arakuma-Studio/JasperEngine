@@ -70,5 +70,8 @@ namespace jasperengine::editor {
     // Another program changed the file: every open scene's volume reads it again, and the undo steps
     // of the old content go, with a note. False when nothing shows this file.
     bool reloadVoxelVolumeFile(Project& project, const std::string& assetPath);
+    // The watcher's report of it: a volume with unsaved edits asks first (EditedAssetFiles, #1638), one
+    // without them is read again now. Whether it was read
+    bool voxelVolumeFileChanged(Project& project, const std::filesystem::path& file);
 
 }
