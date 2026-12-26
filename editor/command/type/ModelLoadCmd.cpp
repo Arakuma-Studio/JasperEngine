@@ -562,14 +562,14 @@ void editor::ModelLoadCmd::finalizeLoad(){
 
     // Put back on whichever mesh the primitive ended up in, which a merge change moves.
     if (savedSubmeshOverrides) scene->getSystem<MeshSystem>()->applySubmeshOverrides(savedSubmeshOverrides->overrides, entity, newModel);
-    syncMaterialLinks(scene, newModel);
+    dropMaterialLinks(scene);
 
     if (pairingParts || droppedPartValues > 0) {
         reportReimport(scene, newModel);
     }
     // a reimport that kept the parts and changed none of their values changed nothing the scene
     // (or a prefab instance) stores: the meshes come from the file
-    const bool keptAsTheyWere = pairingParts && !takeKeptParts(scene, newModel) && addedLinks.empty() && droppedLinks.empty();
+    const bool keptAsTheyWere = pairingParts && !takeKeptParts(scene, newModel) && droppedLinks.empty();
     if (keptAsTheyWere) {
         return;
     }
@@ -581,9 +581,8 @@ void editor::ModelLoadCmd::finalizeLoad(){
     project->recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {});
 }
 
-void editor::ModelLoadCmd::syncMaterialLinks(Scene* scene, const ModelComponent& model){
+void editor::ModelLoadCmd::dropMaterialLinks(Scene* scene){
     droppedLinks.clear();
-    addedLinks.clear();
     const MeshComponent* ownMesh = scene->findComponent<MeshComponent>(entity);
     for (const MaterialLink& link : linksBefore) {
         const bool kept = ownMesh && link.submesh < ownMesh->numSubmeshes &&
@@ -593,28 +592,12 @@ void editor::ModelLoadCmd::syncMaterialLinks(Scene* scene, const ModelComponent&
             droppedLinks.push_back(link);
         }
     }
-    std::vector<Entity> meshEntities{entity};
-    ProjectUtils::collectModelEntities(scene, model, meshEntities);
-    for (Entity meshEntity : meshEntities) {
-        const MeshComponent* mesh = scene->findComponent<MeshComponent>(meshEntity);
-        if (!mesh) continue;
-        for (unsigned int i = 0; i < mesh->numSubmeshes; i++) {
-            const std::string& name = mesh->submeshes[i].material.name.path;
-            if (!Util::isMaterialFile(name) || !project->getMaterialFilePath(sceneId, meshEntity, i).empty()) continue;
-            project->linkMaterialFile(sceneId, meshEntity, i, name);
-            addedLinks.push_back({meshEntity, i, project->getMaterialFilePath(sceneId, meshEntity, i)});
-        }
-    }
 }
 
 void editor::ModelLoadCmd::restoreMaterialLinks(){
-    for (const MaterialLink& link : addedLinks) {
-        project->unlinkMaterialFile(sceneId, link.entity, link.submesh);
-    }
     for (const MaterialLink& link : droppedLinks) {
         project->linkMaterialFile(sceneId, link.entity, link.submesh, link.file, link.version);
     }
-    addedLinks.clear();
     droppedLinks.clear();
 }
 
@@ -1529,5 +1512,5 @@ size_t editor::ModelLoadCmd::memoryBytes() const{
         reusedEntities.capacity() * sizeof(Entity) + parkedEntities.capacity() * sizeof(ParkedEntity) +
         movedParts.capacity() * sizeof(MovedPart) + keptParts.capacity() * sizeof(KeptPart) +
         partMoves.capacity() * sizeof(PartMove) + (pairedParts.capacity() + createdParts.capacity()) * sizeof(Entity) +
-        (linksBefore.capacity() + droppedLinks.capacity() + addedLinks.capacity()) * sizeof(MaterialLink);
+        (linksBefore.capacity() + droppedLinks.capacity()) * sizeof(MaterialLink);
 }
