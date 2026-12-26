@@ -1909,8 +1909,10 @@ class Shards(unittest.TestCase):
         # 2 editors: at 4 each test took 1.5x as long on 8 vCPU, and the lane waits on its longest chunk
         self.assertEqual(spec_fn(1), f"1:2:speed={self.shard.NAMESPACE_SPEED}")
         self.assertEqual(spec_fn(4), f"4:2:speed={self.shard.NAMESPACE_SPEED}")
-        # (the timings are ubuntu-latest seconds)
-        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}")
+        # (the timings are ubuntu-latest seconds, on a machine of the usual speed)
+        self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}:speed={pl.HOSTED_MACHINE_MARGIN}")
+        # with hosted shards alone the margin would change nothing
+        self.assertEqual(pl.mcp_shard_spec(5), f"5:{pl.SHARD_WORKERS}")
 
     def test_a_few_files_take_more_than_one_shard_when_setup_is_cheap(self):
         # a pull request's 8 files of 5 min: two shards ended after 8 min (4 min in setup's name); a CI shard
@@ -1945,6 +1947,23 @@ class Shards(unittest.TestCase):
         planned = [self.shard.parse_shard(spec_fn(k)) for k in range(1, n + 1)]
         self.shard.assign(self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests), planned)
         self.assertLess(max(max(s.finish) for s in planned), 1.4 * max(ends), n)
+
+    def test_a_slow_hosted_machine_does_not_set_the_lanes_length(self):
+        # runs 51917654362 and 51917199500 (2026-12-26): the plan had the shards end together, and the longest took
+        # 814 and 906 s of 565: a hosted machine takes 0.80 to 1.27 times the usual time (p10, p90 of 136 shards), a
+        # Namespace one 0.97 to 1.07, and of a dozen hosted ones one is nearly always slow
+        tests = [f"test_f{i}.py::test_x" for i in range(300)]
+        times = {t: 50.0 for t in tests}
+        shards = [self.shard.parse_shard(pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED))
+                  for k in range(1, pl.MAX_PLANNED_SHARDS + 1)]
+        chunks = self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests)
+        self.shard.assign(chunks, shards)
+        work = {}
+        for c in chunks:
+            work[int(c.shard)] = work.get(int(c.shard), 0.0) + c.seconds / pl.SHARD_WORKERS
+        steady = max(w * self.shard.NAMESPACE_SPEED for k, w in work.items() if k <= pl.MCP_NAMESPACE_SHARDS)
+        slow = max(w * 1.27 for k, w in work.items() if k > pl.MCP_NAMESPACE_SHARDS)
+        self.assertLess(slow, 1.1 * steady)
 
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)

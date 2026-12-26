@@ -2245,7 +2245,7 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
   `smoke`, `web`, `android`, MCP shards `1..4` with `-j 2`, every Windows leg), and 8x14
   for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
-  `5..24` (`-j 2`; the plan weighs the Namespace shards as the faster, `shard.py` `NAMESPACE_SPEED`) run on GitHub's free
+  `5..24` (`-j 2`; the plan weighs the Namespace shards as the faster, `shard.py` `NAMESPACE_SPEED`, and a hosted one as 1.3 times slower than its timings, as its machine may be a slow one, `HOSTED_MACHINE_MARGIN`) run on GitHub's free
   `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
   Namespace Linux vCPU free.
   The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,

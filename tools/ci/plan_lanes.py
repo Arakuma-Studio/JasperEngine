@@ -130,6 +130,10 @@ SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu
 SHARD_WORKERS_MQ = 2
 MCP_NAMESPACE_SHARDS = 4    # shards 1..4 run on Namespace 8x16 (-j 2); shards 5..24 overflow to free ubuntu-latest (-j 2)
 MCP_HOSTED_SHARDS = 20      # up to 20 free GitHub-hosted ubuntu-latest shards alongside Namespace (or standalone in advisory)
+# a hosted shard's time in the hybrid plan, x its files' timings: its machine is 0.80 to 1.27 times the usual one
+# (p10, p90 of 136 shards of 2026-12-24..26; a Namespace one 0.97 to 1.07), and the lane waits for the slowest of a
+# dozen. Simulated with those machines the longest shard is 675 s without a margin, 592 at 1.15, 572 at 1.3, 610 at 1.45
+HOSTED_MACHINE_MARGIN = 1.3
 CHUNK_SECONDS = 300.0       # an independent file's chunks (shard.py plan --chunk-seconds)
 COMMITTED_TIMINGS = "tools/mcp/ci-timings.json"
 MAX_PLANNED_SHARDS = MCP_NAMESPACE_SHARDS + MCP_HOSTED_SHARDS  # 4 Namespace 8x16 + up to 20 free ubuntu-latest = 24
@@ -383,11 +387,11 @@ def mcp_shard_spec(k: int, *, hybrid: bool = False,
                    ns_speed: float = 1.0) -> str:
     """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2, ns_speed:
     shard.py NAMESPACE_SPEED) shards 1..4 with free GitHub-hosted ubuntu-latest (-j 2) overflow shards
-    5..24 so all shards finish at the same wall-clock time. The timings are ubuntu-latest seconds, so a
-    hosted shard's speed is 1."""
+    5..24 so all shards finish at about the same wall-clock time. The timings are ubuntu-latest seconds; a hosted
+    shard beside Namespace ones counts HOSTED_MACHINE_MARGIN times as long, as its machine may be a slow one."""
     if hybrid and k <= MCP_NAMESPACE_SHARDS:
         return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
-    return f"{k}:{workers}"
+    return f"{k}:{workers}" + (f":speed={HOSTED_MACHINE_MARGIN}" if hybrid else "")
 
 
 def hybrid_shard_cost(k: int) -> float:
