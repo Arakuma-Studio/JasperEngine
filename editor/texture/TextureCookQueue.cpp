@@ -547,8 +547,17 @@ bool TextureCookQueue::cookedEntry(const std::string& assetPath, CookedTextureEn
     auto it = entries.find({assetPath, viewFamily.load()});
     if (it != entries.end() && it->second.state.status == TextureCookStatus::Cooked && !it->second.state.stale){
         const TextureCookRecord& record = it->second.state.record;
+        const fs::path artifact = cache.artifactPath(record.key);
+        std::error_code ec;
+        if (!fs::is_regular_file(artifact, ec)){
+            // the cache dropped it for its size limit (TextureCookCache::sweep), or someone deleted it:
+            // the source loads, and it cooks again
+            it->second.state.status = TextureCookStatus::None;
+            loaderInbox.push_back(assetPath);
+            return false;
+        }
         out = CookedTextureEntry();
-        out.file = cache.artifactPath(record.key).string();
+        out.file = artifact.string();
         out.width = record.logicalWidth;
         out.height = record.logicalHeight;
         out.format = record.format;

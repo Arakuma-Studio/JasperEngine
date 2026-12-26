@@ -1251,6 +1251,55 @@ TEST(TextureCookQueue, ACookThatReadAFileStillBeingWrittenCooksItAgain){
     EXPECT_EQ(state.status, TextureCookStatus::Cooked) << textureCookStatusName(state.status) << ": " << state.error;
 }
 
+// The cache drops its least recently used cooks when it is over its size limit, also ones this session
+// made: the source loads then, and it cooks again
+TEST(TextureCookQueue, ACookTheCacheDroppedLoadsFromItsSourceAndCooksAgain){
+    ensureEngine();
+    ScratchDir scratch("cook-dropped");
+    const fs::path root = scratch.path / "project";
+    const std::string texture = "textures/wall.png";
+    fs::create_directories(root / "assets" / "textures");
+    fs::copy_file(writeCorpusImage(corpusImage("photo", 64, 64), scratch.path / "src"), root / "assets" / texture);
+    std::ofstream(root / "project.yaml") << "name: cookdropped\nassetsDir: assets\n";
+    auto project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(root, false));
+    project->getAssetIndex().waitUntilReady();
+    // no job worker: the cooks run from drainTextureCook
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::Config single;
+    single.workers = 0;
+    jobs::initialize(single);
+    AssetIOService::instance().start();
+
+    TextureCookQueue& queue = TextureCookQueue::get();
+    queue.attach(project.get());
+    queue.request(texture, TextureFamily::Desktop, TextureCookQueue::Selected);
+    queue.update();
+    drainTextureCook(queue, texture, false);
+    CookedTextureEntry before, dropped, after;
+    const bool cooked = CookedTextures::find(texture, before);
+    std::error_code ec;
+    const bool removed = cooked && fs::remove(before.file, ec) && fs::remove(fs::path(before.file).replace_extension(".json"), ec);
+    const bool offered = CookedTextures::find(texture, dropped);
+    queue.update();
+    drainTextureCook(queue, texture, false);
+    const bool again = CookedTextures::find(texture, after);
+    const bool there = again && fs::is_regular_file(after.file, ec);
+    queue.attach(nullptr);
+    AssetIOService::instance().stop();
+    jobs::shutdown();
+    jobs::initialize(jobs::Config{});
+    AssetIOService::instance().start();
+    closeProject(*project);
+
+    ASSERT_TRUE(cooked);
+    ASSERT_TRUE(removed);
+    EXPECT_FALSE(offered) << "a load was sent to a cook that is gone: " << dropped.file;
+    EXPECT_TRUE(there) << "it was not cooked again";
+}
+
 namespace {
     // the editor's Platform answers the project's assets folder: the same here, so the raw load's
     // path is the cook queue's asset path (restored at the end of the test)
