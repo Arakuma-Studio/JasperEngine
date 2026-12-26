@@ -245,6 +245,14 @@ namespace {
 TEST_F(PostColorGpu, FloatCaptureKeepsWhatIsBrighterThanWhite){
     JASPER_REQUIRE_GPU();
     setLinearColor(sky, 6.0f, 0.5f, 0.02f);
+    // in the upper right quarter alone, so an image turned over or mirrored is another one
+    Primitive corner(&scene);
+    corner.createWall(10.0f, 10.0f);
+    corner.setPosition(5.4f, 5.4f, -4.0f);
+    Material material = corner.getMaterial();
+    material.baseColorFactor = Vector4(0.25f, 3.0f, 0.25f, 1.0f);
+    material.lighting = MaterialLighting::NONE;
+    corner.setMaterial(material);
     // everything the capture leaves out: a curve, exposure, a vignette, and FXAA's uber pass
     PostProcessingSettings settings = vignette(VignetteFalloff::RADII);
     settings.tonemap = TonemapMode::ACES;
@@ -273,6 +281,9 @@ TEST_F(PostColorGpu, FloatCaptureKeepsWhatIsBrighterThanWhite){
                 EXPECT_NEAR(linear.y, 0.5f, 0.003f) << "at " << u;
                 EXPECT_NEAR(linear.z, 0.02f, 0.0002f) << "at " << u;
             }
+            EXPECT_NEAR(floatScenePixel(scene, 0.9f, 0.1f).y, 3.0f, 0.02f) << "top right";
+            EXPECT_NEAR(floatScenePixel(scene, 0.9f, 0.9f).y, 0.5f, 0.003f) << "bottom right";
+            EXPECT_NEAR(floatScenePixel(scene, 0.1f, 0.1f).y, 0.5f, 0.003f) << "top left";
             // the view shows the same picture, clipped
             const std::vector<uint8_t> view = viewPixels();
             ASSERT_EQ(view.size(), graded.size());

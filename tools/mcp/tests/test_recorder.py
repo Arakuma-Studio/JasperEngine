@@ -736,7 +736,7 @@ async def test_exr_sequence(ed: Editor):
         camera = (await ed.call("create_entity", scene=scene, type="camera", name="Camera", position=[0, 0, 6]))["entity_id"]
         await ed.call("set_main_camera", scene=scene, entity=camera)
         await ed.call("set_properties", scene=scene, entity=camera, values={"camera": {"useTarget": True, "target": [0, 0, 0]}})
-        await ed.call("create_entity", scene=scene, type="cube", name="Lamp", scale=[2, 2, 2], select=False,
+        await ed.call("create_entity", scene=scene, type="cube", name="Lamp", position=[1.2, 0.8, 0], scale=[1.4, 1.4, 1.4], select=False,
                       values={"mesh": {"submeshes[0].material.baseColorFactor": [6, 1.5, 0.25, 1], "submeshes[0].material.lighting": "none"}})
         await ed.call("set_scene_settings", scene=scene, settings={"post_processing": {"tonemap": "aces", "exposure": -1.0, "fxaa_enabled": True}})
         await ed.call("save_scene", scene=scene)
@@ -748,18 +748,19 @@ async def test_exr_sequence(ed: Editor):
         ed.check(any("post-processing" in what for what in exr["left_out"]), f"says what the files leave out: {exr.get('left_out')}")
         width, height, channels = read_exr(Path(exr["files"][-1]).read_bytes())
         ed.check_eq((width, height, sorted(channels)), (160, 90, ["B", "G", "R"]))
-        centre = [channels[c][45][80] for c in "RGB"]
-        ed.check(all(abs(value - want) <= 0.01 * want for value, want in zip(centre, (6, 1.5, 0.25))),
-                 f"the lamp's own linear colour, highlights and all: {centre}")
-        # the same picture as the PNG's: the lamp covers the same pixels
+        in_exr = {(x, y) for y in range(height) for x in range(width)
+                  if all(abs(channels[c][y][x] - want) <= 0.01 * want for c, want in zip("RGB", (6, 1.5, 0.25)))}
+        ed.check(200 < len(in_exr) < width * height // 2, f"the lamp's own linear colour, highlights and all: {len(in_exr)} pixels, "
+                 f"the brightest {max(max(row) for row in channels['R'])}")
+        # the same picture as the PNG's: the lamp, up and to the right, covers the same pixels
+        cx, cy = (sum(at[axis] for at in in_exr) // len(in_exr) for axis in (0, 1))
+        ed.check(cx > 85 and cy < 40, f"the lamp is up and to the right: {cx}, {cy}")
         w, h, rgba = pngdiff.decode(Path(png["files"][-1]).read_bytes())
         ed.check_eq((w, h), (width, height), "the size of the PNG take")
-        graded = rgba[(45 * w + 80) * 4:(45 * w + 80) * 4 + 3]
+        graded = rgba[(cy * w + cx) * 4:(cy * w + cx) * 4 + 3]
         in_png = {(x, y) for y in range(h) for x in range(w) if max(abs(a - b) for a, b in zip(rgba[(y * w + x) * 4:(y * w + x) * 4 + 3], graded)) <= 8}
-        in_exr = {(x, y) for y in range(h) for x in range(w)
-                  if all(abs(channels[c][y][x] - want) <= 0.02 * want for c, want in zip("RGB", (6, 1.5, 0.25)))}
         differs = sorted(in_png ^ in_exr)
-        ed.check(200 < len(in_exr) < w * h // 2 and len(differs) <= w + h,
+        ed.check(len(differs) <= w + h,
                  f"the lamp is where the PNG shows it: {len(in_png)} pixels there, {len(in_exr)} here, {len(differs)} differ: " +
                  str([(at, list(rgba[(at[1] * w + at[0]) * 4:(at[1] * w + at[0]) * 4 + 3]), [round(channels[c][at[1]][at[0]], 3) for c in "RGB"]) for at in differs[:4]]))
         # a take after it is a graded PNG again

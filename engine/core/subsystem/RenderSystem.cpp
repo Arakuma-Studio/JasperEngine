@@ -7053,6 +7053,10 @@ std::vector<std::string> RenderSystem::getFloatSceneLeftOut() const{
         out.push_back("overlay UI documents");
     if (Engine::getSceneLayers().size() > 1)
         out.push_back("the scenes over the main one");
+#if JASPERENGINE_VFX_ENABLED
+    if (vfx::ScreenCollector::instance().anyLive())
+        out.push_back("the screen flashes and overlays of Visual Effects");
+#endif
     return out;
 }
 
