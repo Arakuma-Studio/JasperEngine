@@ -770,11 +770,7 @@ bool editor::Project::refuseReplacedPrefabStage(uint32_t sceneId) {
     }
     reloads.noteExternalChange(sceneId);
     refusedChangedSaves++;
-    if (const Prefab* prefab = getPrefab(path); prefab && prefab->isModified) {
-        replacedPrefabs.insert(path);
-    } else if (prefab && !isAnyScenePlaying()) {
-        readPrefabIfChanged(path);
-    }
+    followPrefabFile(path);
     Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
         path.generic_string().c_str());
     return true;
