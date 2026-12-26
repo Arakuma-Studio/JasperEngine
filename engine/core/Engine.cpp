@@ -2930,6 +2930,7 @@ void Engine::runFrame(bool draw){
     // the statistics are the game's: what the editor drew since the last frame adds nothing to them
     currentFrameStats = drawnFrameStats;
 #endif
+    SystemRender::beginFrame();
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
     // Screen.orientation / autorotateTo* set between frames (an input callback, the console):
     // applied before this frame's input sees the platform's state

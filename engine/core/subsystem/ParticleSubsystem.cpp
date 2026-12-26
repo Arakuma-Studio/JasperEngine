@@ -1152,7 +1152,7 @@ uint64_t ParticleSubsystem::getStateHash(Entity entity){
 void ParticleSubsystem::markVisible(Entity entity){
     if (ParticleSystemComponent* particles = scene->findComponent<ParticleSystemComponent>(entity)){
         if (particles->state)
-            particles->state->visibleFrame = SystemRender::getFrameCount();
+            particles->state->visibleFrame = SystemRender::getDrawnFrameCount();
     }
 }
 
@@ -1623,7 +1623,7 @@ void ParticleSubsystem::update(double dt){
 
     tasks.clear();
     taskEntities.clear();
-    const uint64_t frame = SystemRender::getFrameCount();
+    const uint64_t frame = SystemRender::getDrawnFrameCount();
     const double unscaledDt = Engine::getUnscaledDeltatime();
     for (size_t i = 0; i < systems->size(); i++){
         ParticleSystemComponent& particles = systems->getComponentFromIndex(i);
