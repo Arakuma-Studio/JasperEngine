@@ -36,6 +36,7 @@
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "sprite/SpriteSheetPool.h"
 #include "util/EditorScripts.h"
+#include "asset/AssetFileWrite.h"
 #include "asset/AssetTypes.h"
 #include "window/AssetPanels.h"
 #include "util/PngWriter.h"
@@ -803,6 +804,7 @@ void editor::ProjectWindow::cancelThumbnailWork(){
         std::swap(thumbnailQueue, empty);
         pendingThumbnailRequests.clear();
         abandonedMaterialThumbnails.clear();
+        drawnMaterials.clear();
 
         // The worker publishes pending preview state before clearing busy, so
         // after this wait all of its state can be invalidated atomically. A step can wait in
@@ -1058,6 +1060,9 @@ void editor::ProjectWindow::processMaterialThumbnails() {
         {
             std::lock_guard<std::mutex> thumbnailLock(thumbnailMutex);
             ++activeThumbnailSaves;
+            if (auto drawn = drawnMaterials.find(thumbnailRequestKey(pending.path)); drawn != drawnMaterials.end()) {
+                drawn->second.thumbnail = thumbnailPath;
+            }
         }
         const bool saveStarted = GraphicUtils::saveFramebufferImage(framebuffer, thumbnailPath, false,
             [this, pending]() {
@@ -4208,6 +4213,32 @@ void editor::ProjectWindow::importVideos(const std::vector<fs::path>& videos, co
     }, options);
 }
 
+bool editor::ProjectWindow::keepsMaterialThumbnail(const fs::path& filePath, const std::string& requestKey, const fs::path& thumbnailPath) {
+    DrawnMaterial drawn;
+    {
+        std::lock_guard<std::mutex> lock(thumbnailMutex);
+        const auto known = drawnMaterials.find(requestKey);
+        if (known == drawnMaterials.end()) return false;
+        drawn = known->second;
+    }
+    // (the time first: a change after it is seen as one the next time)
+    std::error_code ec;
+    const fs::file_time_type fileTime = fs::last_write_time(filePath, ec);
+    if (ec || !assetio::madeByOwnWrites(DocumentFiles::fileSha1(filePath), drawn.sha1)) return false;
+    if (!drawn.thumbnail.empty() && drawn.thumbnail != thumbnailPath) {
+        fs::rename(drawn.thumbnail, thumbnailPath, ec);
+        if (!ec) fs::last_write_time(thumbnailPath, fileTime, ec);
+    }
+    std::lock_guard<std::mutex> lock(thumbnailMutex);
+    if (auto known = drawnMaterials.find(requestKey); !ec && known != drawnMaterials.end() && known->second.thumbnail == drawn.thumbnail) {
+        known->second.thumbnail = drawn.thumbnail.empty() ? fs::path() : thumbnailPath;
+    }
+    if (auto abandoned = abandonedMaterialThumbnails.find(requestKey); abandoned != abandonedMaterialThumbnails.end()) {
+        abandoned->second = fileTime;
+    }
+    return true;
+}
+
 void editor::ProjectWindow::queueThumbnailGeneration(const fs::path& filePath, FileType type, bool forceRegenerate) {
     std::error_code ec;
     if (!fs::exists(filePath, ec) || ec) {
@@ -4223,6 +4254,12 @@ void editor::ProjectWindow::queueThumbnailGeneration(const fs::path& filePath, F
     const std::string requestKey = thumbnailRequestKey(normalizedPath);
 
     fs::path thumbnailPath = project->getThumbnailPath(normalizedPath);
+
+    // (a hash of the file, so only when it would be drawn again)
+    if (type == FileType::MATERIAL && (forceRegenerate || !fs::exists(thumbnailPath, ec)) &&
+        keepsMaterialThumbnail(normalizedPath, requestKey, thumbnailPath)) {
+        forceRegenerate = false;
+    }
 
     ThumbnailRequest thumbFile = {normalizedPath, type, 0};
     ec.clear();
@@ -4403,6 +4440,8 @@ void editor::ProjectWindow::thumbnailStep() {
             }
         } else if (thumbFile.type == FileType::MATERIAL) {
             try {
+                // (before it is read: a change in between is drawn again, not missed)
+                const std::string sha1 = DocumentFiles::fileSha1(thumbFile.path);
                 if (YAML::Node materialNode = DocumentFiles::read(thumbFile.path, DocumentKind::Material).root) {
                     Material material = Stream::decodeMaterial(materialNode);
                     materialRender.applyMaterial(material);
@@ -4416,6 +4455,7 @@ void editor::ProjectWindow::thumbnailStep() {
                     {
                         std::lock_guard<std::mutex> lock(thumbnailMutex);
                         if (!thumbnailWorkSuspended && thumbFile.generation == thumbnailGeneration) {
+                            drawnMaterials[thumbnailRequestKey(thumbFile.path)] = {sha1, {}};
                             pendingMaterialPath = thumbFile.path;
                             pendingMaterialGeneration = thumbFile.generation;
                             hasPendingMaterialRender = true;

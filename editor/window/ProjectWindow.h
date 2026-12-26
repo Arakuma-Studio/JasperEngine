@@ -412,6 +412,13 @@ namespace jasperengine::editor {
         // the materials given up on (a texture that never loads), by the file's time then: what
         // they drew is a stand-in, so no thumbnail is written and only a change asks again
         std::map<std::string, fs::file_time_type> abandonedMaterialThumbnails; // guarded by thumbnailMutex
+        // what each material was last drawn from (the SHA-1 of its bytes), and its picture: the editor's own
+        // GUID line put into the file later changes nothing in it, only its name (Project::getThumbnailPath)
+        struct DrawnMaterial {
+            std::string sha1;
+            fs::path thumbnail;
+        };
+        std::map<std::string, DrawnMaterial> drawnMaterials; // guarded by thumbnailMutex
 
         fs::path pendingModelPath;
         bool hasPendingModelRender = false; // guarded by thumbnailMutex
@@ -580,6 +587,9 @@ namespace jasperengine::editor {
         bool writeAudioThumbnail(const fs::path& sourcePath, const fs::path& thumbnailPath);
 
         void queueThumbnailGeneration(const fs::path& filePath, FileType type, bool forceRegenerate = false);
+        // Whether the editor's own writes alone (its GUID) changed the material since it was drawn: its
+        // picture, or that it was given up on, then counts as the file's of now
+        bool keepsMaterialThumbnail(const fs::path& filePath, const std::string& requestKey, const fs::path& thumbnailPath);
         void thumbnailStep();
         // worker: hands an unpublished preview to the main thread
         void dropModelPreview();
