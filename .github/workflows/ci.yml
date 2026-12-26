@@ -718,10 +718,10 @@ jobs:
           lane: asan-${{ matrix.job }}
           status: ${{ job.status }}
 
-  # One job per shard of the tests (tools/ci/plan_lanes.py HTMLUI_PARTS), side by side: the tests are most
-  # of the lane (58 of 69 min, run 48820313378). Each builds the tree from the lane's cache and runs half
-  # the suites by their recorded seconds (tools/build.sh HTMLUI_SHARD); the first saves the cache. A push
-  # runs no test and builds in one job.
+  # The performance tests in two jobs beside the other tests' (tools/ci/plan_lanes.py htmlui_jobs), each alone
+  # on its machine: on one machine they ran after the others, for 13 to 17 of the job's 25 min. Each job builds
+  # the tree from the lane's cache and runs its part (tools/build.sh HTMLUI_SHARD); the first saves the cache.
+  # A push runs no test and builds in one job, as does a change that does not reach the performance tests.
   htmlui:
     name: ${{ matrix.job }}
     needs: changes
@@ -791,9 +791,9 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-      # one entry: the shards build the same tree, the first saves it
+      # one entry: the jobs build the same tree, the first saves it
       - uses: ./.github/actions/ccache-save
-        if: always() && (matrix.shard == '' || startsWith(matrix.shard, '1/'))
+        if: always() && (matrix.shard == '' || matrix.shard == 'tests')
         with:
           lane: htmlui
           prune: 'true'

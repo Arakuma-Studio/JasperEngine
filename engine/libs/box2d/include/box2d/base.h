@@ -107,6 +107,10 @@ typedef struct b2Version
 /// Get the current version of Box2D
 B2_API b2Version b2GetVersion( void );
 
+// JASPER PATCH: SIMD contact solver
+/// The instructions the contact solver was built with: "avx2", "neon", "sse2" (simd128 on the web) or "scalar"
+B2_API const char* b2GetSimdName( void );
+
 /**@}*/
 
 //! @cond

@@ -497,6 +497,20 @@ typedef struct b2FloatW
 
 #endif
 
+// JASPER PATCH: SIMD contact solver
+const char* b2GetSimdName( void )
+{
+#if defined( B2_SIMD_AVX2 )
+	return "avx2";
+#elif defined( B2_SIMD_NEON )
+	return "neon";
+#elif defined( B2_SIMD_SSE2 )
+	return "sse2";
+#else
+	return "scalar";
+#endif
+}
+
 // Wide vec2
 typedef struct b2Vec2W
 {
