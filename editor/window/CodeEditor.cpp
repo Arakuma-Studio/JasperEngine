@@ -478,7 +478,7 @@ void collectProjectSources(const fs::path& projectPath, const std::unordered_set
 
         std::error_code relEc;
         fs::path relPath = fs::relative(entry.path(), projectPath, relEc);
-        if (relEc || relPath.empty() || openFiles.count(relPath.string())) continue;
+        if (relEc || relPath.empty() || openFiles.count(relPath.generic_string())) continue;
 
         std::string content;
         if (!readFile(entry.path(), content)) continue;
@@ -507,19 +507,20 @@ fs::path editor::CodeEditor::resolveFilepath(const fs::path& relPath) const {
 }
 
 std::string editor::CodeEditor::toRelativePath(const std::string& filepath) const {
+    // a buffer's key, its tab and its window's name: with '/' on every system, as scripts name their files
     fs::path inputPath(filepath);
-    if (inputPath.is_relative()) return filepath;
+    if (inputPath.is_relative()) return inputPath.generic_string();
 
     fs::path projectPath = project->getProjectPath();
     if (!projectPath.empty()) {
         std::error_code ec;
         fs::path relPath = fs::relative(inputPath, projectPath, ec);
         if (!ec && !relPath.empty()) {
-            return relPath.string();
+            return relPath.generic_string();
         }
     }
 
-    return filepath;
+    return inputPath.generic_string();
 }
 
 bool editor::CodeEditor::loadFileContent(EditorInstance& instance) {

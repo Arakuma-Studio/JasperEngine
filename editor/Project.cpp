@@ -11991,9 +11991,9 @@ const std::vector<editor::TabEntry>& editor::Project::getTabs() const{
     return tabs;
 }
 
-// a scene tab holds its project path with '/' on every system (the workspace file keeps it so)
+// a scene or code tab holds its project path with '/' on every system (the workspace file keeps it so)
 static std::string projectTabPath(editor::TabType type, const std::string& filepath){
-    return type == editor::TabType::SCENE ? editor::FileUtils::portablePath(filepath) : filepath;
+    return type == editor::TabType::IMAGE_VIEWER ? filepath : editor::FileUtils::portablePath(filepath);
 }
 
 void editor::Project::addTab(TabType type, const std::string& filepath){
