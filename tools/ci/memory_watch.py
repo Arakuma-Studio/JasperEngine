@@ -51,11 +51,11 @@ def oom_kills() -> int:
     return proc_values("/proc/vmstat", ("oom_kill",))["oom_kill"]
 
 
-def verdict(signum: int, oom: int, test: str, at_gb: float, machine_gb: float) -> str | None:
-    """What a SIGKILL was; None for any other signal (the process says itself what it died of)."""
-    if signum != signal.SIGKILL:
-        return None
+def verdict(signum: int, oom: int, test: str, at_gb: float, machine_gb: float) -> str:
+    """What the process died of: the shell, which would say it, sees only this script's exit status."""
     where = f"in {test} at {at_gb:.2f} GB, of a machine's {machine_gb:.1f} GB"
+    if signum != signal.SIGKILL:
+        return f"ended by {signal.Signals(signum).name} {where}"
     if oom > 0:
         return f"out of memory: the kernel killed the test process {where}"
     return f"killed (SIGKILL) {where}; the kernel counted no out-of-memory kill"
@@ -128,8 +128,8 @@ def main() -> int:
     watch.done.set()
 
     lines = [""]
-    if status < 0 and (what := verdict(-status, oom_kills() - kills, watch.test, watch.last / 1024, machine_gb)):
-        lines.append(f"memory_watch: {what}")
+    if status < 0:
+        lines.append(f"memory_watch: {verdict(-status, oom_kills() - kills, watch.test, watch.last / 1024, machine_gb)}")
     lines.append(f"memory_watch: peak {watch.peak / 1024:.2f} GB in {watch.peak_test}, of a machine's {machine_gb:.1f} GB "
                  f"({len(watch.rows)} tests, {time.monotonic() - start:.0f} s)")
     grown = [g for g in watch.grown() if g[0] > 0][:SUITES]

@@ -64,7 +64,9 @@ class Verdict(unittest.TestCase):
                          "out of memory: the kernel killed the test process in B.Dies at 15.10 GB, of a machine's 15.6 GB")
         self.assertEqual(memory_watch.verdict(signal.SIGKILL, 0, "B.Dies", 1.0, 15.6),
                          "killed (SIGKILL) in B.Dies at 1.00 GB, of a machine's 15.6 GB; the kernel counted no out-of-memory kill")
-        self.assertIsNone(memory_watch.verdict(signal.SIGSEGV, 1, "B.Dies", 1.0, 15.6))
+        # any other signal too: the shell that said "Segmentation fault" sees only this script's exit status
+        self.assertEqual(memory_watch.verdict(signal.SIGSEGV, 1, "B.Dies", 1.0, 15.6),
+                         "ended by SIGSEGV in B.Dies at 1.00 GB, of a machine's 15.6 GB")
 
 
 if __name__ == "__main__":
