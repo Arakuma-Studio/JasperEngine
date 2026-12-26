@@ -145,7 +145,8 @@ async def test_a_refused_undo_keeps_the_history_and_says_why(ed: Editor):
     ed.check(not r.is_error, f"generated: {r.text[:400]}")
     made = sprites / "gen" / "disc_normal.png"
     ed.check(made.is_file(), "the normal map is written")
-    generated = made.read_bytes()
+    # the step wrote its .meta too
+    generated = {p.name: p.read_bytes() for p in (made.with_name(made.name + ".meta"), made)}
     # the folder becomes a link out of the project, a file of theirs behind it
     shutil.rmtree(sprites / "gen")
     os.symlink(outside, sprites / "gen")
@@ -159,10 +160,13 @@ async def test_a_refused_undo_keeps_the_history_and_says_why(ed: Editor):
     ed.check_eq((outside / "disc_normal.png").read_bytes(), b"theirs", "nothing removed through the link")
     again = await ed.call_raw("undo", {"scope": "project"})
     ed.check(again.is_error, "still refused (the history did not move past it)")
-    # the link gone (a real folder with the file again): the same step undoes
+    # the link gone (a real folder with the files again, the .meta first: the editor gives a file without one a new
+    # .meta, which is not the step's): the same step undoes, the files looked at or not
     os.remove(sprites / "gen")
     (sprites / "gen").mkdir()
-    (sprites / "gen" / "disc_normal.png").write_bytes(generated)
+    for name, content in generated.items():
+        (sprites / "gen" / name).write_bytes(content)
+    await ed.call("sync_files")
     done = await ed.call_raw("undo", {"scope": "project"})
     ed.check(not done.is_error and done.structured.get("steps") == 1, f"undone once the link is gone: {done.text[:300]}")
     ed.check(not (sprites / "gen" / "disc_normal.png").exists(), "the undo removed the generated file")
