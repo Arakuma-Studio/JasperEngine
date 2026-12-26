@@ -352,7 +352,6 @@ TEST_F(PrefabFileBeingWritten, AFileWithoutGameObjectsIsNotAnOldPrefab) {
     EXPECT_NE(old.root, NULL_ENTITY) << "an old prefab with nothing in it still loads";
 }
 
-// A scene opened while the file holds only its first lines: a Missing Prefab, back with the rest
 // The file of a version 1 prefab is its GameObject: read before or after the editor put the GUID in, a save
 // writes the same one (#1708)
 TEST(PrefabUpgradeSave, AVersion1FilesIdentityIsNotItsGameObjects) {
@@ -394,6 +393,7 @@ TEST_F(PrefabFileBeingWritten, AVersion1FilesIdentityStaysTheFiles) {
     EXPECT_FALSE(object["guid"] || object["formerGuids"] || object["labels"]) << text(ENEMY);
 }
 
+// A scene opened while the file holds only its first lines: a Missing Prefab, back with the rest
 TEST_F(PrefabFileBeingWritten, ASceneOpenedOnAFilesFirstLinesGetsItsInstancesWithTheRest) {
     const std::vector<std::string> before = open();
     ASSERT_NO_FATAL_FAILURE(close());

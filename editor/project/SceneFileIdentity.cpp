@@ -108,6 +108,7 @@ bool editor::sceneid::rewriteSceneHeader(const std::filesystem::path& file, std:
         if (error) *error = file.generic_string() + " has no scene id or name at its root";
         return false;
     }
+    assetio::noteOwnWrite(before, text);
     bool superseded = false;
     if (!assetio::rewriteOwnLines(file, before, text, read, &superseded, error)) {
         if (superseded && error) *error = file.generic_string() + " changed while its scene id was written";

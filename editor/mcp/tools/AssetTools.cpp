@@ -1400,16 +1400,20 @@ void viewAssetTool(const CallPtr& call) {
         return;
     }
     window->requestThumbnailGeneration(file);
-    call->waitUntil([thumbnail]() {
+    // (named by the file's time: the editor may put its GUID into a new one meanwhile)
+    call->waitUntil([project, file]() {
         std::error_code e;
+        const fs::path thumbnail = project->getThumbnailPath(file);
         return fs::exists(thumbnail, e) && fs::file_size(thumbnail, e) > 0;
-    }, 15000, [call, thumbnail, rel, maxSize](bool timedOut) {
+    }, 15000, [call, project, file, rel, maxSize](bool timedOut) {
         if (timedOut) {
             call->fail("The thumbnail of " + rel + " was not ready in 15 s.");
             return;
         }
         // the writer may still be finishing the file
-        call->afterFrames(2, [call, thumbnail, rel, maxSize]() { replyImage(call, thumbnail, rel + " thumbnail", maxSize); });
+        call->afterFrames(2, [call, project, file, rel, maxSize]() {
+            replyImage(call, project->getThumbnailPath(file), rel + " thumbnail", maxSize);
+        });
     });
 }
 
