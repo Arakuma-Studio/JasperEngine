@@ -242,8 +242,8 @@ Crash.cancelReport()                     -- the form's Cancel
 
 - `Crash.beginReport(fn [, {maxWidth, maxBytes}])` draws the next frame offscreen and reads it
   (nothing is drawn offscreen otherwise); while shaders or pipelines are still being made, it reads
-  a later frame, for up to 30 frames, then `fn(false, "screenshot_unavailable: shaders still
-  building")`. A job scales it to at most 1280 px wide and encodes a JPEG at quality 80, then 70,
+  a later frame. After 30 frames and 2 seconds of that, `fn(false, "screenshot_unavailable: shaders
+  still building")`. A job scales it to at most 1280 px wide and encodes a JPEG at quality 80, then 70,
   60, 50, 40 until it fits 600 KiB (else once at half the width, else no screenshot,
   `screenshot_too_large`); the web encodes on the main thread in the frame after.
 - `Crash.createReport{note, category, fields, screenshot, logTail, done}` writes
