@@ -29,8 +29,9 @@
 //   background-color fill of the same size measured with it: rounds of 8 captures of the fill
 //   then 8 of the effect, the least of at least 3 rounds for both (the process's CPU time: the GL
 //   driver's threads draw). With JASPER_HTMLUI_PERF_SLACK above 1 (CI) a round is 3 captures, and one
-//   within the bound is enough: a row's bound does not move, a row over it still gets 6 rounds. Written to build/linux/htmlui-effects-cost.json
-//   (htmlui-effects-cost-vulkan.json on Vulkan) and printed; the ratio is at most 6 for a `low`
+//   within the bound is enough: a row's bound does not move, a row over it still gets 6 rounds.
+//   Every capture draws (no frame reuse, no layer cache). Written to
+//   build/linux/htmlui-effects-cost.json (htmlui-effects-cost-vulkan.json on Vulkan) and printed; the ratio is at most 6 for a `low`
 //   effect and 24 for a `medium` one (3.14's classes x 1.5); `high` is unbounded. A `stateful`
 //   effect (phase 6, 3.10) is a 512 x 512 instance on the live clock, one step a capture (the
 //   clock 1/60 s further before each): its passes and its draw, gated at its measured ratio x 1.5
@@ -678,8 +679,10 @@ TEST(EffectPerfTest, StatefulSteadyState){
 }
 
 TEST(EffectPerfTest, CostTable){
-    // the cost of replayed frames: S92 R1 keeps the unchanged fill document's (no pass, no draw)
+    // the cost of replayed frames: S92 R1 keeps the unchanged fill document's (no pass, no draw), and its
+    // layer cache an unchanged filter's result: every filter effect then cost the same, however slow
     FrameReuseMode replayed(false);
+    LayerCacheOff layersDrawn;
     printLoadAverage("CostTable");
     EffectScene fill(1024, 1024, 4);
     EffectScene scene(1024, 1024, 4);
