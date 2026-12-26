@@ -19,7 +19,8 @@ what an agent needs to undo its own work without touching a human's.
   changing nothing, when someone edited since.
 - `get_undo_history` lists the steps, newest first; `to_id` on `undo`/`redo` jumps to one.
 - A step can refuse (`refused: true`): undoing or redoing it now would make a child scene
-  cycle. The console names the scenes.
+  cycle (the console names the scenes), or would write over a file another program changed since
+  (the error names it: edit that file instead).
 - While a Physics Placement gesture or settle runs in the Scene view, `undo` cancels it instead
   (`cancelled_gesture: true`, nothing undone) and `redo` is refused until it ends.
 

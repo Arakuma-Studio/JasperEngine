@@ -9,6 +9,7 @@
 
 #include "command/CommandHistory.h"
 #include "command/CommandHandle.h"
+#include "command/UndoPrompt.h"
 #include "command/UndoTimeline.h"
 
 #include <cstddef>
@@ -74,7 +75,8 @@ namespace jasperengine::editor::test {
               selectionHooks(CommandHistory::selectionHooks), onSceneModified(CommandHistory::onSceneModified),
               beforeStep(CommandHistory::beforeStep),
               onUndoPastSave(CommandHistory::onUndoPastSave), projectHistory(UndoTimeline::getProjectHistory()),
-              selectedScene(UndoTimeline::selectedScene), historyName(UndoTimeline::historyName), warn(UndoTimeline::warn) {
+              selectedScene(UndoTimeline::selectedScene), historyName(UndoTimeline::historyName), warn(UndoTimeline::warn),
+              fileName(CommandHistory::fileName), ask(UndoPrompt::ask) {
             reset();
         }
         ~UndoStatics() {
@@ -92,6 +94,8 @@ namespace jasperengine::editor::test {
             UndoTimeline::selectedScene = selectedScene;
             UndoTimeline::historyName = historyName;
             UndoTimeline::warn = warn;
+            CommandHistory::fileName = fileName;
+            UndoPrompt::ask = ask;
         }
 
         static void reset() {
@@ -109,6 +113,8 @@ namespace jasperengine::editor::test {
             UndoTimeline::selectedScene = nullptr;
             UndoTimeline::historyName = nullptr;
             UndoTimeline::warn = nullptr;
+            CommandHistory::fileName = nullptr;
+            UndoPrompt::ask = nullptr;
         }
 
     private:
@@ -126,6 +132,8 @@ namespace jasperengine::editor::test {
         decltype(UndoTimeline::selectedScene) selectedScene;
         decltype(UndoTimeline::historyName) historyName;
         decltype(UndoTimeline::warn) warn;
+        decltype(CommandHistory::fileName) fileName;
+        decltype(UndoPrompt::ask) ask;
     };
 
 }

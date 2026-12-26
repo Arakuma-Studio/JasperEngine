@@ -4,6 +4,7 @@
 #pragma once
 
 #include <cstddef>
+#include "command/StepFiles.h"
 #include "util/SafeWrite.h"
 
 #include <filesystem>
@@ -48,6 +49,12 @@ namespace jasperengine::editor{
             bool entry = false;
         };
         virtual std::vector<Touched> touchedPaths(bool /*undo*/) const { return {}; }
+
+        // The files an undo (or a redo) writes whole or removes, in the order it does. One that holds
+        // another program's change since is not written over before the user is asked, and never by an
+        // agent's undo (CommandHistory::undo, UndoPrompt). A command that keeps the document in memory
+        // and leaves the file to a save that asks by itself (EditedAssetFiles) lists none.
+        virtual std::vector<StepFile> stepFiles(bool /*undo*/) const { return {}; }
 
         // "" when every touched path stays inside `root` once links are resolved, else why, with
         // the fix ("Remove the link, then undo again.")

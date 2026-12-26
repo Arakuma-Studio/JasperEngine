@@ -6,6 +6,8 @@
 #include "PlayChangeReview.h"
 #include "util/SafeWrite.h"
 
+#include <iterator>
+
 using namespace jasperengine;
 
 editor::CommandGroup::CommandGroup(std::vector<std::unique_ptr<Command>> commands, std::string label, bool applied):
@@ -97,6 +99,16 @@ std::vector<editor::Command::Touched> editor::CommandGroup::touchedPaths(bool un
     for (const std::unique_ptr<Command>& cmd : commands){
         std::vector<Touched> some = cmd->touchedPaths(undo);
         all.insert(all.end(), some.begin(), some.end());
+    }
+    return all;
+}
+
+std::vector<editor::StepFile> editor::CommandGroup::stepFiles(bool undo) const{
+    // (an undo takes the commands back newest first)
+    std::vector<StepFile> all;
+    for (size_t i = 0; i < commands.size(); i++){
+        std::vector<StepFile> some = commands[undo ? commands.size() - 1 - i : i]->stepFiles(undo);
+        all.insert(all.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
     }
     return all;
 }

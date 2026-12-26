@@ -137,6 +137,7 @@ namespace {
     void takeWorldTile(Project& project, TerrainWorldRuntime& runtime, EditorWorldSource& source, const fs::path& file, terraincore::TileCoord tile) {
         std::error_code ec;
         source.settled(terrainWorldTileName(tile));
+        source.noteTile(tile);
         runtime.dropEdits(tile, fs::is_regular_file(file, ec));
         dropWorldFileSteps(project, runtime, file, &tile);
     }
@@ -417,6 +418,8 @@ bool EditorWorldSource::manifest(terraincore::WorldManifest& out, std::string& e
     if (!readWorldManifest(worldFolder, out, error, &manifestInFile)) return false;
     guid = out.guid;
     manifestText = worldManifestText(out);
+    noted.clear();
+    for (const terraincore::WorldTileInfo& tile : out.tiles) noteTile(tile.coord);
     return true;
 }
 
@@ -428,6 +431,21 @@ void EditorWorldSource::noteManifest(std::string text) {
 
 void EditorWorldSource::keep(const std::string& name, std::span<const uint8_t> bytes) {
     kept[name] = hashContent64(bytes.data(), bytes.size());
+}
+
+void EditorWorldSource::noteTile(terraincore::TileCoord tile) {
+    const fs::path file = worldFolder / terrainWorldTileName(tile);
+    std::error_code ec;
+    if (fs::is_regular_file(file, ec)) noted[tile.key()] = {fs::file_size(file, ec), fs::last_write_time(file, ec)};
+    else noted.erase(tile.key());
+}
+
+bool EditorWorldSource::tileChanged(terraincore::TileCoord tile) const {
+    const fs::path file = worldFolder / terrainWorldTileName(tile);
+    std::error_code ec;
+    if (!fs::is_regular_file(file, ec)) return false;
+    const auto known = noted.find(tile.key());
+    return known == noted.end() || known->second != std::make_pair(fs::file_size(file, ec), fs::last_write_time(file, ec));
 }
 
 std::vector<std::string> EditorWorldSource::editedFiles(const TerrainWorldRuntime& runtime) const {
@@ -493,6 +511,7 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
             ok = false;
         } else if (removeTileFile(source->folder(), tile, why)) {
             source->settled(name);
+            source->noteTile(tile);
             runtime.releaseFlushed(tile);
         } else {
             ok = false;
@@ -510,6 +529,7 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
             : EditedAssetFiles::Written::Failed;
         if (written == EditedAssetFiles::Written::Yes) {
             source->settled(name);
+            source->noteTile(tile);
             runtime.releaseFlushed(tile);
             wroteTiles = true;
         } else if (written == EditedAssetFiles::Written::Changed) {
@@ -632,7 +652,11 @@ void jasperengine::editor::eachEditedWorldFile(SceneProject& sceneProject, const
 }
 
 void jasperengine::editor::noteWorldFile(const fs::path& file, std::span<const uint8_t> bytes) {
-    forEachWorldOfFile(file, [&](TerrainWorldRuntime&, EditorWorldSource& source, const std::string& name) { source.keep(name, bytes); });
+    forEachWorldOfFile(file, [&](TerrainWorldRuntime&, EditorWorldSource& source, const std::string& name) {
+        source.keep(name, bytes);
+        terraincore::TileCoord tile;
+        if (parseTilePath(name, tile)) source.noteTile(tile);
+    });
 }
 
 void jasperengine::editor::reloadWorldFile(Project& project, const fs::path& file) {
@@ -646,6 +670,17 @@ void jasperengine::editor::reloadWorldFile(Project& project, const fs::path& fil
             source.stale = true;
         }
     });
+}
+
+bool jasperengine::editor::worldTileHasOthersChange(const TerrainWorldRuntime& runtime, const EditorWorldSource& source, terraincore::TileCoord tile) {
+    if (!source.tileChanged(tile)) return false;
+    const std::shared_ptr<const terraincore::WorldTile> held = runtime.resident(tile);
+    if (!held) return true;
+    std::string text;
+    terraincore::WorldTile onDisk;
+    return readWorldFile(source.folder() / terrainWorldTileName(tile), text) &&
+           decodeTile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(text.data()), text.size()), terrainWorldDecodeCodec(), onDisk) == terraincore::TileError::None &&
+           sameTile(onDisk, *held);
 }
 
 void jasperengine::editor::worldFileChanged(Project& project, const fs::path& file) {
@@ -665,7 +700,10 @@ void jasperengine::editor::worldFileChanged(Project& project, const fs::path& fi
             // (a checkout that wrote the same tile again)
             const std::shared_ptr<const terraincore::WorldTile> held = runtime.resident(tile);
             terraincore::WorldTile onDisk;
-            if (there && held && decodeTile(bytes, terrainWorldDecodeCodec(), onDisk) == terraincore::TileError::None && sameTile(onDisk, *held)) return;
+            if (there && held && decodeTile(bytes, terrainWorldDecodeCodec(), onDisk) == terraincore::TileError::None && sameTile(onDisk, *held)) {
+                source.noteTile(tile);
+                return;
+            }
             takeWorldTile(project, runtime, source, file, tile);
         } else if (fs::path(name).extension() == ".jetrees" && parseTilePath(fs::path(name).replace_extension(".jtile").generic_string(), tile)) {
             if (worldTreesChanged(runtime, tile, there ? std::optional<std::string>(text) : std::nullopt)) dropWorldFileSteps(project, runtime, file, nullptr);

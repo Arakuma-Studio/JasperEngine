@@ -184,6 +184,24 @@ TEST_F(FogProfileAssetCmdTest, AnEditOverAnotherProgramsChangeIsRefused) {
     EXPECT_EQ(*FogProfileLibrary::get(path), theirs) << "the Inspector shows their profile now";
 }
 
+// #1640
+TEST_F(FogProfileAssetCmdTest, AnUndoLeavesAnotherProgramsChange) {
+    const std::string path = "FogProfiles/undone.fogprofile";
+    fogWriteProfile(path, murkyProfile());
+    auto ours = murkyProfile();
+    ours.description = "ours";
+    ASSERT_TRUE(history()->addCommand(FogProfileAssetCmd::edit(project, path, murkyProfile(), ours)));
+    auto theirs = murkyProfile();
+    theirs.description = "theirs";
+    std::ofstream(fogAssetFile(path), std::ios::binary | std::ios::trunc) << FogProfileIO::write(theirs);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_NE(history()->lastRefusal().find(path.substr(path.find('/') + 1)), std::string::npos) << history()->lastRefusal();
+    EXPECT_EQ(fogReadAll(fogAssetFile(path)), FogProfileIO::write(theirs)) << "their profile was written over";
+    std::ofstream(fogAssetFile(path), std::ios::binary | std::ios::trunc) << FogProfileIO::write(ours);
+    EXPECT_TRUE(history()->undo());
+    EXPECT_EQ(fogReadAll(fogAssetFile(path)), FogProfileIO::write(murkyProfile()));
+}
+
 TEST_F(FogProfileAssetCmdTest, DragMergesIntoOneStep) {
     const std::string path = "FogProfiles/drag.fogprofile";
     fogWriteProfile(path, murkyProfile());

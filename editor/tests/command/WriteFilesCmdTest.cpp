@@ -6,7 +6,14 @@
 // Compiled into this executable with CommandHistory (the editor has no googletest target).
 
 #include "command/CommandHistory.h"
+#include "command/CommandGroup.h"
+#include "command/type/EditBuildProfileCmd.h"
+#include "command/type/EditBundleCmd.h"
+#include "command/type/GraphEditCmd.h"
+#include "command/type/InputActionsEditCmd.h"
+#include "command/type/RemoveFilesCmd.h"
 #include "command/type/WriteFilesCmd.h"
+#include "localization/StringTableEditCmd.h"
 
 #include <gtest/gtest.h>
 
@@ -15,6 +22,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -122,7 +130,11 @@ TEST(WriteFilesCmd, ABlockedMetaOnRedoLeavesTheOtherFilesAlone){
     EXPECT_FALSE(fs::exists(first));
     EXPECT_FALSE(fs::exists(firstMeta));
 
+    // (and the redo writes over nobody's edit, #1640)
     ASSERT_TRUE(fs::remove(file));
+    EXPECT_FALSE(history.redo());
+    EXPECT_EQ(writeFilesCmdRead(other), "external edit");
+    writeFilesCmdWrite(other, "old");
     ASSERT_TRUE(history.redo());
     EXPECT_EQ(writeFilesCmdRead(firstMeta), "run identity");
     EXPECT_EQ(writeFilesCmdRead(meta), "original identity");
@@ -186,6 +198,102 @@ TEST(WriteFilesCmd, AFailedWriteRestoresWhatTheCommandWrote){
     EXPECT_FALSE(fs::exists(created));
     EXPECT_EQ(notified, 0);
     EXPECT_FALSE(history.canUndo());
+}
+
+// #1640: a step holds whole files, and undoing or redoing it would put them over what another program
+// wrote there since
+TEST(WriteFilesCmd, AStepLeavesAnotherProgramsChange){
+    struct Row {
+        const char* name;
+        Command* (*make)(const fs::path& file);     // "before" becomes "after"
+    };
+    const Row rows[] = {
+        {"WriteFilesCmd", [](const fs::path& file) -> Command* { return command({{file, "after"}}, ""); }},
+        {"GraphEditCmd", [](const fs::path& file) -> Command* { return new GraphEditCmd(file, "before", "after", "Edit"); }},
+        {"InputActionsEditCmd", [](const fs::path& file) -> Command* { return new InputActionsEditCmd(file, "before", "after", "Edit"); }},
+        {"EditBundleCmd", [](const fs::path& file) -> Command* { return new EditBundleCmd("Edit", {{file, "before", "after"}}); }},
+        {"EditBuildProfileCmd", [](const fs::path& file) -> Command* { return new EditBuildProfileCmd("Edit", {{file, "before", "after"}}); }},
+        {"StringTableEditCmd", [](const fs::path& file) -> Command* { return new StringTableEditCmd({{file, "before", "after"}}, "Edit"); }},
+    };
+    for (const Row& row : rows){
+        SCOPED_TRACE(row.name);
+        TempDir dir;
+        CommandHistory history;
+        const fs::path file = dir.path / "document.txt";
+        writeFilesCmdWrite(file, "before");
+        ASSERT_TRUE(history.addCommandNoMerge(row.make(file)));
+        ASSERT_EQ(writeFilesCmdRead(file), "after");
+        const uint64_t step = history.top()->info.id;
+
+        writeFilesCmdWrite(file, "theirs");
+        EXPECT_FALSE(history.undo());
+        EXPECT_EQ(writeFilesCmdRead(file), "theirs");
+        EXPECT_NE(history.lastRefusal().find("document.txt"), std::string::npos) << history.lastRefusal();
+        EXPECT_EQ(CommandHistory::lastChangedFiles().steps, std::vector<uint64_t>{step});
+        EXPECT_EQ(CommandHistory::lastChangedFiles().files, std::vector<fs::path>{file});
+        ASSERT_TRUE(history.canUndo()) << "the step stays";
+        {
+            const CommandHistory::OverwriteScope overwrite({step});
+            EXPECT_TRUE(history.undo());
+        }
+        EXPECT_EQ(writeFilesCmdRead(file), "before");
+        EXPECT_FALSE(CommandHistory::lastChangedFiles());
+
+        writeFilesCmdWrite(file, "theirs");
+        EXPECT_FALSE(history.redo());
+        EXPECT_EQ(writeFilesCmdRead(file), "theirs");
+        EXPECT_NE(history.lastRefusal().find("document.txt"), std::string::npos) << history.lastRefusal();
+
+        // what the step is about to write, or no file: nothing is lost
+        writeFilesCmdWrite(file, "after");
+        EXPECT_TRUE(history.redo());
+        ASSERT_TRUE(fs::remove(file));
+        EXPECT_TRUE(history.undo());
+        EXPECT_EQ(writeFilesCmdRead(file), "before");
+    }
+}
+
+TEST(WriteFilesCmd, AFileMadeAgainStaysWhenItsRemovalIsUndone){
+    TempDir dir;
+    CommandHistory history;
+    const fs::path file = dir.path / "document.txt";
+    writeFilesCmdWrite(file, "before");
+    ASSERT_TRUE(history.addCommand(new RemoveFilesCmd({file}, nullptr)));
+    writeFilesCmdWrite(file, "theirs");
+    EXPECT_FALSE(history.undo());
+    EXPECT_EQ(writeFilesCmdRead(file), "theirs");
+    ASSERT_TRUE(fs::remove(file));
+    EXPECT_TRUE(history.undo());
+    EXPECT_EQ(writeFilesCmdRead(file), "before");
+    // a redo reads the file again, so its undo gives this version back
+    writeFilesCmdWrite(file, "theirs");
+    EXPECT_TRUE(history.redo());
+    EXPECT_TRUE(history.undo());
+    EXPECT_EQ(writeFilesCmdRead(file), "theirs");
+}
+
+TEST(WriteFilesCmd, AGroupThatWritesAFileTwiceIsNotAnotherPrograms){
+    TempDir dir;
+    CommandHistory history;
+    const fs::path twice = dir.path / "twice.txt";
+    const fs::path once = dir.path / "once.txt";
+    writeFilesCmdWrite(twice, "0");
+    std::vector<std::unique_ptr<Command>> steps;
+    steps.emplace_back(command({{twice, "1"}}, ""));
+    steps.emplace_back(command({{twice, "2"}, {once, "made"}}, ""));
+    ASSERT_TRUE(history.addCommandNoMerge(new CommandGroup(std::move(steps), "Both", false)));
+    ASSERT_TRUE(history.undo());
+    EXPECT_EQ(writeFilesCmdRead(twice), "0");
+    EXPECT_FALSE(fs::exists(once));
+    ASSERT_TRUE(history.redo());
+    EXPECT_EQ(writeFilesCmdRead(twice), "2");
+
+    writeFilesCmdWrite(twice, "theirs");
+    writeFilesCmdWrite(once, "theirs");
+    EXPECT_FALSE(history.undo());
+    EXPECT_EQ(CommandHistory::lastChangedFiles().files.size(), 2u) << "each file once";
+    EXPECT_EQ(writeFilesCmdRead(twice), "theirs");
+    EXPECT_EQ(writeFilesCmdRead(once), "theirs");
 }
 
 }  // namespace WriteFilesCmdTest_cpp

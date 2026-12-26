@@ -12,7 +12,9 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <memory>
 #include <sstream>
+#include <string_view>
 
 using namespace jasperengine;
 namespace fs = std::filesystem;
@@ -133,6 +135,26 @@ bool editor::RevertFilesCmd::execute() {
 
 void editor::RevertFilesCmd::undo() {
     restore(false);
+}
+
+std::vector<editor::StepFile> editor::RevertFilesCmd::stepFiles(bool undo) const {
+    std::vector<StepFile> out;
+    if (firstRun) return out;
+    for (size_t i = 0; i < files.size(); i++) {
+        // both copies in one text that the entry keeps
+        std::string left, next;
+        if (undo ? files[i].after : files[i].before) readBytes(copyPath(backupDir, undo, i), left);
+        if (undo ? files[i].before : files[i].after) readBytes(copyPath(backupDir, !undo, i), next);
+        const auto both = std::make_shared<const std::string>(left + next);
+        const std::string_view text(*both);
+        StepFile file;
+        file.path = files[i].path;
+        if (undo ? files[i].after : files[i].before) file.left = text.substr(0, left.size());
+        if (undo ? files[i].before : files[i].after) file.next = text.substr(left.size());
+        file.owner = both;
+        out.push_back(std::move(file));
+    }
+    return out;
 }
 
 std::string editor::RevertFilesCmd::describe() const {

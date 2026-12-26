@@ -8,12 +8,15 @@
 #include "UndoTimeline.h"
 #include "Out.h"
 #include "util/BackgroundRelease.h"
+#include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <optional>
+#include <utility>
 
 using namespace jasperengine;
 
@@ -61,6 +64,19 @@ namespace {
         std::optional<editor::safewrite::Scope> scope;
     };
 
+    // CommandHistory::OverwriteScope's steps
+    std::vector<uint64_t>& overwrittenSteps(){
+        static std::vector<uint64_t> steps;
+        return steps;
+    }
+
+    int quietChangedFiles = 0;
+
+    editor::CommandHistory::ChangedFiles& changedFilesNow(){
+        static editor::CommandHistory::ChangedFiles changed;
+        return changed;
+    }
+
     uint64_t changes = 0;
 
     void notifyChanged(){
@@ -75,6 +91,7 @@ namespace {
 std::function<void(size_t, bool)> editor::CommandHistory::onSceneModified = nullptr;
 std::function<void(size_t)> editor::CommandHistory::onUndoPastSave = nullptr;
 std::function<void(size_t)> editor::CommandHistory::beforeStep = nullptr;
+std::function<std::string(const std::filesystem::path&)> editor::CommandHistory::fileName = nullptr;
 std::function<bool(std::string&)> editor::CommandHistory::beforeMutation = nullptr;
 std::function<bool(size_t, editor::CommandHistory::Change)> editor::CommandHistory::beforeChange = nullptr;
 editor::CommandHistory::SelectionHooks editor::CommandHistory::selectionHooks;
@@ -600,7 +617,56 @@ bool editor::CommandHistory::insertCommand(Command* raw){
     return true;
 }
 
+const editor::CommandHistory::ChangedFiles& editor::CommandHistory::lastChangedFiles(){
+    return changedFilesNow();
+}
+
+editor::CommandHistory::OverwriteScope::OverwriteScope(std::vector<uint64_t> steps): previous(std::exchange(overwrittenSteps(), std::move(steps))){
+}
+
+editor::CommandHistory::OverwriteScope::~OverwriteScope(){
+    overwrittenSteps() = std::move(previous);
+}
+
+editor::CommandHistory::QuietChangedFiles::QuietChangedFiles(){
+    quietChangedFiles++;
+}
+
+editor::CommandHistory::QuietChangedFiles::~QuietChangedFiles(){
+    quietChangedFiles--;
+}
+
+bool editor::CommandHistory::changedFilesRefuse(const std::vector<const UndoEntry*>& steps, bool undoing){
+    changedFilesNow() = ChangedFiles();
+    const std::vector<uint64_t>& overwritten = overwrittenSteps();
+    std::vector<StepFile> files;
+    ChangedFiles changed;
+    for (const UndoEntry* step : steps){
+        if (std::find(overwritten.begin(), overwritten.end(), step->info.id) != overwritten.end()) continue;
+        std::vector<StepFile> some = step->cmd->stepFiles(undoing);
+        files.insert(files.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
+        changed.steps.push_back(step->info.id);
+    }
+    if (files.empty()) return false;
+    changed.files = changedStepFiles(files);
+    if (changed.files.empty()) return false;
+    changed.undoing = undoing;
+    changed.name = steps.front()->name();
+    std::string names;
+    for (const std::filesystem::path& file : changed.files){
+        names += (names.empty() ? "\"" : ", \"") + (fileName ? fileName(file) : FileUtils::pathToGenericUtf8(file)) + "\"";
+    }
+    const bool one = changed.files.size() == 1;
+    refusal = names + " changed on disk after \"" + changed.name + "\": " + (undoing ? "undoing" : "redoing") + " it would lose " +
+              (one ? "that change" : "those changes") + ", so nothing was changed. Edit the file" + (one ? "" : "s") + " instead, or ask the user to " +
+              (undoing ? "undo" : "redo") + " it in the editor, which asks them first.";
+    changedFilesNow() = std::move(changed);
+    if (quietChangedFiles == 0) safewrite::warn(std::string(undoing ? "Undo" : "Redo") + " not applied: " + refusal);
+    return true;
+}
+
 bool editor::CommandHistory::undo(){
+    changedFilesNow() = ChangedFiles();
     refusal.clear();
     undoProblemText.clear();
     // a Physics Placement gesture still running is cancelled instead
@@ -628,6 +694,7 @@ bool editor::CommandHistory::undo(){
             return false;
         }
     }
+    if (changedFilesRefuse({&entry}, true)) return false;
     refusedSerial = 0;
     if (beforeStep){
         beforeStep(sceneId);
@@ -660,6 +727,7 @@ bool editor::CommandHistory::undo(){
 }
 
 bool editor::CommandHistory::redo(){
+    changedFilesNow() = ChangedFiles();
     refusal.clear();
     undoProblemText.clear();
     if (beforeChange && !beforeChange(sceneId, Change::Redo)){
@@ -683,6 +751,7 @@ bool editor::CommandHistory::redo(){
             return false;
         }
     }
+    if (changedFilesRefuse({&entry}, false)) return false;
     refusedSerial = 0;
     if (beforeStep){
         beforeStep(sceneId);

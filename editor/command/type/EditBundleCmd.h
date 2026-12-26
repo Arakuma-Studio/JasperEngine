@@ -35,6 +35,7 @@ namespace jasperengine::editor{
         bool isNoOp() const override;
         size_t memoryBytes() const override;
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
         std::string failure() const override { return lastFailure; }
 
         void setMergeKey(const std::string& key) { mergeKey = key; }

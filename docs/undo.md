@@ -17,6 +17,10 @@ text field you are typing in and the Code editor keep their own undo.
 - Steps made together (an agent's batch over several scenes and an asset) undo together. When
   one part is under newer edits of its history, it stays, and the Console says so ("Batch step
   partly undone: Scene 'Level2' has newer edits").
+- A step that wrote files (a material, a graph, a script an agent wrote, a revert) does not write over
+  what another program changed in them since. Ctrl+Z, Ctrl+Y and the Undo History ask first, naming the
+  files: **Undo Anyway**, **Skip This Step** (it leaves the history and the files stay, so the older
+  steps can be undone) or **Cancel**. An agent's `undo` is refused instead.
 - Closing a scene frees its steps.
 - Undoing a step that is in the saved file (done before the last save) leaves the scene modified,
   and an applied prefab with unsaved changes: the next save writes the undone state. A save also

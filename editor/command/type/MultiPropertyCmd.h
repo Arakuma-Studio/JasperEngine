@@ -186,6 +186,15 @@ namespace jasperengine::editor {
             return all;
         }
 
+        std::vector<StepFile> stepFiles(bool undo) const override {
+            std::vector<StepFile> all;
+            for (size_t i = 0; i < commands.size(); i++) {
+                std::vector<StepFile> some = commands[undo ? commands.size() - 1 - i : i]->stepFiles(undo);
+                all.insert(all.end(), some.begin(), some.end());
+            }
+            return all;
+        }
+
         // Structural if any child is: a batch may mix an AddComponentCmd with properties.
         bool affectsStructure() const override {
             for (const auto& cmd : commands) {

@@ -54,6 +54,10 @@ namespace jasperengine::editor{
         size_t memoryBytes() const override { return sizeof(*this) + before.size() + after.size(); }
         bool releaseOffThread() const override { return true; }
         std::vector<Touched> touchedPaths(bool) const override { return {{file, false}}; }
+        std::vector<StepFile> stepFiles(bool undo) const override {
+            const auto old = stepText(before, !creates);
+            return {{file, undo ? stepText(after) : old, undo ? old : stepText(after), nullptr}};
+        }
     };
 
 }

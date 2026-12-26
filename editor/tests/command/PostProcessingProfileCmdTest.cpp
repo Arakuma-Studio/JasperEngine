@@ -191,6 +191,24 @@ TEST_F(PostProcessingProfileAssetCmdTest, AnEditOverAnotherProgramsChangeIsRefus
         << "the Inspector shows their profile now";
 }
 
+// #1640
+TEST_F(PostProcessingProfileAssetCmdTest, AnUndoLeavesAnotherProgramsChange) {
+    const std::string path = "PostProcessingProfiles/undone.postprofile";
+    postWriteProfile(path, caveProfile());
+    auto ours = caveProfile();
+    ours.description = "ours";
+    ASSERT_TRUE(history()->addCommand(PostProcessingProfileAssetCmd::edit(project, path, caveProfile(), ours)));
+    auto theirs = caveProfile();
+    theirs.description = "theirs";
+    std::ofstream(postAssetFile(path), std::ios::binary | std::ios::trunc) << PostProcessingProfileIO::write(theirs);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_NE(history()->lastRefusal().find(path.substr(path.find('/') + 1)), std::string::npos) << history()->lastRefusal();
+    EXPECT_EQ(postReadAll(postAssetFile(path)), PostProcessingProfileIO::write(theirs)) << "their profile was written over";
+    std::ofstream(postAssetFile(path), std::ios::binary | std::ios::trunc) << PostProcessingProfileIO::write(ours);
+    EXPECT_TRUE(history()->undo());
+    EXPECT_EQ(postReadAll(postAssetFile(path)), PostProcessingProfileIO::write(caveProfile()));
+}
+
 TEST_F(PostProcessingProfileAssetCmdTest, DragMergesIntoOneStep) {
     const std::string path = "PostProcessingProfiles/drag.postprofile";
     postWriteProfile(path, caveProfile());

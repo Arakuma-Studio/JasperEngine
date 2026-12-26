@@ -5562,6 +5562,15 @@ std::vector<Command::Touched> McpStepsCmd::touchedPaths(bool undo) const {
     return all;
 }
 
+std::vector<StepFile> McpStepsCmd::stepFiles(bool undo) const {
+    std::vector<StepFile> all;
+    for (size_t i = 0; i < done.size(); i++) {
+        std::vector<StepFile> some = done[undo ? done.size() - 1 - i : i]->stepFiles(undo);
+        all.insert(all.end(), some.begin(), some.end());
+    }
+    return all;
+}
+
 std::string McpStepsCmd::undoRefusal() const {
     for (const std::unique_ptr<Command>& step : done) {
         std::string why = step->undoRefusal();

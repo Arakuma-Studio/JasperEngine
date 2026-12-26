@@ -146,6 +146,14 @@ std::vector<Command::Touched> StringTableEditCmd::touchedPaths(bool) const {
     return out;
 }
 
+std::vector<StepFile> StringTableEditCmd::stepFiles(bool undo) const {
+    std::vector<StepFile> out;
+    for (const FileChange& change : changes) {
+        out.push_back({change.path, stepText(undo ? change.after : change.before), stepText(undo ? change.before : change.after), nullptr});
+    }
+    return out;
+}
+
 bool editor::l10n::commitSet(Project* project, const StringTableSet* before, const StringTableSet& after, const std::string& label, std::string* error,
                      const std::string& mergeKey) {
     const std::vector<fs::path> old = before ? before->paths() : std::vector<fs::path>();

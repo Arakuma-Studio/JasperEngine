@@ -87,6 +87,7 @@ namespace jasperengine::editor{
         // nearest existing one): no containment, but no link planted below it is followed
         void writeBeneathOwnFolders() { ownFolders = true; }
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
         std::string failure() const override { return lastFailure; }
         // The file execute() failed on (empty when it did not fail, or failed before writing)
         const std::filesystem::path& getFailedPath() const { return failedPath; }

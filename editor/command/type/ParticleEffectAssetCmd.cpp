@@ -95,6 +95,12 @@ bool editor::ParticleEffectAssetCmd::mergeWith(Command* olderCommand) {
     return true;
 }
 
+std::vector<editor::StepFile> editor::ParticleEffectAssetCmd::stepFiles(bool undo) const {
+    // (no text: the step made the file)
+    const auto old = stepText(before, !before.empty());
+    return {{project->resolveAssetPath(path), undo ? stepText(after) : old, undo ? old : stepText(after), nullptr}};
+}
+
 std::string editor::ParticleEffectAssetCmd::describe() const {
     return (before.empty() ? "Create Particle Effect " : "Edit Particle Effect ") + CommandNames::file(path);
 }

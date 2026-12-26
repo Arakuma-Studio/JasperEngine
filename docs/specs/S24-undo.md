@@ -284,6 +284,19 @@ block anyway, they add the attribution.
   - `lastFocusedWindow == Resources` no longer selects a history, and the keyboard paths at
     `App.cpp:1972-1981` and `:2011-2019` are merged into one.
   - After any undo or redo that touched `P`, `projectWindow->refreshCurrentDirectory()` runs.
+- **R45** A step that holds whole files never writes over another program's change unasked:
+  - `Command::stepFiles(undo)` lists the files the step would write, with the content it left and the
+    content it is about to write. One that holds neither was changed by another program since. A file
+    that is gone holds nothing to lose.
+  - `CommandHistory::undo` and `redo` refuse such a step before anything is touched, and
+    `lastRefusal()` names every changed file. An agent gets that refusal.
+  - For the user (`UndoPrompt`: Ctrl+Z and Ctrl+Y, Edit ▸ Undo/Redo, the Undo History window, the windows'
+    own Undo buttons) the refusal is a question, one for a step and the steps linked to it, that names
+    every changed file: **Undo Anyway** (**Redo Anyway**), **Skip This Step**, which takes the step out of
+    the history and leaves the files, so the older steps can be reached, and **Cancel**, the default. A
+    jump in the Undo History goes on after an answer; Ctrl+Z takes one step.
+  - Edits held in memory and written later (terrain maps, World tiles in memory, vertex colours, voxels) are
+    not listed: writing their file asks already (`docs/data-safety.md`).
 - **R22** Asset edits always go to `P`:
   - rename, move, copy, delete (S04 `AssetOps`, to `.trash`), create folder/material/script;
   - `.material` file edits (`WriteFilesCmd`, `update_material`);
@@ -639,6 +652,12 @@ merge behaviour.
   - `yamlFootprint` costs ≤ 10% of the encode.
 - **AC18** The existing undo suites stay green: the 26 MCP test files, `tools/prefab-*.py`
   (including byte-identical re-saves) and `tools/smoke-test.sh`.
+- **AC19** Another program's change (R45):
+  - `WriteFilesCmd.AStepLeavesAnotherProgramsChange` runs the file commands through a refused undo, a
+    refused redo and an overwrite the user chose; `UndoPromptTests.*` cover the question's answers,
+    jumps, linked steps and an agent's refusal.
+  - `test_undo.py::test_another_programs_change_is_refused` (an agent) and
+    `test_undo_ui.py::test_undo_asks_before_it_writes_over_a_changed_file` (the dialog).
 
 ## 8. Dependencies & conflicts
 

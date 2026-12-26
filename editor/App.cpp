@@ -118,6 +118,7 @@
 #include "audio/AudioMixerDocument.h"
 #include "audio/LoudnessMonitor.h"
 #include "command/CommandHandle.h"
+#include "command/UndoPrompt.h"
 #include "command/UndoTimeline.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/DeleteEntityCmd.h"
@@ -1914,8 +1915,10 @@ void editor::App::undoRedo(bool undo){
         if (undo) spriteNormalsWindow->dropPaintRedo();
         uint32_t routedScene = 0;
         if (undo ? spriteNormalsWindow->undoGoesToScene(routedScene) : spriteNormalsWindow->redoGoesToScene(routedScene)) {
-            if (undo) CommandHandle::get(routedScene)->undo();
-            else CommandHandle::get(routedScene)->redo();
+            UndoPrompt::run([routedScene, undo](std::string*) {
+                CommandHistory* history = CommandHandle::get(routedScene);
+                return undo ? history->undo() : history->redo();
+            }, false);
             return;
         }
     }
@@ -1931,7 +1934,7 @@ void editor::App::undoRedo(bool undo){
     const bool dragging = CommandHistory::anyInteractiveOpen();
     std::string why;
     const uint32_t sceneId = project.getSelectedScene() ? project.getSelectedSceneId() : NULL_PROJECT_SCENE;
-    const bool done = undo ? UndoTimeline::undo(sceneId, &why) : UndoTimeline::redo(sceneId, &why);
+    const bool done = undo ? UndoPrompt::undo(sceneId, &why) : UndoPrompt::redo(sceneId, &why);
     if (dragging) {
         // the cancelled drag's widget lets go of the mouse
         ImGui::ClearActiveID();
@@ -2361,7 +2364,10 @@ void editor::App::showAlert(){
                 case AlertType::Info: labels = {"OK"}; break;
                 // most of these throw something away: Enter answers No until the user moves to Yes
                 case AlertType::Confirm: labels = {"Yes", "No"}; initial = 1; break;
-                case AlertType::ThreeButton: labels = {alert.yesLabel, alert.noLabel, "Cancel"}; break;
+                case AlertType::ThreeButton:
+                    labels = {alert.yesLabel, alert.noLabel, "Cancel"};
+                    if (alert.defaultCancel) initial = 2;
+                    break;
             }
             const float spacing = ImGui::GetStyle().ItemSpacing.x;
             float buttonWidth = responsive::em(7.0f);
@@ -2396,6 +2402,9 @@ void editor::App::showAlert(){
                 if (textfit::button(labels[i].c_str(), ImVec2(std::min(buttonWidth, widest), 0.0f))) pressed = static_cast<int>(i);
                 if (i == initial) ImGui::SetItemDefaultFocus();
             }
+            // Enter presses the focused button only while the keyboard's cursor shows, which until a key
+            // moves it is not so; gone again with the dialog, or Enter would press what is behind it
+            if (alert.defaultCancel && (ImGui::IsWindowAppearing() || pressed >= 0)) ImGui::SetNavCursorVisible(pressed < 0);
             if (pressed >= 0) {
                 alert.needShow = false;
                 ImGui::CloseCurrentPopup();
@@ -4034,6 +4043,13 @@ void editor::App::engineInit(int argc, char** argv) {
     // idles otherwise. An undo or redo of an asset step refreshes the Project window.
     UndoTimeline::onChanged = [this](){
         requestRedraw();
+    };
+    UndoPrompt::ask = [this](UndoPrompt::Question question){
+        registerThreeButtonAlert(std::move(question.title), std::move(question.message), std::move(question.onAnyway), std::move(question.onSkip));
+        alert.yesLabel = std::move(question.anyway);
+        alert.noLabel = std::move(question.skip);
+        // it can lose another program's work: Enter answers Cancel until the user moves
+        alert.defaultCancel = true;
     };
     UndoTimeline::onProjectChanged = [this](){
         if (projectWindow) {
@@ -6657,6 +6673,7 @@ void editor::App::registerAlert(std::string title, std::string message, std::str
     alert.message = message;
     alert.note = note;
     alert.checkboxLabel.clear();
+    alert.defaultCancel = false;
     alert.type = AlertType::Info;
     alert.onYes = nullptr;
     alert.onNo = nullptr;
@@ -6678,6 +6695,7 @@ void editor::App::registerConfirmAlert(std::string title, std::string message, s
     alert.message = message;
     alert.note.clear();
     alert.checkboxLabel.clear();
+    alert.defaultCancel = false;
     alert.type = AlertType::Confirm;
     alert.onYes = onYes;
     alert.onNo = onNo;
@@ -6710,6 +6728,7 @@ void editor::App::registerThreeButtonAlert(std::string title, std::string messag
     alert.message = message;
     alert.note.clear();
     alert.checkboxLabel.clear();
+    alert.defaultCancel = false;
     alert.type = AlertType::ThreeButton;
     alert.yesLabel = "Yes";
     alert.noLabel = "No";

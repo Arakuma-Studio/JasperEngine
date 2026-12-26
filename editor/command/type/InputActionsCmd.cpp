@@ -104,3 +104,12 @@ std::vector<editor::Command::Touched> editor::InputActionsCmd::touchedPaths(bool
         return {};
     return {{project->getProjectPath() / "project.yaml", false}, {project->getProjectPath() / afterAsset, created}};
 }
+
+std::vector<editor::StepFile> editor::InputActionsCmd::stepFiles(bool undo) const{
+    // (project.yaml goes through its own save, which asks)
+    if (project->getProjectPath().empty() || project->isSettingsSnapshot())
+        return {};
+    const auto before = stepText(beforeText, !created);
+    const auto now = stepText(afterText);
+    return {{project->getProjectPath() / afterAsset, undo ? now : before, undo ? before : now, nullptr}};
+}

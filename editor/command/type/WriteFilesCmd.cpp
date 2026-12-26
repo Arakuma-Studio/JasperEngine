@@ -83,6 +83,18 @@ std::vector<editor::Command::Touched> editor::WriteFilesCmd::touchedPaths(bool u
     return out;
 }
 
+std::vector<editor::StepFile> editor::WriteFilesCmd::stepFiles(bool undo) const {
+    std::vector<StepFile> out;
+    for (size_t i = 0; i < items.size() && i < previous.size(); i++) {
+        // (the redo of a file with its kept meta is refused while anything has its name: execute)
+        if (!undo && !previous[i].createdMeta.empty()) continue;
+        const auto before = stepText(previous[i].content, previous[i].existed);
+        const auto after = stepText(items[i].content);
+        out.push_back({items[i].path, undo ? after : before, undo ? before : after, nullptr});
+    }
+    return out;
+}
+
 bool editor::WriteFilesCmd::restore(size_t i, bool removeMeta, std::string* why) {
     std::error_code ec;
     // beneath its write root, or the active write scope's (an MCP call undoing a step the GUI made)

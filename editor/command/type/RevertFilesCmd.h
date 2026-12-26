@@ -41,6 +41,7 @@ namespace jasperengine::editor {
 
         bool execute() override;
         void undo() override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
 
         std::string describe() const override;
         const char* typeName() const override { return "RevertFilesCmd"; }

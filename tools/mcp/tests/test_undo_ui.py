@@ -336,6 +336,64 @@ async def test_undo_history_panel(ed: Editor):
     ed.check(memory["used"] > 100 * 1024, f"the footer's memory is non-zero after deleting 100 objects: {memory}")
 
 
+# -------------------------------------------------------------------------------------- AC19
+
+
+async def test_undo_asks_before_it_writes_over_a_changed_file(ed: Editor):
+    s = await setup(ed)
+    ui = s["ui"]
+    sid = await scene(ed, "UndoAsks")
+    path = "scripts/shared.lua"
+    file = Path(ed.project) / path
+    await ed.call("write_file", path=path, content="-- one\n")
+    first = (await ed.call("write_file", path=path, content="-- two\n"))["undo"]["id"]
+
+    async def ask(chord: str) -> dict:
+        file.write_text("-- theirs\n")
+        await ui.focus_window("scene")
+        await ui.key(chord)
+        dialog = None
+        for _ in range(40):
+            dialog = (await ed.call("editor_status")).get("dialog")
+            if dialog:
+                break
+            await ui_input.frames(ed)
+        ed.check(dialog and dialog["title"] == "File Changed on Disk", f"{chord} asks: {dialog}")
+        ed.check_in(path, str(dialog), "the question names the file")
+        ed.check_eq(file.read_text(), "-- theirs\n", "nothing is written before the answer")
+        return dialog
+
+    async def closed():
+        for _ in range(40):
+            if not (await ed.call("editor_status")).get("dialog"):
+                return
+            await ui_input.frames(ed)
+        ed.fail("the question stays open")
+
+    await ask("ctrl+z")
+    await ui_input.frames(ed, 5)
+    await ed.screenshot("editor", path=str(s["out"] / "ac19-1-question.png"))
+    await ui.key("Return")          # Cancel holds the focus
+    await closed()
+    ed.check_eq(file.read_text(), "-- theirs\n", "Return is Cancel")
+    ed.check_eq(await newest_applied(ed, sid), first, "the step is still applied")
+
+    await ask("ctrl+z")
+    await ui.click_revealed("Undo Anyway")
+    await closed()
+    ed.check_eq(file.read_text(), "-- one\n", "Undo Anyway")
+    await ask("ctrl+y")
+    await ui.click_revealed("Redo Anyway")
+    await closed()
+    ed.check_eq(file.read_text(), "-- two\n", "Redo Anyway")
+
+    await ask("ctrl+z")
+    await ui.click_revealed("Skip This Step")
+    await closed()
+    ed.check_eq(file.read_text(), "-- theirs\n", "Skip This Step leaves the file")
+    ed.check(first not in [e["id"] for e in await history(ed, sid)], "and the step is gone")
+
+
 # -------------------------------------------------------------------------------------- AC16
 
 

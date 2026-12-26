@@ -6,9 +6,14 @@
 
 #include "UndoFakeCommand.h"
 
+#include "command/type/WriteFilesCmd.h"
+#include "support/TestTempDir.h"
+
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace UndoTimelineTest_cpp {
@@ -227,6 +232,135 @@ TEST_F(UndoTimelineTests, ClosingASceneUnlinksTheProjectSteps) {
     a = nullptr;
     EXPECT_EQ(project.top()->info.linkId, 0u);
     CommandHandle::get(SCENE_A);
+}
+
+// #1640: the user's Ctrl+Z asks before a step writes over another program's change
+class UndoPromptTests : public UndoTimelineTests {
+protected:
+    jasperengine::test::TestTempDir dir{"undo-prompt"};
+    std::vector<UndoPrompt::Question> questions;
+
+    void SetUp() override {
+        UndoTimelineTests::SetUp();
+        UndoPrompt::ask = [this](UndoPrompt::Question question) { questions.push_back(std::move(question)); };
+        CommandHistory::fileName = [](const std::filesystem::path& file) { return file.filename().string(); };
+    }
+    std::filesystem::path file(const std::string& name) { return dir.path() / name; }
+    // a step that takes the file from "before" to "after", and then another program's change
+    void changedStep(CommandHistory& history, const std::string& name) {
+        dir.write(file(name), "before");
+        WriteFilesCmd* write = new WriteFilesCmd({{file(name), "after"}}, nullptr);
+        write->setName("Write " + name);
+        ASSERT_TRUE(history.addCommandNoMerge(write));
+        dir.write(file(name), "theirs");
+    }
+};
+
+TEST_F(UndoPromptTests, UndoAnyway) {
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
+    std::string why;
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A, &why)) << why;
+    ASSERT_EQ(questions.size(), 1u);
+    EXPECT_EQ(questions[0].title, "File Changed on Disk");
+    EXPECT_NE(questions[0].message.find("\"a.txt\" changed on disk after the step \"Write a.txt\"."), std::string::npos) << questions[0].message;
+    EXPECT_EQ(questions[0].anyway, "Undo Anyway");
+    EXPECT_EQ(questions[0].skip, "Skip This Step");
+    // Cancel is no answer: nothing happened, and the next Ctrl+Z asks again
+    EXPECT_EQ(dir.read(file("a.txt")), "theirs");
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    ASSERT_EQ(questions.size(), 2u);
+    questions[1].onAnyway();
+    EXPECT_EQ(dir.read(file("a.txt")), "before");
+    EXPECT_EQ(questions.size(), 2u);
+
+    dir.write(file("a.txt"), "theirs");
+    EXPECT_TRUE(UndoPrompt::redo(SCENE_A));
+    ASSERT_EQ(questions.size(), 3u);
+    EXPECT_EQ(questions[2].anyway, "Redo Anyway");
+    EXPECT_EQ(dir.read(file("a.txt")), "theirs");
+    questions[2].onAnyway();
+    EXPECT_EQ(dir.read(file("a.txt")), "after");
+}
+
+TEST_F(UndoPromptTests, SkipThisStepReachesTheOlderOnes) {
+    a->addCommand(make("A1", 1));
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    ASSERT_EQ(questions.size(), 1u);
+    questions[0].onSkip();
+    EXPECT_EQ(dir.read(file("a.txt")), "theirs");
+    EXPECT_TRUE(project.entries().empty()) << "the step is still there";
+    EXPECT_EQ(state.value, 1) << "one Ctrl+Z took a second step";
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    EXPECT_EQ(state.value, 0);
+    EXPECT_EQ(questions.size(), 1u);
+}
+
+TEST_F(UndoPromptTests, AJumpGoesOnAfterTheAnswer) {
+    a->addCommand(make("A1", 1));
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "b.txt"));
+    a->addCommand(make("A4", 4));
+    EXPECT_TRUE(UndoPrompt::jumpTo(SCENE_A, 0));
+    ASSERT_EQ(questions.size(), 1u);
+    EXPECT_NE(questions[0].message.find("b.txt"), std::string::npos) << questions[0].message;
+    EXPECT_EQ(state.value, 1) << "the newer step is undone, the older ones wait";
+    questions[0].onSkip();
+    ASSERT_EQ(questions.size(), 2u);
+    EXPECT_NE(questions[1].message.find("a.txt"), std::string::npos) << questions[1].message;
+    questions[1].onAnyway();
+    EXPECT_EQ(state.value, 0);
+    EXPECT_FALSE(UndoTimeline::canUndo(SCENE_A));
+    EXPECT_EQ(dir.read(file("a.txt")), "before");
+    EXPECT_EQ(dir.read(file("b.txt")), "theirs");
+}
+
+TEST_F(UndoPromptTests, LinkedStepsAreOneQuestion) {
+    ASSERT_NO_FATAL_FAILURE(changedStep(*a, "a.txt"));
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "b.txt"));
+    UndoTimeline::link({a, &project});
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    ASSERT_EQ(questions.size(), 1u);
+    EXPECT_EQ(questions[0].title, "Files Changed on Disk");
+    EXPECT_NE(questions[0].message.find("\n- b.txt\n- a.txt\n"), std::string::npos) << questions[0].message;
+    EXPECT_EQ(dir.read(file("b.txt")), "theirs") << "the first step was taken before the answer";
+    questions[0].onAnyway();
+    EXPECT_EQ(questions.size(), 1u);
+    EXPECT_EQ(dir.read(file("a.txt")), "before");
+    EXPECT_EQ(dir.read(file("b.txt")), "before");
+    EXPECT_TRUE(warnings.empty());
+
+    // both skipped at once
+    dir.write(file("a.txt"), "theirs");
+    EXPECT_TRUE(UndoPrompt::redo(SCENE_A));
+    ASSERT_EQ(questions.size(), 2u);
+    questions[1].onSkip();
+    EXPECT_TRUE(a->entries().empty());
+    EXPECT_TRUE(project.entries().empty());
+    EXPECT_EQ(dir.read(file("b.txt")), "before");
+}
+
+TEST_F(UndoPromptTests, AnAgentIsRefused) {
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
+    UndoOrigin agent;
+    agent.kind = UndoOriginKind::Agent;
+    const UndoOriginScope scope(agent);
+    std::string why;
+    EXPECT_FALSE(UndoPrompt::undo(SCENE_A, &why));
+    EXPECT_TRUE(questions.empty());
+    EXPECT_NE(why.find("\"a.txt\" changed on disk"), std::string::npos) << why;
+    EXPECT_EQ(dir.read(file("a.txt")), "theirs");
+    EXPECT_TRUE(project.canUndo());
+}
+
+TEST_F(UndoPromptTests, AnAnswerToAnOlderQuestionTakesNothing) {
+    ASSERT_NO_FATAL_FAILURE(changedStep(project, "a.txt"));
+    EXPECT_TRUE(UndoPrompt::undo(SCENE_A));
+    ASSERT_EQ(questions.size(), 1u);
+    project.addCommand(make("newer", 5));
+    questions[0].onAnyway();
+    EXPECT_EQ(state.value, 5);
+    EXPECT_EQ(dir.read(file("a.txt")), "theirs");
 }
 
 }  // namespace UndoTimelineTest_cpp

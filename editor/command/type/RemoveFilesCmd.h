@@ -25,6 +25,7 @@ namespace jasperengine::editor{
         // removed (the files removed before it are written back)
         bool execute() override;
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
         void undo() override;
         bool affectsStructure() const override { return false; }
 
