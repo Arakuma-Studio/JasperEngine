@@ -22,6 +22,7 @@
 #include "spline/SplinePolygonFill.h"
 #include "spline/SplineStations.h"
 #include "subsystem/SplineSystem.h"
+#include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/RawMapStore.h"
 #include "terrain/TerrainOps.h"
 
@@ -110,8 +111,9 @@ namespace {
             grid.build(route);
         }
 
-        // texel range of the footprint (inclusive; empty when nothing is near the map)
-        editor::TerrainMapRegion footprint(int width, int height) const{
+        // texel range of the footprint (inclusive; empty when nothing is near the map). By the store's
+        // own coordinates: a World's texels are not terrainSize over its map's width (T4 R26)
+        editor::TerrainMapRegion footprint(const terraincore::TerrainMapStore& store, terraincore::MapId map, const terraincore::TexelRect& bounds) const{
             editor::TerrainMapRegion region;
             if (route.size() < 2){
                 return region;
@@ -133,17 +135,16 @@ namespace {
             for (const Vector3& p : outline){
                 add(p);
             }
-            const float half = frame.terrainSize * 0.5f;
-            const float texelX = frame.terrainSize / static_cast<float>(width);
-            const float texelZ = frame.terrainSize / static_cast<float>(height);
-            const int x0 = static_cast<int>(std::floor((minX + half) / texelX - 0.5f));
-            const int x1 = static_cast<int>(std::ceil((maxX + half) / texelX - 0.5f));
-            const int z0 = static_cast<int>(std::floor((minZ + half) / texelZ - 0.5f));
-            const int z1 = static_cast<int>(std::ceil((maxZ + half) / texelZ - 0.5f));
-            if (x1 < 0 || z1 < 0 || x0 >= width || z0 >= height){
+            const Vector2 low = store.texelOfWorld(map, minX, minZ);
+            const Vector2 high = store.texelOfWorld(map, maxX, maxZ);
+            const float x0 = std::max(std::floor(low.x), static_cast<float>(bounds.x));
+            const float z0 = std::max(std::floor(low.y), static_cast<float>(bounds.y));
+            const float x1 = std::min(std::ceil(high.x), static_cast<float>(bounds.right() - 1));
+            const float z1 = std::min(std::ceil(high.y), static_cast<float>(bounds.bottom() - 1));
+            if (x1 < x0 || z1 < z0){
                 return region;
             }
-            region.merge(std::max(0, x0), std::max(0, z0), std::min(width - 1, x1), std::min(height - 1, z1));
+            region.merge(static_cast<int>(x0), static_cast<int>(z0), static_cast<int>(x1), static_cast<int>(z1));
             return region;
         }
 
@@ -173,7 +174,7 @@ namespace {
             if (!format.exists){
                 return changed;
             }
-            const editor::TerrainMapRegion region = footprint(format.bounds.w, format.bounds.h);
+            const editor::TerrainMapRegion region = footprint(store, map, format.bounds);
             if (region.empty()){
                 return changed;
             }
@@ -306,7 +307,8 @@ namespace {
         const Texture& heightMap = terrain.heightMap;
         const int texels = heightMap.empty() ? 1024 : std::max(1, static_cast<int>(const_cast<Texture&>(heightMap).getWidth()));
         const float scale = std::max(std::fabs(terrainTransform.worldScale.x), std::fabs(terrainTransform.worldScale.z));
-        editor::TerrainSplineBake::routeStations(stations, terrain.terrainSize * std::max(scale, 1.0e-6f) / static_cast<float>(texels), route);
+        const float texel = terrain.world ? terrain.world->store().lattice().spacing : terrain.terrainSize / static_cast<float>(texels);
+        editor::TerrainSplineBake::routeStations(stations, texel * std::max(scale, 1.0e-6f), route);
 
         outline.clear();
         if (spline->terrain.region == SplineTerrainRegion::Area){
@@ -382,7 +384,7 @@ Entity editor::TerrainSplineBake::findTerrain(Scene* scene, Entity splineEntity)
     if (!transform || spline->spline.knotCount() == 0){
         return NULL_ENTITY;
     }
-    // the first terrain whose square holds a knot
+    // the first terrain whose square (a World: one of whose tiles) holds a knot
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (size_t i = 0; i < terrains->size(); i++){
         const Entity entity = terrains->getEntity(i);
@@ -395,6 +397,15 @@ Entity editor::TerrainSplineBake::findTerrain(Scene* scene, Entity splineEntity)
         const float half = terrain.terrainSize * 0.5f;
         for (const spline::SplineKnot& knot : spline->spline.knots()){
             const Vector3 local = toLocal * (transform->modelMatrix * knot.position);
+            if (terrain.world){
+                // T4: a World is the tiles it has
+                const float side = terrain.world->store().lattice().tileSize();
+                const terraincore::TileCoord tile(terraincore::tileOfLocal(local.x, side), terraincore::tileOfLocal(local.z, side));
+                if (tile.addressable() && terrain.world->present(tile)){
+                    return entity;
+                }
+                continue;
+            }
             if (std::fabs(local.x) <= half && std::fabs(local.z) <= half){
                 return entity;
             }
@@ -444,7 +455,8 @@ bool editor::TerrainSplineBake::bakeInto(terraincore::TerrainMapStore& store, Pr
     if (!routeOf(scene, splineEntity, terrainEntity, route, outline, changes.warnings, error)){
         return false;
     }
-    const TerrainBakeFrame frame = frameOf(scene, terrainEntity);
+    TerrainBakeFrame frame = frameOf(scene, terrainEntity);
+    frame.maxHeight = store.frame().maxHeight;   // a World's height is its own
     const SplineTerrainSettings& settings = spline->terrain;
 
     if (settings.flatten){
@@ -460,7 +472,7 @@ bool editor::TerrainSplineBake::bakeInto(terraincore::TerrainMapStore& store, Pr
     }
     if (settings.paint){
         const int blendMap = static_cast<int>(settings.paintLayer / 3);
-        if (blendMap >= static_cast<int>(terrain->blendMaps.size())){
+        if (!terrain->world && blendMap >= static_cast<int>(terrain->blendMaps.size())){
             changes.warnings.push_back("The terrain has no blend map for surface layer " + std::to_string(settings.paintLayer) +
                                        ": paint it once with the Terrain tool to create it.");
         }else if (store.format(terraincore::MapId{terraincore::MapKind::Blend, blendMap}).exists){
@@ -614,10 +626,13 @@ bool editor::TerrainSplineBake::apply(Project* project, uint32_t sceneId, Entity
             changes.warnings.push_back("A terrain map is not saved in a file: the bake of it is kept until the scene is saved.");
         }
     };
-    if (!changes.heights.empty()) warnIfNoFile(&terrain.heightMap);
-    if (!changes.blend.empty() && changes.blendMap >= 0) warnIfNoFile(&terrain.blendMaps[changes.blendMap]);
-    for (const auto& item : changes.density){
-        warnIfNoFile(&terrain.foliageLayers[item.first].densityMap);
+    // (a World's maps are its tiles' files)
+    if (!terrain.world){
+        if (!changes.heights.empty()) warnIfNoFile(&terrain.heightMap);
+        if (!changes.blend.empty() && changes.blendMap >= 0) warnIfNoFile(&terrain.blendMaps[changes.blendMap]);
+        for (const auto& item : changes.density){
+            warnIfNoFile(&terrain.foliageLayers[item.first].densityMap);
+        }
     }
     history->addCommandNoMerge(delta.release());
     if (treesCleared) history->groupSince(mark);
@@ -703,6 +718,10 @@ void editor::TerrainSplineLiveSession::end(){
         store->rebind(*t);
         overlay->flushToBase();
         auto delta = std::make_unique<TerrainMapDeltaCmd>(project, sceneId, terrain, spline, *overlay, true, "Apply Spline to Terrain");
+        // T4 R29, R30: the World tiles the session made go with its undo
+        if (std::unique_ptr<terraincore::TerrainStoreUndoHook> hook = store->takeUndoHook()){
+            delta->addUndoHook(std::move(hook));
+        }
         if (!delta->empty()){
             CommandHandle::get(sceneId)->addCommandNoMerge(delta.release());
         }
@@ -718,6 +737,9 @@ void editor::TerrainSplineLiveSession::cancel(){
         if (t){
             store->rebind(*t);
             overlay->rewind();
+            if (std::unique_ptr<terraincore::TerrainStoreUndoHook> hook = store->takeUndoHook()){
+                hook->undo(*store);
+            }
         }
     }
     active = false;
