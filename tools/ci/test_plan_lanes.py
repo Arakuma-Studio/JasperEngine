@@ -1888,6 +1888,14 @@ class Shards(unittest.TestCase):
         self.assertLessEqual(int(long.shard), pl.MCP_NAMESPACE_SHARDS)
         ends = [max(s.finish) for s in shards]
         self.assertLess(max(ends), 1.4 * min(ends))
+        # nor does it end the count early: counted at its ubuntu-latest time the plan stopped at 7 shards, twice
+        # as long as all of them take
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
+        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS, shard_spec=spec_fn, setup_for=cost_fn)
+        planned = [self.shard.parse_shard(spec_fn(k)) for k in range(1, n + 1)]
+        self.shard.assign(self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests), planned)
+        self.assertLess(max(max(s.finish) for s in planned), 1.4 * max(ends), n)
 
     def shard_count(self, tests, times, cap):
         return pl.shard_count(self.shard, tests, times, self.tests, cap)

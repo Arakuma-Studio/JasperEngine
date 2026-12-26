@@ -396,14 +396,16 @@ def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Pat
         # (past this many the longest chunk alone is the length)
         upper = max(1, min(cap, math.ceil(total / (workers * max(longest, 1.0))) + 1))
     else:
-        # heterogeneous capacities: stop once cumulative effective workers can run total within longest
+        # heterogeneous capacities: stop once cumulative effective workers can run total within longest, which
+        # takes its time on the fastest shard (shard.assign gives it that one)
         cap_sum = 0.0
         upper = 1
+        fastest = min(shard.parse_shard(spec_fn(k)).speed for k in range(1, max(1, cap) + 1))
         for k in range(1, max(1, cap) + 1):
             s = shard.parse_shard(spec_fn(k))
             cap_sum += s.workers / max(s.speed, 0.01)
             upper = k
-            if cap_sum * max(longest, 1.0) >= total:
+            if cap_sum * max(longest * fastest, 1.0) >= total:
                 upper = min(cap, k + 1)
                 break
 
