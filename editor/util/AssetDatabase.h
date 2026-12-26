@@ -141,8 +141,9 @@ namespace jasperengine::editor {
         // `yieldToFile` (an identity the database chose): nothing is written over a valid GUID the file
         // holds by now, nor into a file that is empty or does not parse (another program is writing
         // it, or it is not that asset yet); false and *yielded set, as writeIdentity's metas
-        // `seen`: the file's size and modification time when it was found without its identity;
-        // another stamp now means its writer is still going, and the write yields too
+        // `seen`: the file's size and modification time when it was found without its identity, or
+        // when it was last seen still; another stamp now means its writer is still going, and the
+        // write yields too
         // (no member initializers: a default argument of this class names it before the class is complete)
         struct SeenStamp {
             uint64_t size;
@@ -306,6 +307,25 @@ namespace jasperengine::editor {
         // The tracked files whose meta is gone, waiting for writeMissingMetas (project-relative)
         std::vector<std::string> missingMetas() const;
 
+        // A GUID the database chose for a file (a new file without one, a copy with its original's)
+        // goes into the file only once the file was seen the same, by size and time, for this long:
+        // another program may still be writing it, and a replacement of what is there so far would
+        // take the rest of its bytes. Until then the GUID is kept in memory, and dropped when the
+        // file shows one of its own. The editor's own writes do not wait, nor do files found by
+        // open() that were last written before that long. `clock`: the tests'. Set before open()
+        using SettleClock = std::function<std::chrono::steady_clock::time_point()>;
+        static constexpr std::chrono::milliseconds SETTLE_TIME{2000};
+        static void setSettling(std::chrono::milliseconds time, SettleClock clock = {});
+        // A file waiting that long has to be looked at again: the next refresh writes its GUID
+        bool identitiesDue() const;
+        // The files whose GUID is in memory only until they keep still (project-relative)
+        std::vector<std::string> waitingIdentities() const;
+        // The asset at `path` is one of them, and its file is not what it was when last looked at
+        bool changedWhileWaiting(const std::filesystem::path& path) const;
+        // The GUID the file of such an asset showed later, when it was not `guid`; null otherwise.
+        // Known until the project closes: a reference made meanwhile holds the one that was dropped
+        Guid replacementOf(const Guid& guid) const;
+
         // The content hashes still being computed in the background (tests and the bench wait)
         void waitForBackgroundWork();
         // Content hashes are computed in the background after a scan (on by default); off,
@@ -330,6 +350,7 @@ namespace jasperengine::editor {
             bool hasMeta = false;
             bool hasContentHash = false;
             uint64_t contentHash = 0;
+            bool guidInMemory = false;             // chosen for a file that never held it yet (in-file identity)
         };
 
         // The editor saves scenes (and their prefabs) on a background thread too
@@ -375,6 +396,17 @@ namespace jasperengine::editor {
         // manager, rm -rf) may take the meta before the file, and a meta written back in between is
         // left behind in a folder that cannot go
         std::set<std::string> metasMissing;
+        // key -> a file the database chose a GUID for and has not written it into (SETTLE_TIME)
+        struct Waiting {
+            SeenStamp stamp;                                  // the identity file's when last looked at
+            std::chrono::steady_clock::time_point since;      // when it was first seen like that
+            Guid guid;                                        // the one chosen
+        };
+        mutable std::unordered_map<std::string, Waiting> waiting;
+        mutable std::atomic<size_t> waitingCount{0};          // identitiesDue() asks every frame
+        std::unordered_map<Guid, Guid> replacedGuids;         // replacementOf()
+        bool opening = false;                                 // open(): a file's age is enough
+        bool importingCopy = false;   // importAssets of a copy the editor made
 
         // background content hashing
         // background content hashes and cache writes: one S06 strand (Background lane, FIFO,
@@ -464,9 +496,19 @@ namespace jasperengine::editor {
         // caller decided the identity without a meta (identify, restoreIdentity), so a meta that is
         // there now with another GUID (written by another program meanwhile), or one still being
         // written, is not written over: false, *yielded set, and adoptFileIdentity reads it. The
-        // same for an in-file identity (writeInFileIdentity's `yieldToFile`)
+        // same for an in-file identity (writeInFileIdentity's `yieldToFile`). With `yielded`, an
+        // in-file identity also waits for a file that may still be written (keepsStill): false,
+        // *yielded set, and the entry keeps the GUID in memory
         bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr,
                            std::optional<SeenStamp> seen = std::nullopt) const;
+        // The file of an in-file identity was the same for SETTLE_TIME, or the editor wrote it: the
+        // GUID can go in, unless the file stops being *stamp. Otherwise it is noted in `waiting`
+        bool keepsStill(const Entry& entry, std::optional<SeenStamp>& stamp) const;
+        bool isWaiting(const Entry& entry) const;
+        // The entry's stamps after writeIdentity of an identity the database chose (*yielded): what a
+        // waiting file was looked at with, so a change since is seen
+        void settleStamp(Entry& entry, bool written, bool yielded);
+        void forgetWaiting(const std::string& key) const;
         // The stamp the walk took of an entry's file (writeInFileIdentity's `seen`); none for a folder
         // asset, whose walk stamp is its folder's and not its manifest's
         static std::optional<SeenStamp> seenStampOf(const Entry& entry);

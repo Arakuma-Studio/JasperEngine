@@ -305,7 +305,13 @@ editor::AssetDatabase::Resolution editor::Project::resolveAsset(const std::strin
         return found;
     };
     AssetDatabase::Resolution found = lookup();
-    if (found.found()) return found;
+    if (found.found()) {
+        // found by a path whose file was still being written when the database last read it: the GUID
+        // it shows by now is the asset's, not the one kept in memory for it
+        if (Guid::isValidText(asset) || !assetDatabase.changedWhileWaiting(found.path)) return found;
+        refreshAssetDatabase(true);
+        return lookup();
+    }
     // a GUID names no path: only a walk can find a file the database has not seen
     if (Guid::isValidText(asset)) refreshAssetDatabase(true);
     else if (!importUnseenAsset(normalizeToProjectRelative(asset).generic_string())) return found;

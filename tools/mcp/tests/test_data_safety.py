@@ -270,6 +270,7 @@ async def test_mcp_degraded_save(ed: Editor):
     opened = await ed.call("open_scene", scene="dropped.scene")
     # Resolve imports the copied scene now if the file watcher has not reached it yet.
     await ed.call("resolve_asset", asset="dropped.scene")
+    await ed.written_guid(ed.project / "dropped.scene")
     original = (ed.project / "dropped.scene").read_bytes()
     lines = original.decode().splitlines(True)
     check(lines[0].startswith("guid: ") and "".join(lines[1:]).encode() == (FIXTURES / "dropped.scene").read_bytes(),

@@ -316,6 +316,10 @@ void VcsCommitWindow::commit(bool saveFirst) {
     Project* project = ui->getProject();
     // a meta deleted alone is written back first: the commit does not record its deletion
     project->getAssetDatabase().writeMissingMetas();
+    // and a file that arrived a moment ago is committed with its GUID
+    for (const std::string& file : project->settleAssetIdentities(std::chrono::seconds(3))) {
+        Out::warning("%s is still being written by another program: the commit may record it without its GUID", file.c_str());
+    }
     VcsService& service = project->getVcs();
     std::vector<RepoPath> keys;
     for (const Row& row : rows) {

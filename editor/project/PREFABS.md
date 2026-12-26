@@ -150,7 +150,8 @@ project opens, and cached in `.jasperengine/assetdb/index.json` (a deletable cac
 The path is a hint. `Project::resolvePrefabPath(guid, pathHint)`:
 1. a GUID resolves to its file, or to nothing (Missing, even if some file sits at the
    path: Unity semantics); a file at the hint carrying that GUID but not indexed yet is
-   indexed on the spot;
+   indexed on the spot, and a GUID the database had for a file that was still being written
+   (S04, deviation 20) resolves to that file until the project closes;
 2. no GUID (written before GUIDs): the file whose GUID is `legacyGuid(pathHint)`, else
    the file at the path.
 

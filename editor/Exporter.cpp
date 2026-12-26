@@ -3033,11 +3033,40 @@ void editor::Exporter::waitForModelCooks(const std::function<int()>& waiting) {
     }
 }
 
+// A build does not ship a GUID that is in memory only and may change: a file that arrived a moment ago
+// gets its own first (AssetDatabase::SETTLE_TIME), and one that is still being written stops the build
+bool editor::Exporter::waitForAssetIdentities() {
+    // false while a scene plays: the database is not looked at then
+    auto refresh = [this]() {
+        std::promise<bool> done;
+        editor::getEditorHost().enqueueMainThreadTask([this, &done]() {
+            project->refreshAssetDatabase(true);
+            done.set_value(!project->isAnyScenePlaying());
+        });
+        return done.get_future().get();
+    };
+    if (!refresh()) return true;
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<std::string> waiting;
+    while (!(waiting = project->getAssetDatabase().waitingIdentities()).empty() && !isCancelled()) {
+        if (std::chrono::steady_clock::now() - start >= std::chrono::seconds(10)) {
+            setError(waiting.front() + " is still being written by another program (" + std::to_string(waiting.size()) +
+                     (waiting.size() == 1 ? " file" : " files") + "): build again when it is complete");
+            return false;
+        }
+        setProgress("Waiting for " + waiting.front() + "...", 0.1f);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (project->getAssetDatabase().identitiesDue() && !refresh()) return true;
+    }
+    return true;
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
 
     waitForModelCooks([this]() { return project->countModelReloadsWaitingForCook(); });
+    if (!waitForAssetIdentities()) return false;
 
     std::promise<bool> savePromise;
     auto saveFuture = savePromise.get_future();

@@ -100,6 +100,7 @@ async def test_autosync_reports_clip_problems(ed: Editor):
     # find_references refreshes the database before answering, including the clip's GUID.
     await ed.call("find_references", asset="clips/broken.anim")
     guid = (await ed.call("resolve_asset", asset="clips/broken.anim"))["guid"]
+    await ed.written_guid(path)
     ed.check(guid and json.loads(path.read_text()).get("guid") == guid, f"no matching GUID after refresh: {path.read_text()[:200]}")
 
 

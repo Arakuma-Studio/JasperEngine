@@ -85,7 +85,6 @@ members:
             flipY: true
             textureScaleFactor: 0
             pivotPreset: bottom_center
-        guid: 6a121bc13079cc89021cde9df07e3778
 entity: 1050
 name: Gem
 components:

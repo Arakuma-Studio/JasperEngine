@@ -37,9 +37,12 @@ namespace jasperengine::editor::assetio {
     // writeFile for an edit of the bytes read after `read` was taken (a GUID line put into a
     // clip or a prefab): when the file changed since (another program saved it meanwhile),
     // nothing is written and *superseded is set, so the caller reads it again and redoes its
-    // edit instead of putting the old bytes back over that save
+    // edit instead of putting the old bytes back over that save. It is asked right before the rename
+    // that publishes the bytes, with `before` (what was read) by its content too: a change of the same
+    // size within the file system's time step has the same stamp. That narrows the window to the rename
+    // and does not close it: what is written to the file between the two is lost
     bool rewriteFile(const std::filesystem::path& target, std::string_view bytes, Durability durability, const ReadStamp& read,
-                     bool* superseded, std::string* error = nullptr);
+                     bool* superseded, std::string* error = nullptr, const std::string* before = nullptr);
 
     // rewriteFile for the lines of a scene's or prefab's file that a save of the open one keeps or writes
     // itself: its GUID, a scene's id and name, labels. `before`: the bytes read. An edit of anything else

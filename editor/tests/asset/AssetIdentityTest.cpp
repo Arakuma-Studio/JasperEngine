@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "LinkedEntryLimit.h"
+#include "asset/AssetFileWrite.h"
 #include "asset/AssetIndex.h"
 #include "asset/AssetMeta.h"
 #include "asset/AssetRefSchema.h"
@@ -20,6 +21,7 @@
 #include "util/AssetDatabase.h"
 #include "util/SafeWrite.h"
 #include "io/AtomicFile.h"
+#include "io/watch/FileWatchService.h"
 
 #include "Catalog.h"
 #include "reflect/Reflect.h"
@@ -722,6 +724,329 @@ TEST(AssetDatabase, AnInFileAssetTruncatedThenRewrittenKeepsTheWritersBytes) {
     database.refresh();
     EXPECT_EQ(assetIdentityRead(scene), written) << "byte for byte what the writer wrote";
     EXPECT_EQ(database.getAssetGuid("level.scene"), guid);
+}
+
+// Another program's file is looked at while it is being written: the clock is the test's
+class AssetSettling : public ::testing::Test {
+protected:
+    AssetTestDir dir;
+    AssetDatabase database;
+    std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    const Guid own = Guid::parse("0123456789abcdef0123456789abcdef");
+
+    void SetUp() override {
+        AssetDatabase::setSettling(AssetDatabase::SETTLE_TIME, [this]() { return now; });
+        fs::create_directories(dir.path / "assets");
+        fs::create_directories(dir.path / "prefabs");
+        database.setBackgroundHashing(false);
+        database.open(dir.path, "assets");
+    }
+    void TearDown() override { AssetDatabase::setSettling(std::chrono::milliseconds(0)); }
+
+    void later(int ms) { now += std::chrono::milliseconds(ms); }
+    std::string read(const std::string& file) { return assetIdentityRead(dir.path / file); }
+    void write(const std::string& file, const std::string& text) { assetIdentityWrite(dir.path / file, text); }
+    // what is written next has another stamp, however coarse the file system's times are
+    void writeLater(const std::string& file, const std::string& text) {
+        const auto before = fs::last_write_time(dir.path / file);
+        write(file, text);
+        fs::last_write_time(dir.path / file, before + std::chrono::milliseconds(20));
+    }
+    static std::string withGuid(const Guid& guid, const std::string& text) { return "guid: " + guid.str() + "\n" + text; }
+};
+
+// Seen empty, or cut at the end of a line, where what is there so far reads as a whole document. The
+// writer's file is open all along: a replacement would take what it writes next
+TEST_F(AssetSettling, ANewFileSeenWhileItIsWrittenKeepsTheWritersBytesAndItsGuid) {
+    struct Kind { const char* name; const char* head; const char* rest; };
+    for (const Kind& kind : {Kind{"assets/%s.material", "name: Gold\n", "roughnessFactor: 0.5\n"},
+                             Kind{"prefabs/%s.prefab", "name: Box\n", "entities: []\n"},
+                             Kind{"%s.scene", "id: 1\nname: Level\n", "entities: []\n"}}) {
+        for (const bool cut : {false, true}) {
+            std::string file = kind.name;
+            file.replace(file.find("%s"), 2, cut ? "cut" : "empty");
+            SCOPED_TRACE(file);
+            const Guid guid = Guid::derive(own, file);
+            const std::string head = cut ? kind.head : "";
+            const std::string whole = std::string(kind.head) + "guid: " + guid.str() + "\n" + kind.rest;
+            {
+                std::ofstream out(dir.path / file, std::ios::binary);
+                out << head << std::flush;
+                database.refresh();
+                EXPECT_FALSE(database.getAssetGuid(file).isNull()) << "an asset already";
+                later(1500);
+                database.refresh();
+                EXPECT_EQ(read(file), head) << "written over";
+                out << whole.substr(head.size());
+            }
+            EXPECT_EQ(read(file), whole) << "the writer's bytes";
+            touchLater(dir.path / file);
+            database.refresh();
+            EXPECT_EQ(database.getAssetGuid(file), guid) << "the GUID the file shows";
+            later(5000);
+            EXPECT_FALSE(database.identitiesDue());
+            database.refresh();
+            EXPECT_EQ(read(file), whole);
+            EXPECT_EQ(database.getAssetGuid(file), guid);
+        }
+    }
+}
+
+TEST_F(AssetSettling, ANewFileGetsItsGuidOnceItKeepsStill) {
+    const std::string file = "assets/gold.material";
+    const std::string text = "name: Gold\n";
+    write(file, text);
+    std::vector<AssetDatabase::Change> changes = database.refresh();
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].type, AssetDatabase::Change::Type::Added);
+    const Guid guid = database.getAssetGuid(file);
+    EXPECT_EQ(guid.str(), AssetDatabase::legacyGuid(file)) << "answers with its GUID meanwhile";
+    EXPECT_EQ(database.waitingIdentities(), std::vector<std::string>{file});
+    // written again: the time starts over
+    later(1900);
+    writeLater(file, text + "roughnessFactor: 0.5\n");
+    database.refresh();
+    later(1900);
+    EXPECT_FALSE(database.identitiesDue());
+    database.refresh();
+    EXPECT_EQ(read(file), text + "roughnessFactor: 0.5\n");
+    later(100);
+    // nobody touches the file: the database asks for the walk that ends the wait
+    EXPECT_TRUE(database.identitiesDue());
+    changes = database.refresh();
+    EXPECT_TRUE(changes.empty()) << "the asset has not changed";
+    EXPECT_EQ(read(file), withGuid(guid, text + "roughnessFactor: 0.5\n"));
+    EXPECT_EQ(database.getAssetGuid(file), guid);
+    EXPECT_FALSE(database.identitiesDue());
+    EXPECT_TRUE(database.waitingIdentities().empty());
+}
+
+// The time of the file is compared with itself, not with the clock: one set in the future (another
+// machine's clock, an archive) must not keep the GUID out for ever
+TEST_F(AssetSettling, AFileFromTheFutureGetsItsGuidToo) {
+    const std::string file = "assets/gold.material";
+    write(file, "name: Gold\n");
+    fs::last_write_time(dir.path / file, fs::file_time_type::clock::now() + std::chrono::hours(48));
+    database.refresh();
+    later(2000);
+    database.refresh();
+    EXPECT_EQ(read(file), withGuid(database.getAssetGuid(file), "name: Gold\n"));
+
+    // found by open() too
+    database.close();
+    write("assets/late.material", "name: Late\n");
+    fs::last_write_time(dir.path / "assets/late.material", fs::file_time_type::clock::now() + std::chrono::hours(48));
+    database.open(dir.path, "assets");
+    EXPECT_EQ(read("assets/late.material"), "name: Late\n");
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();
+    EXPECT_EQ(read("assets/late.material"), withGuid(database.getAssetGuid("assets/late.material"), "name: Late\n"));
+}
+
+// A project opened: what was written long ago gets its GUID at once, as always; what arrived just
+// now (a clone, a checkout that still runs) waits like any new file
+TEST_F(AssetSettling, OpenWaitsOnlyForWhatWasWrittenJustNow) {
+    database.close();
+    write("assets/old.material", "name: Old\n");
+    fs::last_write_time(dir.path / "assets/old.material", fs::file_time_type::clock::now() - std::chrono::seconds(30));
+    write("assets/new.material", "name: New\n");
+    fs::last_write_time(dir.path / "assets/new.material", fs::file_time_type::clock::now());
+    database.open(dir.path, "assets");
+    EXPECT_EQ(read("assets/old.material"), withGuid(database.getAssetGuid("assets/old.material"), "name: Old\n"));
+    EXPECT_EQ(read("assets/new.material"), "name: New\n");
+    EXPECT_EQ(database.waitingIdentities(), std::vector<std::string>{"assets/new.material"});
+    later(2000);
+    database.refresh();
+    EXPECT_EQ(read("assets/new.material"), withGuid(database.getAssetGuid("assets/new.material"), "name: New\n"));
+}
+
+// A copy made by another program shows its original's GUID, in its first line, before the rest of it
+// arrives: it is another asset from the first look on, and gets its own GUID once it is whole
+TEST_F(AssetSettling, ACopySeenHalfwayKeepsItsBytes) {
+    const std::string original = withGuid(own, "name: Gold\nroughnessFactor: 0.5\n");
+    write("assets/a.material", original);
+    database.refresh();
+    ASSERT_EQ(database.getAssetGuid("assets/a.material"), own);
+    Guid copy;
+    {
+        std::ofstream out(dir.path / "assets/b.material", std::ios::binary);
+        const size_t half = original.find("roughness");
+        out << original.substr(0, half) << std::flush;
+        database.refresh();
+        copy = database.getAssetGuid("assets/b.material");
+        EXPECT_FALSE(copy.isNull());
+        EXPECT_NE(copy, own);
+        out << original.substr(half);
+    }
+    touchLater(dir.path / "assets/b.material");
+    database.refresh();
+    EXPECT_EQ(read("assets/b.material"), original) << "still as its writer left it";
+    EXPECT_EQ(database.getAssetGuid("assets/b.material"), copy);
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();
+    EXPECT_EQ(read("assets/b.material"), withGuid(copy, "name: Gold\nroughnessFactor: 0.5\n"));
+    EXPECT_EQ(database.getAssetGuid("assets/b.material"), copy);
+    EXPECT_EQ(read("assets/a.material"), original);
+    EXPECT_EQ(database.getAssetGuid("assets/a.material"), own);
+    // moved before its own GUID is in it, it is still the same copy
+    write("assets/c.material", original);
+    database.refresh();
+    const Guid second = database.getAssetGuid("assets/c.material");
+    fs::rename(dir.path / "assets/c.material", dir.path / "assets/d.material");
+    database.moveAssets("assets/c.material", "assets/d.material");
+    EXPECT_EQ(database.getAssetGuid("assets/d.material"), second);
+}
+
+// A folder without GUIDs dropped into the project: the editor made the copy, so the step that made it ends
+// with the GUIDs in its files (an undo compares them with what it left)
+TEST_F(AssetSettling, TheFilesOfACopiedFolderDoNotWait) {
+    write("assets/copy/a.material", "name: A\n");
+    write("assets/copy/sub/b.material", "name: B\n");
+    database.importAssets("assets/copy", true);
+    for (const auto& [file, text] : {std::pair("assets/copy/a.material", "name: A\n"), std::pair("assets/copy/sub/b.material", "name: B\n")}) {
+        EXPECT_EQ(read(file), withGuid(database.getAssetGuid(file), text));
+    }
+    EXPECT_TRUE(database.waitingIdentities().empty());
+}
+
+TEST_F(AssetSettling, TheEditorsOwnFileDoesNotWait) {
+    FileWatchService::get();   // it learns of every write the editor publishes
+    std::string error;
+    ASSERT_TRUE(assetio::writeFile(dir.path / "assets/gold.material", "name: Gold\n", assetio::Durability::Document, &error)) << error;
+    database.refresh();
+    EXPECT_EQ(read("assets/gold.material"), withGuid(database.getAssetGuid("assets/gold.material"), "name: Gold\n"));
+    EXPECT_TRUE(database.waitingIdentities().empty());
+}
+
+TEST_F(AssetSettling, AWaitingFileThatMovesOrOutlivesTheSessionStillGetsItsGuid) {
+    write("assets/gold.material", "name: Gold\n");
+    write("assets/kept.material", "name: Kept\n");
+    database.refresh();
+    const Guid guid = database.getAssetGuid("assets/gold.material");
+    const Guid kept = database.getAssetGuid("assets/kept.material");
+    // imported again as it was (a tool that names the file): the same asset
+    database.importAssets("assets/gold.material");
+    EXPECT_EQ(database.getAssetGuid("assets/gold.material"), guid);
+    fs::rename(dir.path / "assets/gold.material", dir.path / "assets/silver.material");
+    database.moveAssets("assets/gold.material", "assets/silver.material");
+    EXPECT_EQ(database.getAssetGuid("assets/silver.material"), guid);
+    EXPECT_EQ(database.waitingIdentities(), (std::vector<std::string>{"assets/kept.material", "assets/silver.material"}));
+    later(2000);
+    fs::remove(dir.path / "assets/kept.material");
+    write("assets/kept.material", "name: Kept\n");   // seen again before the next walk
+    database.refresh();
+    EXPECT_EQ(read("assets/silver.material"), withGuid(guid, "name: Gold\n"));
+
+    // the cache does not say that a file holds what is only in memory
+    write("assets/last.material", "name: Last\n");
+    database.refresh();
+    const Guid last = database.getAssetGuid("assets/last.material");
+    database.close();
+    EXPECT_EQ(read("assets/last.material"), "name: Last\n");
+    for (const char* file : {"assets/last.material", "assets/kept.material"}) {
+        fs::last_write_time(dir.path / file, fs::file_time_type::clock::now() - std::chrono::seconds(30));
+    }
+    database.open(dir.path, "assets");
+    EXPECT_EQ(read("assets/last.material"), withGuid(last, "name: Last\n"));
+    EXPECT_EQ(read("assets/kept.material"), withGuid(kept, "name: Kept\n"));
+}
+
+// Another program renames or deletes the file before its GUID is in it
+TEST_F(AssetSettling, AWaitingFileRenamedOrDeletedByAnotherProgram) {
+    write("assets/gold.material", "name: Gold\n");
+    write("assets/gone.material", "name: Deleted\n");   // (of another size: the times can be equal)
+    database.refresh();
+    const Guid guid = database.getAssetGuid("assets/gold.material");
+    fs::rename(dir.path / "assets/gold.material", dir.path / "assets/silver.material");
+    fs::remove(dir.path / "assets/gone.material");
+    const auto changes = database.refresh();
+    EXPECT_EQ(database.getAssetGuid("assets/silver.material"), guid);
+    EXPECT_TRUE(std::any_of(changes.begin(), changes.end(), [&](const auto& change) {
+        return change.type == AssetDatabase::Change::Type::Moved && change.guid == guid.str();
+    }));
+    EXPECT_EQ(database.waitingIdentities(), std::vector<std::string>{"assets/silver.material"});
+    later(2000);
+    database.refresh();
+    EXPECT_EQ(read("assets/silver.material"), withGuid(guid, "name: Gold\n"));
+    EXPECT_FALSE(fs::exists(dir.path / "assets/gone.material"));
+    EXPECT_FALSE(database.identitiesDue());
+    EXPECT_TRUE(database.waitingIdentities().empty());
+
+    // two that waited, alike in size and time: no telling which this one was
+    write("assets/one.material", "name: One\n");
+    write("assets/two.material", "name: Two\n");
+    fs::last_write_time(dir.path / "assets/two.material", fs::last_write_time(dir.path / "assets/one.material"));
+    database.refresh();
+    const Guid one = database.getAssetGuid("assets/one.material"), two = database.getAssetGuid("assets/two.material");
+    fs::rename(dir.path / "assets/one.material", dir.path / "assets/three.material");
+    fs::remove(dir.path / "assets/two.material");
+    database.refresh();
+    const Guid three = database.getAssetGuid("assets/three.material");
+    EXPECT_FALSE(three.isNull() || three == one || three == two);
+
+    // deleted with nothing in its place, by the editor too
+    write("assets/last.material", "name: Last\n");
+    database.refresh();
+    fs::remove(dir.path / "assets/last.material");
+    database.removeAssets("assets/last.material");
+    later(2000);
+    database.refresh();
+    EXPECT_FALSE(fs::exists(dir.path / "assets/last.material"));
+    EXPECT_TRUE(database.waitingIdentities().empty());
+}
+
+// A file that never becomes a document is looked at once more, then left until it changes
+TEST_F(AssetSettling, AFileThatDoesNotParseDoesNotKeepTheEditorBusy) {
+    write("assets/gold.material", "name: [");
+    database.refresh();
+    later(2000);
+    EXPECT_TRUE(database.identitiesDue());
+    database.refresh();
+    later(10000);
+    EXPECT_FALSE(database.identitiesDue());
+    EXPECT_TRUE(database.waitingIdentities().empty());
+    EXPECT_EQ(read("assets/gold.material"), "name: [");
+    // completed at last
+    writeLater("assets/gold.material", "name: [Gold]\n");
+    database.refresh();
+    later(2000);
+    database.refresh();
+    EXPECT_EQ(read("assets/gold.material"), withGuid(database.getAssetGuid("assets/gold.material"), "name: [Gold]\n"));
+}
+
+// A reference made while the file was being written holds the GUID the database had for it
+TEST_F(AssetSettling, AReferenceToAGuidThatWasDroppedFindsTheAsset) {
+    const std::string file = "assets/gold.material";
+    write(file, "name: Gold\n");
+    database.refresh();
+    const Guid made = database.getAssetGuid(file);
+    EXPECT_TRUE(database.replacementOf(made).isNull());
+    writeLater(file, withGuid(own, "name: Gold\n"));
+    EXPECT_TRUE(database.changedWhileWaiting(file));
+    database.refresh();
+    ASSERT_EQ(database.getAssetGuid(file), own);
+    EXPECT_EQ(database.replacementOf(made), own);
+    const AssetDatabase::Resolution found = database.resolve(made, file, AssetType::Material, true);
+    EXPECT_EQ(found.guid, own);
+    EXPECT_EQ(found.by, AssetDatabase::ResolvedBy::PathFallback);
+}
+
+// Another program's change with the same size and time as what was read is still another change
+TEST(AssetFileWrite, ARewriteComparesTheContentToo) {
+    AssetTestDir dir;
+    const fs::path file = dir.path / "a.material";
+    assetIdentityWrite(file, "name: Gold\n");
+    const assetio::ReadStamp read = assetio::stampOf(file);
+    const std::string before = assetIdentityRead(file);
+    assetIdentityWrite(file, "name: Rust\n");
+    fs::last_write_time(file, read.modified);
+    ASSERT_EQ(assetio::stampOf(file), read);
+    bool superseded = false;
+    EXPECT_FALSE(assetio::rewriteFile(file, "guid: x\n" + before, assetio::Durability::Document, read, &superseded, nullptr, &before));
+    EXPECT_TRUE(superseded);
+    EXPECT_EQ(assetIdentityRead(file), "name: Rust\n");
 }
 
 // AC6: a copy made outside the editor gets a new GUID, its sub-assets derived from it

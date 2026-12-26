@@ -35,10 +35,12 @@
 #include "util/YamlNumbers.h"
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <functional>
 #include <map>
 #include <system_error>
+#include <thread>
 #include <unordered_set>
 
 using namespace jasperengine;
@@ -79,6 +81,10 @@ std::filesystem::path editor::Project::resolvePrefabPath(const std::string& guid
             pendingAssetChanges.insert(pendingAssetChanges.end(), changes.begin(), changes.end());
             path = assetDatabase.getPath(guid);
         }
+        // made while the file was still being written, with a GUID the file turned out not to have
+        if (path.empty()) {
+            if (const Guid now = assetDatabase.replacementOf(Guid::parse(guid)); !now.isNull()) path = assetDatabase.getPath(now);
+        }
         return path;
     }
 
@@ -105,9 +111,13 @@ bool editor::Project::resolvePrefabReference(PrefabComponent& component, bool* p
     if (resolved.empty()) {
         return false;
     }
-    const bool changed = fs::path(component.path).lexically_normal() != resolved.lexically_normal();
+    bool changed = fs::path(component.path).lexically_normal() != resolved.lexically_normal();
     if (changed) {
         component.path = resolved.string();
+    }
+    if (const Guid now = assetDatabase.replacementOf(Guid::parse(component.guid)); !now.isNull()) {
+        component.guid = now.str();
+        changed = true;
     }
     if (component.guid.empty()) {
         component.guid = assetDatabase.getGuid(resolved);
@@ -201,8 +211,9 @@ void editor::Project::refreshAssetDatabase(bool force) {
         } else {
             found = assetDatabase.refresh(scan);
         }
-    } else if (assetScanRequested) {
-        // the file watcher saw a change (applyFileChanges): one walk for every batch since
+    } else if (assetScanRequested || assetDatabase.identitiesDue()) {
+        // the file watcher saw a change (applyFileChanges): one walk for every batch since. Or a file
+        // kept still for long enough to get its GUID, and nothing else will bring a walk
         assetScanRequested = false;
         const AssetDatabase* database = &assetDatabase;
         jobs::SubmitOptions options;
@@ -227,6 +238,17 @@ void editor::Project::refreshAssetDatabase(bool force) {
     }), changes.end());
     changes.insert(changes.end(), found.begin(), found.end());
     onAssetFilesChanged(changes);
+}
+
+std::vector<std::string> editor::Project::settleAssetIdentities(std::chrono::milliseconds limit) {
+    std::vector<std::string> waiting = assetDatabase.waitingIdentities();
+    const auto start = std::chrono::steady_clock::now();
+    while (!waiting.empty() && !isAnyScenePlaying() && std::chrono::steady_clock::now() - start < limit) {
+        if (assetDatabase.identitiesDue()) refreshAssetDatabase(true);
+        else std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        waiting = assetDatabase.waitingIdentities();
+    }
+    return waiting;
 }
 
 void editor::Project::forgetGonePrefabFile(const fs::path& filepath) {

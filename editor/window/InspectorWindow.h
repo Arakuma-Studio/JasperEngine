@@ -352,6 +352,7 @@ namespace jasperengine::editor{
             std::filesystem::path path;
             std::filesystem::file_time_type time;
             std::uintmax_t size = 0;
+            std::string fileSha1;
             std::string error;
             Material inFile;        // as the file holds it
             Material inLinked;      // as the linked submeshes hold it

@@ -60,6 +60,7 @@
 #include "command/type/SceneStringTablesCmd.h"
 #include "StreamPreserved.h"
 #include "DocumentFile.h"
+#include "asset/AssetFileWrite.h"
 #include "window/CanvasScalerFields.h"
 #include "shader/ShaderGlobals.h"
 #include "SceneWindow.h"
@@ -348,7 +349,8 @@ void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry
         // the file changed while this edit was held: what it has now wins, as in the material's own
         // inspector (writeMaterialAsset), and the edit says so
         std::error_code ec;
-        if (std::filesystem::exists(absolutePath, ec) && DocumentFiles::fileSha1(absolutePath) != entry.fileSha1) {
+        const std::string onDisk = std::filesystem::exists(absolutePath, ec) ? DocumentFiles::fileSha1(absolutePath) : entry.fileSha1;
+        if (onDisk != entry.fileSha1 && !assetio::madeByOwnWrites(onDisk, entry.fileSha1)) {
             Out::warning("%s changed on disk during this edit: the edit was not written", absolutePath.filename().string().c_str());
             Material inFile = Stream::decodeMaterial(DocumentFiles::read(absolutePath, DocumentKind::Material).root);
             inFile.name = entry.relativePath;

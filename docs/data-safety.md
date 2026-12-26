@@ -37,6 +37,10 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   voxel volume without them is read again at once. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
+- **The editor's GUID waits for the file.** A new `.material`, `.prefab`, `.scene` or clip of another
+  program may still be being written, and replacing it then takes the rest of its bytes. Its GUID is in
+  memory at once and goes into the file when that kept still for 2 s (S04, deviation 20). A build stops,
+  naming the file, when one is still being written after 10 s.
 - **Undo and redo ask before they write over another program's change** in a file the step wrote whole:
   **Undo Anyway**, **Skip This Step** or **Cancel** (`docs/undo.md`).
 - **Read-only files are not written over.** Git LFS and Perforce lock files by making them

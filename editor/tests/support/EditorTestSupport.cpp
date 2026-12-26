@@ -47,6 +47,11 @@ namespace {
     // next test does not find it writing the project's files
     class ProjectPathsReset : public ::testing::EmptyTestEventListener {
     public:
+        // A test's files are whole when they are looked at: their GUIDs go in at once. The tests of
+        // files that are still being written set a time, and a clock to wait it with
+        void OnTestProgramStart(const ::testing::UnitTest&) override {
+            AssetDatabase::setSettling(std::chrono::milliseconds(0));
+        }
         void OnTestEnd(const ::testing::TestInfo&) override {
             jasperengine::test::TestSystem::get().clearPathProvider();
             for (Project* project : projectsOfTheTest()) project->getAssetDatabase().waitForBackgroundWork();

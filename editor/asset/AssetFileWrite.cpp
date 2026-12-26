@@ -111,13 +111,17 @@ assetio::ReadStamp assetio::stampOf(const fs::path& path) {
 }
 
 bool assetio::rewriteFile(const fs::path& target, std::string_view bytes, Durability durability, const ReadStamp& read,
-                          bool* superseded, std::string* error) {
+                          bool* superseded, std::string* error, const std::string* before) {
     if (superseded) *superseded = false;
     io::AtomicWriteOptions options;
     options.durability = durability == Durability::Document ? io::Durability::Document : io::Durability::Cache;
     options.skipIfUnchanged = true;
     // polled right before the publish rename: the window left is that rename
-    options.shouldCancel = [&target, &read]() { return stampOf(target) != read; };
+    options.shouldCancel = [&target, &read, before]() {
+        if (stampOf(target) != read) return true;
+        std::string now;
+        return before && (!readFile(target, now) || now != *before);
+    };
     const io::WriteResult result = io::writeFileAtomic(target, bytes, options);
     if (result.error == io::WriteError::Cancelled) {
         if (superseded) *superseded = true;
@@ -137,7 +141,7 @@ bool assetio::rewriteOwnLines(const fs::path& target, const std::string& before,
     if (bytes != before && (Util::isSceneFile(name) || Util::isPrefabFile(name))) {
         ownLinesGroups().join(DocumentFiles::sha1(before), DocumentFiles::sha1(bytes));
     }
-    return rewriteFile(target, bytes, Durability::Document, read, superseded, error);
+    return rewriteFile(target, bytes, Durability::Document, read, superseded, error, &before);
 }
 
 bool assetio::createFile(const fs::path& target, std::string_view bytes, Durability durability, bool* superseded, std::string* error) {

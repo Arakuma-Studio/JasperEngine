@@ -20,17 +20,20 @@
 #include "command/type/ReplacePrefabCmd.h"
 #include "command/type/UnpackPrefabCmd.h"
 #include "component/CameraFollowComponent.h"
+#include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/Transform.h"
 #include "Stream.h"
 #include "support/AllocationCounter.h"
 #include "util/Prefab.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace PrefabMissingMemberTest_cpp {
@@ -526,6 +529,98 @@ TEST_F(PrefabMissingMember, ARefreshCostsNoMoreForEachInstanceWithMoreOfThem) {
         EXPECT_GT(few, 0.0);
         EXPECT_LT(many, few * 1.1);
     }
+}
+
+// A prefab used while another program still writes it has a GUID of the editor's own until its file
+// shows one: the instances and the scenes naming the first one follow the file
+TEST_F(PrefabMissingMember, APrefabUsedWhileItIsWrittenKeepsItsInstances) {
+    AssetDatabase::setSettling(AssetDatabase::SETTLE_TIME);
+    struct Whole {
+        ~Whole() { AssetDatabase::setSettling(std::chrono::milliseconds(0)); }
+    } whole;
+    const char* LATE = "prefabs/Late.prefab";
+    const std::string own = "0123456789abcdef0123456789abcdef";
+    const std::string guidLine = enemyFile.substr(enemyFile.find("guid: "), 39);
+    std::string there = enemyFile;
+    there.erase(there.find(guidLine), guidLine.size());
+    dir.write(LATE, there);
+    project->refreshAssetDatabase(true);
+    const std::string made = project->getAssetDatabase().getGuid(LATE);
+    ASSERT_FALSE(made.empty());
+    auto* import = new ImportPrefabCmd(project.get(), sceneId(), LATE);
+    CommandHandle::get(sceneId())->addCommandNoMerge(import);
+    const auto instance = [&]() {
+        for (Entity entity : sceneProject()->entities) {
+            const PrefabComponent* component = scene()->findComponent<PrefabComponent>(entity);
+            if (component && component->path == LATE) return entity;
+        }
+        return Entity(NULL_ENTITY);
+    };
+    const Entity root = instance();
+    ASSERT_NE(root, NULL_ENTITY);
+    EXPECT_EQ(scene()->getComponent<PrefabComponent>(root).guid, made);
+    ASSERT_NO_FATAL_FAILURE(save());
+    ASSERT_NE(text(MAIN).find(made), std::string::npos);
+    EXPECT_EQ(text(LATE), there) << "nothing written into it yet";
+
+    there.insert(there.find('\n') + 1, "guid: " + own + "\n");
+    dir.write(LATE, there);
+    project->refreshAssetDatabase(true);
+    ASSERT_EQ(project->getAssetDatabase().getGuid(LATE), own);
+    EXPECT_EQ(project->getMissingPrefab(sceneId(), root), nullptr);
+    EXPECT_EQ(scene()->getComponent<PrefabComponent>(root).guid, own);
+    EXPECT_NE(childNamed(root, "Body"), NULL_ENTITY);
+    EXPECT_TRUE(sceneProject()->isModified) << "its file still names the other";
+
+    // the scene file as saved, with the dropped GUID (the new scene close() makes saves one with changes)
+    sceneProject()->isModified = false;
+    ASSERT_NO_FATAL_FAILURE(close());
+    ASSERT_NE(text(MAIN).find(made), std::string::npos);
+    ASSERT_NO_FATAL_FAILURE(open());
+    const Entity again = instance();
+    ASSERT_NE(again, NULL_ENTITY);
+    EXPECT_EQ(project->getMissingPrefab(sceneId(), again), nullptr);
+    EXPECT_EQ(scene()->getComponent<PrefabComponent>(again).guid, own);
+    ASSERT_NO_FATAL_FAILURE(save());
+    EXPECT_EQ(text(MAIN).find(made), std::string::npos);
+    EXPECT_NE(text(MAIN).find(own), std::string::npos);
+}
+
+// Nobody touches the file again: the editor's own loop ends the wait. The end of a session does too
+TEST_F(PrefabMissingMember, ANewFileGetsItsGuidWithoutAnotherChange) {
+    std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    AssetDatabase::setSettling(AssetDatabase::SETTLE_TIME, [&now]() { return now; });
+    struct Whole {
+        ~Whole() { AssetDatabase::setSettling(std::chrono::milliseconds(0)); }
+    } whole;
+    const std::string file = "assets/gold.material";
+    dir.write(file, "name: Gold\n");
+    project->refreshAssetDatabase(true);
+    const std::string guid = project->getAssetDatabase().getGuid(file);
+    ASSERT_FALSE(guid.empty());
+    EXPECT_FALSE(project->getAssetDatabase().identitiesDue());
+    EXPECT_EQ(text(file), "name: Gold\n");
+    now += AssetDatabase::SETTLE_TIME;
+    for (int i = 0; i < 2000 && project->getAssetDatabase().identitiesDue(); i++) {
+        project->updateAssetScan();   // one starts the walk, a later one applies it
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(text(file), "guid: " + guid + "\nname: Gold\n");
+
+    // a path names the asset as its file is now, not as it was when it was half written
+    const std::string own = "0123456789abcdef0123456789abcdef";
+    dir.write("assets/rust.material", "name: Rust\n");
+    project->refreshAssetDatabase(true);
+    dir.write("assets/rust.material", "name: Rust\nguid: " + own + "\n");
+    EXPECT_EQ(project->resolveAsset("assets/rust.material", "", AssetType::Unknown).guid.str(), own);
+
+    // still written when the session ends: named, and not waited for without end
+    dir.write("assets/slow.material", "name: Slow\n");
+    project->refreshAssetDatabase(true);
+    EXPECT_EQ(project->settleAssetIdentities(std::chrono::milliseconds(30)), std::vector<std::string>{"assets/slow.material"});
+    now += AssetDatabase::SETTLE_TIME;
+    EXPECT_TRUE(project->settleAssetIdentities(std::chrono::seconds(30)).empty());
+    EXPECT_NE(text("assets/slow.material").find("guid: "), std::string::npos);
 }
 
 }  // namespace PrefabMissingMemberTest_cpp
