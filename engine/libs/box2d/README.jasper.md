@@ -106,6 +106,7 @@ its own top-level build, so the vendored library solved contacts with the scalar
 - `CMakeLists.txt`: `BOX2D_ENABLE_SIMD` is an option, ON: SSE2 on x86-64, NEON on arm64, simd128 on the web.
   It stays scalar with `JASPERENGINE_WASM_SIMD=OFF` (which now also drops `-msimd128` here) and on Android's
   armeabi-v7a, which the engine builds without NEON. The Xcode project defines it in its two box2d targets.
+  `tools/tests/box2d-simd/run.cmake` checks each of these.
 - `base.h` / `contact_solver.c`: `b2GetSimdName`, the path the solver was built with.
 
 On each target SIMD gives the scalar solver's bits: `Box2DSolver.SimulatesWhatTheScalarSolverDoes` pins them.
