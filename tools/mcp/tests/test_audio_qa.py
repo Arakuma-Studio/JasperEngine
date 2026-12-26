@@ -237,14 +237,13 @@ async def test_true_peak(ed: Editor):
 
 
 async def test_silence_gap_in_music_and_its_fix(ed: Editor):
-    # the 0.8 s clip as music: 190 frames leave about 2.4 s after it, over the default 2 s threshold
-    gap = await capture(ed, await scene_with(ed, "Gap", [{"filename": "sounds/sfx.wav", "outputGroup": "Music", "state": "playing"}]), 190)
+    gap = await capture(ed, await scene_with(ed, "Gap", [{"filename": "sounds/music.wav", "outputGroup": "Music", "state": "playing"}]), 300)
     result = of(await check(ed, gap, "silence"), "silence")
     ed.check_eq(result["status"], "FAIL", f"{result}")
-    ed.check(abs(result["at"][0] - 0.8) < 0.1, f"{result}")
+    ed.check(abs(result["at"][0] - 2.0) < 0.1, f"{result}")
     oracle = ref.longest_gap_seconds(peaks(gap), 0)
     ed.check(abs(result["measured"] - oracle) <= 0.02, f"{result['measured']} vs the oracle's {oracle}")
-    looped = await capture(ed, await scene_with(ed, "NoGap", [{"filename": "sounds/sfx.wav", "looping": True, "outputGroup": "Music", "state": "playing"}]), 190)
+    looped = await capture(ed, await scene_with(ed, "NoGap", [{"filename": "sounds/music.wav", "looping": True, "outputGroup": "Music", "state": "playing"}]), 300)
     ed.check_eq(of(await check(ed, looped, "silence"), "silence")["status"], "PASS", "looping")
     none = capture_sessions(ed.project)[0]
     ed.check_eq(of(await check(ed, none, "silence"), "silence")["status"], "SKIP", "no music")
@@ -282,7 +281,7 @@ async def test_scattered_repetition_and_ambience_silence(ed: Editor):
     await ed.call("edit_sound_event", path="sounds/chirps.soundevent", create=True, values={
         "mode": "sequence", "clips": ["sounds/chirp.wav"], "scatter": {**scatter, "interval_s": [0.4, 0.5]}})
     await ed.call("edit_sound_event", path="sounds/sparse.soundevent", create=True, values={
-        "mode": "sequence", "clips": ["sounds/chirp.wav"], "scatter": {**scatter, "interval_s": [1.2, 1.3]}})
+        "mode": "sequence", "clips": ["sounds/chirp.wav"], "scatter": {**scatter, "interval_s": [3.0, 3.2]}})
     await ed.call("edit_sound_event", path="sounds/bed.soundevent", create=True, values={"mode": "sequence", "clips": ["sounds/bed.wav"], "loop": True})
 
     rows = await capture(ed, await zone_scene(ed, "Chirps", ["sounds/chirps.soundevent"]), 240)
@@ -295,21 +294,16 @@ async def test_scattered_repetition_and_ambience_silence(ed: Editor):
     ed.check("interval_s" in result["fix_hint"], f"{result}")
     ed.check_eq(result["measured"], ref.most_repeats(starts, 4.0), "the plays in a row, counted here")
 
-    # over 1 s between two sparse fires: with the threshold there, 3 s of Play hold a gap
-    await ed.call("set_project_settings", values={"audio.qa.max_silence_seconds": 1.0})
-    try:
-        sparse = await capture(ed, await zone_scene(ed, "Sparse", ["sounds/sparse.soundevent"]), 180)
-        result = of(await check(ed, sparse, "silence"), "silence")
-        ed.check_eq(result["status"], "WARN", f"an ambience's gap is a WARN, not a FAIL: {result}")
-        ed.check("ambience" in result["limited_by"] and "interval_s" in result["fix_hint"], f"{result}")
-        first = next(line for line in read_jsonl(sparse / "events.jsonl")[1:] if line["kind"] == "voice_start")
-        oracle = ref.longest_gap_seconds(peaks(sparse), int(round(first["t"] * 1000)))
-        ed.check(abs(result["measured"] - oracle) <= 0.02, f"{result['measured']} vs the oracle's {oracle}")
+    sparse = await capture(ed, await zone_scene(ed, "Sparse", ["sounds/sparse.soundevent"]), 360)
+    result = of(await check(ed, sparse, "silence"), "silence")
+    ed.check_eq(result["status"], "WARN", f"an ambience's gap is a WARN, not a FAIL: {result}")
+    ed.check("ambience" in result["limited_by"] and "interval_s" in result["fix_hint"], f"{result}")
+    first = next(line for line in read_jsonl(sparse / "events.jsonl")[1:] if line["kind"] == "voice_start")
+    oracle = ref.longest_gap_seconds(peaks(sparse), int(round(first["t"] * 1000)))
+    ed.check(abs(result["measured"] - oracle) <= 0.02, f"{result['measured']} vs the oracle's {oracle}")
 
-        filled = await capture(ed, await zone_scene(ed, "Filled", ["sounds/bed.soundevent", "sounds/sparse.soundevent"]), 180)
-        ed.check_eq(of(await check(ed, filled, "silence"), "silence")["status"], "PASS", "a looping bed fills the gaps")
-    finally:
-        await ed.call("set_project_settings", values={"audio.qa.max_silence_seconds": 2.0})
+    filled = await capture(ed, await zone_scene(ed, "Filled", ["sounds/bed.soundevent", "sounds/sparse.soundevent"]), 360)
+    ed.check_eq(of(await check(ed, filled, "silence"), "silence")["status"], "PASS", "a looping bed fills the gaps")
 
 
 async def test_mixer_passes_its_own_checks(ed: Editor):

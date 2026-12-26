@@ -877,8 +877,8 @@ htmlui-tests)
     [[ "$HTMLUI_BACKEND" == vulkan ]] && VK_ENV="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
     HTMLUI_SHARD="${HTMLUI_SHARD:-}"
     [[ -z "$HTMLUI_SHARD" || "$HTMLUI_SHARD" =~ ^(tests|(perf-)?[1-9][0-9]*/[1-9][0-9]*)$ ]] || { echo "HTMLUI_SHARD is K/N, tests or perf-K/N, e.g. 1/2" >&2; exit 1; }
-    # (a part's own skips: the 8 VatEndToEndTest.*, or ProfileTarget; and one for headroom)
-    case "$HTMLUI_SHARD" in tests) HTMLUI_MAX_SKIPPED=9 ;; perf-*) HTMLUI_MAX_SKIPPED=2 ;; esac
+    # (a part's own skips, the 8 VatEndToEndTest.* or none, and one for headroom)
+    case "$HTMLUI_SHARD" in tests) HTMLUI_MAX_SKIPPED=9 ;; perf-*) HTMLUI_MAX_SKIPPED=1 ;; esac
     HTMLUI_PARALLEL="${HTMLUI_PARALLEL:-1}"
     [[ "$HTMLUI_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "HTMLUI_PARALLEL is a positive number" >&2; exit 1; }
     HTMLUI_PERF_FILTER='*Perf*.*:CompatFocusTest.PerFrameCost'

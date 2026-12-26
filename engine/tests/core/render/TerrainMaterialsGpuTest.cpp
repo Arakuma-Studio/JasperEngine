@@ -123,18 +123,6 @@ namespace {
             return *std::max_element(counts.begin(), counts.end());
         }
 
-        // The same on a small frame, for a budget or a comparison: a read more or less shows on every pixel
-        // that takes its path, and this frame still has hundreds on the bank where only one plane draws.
-        // The next render() draws at full size again.
-        int maxFetchesSmall(){
-            frameWidth = 160;
-            frameHeight = 90;
-            const int most = maxFetches();
-            frameWidth = FRAME_WIDTH;
-            frameHeight = FRAME_HEIGHT;
-            return most;
-        }
-
         void setTier(terraincore::TerrainQuality tier){
             terraincore::TerrainQualitySettings::setGlobalOverride(tier);
         }
@@ -260,32 +248,31 @@ TEST_F(TerrainMaterialsGpu, LegacyHighPostColorWithShadows){
 
 // ---------------------------------------------------------------- the tiers (T3 R1-R8)
 
-// AC6: the budgets, structural and exact, over every pixel of a terrain with cliffs (CostMatchesShader
-// holds the exact worst case at full size)
+// AC6: the budgets, structural and exact, over every pixel of a terrain with cliffs
 TEST_F(TerrainMaterialsGpu, FetchBudgets){
     JASPER_REQUIRE_GPU();
     terrainNine(24.0f, cliffBack);
     holesAcross();
     component().macroNormal = true;
     setTier(terraincore::TerrainQuality::HIGH);
-    const int high = maxFetchesSmall();
+    const int high = maxFetches();
     setTier(terraincore::TerrainQuality::MEDIUM);
-    const int medium = maxFetchesSmall();
+    const int medium = maxFetches();
     EXPECT_LE(medium, 23) << "Medium with holes and Macro Normal";
     setTier(terraincore::TerrainQuality::LOW);
-    const int low = maxFetchesSmall();
+    const int low = maxFetches();
     EXPECT_LE(low, 7) << "Low with holes";
     EXPECT_GT(high, medium);
     EXPECT_GT(high, low);
 
     component().holeMap = Texture();
     component().needUpdateTexture = true;
-    EXPECT_LE(maxFetchesSmall(), 6) << "Low without holes";
+    EXPECT_LE(maxFetches(), 6) << "Low without holes";
 
     // up to 3 layers with holes: trimmed to one blend map
     component().surfaceLayers.resize(3);
     holesAcross();
-    EXPECT_LE(maxFetchesSmall(), 5) << "Low, 3 layers, holes";
+    EXPECT_LE(maxFetches(), 5) << "Low, 3 layers, holes";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -525,11 +512,11 @@ TEST_F(TerrainMaterialsGpu, MacroVariation){
     addPbrLayer(0, "grass", 90, 150, 60);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     component().macroMode = TerrainMacroMode::OFF;
-    const int before = maxFetchesSmall();
+    const int before = maxFetches();
     component().macroMode = TerrainMacroMode::NOISE;
     component().macroScale = 32.0f;
     component().macroStrength = 0.9f;
-    EXPECT_EQ(maxFetchesSmall(), before) << "no texture read";
+    EXPECT_EQ(maxFetches(), before) << "no texture read";
     ASSERT_TRUE(render());
     std::vector<uint8_t> tinted;
     ASSERT_TRUE(readFrame(tinted));
@@ -588,22 +575,22 @@ TEST_F(TerrainMaterialsGpu, CliffProjection){
     addPbrLayer(0, "rock", 140, 130, 120);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     setTier(terraincore::TerrainQuality::HIGH);
-    const int withSides = maxFetchesSmall();
+    const int withSides = maxFetches();
     TerrainSurfaceLayer layer = terrain->getSurfaceLayer(0);
     layer.cliffProjection = TerrainCliffProjection::FLAT_ONLY;
     terrain->setSurfaceLayer(0, layer);
-    const int flatOnly = maxFetchesSmall();
+    const int flatOnly = maxFetches();
     EXPECT_LT(flatOnly, withSides);
     EXPECT_LE(flatOnly, 3 + 3 * 2) << "near and far, on three maps";
 
     layer.cliffProjection = TerrainCliffProjection::AUTO;
     terrain->setSurfaceLayer(0, layer);
     setTier(terraincore::TerrainQuality::MEDIUM);
-    EXPECT_LE(maxFetchesSmall(), 1 + 3 * 2) << "one blend map, 2 reads a map";
+    EXPECT_LE(maxFetches(), 1 + 3 * 2) << "one blend map, 2 reads a map";
     ASSERT_TRUE(render());
     expectFrameGolden("terrain_cliff_medium");
     setTier(terraincore::TerrainQuality::LOW);
-    EXPECT_LE(maxFetchesSmall(), 1 + 2) << "colour and normal, once each";
+    EXPECT_LE(maxFetches(), 1 + 2) << "colour and normal, once each";
     ASSERT_TRUE(render());
     expectFrameGolden("terrain_cliff_low");
     EXPECT_NO_ENGINE_ERRORS();

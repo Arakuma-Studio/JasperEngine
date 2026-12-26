@@ -4,9 +4,7 @@
 // The HTML UI rendering benchmark (S16 §7, AC9, AC14, AC15), Release builds only. Every document
 // runs twice in the same process: with S16 off (no batching, no SDF primitives, no
 // transform-aware text: the baseline) and with the defaults on; 30 warm-up frames, then 120
-// measured frames on a moving UI clock (B1 with JASPER_HTMLUI_PERF_SLACK above 1, CI: 30). After 10
-// warm-up frames B3 and B5 measure 30, B7 40: B3 and B5 judge counters of documents where nothing
-// moves, the same in every frame, and B7's rows recycle from its first frame.
+// measured frames on a moving UI clock (B1 with JASPER_HTMLUI_PERF_SLACK above 1, CI: 30).
 //
 // - B1: the ten example documents (docs/mcp/guide/html-ui-examples): draws <= 30 % of the
 //   baseline and <= 40; the engine's CPU time <= baseline + 5 %.
@@ -233,7 +231,7 @@ namespace {
     };
 
     // warm-up and measured frames on the moving clock
-    BenchRun measure(FixtureRunner& runner, int warm, int measured, const std::function<void(int)>& perFrame = {}){
+    BenchRun measure(FixtureRunner& runner, int warm = 30, int measured = 120, const std::function<void(int)>& perFrame = {}){
         Samples samples;
         prime(runner, samples.run);
         RenderBackendTime::setEnabled(true);
@@ -313,14 +311,14 @@ namespace {
 
     // one document both ways: the baseline, then S16 (gated on the engine time when target > 0)
     void both(const std::string& asset, int size, BenchRun& baseline, BenchRun& s16, const std::function<double(const BenchRun&)>& target = {},
-              const std::string& assetRoot = std::string(), int samples = 4, const Prepare& prepare = {}, int warm = 30, int measured = 120){
+              const std::string& assetRoot = std::string(), int samples = 4, const Prepare& prepare = {}){
         {
             S16Mode off(false);
             FixtureRunner runner(size, size == 1024 ? 1024 : 720, samples);
             ASSERT_TRUE(runner.valid());
             ASSERT_TRUE(load(runner, asset, assetRoot));
             const std::function<void(int)> perFrame = prepare ? prepare(runner) : std::function<void(int)>();
-            baseline = gated([&](){ return measure(runner, warm, measured, perFrame); }, 0.0);
+            baseline = gated([&](){ return measure(runner, 30, 120, perFrame); }, 0.0);
         }
         {
             S16Mode on(true);
@@ -330,7 +328,7 @@ namespace {
             const std::function<void(int)> perFrame = prepare ? prepare(runner) : std::function<void(int)>();
             HtmlUI::getFontEngine().finishDistanceGlyphsForTesting();
             const double limit = target ? target(baseline) : 0.0;
-            s16 = gated([&](){ return measure(runner, warm, measured, perFrame); }, limit);
+            s16 = gated([&](){ return measure(runner, 30, 120, perFrame); }, limit);
         }
     }
 
@@ -449,8 +447,7 @@ TEST(HtmlUIRenderPerf, B2List500){
 TEST(HtmlUIRenderPerf, B3TextWall){
     JASPER_REQUIRE_GPU();
     BenchRun baseline, s16;
-    // (nothing moves: a few frames have the draws and the pages of any number of them)
-    both("fixtures/bench/text-wall.html", 1280, baseline, s16, {}, std::string(), 4, {}, 10, 30);
+    both("fixtures/bench/text-wall.html", 1280, baseline, s16);
     record("B3 text-wall", baseline, s16);
     EXPECT_LE(s16.maxDraws, 4u);
     // R23: R8 pages, 1 MiB each where the RGBA8 expansion took 4 (30 % at most)
@@ -497,8 +494,7 @@ TEST(HtmlUIRenderPerf, B4ScalePopin){
 TEST(HtmlUIRenderPerf, B5TextEffects){
     JASPER_REQUIRE_GPU();
     BenchRun baseline, s16;
-    // (nothing moves: every frame pushes the same layers, and the fallbacks count from the first draw)
-    both("fixtures/bench/text-effects.html", 1280, baseline, s16, {}, std::string(), 4, {}, 10, 30);
+    both("fixtures/bench/text-effects.html", 1280, baseline, s16);
     record("B5 text-effects", baseline, s16);
     EXPECT_GT(baseline.maxLayers, 0u);
     EXPECT_EQ(s16.maxLayers, 0u);
@@ -552,9 +548,8 @@ TEST(HtmlUIRenderPerf, B7VirtualListScroll){
         };
     };
     BenchRun baseline, s16;
-    // (50 frames scroll 5 000 px of 48 px rows: about 100 recycle, many times the visible ones)
     both("fixtures/bench/virtual-list.html", 1280, baseline, s16, [&](const BenchRun& b){ return b.engineMs * 1.05 * slack + 0.05; },
-         std::string(), 4, scroll, 10, 40);
+         std::string(), 4, scroll);
     record("B7 virtual-list scroll", baseline, s16);
     EXPECT_GT(baseline.last.geometrySubmitted, 100u) << "the rows are drawn";
     EXPECT_LE(s16.maxDraws, 16u);
@@ -619,6 +614,7 @@ TEST(HtmlUIRenderPerf, OneSampleReport){
         results()[std::string("1 sample ") + asset] = toJson(run);
     }
 }
+
 
 // S93 R39 (AC14): the first draw of a cold "GO!" at 324 px with the port's outline and glow, the main thread's text
 // generation (RmlFontEngine::GenerateString) in that frame <= 8 ms: with GPU effects while the distance glyphs are pending,

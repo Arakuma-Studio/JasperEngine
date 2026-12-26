@@ -586,9 +586,6 @@ one line pointing here.
   baseline). They are not a criterion (R22 excludes the backend, R24 needs GPU pass timings) and
   are reported in `docs/html-ui/render-benchmark.md`. The vertex-run figure is a recorded one: B3 no
   longer draws that mode, which nothing gated.
-- **Frames of B3, B5 and B7.** They measure 30, 30 and 40 frames after 10 warm-ups, not R22's 120
-  after 30, which B2 and B6 keep. Nothing moves in B3 and B5, whose gates are per-frame counters, and
-  B7 recycles rows from its first frame (50 frames scroll 5,000 px of 48 px rows).
 - **AC8 compare budget.** `RenderPrimitive.MatchesTheMeshPath` uses the default threshold and mean
   with up to 0.5 % bad pixels (default 0.05 %): at 1 and 4 samples the meshes' feathered edges,
   polygonal curves and aliased shadow textures differ from the exact coverage on edge pixels

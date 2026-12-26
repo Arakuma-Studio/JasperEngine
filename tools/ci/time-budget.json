@@ -50,6 +50,10 @@
     "seconds": 122,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
+   "Title3DFallbackGpuSlow.CompressedLightAgreesWithFloat": {
+    "seconds": 118,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
    "TitleFxLiveGpu.EveryLiveParamComposesLikeARerender": {
     "seconds": 92,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
@@ -86,6 +90,10 @@
     "seconds": 41,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
+   "TerrainMaterialsGpu.MacroVariation": {
+    "seconds": 37,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
    "SSRCompositeGpu.ProbeIsReplacedUnderAToneCurve": {
     "seconds": 33,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
@@ -110,6 +118,10 @@
     "seconds": 23,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
+   "TerrainMaterialsGpu.CliffProjection": {
+    "seconds": 23,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
    "TitleArtScenesGpu.MaterialMembers": {
     "seconds": 22,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
@@ -126,6 +138,10 @@
     "seconds": 18,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
+   "Title3DRendererGpu.PatternsPrintAndRaiseTheFace": {
+    "seconds": 18,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
    "TitleFxFallbackGpu.AgreesWithinItsClass": {
     "seconds": 17,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
@@ -134,7 +150,15 @@
     "seconds": 17,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
+   "Title3DRendererGpu.DebugViewsShowNormalsAndTheEnvironment": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
    "Title3DRendererGpu.AODarkensTheCrevicesAndKeepsOpenFaces": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "Title3DRendererGpu.AnImageLayerProjectsItsPicture": {
     "seconds": 16,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
@@ -142,7 +166,31 @@
     "seconds": 16,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
+   "Title3DRendererGpu.AGold3DPlateDrawsLitPixels": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "Title3DRendererGpu.The3DRegionIsTheProjectedMesh": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
    "TitleArt3DLiveGpu.MeshStatsAndASpinWithoutAMesh": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "Title3DRendererGpu.APartsOwnEnvironmentLightsThatPartOnly": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "Title3DRendererGpu.TheBendChangesTheRampRedControl": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "TerrainMaterialsGpu.FetchBudgets": {
+    "seconds": 16,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "Title3DRendererGpu.ACookedMeshDrawsWithoutTheMesher": {
     "seconds": 16,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    }
@@ -220,6 +268,14 @@
    },
    "EveryEffect/EffectGoldenTest.GoldensAndInvariants/particles": {
     "seconds": 36,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "HtmlUIRenderPerf.B5TextEffects": {
+    "seconds": 34,
+    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
+   },
+   "HtmlUIRenderPerf.B7VirtualListScroll": {
+    "seconds": 33,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    }
   },

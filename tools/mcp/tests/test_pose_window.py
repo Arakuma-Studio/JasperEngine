@@ -357,9 +357,7 @@ async def test_undo_while_posed_of_an_edit_made_before_posing(ed: Editor):
 
 
 async def test_undo_while_posed_of_an_edit_made_while_posed(ed: Editor):
-    # one bone of each kind above; a bone the pose turns does the same in
-    # test_bone_edit_while_posed_is_recorded_on_the_rest
-    for bone in ("mixamorig:Spine", "mixamorig:HeadTop_End"):
+    for bone in UNTOUCHED + [THIGH]:
         await leave_posing(ed)
         rest = await bone_rotation(ed, bone)
         await pose_again(ed)

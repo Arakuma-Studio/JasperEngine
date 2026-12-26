@@ -1973,9 +1973,8 @@ namespace {
     // #1431's measure: the fixture's Main Scene with 5000 GameObjects more and 200 instances of 50
     // prefabs (copies of Enemy under GUIDs of their own, each nesting a Wheel)
     constexpr int BENCH_GAMEOBJECTS = 5000;
-    // (or that many cubes: cooking them takes most of the test, and a save whose end cooked this many
-    // would still go far over the frame budget)
-    constexpr int BENCH_CUBES = 500;
+    // (or that many cubes: their cook takes most of the test, 38 s in CI with 5000)
+    constexpr int BENCH_CUBES = 1500;
     constexpr int BENCH_PREFABS = 50;
     constexpr int BENCH_INSTANCES = 200;
     constexpr int BENCH_SAVES = 3;

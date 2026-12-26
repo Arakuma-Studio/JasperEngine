@@ -13,9 +13,7 @@ Host: the benchmark-only server (4 dedicated vCPU, GL core on llvmpipe, Release)
 2026-10-26 (round 2). "Engine" is the median wall time of 120 frames after 30 warm-ups less the
 time spent in the graphics backend (`RenderBackendTime`), each frame started with the GPU idle
 (`finishGpu`: llvmpipe's threads, one per core, would otherwise take the cores from the engine's
-thread while they draw the last frame, more for the heavier frame). The test now takes the median of
-30 frames for B3 and B5 and of 40 for B7, after 10 warm-ups: their gates are draw, layer and atlas
-counts, and a time budget (B7) with room for it. "Frame" is the median wall time
+thread while they draw the last frame, more for the heavier frame). "Frame" is the median wall time
 with the backend: on llvmpipe it is the software rasterizer's cost and no GPU measure (below).
 
 ## Draws and CPU

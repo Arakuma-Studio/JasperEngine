@@ -216,13 +216,12 @@ async def source_export(ed: Editor, name: str) -> Path:
 async def test_force_to_mono_export(ed: Editor):
     """AC12: a 16-bit and a 24-bit stereo WAV ship mono at half the data bytes, same rate and frames, each sample the
     mean of the originals (+-1 LSB); a stereo Ogg ships byte-identical and plays folded at run time; the table says
-    force_mono for all three; the Build Report gives their source bytes. The fold is the same at any length, so the
-    clips are short; MonoWavCook's unit test checks that cooking twice gives the same bytes.
+    force_mono for all three; two exports give the same WAV bytes; the Build Report gives their source bytes.
     Oracle: the WAVs written and read here with audio_refs (Python's own PCM arithmetic)."""
     clips = {"assets/mono/pcm16.wav": ar.PCM16, "assets/mono/pcm24.wav": ar.PCM24}
     sources = {}
     for path, encoding in clips.items():
-        ar.write_wav(ed.project / path, near_mono(0.5, -9.0), RATE, encoding)
+        ar.write_wav(ed.project / path, near_mono(3.0, -9.0), RATE, encoding)
         sources[path] = ar.read_wav(ed.project / path)
     ogg = "assets/mono/drone.ogg"
     (ed.project / ogg).parent.mkdir(parents=True, exist_ok=True)
@@ -235,14 +234,15 @@ async def test_force_to_mono_export(ed: Editor):
     importer = section_lines(meta_of(ed, paths[0]).read_text(), "import")
     ed.check(any(line.strip() == "force_to_mono: on" for line in importer), f"the key in the .meta: {importer}")
 
-    out = await source_export(ed, "mono")
-    table_file = next(out.rglob("je-audio-imports.json"))
+    first = await source_export(ed, "mono-a")
+    second = await source_export(ed, "mono-b")
+    table_file = next(first.rglob("je-audio-imports.json"))
     assets = table_file.parent
     table = json.loads(table_file.read_text())
     # the clips by their path from the assets folder, which a new project's root is
     for rel in paths:
         ed.check_eq(table["clips"][rel].get("force_mono"), True, f"{rel}: force_mono in je-audio-imports.json")
-    report = json.loads(next(out.rglob("build-report.json")).read_text())
+    report = json.loads(next(first.rglob("build-report.json")).read_text())
     rows = {row["path"]: row for row in report.get("files", report["largest"])}
     for path, encoding in clips.items():
         rel = path
@@ -259,6 +259,8 @@ async def test_force_to_mono_export(ed: Editor):
         lsb = 1.0 / (32767 if encoding == ar.PCM16 else 8388607)
         worst = max(abs(cooked.channels[0][i] - (original.channels[0][i] + original.channels[1][i]) / 2) for i in range(original.frames))
         ed.check(worst <= lsb * 1.01, f"{rel}: each sample the mean of the originals within 1 LSB (worst {worst / lsb:.2f} LSB)")
+        ed.check_eq(shipped.read_bytes(), (next(second.rglob("je-audio-imports.json")).parent / rel).read_bytes(),
+                    f"{rel}: two exports, the same bytes")
         row = rows.get(f"assets/{rel}")
         ed.check(row is not None, f"assets/{rel} is in the Build Report: {sorted(rows)[:40]}")
         ed.check_eq((row.get("source"), row.get("source_bytes")), (rel, (ed.project / path).stat().st_size), f"{rel}: the report's source and its bytes")
