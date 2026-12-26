@@ -13,6 +13,7 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/CameraComponent.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
 #include "object/environment/Skybox.h"
@@ -34,6 +35,7 @@
 #include <cstring>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace PostColorGpuTest_cpp {
@@ -395,6 +397,26 @@ TEST_F(PostColorGpu, ProjectionJitterMovesTheImage){
     RenderSystem::setProjectionJitter(Vector2(0.0f, 0.0f));
     GpuEnvironment::drawFrames(2);
     EXPECT_EQ(viewPixels(), still) << "back where it was, with no camera moved";
+
+    // the main camera changes during a take: the last one keeps no offset, whichever of the two is
+    // updated first
+    Camera second(&scene);
+    second.setType(CameraType::CAMERA_PERSPECTIVE);
+    const auto projectionOf = [this](Camera& of){ return scene.getComponent<CameraComponent>(of.getEntity()).projectionMatrix; };
+    for (const auto& [from, to] : {std::pair<Camera*, Camera*>(&camera, &second), std::pair<Camera*, Camera*>(&second, &camera)}){
+        SCOPED_TRACE(from == &camera ? "to the later camera" : "to the earlier camera");
+        from->activate();
+        GpuEnvironment::drawFrames(2);
+        const Matrix4 before = projectionOf(*from);
+        RenderSystem::setProjectionJitter(Vector2(2.0f * kPixels / (float)width, 0.0f));
+        GpuEnvironment::drawFrames(2);
+        ASSERT_FALSE(projectionOf(*from) == before);
+        to->activate();
+        GpuEnvironment::drawFrames(2);
+        RenderSystem::setProjectionJitter(Vector2(0.0f, 0.0f));
+        GpuEnvironment::drawFrames(2);
+        EXPECT_TRUE(projectionOf(*from) == before);
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

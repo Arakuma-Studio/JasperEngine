@@ -803,6 +803,7 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     current = settings;
     current.frameRate = std::clamp(current.frameRate, kMinFrameRate, maxFrameRate(current.kind));
     current.samples = std::clamp(current.samples, 1, kMaxSamples);
+    current.shutter = std::clamp(current.shutter, kMinShutter, 1.0f);
     working = Result();
     if (gameRate(current) > kMaxGameRate) {
         error = std::to_string(current.samples) + " sub-frames at " + std::to_string(current.frameRate) + " fps are over " +
