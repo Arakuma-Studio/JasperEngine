@@ -42,9 +42,17 @@
 namespace jasperengine {
     class Framebuffer;
     class Scene;
+    class TextureRender;
 }
 
 namespace jasperengine::editor::recorder {
+
+    // The linear scene of a scene's main camera (RenderSystem::getFloatScene)
+    struct LinearScene {
+        std::string refusal;               // why it cannot be captured ("": it can)
+        TextureRender* texture = nullptr;  // null: not drawn so
+        std::vector<std::string> leftOut;  // what of the scene's view it leaves out
+    };
 
     // What the session needs of the editor (App)
     struct Host {
@@ -60,6 +68,8 @@ namespace jasperengine::editor::recorder {
         std::function<bool(Scene*)> isEditScene;          // an open scene of the project (it outlives Play)
         std::function<void(int, int)> setGameRenderSize;  // 0, 0: the view's own
         std::function<void(int&, int&)> gameViewSize;
+        std::function<void(bool)> captureLinearScene;     // RenderSystem::setFloatSceneCapture
+        std::function<LinearScene(Scene&)> linearScene;
         std::function<std::string()> sceneName;
         std::function<std::filesystem::path()> projectPath;
         std::function<int()> maxTextureSize;

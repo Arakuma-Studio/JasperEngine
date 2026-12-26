@@ -27,7 +27,6 @@
 #include "render/SystemRender.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/MeshSystem.h"
-#include "subsystem/RenderSystem.h"
 #include "subsystem/UISystem.h"
 #include "texture/Framebuffer.h"
 #include "texture/Texture.h"
@@ -803,7 +802,7 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
         // said before Play starts where the scene already tells (a game may still change it later)
         Scene* scene = host.gameScene ? host.gameScene() : nullptr;
         if (!scene && host.sceneToPlay) scene = host.sceneToPlay();
-        const std::string refusal = scene ? scene->getSystem<RenderSystem>()->getFloatSceneRefusal() : std::string();
+        const std::string refusal = scene && host.linearScene ? host.linearScene(*scene).refusal : std::string();
         if (!refusal.empty()) {
             error = "An EXR sequence cannot be recorded: " + refusal + ". Record PNG";
             return false;
@@ -896,7 +895,7 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     if (previousFixedDelta > 0.0 && std::fabs(1.0 / previousFixedDelta - current.frameRate) > 1e-6) working.overriddenFixedFps = 1.0 / previousFixedDelta;
     Engine::setFixedDeltatime(1.0 / current.frameRate);
     if (host.setGameRenderSize) host.setGameRenderSize(width, height);
-    if (isExr(current)) RenderSystem::setFloatSceneCapture(true);
+    if (isExr(current) && host.captureLinearScene) host.captureLinearScene(true);
     recorded = 0;
     frameIndex = -1;
     settleGivenUp = false;
@@ -1163,29 +1162,28 @@ bool RecorderSession::linearSceneReady() const {
     // (one that will not come is recordFrame's failure)
     if (!isExr(current) || settleGivenUp) return true;
     Scene* scene = host.gameScene ? host.gameScene() : nullptr;
-    if (!scene) return true;
-    RenderSystem* render = scene->getSystem<RenderSystem>().get();
-    TextureRender* linear = render->getFloatScene();
-    return !render->getFloatSceneRefusal().empty() || (linear && linear->getWidth() == width && linear->getHeight() == height);
+    if (!scene || !host.linearScene) return true;
+    const LinearScene linear = host.linearScene(*scene);
+    return !linear.refusal.empty() || (linear.texture && linear.texture->getWidth() == width && linear.texture->getHeight() == height);
 }
 
 bool RecorderSession::readLinearFrame(std::vector<uint8_t>& pixels) {
     const std::string number = std::to_string(frameIndex);
     Scene* scene = host.gameScene ? host.gameScene() : nullptr;
-    RenderSystem* render = scene ? scene->getSystem<RenderSystem>().get() : nullptr;
-    const std::string refusal = render ? render->getFloatSceneRefusal() : std::string("no game scene is drawn");
-    if (!refusal.empty()) {
-        sink->fail("readback", "frame " + number + " has no linear scene: " + refusal + ". Record PNG");
+    LinearScene linear;
+    if (scene && host.linearScene) linear = host.linearScene(*scene);
+    else linear.refusal = "no game scene is drawn";
+    if (!linear.refusal.empty()) {
+        sink->fail("readback", "frame " + number + " has no linear scene: " + linear.refusal + ". Record PNG");
         return false;
     }
-    TextureRender* linear = render->getFloatScene();
     std::string error = "its main camera did not draw it at " + std::to_string(width) + "x" + std::to_string(height);
-    if (!linear || linear->getWidth() != width || linear->getHeight() != height ||
-        !FrameReadback::readTexture(*linear, width, height, 8, pixels, &error)) {
+    if (!linear.texture || linear.texture->getWidth() != width || linear.texture->getHeight() != height ||
+        !FrameReadback::readTexture(*linear.texture, width, height, 8, pixels, &error)) {
         sink->fail("readback", "frame " + number + " has no linear scene: " + error);
         return false;
     }
-    for (const std::string& what : render->getFloatSceneLeftOut()) {
+    for (const std::string& what : linear.leftOut) {
         if (std::find(working.leftOut.begin(), working.leftOut.end(), what) == working.leftOut.end()) working.leftOut.push_back(what);
     }
     return true;
@@ -1333,7 +1331,7 @@ void RecorderSession::restoreEngine() {
     AnimEngine::instance().alignClockSources(HtmlUIClock::now(), HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME),
                                              HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE));
     Engine::setFixedDeltatime(previousFixedDelta);
-    RenderSystem::setFloatSceneCapture(false);
+    if (host.captureLinearScene) host.captureLinearScene(false);
     if (host.setGameRenderSize) host.setGameRenderSize(0, 0);
     if (audio) {
         AudioTap::unsubscribe(audioTap);
