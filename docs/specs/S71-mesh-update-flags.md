@@ -17,8 +17,8 @@ branch it cost about 1.5 ms per call. Measure it on today's code. If it is still
 
 ## 3. Acceptance
 - AC1. A CPU-ratio test (Stop on 600 boxes vs a baseline) that fails if the cost returns, robust under load (CPU time, not wall clock).
-  Today: `test_mesh_update_flags.py` on play stop's `stop_cpu_ms`, totals of 15 rounds, changed Meshes under 3.2 and moved boxes
-  under 2.5 times rebuilding them (Decision 8).
+  Today: `test_mesh_update_flags.py` on play stop's `stop_cpu_ms`, totals of 15 rounds in the benchmark run (Decision 10),
+  changed Meshes under 3.2 and moved boxes under 2.5 times rebuilding them (Decision 8).
 - AC2. Same flags proven. `tools/check-changed` green.
 
 ## Deviations
@@ -94,3 +94,6 @@ tables and their array operations, and the tests size the slots through the same
    - `ChangedUpdateFlagsBench.AMeshCostsMicroseconds` checks, on any machine, that the flags of a 16-slot Mesh cost under a
      twentieth of its property lists' diff, and R2's 50 µs where `perfSlack()` allows.
    - `UndoProjectTest.StopKeepsAMeshAPlayOnlyMoved` checks that a moved Mesh is not decoded.
+10. **15 rounds are the benchmark run's.** Only a run with `JASPER_MCP_PERF_SLACK` enforces the ratios (`harness.over_budget`), so only
+    it needs the steadier totals. A functional run makes two rounds: what it checks (the restored state, the scene not modified, the
+    same bytes saved) does not depend on their number, and the second repeats every kind of Play after an earlier Stop.

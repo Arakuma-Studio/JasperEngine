@@ -134,6 +134,7 @@ jobs:
       unit_jobs: ${{ steps.plan.outputs.unit_jobs }}
       asan_jobs: ${{ steps.plan.outputs.asan_jobs }}
       windows_parts: ${{ steps.plan.outputs.windows_parts }}
+      windows_ahead: ${{ steps.plan.outputs.windows_ahead }}
       asan_filter_core: ${{ steps.plan.outputs.asan_filter_core }}
       asan_filter_editor: ${{ steps.plan.outputs.asan_filter_editor }}
       unit_filter_core: ${{ steps.plan.outputs.unit_filter_core }}
@@ -1352,6 +1353,35 @@ jobs:
         with:
           lane: windows-${{ matrix.part }}
           status: ${{ job.status }}
+
+  # A cold editor build's second machine: it compiles the editor job's objects from the last to the first into
+  # the cache both share, and that job finds them there (tools/ci/plan_lanes.py windows_ahead). Speed only: no
+  # job needs it and Check does not know it, so late, failed or cancelled it leaves the editor job as it is.
+  # It ends by itself: what the editor job has compiled is a cache hit here.
+  windows-editor-ahead:
+    name: windows (editor, ahead)
+    needs: changes
+    if: needs.changes.outputs.windows_ahead == 'true'
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['windows-editor-ahead'] || 'windows-latest' }}
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      - name: LF checkout
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env: *checkout-guard
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        with:
+          arch: x64
+      # the editor job's volume, whose labels on a pull request commit nothing, and no ccache-save. Not
+      # read-only: that would keep the objects from the shared cache too
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: windows-editor
+          max-size: 0.95G
+          volume-max-size: 5.0G
+      - name: Compile from the last object
+        run: tools/ci/windows.sh editor-ahead
 
   # ---------------------------------------------------------------- Apple ---
   # Two macOS jobs per run at most (5 concurrent macOS jobs per organization): macos is the arm64 editor

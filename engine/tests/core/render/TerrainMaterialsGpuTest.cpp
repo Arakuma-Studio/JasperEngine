@@ -616,14 +616,19 @@ TEST_F(TerrainMaterialsGpu, MacroNormal){
     addPbrLayer(0, "grass", 180, 180, 180);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     component().macroNormal = true;
-    ASSERT_TRUE(render());
+    // small until the bake is done: only the golden's frame is read
+    frameWidth = 64;
+    frameHeight = 36;
+    ASSERT_TRUE(render(0));
     // the bake is a job: its strength is 0 until it is uploaded, a frame after it is done
     Scene* current = &scene;
     Entity entity = terrain->getEntity();
     GpuEnvironment::runFrames([current, entity](){
         return current->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
     }, 600);
-    GpuEnvironment::drawFrames(3);
+    frameWidth = FRAME_WIDTH;
+    frameHeight = FRAME_HEIGHT;
+    ASSERT_TRUE(render());
     EXPECT_TRUE(scene.getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity));
     expectFrameGolden("terrain_macro_normal");
     EXPECT_NO_ENGINE_ERRORS();

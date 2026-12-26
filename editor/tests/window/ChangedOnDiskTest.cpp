@@ -48,9 +48,11 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -122,6 +124,48 @@ namespace jasperengine::editor {
                 window->pendingThumbnailRequests.clear();
             }
             window->thumbnailWorkPaused = false;
+        }
+        // the Project window shows this project (the one of the unit tests' App has none open)
+        static Project* showProject(Project* project) {
+            ProjectWindow* window = Backend::getApp().getProjectWindow();
+            return window ? std::exchange(window->project, project) : nullptr;
+        }
+        // what a drawing of the material leaves behind: its picture, or (`givenUp`) none
+        static void drawn(const std::filesystem::path& material, const std::filesystem::path& thumbnail, bool givenUp) {
+            ProjectWindow* window = Backend::getApp().getProjectWindow();
+            const std::string key = ProjectWindow::thumbnailRequestKey(material);
+            std::lock_guard<std::mutex> lock(window->thumbnailMutex);
+            window->drawnMaterials[key] = {DocumentFiles::fileSha1(material), givenUp ? std::filesystem::path() : thumbnail};
+            if (givenUp) {
+                window->abandonedMaterialThumbnails[key] = std::filesystem::last_write_time(material);
+            } else {
+                std::filesystem::create_directories(thumbnail.parent_path());
+                std::ofstream(thumbnail) << "picture";
+            }
+            window->thumbnailQueue = {};
+            window->pendingThumbnailRequests.clear();
+        }
+        // whether a drawing of it was asked for since
+        static bool isAskedFor(const std::filesystem::path& material) {
+            ProjectWindow* window = Backend::getApp().getProjectWindow();
+            std::lock_guard<std::mutex> lock(window->thumbnailMutex);
+            return window->pendingThumbnailRequests.count(ProjectWindow::thumbnailRequestKey(material)) != 0;
+        }
+        // what the hot reload tells it of a file written again, by the editor too
+        static void changed(const std::filesystem::path& material) {
+            FileChange change;
+            change.kind = FileChangeKind::Modified;
+            change.path = material;
+            Backend::getApp().getProjectWindow()->onFilesChanged(std::span<const FileChange>(&change, 1));
+        }
+        static void request(const std::filesystem::path& material) {
+            Backend::getApp().getProjectWindow()->requestThumbnailGeneration(material);
+        }
+        static void forgetDrawn() {
+            ProjectWindow* window = Backend::getApp().getProjectWindow();
+            std::lock_guard<std::mutex> lock(window->thumbnailMutex);
+            window->drawnMaterials.clear();
+            window->abandonedMaterialThumbnails.clear();
         }
     };
 }
@@ -652,6 +696,32 @@ TEST_F(MaterialWaitingForItsGuid, AnotherProgramsChangeAfterTheGuidStays) {
     Access::flush(*window, scene->id);
     EXPECT_EQ(dir.read(file), theirs);
     EXPECT_FLOAT_EQ(shown().alphaCutoff, 0.75f) << "the mesh shows the file";
+}
+
+// The GUID changes nothing in the picture: the material is not drawn again for it, nor asked again when its
+// drawing was given up on (it never loads). A change of another program is
+TEST_F(MaterialWaitingForItsGuid, IsNotDrawnAgainForItsGuid) {
+    ASSERT_NE(Backend::getApp().getProjectWindow(), nullptr);
+    Project* const before = Access::showProject(project.get());
+    for (const bool givenUp : {false, true}) {
+        SCOPED_TRACE(givenUp ? "given up on" : "drawn");
+        ASSERT_NO_FATAL_FAILURE(arrivesAndIsLinked(givenUp ? "never" : "drawn"));
+        Access::request(file);
+        EXPECT_TRUE(Access::isAskedFor(file)) << "a new file is drawn";
+        Access::drawn(file, project->getThumbnailPath(file), givenUp);
+        ASSERT_NO_FATAL_FAILURE(getsItsGuid());
+        Access::changed(file);
+        EXPECT_FALSE(Access::isAskedFor(file)) << "the hot reload tells it of the GUID";
+        Access::request(file);
+        EXPECT_FALSE(Access::isAskedFor(file)) << "the folder is listed again";
+        EXPECT_EQ(fs::exists(project->getThumbnailPath(file)), !givenUp) << "its picture goes by the file of now";
+
+        dir.write(file, dir.read(file) + "alphaCutoff: 0.75\n");
+        Access::changed(file);
+        EXPECT_TRUE(Access::isAskedFor(file)) << "another program changed it";
+    }
+    Access::forgetDrawn();
+    Access::showProject(before);
 }
 
 }  // namespace ChangedOnDiskTest_cpp

@@ -28,8 +28,10 @@
 //   rendered and read back through the golden harness (its pointer and trail inputs), against a
 //   background-color fill of the same size measured with it: rounds of 8 captures of the fill
 //   then 8 of the effect, the least of at least 3 rounds for both (the process's CPU time: the GL
-//   driver's threads draw). Written to build/linux/htmlui-effects-cost.json
-//   (htmlui-effects-cost-vulkan.json on Vulkan) and printed; the ratio is at most 6 for a `low`
+//   driver's threads draw). With JASPER_HTMLUI_PERF_SLACK above 1 (CI) a round is 3 captures, and one
+//   within the bound is enough: a row's bound does not move, a row over it still gets 6 rounds.
+//   Every capture draws (no frame reuse, no layer cache). Written to
+//   build/linux/htmlui-effects-cost.json (htmlui-effects-cost-vulkan.json on Vulkan) and printed; the ratio is at most 6 for a `low`
 //   effect and 24 for a `medium` one (3.14's classes x 1.5); `high` is unbounded. A `stateful`
 //   effect (phase 6, 3.10) is a 512 x 512 instance on the live clock, one step a capture (the
 //   clock 1/60 s further before each): its passes and its draw, gated at its measured ratio x 1.5
@@ -452,7 +454,16 @@ namespace {
     // captures then one of the effect's (the process's CPU time per render + readback, the first
     // capture of each warms up), the least of the rounds for both, so a loaded moment raises one
     // round of both and not the ratio. At least 3 rounds, up to 6 while the ratio is over `bound`
-    // (0: no bound).
+    // (0: no bound). A shared host (CI) judges the bounds, it does not make the table: 1 round of 3
+    // captures does when it is within the bound (the 102 rows took 8 of the lane's 25 minutes).
+    bool quickCost(){
+        return jasperengine::test::compat::perfSlack() > 1.0;
+    }
+
+    int costCaptures(){
+        return quickCost() ? 3 : 8;
+    }
+
     struct Cost {
         double fillMs = -1.0, effectMs = -1.0;
         double ratio() const{ return fillMs > 0.0 ? effectMs / fillMs : 0.0; }
@@ -480,14 +491,16 @@ namespace {
         if (!fill.capture(image) || !scene.capture(image))
             return cost;
         const bool live = m && m->stateful();
+        const int captures = costCaptures();
+        const int least = quickCost() ? 1 : 3;
         for (int round = 0; round < 6; round++){
-            const double f = batchMs(fill, 8);
-            const double e = batchMs(scene, 8, live);
+            const double f = batchMs(fill, captures);
+            const double e = batchMs(scene, captures, live);
             if (f <= 0.0 || e <= 0.0)
                 return Cost();
             cost.fillMs = cost.fillMs < 0.0 ? f : std::min(cost.fillMs, f);
             cost.effectMs = cost.effectMs < 0.0 ? e : std::min(cost.effectMs, e);
-            if (round >= 2 && (bound <= 0.0 || cost.ratio() <= bound))
+            if (round + 1 >= least && (bound <= 0.0 || cost.ratio() <= bound))
                 break;
         }
         return cost;
@@ -666,8 +679,10 @@ TEST(EffectPerfTest, StatefulSteadyState){
 }
 
 TEST(EffectPerfTest, CostTable){
-    // the cost of replayed frames: S92 R1 keeps the unchanged fill document's (no pass, no draw)
+    // the cost of replayed frames: S92 R1 keeps the unchanged fill document's (no pass, no draw), and its
+    // layer cache an unchanged filter's result: every filter effect then cost the same, however slow
     FrameReuseMode replayed(false);
+    LayerCacheOff layersDrawn;
     printLoadAverage("CostTable");
     EffectScene fill(1024, 1024, 4);
     EffectScene scene(1024, 1024, 4);
@@ -748,7 +763,7 @@ TEST(EffectPerfTest, CostTable){
         return;
     EXPECT_EQ(measured.size(), catalogue.size()) << "every effect of the catalogue is in the table";
     EXPECT_EQ(catalogue.size(), 102u) << "the catalogue has 102 effects: phase 5's 83 (Appendix A), phase 6's 18 stateful ones and fluid";
-    nlohmann::json table = {{"size", 1024}, {"captures_per_round", 8}, {"effects", effects},
+    nlohmann::json table = {{"size", 1024}, {"captures_per_round", costCaptures()}, {"effects", effects},
 #if defined(SOKOL_VULKAN)
                             {"backend", "vulkan"}
 #else

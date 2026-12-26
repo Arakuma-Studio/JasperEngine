@@ -1185,6 +1185,15 @@ class WindowsLegsTest(unittest.TestCase):
         self.assertIn("No report from: windows (engine-d3d11) · windows (engine-vulkan)", body)
         self.assertEqual(report.load_lanes(None).get("windows_parts"), None)
 
+    def test_the_second_windows_machine_is_said_to_block_nothing(self):
+        # its red job stands in the PR's checks beside a green Check
+        note = "`windows (editor, ahead)` only helps `windows (editor)` compile sooner. Red or cancelled, it blocks nothing"
+        reports = [lane_report("lint")]
+        for ahead, said in (({"run": True, "why": "x"}, True), ({"run": False, "why": "x"}, False), (None, False)):
+            for old in self.reports.glob("*.json"):
+                old.unlink()
+            self.assertEqual(note in self.render(reports, dict(lanes_json(), windows_ahead=ahead)), said, ahead)
+
     def test_the_editor_tests_report_is_advisory_when_named(self):
         names = ["changes", "lint", "linux", "unit", "asan", "htmlui", "smoke", "web", "android", "macos", "ios", "mcp-1", "mcp-2"]
         legs = [f"windows-{p}" for p in report.WINDOWS_PARTS]

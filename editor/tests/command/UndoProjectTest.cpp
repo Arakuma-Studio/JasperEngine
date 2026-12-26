@@ -13,6 +13,7 @@
 #include "Project.h"
 #include "command/PlayChangeReview.h"
 #include "command/CommandGroup.h"
+#include "command/MadeFiles.h"
 #include "command/PrefabEditUndo.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/ComponentValuesCmd.h"
@@ -35,6 +36,8 @@
 #include "log/Logger.h"
 #include "Stream.h"
 #include "diag/HangWatchdog.h"
+#include "pose/HumanoidMapIO.h"
+#include "pose/PoseRigProvider.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "texture/TextureCookQueue.h"
@@ -769,6 +772,9 @@ TEST_F(SkippedStepTests, APrefabSavedOverAnothersChangeIsAskedAbout) {
 }
 
 TEST_F(SkippedStepTests, AnOverwrittenPrefabChangedSinceIsAskedAbout) {
+    LightComponent light;
+    light.intensity = 3.0f;
+    scene->scene->addComponent<LightComponent>(GAME, light);
     const YAML::Node node = Stream::encodeEntity(GAME, scene->scene, project.get(), scene);
     auto* overwrite = new CreatePrefabCmd(project.get(), sceneId, "prefabs/Enemy.prefab", node);
     overwrite->setOverwrite(0, true);
@@ -776,10 +782,51 @@ TEST_F(SkippedStepTests, AnOverwrittenPrefabChangedSinceIsAskedAbout) {
     ASSERT_TRUE(history()->addCommandNoMerge(overwrite));
     ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
     ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
-    const std::string theirs = dir.read(prefab) + "\n# theirs\n";
-    dir.write(prefab, theirs);
+    std::string theirs = dir.read(prefab);
+    const std::string mine = "intensity: 3";
+    ASSERT_NE(theirs.find(mine), std::string::npos) << theirs;
+    dir.write(prefab, theirs.replace(theirs.find(mine), mine.size(), "intensity: 7"));
     EXPECT_FALSE(history()->undo());
     EXPECT_EQ(dir.read(prefab), theirs);
+
+    // Skip This Step: the file stays theirs, and the prefab's other instances show it
+    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, GAME));
+    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, ENEMY));
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    ASSERT_TRUE(questions[0].onSkip);
+    questions[0].onSkip();
+    EXPECT_EQ(dir.read(prefab), theirs);
+    EXPECT_FALSE(project->isPrefabInstanceRoot(sceneId, GAME));
+    EXPECT_TRUE(project->isPrefabInstanceRoot(sceneId, ENEMY));
+    const LightComponent* shown = scene->scene->findComponent<LightComponent>(ENEMY);
+    ASSERT_NE(shown, nullptr);
+    EXPECT_FLOAT_EQ(shown->intensity, 7.0f);
+}
+
+// A made file that cannot be removed (a folder with something in it has its name by now) keeps its .meta, and
+// with it its GUID
+TEST_F(UndoProjectTest, AMadeFileThatStaysKeepsItsMeta) {
+    const fs::path folder = dir.path() / "assets/made";
+    for (const char* name : {"a.png", "b.png"}) {
+        dir.write(folder / name, name);
+        dir.write(folder / (std::string(name) + ".meta"), "guid: 0123456789abcdef0123456789abcdef\n");
+    }
+    for (const bool wholeFolder : {false, true}) {
+        SCOPED_TRACE(wholeFolder);
+        MadeFiles made;
+        made.add(wholeFolder ? folder : folder / "a.png");
+        std::error_code ec;
+        fs::remove(folder / "a.png", ec);
+        dir.write(folder / "a.png/theirs.txt", "theirs");
+        EXPECT_NE(made.remove().find("a.png is still there"), std::string::npos);
+        EXPECT_EQ(dir.read(folder / "a.png/theirs.txt"), "theirs");
+        EXPECT_TRUE(fs::exists(folder / "a.png.meta"));
+        EXPECT_EQ(fs::exists(folder / "b.png"), !wholeFolder);
+        EXPECT_EQ(fs::exists(folder / "b.png.meta"), !wholeFolder);
+        fs::remove_all(folder / "a.png");
+        dir.write(folder / "a.png", "a.png");
+    }
 }
 
 TEST_F(SkippedStepTests, AVariantMadeAndChangedSinceIsAskedAbout) {
@@ -929,6 +976,36 @@ TEST_F(UndoProjectTest, AGuidWrittenIntoAStepsFileIsNotAnotherPrograms) {
     identify();
     EXPECT_FALSE(projectHistory->undo());
     EXPECT_NE(dir.read(file).find("Theirs"), std::string::npos);
+}
+
+// Opening a scene whose id another scene has writes a fresh one into its file, outside the history
+TEST_F(UndoProjectTest, ASceneIdWrittenIntoAStepsFileIsNotAnotherPrograms) {
+    CommandHistory* projectHistory = project->getProjectCommandHistory();
+    ASSERT_TRUE(project->saveSceneToPath(scene->id, "Main.scene"));
+    const std::string text = dir.read(dir.path() / "Main.scene");
+    const fs::path twin = dir.path() / "Twin.scene";
+    ASSERT_TRUE(projectHistory->addCommandNoMerge(new WriteFilesCmd({{twin, text}}, nullptr)));
+    ASSERT_TRUE(project->loadScene(twin, false, true, true));
+    ASSERT_NE(dir.read(twin), text) << "no id written";
+    EXPECT_TRUE(projectHistory->undo()) << projectHistory->lastRefusal();
+    EXPECT_FALSE(fs::exists(twin));
+}
+
+// A model's import writes the naming rules that map its bones into its .humanoid, outside the history
+TEST_F(UndoProjectTest, TheNamingRulesWrittenIntoAStepsSidecarAreNotAnotherPrograms) {
+    CommandHistory* projectHistory = project->getProjectCommandHistory();
+    const fs::path model = project->getAssetsPath() / "models/b_rig_proxy.gltf";
+    fs::create_directories(model.parent_path());
+    fs::copy_file(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/b-rig/assets/models/b_rig_proxy.gltf", model);
+    const fs::path sidecar = model.string() + ".humanoid";
+    pose::HumanoidOverrides overrides;
+    overrides.animationType = pose::AnimationType::Humanoid;
+    const std::string step = pose::writeHumanoidOverrides(overrides);
+    ASSERT_TRUE(projectHistory->addCommandNoMerge(new WriteFilesCmd({{sidecar, step}}, nullptr)));
+    ASSERT_TRUE(PoseRigProvider::adoptNameRules(project.get(), model));
+    ASSERT_NE(dir.read(sidecar), step) << "no naming rules written";
+    EXPECT_TRUE(projectHistory->undo()) << projectHistory->lastRefusal();
+    EXPECT_FALSE(fs::exists(sidecar));
 }
 
 }  // namespace UndoProjectTest_cpp

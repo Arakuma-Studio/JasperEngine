@@ -11,14 +11,15 @@ load cancels.
 
 from __future__ import annotations
 
-from harness import Editor, over_budget
+from harness import Editor, over_budget, perf_slack
 
 TIMEOUT = 2400
 CI = True
 EDITOR = {"create": True}
 # A Stop's CPU time still varies by a fifth from one Stop to the next on a busy machine (its cores'
-# other threads): the ratios are of the totals of this many rounds
-ROUNDS = 15
+# other threads): the ratios are of the totals of this many rounds. Only the benchmark run enforces the
+# ratios and needs the steadier total; two rounds repeat every kind of Play after an earlier Stop
+ROUNDS = 15 if perf_slack() > 0 else 2
 
 
 async def test_stop_on_600_boxes_costs_what_it_should(ed: Editor):

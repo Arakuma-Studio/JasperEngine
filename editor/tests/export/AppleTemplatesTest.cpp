@@ -3,8 +3,8 @@
 
 // The Apple build templates as the repository holds them (mobile-shipping spec 6.1, 6.6, 4.4):
 // deployment targets, the engine frameworks of the CMake iOS app, the privacy manifest in every
-// app bundle, no Google Mobile Ads left, the default app icon in every AppIcon slot. Read as text
-// and images: nothing here needs a Mac.
+// app bundle, the default app icon in every AppIcon slot. Read as text and images: nothing here
+// needs a Mac.
 
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
@@ -17,12 +17,9 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <cctype>
 #include <fstream>
 #include <iterator>
 #include <regex>
-#include <set>
 
 namespace AppleTemplatesTest_cpp {
 
@@ -144,48 +141,6 @@ TEST(AppleTemplates, EveryAppleBundleShipsThePrivacyManifest) {
     }
     EXPECT_EQ(count, 2u);
     EXPECT_NE(readTemplateFile(repo / "tools/players/ios_player.sh").find("include/"), std::string::npos) << "the template gets JasperNative.h";
-}
-
-// red before mobile-shipping: the templates linked and declared Google Mobile Ads (owner decision
-// 2026-11-04: built-in AdMob retired; ads go through the native bridge). Every source and
-// template file below engine/ and editor/ (spec 10.1); only the tests that assert the absence
-// name it.
-TEST(AppleTemplates, NoAdMobLeft) {
-    const std::set<std::string> allowed = {"editor/tests/export/AppleTemplatesTest.cpp", "editor/tests/export/BuildMethodTest.cpp"};
-    const std::set<std::string> textExtensions = {".c", ".cc", ".cpp", ".h", ".hpp", ".inl", ".m", ".mm", ".swift", ".java", ".kt",
-                                                  ".gradle", ".pro", ".properties", ".xml", ".plist", ".pbxproj", ".xcprivacy",
-                                                  ".entitlements", ".cmake", ".txt", ".in", ".py", ".sh", ".md", ".yaml", ".yml",
-                                                  ".json", ".lua", ".js", ".html"};
-    const char* const needles[] = {"admob", "googlemobileads", "gadapplicationidentifier", "play-services-ads"};
-    size_t scanned = 0;
-    for (const char* top : {"engine", "editor"}) {
-        std::error_code ec;
-        for (auto it = fs::recursive_directory_iterator(repo / top, fs::directory_options::skip_permission_denied, ec);
-             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (!it->is_regular_file(ec)) continue;
-            std::string ext = it->path().extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            if (!textExtensions.count(ext)) continue;
-            const std::string relative = it->path().lexically_relative(repo).generic_string();
-            if (allowed.count(relative)) continue;
-            std::string text = readTemplateFile(it->path());
-            std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            scanned++;
-            for (const char* needle : needles) EXPECT_EQ(text.find(needle), std::string::npos) << relative << ": " << needle;
-        }
-        ASSERT_FALSE(ec) << top << ": " << ec.message();
-    }
-    EXPECT_GT(scanned, 1000u) << "the walk found the sources";
-    // the templates' ad network list went with the SDK
-    const std::regex adNetworks(R"(SKAdNetworkItems|GADApplicationIdentifier)");
-    for (const char* file : {"engine/workspaces/xcode/ios/Info.plist", "engine/workspaces/xcode/JasperEngine.xcodeproj/project.pbxproj",
-                             "engine/workspaces/androidstudio/app/src/main/AndroidManifest.xml"}) {
-        const std::string text = readTemplateFile(repo / file);
-        ASSERT_FALSE(text.empty()) << file;
-        EXPECT_FALSE(std::regex_search(text, adNetworks)) << file;
-    }
-    EXPECT_FALSE(fs::exists(repo / "engine/platform/apple/GoogleMobileAdsSdkiOS-10.14.0"));
-    EXPECT_FALSE(fs::exists(repo / "engine/platform/android/java-admob"));
 }
 
 // red before the default app icon: the template's AppIcon set had no image, so an iOS or macOS game

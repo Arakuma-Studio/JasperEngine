@@ -91,8 +91,10 @@ TEST(Title3DBakeBenchGpu, GoldBigBonusAndAColdEnvironment) {
 TEST(Title3DBakeBenchGpu, RealtimeTiers) {
     // S86 R48, §6.7: one whole re-render of a Realtime title covering about 30 % of a 1080p frame
     // per tier (Gold 3D "BIG BONUS" at 280 px, a colour change: the mesh and the environment
-    // cached, every pass run), the median of 5 with its readback, and the passes it took. Printed
-    // ("[title3d-bench] realtime_<tier>_ms"); the test checks the pass counts against §6.7
+    // cached, every pass run) with its readback, and the passes it took. Printed
+    // ("[title3d-bench] realtime_<tier>_ms"); the test checks the pass counts against §6.7. The
+    // passes follow from the plan, so one re-render counts them; the time is a figure only as the
+    // median of the five a benchmark run (JASPER_TITLE3D_BENCH_JSON) takes
     JASPER_REQUIRE_GPU();
     static TestAssetResolver assets;
     TitleArtRenderer renderer;
@@ -103,6 +105,7 @@ TEST(Title3DBakeBenchGpu, RealtimeTiers) {
         layer["style_3d"]["face"]["color"] = color;
         return makeDoc({{"canvas", canvas(1920, 1080)}, {"layers", Json::array({layer})}});
     };
+    const int samples = std::getenv("JASPER_TITLE3D_BENCH_JSON") ? 5 : 1;
     struct Tier {
         int tier;
         const char* name;
@@ -119,7 +122,7 @@ TEST(Title3DBakeBenchGpu, RealtimeTiers) {
         const Title3DStats& st = static_cast<const Title3DRenderer*>(renderer.title3DRendererForTesting().get())->stats();
         std::vector<double> ms;
         uint64_t passes = 0;
-        for (int i = 0; i < 5; i++) {
+        for (int i = 0; i < samples; i++) {
             char color[8];
             std::snprintf(color, sizeof(color), "#ff%02x60", 0x80 + i * 16);
             r.doc = docOf(color);
@@ -131,8 +134,8 @@ TEST(Title3DBakeBenchGpu, RealtimeTiers) {
             ASSERT_GT(p.width, 0);
         }
         std::sort(ms.begin(), ms.end());
-        std::printf("[title3d-bench] realtime_%s_ms %.2f (median of 5, passes %llu, region 30 %% of 1080p)\n", t.name, ms[2],
-                    (unsigned long long)passes);
+        std::printf("[title3d-bench] realtime_%s_ms %.2f (median of %d, passes %llu, region 30 %% of 1080p)\n", t.name, ms[ms.size() / 2],
+                    samples, (unsigned long long)passes);
         EXPECT_LE(passes, (uint64_t)t.maxPasses) << t.name << ": §6.7's pass budget";
     }
 }

@@ -2082,6 +2082,13 @@ The driver auto-enumerates all built-in effects and pins the fixed clock (C1 + `
   harness (render + readback). Baseline is a `background-color` fill. The test writes
   `build/linux/htmlui-effects-cost.json` and asserts ratio ≤ 6 for `low` and ≤ 24 for
   `medium` (class bound × 1.5); `high` is unbounded.
+- **Deviation (cost table on a shared host).** With `JASPER_HTMLUI_PERF_SLACK` above 1 (CI) a row
+  takes one round of 3 captures when it is within its bound, up to 6 rounds when it is not; the
+  benchmark run keeps at least 3 rounds of 8. The bounds are the same.
+- **Deviation (the cost table and S92's layer cache).** From 2026-11-14 the cache kept an unchanged
+  filter's result, so the table timed no filter effect; it now measures with the cache off. All 102 rows
+  are within their bounds, which are loose on llvmpipe: the fill they are relative to costs several times
+  what it did when they were set (highest `low` x1.19 and `medium` x1.87, against x3.24 and x10.02).
 - **Deviation (p5-tooling, after review).** *What is gated on glcore.* The budgets keep their
   numbers. On Vulkan (lavapipe) the frame's CPU time is gated as written. On glcore (llvmpipe)
   the test gates the engine's own main-thread work: the frame less the time the graphics backend

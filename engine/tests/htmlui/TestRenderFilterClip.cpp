@@ -163,6 +163,9 @@ div { display: block; }
 // drawn after it: drawn in the rounded box, nothing in its corners, with and without MSAA
 TEST(RenderFilterClip, FilteredChildOfRoundedOverflowClip){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across the cases. Each document still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     for (int samples : {1, 4}){
         for (const FilterCase& filter : kFilters){
             std::vector<uint8_t> onlyChild;
@@ -258,6 +261,9 @@ div { display: block; }
 // composite into the group's layer is not clipped by #clip, the group's composite is)
 TEST(RenderFilterClip, DropShadowCastFromBeyondTheClip){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across the cases. Each document still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     // sharp, and blurred (6 px of soft edge on each side of the 20 x 16 px shadow; the probes are at
     // least 5.5 px in)
     const char* shadows[] = {"drop-shadow(#2040e0 0px 16px 0px)", "drop-shadow(#2040e0 0px 16px 2px)"};
@@ -298,6 +304,9 @@ TEST(RenderFilterClip, DropShadowCastFromBeyondTheClip){
 // quarter in an untransformed clip (its filter region the bounds of its turned box)
 TEST(RenderFilterClip, TransformedRoundedClip){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across the cases. Each document still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     for (int samples : {1, 4}){
         for (const FilterCase& filter : kFilters){
             for (bool turnedClip : {true, false}){

@@ -103,8 +103,9 @@ std::string editor::MadeFiles::remove() const {
         if (first.empty()) first = FileUtils::pathToGenericUtf8(path) + " is still there: " + why;
         else more++;
     };
-    const auto gone = [&ec, &stays](const fs::path& path) {
-        if (!fs::exists(fs::symlink_status(path, ec))) return;
+    const auto there = [&ec](const fs::path& path) { return fs::exists(fs::symlink_status(path, ec)); };
+    const auto gone = [&ec, &stays, &there](const fs::path& path) {
+        if (!there(path)) return;
         if (FileUtils::removePath(path, ec)) {
             FileUtils::reportRemoved(path);
             return;
@@ -117,15 +118,19 @@ std::string editor::MadeFiles::remove() const {
             stays(folder, "it is no longer the folder the step made");
         }
     }
-    for (const File& file : files) {
-        if (replaced.count(file.path.parent_path())) continue;
-        gone(file.path);
-        gone(AssetTypes::metaPathFor(file.path));
+    // (a .meta goes after what it is for, and stays with one that could not be removed: it holds its GUID)
+    for (const bool metas : {false, true}) {
+        for (const File& file : files) {
+            if ((file.path.extension() == ".meta") != metas || replaced.count(file.path.parent_path())) continue;
+            if (metas && there(fs::path(file.path).replace_extension())) continue;
+            gone(file.path);
+            if (!metas && !there(file.path)) gone(AssetTypes::metaPathFor(file.path));
+        }
     }
     for (auto it = folders.rbegin(); it != folders.rend(); ++it) {
         if (!fs::is_directory(fs::symlink_status(*it, ec)) || !fs::is_empty(*it, ec) || ec) continue;
         gone(*it);
-        gone(AssetTypes::metaPathFor(*it));
+        if (!there(*it)) gone(AssetTypes::metaPathFor(*it));
     }
     return more == 0 ? first : first + " (and " + std::to_string(more) + " more)";
 }

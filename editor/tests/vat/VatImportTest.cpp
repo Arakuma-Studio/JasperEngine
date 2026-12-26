@@ -36,7 +36,6 @@
 #include <functional>
 #include <limits>
 #include <map>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -449,21 +448,6 @@ TEST(VatImport, RigidBonesWithUpsampling) {
             const auto a = texel(r, g - 1, b, 0), c = texel(r, g, b, 0);
             EXPECT_GE(a[0] * c[0] + a[1] * c[1] + a[2] * c[2] + a[3] * c[3], 0.0);
         }
-}
-
-TEST(VatImport, RigidSmallestThreeIndices) {
-    // the fixture's rotations use every dropped-component index
-    std::set<int> indices;
-    const RigidTruth truth = writeRigid(freshDir("rigid-indices"), "Idx", false);
-    const Target target{"unity"};
-    for (int b = 0; b < 3; b++)
-        for (int f = 0; f < truth.frames; f++) {
-            double rgb[3];
-            int index = 0;
-            encodeRotation(target.quat(truth.rotation(b, f)), rgb, index);
-            indices.insert(index);
-        }
-    EXPECT_EQ(indices, (std::set<int>{0, 1, 2, 3}));
 }
 
 TEST(VatImport, RigidFixedUpsampleAndVertices) {

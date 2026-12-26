@@ -6,6 +6,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Scene.h"
+#include "asset/AssetFileWrite.h"
 #include "io/AtomicFile.h"
 #include "component/ModelComponent.h"
 #include "object/Model.h"
@@ -266,7 +267,11 @@ bool editor::PoseRigProvider::adoptNameRules(Project* project, const fs::path& m
         // the rules agree on this rig: nothing to record, its sidecar stays as it is (or absent)
         if (pose::autoDetectHumanoid(skeleton, nullptr, rules).bones == pose::autoDetectHumanoid(skeleton).bones) return false;
         overrides.nameRules = pose::HUMANOID_NAME_RULES;
-        const io::WriteResult written = io::writeFileAtomic(sidecar, pose::writeHumanoidOverrides(overrides));
+        const std::string text = pose::writeHumanoidOverrides(overrides);
+        std::error_code ec;
+        std::string before;
+        if (!fs::exists(sidecar, ec) || assetio::readFile(sidecar, before)) assetio::noteOwnWrite(before, text);
+        const io::WriteResult written = io::writeFileAtomic(sidecar, text);
         if (!written.ok()){
             Out::warning("%s: %s", ProjectChecks::projectRelative(project->getProjectPath(), sidecar).c_str(), io::describeWriteError(written).c_str());
             return false;

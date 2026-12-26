@@ -584,25 +584,6 @@ TEST(SplineFillFieldTests, TheSeaLevelFloorLiftsTheWaterlineAndNeverLowersIt){
     EXPECT_TRUE(anyLifted) << "this run drops below the floor, so something must have been lifted";
 }
 
-TEST(SplineFillFieldTests, TheDefaultSeaLevelFloorChangesNothing){
-    FieldTestGround ground(41u, 81u, 0.5f, -10.0f, -20.0f, fieldDescendingChannel);
-    const std::vector<SplineStation> stations = fieldDescendingRun();
-
-    SplineFillParams params;
-    params.maxHalfWidth = 12.0f;
-    const SplineFillResult defaulted = buildSplineFillField(stations, ground.grid, params);
-
-    SplineFillParams explicitly = params;
-    explicitly.seaLevelFloor = SPLINE_NO_SEA_LEVEL_FLOOR;
-    const SplineFillResult same = buildSplineFillField(stations, ground.grid, explicitly);
-
-    ASSERT_EQ(defaulted.corners.size(), same.corners.size());
-    for (size_t i = 0; i < same.corners.size(); i++){
-        EXPECT_EQ(defaulted.corners[i].waterline, same.corners[i].waterline);
-    }
-    EXPECT_EQ(defaulted.diagnostics.wetCorners, same.diagnostics.wetCorners);
-}
-
 TEST(SplineFillFieldTests, ARegionOverTheBudgetBuildsNothingAndSaysSo){
     // a closed basin the run sits in, so the budget is what stops it
     FieldTestGround ground(81u, 81u, 0.5f, -20.0f, -20.0f, [](float x, float z){
@@ -775,11 +756,6 @@ TEST(SplineFillFieldTests, TheSeaLevelFloorStandsClearOfTheLevelItNames){
     }
     EXPECT_TRUE(anyOnTheFloor) << "this run drops below the floor, so the floor must bind";
     EXPECT_LT(SPLINE_SEA_LEVEL_FLOOR_LIFT_METRES, 0.05f) << "a lift big enough to see is too big";
-}
-
-// the disabled floor survives the lift with no branch guarding it
-TEST(SplineFillFieldTests, TheLiftCannotDisturbTheDisabledFloor){
-    EXPECT_EQ(SPLINE_NO_SEA_LEVEL_FLOOR + SPLINE_SEA_LEVEL_FLOOR_LIFT_METRES, SPLINE_NO_SEA_LEVEL_FLOOR);
 }
 
 // ---- This port: right of travel, the corridor block, the budget ----

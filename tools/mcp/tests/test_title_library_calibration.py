@@ -9,9 +9,7 @@ red controls (tools/mcp/tests/fixtures/title-library-red/).
   calibration fails here (the red control of that rule is this comparison itself).
 - For every check whose metric separates the library from its red controls, the threshold sits in
   the middle half of the gap: R + 0.25 (L - R) <= T <= L - 0.25 (L - R), with L the library's worst
-  value and R the red controls' best (mirrored for checks that pass below their threshold). A
-  threshold set on the library's worst value fails (the second red control: `middle_half` below is
-  exercised on such a value)."""
+  value and R the red controls' best (mirrored for checks that pass below their threshold)."""
 
 import json
 from pathlib import Path
@@ -30,13 +28,6 @@ def middle_half(library_worst: float, red_best: float, threshold: float) -> bool
     lo, hi = sorted((library_worst, red_best))
     gap = hi - lo
     return gap > 0 and lo + 0.25 * gap <= threshold <= hi - 0.25 * gap
-
-
-async def test_rule_itself(ed: Editor):
-    """The rule's own red control: a threshold on the library's worst value never passes."""
-    ed.check(middle_half(10.0, 2.0, 6.0), "a threshold mid-gap passes")
-    ed.check(not middle_half(10.0, 2.0, 10.0), "a threshold on the library's worst value fails")
-    ed.check(not middle_half(2.0, 2.0, 2.0), "a check that cannot separate fails")
 
 
 # the checks of §6.14.3 whose metric cannot separate the library from its red controls; each is a

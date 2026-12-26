@@ -7,7 +7,6 @@
 // The fixtures are small synthetic scripts in the shapes of a real ported game's scripts.
 
 #include "bundle/LuaApiScan.h"
-#include "bundle/LuaPathPatterns.h"
 #include "script/ScriptProperty.h"
 #include "util/ScriptParser.h"
 #include "StreamSchema.h"
@@ -15,13 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <map>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -340,71 +333,6 @@ TEST(LuaApiScan, DeclaredPropertiesHaveAStableKind) {
     EXPECT_EQ(fromHeader[0].kind, "Float");
     EXPECT_EQ(fromHeader[1].name, "target");
     EXPECT_EQ(fromHeader[1].kind, "Vector3");
-}
-
-// Opt-in: the coverage of the analysers on a real project's scripts, printed for the export's
-// maintainers. JASPER_LUA_SCAN_DIR=<scripts folder>, run with --gtest_also_run_disabled_tests.
-TEST(LuaApiScan, DISABLED_ReportsCoverageOfAScriptsFolder) {
-    const char* folder = std::getenv("JASPER_LUA_SCAN_DIR");
-    ASSERT_TRUE(folder && *folder) << "set JASPER_LUA_SCAN_DIR";
-    std::vector<std::filesystem::path> files;
-    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".lua") files.push_back(entry.path());
-    }
-    std::sort(files.begin(), files.end());
-    ASSERT_FALSE(files.empty());
-
-    size_t bytes = 0, parsed = 0, closed = 0, open = 0, uses = 0, names = 0, compat = 0, single = 0, fixed = 0, patterns = 0, unresolved = 0;
-    std::map<std::string, size_t> openReasons, unfollowed, unresolvedGlobs, patternGlobs;
-    std::vector<std::string> failures;
-    double ms = 0.0;
-    for (const std::filesystem::path& path : files) {
-        std::ifstream in(path, std::ios::binary);
-        std::stringstream buffer;
-        buffer << in.rdbuf();
-        const std::string source = buffer.str();
-        bytes += source.size();
-        const auto start = std::chrono::steady_clock::now();
-        const LuaAstTree tree = parseLuaAst(source);
-        const LuaApiScan api = scanLuaApi(tree);
-        const LuaPathScan paths = scanLuaPaths(tree);
-        ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const std::string name = std::filesystem::relative(path, folder).generic_string();
-        if (!tree.parsed) {
-            failures.push_back(name + ":" + std::to_string(tree.diagnostics[0].line) + ": " + tree.diagnostics[0].message);
-            continue;
-        }
-        parsed++;
-        (api.exportsOpen ? open : closed)++;
-        if (api.exportsOpen) openReasons[api.openReason.substr(0, api.openReason.find(" (line"))]++;
-        for (const LuaModuleUse& use : api.uses) names += use.names.size();
-        uses += api.uses.size();
-        for (const LuaUnfollowed& note : api.unfollowed) unfollowed[note.what]++;
-        compat += api.compat != 0;
-        single += api.singleCopy;
-        fixed += paths.fixed.size();
-        patterns += paths.patterns.size();
-        unresolved += paths.unresolved.size();
-        for (const LuaPathPattern& pattern : paths.patterns) patternGlobs[pattern.glob]++;
-        for (const LuaPathPattern& pattern : paths.unresolved) unresolvedGlobs[name + ":" + std::to_string(pattern.line) + " " + pattern.glob]++;
-    }
-    auto top = [](const std::map<std::string, size_t>& counts, size_t limit) {
-        std::vector<std::pair<size_t, std::string>> sorted;
-        for (const auto& [text, count] : counts) sorted.push_back({count, text});
-        std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
-        if (sorted.size() > limit) sorted.resize(limit);
-        return sorted;
-    };
-    std::printf("[coverage] %zu files, %.1f MB, scanned in %.0f ms; %zu parse, %zu do not\n", files.size(), static_cast<double>(bytes) / 1048576.0, ms,
-                parsed, files.size() - parsed);
-    for (const std::string& failure : failures) std::printf("[coverage]   does not parse: %s\n", failure.c_str());
-    std::printf("[coverage] exports: %zu closed, %zu open; uses: %zu modules, %zu names; %zu files with ---@compat, %zu ---@single_copy\n", closed,
-                open, uses, names, compat, single);
-    for (const auto& [count, text] : top(openReasons, 10)) std::printf("[coverage]   open %4zu  %s\n", count, text.c_str());
-    for (const auto& [count, text] : top(unfollowed, 10)) std::printf("[coverage]   unfollowed %4zu  %s\n", count, text.c_str());
-    std::printf("[coverage] paths: %zu literals, %zu patterns (%zu distinct), %zu unresolved\n", fixed, patterns, patternGlobs.size(), unresolved);
-    for (const auto& [count, text] : top(patternGlobs, 25)) std::printf("[coverage]   pattern %4zu  %s\n", count, text.c_str());
-    for (const auto& [count, text] : top(unresolvedGlobs, 60)) std::printf("[coverage]   unresolved  %s\n", text.c_str());
 }
 
 }

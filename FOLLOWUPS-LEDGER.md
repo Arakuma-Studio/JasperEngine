@@ -132,7 +132,7 @@ Order comes from the specs' dependencies. S38 M1 lands first, because S35 and S3
 - `FullPathGoldenTest.UIParticleSystemsClippedByAPanel` fails only in the full suite's order (passes alone and paired with the test before it; the particles never draw). Cause not found.
 - `test_mesh_update_flags::test_stop_on_600_boxes_costs_what_it_should`: Stop cost ratio 1.96-2.15 against a 1.85 limit on current `main`.
 - `test_hidden_window::test_send_input_hide_show` failed 2 of 4 runs.
-- `rb.sh`'s sync does not delete removed folders on the servers: B's tree still had the AdMob folders, failing `AppleTemplates.NoAdMobLeft`.
+- `rb.sh`'s sync does not delete removed folders on the servers: B's tree still had the AdMob folders after their removal.
 - S36's line telling agents about `generate_sound` reaches only projects whose generated AGENTS.md was regenerated after it.
 - S39's music-voice mix-cost benchmark is opt-in and ran only on a loaded server, not in a Release build on a quiet one.
 - A relaunch on Android logs `Entity does not exist to get signature` (found by S67).

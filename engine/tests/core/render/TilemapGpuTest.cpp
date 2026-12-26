@@ -494,6 +494,46 @@ TEST_F(TilemapGpu, AStillChunkInViewKeepsItsBuffersWhenTheFrameHasSeveralCommits
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// Two scenes side by side in the editor are drawn in turn, each in a frame of its own: a still chunk of
+// one was taken as unseen while the other was drawn, and its buffers were released and uploaded again
+TEST_F(TilemapGpu, AStillChunkInViewKeepsItsBuffersWhileAnotherSceneIsDrawnInTurn) {
+    JASPER_REQUIRE_GPU();
+    TileCells& cells = layer->editCells();
+    for (int x = 0; x < 8; x++)
+        cells.setTile(CellCoord{x, 0}, 2);
+    ASSERT_TRUE(settle());
+    Scene other;
+    Camera otherCamera(&other);
+    otherCamera.activate();
+    const double before = Engine::getFixedDeltatime();
+    Engine::setFixedDeltatime(0.25);
+    const auto uploadedInTurn = [&]() {
+        uint64_t uploaded = 0;
+        for (int i = 0; i < 24; i++) {    // 6 s of each scene's time
+            Engine::setScene(&other);
+            GpuEnvironment::drawFrames(1);
+            Engine::setScene(&scene);
+            GpuEnvironment::drawFrames(1);
+            uploaded += stats().uploadBytes;
+        }
+        return uploaded;
+    };
+    EXPECT_EQ(uploadedInTurn(), 0u);
+    EXPECT_TRUE(near(at(image(1), 3, 3), kColours[2]));
+
+    // out of view its buffers still go: back in view they are uploaded
+    camera.setPosition(0.0f, 5000.0f, 10.0f);
+    camera.setTarget(0.0f, 5000.0f, 0.0f);
+    uploadedInTurn();
+    camera.setPosition(0.0f, 0.0f, 10.0f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    EXPECT_GT(uploadedInTurn(), 0u);
+    Engine::setFixedDeltatime(before);
+    Engine::removeScene(&other);
+    EXPECT_TRUE(near(at(image(1), 3, 3), kColours[2]));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // R32: Individual mode gives each row its own sort item: a Sprite sorted by the Y axis passes between
 // two rows of tiles
 TEST_F(TilemapGpu, IndividualRowsSortWithSprites) {

@@ -809,7 +809,8 @@ TEST_F(InstancingGoldenGpu, FadingMeshAmongBatchesMatchesUnbatched){
     sun.setShadowUpdateMode(ShadowUpdateMode::EVERY_FRAME);
     scene.setMeshLodEnabled(true);
     scene.setMeshLodCrossFade(true);
-    scene.setMeshLodCrossFadeDuration(0.5f);
+    // 15 frames: the test holds a frame in the middle of a fade, so a short one does
+    scene.setMeshLodCrossFadeDuration(0.25f);
     Engine::setFixedDeltatime(1.0 / 60.0);
     buildScene();
     Primitive sphere(&scene);
@@ -832,16 +833,16 @@ TEST_F(InstancingGoldenGpu, FadingMeshAmongBatchesMatchesUnbatched){
     const float biasFine = budget / (0.8f * mesh.lodError[1]);
     const float biasCoarse = budget / (1.25f * mesh.lodError[1]);
 
-    // the sphere steady at level 0, its fade variant made; 15 frames into a fade
+    // the sphere steady at level 0 (any fade under way over), its fade variant made; 7 frames into a fade
     const auto midFade = [&](uint32_t* steady){
         sphere.setLodBias(biasFine);
         EXPECT_TRUE(render());
         EXPECT_TRUE(GpuEnvironment::runFrames([fading](){ return fading->lodFadeReady; }, 600)) << "the fade variant was never made";
-        GpuEnvironment::drawFrames(40);
+        GpuEnvironment::drawFrames(20);
         EXPECT_EQ(sphere.getCurrentLod(), 0);
         *steady = mesh.submeshes[0].render.getAppliedPipelineId();
         sphere.setLodBias(biasCoarse);
-        GpuEnvironment::drawFrames(15);
+        GpuEnvironment::drawFrames(7);
         return readInstancingTarget();
     };
 

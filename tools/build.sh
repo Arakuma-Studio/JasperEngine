@@ -115,10 +115,9 @@ ENGINE_TARGET=jasperengine-project
 # AC7 of docs/specs/S02-build-ci-tests.md: what an unfiltered run must at least execute
 CORE_MIN_TESTS=300
 EDITOR_MIN_TESTS=150
-# jasperengine-htmlui-tests skips 9 on purpose (CI runs 45037289790 OpenGL, 45017712750 Vulkan): the 8
-# VatEndToEndTest.* without tools/vat_e2e.sh's bundle and HtmlUIRenderPerf.ProfileTarget without
-# JASPER_HTMLUI_PROFILE=1; one more for headroom, so a run whose GPU tests skip ("no GPU") fails.
-HTMLUI_MAX_SKIPPED=10
+# jasperengine-htmlui-tests skips 8 on purpose: the VatEndToEndTest.* without tools/vat_e2e.sh's
+# bundle; one more for headroom, so a run whose GPU tests skip ("no GPU") fails.
+HTMLUI_MAX_SKIPPED=9
 # A Debug build (every sanitizer build) has no performance targets: the Release-only perf gates
 # (CompatCssPerf.*, CompatFocusTest.PerFrameCost) skip with this reason and are listed, not counted
 HTMLUI_ALLOWED_SKIP='performance targets are measured in Release builds'
@@ -355,7 +354,7 @@ ENV_FLAGS+=(-e "JASPER_NO_UPDATE_CHECK=${JASPER_NO_UPDATE_CHECK:-1}")
 for name in JASPER_HTMLUI_UPDATE_GOLDEN JASPER_HTMLUI_WRITE_ACTUAL JASPER_TEST_UPDATE_GOLDEN JASPER_TITLE_UPDATE_GOLDEN JASPER_TITLE_LIBRARY_KINDS JASPER_TITLE_LIBRARY_ONLY JASPER_TEST_WRITE_ACTUAL \
             JASPER_TEST_KEEP_TEMP JASPER_REFLECT_WRITE_FIXTURE JASPER_BENCH_ENTITIES JASPER_BENCH_OFF_ENV JASPER_BENCH_OBJECTS JASPER_BENCH_FRAMES JASPER_BENCH_WARMUP JASPER_HTMLUI_PERF_SLACK JASPER_TEST_PERF_SLACK \
             HTMLUI_LIVE_NETWORK JASPER_CHROME JASPER_ZERO_COST_UPDATE JASPER_PICK_SIMD \
-            JASPER_HTMLUI_S16_OFF JASPER_HTMLUI_BATCHING JASPER_HTMLUI_SDF_PRIMITIVES JASPER_HTMLUI_VERIFY_KEPT JASPERENGINE_GPU_TIMER JASPER_HTMLUI_PROFILE \
+            JASPER_HTMLUI_S16_OFF JASPER_HTMLUI_BATCHING JASPER_HTMLUI_SDF_PRIMITIVES JASPER_HTMLUI_VERIFY_KEPT JASPERENGINE_GPU_TIMER \
             JASPER_TEST_UPDATE_FIXTURES JASPER_SLOW_BUILD JASPER_SLOW_TESTS JASPER_BUILD_TIMEOUT JASPER_MCP_PERF_SLACK \
             JASPER_UPDATE_GOLDEN JASPER_PARTICLES_UPDATE_GOLDEN JASPER_POST_FX_UPDATE_GOLDEN JASPER_REFLECTION_UPDATE_GOLDEN \
             JASPER_RENDER_UPDATE_GOLDEN JASPER_SCENE_VIEW_UPDATE_GOLDEN JASPER_SHADOW_UPDATE_GOLDEN \
@@ -883,8 +882,8 @@ htmlui-tests)
     [[ "$HTMLUI_BACKEND" == vulkan ]] && VK_ENV="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
     HTMLUI_SHARD="${HTMLUI_SHARD:-}"
     [[ -z "$HTMLUI_SHARD" || "$HTMLUI_SHARD" =~ ^(tests|(perf-)?[1-9][0-9]*/[1-9][0-9]*)$ ]] || { echo "HTMLUI_SHARD is K/N, tests or perf-K/N, e.g. 1/2" >&2; exit 1; }
-    # (a part's own skips: the 8 VatEndToEndTest.*, or ProfileTarget; and one for headroom)
-    case "$HTMLUI_SHARD" in tests) HTMLUI_MAX_SKIPPED=9 ;; perf-*) HTMLUI_MAX_SKIPPED=2 ;; esac
+    # (a part's own skips, the 8 VatEndToEndTest.* or none, and one for headroom)
+    case "$HTMLUI_SHARD" in tests) HTMLUI_MAX_SKIPPED=9 ;; perf-*) HTMLUI_MAX_SKIPPED=1 ;; esac
     HTMLUI_PARALLEL="${HTMLUI_PARALLEL:-1}"
     [[ "$HTMLUI_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "HTMLUI_PARALLEL is a positive number" >&2; exit 1; }
     HTMLUI_PERF_FILTER='*Perf*.*:CompatFocusTest.PerFrameCost'

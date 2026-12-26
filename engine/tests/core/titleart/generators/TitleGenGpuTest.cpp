@@ -9,7 +9,8 @@
 //   golden/titleart/gen/<type>_<preset>.png (written on glcore, Vulkan matches), with S80's
 //   golden limits.
 // - TitleGenParityGpu.PachislopPresets (AC4): the ported presets against Pachislop's references
-//   (golden/titleart/pachislop/generator/), trimmed and centred, with S80 AC12's metric.
+//   (golden/titleart/pachislop/generator/), trimmed and centred, with S80 AC12's metric. Our side is
+//   PresetGoldens' golden, which that test holds the render to far tighter than this metric.
 // - TitleGenGpuSlow.Deterministic (AC5): a preset rendered twice from fresh renderers is identical;
 //   another seed changes it.
 // - TitleGenGpu.FallbackWithinClass (AC6): the RGBA8 path (TITLE_ART_TEST_NO_FLOAT_TARGETS, and
@@ -159,9 +160,11 @@ TEST_F(TitleGenParityGpu, PachislopPresets) {
         GenImage ref;
         const std::filesystem::path refPath = goldenFile("titleart/pachislop/generator/" + refName + ".png");
         ASSERT_TRUE(readPng(refPath.string(), ref.rgba, ref.width, ref.height)) << refPath.string();
+        // our render as its golden (PresetGoldens fails when a render leaves it): after a golden update,
+        // the next normal run is the one that reads the new image here
         GenImage out;
-        std::string error;
-        ASSERT_TRUE(presetRender(c, out, error)) << error;
+        const std::filesystem::path ourPath = goldenFile("titleart/gen/" + c.type + "_" + c.id + ".png");
+        ASSERT_TRUE(readPng(ourPath.string(), out.rgba, out.width, out.height)) << ourPath.string();
         // Pachislop's goldens are trimmed (alpha >= 8): ours the same, centred on theirs
         const GenImage ours = alignedGen(ref, trimGen(out, 8));
         const GenBlockStats stats = compareGenBlocks(ref, ours);

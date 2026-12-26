@@ -1874,3 +1874,9 @@ rest of S82 lands in 6B.
     `casino/vegas-title` 117; `casino/jackpot-rays-sparkles` (211) also has a Backlight. `TitleGenGpu.FallbackWithinClass`'s
     Glints preset does not flip and keeps the max; `check_title`'s `fallback_parity` holds following Glints to the mean
     and the share only, as it does Lightning and Backlight.
+45. **Tests: AC4's generator parity reads our goldens.** `TitleGenParityGpu.PachislopPresets` compares
+    Pachislop's references with `golden/titleart/gen/`, not with a second render of every preset:
+    `TitleGenGpu.PresetGoldens` holds each render to that golden (mean 0.25/255, at most 0.1 % of pixels
+    over 8/255), far tighter than AC12's block metric, so a render that drifts fails there and a golden
+    rewritten away from Pachislop's fails here. The red control still renders Gold Dust with another
+    seed. After a golden update, parity is read from the next normal run.

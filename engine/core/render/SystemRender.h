@@ -120,8 +120,10 @@ namespace jasperengine{
         // frames committed so far: work that may run once per frame keys on it
         static uint64_t getFrameCount();
         static void setFrameCountForTesting(uint64_t count);
-        // The frames that drew, from 1: one for all of a frame's commits (the editor commits each of its
-        // views, and with Vulkan its window, on their own). What was seen last frame is asked with it
+        // The frames of Engine::runFrame that drew, from 1: one for all of a frame's commits (the editor
+        // commits its other views, and with Vulkan its window, on their own). What was seen last frame is
+        // asked with it. In Play that is the game's frame; in Edit mode each visible scene draws in one of
+        // its own, so a scene's last draw can be some frames old
         static uint64_t getDrawnFrameCount();
         static void beginFrame();   // Engine::runFrame
         // cached on the first call after setup (defaults before it)

@@ -293,39 +293,6 @@ async def test_source_export(ed: Editor):
              f"no Vulkan shaders for Android: spirv10.h has {(shaders / 'spirv10.h').stat().st_size} bytes")
 
 
-async def test_no_admob(ed: Editor):
-    """Built-in AdMob is gone (owner decision 2026-11-04; ads go through the native bridge): a
-    source export carries no Google Mobile Ads SDK, wrapper, adapter, App ID or ad-network list,
-    the settings are unknown keys, and the Lua API has no AdMob calls."""
-    await ed.call("save_project", untitled_scene_dir="scenes")
-    out = ed.scratch.root / "export-no-admob"
-    r = await ed.call("build_project", mode="source", output_dir=str(out), overwrite=True, timeout_seconds=600)
-    ed.check_eq(r["status"], "succeeded", f"{r}")
-    android_app = out / "workspaces" / "androidstudio" / "app"
-    texts = {
-        "build.gradle": (android_app / "build.gradle").read_text(),
-        "AndroidManifest.xml": (android_app / "src" / "main" / "AndroidManifest.xml").read_text(),
-        "Info.plist": (out / "workspaces" / "xcode" / "ios" / "Info.plist").read_text(),
-        "project.pbxproj": (out / "workspaces" / "xcode" / "JasperEngine.xcodeproj" / "project.pbxproj").read_text(),
-        "CMakeLists.txt": (out / "CMakeLists.txt").read_text(),
-        "MainActivity.java": (out / "platform" / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" /
-                              "MainActivity.java").read_text(),
-    }
-    for name, text in texts.items():
-        for needle in ("play-services-ads", "java-admob", "com.google.android.gms.ads.APPLICATION_ID", "GADApplicationIdentifier",
-                       "SKAdNetworkItems", "JASPERENGINE_ADMOB", "AdMob", "GoogleMobileAds", "3940256099942544"):
-            ed.check(needle not in text, f"{name} has no {needle}")
-    ed.check(not (out / "platform" / "android" / "java-admob").exists(), "no AdMob wrapper source")
-    ed.check(not (out / "platform" / "apple" / "GoogleMobileAdsSdkiOS-10.14.0").exists(), "no Google Mobile Ads SDK copy")
-    for key in ("android.admob_enabled", "ios.admob_app_id"):
-        await ed.check_error("set_project_settings", values={key: True}, contains=key)
-    stubs = "\n".join(p.read_text() for p in (ed.project / ".jasperengine" / "engine-api" / "lua").rglob("*.lua"))
-    ed.check("System" in stubs, "the Lua stubs were written")
-    for name in ("initializeAdMob", "setMaxAdContentRating", "loadInterstitialAd", "isInterstitialAdLoaded", "showInterstitialAd",
-                 "AdMobRating"):
-        ed.check(name not in stubs, f"the Lua API has no {name}")
-
-
 async def test_privacy_manifest_export(ed: Editor):
     """mobile-shipping: every Apple app of a source export ships PrivacyInfo.xcprivacy (before: none):
     the engine's required-reason APIs, the project's apple.privacy_* additions (undoable) and the

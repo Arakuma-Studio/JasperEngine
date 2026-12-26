@@ -431,6 +431,36 @@ class Cli(unittest.TestCase):
         self.assertEqual(r.stdout.split(), ["CMakeFiles/e.dir/editor/B.cpp.o", "libs/a/CMakeFiles/a.dir/a.c.o"])
         self.assertEqual((build / "unit-part.ninja").read_text(), "build libs/a.a: C_STATIC_LIBRARY_LINKER__a x.o\nbuild g.h: CUSTOM_COMMAND x\n")
 
+    def ahead(self, fail_on="none"):
+        """`unit_split.py ahead` with a fake ninja: the editor's two objects of MSVC, and a test's."""
+        step = 'ccache cl.exe /nologo /TP -DX=1 /showIncludes /Fo{0} /FdCMakeFiles\\e.dir\\ /FS -c D:\\a\\x.cpp\n'
+        editor = [r"libs\a.dir\a.cpp.obj", r"CMakeFiles\e.dir\B.cpp.obj"]
+        (self.dir / "editor").write_text("".join(step.format(o) for o in editor) + "link.exe /out:e.exe\n")
+        # (ninja prints the tests' own objects first here: they are still compiled first from this end)
+        (self.dir / "tests").write_text("".join(step.format(o) for o in [r"CMakeFiles\t.dir\T.cpp.obj", *editor]))
+        build = self.dir / "build"
+        build.mkdir()
+        (build / "build.ninja").write_text("build g.h: CUSTOM_COMMAND x\n")
+        ninja = fake(self.dir / "ninja", f'if [[ "$3 $4" == "-t commands" ]]; then cat "{self.dir}/$5"; exit; fi\n'
+                                         f'[[ "$*" == "-C {build} -f unit-part.ninja --quiet -j 3 "* ]] || exit 9\n'
+                                         f'printf "%s|" "${{@:8}}" >> "{self.dir}/built"; echo >> "{self.dir}/built"\n'
+                                         f'[[ "$*" != *{fail_on}* ]]\n')
+        r = self.run_cli("ahead", "--ninja", str(ninja), "--build-dir", str(build), "--first", "editor", "--target", "tests",
+                         "--jobs", "3", "--chunk", "2")
+        return r, (self.dir / "built").read_text().splitlines()
+
+    def test_ahead_compiles_from_the_last_object_to_the_first(self):
+        r, built = self.ahead()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(built, [r"CMakeFiles\t.dir\T.cpp.obj|CMakeFiles\e.dir\B.cpp.obj|", r"libs\a.dir\a.cpp.obj|"])
+        self.assertIn("3/3 objects", r.stdout)
+
+    def test_ahead_stops_at_the_first_error(self):
+        r, built = self.ahead(fail_on="T.cpp")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(built), 1)
+        self.assertIn("stopped after 0 of 3 objects", r.stderr)
+
     def test_objects_of_a_tree_without_compile_steps_fail(self):
         ninja = fake(self.dir / "ninja", "echo ': && /usr/bin/c++ -o x'\n")
         r = self.run_cli("objects", "--ninja", str(ninja), "--build-dir", "b", "--target", "t", "--part", "1/2")
