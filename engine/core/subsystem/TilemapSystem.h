@@ -56,6 +56,7 @@ namespace jasperengine{
         // and its entries' (S106: generated or baked tiles)
         uint64_t seenEntriesRevision = 0;
         float unseenSeconds = 0.0f;
+        uint64_t seenDrawn = 0;   // the chunk's lastDrawn at the layer's last update
         size_t listIndex = 0;
     };
 
