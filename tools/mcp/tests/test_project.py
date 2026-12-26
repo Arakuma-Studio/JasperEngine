@@ -1,5 +1,6 @@
 """Project settings, build ordering and safe project switching through MCP."""
 
+import shutil
 from pathlib import Path
 
 import yaml
@@ -119,3 +120,31 @@ async def test_create_and_open(ed: Editor):
     tree = await ed.call("get_scene_tree", format="json")
     ed.check_in("SavedMarker", [node["name"] for node in tree["nodes"]], "saved state survives project reopening")
     await ed.call("open_project", path=str(original))
+
+
+async def test_a_copy_opened_next_has_no_undo_steps(ed: Editor):
+    """A copy of the project has the same scene ids: opened in the same window, or the project opened
+    again, its scene starts with no undo steps, and an undo changes no file of either"""
+    original, rel = ed.project.resolve(), "scenes/SwitchUndo.scene"
+    sid = (await ed.call("create_scene", name="SwitchUndo", type="3D", path=rel))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, name="Box", type="box")
+    await ed.call("set_transform", scene=sid, entity="Box", position=[5, 0, 0])
+    await ed.call("save_project")
+    copy = ed.scratch.root / "copied"
+    shutil.copytree(original, copy, ignore=shutil.ignore_patterns(".jasperengine"))
+    saved = (original / rel).read_bytes()
+
+    for path in (copy, original, original):
+        await ed.call("open_project", path=str(path))
+        opened = (await ed.call("open_scene", scene=rel))["scene"]["id"]
+        ed.check_eq(opened, sid, "the scene id is the file's")
+        history = await ed.call("get_undo_history", scene=sid, include_selection=True)
+        ed.check_eq(history["entries"], [], f"steps after opening {path.name}")
+        ed.check_eq((history["undo_name"], history["redo_name"]), (None, None))
+        await ed.check_error("undo", scene=sid, contains="Nothing to undo")
+        await ed.call("save_project")
+        ed.check((original / rel).read_bytes() == saved, "the project's scene file is as saved")
+        ed.check((copy / rel).read_bytes() == saved, "the copy's scene file is as saved")
+        # a step for the next one to find
+        await ed.call("set_transform", scene=sid, entity="Box", position=[7, 0, 0])
+        await ed.call("undo", scene=sid)

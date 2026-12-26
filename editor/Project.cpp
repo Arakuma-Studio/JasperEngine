@@ -7781,6 +7781,9 @@ void editor::Project::deleteScenes() {
     }
     for (auto& sceneProject : scenes) {
         deleteSceneProject(&sceneProject);
+        // no steps stay for a scene of the next project with the same id (S24 R23): after the
+        // scene, as closeScene, whose teardown cancels the loads its steps wait for
+        CommandHandle::remove(sceneProject.id);
     }
     scenes.clear();
 }

@@ -725,6 +725,8 @@ with the code base:
    already restores its overrides. `ComponentToPrefabSharedCmd` got `PrefabEditUndo`.
 6. **Closing a scene frees its history (R23).** A closed (not removed) scene kept its history before;
    `closeScene` now calls `CommandHandle::remove`, which also drops a pending Play Mode Changes review.
+   So does closing the project or opening another (`Project::deleteScenes`): a copy of a project, or
+   the same one opened again, has the same scene ids.
 7. **`select_entities` is a control tool** (the busy policy lets it run beside a build), and R24
    leaves control tools unattributed; a `ToolDef::attributesUndo` flag attributes its selection
    steps to the agent anyway (R40).
