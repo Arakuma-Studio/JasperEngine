@@ -10,6 +10,7 @@
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
 
+#include "PrefabStage.h"
 #include "Project.h"
 #include "StreamMigrations.h"
 #include "asset/AssetRefEditor.h"
@@ -59,6 +60,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1031,6 +1033,69 @@ TEST_F(RetargetedFilesTest, AFileOpenedSinceIsOffered) {
     EXPECT_EQ(maskOf(open->scene), "textures/new.png");
     EXPECT_TRUE(HotReloadService::get().hasExternalChange(open->id));
     EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
+}
+
+// A loaded prefab with unsaved changes keeps them, and the Scene view's bar asks
+TEST_F(RetargetedFilesTest, ALoadedPrefabWithUnsavedChangesIsNotReadAgain) {
+    ASSERT_TRUE(retarget());
+    Prefab* prefab = project->loadPrefabAsset(PREFAB);
+    ASSERT_NE(prefab, nullptr);
+    prefab->registry->getComponent<Transform>(1001).position = Vector3(7, 7, 7);
+    prefab->isModified = true;
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    EXPECT_EQ(text(PREFAB), before[PREFAB]);
+    prefab = project->getPrefab(PREFAB);
+    EXPECT_TRUE(prefab->isModified);
+    EXPECT_FLOAT_EQ(prefab->registry->getComponent<Transform>(1001).position.x, 7.0f);
+    EXPECT_EQ(project->getReplacedPrefabs(), std::set<fs::path>{PREFAB});
+
+    ASSERT_TRUE(project->reloadPrefabFile(PREFAB));
+    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    EXPECT_TRUE(project->getReplacedPrefabs().empty());
+}
+
+// While a scene plays its instances cannot follow: the prefab is read once it stops
+TEST_F(RetargetedFilesTest, ALoadedPrefabIsReadAgainAfterPlay) {
+    ASSERT_TRUE(retarget());
+    ASSERT_NE(project->loadPrefabAsset(PREFAB), nullptr);
+    project->getScene(sceneId)->playState = ScenePlayState::PLAYING;
+    const bool undone = files()->undo();
+    project->updateReplacedPrefabs();
+    const std::string during = maskOf(project->getPrefab(PREFAB)->registry.get());
+    project->getScene(sceneId)->playState = ScenePlayState::STOPPED;
+    ASSERT_TRUE(undone) << files()->lastRefusal();
+    EXPECT_EQ(during, "textures/new.png");
+    project->updateReplacedPrefabs();
+    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    EXPECT_TRUE(project->getReplacedPrefabs().empty());
+}
+
+// In Prefab Mode the asset under the stage follows its file; the stage does too, or asks when it has edits
+class RetargetedPrefabModeTest : public RetargetedFilesTest, public ::testing::WithParamInterface<bool> {};
+
+INSTANTIATE_TEST_SUITE_P(Stage, RetargetedPrefabModeTest, ::testing::Bool(),
+                         [](const auto& info) { return std::string(info.param ? "Edited" : "Unedited"); });
+
+TEST_P(RetargetedPrefabModeTest, TheAssetFollowsItsFile) {
+    const bool edited = GetParam();
+    project->setPrefabAutoSave(false);
+    ASSERT_TRUE(retarget());
+    ASSERT_TRUE(project->openPrefabStage(PREFAB));
+    const auto stage = [&]() -> PrefabStage& { return *project->getActivePrefabStage(); };
+    const uint32_t id = stage().sceneProject.id;
+    const auto stageMask = [&] { return stage().sceneProject.scene->getComponent<LightComponent>(stage().root).spotMask.getPath(); };
+    ASSERT_EQ(stageMask(), "textures/new.png");
+    if (edited) {
+        ASSERT_TRUE(CommandHandle::get(id)->addCommandNoMerge(new PropertyCmd<Vector3>(project.get(), id, stage().root,
+            ComponentType::Transform, "scale", Vector3(3, 3, 3))));
+    }
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    EXPECT_EQ(text(PREFAB), before[PREFAB]);
+    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    project->updatePrefabStages(false);
+    EXPECT_EQ(HotReloadService::get().hasExternalChange(id), edited);
+    EXPECT_EQ(project->hasUnsavedPrefabStage(id), edited);
+    EXPECT_EQ(stageMask(), edited ? "textures/new.png" : "textures/old.png");
 }
 
 // An open scene saved after the step holds, after the undo, what its file does not

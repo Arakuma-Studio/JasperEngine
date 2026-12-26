@@ -648,6 +648,7 @@ std::string AssetRefEditor::revert(Project& project, const std::vector<Undo>& un
         if (!entry.closedFile) {
             const LoadedOwner loaded = findLoaded(project, entry.owner);
             if (loaded.registry()) restoreMemory(loaded, entry);
+            else Out::info("\"%s\" was closed since: its references are not put back", entry.owner.c_str());
             continue;
         }
         if (leaveFiles) continue;
@@ -674,10 +675,14 @@ std::string AssetRefEditor::revert(Project& project, const std::vector<Undo>& un
         }
         project.getAssetDatabase().importAssets(full);
         project.getAssetIndex().updateReferrer(owner);
-        // opened since the edit: a scene or Prefab Mode offers Reload / Keep Mine, a loaded prefab is read again
-        const LoadedOwner loaded = findLoaded(project, owner);
-        if (loaded.scene) HotReloadService::get().noteExternalChange(loaded.scene->id);
-        else if (loaded.prefab) project.readPrefabIfChanged(owner);
+        // opened since the edit: a scene or Prefab Mode offers Reload / Keep Mine; a loaded prefab, the one
+        // under Prefab Mode too, is read again unless it has unsaved changes
+        if (const LoadedOwner loaded = findLoaded(project, owner); loaded.scene) {
+            HotReloadService::get().noteExternalChange(loaded.scene->id);
+            // (one without changes takes the file in the next frame, and nothing is asked)
+            if (PrefabStage* stage = project.getPrefabStage(loaded.scene->id)) stage->lastSyncCheck = {};
+        }
+        if (Util::isPrefabFile(owner)) project.followPrefabFile(owner);
     }
     return problems;
 }
