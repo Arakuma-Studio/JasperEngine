@@ -8,6 +8,8 @@
 #include "terrain/RawMapStore.h"
 #include "terrain/TerrainOps.h"
 
+#include <algorithm>
+#include <chrono>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -340,6 +342,85 @@ TEST(TiledMapStore, UndoRemovesCreatedTilesBytesIdentical) {
     hook->redo(world.store);
     EXPECT_EQ(fileOf(*world.access.tile(TileCoord(0, 0))), afterOwn);
     EXPECT_EQ(fileOf(*world.access.tile(TileCoord(1, 0))), afterMade);
+}
+
+// Every sample of the ring, corners included, is a present neighbour's, else the tile's own border repeated;
+// and nothing inside the ring changes
+TEST(TiledMapStore, SyncGuttersFillsTheWholeRing) {
+    // the neighbours each case leaves out: none, one side, a corner, a side with both its corners, all but one
+    const std::vector<std::vector<TileCoord>> cases = {
+        {}, {{1, 0}}, {{-1, -1}}, {{-1, 1}, {0, 1}, {1, 1}}, {{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {1, 0}, {-1, 1}, {0, 1}}};
+    for (size_t which = 0; which < cases.size(); which++) {
+        SCOPED_TRACE(which);
+        TiledMapStoreWorld world;
+        const int n = world.n();
+        const auto absent = [&](int x, int z) { return std::find(cases[which].begin(), cases[which].end(), TileCoord(x, z)) != cases[which].end(); };
+        for (int z = -1; z <= 1; z++) {
+            for (int x = -1; x <= 1; x++) {
+                if (!absent(x, z)) world.access.add(TileCoord(x, z), fixtureTile(world.lattice, TileCoord(x, z)));
+            }
+        }
+        const std::shared_ptr<WorldTile> tile = world.access.writable(TileCoord(0, 0));
+        for (int j = 0; j <= n + 2; j++) {
+            for (int i = 0; i <= n + 2; i++) {
+                if (i == 0 || j == 0 || i == n + 2 || j == n + 2) tile->setSample(i, j, static_cast<uint16_t>(~tile->sample(i, j)));
+            }
+        }
+        world.store.syncGutters(TileCoord(0, 0));
+        const std::shared_ptr<const WorldTile> now = world.access.tile(TileCoord(0, 0));
+        int wrong = 0;
+        for (int j = 0; j <= n + 2; j++) {
+            for (int i = 0; i <= n + 2; i++) {
+                const int x = i - 1, z = j - 1;
+                bool held = x >= 0 && z >= 0 && x <= n && z <= n;
+                for (int tz = -1; tz <= 1 && !held; tz++) {
+                    for (int tx = -1; tx <= 1 && !held; tx++) {
+                        held = !absent(tx, tz) && x >= tx * n && x <= (tx + 1) * n && z >= tz * n && z <= (tz + 1) * n;
+                    }
+                }
+                const uint16_t expected = held ? fixtureSample(x, z) : fixtureSample(std::clamp(x, 0, n), std::clamp(z, 0, n));
+                if (now->sample(i, j) != expected && wrong++ < 5) ADD_FAILURE() << "sample " << x << ", " << z;
+            }
+        }
+        EXPECT_EQ(wrong, 0);
+    }
+}
+
+// A seam is looked for at every sample of the border: its four corners and along each side
+TEST(TiledMapStore, SeamErrorsLookAtTheWholeBorder) {
+    TiledMapStoreWorld world;
+    const int n = world.n();
+    for (int z = -1; z <= 1; z++) {
+        for (int x = -1; x <= 1; x++) world.access.add(TileCoord(x, z), fixtureTile(world.lattice, TileCoord(x, z)));
+    }
+    ASSERT_EQ(world.store.seamErrors(TileCoord(0, 0), false), 0);
+    int errors = 0;
+    for (const auto& [x, z] : std::vector<std::pair<int, int>>{{0, 0}, {n, 0}, {0, n}, {n, n}, {1, 0}, {n - 1, n}, {0, n / 2}, {n, n - 1}}) {
+        const std::shared_ptr<WorldTile> tile = world.access.writable(TileCoord(0, 0));
+        tile->setSample(x + 1, z + 1, static_cast<uint16_t>(~tile->sample(x + 1, z + 1)));
+        EXPECT_EQ(world.store.seamErrors(TileCoord(0, 0), false), ++errors) << x << ", " << z;
+    }
+}
+
+// #1657: every write puts nine tiles' gutters right, so that must cost what a border does. The tile here has
+// 256 times the samples of the small one and 16 times the border
+TEST(TiledMapStore, GuttersCostTheirLength) {
+    const auto fastest = [](int quads) {
+        TiledMapStoreWorld world(false, quads);
+        world.access.add(TileCoord(0, 0), fixtureTile(world.lattice, TileCoord(0, 0)));
+        world.store.syncGutters(TileCoord(0, 0));
+        auto best = std::chrono::steady_clock::duration::max();
+        for (int round = 0; round < 10; round++) {
+            const auto start = std::chrono::steady_clock::now();
+            for (int i = 0; i < 50; i++) {
+                world.store.syncGutters(TileCoord(0, 0));
+                world.store.seamErrors(TileCoord(0, 0), false);
+            }
+            best = std::min(best, std::chrono::steady_clock::now() - start);
+        }
+        return std::chrono::duration<double>(best).count();
+    };
+    EXPECT_LT(fastest(1024), 64.0 * fastest(64));
 }
 
 TEST(TiledMapStore, LargeEditSnapshots) {

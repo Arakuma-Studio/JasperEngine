@@ -391,8 +391,8 @@ void TiledMapStore::syncGutters(TileCoord coord) {
     // what each gutter texel should hold: a present neighbour's sample, else this tile's border
     std::vector<std::pair<int, uint16_t>> wanted;
     for (int j = 0; j <= last; j++) {
-        for (int i = 0; i <= last; i++) {
-            if (i != 0 && i != last && j != 0 && j != last) continue;
+        // (every write comes here for nine tiles: only the ring is walked, not the tile)
+        for (int i = 0; i <= last; i += j == 0 || j == last ? 1 : last) {
             const int lx = i - 1, lz = j - 1;
             int xs[2], zs[2];
             const int xCount = holders(lx, xs), zCount = holders(lz, zs);
@@ -425,8 +425,7 @@ int TiledMapStore::seamErrors(TileCoord coord, bool repair) {
     const int n = worldLattice.tileQuads;
     int errors = 0;
     for (int j = 0; j <= n; j++) {
-        for (int i = 0; i <= n; i++) {
-            if (i != 0 && i != n && j != 0 && j != n) continue;
+        for (int i = 0; i <= n; i += j == 0 || j == n ? 1 : n) {
             const int sx = coord.x * n + i, sz = coord.z * n + j;
             const uint16_t mine = access->tile(coord)->sample(i + 1, j + 1);
             // the holder with the lowest (x, z) decides
