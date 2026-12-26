@@ -720,8 +720,8 @@ typedef struct _RTL_CRITICAL_SECTION GTEST_CRITICAL_SECTION;
 //   if (gate)
 //     ASSERT_*(condition) << "Some message";
 //
-// The "switch (0) case 0:" idiom is used to suppress this.
-#ifdef __INTEL_COMPILER
+// The "switch (0) case 0:" idiom is used to suppress this. (JasperEngine: not on MSVC, README.jasper.md)
+#if defined(__INTEL_COMPILER) || (defined(_MSC_VER) && !defined(__clang__))
 #define GTEST_AMBIGUOUS_ELSE_BLOCKER_
 #else
 #define GTEST_AMBIGUOUS_ELSE_BLOCKER_ \
