@@ -6,19 +6,23 @@
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleModules.h"
 
+#include "DocumentFile.h"
 #include "Out.h"
 #include "Project.h"
 #include "PrefabStage.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/AssetRefSchema.h"
 #include "asset/PathOnlyGuids.h"
+#include "reload/HotReloadService.h"
 #include "util/Util.h"
 #include "util/EntityClipboard.h"
 
 #include "yaml-cpp/yaml.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
+#include <system_error>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -442,6 +446,7 @@ namespace {
                     const AssetRef& newRef, AssetRefEditor::Undo& undo, std::string& error) {
         EntityRegistry* registry = loaded.registry();
         undo.wasModified = loaded.scene ? loaded.scene->isModified : loaded.prefab->isModified;
+        undo.diskSha1 = loaded.scene ? loaded.scene->diskSha1 : loaded.prefab->diskSha1;
         for (const AssetRefTarget& target : targets) {
             const FieldLocatorParts parts = parseFieldLocator(target.locator);
             if (parts.hasEntity) {
@@ -510,25 +515,95 @@ namespace {
             scene->setPostProcessPasses(undo.passes);
             scene->setPostProcessing(undo.postProcessing);
         }
+        // (saved since the edit: its file holds the edit, the document does not any more)
         if (loaded.scene) {
-            loaded.scene->isModified = undo.wasModified;
+            loaded.scene->isModified = undo.wasModified || loaded.scene->diskSha1 != undo.diskSha1;
             loaded.scene->needUpdateRender = true;
         }
         if (loaded.prefab) {
-            loaded.prefab->isModified = undo.wasModified;
+            loaded.prefab->isModified = undo.wasModified || loaded.prefab->diskSha1 != undo.diskSha1;
             // (unmodified again, but no longer what whoever read it since the edit saw)
             loaded.prefab->contentVersion++;
         }
     }
 
+    // A closed file read, edited and written back. One that changes meanwhile is read again and edited as
+    // it is now; when it never stops, nothing is written and `error` names it. `before`, `after`: its bytes.
+    // `edit` returns false to leave the file as it is
+    bool editClosedFile(const fs::path& full, const std::string& name, std::string& before, std::string& after, std::string& error,
+                        const std::function<bool(YAML::Node& root)>& edit) {
+        constexpr int ATTEMPTS = 5;
+        for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+            const assetio::ReadStamp read = assetio::stampOf(full);
+            if (!assetio::readFile(full, before)) {
+                error = "cannot read " + name;
+                return false;
+            }
+            try {
+                YAML::Node root = YAML::Load(before);
+                if (!edit(root)) return false;
+                after = YAML::Dump(root) + "\n";
+            } catch (const std::exception& e) {
+                error = name + ": " + e.what();
+                return false;
+            }
+            bool superseded = false;
+            std::string why;
+            if (assetio::rewriteFile(full, after, assetio::Durability::Document, read, &superseded, &why, &before)) return true;
+            if (!superseded) {
+                error = "Couldn't save \"" + name + "\": " + why;
+                return false;
+            }
+        }
+        error = "\"" + name + "\" was not written: another program kept changing it";
+        return false;
+    }
+
+    // Where the closed file of an edit is now, project-relative: where it was, or where its asset was moved
+    // to since; "" when it is gone
+    std::string closedFileNow(const Project& project, const AssetRefEditor::Undo& entry) {
+        std::error_code ec;
+        if (fs::is_regular_file(project.getProjectPath() / entry.owner, ec)) return entry.owner;
+        const std::string moved = entry.guid.isNull() ? std::string() : project.getAssetDatabase().getPath(entry.guid).generic_string();
+        return !moved.empty() && fs::is_regular_file(project.getProjectPath() / moved, ec) ? moved : std::string();
+    }
+
+    void extractRefs(const YAML::Node& root, const std::string& file, const AssetRefEmitter& emit) {
+        if (file == "project.yaml") AssetRefSchema::extractProjectRefs(root, emit);
+        else if (Util::isMaterialFile(file)) AssetRefSchema::extractMaterialFileRefs(root, emit);
+        else AssetRefSchema::extractDocumentRefs(root, Util::isPrefabFile(file), emit);
+    }
+
+    // What the edited fields hold in these bytes of the file; empty where there is none
+    std::vector<AssetRef> refsOf(const std::string& bytes, const AssetRefEditor::Undo& entry) {
+        std::vector<AssetRef> refs(entry.targets.size());
+        try {
+            extractRefs(YAML::Load(bytes), entry.owner, [&](const AssetRefFound& found) {
+                const std::string locator = found.site.locator(found.scope);
+                for (size_t i = 0; i < entry.targets.size(); i++) {
+                    if (entry.targets[i].locator == locator && entry.targets[i].ordinal == found.site.ordinal) refs[i] = found.ref;
+                }
+            });
+        } catch (const std::exception&) {
+            // no YAML: the edit says so
+        }
+        return refs;
+    }
+
 }
 
 bool AssetRefEditor::apply(Project& project, const std::vector<AssetRefTarget>& targets, const AssetRef& newRef,
-                           std::vector<Undo>& undo, std::vector<std::string>& filesWritten, std::string& error) {
+                           std::vector<Undo>& undo, std::vector<std::string>& filesWritten, std::string& error, bool leaveFiles) {
     std::map<std::string, std::vector<AssetRefTarget>> byOwner;
     for (const AssetRefTarget& target : targets) {
         byOwner[target.owner].push_back(target);
     }
+    const auto giveUp = [&]() {
+        const std::string left = revert(project, undo);
+        if (!left.empty()) error += "; " + left;
+        undo.clear();
+        return false;
+    };
     const AssetIndex::Roots roots = project.getAssetRoots();
     for (const auto& [owner, ownerTargets] : byOwner) {
         Undo entry;
@@ -537,39 +612,26 @@ bool AssetRefEditor::apply(Project& project, const std::vector<AssetRefTarget>& 
         if (loaded.registry()) {
             if (!editMemory(project, loaded, ownerTargets, newRef, entry, error)) {
                 restoreMemory(loaded, entry);
-                revert(project, undo);
-                return false;
+                return giveUp();
             }
             undo.push_back(std::move(entry));
             continue;
         }
+        if (leaveFiles) continue;
         const fs::path full = project.getProjectPath() / owner;
         entry.closedFile = true;
-        if (!assetio::readFile(full, entry.bytes)) {
-            error = "cannot read " + owner;
-            revert(project, undo);
-            return false;
-        }
-        try {
-            YAML::Node root = YAML::Load(entry.bytes);
+        entry.targets = ownerTargets;
+        entry.guid = project.getAssetDatabase().getAssetGuid(owner);
+        const bool saved = editClosedFile(full, owner, entry.bytes, entry.written, error, [&](YAML::Node& root) {
             for (const AssetRefTarget& target : ownerTargets) {
                 if (!editYaml(root, target, newRef, roots, error)) {
                     error = owner + ": " + error;
-                    revert(project, undo);
                     return false;
                 }
             }
-            std::string writeError;
-            if (!assetio::writeFile(full, YAML::Dump(root) + "\n", assetio::Durability::Document, &writeError)) {
-                error = "Couldn't save \"" + owner + "\": " + writeError;
-                revert(project, undo);
-                return false;
-            }
-        } catch (const std::exception& e) {
-            error = owner + ": " + e.what();
-            revert(project, undo);
-            return false;
-        }
+            return true;
+        });
+        if (!saved) return giveUp();
         filesWritten.push_back(owner);
         project.getAssetDatabase().importAssets(full);
         project.getAssetIndex().updateReferrer(owner);
@@ -578,40 +640,88 @@ bool AssetRefEditor::apply(Project& project, const std::vector<AssetRefTarget>& 
     return true;
 }
 
-void AssetRefEditor::revert(Project& project, const std::vector<Undo>& undo) {
+std::string AssetRefEditor::revert(Project& project, const std::vector<Undo>& undo, bool overChanged, bool leaveFiles) {
+    std::string problems;
+    const auto problem = [&problems](const std::string& text) { problems += (problems.empty() ? "" : "; ") + text; };
     for (auto it = undo.rbegin(); it != undo.rend(); ++it) {
         const Undo& entry = *it;
-        if (entry.closedFile) {
-            const fs::path full = project.getProjectPath() / entry.owner;
-            std::string error;
-            if (!assetio::writeFile(full, entry.bytes, assetio::Durability::Document, &error)) {
-                Out::error("Couldn't restore \"%s\": %s", entry.owner.c_str(), error.c_str());
-                continue;
-            }
-            project.getAssetDatabase().importAssets(full);
-            project.getAssetIndex().updateReferrer(entry.owner);
+        if (!entry.closedFile) {
+            const LoadedOwner loaded = findLoaded(project, entry.owner);
+            if (loaded.registry()) restoreMemory(loaded, entry);
             continue;
         }
-        const LoadedOwner loaded = findLoaded(project, entry.owner);
-        if (loaded.registry()) {
-            restoreMemory(loaded, entry);
+        if (leaveFiles) continue;
+        const std::string owner = closedFileNow(project, entry);
+        if (owner.empty()) {
+            Out::info("\"%s\" was deleted since: its references are not put back", entry.owner.c_str());
+            continue;
         }
+        const fs::path full = project.getProjectPath() / owner;
+        const assetio::ReadStamp read = assetio::stampOf(full);
+        std::string now, error;
+        bool superseded = false;
+        if (!assetio::readFile(full, now)) {
+            problem("cannot read " + owner);
+            continue;
+        }
+        if (!overChanged && now != entry.written && !assetio::madeByOwnWrites(DocumentFiles::sha1(now), DocumentFiles::sha1(entry.written))) {
+            superseded = true;
+        }
+        if (superseded || !assetio::rewriteFile(full, entry.bytes, assetio::Durability::Document, read, &superseded, &error, &now)) {
+            problem(superseded ? "\"" + owner + "\" changed on disk meanwhile and was left as it is"
+                               : "couldn't restore \"" + owner + "\": " + error);
+            continue;
+        }
+        project.getAssetDatabase().importAssets(full);
+        project.getAssetIndex().updateReferrer(owner);
+        // opened since the edit: a scene or Prefab Mode offers Reload / Keep Mine, a loaded prefab is read again
+        const LoadedOwner loaded = findLoaded(project, owner);
+        if (loaded.scene) HotReloadService::get().noteExternalChange(loaded.scene->id);
+        else if (loaded.prefab) project.readPrefabIfChanged(owner);
     }
+    return problems;
+}
+
+std::vector<StepFile> AssetRefEditor::undoFiles(const Project& project, const std::vector<Undo>& undo) {
+    std::vector<StepFile> files;
+    for (const Undo& entry : undo) {
+        if (!entry.closedFile) continue;
+        const std::string owner = closedFileNow(project, entry);
+        if (!owner.empty()) files.push_back({project.getProjectPath() / owner, stepText(entry.written), stepText(entry.bytes)});
+    }
+    return files;
+}
+
+std::vector<StepFile> AssetRefEditor::redoFiles(const Project& project, const std::vector<Undo>& undone) {
+    std::vector<StepFile> files;
+    for (const Undo& entry : undone) {
+        if (!entry.closedFile) continue;
+        StepFile file;
+        file.path = project.getProjectPath() / entry.owner;
+        std::string now;
+        // (one that is gone or does not read: the edit says so)
+        if (!assetio::readFile(file.path, now)) continue;
+        file.changed = false;
+        if (now != entry.bytes && now != entry.written) {
+            const std::vector<AssetRef> held = refsOf(now, entry), before = refsOf(entry.bytes, entry), after = refsOf(entry.written, entry);
+            for (size_t i = 0; i < entry.targets.size(); i++) {
+                if (held[i] != before[i] && held[i] != after[i]) file.changed = true;
+            }
+        }
+        files.push_back(std::move(file));
+    }
+    return files;
 }
 
 bool AssetRefEditor::migrateFile(Project& project, const std::string& relativePath, bool& written, std::string& error) {
     written = false;
+    error.clear();
     const fs::path full = project.getProjectPath() / relativePath;
-    std::string bytes;
-    if (!assetio::readFile(full, bytes)) {
-        error = "cannot read " + relativePath;
-        return false;
-    }
-    try {
-        YAML::Node root = YAML::Load(bytes);
-        const AssetIndex::Roots roots = project.getAssetRoots();
+    const AssetIndex::Roots roots = project.getAssetRoots();
+    std::string before, after;
+    const bool saved = editClosedFile(full, relativePath, before, after, error, [&](YAML::Node& root) {
         std::vector<std::pair<AssetRefTarget, AssetRef>> updates;
-        auto consider = [&](const AssetRefFound& found) {
+        extractRefs(root, relativePath, [&](const AssetRefFound& found) {
             if (found.sceneId != 0 || found.site.kind == DepEdgeKind::ChildScene) return;
             const std::string hint = AssetIndex::toProjectRelative(roots, found.site.base, found.ref.path);
             const AssetDatabase::Resolution resolved = project.getAssetDatabase().resolve(
@@ -623,34 +733,18 @@ bool AssetRefEditor::migrateFile(Project& project, const std::string& relativePa
             // a reference by a former GUID keeps it: the redirect is what makes it resolve
             const Guid guid = resolved.by == AssetDatabase::ResolvedBy::Former ? found.ref.guid : resolved.guid;
             updates.push_back({{relativePath, found.site.locator(found.scope), found.site.ordinal}, AssetRef(resolved.path, guid)});
-        };
-        if (relativePath == "project.yaml") {
-            AssetRefSchema::extractProjectRefs(root, consider);
-        } else if (Util::isMaterialFile(relativePath)) {
-            AssetRefSchema::extractMaterialFileRefs(root, consider);
-        } else {
-            AssetRefSchema::extractDocumentRefs(root, Util::isPrefabFile(relativePath), consider);
-        }
-        if (updates.empty()) {
-            return true;
-        }
+        });
         for (const auto& [target, ref] : updates) {
             if (!editYaml(root, target, ref, roots, error)) {
                 error = relativePath + ": " + error;
                 return false;
             }
         }
-        std::string writeError;
-        bool changed = false;
-        if (!assetio::writeFile(full, YAML::Dump(root) + "\n", assetio::Durability::Document, &writeError, &changed)) {
-            error = "Couldn't save \"" + relativePath + "\": " + writeError;
-            return false;
-        }
-        written = changed;
-    } catch (const std::exception& e) {
-        error = relativePath + ": " + e.what();
-        return false;
-    }
+        return !updates.empty();
+    });
+    // (nothing to update: the file stays as it is)
+    if (!saved) return error.empty();
+    written = after != before;
     if (written) {
         project.getAssetDatabase().importAssets(full);
         project.getAssetIndex().updateReferrer(relativePath);

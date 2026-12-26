@@ -6,6 +6,8 @@
 #include "Project.h"
 #include "asset/AssetTypes.h"
 
+#include <algorithm>
+
 using namespace jasperengine;
 using namespace jasperengine::editor;
 
@@ -46,11 +48,27 @@ RetargetAssetRefsCmd::RetargetAssetRefsCmd(Project* project, std::vector<AssetRe
 bool RetargetAssetRefsCmd::execute() {
     report->error.clear();
     report->filesWritten.clear();
-    undoData.clear();
-    return AssetRefEditor::apply(*project, targets, newRef, undoData, report->filesWritten, report->error);
+    std::vector<AssetRefEditor::Undo> done;
+    if (!AssetRefEditor::apply(*project, targets, newRef, done, report->filesWritten, report->error, leavingFiles())) return false;
+    undoData = std::move(done);
+    return true;
 }
 
 void RetargetAssetRefsCmd::undo() {
-    AssetRefEditor::revert(*project, undoData);
-    undoData.clear();
+    // (what another program changed was asked about: stepFiles)
+    undoProblem = AssetRefEditor::revert(*project, undoData, true, leavingFiles());
+}
+
+std::vector<StepFile> RetargetAssetRefsCmd::stepFiles(bool undo) const {
+    return undo ? AssetRefEditor::undoFiles(*project, undoData) : AssetRefEditor::redoFiles(*project, undoData);
+}
+
+bool RetargetAssetRefsCmd::writesOnlyFiles() const {
+    return !undoData.empty() && std::all_of(undoData.begin(), undoData.end(), [](const AssetRefEditor::Undo& entry) { return entry.closedFile; });
+}
+
+size_t RetargetAssetRefsCmd::memoryBytes() const {
+    size_t total = sizeof(*this);
+    for (const AssetRefEditor::Undo& entry : undoData) total += sizeof(entry) + entry.bytes.capacity() + entry.written.capacity();
+    return total;
 }

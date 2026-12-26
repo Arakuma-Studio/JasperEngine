@@ -277,14 +277,24 @@ namespace {
                                       ? (rest == "." ? newAbsolute : newAbsolute / rest).lexically_normal()
                                       : before;
             if (std::find(written.begin(), written.end(), file) != written.end()) continue;
-            std::string text;
-            if (!ProjectChecks::readFile(file, text)) continue;
-            vfx::VfxDocument document;
-            std::vector<vfx::Issue> issues;
-            if (!vfx::VfxCodec::read(text, document, issues) || !vfx::VfxCodec::canSave(document) || !relink.applyDocument(document)) continue;
-            const io::WriteResult write = io::writeFileAtomic(file, vfx::VfxCodec::write(document));
-            if (!write.ok()) {
-                Out::warning("%s still names %s: %s", relativeTo(project, file).c_str(), relink.forms[0].first.c_str(), write.message.c_str());
+            // (one another program changes meanwhile is read again)
+            bool relinked = false;
+            std::string why;
+            for (int attempt = 0; attempt < 5; attempt++) {
+                why.clear();
+                const assetio::ReadStamp read = assetio::stampOf(file);
+                std::string text;
+                if (!assetio::readFile(file, text)) break;
+                vfx::VfxDocument document;
+                std::vector<vfx::Issue> issues;
+                if (!vfx::VfxCodec::read(text, document, issues) || !vfx::VfxCodec::canSave(document) || !relink.applyDocument(document)) break;
+                bool superseded = false;
+                relinked = assetio::rewriteFile(file, vfx::VfxCodec::write(document), assetio::Durability::Document, read, &superseded, &why, &text);
+                if (!superseded) break;
+                why = "another program kept changing it";
+            }
+            if (!relinked) {
+                if (!why.empty()) Out::warning("%s still names %s: %s", relativeTo(project, file).c_str(), relink.forms[0].first.c_str(), why.c_str());
                 continue;
             }
             written.push_back(file);

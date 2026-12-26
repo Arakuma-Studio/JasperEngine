@@ -26,6 +26,7 @@
 #include "asset/AssetTypes.h"
 #include "command/CommandHistory.h"
 #include "command/type/RenameFileCmd.h"
+#include "io/AtomicFile.h"
 #include "util/AssetDatabase.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxDocumentOps.h"
@@ -46,6 +47,8 @@
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace VisualEffectDocumentTest_cpp {
@@ -590,6 +593,29 @@ TEST_F(VisualEffectDocumentTest, RenameRewritesThePathsItHolds) {
     ASSERT_TRUE(fs::exists(vfxRoot() / dir / "tex" / "noise.png"));
     EXPECT_EQ(vfxReadAll(file), before) << "undo names the old folder again";
     EXPECT_EQ(pathsOf(document->doc())[0], "relink/tex/noise.png");
+
+    // another program saves the effect between the rename's read of it and its write (#1713)
+    vfx::VfxDocument theirs;
+    ASSERT_TRUE(vfx::VfxCodec::read(before, theirs, issues));
+    vfx::Layer named = *theirs.layers.find("shell");
+    named.name = "Theirs";
+    theirs.layers.set(named.id, named);
+    int saves = 0;
+    io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) {
+        if (step == "write" && saves == 0 && path.filename().string().find("fx.vfx") != std::string::npos) {
+            saves++;
+            vfxWriteAll(file, vfx::VfxCodec::write(theirs));
+        }
+        return std::error_code();
+    });
+    const bool redone = vfxHistory()->redo();
+    io::setAtomicFileFaultInjector(nullptr);
+    ASSERT_TRUE(redone) << vfxHistory()->lastRefusal();
+    EXPECT_EQ(saves, 1);
+    ASSERT_TRUE(vfx::VfxCodec::read(vfxReadAll(file), moved, issues));
+    EXPECT_EQ(moved.layers.find("shell")->name, "Theirs");
+    EXPECT_EQ(pathsOf(moved), expected);
+    ASSERT_TRUE(vfxHistory()->undo()) << vfxHistory()->lastRefusal();
 }
 
 // R35: project.yaml's visualEffects.reduceFlashing round-trips, is written only below 1, and an

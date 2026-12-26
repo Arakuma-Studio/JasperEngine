@@ -11,11 +11,15 @@
 #include "component/Transform.h"
 
 #include "Project.h"
+#include "StreamMigrations.h"
+#include "asset/AssetRefEditor.h"
+#include "asset/AssetRefSchema.h"
 #include "command/PlayChangeReview.h"
 #include "command/CommandGroup.h"
 #include "command/MadeFiles.h"
 #include "command/PrefabEditUndo.h"
 #include "command/type/AddComponentCmd.h"
+#include "command/type/AssetRefCmds.h"
 #include "command/type/ComponentValuesCmd.h"
 #include "command/type/CreateDirCmd.h"
 #include "command/type/CreateEntityCmd.h"
@@ -32,9 +36,11 @@
 #include "command/type/RemoveComponentCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "command/type/WriteFilesCmd.h"
+#include "io/AtomicFile.h"
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "Stream.h"
+#include "reload/HotReloadService.h"
 #include "diag/HangWatchdog.h"
 #include "pose/HumanoidMapIO.h"
 #include "pose/PoseRigProvider.h"
@@ -163,6 +169,82 @@ namespace {
             both.push_back(std::make_unique<WriteFilesCmd>(std::vector<WriteFilesCmd::Item>{{file, "after"}}, nullptr));
             ASSERT_TRUE(history()->addCommandNoMerge(new CommandGroup(std::move(both), "Batch", false)));
         }
+    };
+
+    // Retarget References (#1713) on a closed scene, prefab and material naming one texture
+    class RetargetedFilesTest : public SkippedStepTests {
+    protected:
+        static constexpr const char* SCENE = "Closed.scene";
+        static constexpr const char* PREFAB = "prefabs/Closed.prefab";
+        static constexpr const char* MATERIAL = "assets/Closed.material";
+        const std::vector<std::string> owners{SCENE, PREFAB, MATERIAL};
+        std::map<std::string, std::string> before, after;     // the files' bytes around the step
+        std::vector<AssetRefTarget> targets;
+
+        void SetUp() override {
+            ASSERT_NO_FATAL_FAILURE(SkippedStepTests::SetUp());
+            for (const char* name : {"old", "new", "theirs"}) put(std::string("assets/textures/") + name + ".png", name);
+            const std::string mask = "{textureType: 2D, source: path, path: textures/old.png}";
+            const std::string lamp = "  - type: Entity\n    entity: 1001\n    name: Lamp\n    components:\n      transform:\n"
+                                     "        position: [0, 0, 0]\n      light:\n        spotMask: " + mask + "\n";
+            before[SCENE] = "guid: c0c0c0c0c0c0c0c0c0c0c0c0c0c00001\nid: 7\nname: Closed\nscene:\n  backgroundColor: [0, 0, 0, 1]\n"
+                            "sceneType: scene_3d\nentities:\n" + lamp;
+            before[PREFAB] = "type: Prefab\nversion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Prefab)) +
+                             "\nguid: c0c0c0c0c0c0c0c0c0c0c0c0c0c00002\nnextEntity: 1010\nroot: 1001\nmembers:\n" + lamp;
+            before[MATERIAL] = "guid: c0c0c0c0c0c0c0c0c0c0c0c0c0c00003\nname: Closed\nbaseColorTexture: " + mask + "\n";
+            for (const auto& [owner, bytes] : before) put(owner, bytes);
+            project->refreshAssetDatabase(true);
+            for (const std::string& owner : owners) {
+                before[owner] = text(owner);
+                addTargets(owner);
+            }
+            ASSERT_EQ(targets.size(), owners.size());
+        }
+        void TearDown() override {
+            io::setAtomicFileFaultInjector(nullptr);
+            SkippedStepTests::TearDown();
+        }
+
+        std::string text(const std::string& relative) { return dir.read(dir.path() / relative); }
+        void put(const std::string& relative, const std::string& bytes) { dir.write(dir.path() / relative, bytes); }
+        CommandHistory* files() { return project->getProjectCommandHistory(); }
+        void addTargets(const std::string& owner) {
+            const AssetRefEmitter emit = [&](const AssetRefFound& found) {
+                if (found.ref.path == "textures/old.png") targets.push_back({owner, found.site.locator(found.scope), found.site.ordinal});
+            };
+            const YAML::Node root = YAML::Load(before[owner]);
+            if (owner == MATERIAL) AssetRefSchema::extractMaterialFileRefs(root, emit);
+            else AssetRefSchema::extractDocumentRefs(root, owner == PREFAB, emit);
+        }
+        bool retarget(std::string* error = nullptr) {
+            const std::string to = "assets/textures/new.png";
+            auto report = std::make_shared<AssetRefCmdReport>();
+            const bool done = files()->addCommandNoMerge(new RetargetAssetRefsCmd(project.get(), targets, AssetRef(to, project->getAssetDatabase().getAssetGuid(to)), report));
+            if (error) *error = report->error;
+            for (const std::string& owner : owners) after[owner] = text(owner);
+            return done;
+        }
+        static bool names(const std::string& bytes, const char* texture) { return bytes.find(std::string("textures/") + texture + ".png") != std::string::npos; }
+        static std::string renamed(std::string bytes) {
+            const size_t at = bytes.find("Lamp") == std::string::npos ? bytes.find("Closed") : bytes.find("Lamp");
+            return bytes.replace(at, 4, "Their");
+        }
+        // Another program's change of the file, `count` times, each between the editor's read and its write
+        void changeWhileItIsWritten(const std::string& owner, int count) {
+            io::setAtomicFileFaultInjector([this, owner, count](std::string_view step, const fs::path& path) mutable {
+                if (step == "write" && count > 0 && path.filename().string().find(fs::path(owner).filename().string()) != std::string::npos) {
+                    count--;
+                    std::ofstream(dir.path() / owner, std::ios::binary | std::ios::app) << "theirs" << count << ": 1\n";
+                }
+                return std::error_code();
+            });
+        }
+        // the closed scene, opened
+        SceneProject* openClosed() {
+            project->loadScene(fs::path(SCENE), false, true, true);
+            return project->getScene(project->findSceneByPath(SCENE));
+        }
+        static std::string maskOf(EntityRegistry* registry) { return registry->getComponent<LightComponent>(1001).spotMask.getPath(); }
     };
 
     // the suites the spec names (AC14, AC13), on the same loaded project
@@ -840,6 +922,167 @@ TEST_F(SkippedStepTests, AVariantMadeAndChangedSinceIsAskedAbout) {
     dir.write(prefab, theirs);
     EXPECT_FALSE(files->undo());
     EXPECT_EQ(dir.read(prefab), theirs);
+}
+
+TEST_F(RetargetedFilesTest, AnUndoGivesTheFilesBackAndARedoTheEdit) {
+    ASSERT_TRUE(retarget());
+    for (const std::string& owner : owners) EXPECT_TRUE(names(after[owner], "new")) << after[owner];
+    for (int i = 0; i < 2; i++) {
+        ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+        for (const std::string& owner : owners) EXPECT_EQ(text(owner), before[owner]);
+        ASSERT_TRUE(files()->redo()) << files()->lastRefusal();
+        for (const std::string& owner : owners) EXPECT_EQ(text(owner), after[owner]);
+    }
+    EXPECT_EQ(questions.size(), 0u);
+}
+
+// One of the files changed since: an agent's undo names it and touches none, the user is asked
+TEST_F(RetargetedFilesTest, AFileChangedSinceIsAskedAbout) {
+    for (const std::string& owner : owners) {
+        SCOPED_TRACE(owner);
+        ASSERT_TRUE(retarget());
+        const std::string theirs = renamed(after[owner]);
+        put(owner, theirs);
+        EXPECT_FALSE(files()->undo());
+        EXPECT_NE(files()->lastRefusal().find(fs::path(owner).filename().string()), std::string::npos) << files()->lastRefusal();
+        for (const std::string& other : owners) EXPECT_EQ(text(other), other == owner ? theirs : after[other]);
+
+        questions.clear();
+        ASSERT_TRUE(UndoPrompt::undo(sceneId));
+        ASSERT_EQ(questions.size(), 1u);
+        questions[0].onAnyway();
+        for (const std::string& other : owners) EXPECT_EQ(text(other), before[other]);
+    }
+}
+
+// Skip This Step: a step of closed files leaves the history; one that edited an open scene too takes that
+// part back
+TEST_F(RetargetedFilesTest, ASkippedStepLeavesTheFiles) {
+    ASSERT_TRUE(retarget());
+    const std::string theirs = renamed(after[PREFAB]);
+    put(PREFAB, theirs);
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    ASSERT_TRUE(questions[0].onSkip);
+    questions[0].onSkip();
+    EXPECT_FALSE(files()->canUndo());
+    for (const std::string& owner : owners) EXPECT_EQ(text(owner), owner == PREFAB ? theirs : after[owner]);
+
+    for (const auto& [owner, bytes] : before) put(owner, bytes);
+    project->refreshAssetDatabase(true);
+    SceneProject* open = openClosed();
+    ASSERT_TRUE(open && open->scene);
+    ASSERT_TRUE(retarget());
+    EXPECT_EQ(maskOf(open->scene), "textures/new.png");
+    EXPECT_EQ(text(SCENE), before[SCENE]);
+    put(PREFAB, renamed(after[PREFAB]));
+    questions.clear();
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    questions[0].onSkip();
+    EXPECT_EQ(maskOf(open->scene), "textures/old.png");
+    EXPECT_EQ(text(PREFAB), renamed(after[PREFAB]));
+    EXPECT_EQ(text(MATERIAL), after[MATERIAL]);
+}
+
+// A redo edits the files as they are now: it asks only when an edited field holds another value
+TEST_F(RetargetedFilesTest, ARedoKeepsWhatChangedSince) {
+    ASSERT_TRUE(retarget());
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    for (const std::string& owner : owners) put(owner, renamed(before[owner]));
+    ASSERT_TRUE(files()->redo()) << files()->lastRefusal();
+    for (const std::string& owner : owners) {
+        EXPECT_NE(text(owner).find("Their"), std::string::npos) << text(owner);
+        EXPECT_TRUE(names(text(owner), "new")) << text(owner);
+    }
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    for (const std::string& owner : owners) {
+        EXPECT_EQ(text(owner), renamed(before[owner]));
+        std::string theirs = before[owner];
+        put(owner, theirs.replace(theirs.find("old.png"), 7, "theirs.png"));
+        EXPECT_FALSE(files()->redo());
+        EXPECT_EQ(text(owner), theirs);
+        put(owner, before[owner]);
+    }
+    EXPECT_TRUE(files()->redo()) << files()->lastRefusal();
+}
+
+TEST_F(RetargetedFilesTest, AFileDeletedSinceStaysDeletedAndAMovedOneIsFollowed) {
+    ASSERT_TRUE(retarget());
+    fs::remove(dir.path() / MATERIAL);
+    fs::rename(dir.path() / SCENE, dir.path() / "Moved.scene");
+    project->refreshAssetDatabase(true);
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    EXPECT_FALSE(fs::exists(dir.path() / MATERIAL));
+    EXPECT_FALSE(fs::exists(dir.path() / SCENE)) << "a second scene with the same GUID";
+    EXPECT_EQ(text("Moved.scene"), before[SCENE]);
+    EXPECT_EQ(text(PREFAB), before[PREFAB]);
+}
+
+// Opened since the step: the scene keeps what it holds and offers its file, the prefab is read again
+TEST_F(RetargetedFilesTest, AFileOpenedSinceIsOffered) {
+    ASSERT_TRUE(retarget());
+    SceneProject* open = openClosed();
+    ASSERT_TRUE(open && open->scene);
+    ASSERT_NE(project->loadPrefabAsset(PREFAB), nullptr);
+    EXPECT_EQ(maskOf(open->scene), "textures/new.png");
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    EXPECT_EQ(text(SCENE), before[SCENE]);
+    EXPECT_EQ(maskOf(open->scene), "textures/new.png");
+    EXPECT_TRUE(HotReloadService::get().hasExternalChange(open->id));
+    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
+}
+
+// An open scene saved after the step holds, after the undo, what its file does not
+TEST_F(RetargetedFilesTest, ASceneSavedSinceIsModifiedAfterTheUndo) {
+    SceneProject* open = openClosed();
+    ASSERT_TRUE(open && open->scene);
+    const uint32_t id = open->id;
+    ASSERT_TRUE(retarget());
+    std::string error;
+    ASSERT_TRUE(project->saveSceneNow(id, {}, &error)) << error;
+    ASSERT_TRUE(names(text(SCENE), "new"));
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    open = project->getScene(id);
+    EXPECT_EQ(maskOf(open->scene), "textures/old.png");
+    EXPECT_TRUE(open->isModified);
+}
+
+// A change that comes between the read and the write of a file is read too; one that never stops leaves
+// every file of the step as it was, and the step says which file
+TEST_F(RetargetedFilesTest, AFileChangedWhileItIsEditedIsReadAgain) {
+    changeWhileItIsWritten(PREFAB, 1);
+    std::string error;
+    ASSERT_TRUE(retarget(&error)) << error;
+    EXPECT_NE(after[PREFAB].find("theirs0"), std::string::npos) << after[PREFAB];
+    EXPECT_TRUE(names(after[PREFAB], "new")) << after[PREFAB];
+    ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
+    EXPECT_EQ(text(PREFAB), before[PREFAB] + "theirs0: 1\n");
+
+    changeWhileItIsWritten(PREFAB, 100);
+    EXPECT_FALSE(retarget(&error));
+    EXPECT_NE(error.find("Closed.prefab"), std::string::npos) << error;
+    EXPECT_TRUE(names(after[PREFAB], "old")) << after[PREFAB];
+    EXPECT_EQ(after[SCENE], before[SCENE]);
+    EXPECT_EQ(after[MATERIAL], before[MATERIAL]);
+}
+
+TEST_F(RetargetedFilesTest, MigrateReferencesReadsAFileThatChangesAgain) {
+    changeWhileItIsWritten(PREFAB, 1);
+    std::string error;
+    bool written = false;
+    ASSERT_TRUE(AssetRefEditor::migrateFile(*project, PREFAB, written, error)) << error;
+    EXPECT_TRUE(written);
+    const std::string guid = project->getAssetDatabase().getAssetGuid("assets/textures/old.png").str();
+    EXPECT_NE(text(PREFAB).find(guid), std::string::npos) << text(PREFAB);
+    EXPECT_NE(text(PREFAB).find("theirs0"), std::string::npos) << text(PREFAB);
+    ASSERT_TRUE(AssetRefEditor::migrateFile(*project, PREFAB, written, error)) << error;
+    EXPECT_FALSE(written) << "nothing left to migrate";
+
+    changeWhileItIsWritten(MATERIAL, 100);
+    EXPECT_FALSE(AssetRefEditor::migrateFile(*project, MATERIAL, written, error));
+    EXPECT_NE(error.find("Closed.material"), std::string::npos) << error;
+    EXPECT_EQ(text(MATERIAL).find(guid), std::string::npos) << text(MATERIAL);
 }
 
 TEST_F(UndoProjectTest, AnImportSettingChangedSinceIsNotWrittenOver) {
