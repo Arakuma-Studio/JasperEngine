@@ -1896,12 +1896,15 @@ def unit_job_names(unit_run: dict, split: bool = True) -> list[str]:
 
 def htmlui_jobs(flt: str, split: bool = True) -> list[dict]:
     """The htmlui lane's matrix (shard: tools/build.sh HTMLUI_SHARD): the tests but the performance ones, and
-    those in two halves, side by side when the filter ("": every test) holds both HTMLUI_PERF_SUITES;
-    else, and on a push, one job."""
+    those in two halves, side by side when the filter ("": every test) holds both HTMLUI_PERF_SUITES (only the
+    halves when it holds nothing else); else, and on a push, one job."""
     planned = flt.split(":")
     if not split or (flt and not all(f"{s}.*" in planned for s in HTMLUI_PERF_SUITES)):
         return [{"job": "htmlui", "shard": ""}]
-    return [{"job": f"htmlui-{k}", "shard": shard} for k, shard in enumerate(("tests", "perf-1/2", "perf-2/2"), 1)]
+    shards = ["perf-1/2", "perf-2/2"]
+    if any("Perf" not in p for p in planned):  # the script's *Perf*.*: else the tests' job would have no test
+        shards.insert(0, "tests")
+    return [{"job": f"htmlui-{k}", "shard": shard} for k, shard in enumerate(shards, 1)]
 
 
 def htmlui_job_names(run: bool, flt: str, split: bool = True) -> list[str]:

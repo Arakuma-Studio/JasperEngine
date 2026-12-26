@@ -893,6 +893,9 @@ class Rules(unittest.TestCase):
         for flt in ("", ":".join(["Foo.*:*/Foo.*:Foo/*.*", *perf])):
             self.assertEqual(pl.htmlui_jobs(flt), split, flt)
             self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui-1", "htmlui-2", "htmlui-3"])
+        # a pull request of those suites alone: no job for the other tests, which would have none and fail
+        for flt in (":".join(perf), ":".join([*perf, "FooPerf.*:*/FooPerf.*:FooPerf/*.*"])):
+            self.assertEqual(pl.htmlui_jobs(flt), [{"job": "htmlui-1", "shard": "perf-1/2"}, {"job": "htmlui-2", "shard": "perf-2/2"}], flt)
         # else one job, so no job is left without a test (Check fails one); a push builds in one
         for flt in ("Foo.*:*/Foo.*:Foo/*.*", perf[0], f"Foo.*:{perf[1]}"):
             self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui"], flt)
