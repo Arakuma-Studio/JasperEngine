@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
@@ -530,6 +531,139 @@ TEST_F(CommandHistoryTest, ClearEndsThePlaySessionAndDeletesTheRedoTail){
     EXPECT_TRUE(history->canUndo());
     history->undo();
     EXPECT_FALSE(history->canUndo());
+}
+
+// Steps dropped from inside an operation, before and after the marks its callers hold
+class CommandHistoryDropTest : public CommandHistoryTest{
+protected:
+    size_t dropOld(){
+        return history->dropSteps([](Command& command){ return command.describe().rfind("old", 0) == 0; });
+    }
+    void undoAll(){
+        journal.clear();
+        while (history->canUndo() && history->undo()) {}
+    }
+};
+
+TEST_F(CommandHistoryDropTest, MarksHoldWhenStepsBeforeThemAreDropped){
+    add("a");
+    add("old1");
+    add("old2");
+    add("old3");
+    const size_t outer = history->mark();
+    add("old4");
+    const size_t mark = history->mark();
+    EXPECT_EQ(dropOld(), 4u);
+    add("trees", true);
+    add("heights");
+    EXPECT_EQ(history->stepsSince(mark), 2u);
+    ASSERT_TRUE(history->groupSince(mark, "Bake"));
+    EXPECT_EQ(history->stepsSince(mark), 1u);
+    // the batch's own group, which held one of the dropped steps too
+    add("b");
+    ASSERT_TRUE(history->groupSince(outer, "Batch"));
+    EXPECT_EQ(history->appliedCount(), 2u);
+    journal.clear();
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(journal.str(), "-b -heights -trees");
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(journal.str(), "-b -heights -trees -a");
+    EXPECT_FALSE(history->canUndo());
+    // redone as they were
+    ASSERT_TRUE(history->redo());
+    ASSERT_TRUE(history->redo());
+    EXPECT_FALSE(history->canRedo());
+}
+
+// A failed operation undoes back to its mark and no further
+TEST_F(CommandHistoryDropTest, ARollbackEndsAtItsMark){
+    const auto rollback = [this](size_t mark){
+        journal.clear();
+        while (history->position() > mark && history->canUndo() && history->undo()) {}
+        return journal.str();
+    };
+    add("a");
+    add("old1");
+    add("old2");
+    const size_t mark = history->mark();
+    dropOld();
+    EXPECT_EQ(rollback(mark), "") << "nothing was done after the mark";
+    add("x");
+    add("y");
+    EXPECT_EQ(rollback(mark), "-y -x");
+    // the undone steps' places are taken again
+    add("z");
+    EXPECT_EQ(rollback(mark), "-z");
+
+    // the operation's own steps can be the ones that go, the newest one too
+    const size_t next = history->mark();
+    add("old3");
+    dropOld();
+    EXPECT_EQ(rollback(next), "") << "a step from before the mark was undone";
+    add("old4");
+    add("w");
+    add("old5");
+    dropOld();
+    EXPECT_EQ(rollback(next), "-w");
+    undoAll();
+    EXPECT_EQ(journal.str(), "-a");
+}
+
+TEST_F(CommandHistoryDropTest, AStepAfterAMarkStaysApartWhenTheOneBeforeItGoes){
+    add("a", true);
+    add("old1");
+    const size_t mark = history->mark();
+    dropOld();
+    add("b", true);
+    EXPECT_EQ(history->appliedCount(), 2u) << "merged into a step from before the mark";
+    EXPECT_EQ(history->stepsSince(mark), 1u);
+}
+
+// A drag, a play session and what they set aside, with steps dropped while they are open
+TEST_F(CommandHistoryDropTest, ADragAndPlayKeepTheirStartAndTheirRedo){
+    add("a");
+    add("old1");
+    add("r");
+    add("old2");
+    ASSERT_TRUE(history->undo());
+    ASSERT_TRUE(history->undo());
+    {
+        InteractiveEdit drag = history->beginInteractive("Drag");
+        add("x");
+        EXPECT_EQ(dropOld(), 2u);
+        add("y");
+        journal.clear();
+        drag.cancel();
+        EXPECT_EQ(journal.str(), "-y -x ~y ~x");
+    }
+    EXPECT_EQ(history->appliedCount(), 1u);
+    ASSERT_NE(history->nextRedo(), nullptr);
+    EXPECT_EQ(history->nextRedo()->name(), "r");
+
+    add("old3");
+    history->beginPlaySession();
+    dropOld();
+    EXPECT_FALSE(history->canUndo()) << "an edit-time step is offered in Play";
+    add("p");
+    EXPECT_EQ(history->getPlayFloorIndex(), 1u);
+    ASSERT_TRUE(history->undo());
+    EXPECT_FALSE(history->canUndo());
+    history->endPlaySession(true);
+    undoAll();
+    EXPECT_EQ(journal.str(), "-a");
+}
+
+// A model reloaded while an operation is open goes before the operation's steps
+TEST_F(CommandHistoryDropTest, AnInsertedStepGoesAfterDroppedOnes){
+    add("a");
+    add("old1");
+    dropOld();
+    ASSERT_TRUE(history->insertCommand(make("in")));
+    const size_t mark = history->mark();
+    add("b");
+    EXPECT_EQ(history->stepsSince(mark), 1u);
+    undoAll();
+    EXPECT_EQ(journal.str(), "-b -in -a");
 }
 
 }  // namespace CommandHistoryTest_cpp

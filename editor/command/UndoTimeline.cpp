@@ -311,7 +311,7 @@ std::vector<editor::UndoTimeline::EntryView> editor::UndoTimeline::entries(uint3
     if (scene){
         const std::vector<const UndoEntry*> list = scene->entries();
         const size_t applied = scene->appliedCount();
-        const size_t floor = scene->isInPlaySession() ? scene->getPlayFloor() - scene->getTrimmedCount() : 0;
+        const size_t floor = scene->getPlayFloorIndex();
         result.reserve(list.size());
         for (size_t i = 0; i < list.size(); i++){
             if (!includeSelection && list[i]->info.selectionOnly) continue;
