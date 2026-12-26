@@ -13,11 +13,11 @@
 // (see exceptions(); gold and box-plate pass on some devices); every other look must pass, and a
 // listed look that passes is reported so the list shrinks. The softbox and photo looks light with
 // the editor's bundled HDRIs (SoftboxLooksLightWithTheirHdri: red control, the studio stand-in).
-// Red control, on every fifth look (8): Punch replaced by Neutral fails 4 of them or more.
+// Red control: Punch replaced by Neutral fails 20 looks or more.
 // The tone guard: the mean luminance of the pixels both cover within 16/255 of the reference's
 // (a broken material, environment or exposure path, as kin-gin's black face was before the
 // gradient overrode the colour), but the listed looks (toneExceptions()). Red control: half the
-// exposure puts 6 of the same 8 or more out of the band.
+// exposure puts 30 looks or more out of the band.
 
 #include "titleart/render/TitleRenderTestSupport.h"
 
@@ -91,10 +91,6 @@ namespace {
 
     // the overall tone: the mean sRGB luminance (0-255) of the pixels both images cover
     constexpr double TONE_BAND = 16.0;
-
-    // the red controls test the metric, not the looks: every fifth of the sorted looks (gem, metal,
-    // lacquer and pale ones among the 8) shows whether it still tells a wrong render from a right one
-    constexpr size_t RED_CONTROL_STRIDE = 5;
 
     struct Parity {
         int dw = 0, dh = 0;
@@ -365,10 +361,9 @@ TEST_F(Title3DParityGpuSlow, PachislopLooks) {
     }
     std::sort(files.begin(), files.end());
     ASSERT_EQ(files.size(), 40u);
-    int passed = 0, controls = 0, neutralFailed = 0, darkToneOff = 0;
+    int passed = 0, neutralFailed = 0, darkToneOff = 0;
     std::set<std::string> failing, toneOff;
-    for (size_t i = 0; i < files.size(); i++) {
-        const auto& file = files[i];
+    for (const auto& file : files) {
         std::ifstream in(file);
         const Json look = Json::parse(in, nullptr, false);
         ASSERT_TRUE(look.is_object()) << file;
@@ -400,14 +395,12 @@ TEST_F(Title3DParityGpuSlow, PachislopLooks) {
             if (trimmed.width > 0) jasperengine::test::writePng(actual.string(), trimmed.rgba, trimmed.width, trimmed.height);
         }
         // the red controls
-        if (i % RED_CONTROL_STRIDE != 0) continue;
-        controls++;
         std::vector<std::string> ignored;
         if (!compareLook(ref, renderLook(look, Variant::Neutral, ignored)).pass()) neutralFailed++;
         if (!compareLook(ref, renderLook(look, Variant::HalfExposure, ignored)).toneOk()) darkToneOff++;
     }
-    std::printf("[parity3d] %d of %zu looks pass, %zu off in tone; of %d red controls, Neutral for Punch fails %d and half the exposure puts %d off in tone\n",
-                passed, files.size(), toneOff.size(), controls, neutralFailed, darkToneOff);
+    std::printf("[parity3d] %d of %zu looks pass, %zu off in tone; Neutral for Punch fails %d; half the exposure puts %d off in tone\n", passed,
+                files.size(), toneOff.size(), neutralFailed, darkToneOff);
     for (const std::string& id : failing) {
         EXPECT_TRUE(exceptions().count(id)) << id << " fails and has no recorded cause";
     }
@@ -415,7 +408,7 @@ TEST_F(Title3DParityGpuSlow, PachislopLooks) {
         if (deviceDependent().count(id)) continue;
         EXPECT_TRUE(failing.count(id)) << id << " passes now: take it off the exceptions (" << cause << ")";
     }
-    EXPECT_GE(neutralFailed, 4) << "the metric tells Punch from Neutral";
+    EXPECT_GE(neutralFailed, 20) << "the metric tells Punch from Neutral";
     // the tone guard: every look within TONE_BAND of its reference's tone but those listed
     for (const std::string& id : toneOff) {
         EXPECT_TRUE(toneExceptions().count(id) || toneDeviceDependent().count(id))
@@ -425,7 +418,7 @@ TEST_F(Title3DParityGpuSlow, PachislopLooks) {
         if (toneDeviceDependent().count(id)) continue;
         EXPECT_TRUE(toneOff.count(id)) << id << "'s tone is within the band now: take it off (" << cause << ")";
     }
-    EXPECT_GE(darkToneOff, 6) << "the tone guard sees a look one stop too dark";
+    EXPECT_GE(darkToneOff, 30) << "the tone guard sees a look one stop too dark";
 }
 
 TEST_F(Title3DParityGpu, SoftboxLooksLightWithTheirHdri) {

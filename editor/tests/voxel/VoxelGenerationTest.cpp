@@ -56,6 +56,17 @@ namespace {
 
     class VoxelGenerate : public VoxelSceneTest {
     protected:
+        // The poll that finishes the task. A wake does not say whose it is: the file watcher asks for one too
+        // when it sees the volume's new file, and a poll taken then finds the worker still running
+        static bool pollUntilFinished(VoxelGenerationTask& task, VoxelGenerateResult& result) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+            while (!task.poll(result)) {
+                if (std::chrono::steady_clock::now() > deadline) return false;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return true;
+        }
+
         // Generates on the fixture's volume, saves it, and reads the file back as a new asset
         std::shared_ptr<VoxelAsset> generateAndReopen(const VoxelGenerateRequest& request, uint64_t& generated) {
             VoxelGenerateResult result;
@@ -148,7 +159,7 @@ TEST_F(VoxelGenerate, FinishedTaskWakesAnIdleEditor) {
     ASSERT_TRUE(host.waitForTask());
     host.processMainThreadTasks();
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(pollUntilFinished(task, result));
     EXPECT_TRUE(result.ok) << result.error;
 }
 
@@ -177,7 +188,7 @@ TEST_F(VoxelGenerate, CancelBeforeThePollAppliesNothing) {
     const bool ended = host.waitForTask();
     task.cancel();
     VoxelGenerateResult result;
-    const bool finished = task.poll(result);
+    const bool finished = pollUntilFinished(task, result);
     setEditorHost(&previous);
 
     ASSERT_TRUE(ended) << "the worker never asked for the poll that finishes it";
@@ -212,7 +223,7 @@ TEST_F(VoxelGenerate, CancelAfterThePollKeepsItsUndoStep) {
     ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
     const bool ended = host.waitForTask();
     VoxelGenerateResult result;
-    const bool finished = task.poll(result);
+    const bool finished = pollUntilFinished(task, result);
     task.cancel();
     setEditorHost(&previous);
 
@@ -251,7 +262,7 @@ TEST_F(VoxelGenerate, StepsGoWhenTheFileIsReadAgain) {
     ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
     ASSERT_TRUE(host.waitForTask());
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(pollUntilFinished(task, result));
     ASSERT_TRUE(result.ok) << result.error;
     ASSERT_EQ(history->entries().size(), 1u);
     ASSERT_TRUE(saveVoxelAsset(*asset, &error)) << error;
@@ -318,7 +329,7 @@ TEST_F(VoxelGenerate, JumpOverApplyToVoxelSize) {
     ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
     ASSERT_TRUE(host.waitForTask());
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(pollUntilFinished(task, result));
     ASSERT_TRUE(result.ok) << result.error;
     states.push_back(content());
     sceneProject->scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
@@ -365,7 +376,7 @@ TEST_F(VoxelGenerate, FileReadAgainWhileItRunsAppliesNothing) {
     const uint64_t read = hash();
     ASSERT_TRUE(host.waitForTask());
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(pollUntilFinished(task, result));
     EXPECT_FALSE(result.ok) << "it says it generated what the volume does not show";
     EXPECT_EQ(result.error, "volume_changed");
     EXPECT_TRUE(history->entries().empty());

@@ -288,9 +288,8 @@ async def test_stinger(ed: Editor):
     ed.check_eq(len(warned), 1, f"one warning: {warned}")
 
 
-# AC5 (R13, R14): 4 s at 120 bpm, 4/4: 8 beats in order with bars 1-2, each in the frame whose mix holds it;
-# getMusicPosition agrees with the grid; get_play_state shows the music. Two bars show the order and the step to
-# the next bar through Lua; MusicPlayerTest.BeatsAreCalledBackInTheFrameThatMixesThem checks four
+# AC5 (R13, R14): 8 s at 120 bpm, 4/4: 16 beats in order with bars 1-4, each in the frame whose mix holds it;
+# getMusicPosition agrees with the grid; get_play_state shows the music
 async def test_callbacks(ed: Editor):
     scene = await scene_with(ed, "Beats", """    if f == 1 then
         Audio.playMusic("music/game.wav", { group = "Master" })
@@ -307,12 +306,12 @@ async def test_callbacks(ed: Editor):
         state = await ed.call("get_play_state")
         music = state["audio"]["music"]
         ed.check_eq((music["track"], music["section"], music["bpm"]), ("music/game.wav", 1, 120), f"{music}")
-    session = await capture(ed, scene, 180, during)
+    session = await capture(ed, scene, 420, during)
     section = music_lines(session, "section")[0]
     marks = [l for l in lines_of(session, "marker")]
     beats = [m for m in marks if m["label"].startswith("beat ")]
-    ed.check_eq([m["label"] for m in beats[:8]], [f"beat {k // 4 + 1} {k % 4 + 1}" for k in range(8)], "8 beats in order over the 4 s")
-    ed.check(len(beats) == 8 or beats[8]["label"] == "beat 3 1", f"the grid goes on into the third bar: {beats[8:]}")
+    ed.check_eq([m["label"] for m in beats[:16]], [f"beat {k // 4 + 1} {k % 4 + 1}" for k in range(16)], "16 beats in order over the 8 s")
+    ed.check(len(beats) == 16 or beats[16]["label"] == "beat 5 1", f"the grid goes on across the loop: {beats[16:]}")
     grid = ref.beat_frames(120.0, 0, 0, RATE, 8 * RATE)
     for mark, frame in zip(beats, grid):
         sample = section["starts_at_sample"] + frame
