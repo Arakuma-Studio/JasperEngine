@@ -382,7 +382,10 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
   - **Output Resolution**: Match Game View, 480p, 720p, 1080p, 1440p, 2160p or Custom W×H.
     Width and height are 16 … 8192 and ≤ the device max texture size. Movie output must have even
     dimensions; the UI rounds to even.
-  - **Frame Rate**: 24, 25, 30, 50, 60 or Custom (1 … 240). The rate is always constant.
+  - **Frame Rate**: 24, 25, 30, 50, 60 or Custom (1 … 240, … 3840 for an Image Sequence). The rate is
+    always constant.
+  - **Sub-Frame Samples** (1 … 256, default 1), **Shutter** (0.01 … 1, default 0.5) and **Sub-Pixel
+    Jitter** (R27b).
   - **Recording Mode**: Manual, Single Frame (n), Frame Interval [a,b] or Time Interval [s0,s1] s.
     Frame 0 is the first game frame after Play starts.
   - **Exit Play Mode** when done (checkbox).
@@ -419,6 +422,16 @@ The curve maths and graph references (`Mathematics/Curve.h`, `AnimationClip.h:34
   - Every editor frame renders exactly one game frame. On-demand redraw is suspended.
   - The Game view renders into a framebuffer of exactly the output resolution. A new
     `GameWindow::setRenderSizeOverride(w,h)` makes the Game view show it scaled to fit.
+- **R27b** Sub-frames (#1469). With N samples the fixed step is 1/(fps·N), and frame k is game frames
+  k·N … k·N+N−1. fps·N ≤ 61440.
+  - The first `round(N·shutter)` of them (at least one) are read back, decoded and added to one RGBA32F
+    image (`FrameAccumulator`); the last of those writes the average, in the format of a plain frame. The
+    rest only run. Each one read waits for its loads as a plain frame does (docs/specs/S62-recorder-integrity.md).
+  - `RenderSystem::setProjectionJitter` moves the main scene's camera by the Halton points (2, 3) less
+    their mean, the same ones each frame.
+  - The audio of frame k is written at its last game frame, so its count is R29's.
+  - One sample takes none of these paths. `start_frame`, `frames`, progress and file numbers count the
+    frames written. `record_game` refuses `samples` with `input`: a replay is one game frame per frame.
 - **R28** Capture pipeline:
   - After the game frame renders, the main thread reads the Game framebuffer back (RGBA8, as shown).
   - It pushes the frame into a bounded queue of 8 frames. When the queue is full, the main thread
@@ -668,6 +681,7 @@ and `using AnimationCurve = Curve;`. `MinMaxCurve` must have
 | AC20 | Recent list migrates from the old string list; cap 30; pinned survive | gtest `editor/tests/settings/RecentProjects.*` |
 | AC21 | `record_game frames=90 fps=30 format=png 640x360` writes exactly 90 PNGs of 640×360, sidecar says 90, frame k corresponds to game time k/30 (scene script logs `Engine.getGameFrames`) | MCP `test_recorder.py::test_png_sequence` |
 | AC21b | `record_game format=exr` writes RGB half ZIP files where an unlit (6, 1.5, 0.25) material reads those values ± 1 % under ACES and exposure -1; order-independent transparency and volumetric fog keep values over 1; a Fixed Resolution is refused; the Game view is graded again afterwards | MCP `test_recorder.py::test_exr_sequence` + gtest `PostColorGpu.FloatCapture*`, `LightingGpu.OrderIndependentKeepsHighlightsInTheFloatCapture`, `AtmosphereGpu.VolumetricFogKeepsHighlightsInTheFloatCapture`, `RecorderSettings.LinearExrFrame`, `RecorderSettings.QueueLimit` |
+| AC21c | A take with `samples` 8 and `shutter` 0.5 is, within 1/255, the linear average of the first 4 of each 8 frames of the same game recorded at 8 times the fps; the same for EXR; its sound is the plain take's; `jitter` smooths the edges of a still picture | MCP `test_recorder.py::test_sub_frames_average`, `test_movie_audio_matches_capture` + gtest `FrameAccumulator.*`, `RecorderSettings.SubFrames`, `PostColorGpu.ProjectionJitterMovesTheImage` |
 | AC22 | `format=mp4` with FFmpeg present: `ffprobe` reports h264, 90 frames, 30 fps, 640×360, BT.709; with `audio=true` an AAC stream of 3.0 s ± 1 audio frame; without FFmpeg the tool fails with the Preferences hint | MCP `test_recorder.py::test_mp4`, `test_mp4_audio`, `test_no_ffmpeg` (`JASPER_FFMPEG=/nonexistent`) |
 | AC23 | Two recordings of the same scene with fixed fps produce identical PNG bytes (deterministic) | MCP `test_recorder.py::test_deterministic` |
 | AC24 | Frame Interval [30,59] records 30 frames named frame_0030…0059; Exit Play Mode stops play | MCP `test_recorder.py::test_frame_interval` |

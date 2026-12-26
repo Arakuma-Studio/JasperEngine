@@ -3216,6 +3216,9 @@ namespace jasperengine{
 		// the target of the float scene capture (made or resized)
 		bool ensureFloatScene(unsigned int width, unsigned int height);
 		static bool floatSceneCapture;
+		static Vector2 projectionJitter;
+		Entity jitteredCamera = NULL_ENTITY;   // the camera whose projection holds appliedJitter
+		Vector2 appliedJitter;
 		// binds the frame's blurred scene to a draw that reads it (includes/blurred_scene.glsl)
 		void applyBlurredScene(ObjectRender& render, const ShaderLibraryBindings& bindings);
 		// nearestSource: the source is a NEAREST target (fixed resolution): read through a linear
@@ -4710,6 +4713,10 @@ namespace jasperengine{
 		TextureRender* getFloatScene();
 		// what of this scene's view that image leaves out, by the settings in use
 		std::vector<std::string> getFloatSceneLeftOut() const;
+
+		// The main scene's camera draws its image moved by this much of the view (clip space: 2 is the
+		// whole width, y up), as the sub-frames of a take do (the editor's Recorder). Zero: as it is
+		static void setProjectionJitter(const Vector2& clipOffset);
 
 		// Dynamic resolution (S13, PostProcessingSettings::dynamicResolution*): the render scale
 		// the post-processed main camera draws at (the controller's while it runs, the pinned

@@ -259,15 +259,15 @@ async def test_estimate_and_report(ed: Editor):
     ed.check_eq(len(stored["kinds"]["record_game:png"]), 1, f"the completion replaced the corrupt history: {stored}")
 
     # fps and width past the Recorder's limits: clamped, and listed as fallbacks
-    started = await ed.call("record_game", frames=4, fps=500, format="png", width=8, height=180,
+    started = await ed.call("record_game", frames=4, fps=5000, format="png", width=8, height=180,
                             output=str(ed.scratch.root / "rec-clamped"), wait=False)
     ed.check_eq(started["estimate"]["basis"], "history", f"estimated from the last recording: {started['estimate']}")
     state = await finished_job(ed, started["job_id"])
     ed.check_eq(state["status"], "succeeded", f"{json.dumps(state)[:800]}")
     fallbacks = {f["step"]: f for f in state["result"]["report"]["fallbacks"]}
-    ed.check_eq((fallbacks.get("frame_rate", {}).get("from"), fallbacks.get("frame_rate", {}).get("to")), ("500", "240"), f"{fallbacks}")
+    ed.check_eq((fallbacks.get("frame_rate", {}).get("from"), fallbacks.get("frame_rate", {}).get("to")), ("5000", "3840"), f"{fallbacks}")
     ed.check_eq((fallbacks.get("resolution", {}).get("from"), fallbacks.get("resolution", {}).get("to")), ("8x180", "16x180"), f"{fallbacks}")
-    ed.check_eq((state["result"]["fps"], state["result"]["width"]), (240, 16), "what was recorded is what the fallbacks say")
+    ed.check_eq((state["result"]["fps"], state["result"]["width"]), (3840, 16), "what was recorded is what the fallbacks say")
 
 
 async def test_frame_interval(ed: Editor):
@@ -399,6 +399,20 @@ async def test_movie_audio_matches_capture():
         await ed.call("set_properties", scene=scene, entity="Source", values={"audiosource": {
             "filename": "sounds/tone.wav", "looping": True, "outputGroup": "Music", "state": "playing"}})
         await ed.call("save_scene", scene=scene)
+
+        # 7 sub-frames a frame, 228.57 audio frames each, and the same game at 7 times the rate
+        takes = []
+        for name, args in (("sub", {"frames": 15, "fps": 30, "samples": 7}), ("single", {"frames": 105, "fps": 210})):
+            movie = ed.scratch.root / f"rec-{name}.mov"
+            await record(ed, format="mov", width=64, height=64, output=str(movie), audio=True, **args)
+            pcm = movie.with_suffix(".pcm")
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(movie), "-f", "s16le", "-acodec", "copy", str(pcm)], check=True)
+            takes.append(array.array("h"))
+            takes[-1].frombytes(pcm.read_bytes())
+        ed.check_eq([len(take) // 2 for take in takes], [15 * 1600] * 2, "0.5 s of audio with sub-frames and without")
+        ed.check(max(takes[0]) > 0, "the tone is in it")
+        different = next((i for i in range(len(takes[0])) if takes[0][i] != takes[1][i]), -1)
+        ed.check_eq(different, -1, "sub-frames sound as the game they are of: nothing lost or doubled between them")
 
         movie = ed.scratch.root / "rec-capture.mov"
         await ed.call("record_game", frames=60, fps=30, format="mov", width=64, height=64, output=str(movie), audio=True, timeout_seconds=900)
@@ -777,6 +791,59 @@ async def test_exr_sequence(ed: Editor):
         ed.check(r.is_error and "MP4" in r.text, f"an encoder is a movie's: {r.text[:300]}")
     finally:
         await back_to(ed, s["scene"])
+
+
+# ---- sub-frames (#1469)
+
+async def test_sub_frames_average(ed: Editor):
+    s = await setup(ed)
+    # (8 canvas pixels, 2 of the take, from one sub-frame to the next)
+    await script_scene(ed, "Fast", MOVER.replace("Mover", "Fast").replace("SPEED_START", "100").replace("SPEED", "1920"))
+    size = {"width": 160, "height": 90}
+    # the sub-frames themselves: the same game at 8 times the rate
+    plain = await record(ed, frames=24, fps=240, format="png", output=str(ed.scratch.root / "rec-sub-plain"), **size)
+    blurred = await record(ed, frames=3, fps=30, samples=8, format="png", output=str(ed.scratch.root / "rec-sub"), **size)
+    ed.check_eq((blurred["frames"], blurred["fps"], blurred["samples"], blurred["shutter"]), (3, 30, 8, 0.5), f"{json.dumps(blurred)[:600]}")
+    ed.check_eq([Path(f).name for f in blurred["files"]], ["frame_0000.png", "frame_0001.png", "frame_0002.png"])
+    singles = [pngdiff.decode(Path(f).read_bytes())[2] for f in plain["files"]]
+    linear = [(v / 255) ** 2.2 for v in range(256)]
+    for k, file in enumerate(blurred["files"]):
+        average = pngdiff.decode(Path(file).read_bytes())[2]
+        inside = singles[8 * k:8 * k + 4]
+        wrong = partial = 0
+        for i in range(0, len(average), 4):
+            for c in range(3):
+                values = [frame[i + c] for frame in inside]
+                want = 255 * (sum(linear[v] for v in values) / 4) ** (1 / 2.2)
+                wrong += abs(average[i + c] - want) > 1
+                partial += len(set(values)) > 1
+        ed.check(partial > 0, f"frame {k}: the square moves while the shutter is open")
+        ed.check_eq(wrong, 0, f"frame {k} is the linear average of sub-frames {8 * k}-{8 * k + 3}")
+
+    # half floats the same way
+    plain = await record(ed, frames=2, fps=60, format="exr", output=str(ed.scratch.root / "rec-sub-exr-plain"), **size)
+    blurred = await record(ed, frames=1, fps=30, samples=2, shutter=1, format="exr", output=str(ed.scratch.root / "rec-sub-exr"), **size)
+    one, two = (read_exr(Path(f).read_bytes())[2] for f in plain["files"])
+    average = read_exr(Path(blurred["files"][0]).read_bytes())[2]
+    wrong = sum(abs(average[c][y][x] - (one[c][y][x] + two[c][y][x]) / 2) > 0.004 * max(1, average[c][y][x])
+                for c in "RGB" for y in range(90) for x in range(160))
+    ed.check_eq(wrong, 0, "an EXR of 2 sub-frames is their average")
+
+    # Sub-Pixel Jitter: the edges of a picture that does not move are smoothed
+    scene, _ = await script_scene(ed, "Still", "local Still = {}\nfunction Still:init()\n    GameObject(self.scene, self.entity).rotation = Quaternion(0, 0, 20)\nend\nreturn Still\n")
+    try:
+        args = {"frames": 1, "fps": 30, "format": "png", **size}
+        hard = await record(ed, samples=16, output=str(ed.scratch.root / "rec-hard"), **args)
+        soft = await record(ed, samples=16, jitter=True, output=str(ed.scratch.root / "rec-soft"), **args)
+        shades = [len({pixels[i:i + 3] for i in range(0, len(pixels), 4)}) for pixels in
+                  (bytes(pngdiff.decode(Path(take["files"][0]).read_bytes())[2]) for take in (hard, soft))]
+        ed.check(shades[1] >= shades[0] + 5, f"the jittered edge has the shades between: {shades[0]} colours, then {shades[1]}")
+    finally:
+        await back_to(ed, s["scene"])
+
+    for args, said in (({"samples": 256, "fps": 3840}, "sub-frames"), ({"shutter": 0.5}, "samples"), ({"jitter": True}, "samples")):
+        r = await ed.call_raw("record_game", {"frames": 1, "format": "png", "output": str(ed.scratch.root / "rec-refused"), **size, **args})
+        ed.check(r.is_error and said in r.text, f"{args} is refused: {r.text[:300]}")
 
 
 # ---- a shadow mask (#79)

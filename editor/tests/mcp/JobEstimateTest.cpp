@@ -43,6 +43,9 @@ TEST(JobEstimate, RecordModelGrowsWithFramesAndResolution) {
     EXPECT_NEAR(jobmodel::recordSeconds(0, 1920, 1080, false), 1.5, 1e-9);
     EXPECT_GT(jobmodel::recordSeconds(180, 640, 360, false), jobmodel::recordSeconds(90, 640, 360, false));
     EXPECT_GT(jobmodel::recordSeconds(90, 1920, 1080, false), jobmodel::recordSeconds(90, 640, 360, false));
+    // the 15 more game frames drawn for each one with 16 sub-frames
+    EXPECT_NEAR(jobmodel::recordSeconds(90, 640, 360, false, 16),
+                jobmodel::recordSeconds(90, 640, 360, false) + 90 * 15 * (0.01 + 640.0 * 360.0 * 0.5e-8), 1e-9);
     // a movie also pipes through FFmpeg and decodes once
     EXPECT_GT(jobmodel::recordSeconds(90, 1920, 1080, true), jobmodel::recordSeconds(90, 1920, 1080, false));
 }
