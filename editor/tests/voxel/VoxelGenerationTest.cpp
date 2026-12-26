@@ -70,6 +70,16 @@ namespace {
             VoxelAssets::forget(assetPath);
             return VoxelAssets::acquire(assetPath);
         }
+
+        // Polls after each wake until the generation is done: the volume's own background work (a remesh
+        // after a dig or a reload) wakes the editor through the same queue
+        bool waitUntilFinished(editor::test::QueuedEditorHost& host, VoxelGenerationTask& task, VoxelGenerateResult& result) {
+            while (!task.poll(result)) {
+                if (!host.waitForTask()) return false;
+                host.processMainThreadTasks();
+            }
+            return true;
+        }
     };
 
 }
@@ -249,9 +259,8 @@ TEST_F(VoxelGenerate, StepsGoWhenTheFileIsReadAgain) {
     request.seed = 3;
     std::string error;
     ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
-    ASSERT_TRUE(host.waitForTask());
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(waitUntilFinished(host, task, result));
     ASSERT_TRUE(result.ok) << result.error;
     ASSERT_EQ(history->entries().size(), 1u);
     ASSERT_TRUE(saveVoxelAsset(*asset, &error)) << error;
@@ -304,11 +313,12 @@ TEST_F(VoxelGenerate, JumpOverApplyToVoxelSize) {
         return history->addCommandNoMerge(new VoxelEditCmd(project.get(), sceneProject->id, owner, "Dig Sphere", edit(index)));
     };
 
+    editor::test::QueuedEditorHost host;
+    editor::test::HostScope scope(host);
     std::vector<std::string> states{content()};
     ASSERT_TRUE(dig(1));
     states.push_back(content());
-    editor::test::QueuedEditorHost host;
-    editor::test::HostScope scope(host);
+    ASSERT_TRUE(host.waitForTask()) << "the dig's remesh wakes the editor before the generation does";
     VoxelGenerationTask task;
     VoxelGenerateRequest request;
     request.source = "preset";
@@ -316,9 +326,8 @@ TEST_F(VoxelGenerate, JumpOverApplyToVoxelSize) {
     request.seed = 3;
     std::string error;
     ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
-    ASSERT_TRUE(host.waitForTask());
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(waitUntilFinished(host, task, result));
     ASSERT_TRUE(result.ok) << result.error;
     states.push_back(content());
     sceneProject->scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
@@ -363,9 +372,8 @@ TEST_F(VoxelGenerate, FileReadAgainWhileItRunsAppliesNothing) {
     asset = system->getAsset(owner);
     ASSERT_NE(asset, nullptr);
     const uint64_t read = hash();
-    ASSERT_TRUE(host.waitForTask());
     VoxelGenerateResult result;
-    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(waitUntilFinished(host, task, result));
     EXPECT_FALSE(result.ok) << "it says it generated what the volume does not show";
     EXPECT_EQ(result.error, "volume_changed");
     EXPECT_TRUE(history->entries().empty());
