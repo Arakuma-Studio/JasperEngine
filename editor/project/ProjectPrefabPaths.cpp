@@ -877,6 +877,17 @@ bool editor::Project::readPrefabIfChanged(const std::filesystem::path& filepath)
     return true;
 }
 
+void editor::Project::followPrefabFile(const std::filesystem::path& filepath) {
+    if (!prefabFileDiffers(filepath)) {
+        return;
+    }
+    if (getPrefab(filepath)->isModified || isAnyScenePlaying()) {
+        replacedPrefabs.insert(filepath); // (updateReplacedPrefabs reads one without changes)
+    } else {
+        readPrefabIfChanged(filepath);
+    }
+}
+
 std::vector<std::filesystem::path> editor::Project::getReplacedPrefabs(uint32_t sceneId) const {
     std::vector<std::filesystem::path> paths;
     for (const std::filesystem::path& path : replacedPrefabs) {

@@ -48,6 +48,7 @@ namespace je_user_report {
         int maxWidth = diag::userreport::kDefaultMaxWidth;
         size_t maxBytes = diag::userreport::kDefaultMaxBytes;
         int framesTried = 0;
+        double firstTrySeconds = 0.0;   // when the first of them was drawn
         bool idleAtFrameStart = true;
         // a new capture, a cancel or a reset makes an encode still running stale
         uint64_t generation = 0;
@@ -70,7 +71,15 @@ namespace je_user_report {
 
 #ifdef JASPERENGINE_TEST_RECEIPTS
     bool (*creationIdleProbe)() = nullptr;
+    double (*captureClock)() = nullptr;
 #endif
+
+    double secondsNow() {
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (captureClock) return captureClock();
+#endif
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    }
 
     // what a screenshot waits for (spec S32): no shader or pipeline being made, no texture loading
     bool creationIdle() {
@@ -247,7 +256,10 @@ namespace jasperengine::diag::userreport {
         if (s.phase != je_user_report::Phase::Capturing) return;
         // a stand-in or a skipped draw would be in the image: the next frame is read instead
         if (!s.idleAtFrameStart || !je_user_report::creationIdle()) {
-            if (++s.framesTried >= kMaxCaptureFrames) je_user_report::finish(s, {}, "screenshot_unavailable: shaders still building");
+            const double now = je_user_report::secondsNow();
+            if (s.framesTried++ == 0) s.firstTrySeconds = now;
+            if (s.framesTried >= kMaxCaptureFrames && now - s.firstTrySeconds >= kMaxCaptureSeconds)
+                je_user_report::finish(s, {}, "screenshot_unavailable: shaders still building");
             return;
         }
         std::vector<uint8_t> rgba;
@@ -425,6 +437,10 @@ namespace jasperengine::diag::userreport {
 #ifdef JASPERENGINE_TEST_RECEIPTS
     void setCreationIdleProbeForTesting(bool (*probe)()) {
         je_user_report::creationIdleProbe = probe;
+    }
+
+    void setCaptureClockForTesting(double (*seconds)()) {
+        je_user_report::captureClock = seconds;
     }
 #endif
 

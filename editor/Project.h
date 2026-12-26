@@ -3938,6 +3938,9 @@ namespace jasperengine::editor{
         // Such a prefab read again, its instances with it: false when it still is not its file's (the
         // file cannot be read, or a scene using the prefab is being saved and cannot follow)
         bool readPrefabIfChanged(const std::filesystem::path& filepath);
+        // The file of a prefab was written outside it: a loaded one is read again, or, with unsaved changes,
+        // the Scene view's bar asks. While a scene plays, once it stops
+        void followPrefabFile(const std::filesystem::path& filepath);
         // The prefabs with unsaved changes whose file another program changed: not saved until
         // reloadPrefabFile (their changes go) or keepPrefabFile (the next save writes over the file)
         const std::set<std::filesystem::path>& getReplacedPrefabs() const { return replacedPrefabs; }
