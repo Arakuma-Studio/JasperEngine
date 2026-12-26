@@ -331,7 +331,12 @@ std::shared_ptr<TerrainWorldImportTask> jasperengine::editor::startTerrainWorldI
     }
     // the job reads the tile files: edits still in memory go to them first, and a stamp of each lets
     // the swap see an edit made while the job ran
-    TerrainWorldFiles::flushWorld(*runtime);
+    failed.error = TerrainWorldFiles::flushBeforeReplacing(*runtime, plan.changed);
+    if (!failed.error.empty()) {
+        task->finish();
+        done(failed);
+        return task;
+    }
     auto work = std::make_shared<ImportWork>();
     work->plan = plan;
     work->lattice = runtime->lattice();

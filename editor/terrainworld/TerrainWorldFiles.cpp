@@ -528,7 +528,7 @@ std::string EditorWorldSource::overviewPath() const {
     return cache.string();
 }
 
-bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* error) {
+bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* error, std::map<uint32_t, std::string>* unsaved) {
     auto* source = dynamic_cast<EditorWorldSource*>(&runtime.source());
     if (!source || runtime.playing()) return true;
     runtime.settleEdits();
@@ -541,6 +541,7 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
         if (files.askIfChanged(source->folder() / name, source->asRead(runtime, name))) {
             runtime.keepUnwritten(tile);
             why = name + ": another program changed the file";
+            if (unsaved) (*unsaved)[tile.key()] = "another program changed the file";
             ok = false;
         } else if (removeTileFile(source->folder(), tile, why)) {
             source->settled(name);
@@ -548,6 +549,7 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
             runtime.releaseFlushed(tile);
         } else {
             ok = false;
+            if (unsaved) (*unsaved)[tile.key()] = why;
             Out::error("Terrain World: %s", why.c_str());
         }
     }
@@ -565,11 +567,13 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
             source->noteTile(tile);
             runtime.releaseFlushed(tile);
             wroteTiles = true;
-        } else if (written == EditedAssetFiles::Written::Changed) {
+            continue;
+        }
+        ok = false;
+        if (unsaved) (*unsaved)[tile.key()] = why;
+        if (written == EditedAssetFiles::Written::Changed) {
             runtime.keepUnwritten(tile);
-            ok = false;
         } else {
-            ok = false;
             // stays dirty and is tried again at the next flush (T1 R31)
             runtime.changed(tile);
             Out::error("Terrain World: tile (%i, %i) could not be saved: %s", tile.x, tile.z, why.c_str());
@@ -610,6 +614,20 @@ bool TerrainWorldFiles::flushWorld(TerrainWorldRuntime& runtime, std::string* er
     }
     if (!ok && error) *error = why;
     return ok;
+}
+
+std::string TerrainWorldFiles::flushBeforeReplacing(TerrainWorldRuntime& runtime, std::span<const terraincore::TileCoord> tiles) {
+    std::map<uint32_t, std::string> unsaved;
+    flushWorld(runtime, nullptr, &unsaved);
+    for (const terraincore::TileCoord& tile : tiles) {
+        const auto it = unsaved.find(tile.key());
+        if (it == unsaved.end()) continue;
+        const auto* source = dynamic_cast<const EditorWorldSource*>(&runtime.source());
+        const bool asks = source && EditedAssetFiles::get().waiting().count((source->folder() / terrainWorldTileName(tile)).lexically_normal()) > 0;
+        return "tile (" + std::to_string(tile.x) + ", " + std::to_string(tile.z) + ") of the Terrain World has changes that are not saved (" + it->second +
+               "): " + (asks ? "choose Reload or Keep Mine in the Scene view, then try again" : "try again when they can be");
+    }
+    return std::string();
 }
 
 bool TerrainWorldFiles::flushAll() {

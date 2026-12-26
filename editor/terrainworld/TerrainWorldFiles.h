@@ -115,7 +115,11 @@ namespace jasperengine::editor {
         // Once a frame: what has been quiet for the debounce
         static void update(Project& project, double nowSeconds);
         // One world now (an MCP call that reads files back)
-        static bool flushWorld(TerrainWorldRuntime& runtime, std::string* error = nullptr);
+        // unsaved, when given, gets each tile whose edits are in memory only (TileCoord::key), and why
+        static bool flushWorld(TerrainWorldRuntime& runtime, std::string* error = nullptr, std::map<uint32_t, std::string>* unsaved = nullptr);
+        // The same before `tiles` are replaced whole, which takes what is not saved of them: "" when all of
+        // it is, else which one is not, why, and what to do
+        static std::string flushBeforeReplacing(TerrainWorldRuntime& runtime, std::span<const terraincore::TileCoord> tiles);
     };
 
     // ---- The worlds' files, for EditedAssetFiles (#1637)

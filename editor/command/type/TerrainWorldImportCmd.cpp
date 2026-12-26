@@ -82,7 +82,7 @@ TerrainWorldRuntime* editor::TerrainWorldImportCmd::runtime(std::string& error) 
 bool editor::TerrainWorldImportCmd::put(TerrainWorldRuntime& world, bool after, std::string& error) {
     auto* source = dynamic_cast<EditorWorldSource*>(&world.source());
     // (each tile is replaced whole: what a stroke undone a moment ago left of it unsaved goes too, or it would
-    // stay over the file and pass for another program's change of it)
+    // stay over the file and pass for another program's change of it. The first run saved every edit before)
     auto write = [&](size_t i, bool side, std::string& why) {
         const terraincore::TileCoord tile = tiles[i];
         if (!side && !existed[i]) {
@@ -137,8 +137,8 @@ bool editor::TerrainWorldImportCmd::apply() {
         return true;
     }
     // the job read the files as they were flushed when it started: an edit since then would be lost
-    std::string why;
-    TerrainWorldFiles::flushWorld(*world, &why);
+    lastError = TerrainWorldFiles::flushBeforeReplacing(*world, tiles);
+    if (!lastError.empty()) return false;
     existed.assign(tiles.size(), 0);
     for (size_t i = 0; i < tiles.size(); i++) {
         const fs::path file = folder / FileUtils::pathFromUtf8(terrainWorldTileName(tiles[i]));
