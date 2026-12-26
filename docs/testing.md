@@ -1552,6 +1552,13 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   558 of the step's 3,957 build steps, about a quarter of its 110 min (run 45291112468). A pull
   request, a push to `main`, the advisory run and full runs build it. An MSVC-only compile error in an
   editor test therefore shows on `main` after the merge, in the advisory run, not in the queue.
+- **A second machine for a cold Windows editor** (`windows-editor-ahead`, pull requests only): when the change
+  reaches 700 or more of the editor tree's objects (`WINDOWS_AHEAD_OBJECTS`, counted in main's deps dump),
+  `tools/ci/windows.sh editor-ahead` compiles the tree from its last object to its first, the tests' own
+  before the editor's, while `windows (editor)` compiles from the first. Both write to the shared ccache, so
+  they meet in the middle and each finds the rest there. The editor job is unchanged and still builds
+  everything. No job needs the second one and `Check` does not know it: late, failed or cancelled, it only
+  leaves the editor job as slow as it was.
 - **macOS in the merge queue** builds and tests for any change the macOS build compiles or links
   (`tools/ci/plan_lanes.py` `macos_inputs`), and the lane's reason names the first such path:
   - `MACOS_PATHS`, what an Apple build alone reads: `APPLE_INPUTS`, Objective-C sources (`*.mm`, `*.m`),

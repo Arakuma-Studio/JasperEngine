@@ -518,7 +518,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(keys, ["full", *[f"run_{n}" for n in pl.LANES], "unit_filter_core", "unit_filter_editor",
                                 "unit_run_core", "unit_run_editor", "unit_ctest", "unit_jobs", "asan_jobs", "asan_filter_core",
                                 "asan_filter_editor", "htmlui_filter", "htmlui_jobs", "mcp_shards", "windows_parts",
-                                "build_only", "unbuilt", "macos_full", "dispatch_advisory", "engine_libs_override", "runs_on"])
+                                "windows_ahead", "build_only", "unbuilt", "macos_full", "dispatch_advisory", "engine_libs_override", "runs_on"])
         self.assertIn("dispatch_advisory=false", lines)
         self.assertIn("engine_libs_override=false", lines)
         self.assertIn("engine_libs_override=true", pl.github_output(dict(doc, engine_libs_override={"on": True, "why": "x"}),
@@ -1258,6 +1258,48 @@ class Routing(unittest.TestCase):
         # (macos too, though no Apple input changed: the dispatch tests the runner)
         self.assertEqual(runs(r), {"changes", "macos", "windows"})
         self.assertEqual((r["mcp"]["mode"], r["unit_run"], r["asan_run"]["core"]), ("none", {"core": False, "editor": False}, False))
+
+    def test_a_cold_windows_editor_gets_a_second_machine(self):
+        deps = "".join(f"obj{i}.cpp.o: #deps 2, deps mtime 1 (VALID)\n    /src/editor/F{i}.cpp\n"
+                       + ("    /src/engine/core/Wide.h\n" if i < pl.WINDOWS_AHEAD_OBJECTS else "") + "\n"
+                       for i in range(pl.WINDOWS_AHEAD_OBJECTS + 50))
+        ns = pl.namespace_labels("windows-editor", "windows", commit="")
+
+        def ahead(event="pull_request", files=("engine/core/Wide.h",), parts=("editor",), runs_on=ns, text=deps):
+            return pl.windows_ahead(event, list(files), list(parts), runs_on, text)["run"]
+        self.assertTrue(ahead())
+        # an object counts once, whatever it includes of the change
+        self.assertIn(f"reaches {pl.WINDOWS_AHEAD_OBJECTS} of", pl.windows_ahead(
+            "pull_request", ["engine/core/Wide.h", "editor/F0.cpp"], ["editor"], ns, deps)["why"])
+        for why, off in (("few objects", {"files": ["editor/F1.cpp"]}), ("the queue", {"event": "merge_group"}),
+                         ("a push", {"event": "push"}), ("no editor leg", {"parts": ["engine-glcore"]}),
+                         ("no shared cache", {"runs_on": pl.HOSTED["windows"]}), ("no dump", {"text": ""})):
+            self.assertFalse(ahead(**off), why)
+
+    def test_the_second_windows_machine_only_helps(self):
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        start = text.index(f"\n  {pl.WINDOWS_AHEAD_JOB}:\n")
+        job = text[start:text.index("\n  # ---", start)]
+        self.assertIn("if: needs.changes.outputs.windows_ahead == 'true'", job)
+        self.assertIn("windows_ahead: ${{ steps.plan.outputs.windows_ahead }}", text)
+        self.assertIn(f"fromJSON(needs.changes.outputs.runs_on)['{pl.WINDOWS_AHEAD_JOB}']", job)
+        # no job waits for it, and it fails no run
+        self.assertNotIn(pl.WINDOWS_AHEAD_JOB, text.replace(job, "").replace("windows_ahead", ""))
+        self.assertIn("continue-on-error: true", job)
+        # the editor job's cache, which it never saves; read-only would keep its objects from the shared one
+        editor = text[text.index("\n  windows:"):start]
+        self.assertIn("lane: windows-editor\n", job)
+        self.assertNotIn("ccache-save@", job)
+        self.assertNotIn("uses: ./.github/actions/ccache-save", job)
+        self.assertNotRegex(job, r"\n +read-only:")
+        self.assertIn("nscloud-cache-exp-do-not-commit", pl.namespace_labels("windows-editor", "windows", commit=""))
+        # the same environment, so the same objects: neither job sets a compile variable
+        for block in (job, editor):
+            self.assertNotRegex(block, r"\n +(WERROR|JASPERENGINE_VERSION|JOBS):")
+        # and the same configure command
+        script = (HERE / "windows.sh").read_text()
+        self.assertEqual(script.count("cmake --preset windows-msvc-release"), 1)
+        self.assertEqual(script.count("\n    configure_editor "), 2)
 
     def test_the_planned_jobs_are_ci_yml_s_jobs(self):
         r = decide("merge_group", plan(["engine/core/Foo.cpp", "engine/platform/apple/Renderer.mm"], unit="all",

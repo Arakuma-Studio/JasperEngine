@@ -1496,6 +1496,34 @@ def windows_legs(event: str, plan: dict | None, result: dict, inputs: dict[str, 
     return [p for p in WINDOWS_PARTS if p not in off]
 
 
+# a pull request that reaches this many of the editor tree's 4,700 objects compiles for about 30 min on Windows,
+# up to 56 (in 63 of 74 runs of 2026-12-19 to 26, against 20 of the 124 others): a second machine then
+# compiles from the other end (tools/ci/windows.sh editor-ahead). Not in the merge queue, which mostly finds the
+# pull request's objects in the shared cache (28 of 51)
+WINDOWS_AHEAD_OBJECTS = 700
+WINDOWS_AHEAD_JOB = "windows-editor-ahead"
+
+
+def windows_ahead(event: str, files: list[str], parts: list[str], runs_on, deps: str) -> dict:
+    """Whether the windows-editor-ahead job runs, and why: runs_on is windows-editor's (the two share
+    objects on Namespace only, by its remote cache), deps main's `ninja -t deps` of the editor's tests tree."""
+    if event != "pull_request" or "editor" not in parts:
+        return {"run": False, "why": "only for a pull request that builds the Windows editor"}
+    if not namespace_os(runs_on):
+        return {"run": False, "why": "windows-editor is not on Namespace: no shared cache"}
+    if not deps.strip():
+        return {"run": False, "why": "no deps dump of the editor's tests tree"}
+    # (not parse_ninja_deps, 5 s for its 100 MB: only whether an object names a changed file)
+    changed, reached, seen = {f"/src/{f}" for f in files}, 0, True
+    for line in deps.splitlines():
+        if not line.startswith(" "):
+            seen = False
+        elif not seen and line.strip() in changed:
+            seen, reached = True, reached + 1
+    return {"run": reached >= WINDOWS_AHEAD_OBJECTS,
+            "why": f"the change reaches {reached} of the editor tree's objects (from {WINDOWS_AHEAD_OBJECTS} on)"}
+
+
 # ---------------------------------------------------------------------------------------- runners
 
 # where a job runs (ci.yml's runs-on reads lanes.json runs_on by job: a lane's name, or <lane>-<entry> for a
@@ -1970,6 +1998,8 @@ def github_output(doc: dict, unit_run: dict) -> str:
               f"mcp_shards={json.dumps(doc['mcp']['shards'], separators=(',', ':'))}",
               # the windows lane's matrix: its legs (windows_legs)
               f"windows_parts={json.dumps(doc.get('windows_parts', []), separators=(',', ':'))}",
+              # a second machine compiles the Windows editor from the other end (windows_ahead)
+              f"windows_ahead={'true' if (doc.get('windows_ahead') or {}).get('run') else 'false'}",
               # the jobs that run but skip a test run of theirs (lanes or report.TEST_REPORTS)
               f"build_only={json.dumps(doc.get('build_only', []), separators=(',', ':'))}",
               # the test runs whose binary is not built either (the merge queue's windows-editor-tests)
@@ -2183,6 +2213,11 @@ def main(argv: list[str]) -> int:
         doc["runs_on"], doc["routing"] = route(planned_jobs(doc), runner_state, now_ts, args.trigger,
                                                args.head_repo, args.repo, args.run_attempt, args.runner_disabled, force,
                                                run_id=str(args.run_id or ""), namespace=args.namespace, event=args.event)
+        editor_deps = deps_from / "editor-tests.deps" if deps_from else None
+        doc["windows_ahead"] = windows_ahead(args.event, doc["files"] or [], doc["windows_parts"], doc["runs_on"].get("windows-editor", ""),
+                                             editor_deps.read_text(errors="replace") if editor_deps and editor_deps.is_file() else "")
+        if doc["windows_ahead"]["run"]:
+            doc["runs_on"][WINDOWS_AHEAD_JOB] = doc["runs_on"]["windows-editor"]
         write_selection(doc, args.event, plan, result, ci, tests, args.inputs_manifest, out)
         doc["shadow"] = shadow_selection(shadow_plan, ci, left_out, nightly_out, definition(shadow_plan)) if shadow_plan else None
         doc["shadow_why"] = "" if shadow_plan else shadow_why
@@ -2199,6 +2234,7 @@ def main(argv: list[str]) -> int:
               f"{len(doc['mcp']['not_in_ci'])} not in CI")
         print(f"engine library override (R17): {'on' if doc['engine_libs_override']['on'] else 'off'}: "
               f"{doc['engine_libs_override']['why']}")
+        print(f"windows (editor, ahead): {'run' if doc['windows_ahead']['run'] else 'skip'}: {doc['windows_ahead']['why']}")
         for line in doc["fallbacks"]:
             print(f"fallback: {line}")
         for line in notes:

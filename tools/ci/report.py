@@ -1308,6 +1308,9 @@ def load_lanes(path: Path | None) -> dict:
     # a pull request's merge-only update planned light (tools/ci/merge_only.py): why
     light = data.get("merge_only") if isinstance(data.get("merge_only"), dict) else {}
     out["merge_only"] = text_field(light.get("why"), 300) if light.get("light") is True else ""
+    # a second machine compiles for the Windows editor job (plan_lanes.py windows_ahead)
+    ahead = data.get("windows_ahead") if isinstance(data.get("windows_ahead"), dict) else {}
+    out["windows_ahead"] = ahead.get("run") is True
     mcp = data.get("mcp") if isinstance(data.get("mcp"), dict) else {}
     out["shards"] = [s for s in (mcp.get("shards") or [])[:100] if isinstance(s, str) and re.match(r"^[0-9A-Za-z_-]{1,20}$", s)] \
         if isinstance(mcp.get("shards"), list) else []
@@ -1642,6 +1645,9 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
     if advisory_red:
         banner = ["> **advisory (rollout): failing** — " + " · ".join(lane_label(n, shards, unit_jobs) for n in advisory_red)
                   + " (shown, not counted: `ADVISORY_LANES`)", ""]
+    if lanes.get("windows_ahead"):
+        banner += ["`windows (editor, ahead)` only helps `windows (editor)` compile sooner. Red or cancelled, it blocks nothing "
+                   "and needs no fix: the editor job builds everything itself.", ""]
     banner += time_section(reports, lambda n: lane_label(n, shards, unit_jobs))
 
     if not red:
