@@ -134,6 +134,13 @@ TEST_F(RevertFilesTest, UndoRedo) {
     EXPECT_EQ(readFile(dir / "assets/hero.png.meta"), headMeta);
     EXPECT_EQ(readFile(dir / "Main Scene.scene"), headScene);
 
+    // the GUID the editor writes into HEAD's scene is not another program's change
+    project->getAssetDatabase().refresh();
+    ASSERT_NE(readFile(dir / "Main Scene.scene"), headScene);
+    ASSERT_TRUE(project->getProjectCommandHistory()->undo()) << project->getProjectCommandHistory()->lastRefusal();
+    EXPECT_EQ(readFile(dir / "Main Scene.scene"), modifiedScene);
+    ASSERT_TRUE(project->getProjectCommandHistory()->redo()) << project->getProjectCommandHistory()->lastRefusal();
+
     // an undo leaves what another program wrote since (#1640)
     writeFile(dir / "assets/hero.png", "png of another program");
     const std::vector<StepFile> listed = history->top()->cmd->stepFiles(true);

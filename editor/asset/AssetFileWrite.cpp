@@ -13,6 +13,7 @@
 
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace fs = std::filesystem;
@@ -21,38 +22,66 @@ using namespace jasperengine::editor;
 
 namespace {
 
-    // Contents by their SHA-1; those of one group differ by the lines rewriteOwnLines writes alone
-    struct OwnLinesGroups {
+    // Contents by their SHA-1; those of one group come from each other by the editor's own edits alone
+    struct ContentGroups {
         std::mutex mutex;
         std::unordered_map<std::string, size_t> groupOf;
+        std::unordered_set<size_t> fromNothing;     // the groups with a file the editor made
         size_t next = 0;
-    };
-    OwnLinesGroups& ownLinesGroups() {
-        static OwnLinesGroups groups;
-        return groups;
-    }
-    void joinOwnLines(const std::string& from, const std::string& to) {
-        OwnLinesGroups& groups = ownLinesGroups();
-        std::lock_guard<std::mutex> lock(groups.mutex);
-        const auto [known, added] = groups.groupOf.try_emplace(from, groups.next);
-        if (added) groups.next++;
-        const size_t group = known->second;
-        const auto [left, first] = groups.groupOf.try_emplace(to, group);
-        if (const size_t old = left->second; !first && old != group) {
-            for (auto& [sha1, of] : groups.groupOf) {
-                if (of == old) of = group;
+
+        void join(const std::string& from, const std::string& to) {
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto [known, added] = groupOf.try_emplace(from, next);
+            if (added) next++;
+            const size_t group = known->second;
+            const auto [left, first] = groupOf.try_emplace(to, group);
+            if (const size_t old = left->second; !first && old != group) {
+                for (auto& [sha1, of] : groupOf) {
+                    if (of == old) of = group;
+                }
+                if (fromNothing.erase(old)) fromNothing.insert(group);
             }
         }
+        void make(const std::string& sha1) {
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto [known, added] = groupOf.try_emplace(sha1, next);
+            if (added) next++;
+            fromNothing.insert(known->second);
+        }
+        bool same(const std::string& sha1, const std::string& otherSha1, bool orMade) {
+            std::lock_guard<std::mutex> lock(mutex);
+            const auto one = groupOf.find(sha1);
+            if (one == groupOf.end()) return false;
+            if (orMade && fromNothing.count(one->second)) return true;
+            const auto other = groupOf.find(otherSha1);
+            return other != groupOf.end() && one->second == other->second;
+        }
+    };
+    // by the lines rewriteOwnLines writes
+    ContentGroups& ownLinesGroups() {
+        static ContentGroups groups;
+        return groups;
+    }
+    // by the writes outside the undo history (labels are steps of it: theirs are not here)
+    ContentGroups& ownWriteGroups() {
+        static ContentGroups groups;
+        return groups;
     }
 
 }
 
 bool assetio::sameButOwnLines(const std::string& sha1, const std::string& otherSha1) {
-    OwnLinesGroups& groups = ownLinesGroups();
-    std::lock_guard<std::mutex> lock(groups.mutex);
-    const auto one = groups.groupOf.find(sha1);
-    const auto other = groups.groupOf.find(otherSha1);
-    return one != groups.groupOf.end() && other != groups.groupOf.end() && one->second == other->second;
+    return ownLinesGroups().same(sha1, otherSha1, false);
+}
+
+void assetio::noteOwnWrite(const std::string& before, const std::string& bytes) {
+    if (bytes == before) return;
+    if (before.empty()) ownWriteGroups().make(DocumentFiles::sha1(bytes));
+    else ownWriteGroups().join(DocumentFiles::sha1(before), DocumentFiles::sha1(bytes));
+}
+
+bool assetio::madeByOwnWrites(const std::string& sha1, const std::string& fromSha1) {
+    return ownWriteGroups().same(sha1, fromSha1, true);
 }
 
 bool assetio::writeFile(const fs::path& target, std::string_view bytes, Durability durability,
@@ -106,7 +135,7 @@ bool assetio::rewriteOwnLines(const fs::path& target, const std::string& before,
     // are not written after all says nothing false)
     const std::string name = FileUtils::pathToUtf8(target);
     if (bytes != before && (Util::isSceneFile(name) || Util::isPrefabFile(name))) {
-        joinOwnLines(DocumentFiles::sha1(before), DocumentFiles::sha1(bytes));
+        ownLinesGroups().join(DocumentFiles::sha1(before), DocumentFiles::sha1(bytes));
     }
     return rewriteFile(target, bytes, Durability::Document, read, superseded, error);
 }

@@ -278,6 +278,7 @@ bool editor::writeImportSettingsNow(Project& project, const std::string& assetPa
     // not a step of the history: the settings the texture always had, written down (R30)
     SetAssetMetaCmd command(&project, project.normalizeToProjectRelative(inputs.absolute), TextureImportSettings::metaKey,
                             inputs.settings.serialize());
+    command.setOwnWrite();
     return command.execute();
 }
 
@@ -1203,6 +1204,7 @@ void TextureCookQueue::writeInferredSettings(){
         // not a step of the history: the settings a texture always had, written down (R30)
         SetAssetMetaCmd command(project, project->normalizeToProjectRelative(absolute), TextureImportSettings::metaKey,
                                 settings.serialize());
+        command.setOwnWrite();
         if (!command.execute())
             continue;
         if (replaced){

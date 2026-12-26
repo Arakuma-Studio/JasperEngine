@@ -3,6 +3,9 @@
 
 #include "command/StepFiles.h"
 
+#include "DocumentFile.h"
+#include "asset/AssetFileWrite.h"
+
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -49,9 +52,18 @@ std::vector<fs::path> editor::changedStepFiles(const std::vector<StepFile>& file
             // (one that can't be read can't be compared: the write says what is wrong with it)
             if (!in) continue;
             const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-            another = !holdsStepText(bytes, file.left) && std::none_of(files.begin() + static_cast<std::ptrdiff_t>(i), files.end(), [&](const StepFile& other) {
-                return holdsStepText(bytes, other.next) && isThis(other);
-            });
+            const auto isAnyText = [&](const auto& is) {
+                return is(file.left) || std::any_of(files.begin() + static_cast<std::ptrdiff_t>(i), files.end(), [&](const StepFile& other) {
+                    return is(other.next) && isThis(other);
+                });
+            };
+            another = !isAnyText([&bytes](const auto& text) { return holdsStepText(bytes, text); });
+            if (another) {
+                const std::string now = DocumentFiles::sha1(bytes);
+                another = !isAnyText([&now](const auto& text) {
+                    return assetio::madeByOwnWrites(now, text ? DocumentFiles::sha1(std::string(*text)) : std::string());
+                });
+            }
         }
         if (another) changed.push_back(file.path);
     }

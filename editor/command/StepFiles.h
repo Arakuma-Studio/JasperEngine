@@ -35,7 +35,8 @@ namespace jasperengine::editor {
 
     // The files among them that hold neither what the step left there nor what it is about to write, each
     // once. In the order the step works: a file it writes twice is compared with its first entry. A file
-    // that is gone holds nothing to lose.
+    // that is gone holds nothing to lose, nor does one that only the editor's own writes tell from those
+    // (assetio::noteOwnWrite: its GUID, a texture's inferred import settings).
     std::vector<std::filesystem::path> changedStepFiles(const std::vector<StepFile>& files);
 
 }
