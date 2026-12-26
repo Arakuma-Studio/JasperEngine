@@ -77,6 +77,11 @@ shader clock start at 0 with Play, so two takes of a scene see the same clocks) 
   does not work on this computer fails the call, which names the others. `constant_quality` is its
   CRF / CQ; `chroma: "444"` keeps the colour of thin lines.
 
+`samples: 16` runs 16 game frames for each frame written and averages in linear light those of the
+`shutter` (0.5: the first half): motion blur. `jitter: true` also moves the camera by parts of a pixel:
+clean edges. The take is about 16 times as long, and a script that counts frames instead of adding
+`Engine.deltatime` runs 16 times as fast. `fps` goes to 240 for a movie, 3840 for a sequence.
+
 `frames` or `seconds`, from `start_frame` (0 = Play's first frame); `width`/`height` (default:
 the Recorder window's resolution); `audio: true` mixes the game's sound in (from Play's start
 only). The result is the sidecar (`frames, fps, width, height, encoder, scene, take,

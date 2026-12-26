@@ -32,7 +32,13 @@ namespace jasperengine::editor::recorder {
         Resolution resolution = Resolution::P1080;
         int customWidth = 1920;
         int customHeight = 1080;
-        int frameRate = 30;               // 24, 25, 30, 50, 60 or a custom 1-240
+        int frameRate = 30;               // 24, 25, 30, 50, 60 or a custom one (maxFrameRate)
+        // Game frames run for each frame written, 1 / (frameRate * samples) apart (1: none more). Those
+        // of the shutter, open from the frame's start for this part of it, are averaged in linear light;
+        // with subPixelJitter each looks through another point of the pixel
+        int samples = 1;
+        float shutter = 0.5f;
+        bool subPixelJitter = false;
         Mode mode = Mode::Manual;
         int singleFrame = 0;
         int frameStart = 0;
@@ -69,6 +75,10 @@ namespace jasperengine::editor::recorder {
     constexpr int kMaxSize = 8192;
     constexpr int kMinFrameRate = 1;
     constexpr int kMaxFrameRate = 240;
+    constexpr int kMaxSequenceFrameRate = 3840;       // no encoder limits an image sequence
+    constexpr int kMaxSamples = 256;
+    constexpr float kMinShutter = 0.01f;
+    constexpr int kMaxGameRate = kMaxFrameRate * kMaxSamples;   // frameRate * samples
     constexpr int kMaxConstantQuality = 51;
     constexpr int kAudioRate = 48000;
     constexpr int kAudioChannels = 2;
@@ -86,6 +96,15 @@ namespace jasperengine::editor::recorder {
     // the recorded size: the preset's, the Game view's, or the custom one, kept within 16-8192 and
     // the device's largest texture, even on both sides for a movie
     void outputSize(const Settings& settings, int gameWidth, int gameHeight, int maxTextureSize, int& width, int& height);
+
+    int maxFrameRate(Kind kind);
+    // the game frames a second of game time: frameRate * samples
+    int gameRate(const Settings& settings);
+    // the sub-frames of each frame the shutter is open for, its first ones (1..samples)
+    int shutterSamples(const Settings& settings);
+    // The offset of sub-frame `sample` of those, in pixels: within half a pixel each way, spread over it,
+    // their mean zero (no offset for one alone)
+    void jitterOffset(int sample, int averaged, float& x, float& y);
 
     // the frames waiting for their encoder at most: kQueueFrames, fewer where they are big (an EXR's
     // at 4K are 66 MB each), never under 2

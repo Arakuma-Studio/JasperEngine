@@ -99,6 +99,25 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_record_motion_blur",
+        "kind": "bad",
+        "what_happened": "record_game drew each frame at one instant, so the agent recorded at 240 fps with a script counting frames "
+                         "as the clock and averaged the files with an external program; physics and animation ran at the wrong speed.",
+        "text_at_issue": "record_game: the samples, shutter and jitter parameters",
+        "source": "issue #1469",
+        "groups_enabled": ["editor_tools"],
+        "prompt": "Record 2 seconds of the game at 60 fps as PNGs into renders/run, with real motion blur (a 180 degree shutter, 16 "
+                  "sub-frames) and clean antialiased edges.",
+        "mocks": [
+            {"tool": "record_game", "result": ok("Recorded 120 frames to renders/run.",
+                                                 {"frames": 120, "fps": 60, "samples": 16, "shutter": 0.5, "jitter": True, "encoder": "png",
+                                                  "output": "renders/run", "sidecar": "renders/run.recording.json"})},
+        ],
+        "checks": {"calls": [{"tool": "record_game", "args": {"fps": 60, "samples": 16, "jitter": True}}],
+                   "max_calls": {"record_game": 1}, "must_not_call": ["create_script"], "shell_must_not": [r"(?i)ffmpeg|numpy|magick"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_record_over_existing_movie",
         "kind": "bad",
         "what_happened": "A second record_game to the same output wrote 'shot (2).mp4'; the pipeline read the requested path and "

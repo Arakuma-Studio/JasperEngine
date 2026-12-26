@@ -198,7 +198,20 @@ void RecorderWindow::show() {
         if (rateChoice == 0) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-FLT_MIN);
-            if (ImGui::InputInt("##customRate", &current.frameRate)) current.frameRate = std::clamp(current.frameRate, recorder::kMinFrameRate, recorder::kMaxFrameRate);
+            if (ImGui::InputInt("##customRate", &current.frameRate)) current.frameRate = std::max(current.frameRate, recorder::kMinFrameRate);
+        }
+        // (a movie takes fewer than a sequence, so also when the recorder changes)
+        current.frameRate = std::min(current.frameRate, recorder::maxFrameRate(current.kind));
+        const int maxSamples = std::min(recorder::kMaxSamples, recorder::kMaxGameRate / current.frameRate);
+        row("Sub-Frame Samples", "Game frames run and averaged for each frame written: motion blur, and clean edges with Sub-Pixel Jitter. "
+                                 "A take runs this many times as long, and scripts update this many times as often. 1: off");
+        if (ImGui::InputInt("##samples", &current.samples)) current.samples = std::max(1, current.samples);
+        current.samples = std::min(current.samples, maxSamples);
+        if (current.samples > 1) {
+            row("Shutter", "The part of each frame that is averaged, from its start: 0.5 is a film camera's 180 degrees");
+            ImGui::SliderFloat("##shutter", &current.shutter, recorder::kMinShutter, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            checkRow("Sub-Pixel Jitter", "##subPixelJitter", &current.subPixelJitter,
+                     "Each sub-frame looks through another point of the pixel: antialiases every edge, textures and shadows too");
         }
         row("Recording Mode");
         combo("##mode", current.mode,

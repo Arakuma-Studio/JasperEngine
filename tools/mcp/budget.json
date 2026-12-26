@@ -107,8 +107,8 @@
     },
     "exceptions": {
         "record_game": {
-            "limit": 1727,
-            "reason": "#1470: encoder, constant_quality and chroma on the tool that records, instead of a tool of its own (eval case bad_record_gpu_encoder); the parameter notes cut to what the names don't say, 1786 before the cut, 1727 measured"
+            "limit": 2036,
+            "reason": "#1469: samples, shutter and jitter on the tool that records (eval case bad_record_motion_blur), 1727 before; #1470: encoder, constant_quality and chroma on the tool that records, instead of a tool of its own (eval case bad_record_gpu_encoder); the parameter notes cut to what the names don't say, 1786 before the cut, 1727 measured"
         },
         "set_model_import_settings": {
             "limit": 1797,

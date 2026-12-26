@@ -42,6 +42,7 @@ endif()
 
 # The Recorder (editor/recorder)
 list(APPEND JASPERENGINE_EDITOR_SOURCES
+    ${EDITOR_DIR}/recorder/FrameAccumulator.cpp
     ${EDITOR_DIR}/recorder/LinearFrame.cpp
     ${EDITOR_DIR}/recorder/RecorderSettings.cpp
     ${EDITOR_DIR}/recorder/RecorderSession.cpp

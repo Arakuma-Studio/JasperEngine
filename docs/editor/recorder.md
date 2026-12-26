@@ -11,7 +11,9 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
   only: Shadow Factor is a grey mask of where the main light reaches. Not saved.
 - **Output Resolution**: Match Game View, 480p, 720p, 1080p, 1440p, 2160p, or Custom (16-8192
   and at most the GPU's largest texture; movies round to even sizes).
-- **Frame Rate**: 24, 25, 30, 50, 60 or Custom (1-240).
+- **Frame Rate**: 24, 25, 30, 50, 60 or Custom (1-240; to 3840 for an image sequence).
+- **Sub-Frame Samples** (1-256, 1 is off), **Shutter** and **Sub-Pixel Jitter**: see
+  [Sub-frames](#sub-frames).
 - **Recording Mode**: Manual (until you stop), Single Frame, Frame Interval [first, last] or
   Time Interval [start, end) seconds. Frame 0 is the first game frame after Play starts.
 - **Exit Play Mode** when the recording ends; **Record on Play** starts recording whenever Play
@@ -40,6 +42,27 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
     h264_nvenc; many players and phones show only 4:2:0).
 
 The settings are the project's (`.jasperengine/user/recorder.yaml`).
+
+## Sub-frames
+
+With **Sub-Frame Samples** N, the game runs N frames, each 1 / (Frame Rate x N) long, for every frame
+written, and those drawn while the shutter is open are averaged in linear light: motion blur of
+everything that moves, whatever moves it.
+
+- **Shutter** is the part of the frame that is averaged, from its start: 0.5 (a film camera's 180
+  degrees) with 16 samples averages the first 8. The others still run: the game needs their time.
+- **Sub-Pixel Jitter** moves the main camera by a part of a pixel on each sample, always the same
+  points: every edge is antialiased, those of textures and shadows too. Overlay UI, scenes over the main
+  one and a Pixel Perfect Camera do not move.
+- A take lasts about N times as long. A frame is about 33 MB more memory at 1080p, once for the take.
+- **The game sees N times the frame rate.** What uses the clock (`Engine.deltatime`, physics, animation,
+  particles) runs at its speed; a script that counts frames runs N times as fast. A simulation that
+  depends on its step may differ a little from a take without samples.
+- Few samples of a fast object show as separate copies: raise them until the copies are closer than its
+  detail.
+- PNG and movie frames are averaged after exposure and tone mapping, so a highlight blurs as white. An
+  EXR sequence averages the scene's own light.
+- Frame Rate x samples is at most 61440. The sound is the same as without samples.
 
 ## EXR sequences
 
@@ -76,7 +99,7 @@ h264_amf and libopenh264. Without FFmpeg or an H.264 encoder Movie is disabled w
 
 - **Start Recording** (the window's button, the ● button next to Play, or F10) enters Play if
   needed. **Stop Recording**, F10, stopping Play or the end of the Recording Mode finishes it.
-- While recording the game runs at exactly 1 / Frame Rate per frame, VSync is off and every
+- While recording the game runs at exactly 1 / Frame Rate per frame (with samples, 1 / (Frame Rate x samples)), VSync is off and every
   editor frame renders one game frame, so a recording is the same however fast the computer is.
   A paused Play records the frozen game with its UI still running (a pause menu), with a
   warning; Step advances it one frame. The Game view shows "REC 00:12 · frame 734" (not in the
@@ -127,6 +150,6 @@ There is no separate command: record through MCP's `record_game` with `call`:
 jasperengine-editor call --project MyGame record_game --frames 90 --format mp4 --output out.mp4
 ```
 
-`record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `width`/`height`, `format`
+`record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `samples`, `shutter`, `jitter`, `width`/`height`, `format`
 (png, exr, mp4, mov), `quality`, `encoder`, `constant_quality`, `chroma` (420, 444), `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
 and returns the sidecar with the files (`jasper://docs/editor-tools`).

@@ -79,7 +79,7 @@ namespace {
 
 bool Settings::operator==(const Settings& o) const {
     return kind == o.kind && resolution == o.resolution && customWidth == o.customWidth && customHeight == o.customHeight &&
-           frameRate == o.frameRate && mode == o.mode && singleFrame == o.singleFrame && frameStart == o.frameStart && frameEnd == o.frameEnd &&
+           frameRate == o.frameRate && samples == o.samples && shutter == o.shutter && subPixelJitter == o.subPixelJitter && mode == o.mode && singleFrame == o.singleFrame && frameStart == o.frameStart && frameEnd == o.frameEnd &&
            timeStart == o.timeStart && timeEnd == o.timeEnd && exitPlayMode == o.exitPlayMode && recordOnPlay == o.recordOnPlay &&
            outputFolder == o.outputFolder && movieName == o.movieName && sequenceName == o.sequenceName && take == o.take &&
            format == o.format && imageFormat == o.imageFormat && quality == o.quality && encoder == o.encoder && constantQuality == o.constantQuality &&
@@ -106,6 +106,9 @@ bool load(const fs::path& file, Settings& settings, std::string& error) {
     readScalar(root["custom_width"], settings.customWidth);
     readScalar(root["custom_height"], settings.customHeight);
     readScalar(root["frame_rate"], settings.frameRate);
+    readScalar(root["samples"], settings.samples);
+    readScalar(root["shutter"], settings.shutter);
+    readScalar(root["sub_pixel_jitter"], settings.subPixelJitter);
     readToken(root["mode"], kModes, settings.mode);
     readScalar(root["single_frame"], settings.singleFrame);
     readScalar(root["frame_start"], settings.frameStart);
@@ -126,7 +129,9 @@ bool load(const fs::path& file, Settings& settings, std::string& error) {
     readToken(root["chroma"], kChromas, settings.chroma);
     readScalar(root["capture_audio"], settings.captureAudio);
     readScalar(root["overwrite"], settings.overwrite);
-    settings.frameRate = std::clamp(settings.frameRate, kMinFrameRate, kMaxFrameRate);
+    settings.frameRate = std::clamp(settings.frameRate, kMinFrameRate, maxFrameRate(settings.kind));
+    settings.samples = std::clamp(settings.samples, 1, kMaxSamples);
+    settings.shutter = std::isfinite(settings.shutter) ? std::clamp(settings.shutter, kMinShutter, 1.0f) : 0.5f;
     settings.customWidth = std::clamp(settings.customWidth, kMinSize, kMaxSize);
     settings.customHeight = std::clamp(settings.customHeight, kMinSize, kMaxSize);
     settings.take = std::max(settings.take, 1);
@@ -143,6 +148,9 @@ bool save(const fs::path& file, const Settings& s, std::string& error) {
     out << YAML::Key << "custom_width" << YAML::Value << s.customWidth;
     out << YAML::Key << "custom_height" << YAML::Value << s.customHeight;
     out << YAML::Key << "frame_rate" << YAML::Value << s.frameRate;
+    out << YAML::Key << "samples" << YAML::Value << s.samples;
+    out << YAML::Key << "shutter" << YAML::Value << s.shutter;
+    out << YAML::Key << "sub_pixel_jitter" << YAML::Value << s.subPixelJitter;
     out << YAML::Key << "mode" << YAML::Value << tokenOf(kModes, s.mode);
     out << YAML::Key << "single_frame" << YAML::Value << s.singleFrame;
     out << YAML::Key << "frame_start" << YAML::Value << s.frameStart;
@@ -222,6 +230,37 @@ bool isExr(const Settings& settings) {
     return settings.kind == Kind::ImageSequence && settings.imageFormat == ImageFormat::Exr;
 }
 
+int maxFrameRate(Kind kind) {
+    return kind == Kind::Movie ? kMaxFrameRate : kMaxSequenceFrameRate;
+}
+
+int gameRate(const Settings& settings) {
+    return settings.frameRate * settings.samples;
+}
+
+int shutterSamples(const Settings& settings) {
+    return std::clamp((int)std::lround((float)settings.samples * settings.shutter), 1, std::max(settings.samples, 1));
+}
+
+void jitterOffset(int sample, int averaged, float& x, float& y) {
+    // the Halton points of bases 2 and 3: any number of them covers the pixel evenly
+    const auto halton = [](int index, int base) {
+        double value = 0.0, part = 1.0;
+        for (; index > 0; index /= base) {
+            part /= base;
+            value += part * (index % base);
+        }
+        return value;
+    };
+    double meanX = 0.0, meanY = 0.0;
+    for (int i = 1; i <= averaged; i++) {
+        meanX += halton(i, 2) / averaged;
+        meanY += halton(i, 3) / averaged;
+    }
+    x = (float)(halton(sample + 1, 2) - meanX);
+    y = (float)(halton(sample + 1, 3) - meanY);
+}
+
 size_t queueLimit(const Settings& settings, int width, int height) {
     const size_t frame = (size_t)std::max(width, 1) * (size_t)std::max(height, 1) * (isExr(settings) ? 8 : 4);
     return std::clamp<size_t>(kQueueBytes / frame, 2, kQueueFrames);
@@ -242,7 +281,7 @@ void frameRange(const Settings& settings, int64_t& first, int64_t& last) {
             return;
         case Mode::TimeInterval: {
             // the frames whose time k / fps lies in [timeStart, timeEnd)
-            const double fps = std::clamp(settings.frameRate, kMinFrameRate, kMaxFrameRate);
+            const double fps = std::clamp(settings.frameRate, kMinFrameRate, maxFrameRate(settings.kind));
             first = (int64_t)std::ceil(std::max(0.0f, settings.timeStart) * fps - 1e-9);
             last = std::max<int64_t>(first, (int64_t)std::ceil(std::max(settings.timeStart, settings.timeEnd) * fps - 1e-9) - 1);
             return;

@@ -4,6 +4,7 @@
 // The Recorder's pure parts (docs/specs/S27-editor-tools.md R24-R30)
 
 #include "audio/AudioClock.h"
+#include "recorder/FrameAccumulator.h"
 #include "recorder/LinearFrame.h"
 #include "recorder/RecorderSettings.h"
 #include "texture/TexturePrepare.h"
@@ -339,6 +340,9 @@ TEST(RecorderSettings, Persist) {
     s.resolution = Resolution::Custom;
     s.customWidth = 800;
     s.frameRate = 60;
+    s.samples = 16;
+    s.shutter = 0.75f;
+    s.subPixelJitter = true;
     s.mode = Mode::TimeInterval;
     s.timeEnd = 3.5f;
     s.take = 9;
@@ -363,11 +367,110 @@ TEST(RecorderSettings, Persist) {
     EXPECT_EQ(read.encoder, "h264_nvenc");
     EXPECT_EQ(read.constantQuality, 19);
     EXPECT_EQ(read.chroma, Chroma::Yuv444);
+    EXPECT_EQ(read.samples, 16);
+    EXPECT_FLOAT_EQ(read.shutter, 0.75f);
+    EXPECT_TRUE(read.subPixelJitter);
     EXPECT_EQ(read.shadowDebugView, 0);
     // a missing file: the defaults
     Settings defaults;
     ASSERT_TRUE(load(dir.path() / "none.yaml", defaults, error));
     EXPECT_TRUE(defaults == Settings());
+}
+
+TEST(RecorderSettings, SubFrames) {
+    Settings s;
+    EXPECT_EQ(gameRate(s), 30);
+    EXPECT_EQ(shutterSamples(s), 1) << "one game frame, whatever the shutter";
+    s.samples = 16;
+    EXPECT_EQ(gameRate(s), 480);
+    EXPECT_EQ(shutterSamples(s), 8);
+    s.shutter = 1.0f;
+    EXPECT_EQ(shutterSamples(s), 16);
+    s.shutter = kMinShutter;
+    EXPECT_EQ(shutterSamples(s), 1);
+    EXPECT_GT(maxFrameRate(Kind::ImageSequence), maxFrameRate(Kind::Movie));
+
+    for (const int count : {1, 2, 7, 16, 256}) {
+        SCOPED_TRACE(count);
+        double sumX = 0.0, sumY = 0.0, farthest = 0.0;
+        for (int i = 0; i < count; i++) {
+            float x, y;
+            jitterOffset(i, count, x, y);
+            sumX += x;
+            sumY += y;
+            farthest = std::max({farthest, (double)std::fabs(x), (double)std::fabs(y)});
+        }
+        EXPECT_NEAR(sumX, 0.0, 1e-4) << "the picture does not move";
+        EXPECT_NEAR(sumY, 0.0, 1e-4);
+        EXPECT_LE(farthest, 0.51);
+        if (count == 1) {
+            EXPECT_EQ(farthest, 0.0);
+        } else if (count >= 16) {
+            EXPECT_GT(farthest, 0.4) << "over the whole pixel";
+        }
+    }
+}
+
+TEST(FrameAccumulator, AveragesInLinearLight) {
+    FrameAccumulator accumulator;
+    accumulator.begin(2, 1, false);
+    EXPECT_FALSE(accumulator.add(std::vector<uint8_t>(4))) << "a frame of another size";
+    ASSERT_TRUE(accumulator.add({0, 255, 10, 255, 40, 50, 60, 255}));
+    ASSERT_TRUE(accumulator.add({255, 255, 10, 255, 40, 50, 60, 255}));
+    EXPECT_EQ(accumulator.count(), 2);
+    // half the light of white is 186, not 128
+    EXPECT_EQ(accumulator.resolve(), (std::vector<uint8_t>{186, 255, 10, 255, 40, 50, 60, 255}));
+    EXPECT_EQ(accumulator.count(), 0);
+    ASSERT_TRUE(accumulator.add({1, 2, 3, 4, 5, 6, 7, 8}));
+    EXPECT_EQ(accumulator.resolve(), (std::vector<uint8_t>{1, 2, 3, 4, 5, 6, 7, 8})) << "nothing stays of the frame before";
+}
+
+TEST(FrameAccumulator, StillImageIsUnchanged) {
+    std::vector<uint8_t> bytes(256 * 4);
+    for (size_t i = 0; i < bytes.size(); i++) bytes[i] = (uint8_t)(i / 4);
+    // every half from 0 to the largest, four a texel
+    std::vector<uint16_t> halves(0x7C00);
+    for (size_t i = 0; i < halves.size(); i++) halves[i] = (uint16_t)i;
+    std::vector<uint8_t> floats(halves.size() * 2);
+    std::memcpy(floats.data(), halves.data(), floats.size());
+    for (const int count : {1, 3, 256}) {
+        SCOPED_TRACE(count);
+        FrameAccumulator accumulator;
+        accumulator.begin(256, 1, false);
+        for (int i = 0; i < count; i++) ASSERT_TRUE(accumulator.add(bytes));
+        EXPECT_EQ(accumulator.resolve(), bytes);
+        accumulator.begin((int)halves.size() / 4, 1, true);
+        for (int i = 0; i < count; i++) ASSERT_TRUE(accumulator.add(floats));
+        const std::vector<uint8_t> average = accumulator.resolve();
+        ASSERT_EQ(average.size(), floats.size());
+        int different = 0;
+        for (size_t i = 0; i < halves.size(); i++) {
+            uint16_t value;
+            std::memcpy(&value, &average[i * 2], 2);
+            // (a power there and back in floats: the last bit may turn; under 2^-14 the halves are of no visible light)
+            if (halves[i] >= 0x0400 && std::abs((int)value - (int)halves[i]) > 1) different++;
+        }
+        EXPECT_EQ(different, 0);
+    }
+}
+
+TEST(FrameAccumulator, KeepsHighlightsAndCountsWhatIsNoColour) {
+    const auto texel = [](float r, float g, float b) {
+        const uint16_t half[4] = {jasperengine::floatToHalf(r), jasperengine::floatToHalf(g), jasperengine::floatToHalf(b), jasperengine::floatToHalf(1.0f)};
+        std::vector<uint8_t> bytes(8);
+        std::memcpy(bytes.data(), half, 8);
+        return bytes;
+    };
+    FrameAccumulator accumulator;
+    accumulator.begin(1, 1, true);
+    ASSERT_TRUE(accumulator.add(texel(std::pow(40.0f, 1.0f / 2.2f), 0.0f, std::numeric_limits<float>::quiet_NaN())));
+    ASSERT_TRUE(accumulator.add(texel(0.0f, 0.0f, -1.0f)));
+    const std::vector<uint8_t> average = accumulator.resolve();
+    uint16_t half[4];
+    std::memcpy(half, average.data(), 8);
+    EXPECT_NEAR(std::pow(jasperengine::halfToFloat(half[0]), 2.2f), 20.0f, 0.05f) << "a light at 40 half of the time";
+    EXPECT_EQ(half[2], 0);
+    EXPECT_EQ(accumulator.invalidPixels(), 2u);
 }
 
 }  // namespace RecorderSettingsTest_cpp

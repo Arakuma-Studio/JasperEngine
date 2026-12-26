@@ -355,4 +355,47 @@ TEST_F(PostColorGpu, FloatCaptureRefusesAFixedResolution){
     EXPECT_EQ((int)view[(view.size() / 8) * 4], 255) << "the view is drawn as without the capture";
 }
 
+// the Recorder's sub-pixel offset: here of whole pixels, so the image is the same one, moved
+TEST_F(PostColorGpu, ProjectionJitterMovesTheImage){
+    JASPER_REQUIRE_GPU();
+    struct Jitter {
+        ~Jitter(){ RenderSystem::setProjectionJitter(Vector2(0.0f, 0.0f)); }
+    } reset;
+    sky.setColor(0.2f, 0.2f, 0.2f);
+    Primitive wall(&scene);
+    wall.createWall(2.0f, 2.0f);
+    wall.setPosition(0.0f, 0.0f, -4.0f);
+    Material material = wall.getMaterial();
+    material.baseColorFactor = Vector4(1.0f, 0.5f, 0.0f, 1.0f);
+    material.lighting = MaterialLighting::NONE;
+    wall.setMaterial(material);
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    GpuEnvironment::drawFrames(3);
+    const std::vector<uint8_t> still = viewPixels();
+    const int width = (int)GpuEnvironment::target().getWidth(), height = (int)GpuEnvironment::target().getHeight();
+    ASSERT_EQ(still.size(), (size_t)width * height * 4);
+
+    constexpr int kPixels = 8;
+    RenderSystem::setProjectionJitter(Vector2(2.0f * kPixels / (float)width, 0.0f));
+    GpuEnvironment::drawFrames(2);
+    const std::vector<uint8_t> moved = viewPixels();
+    ASSERT_EQ(moved.size(), still.size());
+    int changed = 0, wrong = 0;
+    for (int y = 0; y < height; y++){
+        for (int x = kPixels; x < width; x++){
+            const uint8_t* now = &moved[((size_t)y * width + x) * 4];
+            changed += std::memcmp(now, &still[((size_t)y * width + x) * 4], 3) != 0 ? 1 : 0;
+            wrong += std::memcmp(now, &still[((size_t)y * width + x - kPixels) * 4], 3) != 0 ? 1 : 0;
+        }
+    }
+    EXPECT_GT(changed, height) << "both sides of the wall moved";
+    EXPECT_LE(wrong, height / 8) << "(a sample on an edge may fall to either side)";
+
+    RenderSystem::setProjectionJitter(Vector2(0.0f, 0.0f));
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(viewPixels(), still) << "back where it was, with no camera moved";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 }  // namespace PostColorGpuTest_cpp

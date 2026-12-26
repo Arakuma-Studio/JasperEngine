@@ -5542,17 +5542,20 @@ A job: enters Play when needed and records the Game view from start_frame at a f
 | `encoder` | string |  | mp4: e.g. h264_nvenc (GPU). Default: `"auto"`. |
 | `exit_play` | boolean |  | Default: `true`. |
 | `format` | `"png"` \| `"exr"` \| `"mp4"` \| `"mov"` \| `"shots"` |  | Default: `"png"`. |
-| `fps` | integer (1..240) |  | Default: `30`. |
+| `fps` | integer (1..3840) |  | Default: `30`. |
 | `frames` | integer (1..100000) |  |  |
 | `height` | integer (16..8192) |  |  |
 | `input` | string |  |  |
+| `jitter` | boolean |  | Antialiases with samples. |
 | `output` | string |  | Movie: a file; else a folder. |
 | `overwrite` | boolean |  |  |
 | `owner` | string |  |  |
 | `quality` | `"low"` \| `"medium"` \| `"high"` |  | Default: `"high"`. |
 | `resolutions` | array of string |  | A run per WxH. |
+| `samples` | integer (1..256) |  | Game frames averaged per frame: motion blur. Default: `1`. |
 | `seconds` | number |  | Or game seconds (frames = seconds x fps). |
 | `shadows_debug_view` | `"none"` \| `"shadow_factor"` \| `"cascades"` |  | Default: `"none"`. |
+| `shutter` | number (0.01..1) |  | Part of the frame averaged. Default: `0.5`. |
 | `start_frame` | integer (0..1000000) |  | Frame 0: Play's first. Default: `0`. |
 | `timeout_seconds` | number |  | Default: `300`. |
 | `wait` | boolean |  | Default: `true`. |

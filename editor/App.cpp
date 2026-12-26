@@ -4315,6 +4315,7 @@ void editor::App::setupRecorder() {
         RenderSystem& render = *scene.getSystem<RenderSystem>();
         return recorder::LinearScene{render.getFloatSceneRefusal(), render.getFloatScene(), render.getFloatSceneLeftOut()};
     };
+    host.setProjectionJitter = [](const Vector2& offset) { RenderSystem::setProjectionJitter(offset); };
     host.isEditScene = [this](Scene* scene) {
         for (const SceneProject& open : project.getScenes()) {
             if (open.scene == scene) return true;

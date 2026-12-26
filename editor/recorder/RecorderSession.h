@@ -23,6 +23,7 @@
 // says what and why, the output path holds nothing, and what was recorded is kept as
 // <name>.partial.<ext> only if it decodes.
 
+#include "recorder/FrameAccumulator.h"
 #include "recorder/RecorderSettings.h"
 
 #include "mcp/McpJson.h"
@@ -43,6 +44,7 @@ namespace jasperengine {
     class Framebuffer;
     class Scene;
     class TextureRender;
+    class Vector2;
 }
 
 namespace jasperengine::editor::recorder {
@@ -70,6 +72,7 @@ namespace jasperengine::editor::recorder {
         std::function<void(int&, int&)> gameViewSize;
         std::function<void(bool)> captureLinearScene;     // RenderSystem::setFloatSceneCapture
         std::function<LinearScene(Scene&)> linearScene;
+        std::function<void(const Vector2&)> setProjectionJitter;   // RenderSystem::setProjectionJitter
         std::function<std::string()> sceneName;
         std::function<std::filesystem::path()> projectPath;
         std::function<int()> maxTextureSize;
@@ -87,6 +90,9 @@ namespace jasperengine::editor::recorder {
         int64_t freeBytes = -1;
         int64_t frames = 0;
         int fps = 0;
+        int samples = 1;
+        float shutter = 1.0f;
+        bool subPixelJitter = false;
         int width = 0;
         int height = 0;
         std::string encoder;              // "png" or "exr" for a sequence
@@ -165,7 +171,7 @@ namespace jasperengine::editor::recorder {
         bool recording() const { return currentState == State::Arming || currentState == State::Recording; }
         bool isHoldingFrame() const { return holdingFrame; }
         int64_t framesRecorded() const { return recorded; }
-        int64_t gameFrame() const { return frameIndex; }
+        int64_t gameFrame() const { return frameIndex; }   // of the frames written, not of their sub-frames
         const Settings& settings() const { return current; }
         // the output size of the recording started (outputSize: clamped, even for a movie)
         int outputWidth() const { return width; }
@@ -208,6 +214,12 @@ namespace jasperengine::editor::recorder {
         int64_t frameIndex = -1;          // the game frame of the recording last read (-1 none yet)
         uint64_t gameFramesAtStart = 0;
         uint64_t gameFramesSeen = 0;
+        // Settings::samples: the sub-frame of frameIndex last read, how many of a frame's are averaged,
+        // and their sum so far, of frame accumulatedFrame
+        int sampleIndex = 0;
+        int averaged = 1;
+        FrameAccumulator accumulator;
+        int64_t accumulatedFrame = -1;
         int64_t recorded = 0;
         int width = 0;
         int height = 0;
@@ -281,6 +293,8 @@ namespace jasperengine::editor::recorder {
         bool linearSceneReady() const;
         bool readLinearFrame(std::vector<uint8_t>& pixels);
         void recordFrame();
+        void writeFrame(std::vector<uint8_t>&& pixels);
+        void pushFrame(std::vector<uint8_t>&& pixels, int64_t frame);
         void applyDebugView();
         void restoreDebugView();
         void checkStall();

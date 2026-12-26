@@ -7006,6 +7006,12 @@ bool RenderSystem::ensureMsaaFramebuffer(unsigned int width, unsigned int height
     return true;
 }
 
+Vector2 RenderSystem::projectionJitter;
+
+void RenderSystem::setProjectionJitter(const Vector2& clipOffset){
+    projectionJitter = clipOffset;
+}
+
 bool RenderSystem::floatSceneCapture = false;
 
 void RenderSystem::setFloatSceneCapture(bool on){
@@ -21487,8 +21493,22 @@ void RenderSystem::updateCameraView(CameraComponent& camera, Transform& cameraTr
         applyOrthographicSize(camera);
     }
 
+    const bool jitter = (projectionJitter.x != 0.0f || projectionJitter.y != 0.0f) && Engine::getMainScene() == scene &&
+        cameraEntity == scene->getFrameCamera() && !camera.renderToTexture && (pixelPerfectDrives.empty() || !findPixelPerfectDrive(cameraEntity));
+    if (jitter ? jitteredCamera != cameraEntity || appliedJitter != projectionJitter : jitteredCamera != NULL_ENTITY && jitteredCamera == cameraEntity)
+        camera.needUpdate = true;
+
     if (camera.needUpdate){
         updateCamera(camera, cameraTransform);
+        if (jitter){
+            camera.projectionMatrix = Matrix4::translateMatrix(projectionJitter.x, projectionJitter.y, 0.0f) * camera.projectionMatrix;
+            camera.viewProjectionMatrix = camera.projectionMatrix * camera.viewMatrix;
+            updateCameraFrustumPlanes(camera.viewProjectionMatrix, camera.frustumPlanes);
+            jitteredCamera = cameraEntity;
+            appliedJitter = projectionJitter;
+        }else if (jitteredCamera == cameraEntity){
+            jitteredCamera = NULL_ENTITY;
+        }
         // R8: a Pixel Perfect Camera draws from its snapped position
         if (!pixelPerfectDrives.empty()){
             if (PixelPerfectDrive* drive = findPixelPerfectDrive(cameraEntity))

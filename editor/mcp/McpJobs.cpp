@@ -381,12 +381,14 @@ Json JobEstimate::toJson() const {
 
 // ---------------------------------------------------------------- S99: the cost models
 
-double jasperengine::editor::mcp::jobmodel::recordSeconds(int64_t frames, int width, int height, bool movie) {
+double jasperengine::editor::mcp::jobmodel::recordSeconds(int64_t frames, int width, int height, bool movie, int samples) {
     const double pixels = static_cast<double>(std::max(width, 1)) * static_cast<double>(std::max(height, 1));
     const double count = static_cast<double>(std::max<int64_t>(frames, 0));
     // entering Play, then per frame an editor frame, the readback and the encode (a movie also
     // pipes to FFmpeg and decodes once to check)
-    return (movie ? 2.0 : 1.5) + count * (0.01 + pixels * (movie ? 5e-8 : 4e-8));
+    // each sub-frame more is drawn, and read back and added while the shutter is open
+    const double subFrames = static_cast<double>(std::max(samples, 1) - 1);
+    return (movie ? 2.0 : 1.5) + count * (0.01 + pixels * (movie ? 5e-8 : 4e-8) + subFrames * (0.01 + pixels * 0.5e-8));
 }
 
 double jasperengine::editor::mcp::jobmodel::buildSeconds(BuildKind kind, uint64_t files, uint64_t bytes) {

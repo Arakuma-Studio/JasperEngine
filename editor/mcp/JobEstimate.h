@@ -47,7 +47,8 @@ namespace jasperengine::editor::mcp {
     namespace jobmodel {
         // frames at width x height: one game frame per editor frame, read back and encoded (PNG on
         // workers, H.264 / ProRes through FFmpeg, then the decode check)
-        double recordSeconds(int64_t frames, int width, int height, bool movie);
+        // (`samples` game frames drawn for each)
+        double recordSeconds(int64_t frames, int width, int height, bool movie, int samples = 1);
         // a build: the files and bytes it cooks and copies, plus the compile when it compiles
         enum class BuildKind { Prebuilt, CompiledDesktop, CompiledWeb, Source };
         double buildSeconds(BuildKind kind, uint64_t files, uint64_t bytes);

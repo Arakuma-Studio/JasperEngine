@@ -149,6 +149,11 @@ mcp::Json Result::sidecarJson() const {
     if (playEnded) j["play_ended"] = true;
     if (!requested.empty()) j["renamed_from"] = requested.generic_string();
     if (!consoleErrors.empty()) j["console_errors"] = consoleErrors;
+    if (samples > 1) {
+        j["samples"] = samples;
+        j["shutter"] = shutter;
+        j["jitter"] = subPixelJitter;
+    }
     if (encoder == "exr") {
         j["pixels"] = "linear RGB, half float, Rec. 709 primaries";
         j["left_out"] = leftOut;
@@ -796,8 +801,15 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
         return false;
     }
     current = settings;
-    current.frameRate = std::clamp(current.frameRate, kMinFrameRate, kMaxFrameRate);
+    current.frameRate = std::clamp(current.frameRate, kMinFrameRate, maxFrameRate(current.kind));
+    current.samples = std::clamp(current.samples, 1, kMaxSamples);
     working = Result();
+    if (gameRate(current) > kMaxGameRate) {
+        error = std::to_string(current.samples) + " sub-frames at " + std::to_string(current.frameRate) + " fps are over " +
+                std::to_string(kMaxGameRate) + " game frames a second: at most " + std::to_string(kMaxGameRate / current.frameRate) + " sub-frames";
+        return false;
+    }
+    averaged = shutterSamples(current);
     if (isExr(current)) {
         // said before Play starts where the scene already tells (a game may still change it later)
         Scene* scene = host.gameScene ? host.gameScene() : nullptr;
@@ -892,12 +904,14 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     warnAboutFreeSpace();
     // the game at the output size and the fixed timestep; the recorder wins over MCP's fixed_fps
     previousFixedDelta = Engine::getFixedDeltatime();
-    if (previousFixedDelta > 0.0 && std::fabs(1.0 / previousFixedDelta - current.frameRate) > 1e-6) working.overriddenFixedFps = 1.0 / previousFixedDelta;
-    Engine::setFixedDeltatime(1.0 / current.frameRate);
+    if (previousFixedDelta > 0.0 && std::fabs(1.0 / previousFixedDelta - gameRate(current)) > 1e-6) working.overriddenFixedFps = 1.0 / previousFixedDelta;
+    Engine::setFixedDeltatime(1.0 / gameRate(current));
     if (host.setGameRenderSize) host.setGameRenderSize(width, height);
     if (isExr(current) && host.captureLinearScene) host.captureLinearScene(true);
+    if (current.samples > 1) accumulator.begin(width, height, isExr(current));
     recorded = 0;
     frameIndex = -1;
+    sampleIndex = 0;
     settleGivenUp = false;
     debugViewScene = nullptr;
     drawn = FrameMarks();
@@ -989,12 +1003,18 @@ void RecorderSession::prepareFrame() {
     if (Engine::isSimulationHeld() || Engine::isPaused()) return;
     const uint64_t frames = Engine::getTotalGameFrames();
     const uint64_t index = frames >= gameFramesAtStart ? frames - gameFramesAtStart : 0;
-    HtmlUIClock::setFixedTime(recordingUiStart + (double)index / current.frameRate + RECORDER_BOUNDARY_NUDGE);
+    const int rate = gameRate(current);
+    if (current.samples > 1 && current.subPixelJitter && host.setProjectionJitter) {
+        float x = 0.0f, y = 0.0f;
+        if (const int sample = (int)(index % current.samples); sample < averaged) jitterOffset(sample, averaged, x, y);
+        host.setProjectionJitter(Vector2(2.0f * x / (float)width, 2.0f * y / (float)height));
+    }
+    HtmlUIClock::setFixedTime(recordingUiStart + (double)index / rate + RECORDER_BOUNDARY_NUDGE);
     // game time moves by the scaled step of each recorded frame (Engine.timeScale read per frame)
     if (index > recordingGameFrame) {
-        recordingGameTime += (double)(index - recordingGameFrame) * Engine::getTimeScale() / current.frameRate;
+        recordingGameTime += (double)(index - recordingGameFrame) * Engine::getTimeScale() / rate;
         if (Engine::getTimeScale() > 0.0f)
-            recordingPausableTime += (double)(index - recordingGameFrame) / current.frameRate;
+            recordingPausableTime += (double)(index - recordingGameFrame) / rate;
         recordingGameFrame = index;
     }
     HtmlUIClock::setFixedGameTime(recordingGameTime + RECORDER_BOUNDARY_NUDGE);
@@ -1098,14 +1118,22 @@ void RecorderSession::captureFrame() {
         working.warnings.push_back(std::to_string(frames - gameFramesSeen - 1) + " game frame(s) ran within one editor frame and were not recorded");
     }
     gameFramesSeen = frames;
-    frameIndex = (int64_t)(frames - gameFramesAtStart) - 1;
+    const int64_t gameIndex = (int64_t)(frames - gameFramesAtStart) - 1;
+    frameIndex = gameIndex / current.samples;
+    sampleIndex = (int)(gameIndex % current.samples);
     const bool inRange = frameIndex >= first && (last < 0 || frameIndex <= last);
-    sink->mixAudio(frameIndex, inRange);
+    // the sound of all its sub-frames at once: a frame's share is a whole one, theirs need not be
+    if (sampleIndex == current.samples - 1) sink->mixAudio(frameIndex, inRange);
     if (sink->failed()) {
         finish();
         return;
     }
-    if (!inRange) return;
+    // (the game frame that closed its shutter was one of those not recorded)
+    if (accumulator.count() > 0 && (frameIndex != accumulatedFrame || sampleIndex >= averaged)) {
+        pushFrame(accumulator.resolve(), accumulatedFrame);
+        if (!recording()) return;
+    }
+    if (!inRange || sampleIndex >= averaged) return;
     if (!drawnReady) {
         holdingFrame = true;
         heldBeforeHold = Engine::isSimulationHeld();
@@ -1193,12 +1221,8 @@ void RecorderSession::recordFrame() {
     if (!sink) return;
     std::vector<uint8_t> rgba;
     if (isExr(current)) {
-        if (!readLinearFrame(rgba) || !sink->push(std::move(rgba), frameIndex)) {
-            finish();
-            return;
-        }
-        recorded++;
-        if (onProgress) onProgress(recorded);
+        if (readLinearFrame(rgba)) writeFrame(std::move(rgba));
+        else finish();
         return;
     }
     Framebuffer* framebuffer = host.gameFramebuffer();
@@ -1216,7 +1240,25 @@ void RecorderSession::recordFrame() {
         stbir_resize_uint8_linear(rgba.data(), fw, fh, fw * 4, scaled.data(), width, height, width * 4, STBIR_RGBA);
         rgba.swap(scaled);
     }
-    if (!sink->push(std::move(rgba), frameIndex)) {
+    writeFrame(std::move(rgba));
+}
+
+void RecorderSession::writeFrame(std::vector<uint8_t>&& pixels) {
+    if (current.samples > 1) {
+        if (!accumulator.add(pixels)) {
+            sink->fail("readback", "a sub-frame of frame " + std::to_string(frameIndex) + " is not of the take's size");
+            finish();
+            return;
+        }
+        accumulatedFrame = frameIndex;
+        if (sampleIndex < averaged - 1) return;
+        pixels = accumulator.resolve();
+    }
+    pushFrame(std::move(pixels), frameIndex);
+}
+
+void RecorderSession::pushFrame(std::vector<uint8_t>&& pixels, int64_t frame) {
+    if (!sink->push(std::move(pixels), frame)) {
         finish();
         return;
     }
@@ -1288,7 +1330,8 @@ void RecorderSession::update() {
         return;
     }
     // (a frame held for what it waits for is not recorded yet)
-    const bool done = last >= 0 && frameIndex >= last && !holdingFrame;
+    // (the last frame's sub-frames after the shutter closed still give their sound)
+    const bool done = last >= 0 && frameIndex >= last && !holdingFrame && (sampleIndex == current.samples - 1 || frameIndex > last);
     if (done || !host.isPlaying()) {
         // Play ended on its own (a script crash) or by a stop before the frames asked for: a short take
         if (!done && last >= 0) {
@@ -1332,6 +1375,7 @@ void RecorderSession::restoreEngine() {
                                              HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE));
     Engine::setFixedDeltatime(previousFixedDelta);
     if (host.captureLinearScene) host.captureLinearScene(false);
+    if (host.setProjectionJitter) host.setProjectionJitter(Vector2(0.0f, 0.0f));
     if (host.setGameRenderSize) host.setGameRenderSize(0, 0);
     if (audio) {
         AudioTap::unsubscribe(audioTap);
@@ -1350,6 +1394,11 @@ void RecorderSession::finish() {
     working.scene = sink ? sink->names.scene : std::string();
     working.take = current.take;
     working.startFrame = first;
+    working.samples = current.samples;
+    working.shutter = current.shutter;
+    working.subPixelJitter = current.subPixelJitter;
+    if (sink) sink->stats.invalid += accumulator.invalidPixels();
+    accumulator.release();
     // what went wrong in the game meanwhile, in its own words (a script error that ended Play)
     working.consoleErrors.clear();
     for (const LogEntry& entry : Out::getLogsSince(logCursor, 0, true)) {
