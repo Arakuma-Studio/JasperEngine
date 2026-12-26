@@ -834,52 +834,6 @@ namespace {
         return std::string(reinterpret_cast<const char*>(data.getMemPtr()), data.length());
     }
 
-    std::string titleWords(const std::string& name){
-        std::string out;
-        bool start = true;
-        for (char c : name){
-            if (c == '_'){
-                out += ' ';
-                start = true;
-                continue;
-            }
-            out += start ? (char)std::toupper(static_cast<unsigned char>(c)) : c;
-            start = false;
-        }
-        return out;
-    }
-
-    std::string keyDisplayName(int key){
-        if (key >= D_KEY_A && key <= D_KEY_Z) return std::string(1, (char)('A' + key - D_KEY_A));
-        if (key >= D_KEY_0 && key <= D_KEY_9) return std::string(1, (char)('0' + key - D_KEY_0));
-        if (key >= D_KEY_KP_0 && key <= D_KEY_KP_9) return "Numpad " + std::to_string(key - D_KEY_KP_0);
-        if (key >= D_KEY_F1 && key <= D_KEY_F25) return "F" + std::to_string(key - D_KEY_F1 + 1);
-        switch (key){
-            case D_KEY_APOSTROPHE: return "'";
-            case D_KEY_COMMA: return ",";
-            case D_KEY_MINUS: return "-";
-            case D_KEY_PERIOD: return ".";
-            case D_KEY_SLASH: return "/";
-            case D_KEY_SEMICOLON: return ";";
-            case D_KEY_EQUAL: return "=";
-            case D_KEY_LEFT_BRACKET: return "[";
-            case D_KEY_BACKSLASH: return "\\";
-            case D_KEY_RIGHT_BRACKET: return "]";
-            case D_KEY_GRAVE_ACCENT: return "`";
-            case D_KEY_LEFT_CONTROL: return "Left Ctrl";
-            case D_KEY_RIGHT_CONTROL: return "Right Ctrl";
-            case D_KEY_KP_DECIMAL: return "Numpad .";
-            case D_KEY_KP_DIVIDE: return "Numpad /";
-            case D_KEY_KP_MULTIPLY: return "Numpad *";
-            case D_KEY_KP_SUBTRACT: return "Numpad -";
-            case D_KEY_KP_ADD: return "Numpad +";
-            case D_KEY_KP_ENTER: return "Numpad Enter";
-            case D_KEY_KP_EQUAL: return "Numpad =";
-            default: break;
-        }
-        return titleWords(InputControlNames::keyName(key));
-    }
-
     // the family the names follow: the map's pad, else the pad last used, else the first connected
     GamepadFamily padFamily(int id){
         return InputSchemeTracker::familyOf(Input::getGamepadName(id));
@@ -987,7 +941,7 @@ namespace {
         std::string name;
         const GamepadFamily family = displayFamily(gamepad);
         switch (control.kind){
-            case InputControlKind::KEY: name = keyDisplayName(control.index); break;
+            case InputControlKind::KEY: name = Input::getKeyLabel(control.index); break;
             case InputControlKind::MOUSE_BUTTON:
                 switch (control.index){
                     case D_MOUSE_BUTTON_LEFT: name = "Left Button"; break;

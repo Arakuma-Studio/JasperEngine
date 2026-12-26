@@ -45,6 +45,7 @@ namespace jasperengine {
 
         void setClipboardText(const std::string& utf8) override;
         std::string getClipboardText() override;
+        std::string getKeyLabel(int key) override;
         void setTextInputArea(float x, float y, float width, float height) override;
 
         void setMouseCursor(CursorType type) override;

@@ -1080,6 +1080,36 @@ TEST_F(InputTest, CopyAndPasteBetweenFields){
     EXPECT_EQ(keyDowns, 0);
 }
 
+// #1626: keys are positions, a text field's shortcuts and the DOM's `key` the printed letters
+TEST_F(InputTest, ShortcutsAndKeysOnAFrenchKeyboard){
+    const TestSystem::FrenchKeyboard azerty;
+    click(nameX, nameY);
+    Engine::systemTextInput("azerty");   // text is what the platform sends, never made from keys
+    EXPECT_EQ(value("name"), "azerty");
+
+    System::instance().setClipboardText("before");
+    key(D_KEY_A, D_MODIFIER_CONTROL);    // prints Q: no Select All, so nothing to copy
+    key(D_KEY_C, D_MODIFIER_CONTROL);
+    EXPECT_EQ(System::instance().getClipboardText(), "before");
+    key(D_KEY_Q, D_MODIFIER_CONTROL);    // prints A
+    key(D_KEY_C, D_MODIFIER_CONTROL);
+    EXPECT_EQ(System::instance().getClipboardText(), "azerty");
+
+    std::vector<std::string> seen;
+    UIElement body = uiDocument->getBody();
+    const uint64_t listener = body.addEventListener("keydown", [&](UIEvent& event){
+        seen.push_back(event.getKey() + " " + event.getCode() + " " + std::to_string(event.getKeyCode()));
+    }, true);   // capturing: a text field stops the keys it takes
+    key(D_KEY_W);
+    key(D_KEY_M, D_MODIFIER_SHIFT);
+    key(D_KEY_ENTER);
+    body.removeEventListener(listener);
+    ASSERT_EQ(seen.size(), 3u);
+    EXPECT_EQ(seen[0], "z KeyW " + std::to_string(D_KEY_W));
+    EXPECT_EQ(seen[1], "< KeyM " + std::to_string(D_KEY_M));
+    EXPECT_EQ(seen[2], "Enter Enter " + std::to_string(D_KEY_ENTER));
+}
+
 // ---- cursor ----
 
 TEST(InputCursor, CssNames){

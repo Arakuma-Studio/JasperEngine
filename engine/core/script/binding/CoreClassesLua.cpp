@@ -5570,6 +5570,14 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             if (name.empty()) return std::nullopt;
             return name;
         })
+        // what the user's keyboard prints on a key, by name or code: getKeyLabel("w") is "Z" on a French one
+        .addStaticFunction("getKeyLabel",
+            +[](int key) { return Input::getKeyLabel(key); },
+            +[](const std::string& name) -> std::optional<std::string> {
+                InputControl control;
+                if (!luaInputControl(name, control) || control.device != InputDevice::Key) return std::nullopt;
+                return Input::getKeyLabel(control.code);
+            })
         .addStaticFunction("getMouseDelta", &Input::getMouseDelta)
         .addStaticFunction("getMouseScrollDelta", &Input::getMouseScrollDelta)
         // the same as properties (Unity): canvas px this frame, y down; wheel steps (y up)

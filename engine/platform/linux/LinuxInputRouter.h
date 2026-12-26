@@ -35,6 +35,8 @@ namespace jasperengine {
         void setFocus(bool focused);
         // the caret, window pixels: where an over-the-spot input method draws
         void setTextInputArea(int x, int y, int height);
+        // System::getKeyLabel
+        std::string getKeyLabel(int key) const;
 
     private:
         void handleKey(XKeyEvent& event, bool pressed);

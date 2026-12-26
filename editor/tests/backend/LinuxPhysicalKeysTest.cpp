@@ -1,7 +1,9 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "backend/KeyPositions.h"
 #include "backend/LinuxPhysicalKeys.h"
+#include "window/PlayInput.h"
 
 #include <gtest/gtest.h>
 
@@ -69,6 +71,18 @@ TEST(LinuxPhysicalKeys, MissingPositionsAllowLogicalFallback) {
     EXPECT_EQ(keys.keyAt(52), ImGuiKey_None);
     EXPECT_EQ(keys.down(ImGuiKey_W), false);
     EXPECT_FALSE(keys.down(ImGuiKey_A).has_value());
+}
+
+// #1626: what Listen captures for a game binding, and Play forwards, is where the key was pressed
+TEST(KeyPositions, AGameKeyIsWhereItWasPressed) {
+    EXPECT_EQ(PlayInput::engineKey(ImGuiKey_Z), D_KEY_Z) << "a backend that notes nothing";
+    KeyPositions::note(ImGuiKey_Z, D_KEY_W);
+    EXPECT_EQ(PlayInput::engineKey(ImGuiKey_Z), D_KEY_W);
+    EXPECT_EQ(PlayInput::engineKey(ImGuiKey_W), D_KEY_W);
+    KeyPositions::note(ImGuiKey_Z, D_KEY_UNKNOWN);
+    EXPECT_EQ(PlayInput::engineKey(ImGuiKey_Z), D_KEY_Z);
+    KeyPositions::note(ImGuiKey_None, D_KEY_W);
+    EXPECT_EQ(KeyPositions::engineKeyAt(ImGuiKey_None), D_KEY_UNKNOWN);
 }
 
 } // namespace LinuxPhysicalKeysTest_cpp

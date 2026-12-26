@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Backend.h"
+#include "KeyPositions.h"
 #include "AppSettings.h"
 #include "Out.h"
 #include "diag/HangWatchdog.h"
@@ -60,6 +61,8 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
     HWND window, UINT message, WPARAM wParam, LPARAM lParam);
+// (defined in imgui_impl_win32.cpp, in no header)
+ImGuiKey ImGui_ImplWin32_KeyEventToImGuiKey(WPARAM wParam, LPARAM lParam);
 
 using namespace jasperengine;
 using jasperengine::editor::PlatformMenuCallback;
@@ -481,11 +484,12 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 HWND focused = reinterpret_cast<HWND>(wParam);
                 DWORD processId = 0;
                 if (focused) GetWindowThreadProcessId(focused, &processId);
+                // another window of ours, a file dialog say, may get the key-up; a held key repeats
+                backend->physicalLetterKeys.fill(false);
                 if (processId == GetCurrentProcessId()) {
                     WindowWin::releaseCursorClip();
                     WindowWin::resetRawMouseDelta();
                 } else {
-                    backend->physicalLetterKeys.fill(false);
                     WindowWin::handleFocusLost();
                 }
                 backend->rawMouseX = backend->rawMouseY = 0;
@@ -981,6 +985,8 @@ void translateAndDispatch(MSG& message) {
     if (message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN ||
             message.message == WM_KEYUP || message.message == WM_SYSKEYUP) {
         const int physicalKey = winKeyFromMessage(message.wParam, message.lParam);
+        if (message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN)
+            editor::KeyPositions::note(ImGui_ImplWin32_KeyEventToImGuiKey(message.wParam, message.lParam), physicalKey);
         if (physicalKey >= D_KEY_A && physicalKey <= D_KEY_Z) {
             backend->physicalLetterKeys[physicalKey - D_KEY_A] =
                 message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
@@ -1243,6 +1249,10 @@ void editor::Backend::closeWindow() {
 bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
     return backend && key >= ImGuiKey_A && key <= ImGuiKey_Z &&
         WindowWin::hasFocus() && backend->physicalLetterKeys[key - ImGuiKey_A];
+}
+
+std::string editor::Backend::keyLabel(int key) {
+    return winKeyLabel(key);
 }
 
 float editor::Backend::penPressure() {

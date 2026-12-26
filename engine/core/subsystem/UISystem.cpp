@@ -2055,7 +2055,8 @@ bool UISystem::handleInputFieldKeyDown(InputFieldComponent& inputfield, TextComp
     size_t numCodepoints = StringUtils::countCodepoints(text.text);
     bool changed = false;
 
-    if (control && key == D_KEY_A){
+    // (a shortcut is the printed letter: Ctrl+A is where the user's keyboard has the A)
+    if (control && Input::getPrintedKey(key) == D_KEY_A){
         inputfield.selectionAnchor = 0;
         inputfield.cursorIndex = static_cast<int>(numCodepoints);
         inputFieldResetBlink(inputfield);

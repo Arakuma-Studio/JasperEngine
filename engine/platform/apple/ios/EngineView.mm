@@ -429,6 +429,9 @@ static UITouch* touches[MAX_TOUCHES];
             }
 
             const int mods = jasperengine::iosKeyModifiers(uiKey.modifierFlags);
+            // iOS has no way to ask what a key prints but its presses
+            if (down && !(mods & (D_MODIFIER_SHIFT | D_MODIFIER_ALT)) && uiKey.charactersIgnoringModifiers.length > 0)
+                jasperengine::Input::setKeyLabel(key, uiKey.charactersIgnoringModifiers.UTF8String);
             if (down)
                 [self hardwareKeyDown:key modifiers:mods];
             else

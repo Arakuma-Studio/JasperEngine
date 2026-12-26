@@ -98,6 +98,11 @@ int System::getSampleCount(){
     return 1;
 }
 
+std::string System::getKeyLabel(int key){
+    (void)key;
+    return std::string();
+}
+
 bool System::isTouchDevice(){
     return false;
 }

@@ -1,20 +1,22 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 // X11 -> engine key translation. The engine's key constants are GLFW's (see
-// core/Input.h). Letters come from the first layout's unshifted keysym, so
-// neither Shift nor the active group moves them, and where that layout is not
-// Latin the XKB name of the position the key sits in answers instead.
+// core/Input.h). The alphanumeric block goes by the position a key sits in, as
+// on every other platform: W/A/S/D stay on the same physical keys across
+// keyboard layouts. The other keys go by the first layout's unshifted keysym.
 
 #ifndef KeyCodesLinux_h
 #define KeyCodesLinux_h
 
 #include <X11/Xlib.h>
 #include <X11/XKBlib.h>
+#include <X11/Xutil.h>
 #include <X11/keysym.h>
 
 #include "Input.h"
 
 #include <cstring>
+#include <string>
 
 namespace jasperengine {
 
@@ -160,6 +162,47 @@ namespace jasperengine {
         }
         XkbFreeKeyboard(desc, 0, True);
         return keys;
+    }
+
+    // The engine key of a key event. A key with no position of its own (one a program added to the
+    // map to type a character, as xdotool does) goes by its keysym
+    inline int linuxKeyFromEvent(XKeyEvent& event) {
+        const int key = linuxKeycodeTable(event.display)[event.keycode & 0xff];
+        return key != D_KEY_UNKNOWN ? key : linuxKeyFromSym(XLookupKeysym(&event, 0));
+    }
+
+    // What the keyboard group in use prints on the key at a position, UTF-8 (System::getKeyLabel);
+    // "" for a dead key. Without an input context, what Latin-1 has
+    inline std::string linuxKeyLabel(Display* display, Window window, XIC inputContext, int key) {
+        if (!display) return std::string();
+        const int* keys = linuxKeycodeTable(display);
+        int code = 0;
+        while (code < 256 && keys[code] != key) code++;
+        if (code == 256 || key == D_KEY_UNKNOWN) return std::string();
+
+        XkbStateRec state{};
+        XkbGetState(display, XkbUseCoreKbd, &state);
+        XKeyEvent event{};
+        event.type = KeyPress;
+        event.display = display;
+        event.window = window;
+        event.root = DefaultRootWindow(display);
+        event.same_screen = True;
+        event.keycode = static_cast<unsigned int>(code);
+        event.state = XkbBuildCoreState(0, state.group);
+
+        char text[32];
+        KeySym symbol = NoSymbol;
+        if (inputContext) {
+            Status status = 0;
+            const int length = Xutf8LookupString(inputContext, &event, text, sizeof(text), &symbol, &status);
+            return status == XLookupChars || status == XLookupBoth ? std::string(text, static_cast<size_t>(length)) : std::string();
+        }
+        const int length = XLookupString(&event, text, sizeof(text), &symbol, nullptr);
+        if (length != 1) return std::string();
+        const unsigned char character = static_cast<unsigned char>(text[0]);
+        if (character < 0x80) return std::string(1, static_cast<char>(character));
+        return {static_cast<char>(0xC0 | (character >> 6)), static_cast<char>(0x80 | (character & 0x3F))};
     }
 
     // GLFW-compatible modifier bits from an X event state mask

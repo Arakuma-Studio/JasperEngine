@@ -5,6 +5,7 @@
 #include "PlatformConfig.h"
 #include "HostServices.h"
 #include "JasperEngineMac.h"
+#include "KeyCodesMac.h"
 #include "WindowMac.h"
 #include "MacTextInputClient.h"
 #include "io/FileUtils.h"
@@ -318,4 +319,8 @@ void SystemMac::setKeepScreenOn(bool keepOn) {
 
 void SystemMac::applyFramePacing(const FramePacing& pacing) {
     JasperEngineMac::applySwapInterval(pacing.swapInterval);
+}
+
+std::string SystemMac::getKeyLabel(int key) {
+    return macKeyLabel(key);
 }

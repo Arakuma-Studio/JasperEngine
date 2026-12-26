@@ -9,6 +9,7 @@
 #include "JasperEngineGameController.h"
 #include "Engine.h"
 #include "Input.h"
+#include "KeyCodesMac.h"
 #include "window/PlayInput.h"
 #include "Platform.h"
 #include "util/FrameLimiter.h"
@@ -1341,6 +1342,10 @@ void editor::Backend::closeWindow() {
 bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
     // The ImGui macOS backend already translates the positional ANSI virtual keycodes.
     return ImGui::IsKeyDown(key);
+}
+
+std::string editor::Backend::keyLabel(int key) {
+    return macKeyLabel(key);
 }
 
 float editor::Backend::penPressure() {
