@@ -679,3 +679,5 @@ Recorded by the implementer; each is the closest correct alternative to the text
     hint, a prefab's through the database until the project closes. The end of a session and a
     commit wait 3 s at most and name what is still being written; a build waits 10 s, then stops.
     Two gaps stay: the rename that publishes the file, and a writer that pauses for more than 2 s.
+    The sub-assets the database puts into a meta that is there wait the same way, and so does the
+    fresh id of a scene whose file claims another scene's.

@@ -920,6 +920,65 @@ TEST_F(AssetSettling, TheEditorsOwnFileDoesNotWait) {
     EXPECT_TRUE(database.waitingIdentities().empty());
 }
 
+// #1714: a meta cut at the end of a line parses and has its GUID. The sub-assets the database has for it wait
+// until its writer is done with the rest, and give way to the ones the rest names
+TEST_F(AssetSettling, AMetaStillBeingWrittenKeepsItsRest) {
+    const std::string file = "assets/ship.gltf", meta = file + ".meta";
+    const std::string head = "metaVersion: 1\nguid: " + own.str() + "\n", labels = "labels: [hero]\n";
+    // (a mesh renamed once keeps the GUID it had, which its key does not give)
+    const Guid hull = Guid::parse("fedcba9876543210fedcba9876543210");
+    const std::string hullLine = "  - {key: \"mesh:Hull\", guid: " + hull.str() + ", name: Hull}\n", rest = "subAssets:\n" + hullLine;
+    write(file, assetIdentityGltf({"Hull", "Mast"}));
+    {
+        std::ofstream out(dir.path / meta, std::ios::binary);
+        out << head << std::flush;
+        database.refresh();
+        EXPECT_EQ(database.getAssetGuid(file), own);
+        EXPECT_EQ(subAssetGuids(database, file).size(), 3u) << "it answers with them meanwhile";
+        EXPECT_EQ(read(meta), head) << "written over";
+        EXPECT_EQ(database.waitingIdentities(), std::vector<std::string>{meta});
+        out << labels << std::flush;
+        touchLater(dir.path / meta);
+        later(500);
+        database.refresh();
+        EXPECT_EQ(subAssetGuids(database, file).size(), 3u) << "it answers with them meanwhile";
+        out << rest;
+    }
+    touchLater(dir.path / meta);
+    touchLater(dir.path / meta);
+    EXPECT_EQ(read(meta), head + labels + rest) << "the writer's bytes";
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();   // it changed since: the time starts over
+    EXPECT_EQ(read(meta), head + labels + rest);
+    EXPECT_EQ(subAssetGuids(database, file).at("mesh:Hull"), hull);
+    EXPECT_FALSE(database.identitiesDue());
+    later(2000);
+    ASSERT_TRUE(database.identitiesDue());
+    database.refresh();
+    AssetMeta written;
+    ASSERT_TRUE(AssetMeta::parse(read(meta), written));
+    EXPECT_EQ(written.guid, own);
+    EXPECT_EQ(written.subAssets.size(), 3u);
+    EXPECT_NE(read(meta).find(hullLine), std::string::npos) << read(meta);
+    EXPECT_NE(read(meta).find("labels: [hero]"), std::string::npos) << read(meta);
+    EXPECT_EQ(subAssetGuids(database, file).at("mesh:Hull"), hull);
+    EXPECT_FALSE(database.identitiesDue());
+    EXPECT_TRUE(database.waitingIdentities().empty());
+}
+
+// Closed before that, the next session writes them
+TEST_F(AssetSettling, AMetaStillWaitingAtTheEndOfTheSessionIsReadAgain) {
+    const std::string file = "assets/ship.gltf", meta = file + ".meta";
+    write(file, assetIdentityGltf({"Hull"}));
+    write(meta, "metaVersion: 1\nguid: " + own.str() + "\n");
+    database.refresh();
+    database.close();
+    fs::last_write_time(dir.path / meta, fs::file_time_type::clock::now() - std::chrono::seconds(30));
+    database.open(dir.path, "assets");
+    EXPECT_NE(read(meta).find("mesh:Hull"), std::string::npos) << read(meta);
+}
+
 TEST_F(AssetSettling, AWaitingFileThatMovesOrOutlivesTheSessionStillGetsItsGuid) {
     write("assets/gold.material", "name: Gold\n");
     write("assets/kept.material", "name: Kept\n");
@@ -1103,6 +1162,42 @@ TEST(SubAssets, StableKeys) {
     after = subAssetGuids(database, "assets/ship.gltf");
     EXPECT_EQ(after.count("mesh#2"), 0u);
     EXPECT_EQ(after.at("mesh:Keel"), before.at("mesh#2"));
+}
+
+// A pull brings a model and its meta together: the meta says the GUIDs. A mesh it does not name (the program
+// that renamed it writes no metas) is still found by its index
+TEST(SubAssets, AMetaPulledWithItsModelSaysTheGuids) {
+    AssetTestDir dir;
+    const fs::path model = dir.path / "assets/ship.gltf", meta = dir.path / "assets/ship.gltf.meta";
+    assetIdentityWrite(model, assetIdentityGltf({"Hull", "Mast"}));
+    AssetDatabase database;
+    database.setBackgroundHashing(false);
+    database.open(dir.path, "assets");
+    const std::map<std::string, Guid> before = subAssetGuids(database, "assets/ship.gltf");
+    ASSERT_EQ(before.size(), 3u);
+
+    const Guid keel = Guid::parse("fedcba9876543210fedcba9876543210");
+    std::string pulled = assetIdentityRead(meta);
+    const std::string hullLine = "{key: \"mesh:Hull\", guid: " + before.at("mesh:Hull").str() + ", name: Hull}";
+    ASSERT_NE(pulled.find(hullLine), std::string::npos) << pulled;
+    pulled.replace(pulled.find(hullLine), hullLine.size(), "{key: \"mesh:Keel\", guid: " + keel.str() + ", name: Keel}");
+    assetIdentityWrite(model, assetIdentityGltf({"Keel", "Mast"}, " "));
+    assetIdentityWrite(meta, pulled);
+    touchLater(model);
+    touchLater(meta);
+    database.refresh();
+    EXPECT_EQ(subAssetGuids(database, "assets/ship.gltf").at("mesh:Keel"), keel);
+    EXPECT_EQ(assetIdentityRead(meta), pulled) << "the pulled meta was written over";
+
+    assetIdentityWrite(model, assetIdentityGltf({"Stern", "Mast"}, "  "));
+    assetIdentityWrite(meta, pulled + "labels: [hero]\n");
+    touchLater(model);
+    touchLater(meta);
+    database.refresh();
+    const std::map<std::string, Guid> after = subAssetGuids(database, "assets/ship.gltf");
+    EXPECT_EQ(after.count("mesh:Keel"), 0u);
+    EXPECT_EQ(after.at("mesh:Stern"), keel);
+    EXPECT_EQ(after.at("mesh:Mast"), before.at("mesh:Mast"));
 }
 
 // A model's meta deleted alone and the editor gone without close() (a crash) before anything wrote it

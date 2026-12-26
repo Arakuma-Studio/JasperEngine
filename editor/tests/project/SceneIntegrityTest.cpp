@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <map>
 
+#include "DocumentFile.h"
 #include "EditorHost.h"
 #include "Project.h"
 #include "Stream.h"
@@ -35,6 +36,7 @@
 #include "cook/SceneCooker.h"
 #include "serialization/CookedScene.h"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -375,6 +377,39 @@ TEST_F(SceneIntegrityTest, AClashWithAnOpenedFileIsWrittenIntoItsFile) {
     ASSERT_TRUE(project->saveProjectFile());
     reopen();
     EXPECT_EQ(project->findSceneByPath("Renamed.scene"), twin);
+}
+
+// #1714: a copy opened while another program still writes it. The scene has its fresh id at once; the file
+// gets it once it kept still, so what its writer adds meanwhile is not lost
+TEST_F(SceneIntegrityTest, ACopyStillBeingWrittenKeepsItsRest) {
+    std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    AssetDatabase::setSettling(AssetDatabase::SETTLE_TIME, [&now]() { return now; });
+    struct Whole {
+        ~Whole() { AssetDatabase::setSettling(std::chrono::milliseconds(0)); }
+    } whole;
+    const std::string head = fileText(mainFile()), rest = "# the rest of the scene\n";
+    const fs::path file = dir.path() / "Twin.scene";
+    uint32_t twin = NULL_PROJECT_SCENE;
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << head << std::flush;
+        ASSERT_TRUE(project->loadScene(file, true, true, true));
+        twin = project->findSceneByPath("Twin.scene");
+        ASSERT_NE(twin, NULL_PROJECT_SCENE);
+        EXPECT_NE(twin, sceneId);
+        EXPECT_EQ(fileText(file), head) << "written over";
+        out << rest;
+    }
+    fs::last_write_time(file, fs::last_write_time(file) + std::chrono::milliseconds(20));
+    now += AssetDatabase::SETTLE_TIME;
+    project->updateAssetScan();   // it changed since: the time starts over
+    EXPECT_EQ(fileText(file), head + rest);
+    now += AssetDatabase::SETTLE_TIME;
+    project->updateAssetScan();
+    std::string expected = head + rest;
+    ASSERT_TRUE(sceneid::rewriteSceneHeaderText(expected, twin, std::nullopt));
+    EXPECT_EQ(fileText(file), expected);
+    EXPECT_EQ(project->getScene(twin)->diskSha1, DocumentFiles::sha1(head)) << "what was loaded is not the whole scene: a save asks";
 }
 
 TEST_F(SceneIntegrityTest, ADuplicateProjectEntryLoadsOnce) {

@@ -599,7 +599,7 @@ void editor::Project::finishProjectSession(bool keepBackups, bool quick) {
     // nor does a file that arrived a moment ago stay without its GUID, unless it is still being written
     if (!quick) {
         for (const std::string& file : settleAssetIdentities(std::chrono::seconds(3))) {
-            Out::warning("%s is still being written by another program: it gets its GUID when the project is opened again", file.c_str());
+            Out::warning("%s is still being written by another program: it gets its GUIDs when the project is opened again", file.c_str());
         }
     }
     if (!projectPath.empty() && !keepBackups) {

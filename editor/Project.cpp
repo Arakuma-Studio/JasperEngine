@@ -6758,28 +6758,61 @@ void editor::Project::giveSceneFileItsOwnId(SceneProject& sceneProject, const fs
     }
     // A file copied outside the editor, a merge or an old project can bring two files claiming one
     // id. As Unity regenerates a duplicate GUID, the scene listed first keeps it and this one gets a
-    // fresh id, written into its file now: a reference made to it from here on survives every load.
+    // fresh id, written into its file: a reference made to it from here on survives every load.
     const uint32_t oldId = sceneProject.id;
     sceneProject.id = allocateSceneId();
     const std::string file = FileUtils::pathToGenericUtf8(normalizeToProjectRelative(fullPath));
-    std::string error;
-    if (sceneid::rewriteSceneHeader(fullPath, sceneProject.id, std::nullopt, &error)) {
-        FileUtils::reportWritten(fullPath);
-        std::string text;
-        if (assetio::readFile(fullPath, text)) {
-            sceneProject.diskSha1 = DocumentFiles::sha1(text);
-        }
-        if (oldId != NULL_PROJECT_SCENE) {
-            Out::warning("Scene file \"%s\" carried id %u, which \"%s\" uses: its id is now %u (written into the file)",
-                         file.c_str(), oldId, holder ? holder->filepath.generic_string().c_str() : "", sceneProject.id);
-        } else {
-            Out::warning("Scene file \"%s\" had no id: its id is now %u (written into the file)", file.c_str(), sceneProject.id);
-        }
+    if (oldId != NULL_PROJECT_SCENE) {
+        Out::warning("Scene file \"%s\" carried id %u, which \"%s\" uses: its id is now %u", file.c_str(), oldId,
+                     holder ? holder->filepath.generic_string().c_str() : "", sceneProject.id);
     } else {
+        Out::warning("Scene file \"%s\" had no id: its id is now %u", file.c_str(), sceneProject.id);
+    }
+    AssetDatabase::Stillness& known = sceneIdsWaiting[sceneProject.id];
+    if (!AssetDatabase::keptStill(fullPath, known)) {
+        return;
+    }
+    sceneIdsWaiting.erase(sceneProject.id);
+    writeSceneFileId(sceneProject, fullPath);
+}
+
+void editor::Project::writeSceneFileId(SceneProject& sceneProject, const fs::path& fullPath) {
+    std::string error;
+    if (!sceneid::rewriteSceneHeader(fullPath, sceneProject.id, std::nullopt, &error)) {
         // read only (a version control lock): the next save writes it
         sceneProject.isModified = sceneProject.scene != nullptr;
-        Out::warning("Scene file \"%s\" carries id %u, which another scene uses: its id is now %u, not written (%s); save it to "
-                     "keep it", file.c_str(), oldId, sceneProject.id, error.c_str());
+        Out::warning("The id of scene file \"%s\" (%u) is not written (%s); save it to keep it",
+                     FileUtils::pathToGenericUtf8(normalizeToProjectRelative(fullPath)).c_str(), sceneProject.id, error.c_str());
+        return;
+    }
+    FileUtils::reportWritten(fullPath);
+    // only the id's line is new to what was loaded; another program's change since is not taken for loaded
+    const std::string written = DocumentFiles::fileSha1(fullPath);
+    if (assetio::sameButOwnLines(sceneProject.diskSha1, written)) {
+        sceneProject.diskSha1 = written;
+    }
+}
+
+void editor::Project::writeWaitingSceneIds() {
+    if (sceneIdsWaiting.empty() || isAnyScenePlaying()) {
+        return;
+    }
+    for (auto it = sceneIdsWaiting.begin(); it != sceneIdsWaiting.end();) {
+        SceneProject* sceneProject = getScene(it->first);
+        if (sceneProject && !sceneProject->filepath.empty()) {
+            const fs::path fullPath = getProjectPath() / sceneProject->filepath;
+            if (!AssetDatabase::keptStill(fullPath, it->second)) {
+                ++it;
+                continue;
+            }
+            // (a save since wrote it)
+            std::string text, name;
+            uint32_t id = NULL_PROJECT_SCENE;
+            if (assetio::readFile(fullPath, text) && !(sceneid::readSceneHeader(text, id, name) && id == sceneProject->id)) {
+                writeSceneFileId(*sceneProject, fullPath);
+            }
+        }
+        it = sceneIdsWaiting.erase(it);
     }
 }
 
@@ -8030,6 +8063,7 @@ void editor::Project::resetConfigs() {
     assetIndex.close();
     assetDatabase.close();
     pendingAssetChanges.clear();
+    sceneIdsWaiting.clear();
     materialFileLinks.clear();
     tabs.clear();
     projectHistory.clear();

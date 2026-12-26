@@ -29,6 +29,7 @@
 
 #pragma once
 
+#include "asset/AssetFileWrite.h"
 #include "asset/AssetType.h"
 #include "asset/Guid.h"
 #include "asset/SubAssetKeys.h"
@@ -316,9 +317,18 @@ namespace jasperengine::editor {
         using SettleClock = std::function<std::chrono::steady_clock::time_point()>;
         static constexpr std::chrono::milliseconds SETTLE_TIME{2000};
         static void setSettling(std::chrono::milliseconds time, SettleClock clock = {});
+        // The same wait for the other lines the editor puts into a file by itself (a scene's id)
+        struct Stillness {
+            assetio::ReadStamp stamp;                         // the file when last looked at
+            std::chrono::steady_clock::time_point since;      // when it was first seen like that
+            bool seen = false;
+        };
+        // The file kept still for SETTLE_TIME since `known` was first asked about, was last written that long
+        // before it, or is as the editor wrote it: another program is not in the middle of writing it
+        static bool keptStill(const std::filesystem::path& file, Stillness& known);
         // A file waiting that long has to be looked at again: the next refresh writes its GUID
         bool identitiesDue() const;
-        // The files whose GUID is in memory only until they keep still (project-relative)
+        // The files whose GUID, or a .meta's sub-assets, are in memory only until they keep still (project-relative)
         std::vector<std::string> waitingIdentities() const;
         // The asset at `path` is one of them, and its file is not what it was when last looked at
         bool changedWhileWaiting(const std::filesystem::path& path) const;
@@ -403,6 +413,9 @@ namespace jasperengine::editor {
             Guid guid;                                        // the one chosen
         };
         mutable std::unordered_map<std::string, Waiting> waiting;
+        // key -> an asset whose meta, changed moments ago by another program, still gets its sub-assets (#1714)
+        mutable std::unordered_map<std::string, Stillness> metasWaiting;
+        void countWaiting() const { waitingCount = waiting.size() + metasWaiting.size(); }
         mutable std::atomic<size_t> waitingCount{0};          // identitiesDue() asks every frame
         std::unordered_map<Guid, Guid> replacedGuids;         // replacementOf()
         bool opening = false;                                 // open(): a file's age is enough
@@ -501,6 +514,10 @@ namespace jasperengine::editor {
         // *yielded set, and the entry keeps the GUID in memory
         bool writeIdentity(const Entry& entry, bool yieldToFile = false, bool* yielded = nullptr,
                            std::optional<SeenStamp> seen = std::nullopt) const;
+        // writeIdentity for a change the database makes by itself to a meta that is there and parses (its
+        // sub-assets): not while another program may still be writing the rest of it. False then, and a
+        // later refresh reads the meta again and writes it
+        bool writeSettledMeta(const Entry& entry) const;
         // The file of an in-file identity was the same for SETTLE_TIME, or the editor wrote it: the
         // GUID can go in, unless the file stops being *stamp. Otherwise it is noted in `waiting`
         bool keepsStill(const Entry& entry, std::optional<SeenStamp>& stamp) const;
@@ -525,7 +542,7 @@ namespace jasperengine::editor {
         // `unsettled` (a yielded in-file identity that adoptFileIdentity could not read): the next
         // refresh reads the file again once it changes, or at once when it parses by now
         void forgetStampOfUnsettled(Entry& entry, bool unsettled) const;
-        // Sub-assets of a model file matched against the ones it had (§6.4)
+        // Sub-assets of a model file matched against the entry's own, then the ones `previous` had (§6.4)
         bool refreshSubAssets(Entry& entry, const Entry* previous) const;
 
         // Tracked files and metas below a path (the path itself when it is a file), relative
