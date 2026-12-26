@@ -470,6 +470,30 @@ TEST_F(TilemapGpu, AnimatedChunkOnly) {
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// The editor commits its other views and its window apart, so a frame has more than one commit: a still
+// chunk in view was taken as unseen, and its buffers were released and uploaded again every 2 s
+TEST_F(TilemapGpu, AStillChunkInViewKeepsItsBuffersWhenTheFrameHasSeveralCommits) {
+    JASPER_REQUIRE_GPU();
+    TileCells& cells = layer->editCells();
+    for (int x = 0; x < 8; x++)
+        cells.setTile(CellCoord{x, 0}, 2);
+    ASSERT_TRUE(settle());
+    image();
+    const double before = Engine::getFixedDeltatime();
+    Engine::setFixedDeltatime(0.25);
+    uint64_t uploaded = 0;
+    for (int i = 0; i < 24; i++) {    // 6 s of game time
+        GpuEnvironment::drawFrames(1);
+        uploaded += stats().uploadBytes;
+        SystemRender::commit();
+        SystemRender::commit();
+    }
+    Engine::setFixedDeltatime(before);
+    EXPECT_EQ(uploaded, 0u);
+    EXPECT_TRUE(near(at(image(1), 3, 3), kColours[2]));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // R32: Individual mode gives each row its own sort item: a Sprite sorted by the Y axis passes between
 // two rows of tiles
 TEST_F(TilemapGpu, IndividualRowsSortWithSprites) {

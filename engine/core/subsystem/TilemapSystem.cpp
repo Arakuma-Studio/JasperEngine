@@ -11,6 +11,7 @@
 #include "component/Transform.h"
 #include "jobs/JobSystem.h"
 #include "profiler/Profile.h"
+#include "render/SystemRender.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TilemapColliders.h"
@@ -547,17 +548,17 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
             entry.second->batch.setPivotsEnabled(state.list.lead.hasPivots());
         }
     }
-    const uint64_t commit = SokolSystem::getCommitCount();
+    const uint64_t frame = SystemRender::getDrawnFrameCount();
     std::vector<TilemapChunkRuntime*> builds;
     for (auto& entry : state.chunks){
         SpriteInstanceChunk& listed = state.list.chunks[entry.second->listIndex];
         // R33: built the first time it is visible, then again when dirty and still seen
-        if (listed.needsBuild && listed.lastDrawn != 0 && commit - listed.lastDrawn <= 1){
+        if (listed.needsBuild && listed.lastDrawn != 0 && frame - listed.lastDrawn <= 1){
             builds.push_back(entry.second.get());
             listed.needsBuild = false;
         }
         if (!individual && layer.gpuResidency == TilemapGpuResidency::Visible && entry.second->batch.isGpuCreated()){
-            if (listed.lastDrawn + 1 >= commit){
+            if (listed.lastDrawn + 1 >= frame){
                 entry.second->unseenSeconds = 0.0f;
             }else{
                 entry.second->unseenSeconds += (float)dt;

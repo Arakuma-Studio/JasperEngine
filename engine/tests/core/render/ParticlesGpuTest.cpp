@@ -924,6 +924,43 @@ TEST_F(ParticlesGpu, AMovedWorldSpaceEmitterComesBackIntoView){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// The editor commits its other views and its window apart, so a frame has more than one commit: a
+// looping system in view was taken as out of it and paused
+TEST_F(ParticlesGpu, ASystemInViewPlaysWhenTheFrameHasSeveralCommits){
+    JASPER_REQUIRE_GPU();
+    ParticleClockRestore restore;
+    Engine::setFixedDeltatime(1.0 / 60.0);
+    systems.push_back(std::make_unique<ParticleSystem>(&scene));
+    ParticleSystem& ps = *systems.back();
+    ps.setPosition(Vector3(0.0f, 1.0f, 0.0f));
+    ASSERT_TRUE(ps.setInlineEffect(R"({"version": 1, "duration": 1, "looping": true, "seed": 3, "maxParticles": 500,
+        "modules": [
+            {"type": "main", "startLifetime": 100, "startSpeed": 0, "startSize": 0.5, "gravityModifier": 0},
+            {"type": "emission", "rateOverTime": 60},
+            {"type": "shape", "enabled": false},
+            {"type": "renderer", "renderMode": "billboard", "untexturedShape": "square"}]})"));
+    Scene* current = &scene;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return current->getSystem<RenderSystem>()->isAllLoaded() && ps.getParticleCount() > 5; }));
+    ParticleSubsystem* subsystem = scene.getSystem<ParticleSubsystem>().get();
+    const uint32_t before = ps.getParticleCount();
+    for (int i = 0; i < 20; i++){
+        GpuEnvironment::drawFrames(1);
+        SystemRender::commit();
+        SystemRender::commit();
+        EXPECT_FALSE(subsystem->getState(ps.getEntity())->culled) << "frame " << i;
+    }
+    EXPECT_GE(ps.getParticleCount(), before + 15);
+
+    // out of view it still pauses
+    ps.setPosition(Vector3(-200.0f, 1.0f, 0.0f));
+    for (int i = 0; i < 5; i++){
+        GpuEnvironment::drawFrames(1);
+        SystemRender::commit();
+    }
+    EXPECT_TRUE(subsystem->getState(ps.getEntity())->culled);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // the port's R176: a soft particle that writes depth cut a square out of what was drawn after it
 // (its clear corners went to the depth buffer); they are dropped now (PARTICLE_ALPHA_CLIP)
 TEST_F(ParticlesGpu, ADepthWritingBlendHidesNothingWithItsClearCorners){

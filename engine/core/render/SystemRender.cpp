@@ -284,6 +284,8 @@ uint64_t SystemRender::getUploadBytesLastFrame(){
 
 namespace {
     uint64_t committedFrames = 0;
+    uint64_t commitsAtFrameStart = 0;
+    uint64_t drawnFrames = 1;
 }
 
 void SystemRender::commit(){
@@ -293,6 +295,18 @@ void SystemRender::commit(){
 
 uint64_t SystemRender::getFrameCount(){
     return committedFrames;
+}
+
+uint64_t SystemRender::getDrawnFrameCount(){
+    return drawnFrames;
+}
+
+void SystemRender::beginFrame(){
+    // a frame that committed nothing was not drawn: what was in view before it still is
+    if (committedFrames == commitsAtFrameStart)
+        return;
+    commitsAtFrameStart = committedFrames;
+    drawnFrames++;
 }
 
 void SystemRender::setFrameCountForTesting(uint64_t count){

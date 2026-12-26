@@ -20,6 +20,7 @@
 #include "component/Transform.h"
 #include "pixelart/PixelRotation.h"
 #include "registry/SortingLayers.h"
+#include "render/SystemRender.h"
 #include "render/sprite/SpriteInstanceBatch.h"
 #include "sprite/SpriteFrameGeometry.h"
 #include "sprite/SpriteSheet.h"
@@ -529,7 +530,7 @@ void RenderSystem::packSpriteBatch(Entity entity, SpriteBatchComponent& componen
 
 bool RenderSystem::drawSpriteChunks(ObjectRender& render, Submesh& submesh, SpriteInstanceChunkList& list, ShaderRender* shader, int baseColorSlotType,
                                     const Transform& transform, float cameraFar, const Plane frustumPlanes[6]){
-    const uint64_t commit = SokolSystem::getCommitCount();
+    const uint64_t frame = SystemRender::getDrawnFrameCount();
     bool drawn = false;
     const size_t firstPart = passSpritePart >= 0 ? (size_t)passSpritePart : 0;
     const size_t endPart = passSpritePart >= 0 ? std::min(list.chunks.size(), firstPart + 1) : list.chunks.size();
@@ -537,7 +538,7 @@ bool RenderSystem::drawSpriteChunks(ObjectRender& render, Submesh& submesh, Spri
         SpriteInstanceChunk& chunk = list.chunks[part];
         if (!isInsideCamera(cameraFar, frustumPlanes, transform.modelMatrix * chunk.bounds))
             continue;
-        chunk.lastDrawn = commit;
+        chunk.lastDrawn = frame;
         if (chunk.needsBuild && list.build)
             list.build(chunk);
         SpriteInstanceBatch& batch = *chunk.batch;

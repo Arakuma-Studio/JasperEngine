@@ -140,7 +140,7 @@ namespace jasperengine{
     struct SpriteInstanceChunk{
         SpriteInstanceBatch* batch = nullptr;
         AABB bounds;                     // in the GameObject's space, overhang included
-        uint64_t lastDrawn = 0;          // the frame (SokolSystem commit) it was last drawn
+        uint64_t lastDrawn = 0;          // the frame (SystemRender::getDrawnFrameCount) it was last drawn
         bool needsBuild = false;
         // the part of the batch this piece draws (a chunk list in Individual mode shares a chunk's
         // batch between its rows); the whole batch by default
