@@ -623,8 +623,7 @@ async def test_loading_past_the_limit_fails():
     """A load past the wait's limit fails the recording, naming it: it never records the stand-in. The
     delay holds every texture decode: the box starts without a texture, or frame 0 waits for red.png
     whenever Play is the first to load it (no edit frame drew it in time), and fails naming that"""
-    # the wait's limit starts again when a shader is made: the delay leaves a slow runner 8.5 s for that
-    env = {"JASPER_TEXTURE_LOAD_DELAY_MS": "10000", "JASPER_TEST_RECORDER_FAIL": "hold-limit=1500"}
+    env = {"JASPER_TEXTURE_LOAD_DELAY_MS": "20000", "JASPER_TEST_RECORDER_FAIL": "hold-limit=1500"}
     async with Editor(create=True, name="Past The Limit", env=env) as ed:
         await flip_scene(ed, TEXTURE_CHANGE, start_texture=False)
         out = ed.scratch.root / "seq"
