@@ -7207,7 +7207,7 @@ bool editor::Project::saveSceneNow(uint32_t sceneId, const fs::path& pathIfUntit
     std::string message;
     if (isPrefabStage(sceneId)) {
         // decided here: an API save never meets the editor's modal
-        if (policy == DegradedSavePolicy::Refuse && isPrefabStageDegraded(sceneId)) {
+        if (policy == DegradedSavePolicy::Refuse && refuseDegradedPrefabStage(sceneId)) {
             if (outcome) *outcome = SaveResult::RefusedDegraded;
             return failWith(error, "The prefab of the stage did not load completely; saving it would permanently remove values "
                                    "this editor could not read");
@@ -8913,6 +8913,17 @@ void editor::Project::keepProjectFile() {
     }
 }
 
+bool editor::Project::refuseReplacedProjectFile() {
+    if (!isProjectFileReplaced()) {
+        return false;
+    }
+    refusedProjectFileSaves++;
+    HotReloadService::get().noteProjectFileChange();
+    Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
+                 "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
+    return true;
+}
+
 bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* outcome) {
     if (outcome) {
         *outcome = SaveResult::Failed;
@@ -8932,6 +8943,11 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
         return true;
     }
 
+    // another program wrote it since this session read or wrote it: the user chooses (the Scene
+    // view's bar), this save does not replace what they have not seen. Looked at first: the answer
+    // to the lost values below (allow_data_loss) writes over both, so a refusal names both
+    const bool replaced = policy == DegradedSavePolicy::Refuse && refuseReplacedProjectFile();
+
     // project.yaml read with values this editor could not keep (a newer format): not written
     // over unless the loss was accepted
     if (projectLoadReport.dropped() > 0 && policy == DegradedSavePolicy::Refuse) {
@@ -8943,13 +8959,7 @@ bool editor::Project::saveProjectFile(DegradedSavePolicy policy, SaveResult* out
         return false;
     }
 
-    // another program wrote it since this session read or wrote it: the user chooses (the Scene
-    // view's bar), this save does not replace what they have not seen
-    if (policy == DegradedSavePolicy::Refuse && isProjectFileReplaced()) {
-        refusedProjectFileSaves++;
-        HotReloadService::get().noteProjectFileChange();
-        Out::warning("project.yaml not saved: another program changed it since it was read. Choose Reload or Keep Mine in the "
-                     "Scene view (over MCP: open_project reads it again, save_project allow_data_loss writes over it).");
+    if (replaced) {
         return false;
     }
 
@@ -9695,6 +9705,18 @@ bool editor::Project::refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject
     refused = refuseChangedAssetFiles(sceneProject, DegradedSavePolicy::Refuse) || refused;
     for (const fs::path& prefab : prefabsSavedWith(sceneProject.id)) refused = refuseReplacedPrefabFile(prefab) || refused;
     return refused;
+}
+
+void editor::Project::refuseFilesSaveAllWritesOver() {
+    for (SceneProject* sceneProject : getScenesAndPrefabStages()) {
+        if (!sceneProject->scene) continue;
+        if (isPrefabStage(sceneProject->id)) {
+            if (hasUnsavedPrefabStage(sceneProject->id)) refuseReplacedPrefabStage(sceneProject->id);
+        } else if (sceneProject->isModified || hasSceneUnsavedChanges(sceneProject->id)) {
+            refuseFilesSaveAnywayWritesOver(*sceneProject);
+        }
+    }
+    refuseReplacedProjectFile();
 }
 
 void editor::Project::keepSceneFile(uint32_t sceneId) {

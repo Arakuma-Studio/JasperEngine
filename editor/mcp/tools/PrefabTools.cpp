@@ -1846,7 +1846,7 @@ void prefabModeTool(const CallPtr& call) {
             return;
         }
         const bool allowDataLoss = call->args().value("allow_data_loss", false);
-        if (!allowDataLoss && project->isPrefabStageDegraded(stageId)) {
+        if (!allowDataLoss && project->refuseDegradedPrefabStage(stageId)) {
             const Prefab* prefab = project->getPrefab(stage->assetPath);
             failDegraded(*call, generic(stage->assetPath), prefab ? prefab->loadReport : LoadReport());
             return;

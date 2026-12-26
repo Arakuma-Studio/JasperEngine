@@ -755,6 +755,40 @@ bool editor::Project::isPrefabStageDegraded(uint32_t sceneId) const {
     return it != prefabAssets.end() && it->second.loadReport.dropped() > 0;
 }
 
+bool editor::Project::refuseReplacedPrefabStage(uint32_t sceneId) {
+    const PrefabStage* stage = getPrefabStage(sceneId);
+    if (!stage) {
+        return false;
+    }
+    // Another program changed the file: the stage's bar asks, one question for the stage and its asset. The
+    // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
+    const std::filesystem::path path = stage->assetPath;
+    HotReloadService& reloads = HotReloadService::get();
+    if (!reloads.hasExternalChange(sceneId) &&
+            (!prefabFileReplaced(path) || DocumentFiles::fileSha1(getProjectPath() / path).empty())) {
+        return false;
+    }
+    reloads.noteExternalChange(sceneId);
+    refusedChangedSaves++;
+    if (const Prefab* prefab = getPrefab(path); prefab && prefab->isModified) {
+        replacedPrefabs.insert(path);
+    } else if (prefab && !isAnyScenePlaying()) {
+        readPrefabIfChanged(path);
+    }
+    Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
+        path.generic_string().c_str());
+    return true;
+}
+
+bool editor::Project::refuseDegradedPrefabStage(uint32_t sceneId) {
+    if (!isPrefabStageDegraded(sceneId)) {
+        return false;
+    }
+    refuseReplacedPrefabStage(sceneId);
+    // (the asset may have followed a file that loads completely)
+    return isPrefabStageDegraded(sceneId);
+}
+
 bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy policy) {
     PrefabStage* stage = getPrefabStage(sceneId);
     if (!stage) {
@@ -765,20 +799,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     SceneProject& sceneProject = stage->sceneProject;
     const std::filesystem::path path = stage->assetPath;
 
-    // Another program changed the file: the stage's bar asks, one question for the stage and its asset. The
-    // asset does not take the stage's GameObjects, and follows the file if it has no changes of its own
-    HotReloadService& reloads = HotReloadService::get();
-    if (policy == DegradedSavePolicy::Refuse && (reloads.hasExternalChange(sceneId) ||
-            (prefabFileReplaced(path) && !DocumentFiles::fileSha1(getProjectPath() / path).empty()))) {
-        reloads.noteExternalChange(sceneId);
-        refusedChangedSaves++;
-        if (const Prefab* prefab = getPrefab(path); prefab && prefab->isModified) {
-            replacedPrefabs.insert(path);
-        } else if (prefab && !isAnyScenePlaying()) {
-            readPrefabIfChanged(path);
-        }
-        Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
-            path.generic_string().c_str());
+    if (policy == DegradedSavePolicy::Refuse && refuseReplacedPrefabStage(sceneId)) {
         return false;
     }
 
@@ -865,7 +886,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     }
 
     markSceneSaved(&sceneProject);
-    reloads.clearExternalChange(sceneId);
+    HotReloadService::get().clearExternalChange(sceneId);
     stage->outsideChangeWarned = false;
     if (Prefab* saved = getPrefab(path)) {
         (void)saved;

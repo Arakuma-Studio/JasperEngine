@@ -315,5 +315,19 @@ async def test_mcp_degraded_save(ed: Editor):
     for kept in ("jumpable:", "areaSize:", "type: spots", "position: [a, b]", "stance: crouched", "lighting2:", "Added"):
         check(kept in future, f"future.scene keeps {kept!r}:\n{future[:3000]}")
 
+    # save_project's allow_data_loss accepts every loss at once: its refusal for dropped2.scene also names what
+    # another program changed in the files it did not get to
+    await ed.call("create_scene", name="Later", path="Later.scene")
+    await ed.call("create_entity", scene="Later.scene", name="Added", type="empty")
+    theirs = {}
+    for name in ("Later.scene", "project.yaml"):
+        theirs[name] = (ed.project / name).read_text() + "# theirs\n"
+        (ed.project / name).write_text(theirs[name])
+    refused = await ed.call_raw("save_project", {})
+    check(refused.is_error and (refused.structured or {}).get("document") == "dropped2.scene", f"refused: {refused.text[:400]}")
+    for name, text in theirs.items():
+        check(f"{name} was not written: another program changed" in refused.text, f"{name} is named: {refused.text}")
+        check((ed.project / name).read_text() == text, f"{name} is as the other program left it")
+
     # no modal is waiting: the editor answers at once
     await ed.call("get_project_summary")
