@@ -927,7 +927,7 @@ TEST_F(AssetSettling, AMetaStillBeingWrittenKeepsItsRest) {
     const std::string head = "metaVersion: 1\nguid: " + own.str() + "\n", labels = "labels: [hero]\n";
     // (a mesh renamed once keeps the GUID it had, which its key does not give)
     const Guid hull = Guid::parse("fedcba9876543210fedcba9876543210");
-    const std::string rest = "subAssets:\n  - {key: \"mesh:Hull\", guid: " + hull.str() + ", name: Hull}\n";
+    const std::string hullLine = "  - {key: \"mesh:Hull\", guid: " + hull.str() + ", name: Hull}\n", rest = "subAssets:\n" + hullLine;
     write(file, assetIdentityGltf({"Hull", "Mast"}));
     {
         std::ofstream out(dir.path / meta, std::ios::binary);
@@ -960,7 +960,7 @@ TEST_F(AssetSettling, AMetaStillBeingWrittenKeepsItsRest) {
     ASSERT_TRUE(AssetMeta::parse(read(meta), written));
     EXPECT_EQ(written.guid, own);
     EXPECT_EQ(written.subAssets.size(), 3u);
-    EXPECT_NE(read(meta).find(rest), std::string::npos) << read(meta);
+    EXPECT_NE(read(meta).find(hullLine), std::string::npos) << read(meta);
     EXPECT_NE(read(meta).find("labels: [hero]"), std::string::npos) << read(meta);
     EXPECT_EQ(subAssetGuids(database, file).at("mesh:Hull"), hull);
     EXPECT_FALSE(database.identitiesDue());
