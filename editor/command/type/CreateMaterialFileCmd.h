@@ -21,6 +21,7 @@ namespace jasperengine::editor {
         fs::path targetFile;
         std::string payload;
         Guid guid;   // the file's GUID, kept for redo
+        std::string written;   // the file as the last execute wrote it
         std::unique_ptr<Command> materialCmd;
 
         static fs::path findAvailableTargetFile(const fs::path& directory);
@@ -32,12 +33,14 @@ namespace jasperengine::editor {
         bool execute() override;
 
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        bool canLeaveFiles() const override { return true; }
         void undo() override;
 
         // "Create Material New Material.material"
         std::string describe() const override { return "Create Material " + CommandNames::file(targetFile); }
         const char* typeName() const override { return "CreateMaterialFileCmd"; }
-        size_t memoryBytes() const override { return sizeof(*this) + payload.capacity() + (materialCmd ? materialCmd->memoryBytes() : 0); }
+        size_t memoryBytes() const override { return sizeof(*this) + payload.capacity() + written.capacity() + (materialCmd ? materialCmd->memoryBytes() : 0); }
 
     };
 

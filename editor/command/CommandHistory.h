@@ -300,6 +300,7 @@ namespace jasperengine::editor{
             std::string name;                           // the first step's
             bool undoing = true;
             std::vector<std::filesystem::path> files;   // absolute
+            bool removes = false;                       // the steps made them all: undoing removes them
 
             explicit operator bool() const { return !steps.empty(); }
         };

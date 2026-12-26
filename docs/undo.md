@@ -22,6 +22,9 @@ text field you are typing in and the Code editor keep their own undo.
   files: **Undo Anyway**, **Skip This Step** (the files stay, and the older steps can be undone; what else
   the step did, such as its edits of the scene, is undone) or **Cancel**. A stroke on a terrain World can't
   be skipped. An agent's `undo` is refused instead.
+- The same goes for the files a step made (a copy, a material, a prefab, a forked shader), which its undo
+  removes, and for an import setting. Undoing a new or a copied folder leaves what was put into it since,
+  and the folder that holds it. A copy's `.meta` goes with its file.
 - Closing a scene frees its steps.
 - Undoing a step that is in the saved file (done before the last save) leaves the scene modified,
   and an applied prefab with unsaved changes: the next save writes the undone state. A save also

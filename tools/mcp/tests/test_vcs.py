@@ -157,6 +157,40 @@ async def test_commit_and_log(ed: Editor):
     ed.check(SCENE not in {e["path"] for e in status["entries"]}, f"clean after the commit: {status}")
 
 
+async def test_undo_of_a_revert_knows_the_guid_the_editor_wrote(ed: Editor):
+    """The reverted file has no GUID and the editor writes it again: no other program's change"""
+    await setup(ed)
+    file = ed.project / "materials" / "Handmade.material"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text("name: Handmade\nroughnessFactor: 0.5\n")
+    git(ed, "add", "materials/Handmade.material")
+    git(ed, "commit", "-q", "-m", "a material without a GUID")
+
+    async def guid_written():
+        for _ in range(600):
+            await ed.call("sync_files")
+            if "guid: " in file.read_text():
+                return
+            await ed.call("wait", frames=5)
+        ed.fail(f"the editor wrote no GUID: {file.read_text()}")
+
+    await guid_written()
+    file.write_text(file.read_text().replace("0.5", "0.7"))
+    edited = file.read_text()
+    await ed.call("sync_files")
+    await ed.call("get_vcs_status", refresh=True)
+    await ed.call("revert_files", paths=["materials/Handmade.material"], confirm=True)
+    ed.check("0.5" in file.read_text(), f"reverted: {file.read_text()}")
+    await guid_written()
+    await ed.call("undo", scope="project")
+    ed.check_eq(file.read_text(), edited, "the edit is back")
+    # another program's change is still refused, and stays
+    file.write_text(edited.replace("0.7", "0.9"))
+    await ed.call("sync_files")
+    await ed.check_error("redo", {"scope": "project"}, contains="changed on disk")
+    ed.check("0.9" in file.read_text(), file.read_text())
+
+
 async def test_detached_and_merge_state(ed: Editor):
     """get_vcs_status names a detached HEAD by its tag and reports a merge left unfinished."""
     await setup(ed)

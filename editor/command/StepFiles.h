@@ -21,8 +21,12 @@ namespace jasperengine::editor {
         std::filesystem::path path;                 // absolute
         std::optional<std::string_view> left;
         std::optional<std::string_view> next;
-        // the command knows by itself that the file is another program's version
-        bool changed = false;
+        // set: the command compared it by itself, true when it is another program's version
+        std::optional<bool> changed{};
+        // the key of the file the step sets, when it leaves the rest as it is
+        std::string part{};
+        // the step made it: its undo removes it
+        bool made = false;
     };
 
     // A file read or written whole, "" or absent: no file

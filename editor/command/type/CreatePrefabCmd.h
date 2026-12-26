@@ -29,6 +29,7 @@ namespace jasperengine::editor{
             YAML::Node prefabNode;   // the GameObject (with GameObjects without a Transform)
             std::string guid;        // the asset GUID the first execute gave the file, kept by a redo
             bool created = false;
+            std::string leftSha1;    // the file as the last execute left it
             // An instance root selected: its unpack, put back by the undo
             std::vector<PrefabUnpackRecord> unpacked;
             // The prefab instances nested in the selection, as they were (their overrides
@@ -55,7 +56,9 @@ namespace jasperengine::editor{
         // For undo
         bool wasModified;
         std::vector<Entity> lastSelected;
+        std::string error;       // why the last redo made nothing
 
+        std::filesystem::path currentFile(const Item& item) const;
         void undoOverwrite(SceneProject* sceneProject, Item& item);
 
     public:
@@ -71,7 +74,10 @@ namespace jasperengine::editor{
         bool execute() override;
 
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        bool canLeaveFiles() const override { return true; }
         void undo() override;
+        std::string failure() const override { return error; }
 
         // "Create Prefab Player.prefab", "Create Prefab Variant Door Variant.prefab", "Create 2 Prefabs"
         std::string describe() const override {

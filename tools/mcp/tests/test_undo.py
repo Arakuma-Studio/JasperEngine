@@ -211,6 +211,45 @@ async def test_another_programs_change_is_refused(ed: Editor):
     await refused("redo", "timeline", False)
 
 
+async def test_a_file_made_and_changed_since_is_kept(ed: Editor):
+    """The undo of a copy, a new prefab or an overwritten scene refuses, naming the file, once another
+    program changed it; as the step left it, it is undone."""
+    s = await setup(ed)
+    tag = uuid.uuid4().hex[:6]
+    root = Path(ed.project)
+    await ed.call("write_file", path=f"scripts/a_{tag}.lua", content="-- one\n")
+
+    async def kept(path: str, scope: str):
+        file = root / path
+        made = file.read_bytes()
+        file.write_bytes(made + b"\n# theirs\n")
+        r = await ed.call_raw("undo", {"scope": scope, "scene": s["scene"]})
+        ed.check(r.is_error, f"undo of {path} should refuse: {r.text}")
+        ed.check_in(path, r.text, "the error names the file")
+        ed.check_in("changed on disk", r.text, "and says why")
+        ed.check_eq(file.read_bytes(), made + b"\n# theirs\n", "their change stays")
+        file.write_bytes(made)
+        await ed.call("undo", scope=scope, scene=s["scene"])
+
+    copy = f"scripts/b_{tag}.lua"
+    await ed.call("move_asset", path=f"scripts/a_{tag}.lua", to=copy, copy=True)
+    await kept(copy, "project")
+    ed.check(not (root / copy).exists(), "the copy goes with its undo")
+
+    prefab = f"prefabs/made_{tag}.prefab"
+    entity = await box(ed, "Made_" + tag)
+    await ed.call("create_prefab", scene=s["scene"], entity=entity, path=prefab)
+    await kept(prefab, "scene")
+    ed.check(not (root / prefab).exists(), "the prefab goes with its undo")
+
+    scene = f"scenes/over_{tag}.scene"
+    await ed.call("create_scene", name="Over " + tag, path=scene)
+    before = (root / scene).read_bytes()
+    await ed.call("create_scene", name="New " + tag, path=scene, overwrite=True)
+    await kept(scene, "project")
+    ed.check_eq((root / scene).read_bytes(), before, "the scene's file is as it was")
+
+
 async def test_select_entities_undo(ed: Editor):
     """AC9: select_entities is a selection step of the agent; undo scope=scene restores the
     previous selection."""

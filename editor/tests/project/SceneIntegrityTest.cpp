@@ -325,7 +325,7 @@ TEST_F(SceneIntegrityTest, ACopiedSceneGetsItsOwnIdAndName) {
     EXPECT_EQ(result.copiedScenes[0].second.id, copyId);
 
     // a redo gives the copy the same identity
-    AssetOps::removeCopy(*project, dir.path() / "Main Copy.scene");
+    AssetOps::removeCopy(*project, dir.path() / "Main Copy.scene", AssetOps::copiedFiles(dir.path() / "Main Copy.scene"));
     ASSERT_TRUE(AssetOps::copy(*project, mainFile(), dir.path() / "Main Copy.scene", &guids, &scenes).ok);
     EXPECT_EQ(fileSceneId(dir.path() / "Main Copy.scene"), copyId);
 

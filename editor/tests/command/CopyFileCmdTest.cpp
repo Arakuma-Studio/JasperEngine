@@ -5,6 +5,7 @@
 // name for moves as for copies, a folder never goes into itself, a move into its own folder is no
 // step, the report says where things landed, Duplicate names its step.
 
+#include "SymlinkSupport.h"
 #include "asset/FileOpsTestProject.h"
 
 #include "asset/AssetOps.h"
@@ -12,7 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -228,6 +231,94 @@ TEST_F(CopyFileCmdTest, VertexAnimationPairMovesUnderPairedFreeNames) {
     EXPECT_FALSE(exists("assets/a/walk.vat"));
     EXPECT_FALSE(exists("assets/a/walk.vat.glb"));
     EXPECT_EQ(text("assets/b/walk.vat.glb"), "glb") << "nothing overwritten";
+}
+
+// (#1640) the undo of a copy deletes it for good: not what another program put into it
+TEST_F(CopyFileCmdTest, ACopyChangedSinceIsNotRemoved) {
+    ASSERT_TRUE(history().addCommand(new CopyFileCmd(project.get(), paths({"assets/a/hero.png"}), abs("assets/Sprites").string(), true)));
+    dir.write("assets/Sprites/hero.png", "theirs");
+    EXPECT_FALSE(history().undo());
+    EXPECT_NE(history().lastRefusal().find("hero.png"), std::string::npos) << history().lastRefusal();
+    EXPECT_EQ(text("assets/Sprites/hero.png"), "theirs");
+    // written again with the same bytes (a step undone): the copy as it was
+    dir.write("assets/Sprites/hero.png", "first hero");
+    ASSERT_TRUE(history().undo()) << history().lastRefusal();
+    EXPECT_FALSE(exists("assets/Sprites/hero.png"));
+}
+
+// too large to be hashed: its size and time tell
+TEST_F(CopyFileCmdTest, ALargeCopyChangedSinceIsNotRemoved) {
+    const auto size = (64u << 20) + 1;
+    fs::resize_file(abs("assets/a/hero.png"), size);
+    ASSERT_TRUE(history().addCommand(new CopyFileCmd(project.get(), paths({"assets/a/hero.png"}), abs("assets/Sprites").string(), true)));
+    const fs::path copy = abs("assets/Sprites/hero.png");
+    const auto made = fs::last_write_time(copy);
+    std::fstream(copy, std::ios::binary | std::ios::in | std::ios::out) << "theirs";
+    fs::last_write_time(copy, made + std::chrono::seconds(2));
+    ASSERT_EQ(fs::file_size(copy), size);
+    EXPECT_FALSE(history().undo());
+    EXPECT_NE(history().lastRefusal().find("hero.png"), std::string::npos) << history().lastRefusal();
+    fs::last_write_time(copy, made);
+    ASSERT_TRUE(history().undo()) << history().lastRefusal();
+    EXPECT_FALSE(fs::exists(copy));
+}
+
+TEST_F(CopyFileCmdTest, ACopiedFolderKeepsWhatIsNotItsOwn) {
+    ASSERT_TRUE(history().addCommand(new CopyFileCmd(project.get(), paths({"assets/Sprites"}), abs("assets/a").string(), true)));
+    dir.write("assets/a/Sprites/sub/deep.png", "theirs");
+    EXPECT_FALSE(history().undo());
+    EXPECT_NE(history().lastRefusal().find("deep.png"), std::string::npos) << history().lastRefusal();
+    EXPECT_EQ(text("assets/a/Sprites/ship.png"), "ship") << "nothing was changed";
+    dir.write("assets/a/Sprites/sub/deep.png", "deep");
+    dir.write("assets/a/Sprites/sub/added.txt", "theirs");
+    ASSERT_TRUE(history().undo()) << history().lastRefusal();
+    EXPECT_FALSE(exists("assets/a/Sprites/ship.png"));
+    EXPECT_FALSE(exists("assets/a/Sprites/sub/deep.png"));
+    EXPECT_EQ(text("assets/a/Sprites/sub/added.txt"), "theirs");
+}
+
+// A copied folder, or one in it, moved to a shared library with a link in its place: the undo deletes
+// nothing behind the link, leaves the link and says so
+TEST_F(CopyFileCmdTest, ACopiedFolderReplacedByALinkKeepsWhatIsBehindIt) {
+    SKIP_WITHOUT_SYMLINKS();
+    struct Case { std::string moved; bool changed; };
+    for (const auto& [moved, changed] : {Case{"assets/a/Sprites", false}, Case{"assets/a/Sprites/sub", false},
+                                         Case{"assets/a/Sprites", true}, Case{"assets/a/Sprites/sub", true}}) {
+        SCOPED_TRACE(moved + (changed ? ", changed in the library" : ""));
+        ASSERT_TRUE(history().addCommandNoMerge(new CopyFileCmd(project.get(), paths({"assets/Sprites"}), abs("assets/a").string(), true)));
+        ASSERT_EQ(text("assets/a/Sprites/sub/deep.png"), "deep");
+        jasperengine::test::TempDir library;
+        const fs::path behind = library.path() / "shared";
+        fs::rename(abs(moved), behind);
+        fs::create_directory_symlink(behind, abs(moved));
+        const bool top = moved == "assets/a/Sprites";
+        const fs::path deep = top ? behind / "sub" / "deep.png" : behind / "deep.png";
+        ASSERT_TRUE(fs::is_regular_file(deep));
+        // theirs to change: no question about it either
+        if (changed) std::ofstream(deep, std::ios::binary) << "changed in the library";
+
+        ASSERT_TRUE(history().undo()) << history().lastRefusal();
+        EXPECT_NE(history().lastUndoProblem().find(moved + " is still there"), std::string::npos) << history().lastUndoProblem();
+        EXPECT_TRUE(fs::is_regular_file(deep));
+        EXPECT_EQ(fs::exists(behind / "ship.png"), top);
+        EXPECT_TRUE(fs::is_symlink(fs::symlink_status(abs(moved))));
+        EXPECT_EQ(exists("assets/a/Sprites/ship.png"), top) << "the rest of the copy goes";
+        fs::remove(abs(moved));
+        fs::remove_all(abs("assets/a/Sprites"));
+    }
+}
+
+TEST_F(CopyFileCmdTest, AReplacedFileChangedSinceIsNotWrittenOver) {
+    auto* cmd = new CopyFileCmd(project.get(), paths({"assets/a/hero.png"}), abs("assets/b").string(), true);
+    cmd->setOverwrite(true);
+    ASSERT_TRUE(history().addCommand(cmd));
+    ASSERT_EQ(text("assets/b/hero.png"), "first hero");
+    dir.write("assets/b/hero.png", "theirs");
+    EXPECT_FALSE(history().undo());
+    EXPECT_EQ(text("assets/b/hero.png"), "theirs");
+    dir.write("assets/b/hero.png", "first hero");
+    ASSERT_TRUE(history().undo()) << history().lastRefusal();
+    EXPECT_EQ(text("assets/b/hero.png"), "second hero");
 }
 
 }  // namespace CopyFileCmdTest_cpp

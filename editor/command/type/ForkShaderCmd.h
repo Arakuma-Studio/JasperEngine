@@ -25,6 +25,8 @@ namespace jasperengine::editor {
         ProjectUtils::ShaderForkPlan plan;
         std::unique_ptr<Command> propertyCmd;  // sets customShader (or scene property) to plan.base
         bool executed = false;
+        // Skip This Step left the files: the redo points the property at them again
+        bool filesLeft = false;
 
     public:
         ForkShaderCmd(Project* project, uint32_t sceneId, Entity entity, ComponentType cpType,
@@ -54,6 +56,8 @@ namespace jasperengine::editor {
         bool execute() override;
 
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        bool canLeaveFiles() const override { return true; }
         void undo() override;
 
         // "Fork Shader shaders/myMesh"

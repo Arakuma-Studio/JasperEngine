@@ -5,6 +5,7 @@
 
 #include "command/Command.h"
 #include "command/CommandNames.h"
+#include "command/MadeFiles.h"
 #include "Project.h"
 #include "asset/AssetOps.h"
 #include "animation/AnimationClipDocument.h"
@@ -26,6 +27,7 @@ namespace jasperengine::editor{
         fs::path destination;   // where it went (a free name when the target's was taken)
         fs::path backup;        // overwrite: the replaced file's bytes, in the trash, for the undo
         bool went = false;      // the last execute moved or copied it (gone or already there: not)
+        MadeFiles made;         // a copy: what it left at the destination
     };
 
     class CopyFileCmd: public Command{
@@ -61,7 +63,12 @@ namespace jasperengine::editor{
         std::vector<vat::VatUriEdit> vatUriEdits;
         std::vector<std::pair<fs::path, fs::path>> vatUriMoves;
         // moves: .vat files that took a free name, and the text they had (the undo writes it back)
-        std::vector<std::pair<fs::path, std::string>> vatMeshFieldEdits;
+        struct VatMeshFieldEdit {
+            fs::path path;
+            std::string before;
+            std::string after;
+        };
+        std::vector<VatMeshFieldEdit> vatMeshFieldEdits;
         // Duplicate (Unity's Edit > Duplicate) names its step so
         bool duplicate = false;
         std::shared_ptr<Report> report;
@@ -79,6 +86,7 @@ namespace jasperengine::editor{
         void addVatPairs();
         bool executeFiles();   // no project: the files alone
         void undoFiles();
+        void notUndone(const FileCopyData& fdata, const std::string& why);
     public:
         // Every file operation of this command (execute, undo, redo) stays beneath `root` when it
         // happens (util/SafeWrite.h: resolved inside it first, no link planted on the way since
@@ -101,6 +109,10 @@ namespace jasperengine::editor{
         void reportTo(std::shared_ptr<Report> sink) { report = std::move(sink); }
 
         bool execute() override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        // (a move changes no content: it lists none)
+        bool writesOnlyFiles() const override { return copy; }
+        size_t memoryBytes() const override;
         void undo() override;
         // nothing went (every source gone, or moved into the folder it is in): no undo step
         bool isNoOp() const override;

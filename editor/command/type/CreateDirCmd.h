@@ -17,6 +17,7 @@ namespace jasperengine::editor{
     private:
 
         fs::path directory;
+        bool made = false;   // (it was not there before)
 
     public:
         // Every file operation of this command (execute, undo, redo) stays beneath `root` when it
@@ -30,6 +31,7 @@ namespace jasperengine::editor{
         CreateDirCmd(std::string dirName, std::string dirPath);
 
         bool execute() override;
+        // Removes the folder while it is empty: what was put into it since is no work of this step
         void undo() override;
 
         std::string describe() const override { return "Create Folder " + CommandNames::file(directory); }

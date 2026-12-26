@@ -24,6 +24,7 @@
 #include "StreamMigrations.h"
 #include "StreamPreserved.h"
 #include "command/CommandNames.h"
+#include "command/MadeFiles.h"
 #include "command/type/AddChildSceneCmd.h"
 #include "command/type/DeleteFileCmd.h"
 #include "command/type/LinkPostProcessingProfileCmd.h"
@@ -193,8 +194,18 @@ public:
         std::string error;
         sceneId = project->overwriteSceneNow(name, type, relative, inBuild, &error);
         // a save that failed leaves the file as it was and the new scene untitled
-        return sceneId != NULL_PROJECT_SCENE && error.empty();
+        if (sceneId == NULL_PROJECT_SCENE || !error.empty()) return false;
+        made.clear();
+        made.add(full);
+        return true;
     }
+
+    // (a redo keeps the file's bytes first)
+    std::vector<StepFile> stepFiles(bool undo) const override {
+        return undo ? made.stepFiles(false) : std::vector<StepFile>();
+    }
+    // (passed over whole: the project keeps the new scene)
+    bool writesOnlyFiles() const override { return true; }
 
     void undo() override {
         const fs::path full = project->getProjectPath() / relative;
@@ -228,6 +239,7 @@ private:
     SceneType type;
     std::optional<bool> inBuild;
     std::string previousBytes;
+    MadeFiles made;   // the new scene's file as the step left it
     bool hadScene = false;
     bool wasOpened = false;
     bool wasInBuild = false;

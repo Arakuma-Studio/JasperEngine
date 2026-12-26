@@ -654,6 +654,9 @@ bool editor::CommandHistory::changedFilesRefuse(const std::vector<const UndoEntr
     changed.files = changedStepFiles(files);
     if (changed.files.empty()) return false;
     changed.undoing = undoing;
+    changed.removes = undoing && std::all_of(changed.files.begin(), changed.files.end(), [&files](const std::filesystem::path& path){
+        return std::any_of(files.begin(), files.end(), [&path](const StepFile& file){ return file.made && file.path == path; });
+    });
     changed.name = steps.front()->name();
     std::string names;
     for (const std::filesystem::path& file : changed.files){

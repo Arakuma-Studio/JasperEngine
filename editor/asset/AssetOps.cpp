@@ -3,6 +3,7 @@
 
 #include "localization/StringTableDocument.h"
 #include "AssetOps.h"
+#include "command/MadeFiles.h"
 
 #include "Out.h"
 #include "Project.h"
@@ -643,19 +644,38 @@ Result AssetOps::copy(Project& project, const fs::path& from, const fs::path& to
     return result;
 }
 
-Result AssetOps::removeCopy(Project& project, const fs::path& path) {
+MadeFiles AssetOps::copiedFiles(const fs::path& path) {
+    MadeFiles made;
+    for (const auto& [source, target] : withMeta(path, path, false)) made.add(source);
+    return made;
+}
+
+Result AssetOps::removeCopy(Project& project, const fs::path& path, const MadeFiles& made) {
     Result result;
     std::error_code ec;
     const bool shaders = isShaderOrDirectory(path);
-    for (const auto& [source, target] : withMeta(path, path)) {
-        FileUtils::removeAll(source, ec);
-        FileUtils::reportRemoved(source);
+    const auto copied = withMeta(path, path, false);
+    const auto all = withMeta(path, path);
+    const std::string stays = made.remove();
+    // the bakes the editor made of the copy
+    for (const auto& entry : all) {
+        if (std::find(copied.begin(), copied.end(), entry) != copied.end()) continue;
+        FileUtils::removeAll(entry.first, ec);
+        FileUtils::reportRemoved(entry.first);
     }
     result.changes = project.getAssetDatabase().removeAssets(path);
+    if (fs::exists(path, ec)) {
+        std::vector<AssetDatabase::Change> kept = project.getAssetDatabase().importAssets(path);
+        result.changes.insert(result.changes.end(), kept.begin(), kept.end());
+    }
     finish(project, result);
     project.cleanupInspectedAsset(path);
     if (shaders) {
         project.invalidateCustomShaders();
+    }
+    if (!stays.empty()) {
+        result.ok = false;
+        result.error = stays;
     }
     return result;
 }

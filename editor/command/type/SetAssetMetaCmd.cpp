@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <vector>
 
+#include "DocumentFile.h"
 #include "Out.h"
 #include "Project.h"
 #include "asset/AssetFileWrite.h"
@@ -174,6 +175,7 @@ bool editor::SetAssetMetaCmd::writeFile(const YAML::Node& value, bool removeFile
             std::error_code ec;
             std::filesystem::remove(path, ec);
             if (!ec) expected.reportedRemoved(path);
+            leftSha1.clear();
             return !ec;
         }
         // A sidecar S04 reads keeps every other section byte for byte (its GUID lines, the labels of
@@ -201,6 +203,7 @@ bool editor::SetAssetMetaCmd::writeFile(const YAML::Node& value, bool removeFile
         }
         // the same bytes: nothing to write (a meta under version control stays as it is)
         std::string current;
+        leftSha1 = DocumentFiles::sha1(bytes);
         if (read.exists && assetio::readFile(path, current) && current == bytes)
             return true;
         if (ownWrite) assetio::noteOwnWrite(current, bytes);
@@ -235,6 +238,26 @@ bool editor::SetAssetMetaCmd::execute(){
         captured = true;
     }
     return write(newValue, false);
+}
+
+std::vector<editor::StepFile> editor::SetAssetMetaCmd::stepFiles(bool /*undo*/) const{
+    // the rest of the file is kept as it is: only another value of the key is lost
+    if (!captured) return {};
+    StepFile file;
+    file.path = metaPath();
+    file.part = key;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file.path, ec)) return {};
+    bool existed = false;
+    const YAML::Node now = findKey(loadMeta(file.path, existed), splitKey(key));
+    const auto holds = [&now](const YAML::Node& value){
+        const bool none = !value.IsDefined() || value.IsNull();
+        if (!now.IsDefined() || now.IsNull()) return none;
+        return !none && yamlEqual(now, value);
+    };
+    // (settings the editor inferred since, where the step left none)
+    file.changed = !holds(newValue) && !holds(oldValue) && !assetio::madeByOwnWrites(DocumentFiles::fileSha1(file.path), leftSha1);
+    return {file};
 }
 
 void editor::SetAssetMetaCmd::undo(){

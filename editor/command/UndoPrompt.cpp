@@ -47,7 +47,7 @@ namespace {
 
     bool canLeaveFiles(const Command& command, bool undoing) {
         const std::vector<const Command*> parts = command.parts();
-        if (parts.empty()) return command.writesOnlyFiles() || command.stepFiles(undoing).empty();
+        if (parts.empty()) return command.canLeaveFiles() || command.stepFiles(undoing).empty();
         return std::all_of(parts.begin(), parts.end(), [undoing](const Command* part) { return canLeaveFiles(*part, undoing); });
     }
 
@@ -95,9 +95,10 @@ namespace {
             }
         }
         const std::string what = one ? "the file as it was " : "the files as they were ";
-        question.message += "\n\n" + (changed.undoing ? "Undoing it puts " + what + "before the step" : "Redoing it puts " + what + "after the step") +
-                            " and loses " + (one ? "that change." : "those changes.");
         const std::string files = one ? "the file" : "the files";
+        question.message += "\n\n" + (changed.removes ? "Undoing it removes " + files
+                                     : changed.undoing ? "Undoing it puts " + what + "before the step" : "Redoing it puts " + what + "after the step") +
+                            " and loses " + (one ? "that change." : "those changes.");
         if (skip == SkipKind::Drop) {
             question.message += " Skipping it takes the step out of the undo history and leaves " + files + ".";
         } else if (skip == SkipKind::LeaveFiles) {

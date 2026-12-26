@@ -59,6 +59,8 @@ namespace jasperengine::editor{
         // while the rest of its step is taken: a step around it compares the files it writes by itself.
         // An edit of the scene or of a World's tiles can't: the steps around it were made on its result
         virtual bool writesOnlyFiles() const { return false; }
+        // It can do the rest of itself and leave its files (leavingFiles())
+        virtual bool canLeaveFiles() const { return writesOnlyFiles(); }
         // The commands it runs as one step. It asks each one whether it isLeft() before it runs it
         virtual std::vector<const Command*> parts() const { return {}; }
 
@@ -79,6 +81,7 @@ namespace jasperengine::editor{
             bool previous;
         };
         bool isLeft() const { return LeaveFiles::leaving() && writesOnlyFiles(); }
+        static bool leavingFiles() { return LeaveFiles::leaving(); }
 
         // "" when every touched path stays inside `root` once links are resolved, else why, with
         // the fix ("Remove the link, then undo again.")

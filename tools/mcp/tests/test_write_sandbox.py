@@ -9,6 +9,7 @@ it is and says so."""
 import os
 import shutil
 import tempfile
+import uuid
 from pathlib import Path
 
 from harness import Editor, skip, symlinks_permitted
@@ -209,6 +210,32 @@ async def test_an_undo_through_a_folder_swapped_for_a_link_is_refused(ed: Editor
     ed.check(not done.is_error and done.structured.get("steps") == 1, f"undone once the link is gone: {done.text[:300]}")
     ed.check(not (assets / "parent" / "made").exists(), "the folder it made is gone")
     shutil.rmtree(outside / "made", ignore_errors=True)
+
+
+async def test_a_copied_folder_replaced_by_a_link_keeps_what_is_behind_it(ed: Editor):
+    """A copied folder, or one in it, moved out of the project with a link in its place: the undo says so and
+    deletes nothing behind the link."""
+    require_links()
+    for part in ("", "sub"):
+        tag = uuid.uuid4().hex[:6]
+        await ed.call("write_file", path=f"scripts/lib_{tag}/a.lua", content="-- a\n")
+        await ed.call("write_file", path=f"scripts/lib_{tag}/sub/b.lua", content="-- b\n")
+        await ed.call("move_asset", path=f"scripts/lib_{tag}", to=f"scripts/copy_{tag}", copy=True)
+        copy = ed.project / f"scripts/copy_{tag}"
+        moved = copy / part if part else copy
+        with tempfile.TemporaryDirectory() as library:
+            behind = Path(library) / "shared"
+            shutil.move(moved, behind)
+            os.symlink(behind, moved)
+            files = sorted(p.relative_to(behind).as_posix() for p in behind.rglob("*.lua"))
+            ed.check(files, "the library holds the files")
+            r = await ed.call_raw("undo", {"scope": "project"})
+            ed.check(moved.is_symlink(), f"the link stays: {r.text}")
+            ed.check_eq(sorted(p.relative_to(behind).as_posix() for p in behind.rglob("*.lua")), files, "nothing behind the link is deleted")
+            ed.check_in(f"scripts/copy_{tag}", r.text, "the answer names what is still there")
+            ed.check_eq((copy / "a.lua").exists(), not part, "the rest of the copy goes")
+            os.remove(moved)
+        shutil.rmtree(copy, ignore_errors=True)
 
 
 async def test_the_project_opened_through_a_link_works(ed: Editor):

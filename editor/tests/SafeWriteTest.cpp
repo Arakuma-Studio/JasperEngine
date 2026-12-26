@@ -468,7 +468,7 @@ TEST(SafeWrite, ARefusedUndoOrRedoOfAFileCommandKeepsTheHistory) {
     EXPECT_EQ(tries, 0) << "a loop to a mark ends";
     // the link gone, a real folder again: the undo goes through
     fs::remove(d.root / "parent");
-    safeWriteText(d.root / "parent" / "made" / "again.txt", "again");
+    fs::create_directories(d.root / "parent" / "made");
     ASSERT_TRUE(history.undo()) << history.lastRefusal();
     EXPECT_FALSE(fs::exists(d.root / "parent" / "made"));
     // a step the GUI made (no write root): an MCP undo checks it against the project (escapeFor)

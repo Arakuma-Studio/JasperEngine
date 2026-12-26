@@ -21,7 +21,10 @@ namespace jasperengine::editor {
         std::filesystem::path base;       // project-relative .prefab
         std::filesystem::path filepath;   // project-relative, the new variant
         std::string guid;                 // the GUID the first execute gave the file, kept by a redo
+        std::string leftSha1;             // the file as the last execute left it
         bool created = false;
+
+        std::filesystem::path currentFile() const;
 
     public:
         CreatePrefabVariantAssetCmd(Project* project, const std::filesystem::path& base, const std::filesystem::path& filepath);
@@ -34,6 +37,8 @@ namespace jasperengine::editor {
         bool execute() override;
 
         std::vector<Touched> touchedPaths(bool undo) const override;
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        bool writesOnlyFiles() const override { return true; }
         void undo() override;
 
         // "Create Prefab Variant Door Variant.prefab"
