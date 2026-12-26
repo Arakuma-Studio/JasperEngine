@@ -168,7 +168,7 @@ Json McpUndo::foldCall(const McpCall& call, const std::string& toolTitle) {
             if (!edited.empty()) {
                 label += " (" + CommandNames::entities(project, sceneId, edited) + ")";
             }
-            if (!history->groupSince(history->position() - run, label)) {
+            if (!history->groupSince(history->markBefore(run), label)) {
                 continue;
             }
         }

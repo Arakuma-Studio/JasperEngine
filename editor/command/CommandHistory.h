@@ -61,6 +61,9 @@ namespace jasperengine::editor{
     struct UndoEntry{
         std::unique_ptr<Command> cmd;
         EntryInfo info;
+        // The history's position with this step as the newest applied one. Increases along the history
+        // and stays the step's own, so a mark holds when a step before it leaves (dropSteps)
+        size_t position = 0;
 
         const std::string& name() const { return cmd->name(); }
     };
@@ -116,7 +119,8 @@ namespace jasperengine::editor{
     private:
         std::vector<UndoEntry> list;
         size_t index = 0;           // entries below are applied, from it on the redo tail
-        size_t trimmedCount = 0;    // entries trimmed off the front: positions are absolute
+        size_t trimmedCount = 0;    // the position of the newest step trimmed off the front (0: none)
+        size_t droppedPosition = 0; // the highest one of a step dropSteps took: the next step goes after it
         size_t sceneId = 0;
         size_t heldBytes = 0;       // EntryInfo::bytes of everything held (list + set aside)
 
@@ -146,7 +150,11 @@ namespace jasperengine::editor{
         // their undos and redos)
         std::map<std::string, std::string> changedBy;
 
-        size_t undoFloor() const { return inPlaySession ? playFloor - trimmedCount : 0; }
+        size_t undoFloor() const { return inPlaySession ? stepsUpTo(playFloor) : 0; }
+        // How many of the steps held are at `position` or before it: the index of the first one after it
+        size_t stepsUpTo(size_t position) const;
+        // Puts a tail that was set aside back at the end of the list
+        void appendTail(std::vector<UndoEntry>& tail);
         bool beforeMutating();
         void recordEntry(std::unique_ptr<Command> cmd, const SelectionState& before, bool hasSelection);
         void captureName(UndoEntry& entry) const;
@@ -302,7 +310,8 @@ namespace jasperengine::editor{
         void clear();
         // The steps `matches` names leave the history, wherever they are in it (their content is
         // gone: a file reloaded under them, T6 R77). The others keep their order and stay
-        // undoable; they must not depend on the steps dropped. Returns how many went.
+        // undoable; they must not depend on the steps dropped. Marks stay good, also those of an
+        // operation that is running (a stroke finds the file changed). Returns how many went.
         size_t dropSteps(const std::function<bool(Command&)>& matches);
         // Frees the redo tail (UndoTimeline: a step of the partner history ends it)
         void freeRedo();
@@ -325,7 +334,8 @@ namespace jasperengine::editor{
         // edit-time step below it has a newer id than the session's first)
         bool isPlayStep(uint64_t id) const;
         bool isInPlaySession() const { return inPlaySession; }
-        size_t getPlayFloor() const { return playFloor; }
+        // The first entry (entries()) of the play session, 0 outside Play
+        size_t getPlayFloorIndex() const { return undoFloor(); }
 
         // Links the newest applied step to others (UndoTimeline undoes them together)
         void setTopLink(uint64_t linkId);
@@ -342,8 +352,12 @@ namespace jasperengine::editor{
         size_t mark();
         bool groupSince(size_t mark, const std::string& label = {});
         // Current position (what mark() returns, without its side effect); absolute, so a
-        // position survives trimming
-        size_t position() const { return trimmedCount + index; }
+        // position survives trimming and the steps dropped before it. Compare positions, don't
+        // subtract them: steps dropped in between leave a gap (stepsSince counts)
+        size_t position() const { return index > 0 ? list[index - 1].position : trimmedCount; }
+        // The applied steps after a mark, and the mark that has the newest `steps` applied ones after it
+        size_t stepsSince(size_t mark) const;
+        size_t markBefore(size_t steps) const { return index > steps ? list[index - steps - 1].position : trimmedCount; }
         size_t getTrimmedCount() const { return trimmedCount; }
         // Renames the newest applied step (folding an agent call keeps its own name otherwise)
         void renameTop(const std::string& name);

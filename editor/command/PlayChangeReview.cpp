@@ -292,7 +292,7 @@ void editor::PlayChangeReview::capture(Project* project, SceneProject* sceneProj
     // the applied play-time steps, oldest first; selection steps are not edits
     const std::vector<const UndoEntry*> entries = history->entries();
     // (by position: a step the editor inserted below the floor is edit-time, newer id or not)
-    const size_t floor = history->getPlayFloor() - history->getTrimmedCount();
+    const size_t floor = history->getPlayFloorIndex();
     for (size_t i = floor; i < history->appliedCount(); i++){
         const UndoEntry* entry = entries[i];
         if (entry->info.selectionOnly){

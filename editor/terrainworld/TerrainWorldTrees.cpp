@@ -240,7 +240,10 @@ editor::TerrainWorldTreeEdit::Tile* editor::TerrainWorldTreeEdit::tile(terrainco
         // ignored. Every edit is written as it ends, so trees that are not the file's are from before another
         // program changed it (#1637)
         const std::shared_ptr<terraincore::TreeStore> held = foliage->getRegionTreeStore(entity, coord.key());
-        if (!held || !sameWorldTrees(*held, *fromFile)) foliage->treeStoreReplaced(entity, coord.key(), fromFile);
+        const bool theirs = held && !sameWorldTrees(*held, *fromFile);
+        if (!held || theirs) foliage->treeStoreReplaced(entity, coord.key(), fromFile);
+        // the watcher's report finds nothing changed after this: the steps from before go now
+        if (theirs) dropWorldFileSteps(*project, *world, folder / terrainWorldTreeName(coord), nullptr);
         entry.store = foliage->getOrCreateTreeStore(entity, coord.key());
         entry.region = entry.store != nullptr;
     }

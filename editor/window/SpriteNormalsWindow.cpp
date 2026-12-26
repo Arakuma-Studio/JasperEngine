@@ -1387,7 +1387,6 @@ void SpriteNormalsWindow::tickSaveAll() {
 
 void SpriteNormalsWindow::recordWrite() {
     CommandHistory* history = project->getProjectCommandHistory();
-    writePosition = history->position();
     writeSerial = history->undoSerial();
     writeRecorded = true;
 }
@@ -2157,11 +2156,11 @@ bool SpriteNormalsWindow::redoGoesToScene(uint32_t& sceneId) const {
     if (!assignRecorded || !project->getScene(assignSceneId)) return false;
     // undone after the assign, the write is the newest redoable: it comes back first
     const CommandHistory* projectHistory = const_cast<Project*>(project)->getProjectCommandHistory();
-    if (writeRecorded && projectHistory->position() + 1 == writePosition && projectHistory->redoSerial() == writeSerial && projectHistory->canRedo()) {
+    if (writeRecorded && projectHistory->redoSerial() == writeSerial && projectHistory->canRedo()) {
         return false;
     }
     const CommandHistory* history = CommandHandle::get(assignSceneId);
-    if (assignPosition > 0 && history->position() + 1 == assignPosition && history->redoSerial() == assignSerial && history->canRedo()) {
+    if (assignPosition > 0 && history->redoSerial() == assignSerial && history->canRedo()) {
         sceneId = assignSceneId;
         return true;
     }

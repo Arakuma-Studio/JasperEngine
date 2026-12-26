@@ -35,7 +35,7 @@ namespace {
 
     // the step so far taken back: the commands since `mark` grouped, then undone
     void levelEditRollBack(editor::CommandHistory* history, size_t mark) {
-        if (history->position() == mark) return;
+        if (history->position() <= mark) return;
         history->groupSince(mark);
         history->undo();
     }

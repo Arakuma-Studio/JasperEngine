@@ -102,6 +102,29 @@ namespace {
         }
 
         fs::path stashRoot() const { return project->getProjectInternalPath() / "trash" / "terrain-world-import"; }
+
+        // A stroke past the edge that ends where it began: its step holds tile (1, 0), which it made, and no delta
+        void strokeThatOnlyMakesATile() {
+            const MapId height{MapKind::Height, 0};
+            TerrainWorldRuntime* live = runtime();
+            ASSERT_NE(live, nullptr);
+            live->store().options().autoAddTiles = true;
+            const int m = live->lattice().heightOrigin();
+            EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
+            const TexelRect rect{m + 64 + 10, m + 10, 4, 4};
+            std::vector<float> flat(16);
+            ASSERT_TRUE(store.read(height, rect, flat));
+            ASSERT_TRUE(store.write(height, rect, std::vector<float>(16, 0.75f)).ok);
+            ASSERT_TRUE(store.write(height, rect, flat).ok);
+            OverlayMapStore overlay(store);
+            auto step = std::make_unique<TerrainMapDeltaCmd>(project.get(), scene->id, world, world, overlay, true);
+            ASSERT_TRUE(step->empty()) << "the step holds a delta";
+            step->addUndoHook(store.takeUndoHook());
+            ASSERT_FALSE(step->empty()) << "the stroke made no tile";
+            ASSERT_TRUE(CommandHandle::get(scene->id)->addCommandNoMerge(step.release()));
+            ASSERT_TRUE(live->store().tiles().present(TileCoord(1, 0)));
+            ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+        }
     };
 
 }
@@ -374,6 +397,29 @@ TEST_F(TerrainWorldFilesChangedTest, AFileNobodyEditsIsReadAgain) {
     EXPECT_EQ(importFolderFiles(folder)["manifest.yaml"], manifest);
 }
 
+// A step that holds the tile it made and no delta goes too: its undo would take their tile away
+TEST_F(TerrainWorldFilesChangedTest, AStepThatOnlyMadeTheTileGoes) {
+    ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile());
+    const size_t position = history()->position();
+    const std::string made = "tiles/1_0.jtile";
+    const int m = runtime()->lattice().heightOrigin();
+    const std::string flat = importFolderFiles(folder)[made];
+    ASSERT_TRUE(runtime()->store().write(MapId{MapKind::Height, 0}, TexelRect{m + 64 + 20, m + 20, 2, 2}, std::vector<float>(4, 0.7f)).ok);
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string pulled = importFolderFiles(folder)[made];
+    ASSERT_NE(pulled, flat);
+    put(folder / made, flat);
+    runtime()->fileChanged(TileCoord(1, 0), true);
+
+    watcherReports(folder / tileName);
+    EXPECT_EQ(history()->position(), position) << "a report about another tile";
+    put(folder / made, pulled);
+    watcherReports(folder / made);
+    EXPECT_EQ(history()->position(), position - 1);
+    EXPECT_TRUE(runtime()->store().tiles().present(TileCoord(1, 0)));
+}
+
 TEST_F(TerrainWorldFilesChangedTest, AStrokeLeavesTheirManifest) {
     ASSERT_NE(runtime(), nullptr);
     theirs = otherManifest();
@@ -572,31 +618,10 @@ TEST_F(TerrainWorldImportJobTest, StepsWaitWhileTheWorldIsOff) {
     EXPECT_EQ(importFolderFiles(folder), after);
 }
 
-// A stroke past the edge that ends where it began: its step holds the tile it made and no delta
 TEST_F(TerrainWorldImportJobTest, AStepThatOnlyMadeATileWaitsWhileTheWorldIsOff) {
-    const MapId height{MapKind::Height, 0};
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile());
     TerrainWorldRuntime* live = runtime();
-    ASSERT_NE(live, nullptr);
-    live->store().options().autoAddTiles = true;
-    const int m = live->lattice().heightOrigin();
     TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(world);
-    {
-        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, terrain);
-        const TexelRect rect{m + 64 + 10, m + 10, 4, 4};
-        std::vector<float> flat(16);
-        ASSERT_TRUE(store.read(height, rect, flat));
-        ASSERT_TRUE(store.write(height, rect, std::vector<float>(16, 0.75f)).ok);
-        ASSERT_TRUE(store.write(height, rect, flat).ok);
-        OverlayMapStore overlay(store);
-        auto step = std::make_unique<TerrainMapDeltaCmd>(project.get(), scene->id, world, world, overlay, true);
-        ASSERT_TRUE(step->empty()) << "the step holds a delta, which would refuse it by itself";
-        step->addUndoHook(store.takeUndoHook());
-        ASSERT_FALSE(step->empty()) << "the stroke made no tile";
-        ASSERT_TRUE(history()->addCommandNoMerge(step.release()));
-    }
-    ASSERT_TRUE(live->store().tiles().present(TileCoord(1, 0)));
-    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
-
     const auto turn = [&](bool on) {
         scene->scene->getComponent<TerrainWorldComponent>(world).enabled = on;
         scene->scene->getSystem<TerrainWorldSystem>()->restart(world);

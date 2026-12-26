@@ -318,6 +318,8 @@ TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
     ASSERT_TRUE(makeResident());
     const TileCoord tile(0, 0);
     const std::string name = jasperengine::terrainWorldTreeName(tile);
+    CommandHistory* history = CommandHandle::get(scene->id);
+    const size_t position = history->position();
     int changed = 0;
     std::string error;
     ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{16, 16}, {20, 16}}), 4.0f, false, 0, 0.5f, changed, error)) << error;
@@ -338,6 +340,12 @@ TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
     ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{40, 40}, {44, 40}}), 4.0f, false, 0, 0.5f, more, error)) << error;
     ASSERT_GT(more, 0);
     EXPECT_EQ(treesOfFile(treesFolderFiles(folder), tile).size(), pulled.size() + static_cast<size_t>(more)) << "the pulled tree went";
+
+    // the watcher's report comes after the stroke: the first stroke's step holds the trees from before the pull
+    worldFileChanged(*project, folder / name);
+    ASSERT_TRUE(history->undo());
+    EXPECT_EQ(treesOfFile(treesFolderFiles(folder), tile).size(), pulled.size());
+    EXPECT_EQ(history->position(), position) << "a step from before the pull is still there";
 }
 
 // T4 R26: a spline's bake reads the World's own lattice, height and tiles. The bed, the painted band and

@@ -122,6 +122,9 @@ namespace jasperengine::editor {
     void reloadWorldFile(Project& project, const std::filesystem::path& file);
     // Whether the path is a file a world's folder holds: manifest.yaml, a tile or a tile's trees
     bool isWorldFile(const std::filesystem::path& file);
+    // The undo steps that would put the file's old content, or a stroke on it, over what it has now. `tile`: the
+    // one of a tile's file, whose strokes are found by the samples they changed
+    void dropWorldFileSteps(Project& project, TerrainWorldRuntime& runtime, const std::filesystem::path& file, const terraincore::TileCoord* tile);
     // The watcher's report of another program's change of one (removed ones too): what has no unsaved
     // edits takes the file, and the bar asks about what has
     void worldFileChanged(Project& project, const std::filesystem::path& file);

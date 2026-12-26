@@ -1731,8 +1731,8 @@ void createUiDocumentTool(const CallPtr& call) {
         // a refused undo stops the rollback: what stayed is said (the history positions against the marks)
         const bool sceneLeft = history->position() > mark, projectLeft = projectHistory->position() > projectMark;
         if (sceneLeft || projectLeft) {
-            std::string left = sceneLeft ? std::to_string(history->position() - mark) + " scene step(s)" : std::string();
-            if (projectLeft) left += std::string(left.empty() ? "" : " and ") + std::to_string(projectHistory->position() - projectMark) + " project step(s)";
+            std::string left = sceneLeft ? std::to_string(history->stepsSince(mark)) + " scene step(s)" : std::string();
+            if (projectLeft) left += std::string(left.empty() ? "" : " and ") + std::to_string(projectHistory->stepsSince(projectMark)) + " project step(s)";
             const std::string refusal = projectLeft ? projectHistory->lastRefusal() : history->lastRefusal();
             call->fail(why + " The rollback stopped: " + left + " of this call could not be undone" +
                        (refusal.empty() ? std::string(".") : " (" + refusal + ")") + " Undo them with the undo tool once fixed.");

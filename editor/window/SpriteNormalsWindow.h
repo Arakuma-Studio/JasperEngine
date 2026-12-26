@@ -376,7 +376,6 @@ namespace jasperengine::editor {
         size_t assignPosition = 0;               // the scene history's position right after the assign
         unsigned long long assignSerial = 0;     // ... and its step (Command::serial, not only the position)
         bool assignRecorded = false;
-        size_t writePosition = 0;                // the project history's position right after the write
         unsigned long long writeSerial = 0;
         bool writeRecorded = false;
 
