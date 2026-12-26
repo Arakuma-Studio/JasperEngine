@@ -173,8 +173,10 @@ namespace jasperengine{
 
         // ---- diagnostics (spec S15): what the editor and MCP read, never sokol directly
 
-        // the view the commits from now draw: FRAME_STATS_FRAME for the game frame
-        // (Engine::systemDraw), the view id for Engine::drawView
+        // what the editor draws outside the game frame and its views: thumbnails, previews, its window
+        static constexpr uint32_t EDITOR_DRAWS = 0xFFFFFFFEu;
+        // the view the passes and commits from now draw: FRAME_STATS_FRAME for the game frame
+        // (Engine::systemDraw), the view id for Engine::drawView, EDITOR_DRAWS between them
         static void setViewTag(uint32_t tag);
         static uint32_t getViewTag();
         // a view's counters in the newest frame that drew it (draw calls, instances and

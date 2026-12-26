@@ -217,7 +217,7 @@ cook BC as always.
   steady frame makes no lookup in either, a binding a handful (`TextureDataPoolBench.Lookup`, 2000 ids: 159-163 ns
   a lookup without a lock, 164-174 ns with one uncontended; 100 meshes of 3 images each make 103 lookups
   in a frame replacing one image). The GPU objects stay the frame's: that thread makes them
-  only inside `Engine::executeSceneOnce`, under the frames' semaphore.
+  only inside `Engine::executePreviewOnce`, under the frames' semaphore.
 
 ## Command line
 

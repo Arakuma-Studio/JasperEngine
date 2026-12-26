@@ -50,6 +50,8 @@ each pass's draws, each named by the GameObject that drew it (a click selects it
 is its first object's, "Dynamic Batch (N objects)" or "GPU Instancing (N objects)"). The selected pass shows its targets with their load and store actions, its
 counts and times, and a preview of one attachment (Color, Alpha, Depth, R, G, B; depth linear
 with a near/far, or through Levels).
+The view **Editor** holds what the editor drew for itself (thumbnails, previews, its own window):
+none of it counts as the game's or a view's, here, in the Stats overlays or in the Profiler.
 
 The Game view's **Stats** overlay shows the frame's CPU time, and its GPU time while something
 times the GPU. Next to **Draw calls** it shows **SetPass calls** (Unity's name): the pipelines the

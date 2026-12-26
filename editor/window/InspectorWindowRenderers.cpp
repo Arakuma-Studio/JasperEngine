@@ -406,7 +406,7 @@ Texture editor::InspectorWindow::getMaterialPreview(const Material& material, co
         materialRender.isPending()){
         materialRender.setReceiveIBL(receiveIBL);
         materialRender.applyMaterial(material, previewShader);
-        Engine::executeSceneOnce(materialRender.getScene());
+        Engine::executePreviewOnce(materialRender.getScene());
     }
 
     usedPreviewIds.insert(id);
@@ -419,7 +419,7 @@ Texture editor::InspectorWindow::getDirectionPreview(const Vector3& direction, c
 
     if ((directionRender.getDirection() != direction) || !directionRender.getFramebuffer()->isCreated()){
         directionRender.setDirection(direction);
-        Engine::executeSceneOnce(directionRender.getScene());
+        Engine::executePreviewOnce(directionRender.getScene());
     }
 
     usedPreviewIds.insert(id);

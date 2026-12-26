@@ -1,12 +1,14 @@
 """A material's thumbnail is never cached from a stand-in (BF23 F16): one that never finishes loading
 gets no thumbnail file after the waits run out, is not asked again until it changes, and gets its
-thumbnail once it changes and loads. JASPER_TEST_MATERIAL_THUMBNAIL_STUCK holds the load: a texture
+thumbnail once it changes and loads. While it draws, no frame of a Play counts its draws. JASPER_TEST_MATERIAL_THUMBNAIL_STUCK holds the load: a texture
 that fails to load is not pending, so a project cannot ask for this state itself.
 """
 
 from __future__ import annotations
 
-from harness import Editor
+import asyncio
+
+from harness import EDITOR_DRAWS, Editor
 
 CI = True
 
@@ -30,11 +32,21 @@ async def test_never_loading_material_gets_no_thumbnail():
         async def give_ups() -> list:
             return (await ed.call("read_console", contains="No thumbnail for material", limit=5))["entries"]
 
-        await ed.call("create_scene", name="Thumbs", type="2D", path="scenes/Thumbs")
+        made = await ed.call("create_scene", name="Thumbs", type="3D", path="scenes/Thumbs")
+        await ed.call("save_scene", scene=made["scene"]["id"])
+        await ed.call("play", action="start", scene=made["scene"]["id"], auto_pause=False)
+        await ed.call("wait", frames=10)
+        idle = await ed.call("get_render_stats", view="game")
+        ed.check(idle["drawn"], f"the Game view drew: {idle}")
         marker.write_text("held\n")
         await ed.call("write_file", path=MATERIAL, content=FIRST)
         baseline = thumb_files()
-        first = await ed.call_raw("view_asset", {"path": MATERIAL})
+        game, editor, first = await asyncio.gather(ed.call("get_render_stats", view="game", samples=60),
+                                                   ed.call("get_render_stats", view=EDITOR_DRAWS, samples=60),
+                                                   ed.call_raw("view_asset", {"path": MATERIAL}))
+        draws = game["samples"]["draw_calls"]
+        ed.check_eq([draws["min"], draws["max"]], [idle["draw_calls"]] * 2, "no frame counts the thumbnail's draws")
+        ed.check(editor["samples"]["draw_calls"]["max"] > 0, f"the thumbnail drew meanwhile: {editor['samples']}")
         ed.check(first.is_error, f"no thumbnail while held: {first.text[:200]}")
         # The renderer gives up after 600 draw passes. Let it run even when the
         # view_asset wait ends sooner, and stop at its warning.
@@ -45,6 +57,7 @@ async def test_never_loading_material_gets_no_thumbnail():
                 break
         ed.check_eq(sorted(thumb_files() - baseline), [], "the stand-in is not written as the thumbnail")
         ed.check(await give_ups(), "the editor says why there is none")
+        await ed.call("play", action="stop")
 
         # the same file is not asked again
         again = await ed.call_raw("view_asset", {"path": MATERIAL})

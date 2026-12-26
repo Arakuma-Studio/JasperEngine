@@ -73,7 +73,7 @@ namespace jasperengine{
         // the passes of `viewTag` in the newest recorded frame that drew it; with
         // `resolvedOnly`, in the newest one whose GPU times have all arrived when one has
         static PassList getPassList(uint32_t viewTag, bool resolvedOnly);
-        // the view tags of the commits recorded in the last frames
+        // the view tags recorded in the last frames
         static std::vector<uint32_t> getRecordedViewTags();
         // the GPU time of `viewTag`'s commits in `frame`, once they all resolved
         static bool getFrameGpuMs(uint32_t viewTag, uint64_t frame, double& gpuMs);

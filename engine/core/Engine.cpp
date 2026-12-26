@@ -172,8 +172,8 @@ std::vector<Scene*>& Engine::sceneList(){
     return *value;
 }
 
-std::unordered_set<Scene*>& Engine::oneTimeScenes(){
-    static auto* value = new std::unordered_set<Scene*>();
+std::unordered_map<Scene*, bool>& Engine::oneTimeScenes(){
+    static auto* value = new std::unordered_map<Scene*, bool>();
     return *value;
 }
 
@@ -272,6 +272,9 @@ double Engine::deltatime = 0;
 float Engine::framerate = 0;
 Engine::FrameStats Engine::frameStats;
 Engine::FrameStats Engine::currentFrameStats;
+#ifdef JASPERENGINE_EDITOR
+Engine::FrameStats Engine::drawnFrameStats;
+#endif
 
 // Upper bound for the delta time exposed to gameplay and the update loop.
 // A frame that stalls (scene load, debugger break, alt-tab) is clamped so scripts
@@ -549,6 +552,16 @@ void Engine::addSceneLayer(Scene* scene){
 }
 
 void Engine::executeSceneOnce(Scene* scene) {
+    addOneTimeScene(scene, false);
+}
+
+#ifdef JASPERENGINE_EDITOR
+void Engine::executePreviewOnce(Scene* scene) {
+    addOneTimeScene(scene, true);
+}
+#endif
+
+void Engine::addOneTimeScene(Scene* scene, bool preview) {
     if (Engine::isAsyncThread())
         drawSemaphore.acquire();
 
@@ -558,7 +571,7 @@ void Engine::executeSceneOnce(Scene* scene) {
         std::lock_guard<std::mutex> lock(sceneListMutex());
 
         if (scene) {
-            oneTimeScenes().insert(scene);
+            oneTimeScenes()[scene] = preview;
 
             auto it = std::find(sceneList().begin(), sceneList().end(), scene);
             if (it == sceneList().end()) {
@@ -645,7 +658,7 @@ void Engine::removeAllSceneLayers(bool removeOneTimeScenes){
             // A one-shot dropped from the draw list can never finish loading, so leaving it
             // registered would keep hasScenesToExecuteOnce() true forever.
             for (auto it = oneTimeScenes().begin(); it != oneTimeScenes().end(); ){
-                if (*it != mainScene){
+                if (it->first != mainScene){
                     it = oneTimeScenes().erase(it);
                 }else{
                     ++it;
@@ -2913,6 +2926,10 @@ void Engine::runFrame(bool draw){
         updateGpuCreation();
     }
     JE_PROFILE_SCOPE("Frame");
+#ifdef JASPERENGINE_EDITOR
+    // the statistics are the game's: what the editor drew since the last frame adds nothing to them
+    currentFrameStats = drawnFrameStats;
+#endif
     SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
     // Screen.orientation / autorotateTo* set between frames (an input callback, the console):
     // applied before this frame's input sees the platform's state
@@ -3355,6 +3372,10 @@ void Engine::runFrame(bool draw){
         for (Scene* drawn : sceneList())
             DebugDraw::prepare(drawn);
 
+#ifdef JASPERENGINE_EDITOR
+        drawPreviews();
+#endif
+
         // again for a scene stack loaded during the update
         beginCompositeFramebuffer();
 
@@ -3372,6 +3393,10 @@ void Engine::runFrame(bool draw){
             const bool transition = pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::needsDraw();
             bool transitionDrawn = false;
             for (int i = 0; i < sceneList().size(); i++){
+#ifdef JASPERENGINE_EDITOR
+                if (isPreview(sceneList()[i]))
+                    continue;
+#endif
                 sceneList()[i]->draw();
                 if (transition && !pixelart::ScreenTransition::isCoverUI() && sceneList()[i] == mainScene){
                     pixelart::ScreenTransition::draw(framebuffer);
@@ -3379,8 +3404,13 @@ void Engine::runFrame(bool draw){
                 }
             }
             // #571: the documents of scenes in Screen Space - Overlay (Above Layers), over every scene
-            for (Scene* drawn : sceneList())
+            for (Scene* drawn : sceneList()){
+#ifdef JASPERENGINE_EDITOR
+                if (isPreview(drawn))
+                    continue;
+#endif
                 drawn->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
+            }
             if (transition && !transitionDrawn)
                 pixelart::ScreenTransition::draw(framebuffer);
 
@@ -3403,6 +3433,11 @@ void Engine::runFrame(bool draw){
         JE_PROFILE_SCOPE("Commit");
         SystemRender::commit();
     }
+#ifdef JASPERENGINE_EDITOR
+    drawnFrameStats = currentFrameStats;
+    // until the next frame or view, what is drawn is the editor's
+    SystemRender::setViewTag(SystemRender::EDITOR_DRAWS);
+#endif
     // no update has run since the frames left the window (the game held or the app paused all along):
     // an object that failed a draw waits for an update to load again, so draws nothing, uncounted
     const bool composedHeld = capturing && captureReadsComposite && !compositeUpdated;
@@ -3431,7 +3466,7 @@ void Engine::runFrame(bool draw){
 
         // Retire one-shots that finished loading: they got the frame they asked for.
         for (auto it = oneTimeScenes().begin(); it != oneTimeScenes().end(); ) {
-            Scene* scene = *it;
+            Scene* scene = it->first;
 
             if (!scene->getSystem<RenderSystem>()->isAllLoaded()) {
                 ++it;
@@ -3524,6 +3559,34 @@ void Engine::runFrame(bool draw){
 }
 
 #ifdef JASPERENGINE_EDITOR
+bool Engine::isPreview(Scene* scene){
+    if (scene == mainScene)
+        return false;
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    auto it = oneTimeScenes().find(scene);
+    return it != oneTimeScenes().end() && it->second;
+}
+
+void Engine::drawPreviews(){
+    std::vector<Scene*> previews;
+    for (Scene* scene : sceneList()){
+        if (isPreview(scene))
+            previews.push_back(scene);
+    }
+    if (previews.empty())
+        return;
+
+    JE_PROFILE_SCOPE("Draw Previews");
+    const FrameStats gameFrameStats = currentFrameStats;
+    SystemRender::setViewTag(SystemRender::EDITOR_DRAWS);
+    for (Scene* scene : previews)
+        scene->draw();
+    for (Scene* scene : previews)
+        scene->getSystem<RenderSystem>()->drawDocumentsAboveLayers();
+    SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
+    currentFrameStats = gameFrameStats;
+}
+
 void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<ViewLayer>& layers){
     if (!viewLoaded || !target || layers.empty())
         return;
@@ -3576,7 +3639,7 @@ void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<Vi
     currentFrameStats = gameFrameStats;
 
     SystemRender::commit();
-    SystemRender::setViewTag(SystemRender::FRAME_STATS_FRAME);
+    SystemRender::setViewTag(SystemRender::EDITOR_DRAWS);
     // JASPERENGINE_FRAME_STATS=all: this view's passes too (each view commits on its own)
     if (frameStatsEveryFrame())
         SystemRender::logFrameStats(frameStatsFrames, viewId);

@@ -24,6 +24,8 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+
 
 namespace ProfilerGpuTest_cpp {
 
@@ -190,6 +192,52 @@ TEST_F(PassRecorderGpu, DrawsCarryTheirGameObject){
     // both leases over: totals only
     GpuEnvironment::drawFrames(8);
     EXPECT_TRUE(SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).draws.empty());
+}
+
+// The editor draws its thumbnails and previews in the game's commit: each view lists its own passes,
+// draws and time
+TEST_F(PassRecorderGpu, AnotherViewsPassesInTheCommitAreListedApart){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(render());
+    constexpr uint32_t PREVIEW = SystemRender::EDITOR_DRAWS;
+    SystemRender::acquireGpuTiming();
+    SystemRender::leaseDrawList(10);
+    GpuEnvironment::drawFrames(3);
+    const PassList alone = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+    ASSERT_FALSE(alone.draws.empty());
+
+    SystemRender::setViewTag(PREVIEW);
+    scene.draw();
+    GpuEnvironment::drawFrames(1);
+    const PassList frame = SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false);
+    const PassList preview = SystemRender::getPassList(PREVIEW, false);
+    EXPECT_EQ(frame.commits, preview.commits) << "one commit held both";
+    ASSERT_EQ(frame.passes.size(), alone.passes.size());
+    ASSERT_EQ(frame.draws.size(), alone.draws.size());
+    for (size_t i = 0; i < frame.passes.size(); i++){
+        EXPECT_STREQ(frame.passes[i].label, alone.passes[i].label);
+        EXPECT_EQ(frame.passes[i].index, (uint32_t)i);
+        EXPECT_EQ(frame.passes[i].draws, alone.passes[i].draws) << frame.passes[i].label;
+        EXPECT_EQ(frame.passes[i].firstDraw, alone.passes[i].firstDraw) << frame.passes[i].label;
+    }
+    EXPECT_GT(SystemRender::getRenderStats(PREVIEW).drawCalls, 0u);
+    const std::vector<uint32_t> tags = SystemRender::getRecordedViewTags();
+    EXPECT_NE(std::find(tags.begin(), tags.end(), PREVIEW), tags.end());
+
+#if defined(JASPER_TEST_HAS_GPU)
+    ASSERT_TRUE(finishGpu());
+#endif
+    GpuEnvironment::drawFrames(1);
+    const PassList timed = SystemRender::getPassList(PREVIEW, true);
+    const bool passesTimed = SystemRender::getGpuTimingState().passReason.empty();
+    SystemRender::releaseGpuTiming();
+    ASSERT_TRUE(timed.gpuFrameValid);
+    double sum = 0.0;
+    for (const PassRecord& pass : timed.passes)
+        sum += pass.gpuMs;
+    if (passesTimed){
+        EXPECT_NEAR(timed.gpuFrameMs, sum, 1e-6) << "the time of its own passes";
+    }
 }
 
 TEST(VramTrackerGpu, CreateDestroyBalances){

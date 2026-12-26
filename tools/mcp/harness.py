@@ -133,6 +133,9 @@ LOST_TAIL_LINES = 25
 # requires one, and an editor with none would make a random one
 HTTP_TOKEN = "jasper-harness-http-token"
 
+# the view tag of what the editor draws for itself (SystemRender::EDITOR_DRAWS): thumbnails, previews
+EDITOR_DRAWS = 0xFFFFFFFE
+
 
 # ---------------------------------------------------------------------------
 # Errors and skips

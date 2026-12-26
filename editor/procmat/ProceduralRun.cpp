@@ -187,7 +187,7 @@ void ProceduralRun::advance(double budgetMs) {
             }
             impl->ball = std::make_unique<MaterialRender>();
             impl->ball->applyMaterial(material);
-            Engine::executeSceneOnce(impl->ball->getScene());
+            Engine::executePreviewOnce(impl->ball->getScene());
             impl->draws = 1;
             return;
         }
@@ -195,7 +195,7 @@ void ProceduralRun::advance(double budgetMs) {
         std::error_code ec;
         const bool stalled = !request.pendingMarker.empty() && std::filesystem::exists(request.pendingMarker, ec);
         if (impl->ball->isPending() || stalled) {
-            Engine::executeSceneOnce(impl->ball->getScene());
+            Engine::executePreviewOnce(impl->ball->getScene());
             impl->draws++;
             return;
         }

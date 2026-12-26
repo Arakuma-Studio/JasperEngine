@@ -192,12 +192,34 @@ namespace {
         }
     }
 
+    // A commit carries the passes of the view it was made for, and those the editor drew since the last one
+    bool holdsView(const CommitRecord& record, uint32_t viewTag){
+        return record.viewTag == viewTag || std::any_of(record.passes.begin(), record.passes.end(),
+                                                        [viewTag](const PassRecord& pass){ return pass.viewTag == viewTag; });
+    }
+
+    // the view's part of a resolved commit's GPU time: the sum of its passes when others share the commit,
+    // and all of it when none does or the device times no pass
+    double viewGpuMs(const CommitRecord& record, uint32_t viewTag){
+        double ms = 0.0;
+        bool shared = false;
+        bool passesTimed = false;
+        for (const PassRecord& pass : record.passes){
+            passesTimed = passesTimed || pass.gpuValid;
+            if (pass.viewTag != viewTag)
+                shared = true;
+            else if (pass.gpuValid)
+                ms += pass.gpuMs;
+        }
+        return shared && passesTimed ? ms : record.gpuFrameMs;
+    }
+
     // a view's commits in one frame, oldest first
     std::vector<const CommitRecord*> commitsOf(const State& s, uint32_t viewTag, uint64_t frame){
         std::vector<const CommitRecord*> out;
         for (size_t i = 0; i < s.ringCount; i++){
             const CommitRecord& record = s.ring[(s.ringHead + COMMIT_RING - s.ringCount + i) % COMMIT_RING];
-            if (record.frame == frame && record.viewTag == viewTag)
+            if (record.frame == frame && holdsView(record, viewTag))
                 out.push_back(&record);
         }
         return out;
@@ -487,7 +509,6 @@ void SokolPassRecorder::onCommit(){
     current.droppedPasses = 0;
     for (PassRecord& pass : current.passes){
         pass.commit = current.commit;
-        pass.viewTag = current.viewTag;
         pass.gpuPending = current.timed && pass.executed && !pass.compute;
     }
     // into the ring, reusing the evicted record's storage
@@ -533,27 +554,34 @@ void SokolPassRecorder::onGpuTimes(const sgj_commit_times& times){
 
 #if JASPERENGINE_PROFILER
     // the profiler's frame (its GPU lane and the game frame's GPU time)
-    std::vector<profiler::GpuPassSample> samples;
-    samples.reserve(record->passes.size());
+    std::vector<uint32_t> tags = {record->viewTag};
     for (const PassRecord& pass : record->passes){
-        if (!pass.executed || pass.compute || pass.hidden)
-            continue;
-        profiler::GpuPassSample sample;
-        sample.label = pass.label;
-        sample.gpuMs = pass.gpuMs;
-        sample.valid = pass.gpuValid;
-        sample.cpuMs = pass.cpuMs;
-        sample.draws = pass.draws;
-        samples.push_back(std::move(sample));
+        if (std::find(tags.begin(), tags.end(), pass.viewTag) == tags.end())
+            tags.push_back(pass.viewTag);
     }
-    profiler::recordGpuFrame(record->frame, record->viewTag, record->commit, samples.data(), samples.size(), times.frame_gpu_ms,
-                             times.frame_valid, record->viewTag == SystemRender::FRAME_STATS_FRAME);
+    for (uint32_t tag : tags){
+        std::vector<profiler::GpuPassSample> samples;
+        samples.reserve(record->passes.size());
+        for (const PassRecord& pass : record->passes){
+            if (!pass.executed || pass.compute || pass.hidden || pass.viewTag != tag)
+                continue;
+            profiler::GpuPassSample sample;
+            sample.label = pass.label;
+            sample.gpuMs = pass.gpuMs;
+            sample.valid = pass.gpuValid;
+            sample.cpuMs = pass.cpuMs;
+            sample.draws = pass.draws;
+            samples.push_back(std::move(sample));
+        }
+        profiler::recordGpuFrame(record->frame, tag, record->commit, samples.data(), samples.size(), viewGpuMs(*record, tag),
+                                 times.frame_valid, tag == SystemRender::FRAME_STATS_FRAME);
+    }
 #endif
 
     // the game frame's GPU time, once its commits are all in
-    if (record->viewTag == SystemRender::FRAME_STATS_FRAME){
+    if (holdsView(*record, SystemRender::FRAME_STATS_FRAME)){
         double gpuMs = 0.0;
-        if (getFrameGpuMs(record->viewTag, record->frame, gpuMs))
+        if (getFrameGpuMs(SystemRender::FRAME_STATS_FRAME, record->frame, gpuMs))
             FrameTimes::setGpuMs(record->frame, gpuMs, times.frame_is_sum);
     }
 }
@@ -567,7 +595,7 @@ bool SokolPassRecorder::getFrameGpuMs(uint32_t viewTag, uint64_t frame, double& 
     bool valid = false;
     for (const CommitRecord* record : commits){
         if (record->resolved && record->gpuFrameValid){
-            gpuMs += record->gpuFrameMs;
+            gpuMs += viewGpuMs(*record, viewTag);
             valid = true;
         }
     }
@@ -585,7 +613,7 @@ PassList SokolPassRecorder::getPassList(uint32_t viewTag, bool resolvedOnly){
     std::vector<uint64_t> frames;
     for (size_t i = 0; i < s.ringCount; i++){
         const CommitRecord& record = s.ring[(s.ringHead + COMMIT_RING - 1 - i) % COMMIT_RING];
-        if (record.viewTag != viewTag || (record.frame >= current && FrameTimes::hasExternalFrames()))
+        if (!holdsView(record, viewTag) || (record.frame >= current && FrameTimes::hasExternalFrames()))
             continue;
         if (std::find(frames.begin(), frames.end(), record.frame) == frames.end())
             frames.push_back(record.frame);
@@ -606,20 +634,20 @@ PassList SokolPassRecorder::getPassList(uint32_t viewTag, bool resolvedOnly){
     bool anyGpu = false;
     for (const CommitRecord* record : commitsOf(s, viewTag, chosen)){
         list.commits.push_back(record->commit);
-        const uint32_t drawBase = (uint32_t)list.draws.size();
         for (const PassRecord& pass : record->passes){
-            if (pass.hidden)
+            if (pass.hidden || pass.viewTag != viewTag)
                 continue;
             PassRecord copy = pass;
             copy.index = (uint32_t)list.passes.size();
-            copy.firstDraw += drawBase;
+            copy.firstDraw = (uint32_t)list.draws.size();
             list.gpuPending = list.gpuPending || copy.gpuPending;
             list.passes.push_back(copy);
+            const auto draws = record->draws.begin() + (ptrdiff_t)pass.firstDraw;
+            list.draws.insert(list.draws.end(), draws, draws + (ptrdiff_t)pass.numDraws);
         }
-        list.draws.insert(list.draws.end(), record->draws.begin(), record->draws.end());
         list.droppedPasses += record->droppedPasses;
         if (record->resolved && record->gpuFrameValid){
-            list.gpuFrameMs += record->gpuFrameMs;
+            list.gpuFrameMs += viewGpuMs(*record, viewTag);
             anyGpu = true;
         }
     }
@@ -634,6 +662,10 @@ std::vector<uint32_t> SokolPassRecorder::getRecordedViewTags(){
         const CommitRecord& record = s.ring[(s.ringHead + COMMIT_RING - 1 - i) % COMMIT_RING];
         if (std::find(tags.begin(), tags.end(), record.viewTag) == tags.end())
             tags.push_back(record.viewTag);
+        for (const PassRecord& pass : record.passes){
+            if (std::find(tags.begin(), tags.end(), pass.viewTag) == tags.end())
+                tags.push_back(pass.viewTag);
+        }
     }
     return tags;
 }
