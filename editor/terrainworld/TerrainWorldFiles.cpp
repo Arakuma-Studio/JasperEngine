@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <fstream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -142,6 +143,13 @@ namespace {
         dropWorldFileSteps(project, runtime, file, &tile);
     }
 
+    // The strokes of a step on this World, those in a group too
+    void addWorldStrokes(const Command& command, Entity world, std::vector<const TerrainMapDeltaCmd*>& strokes) {
+        const auto* stroke = dynamic_cast<const TerrainMapDeltaCmd*>(&command);
+        if (stroke && stroke->isOf(world)) strokes.push_back(stroke);
+        for (const Command* part : command.parts()) addWorldStrokes(*part, world, strokes);
+    }
+
     std::map<const TerrainWorldRuntime*, double>& dirtySince() {
         static std::map<const TerrainWorldRuntime*, double> since;
         return since;
@@ -153,13 +161,26 @@ void jasperengine::editor::dropWorldFileSteps(Project& project, TerrainWorldRunt
     for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
         CommandHistory* history = sceneProject->scene == runtime.getScene() ? CommandHandle::find(sceneProject->id) : nullptr;
         if (!history) continue;
-        history->dropSteps([&](Command& command) {
-            if (const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command)) {
-                return tile && delta->isOf(runtime.getEntity()) && delta->reachesTile(runtime.store(), *tile);
-            }
-            const std::vector<Command::Touched> touched = command.touchedPaths(false);
-            return std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
+        // A stroke that goes leaves its samples on the other tiles as they are. A stroke under it (over it,
+        // of the redo steps) that changes one of them no longer applies, and goes too
+        const size_t dropped = history->dropChainedSteps([&]() -> std::function<bool(Command&)> {
+            return [&, gone = std::make_shared<TerrainStepSamples>()](Command& command) {
+                std::vector<const TerrainMapDeltaCmd*> strokes;
+                addWorldStrokes(command, runtime.getEntity(), strokes);
+                const std::vector<Command::Touched> touched = command.touchedPaths(false);
+                const bool goes = (tile && std::any_of(strokes.begin(), strokes.end(), [&](const TerrainMapDeltaCmd* stroke) {
+                                      return stroke->reachesTile(runtime.store(), *tile) || stroke->sharesSamples(runtime.store(), *gone);
+                                  })) || std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
+                if (goes) {
+                    for (const TerrainMapDeltaCmd* stroke : strokes) stroke->addSamples(runtime.store(), *gone);
+                }
+                return goes;
+            };
         });
+        if (dropped > 0) {
+            Out::info("Terrain World file \"%s\" changed on disk: %zu undo step%s of the old content dropped.",
+                      FileUtils::pathToGenericUtf8(file.filename()).c_str(), dropped, dropped == 1 ? "" : "s");
+        }
     }
 }
 

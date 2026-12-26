@@ -16,6 +16,7 @@
 #include <cstring>
 #include <iterator>
 #include <optional>
+#include <unordered_set>
 #include <utility>
 
 using namespace jasperengine;
@@ -874,9 +875,26 @@ void editor::CommandHistory::clear(){
 }
 
 size_t editor::CommandHistory::dropSteps(const std::function<bool(Command&)>& matches){
+    return dropChainedSteps([&matches](){ return matches; });
+}
+
+size_t editor::CommandHistory::dropChainedSteps(const std::function<std::function<bool(Command&)>()>& chain){
+    std::unordered_set<const Command*> going;
+    const auto look = [&going](const std::function<bool(Command&)>& matches, UndoEntry& entry){
+        if (matches(*entry.cmd)) going.insert(entry.cmd.get());
+    };
+    const std::function<bool(Command&)> undoSteps = chain();
+    for (size_t i = index; i-- > 0;) look(undoSteps, list[i]);
+    const std::function<bool(Command&)> redoSteps = chain();
+    for (size_t i = index; i < list.size(); i++) look(redoSteps, list[i]);
+    for (std::vector<UndoEntry>* aside : {&editRedo, &interactive.redoAside}){
+        const std::function<bool(Command&)> asideSteps = chain();
+        for (UndoEntry& entry : *aside) look(asideSteps, entry);
+    }
+
     std::vector<UndoEntry> dropped;
     for (size_t i = list.size(); i-- > 0;){
-        if (!matches(*list[i].cmd)){
+        if (going.count(list[i].cmd.get()) == 0){
             continue;
         }
         if (index > i){
@@ -890,7 +908,7 @@ size_t editor::CommandHistory::dropSteps(const std::function<bool(Command&)>& ma
     }
     for (std::vector<UndoEntry>* aside : {&editRedo, &interactive.redoAside}){
         for (size_t i = aside->size(); i-- > 0;){
-            if (matches(*(*aside)[i].cmd)){
+            if (going.count((*aside)[i].cmd.get()) > 0){
                 dropped.push_back(std::move((*aside)[i]));
                 aside->erase(aside->begin() + static_cast<std::ptrdiff_t>(i));
             }

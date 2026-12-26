@@ -257,6 +257,78 @@ bool editor::TerrainMapDeltaCmd::reachesTile(const terraincore::TiledMapStore& w
     });
 }
 
+void editor::TerrainStepSamples::add(terraincore::MapId map, int x, int y) {
+    blocks[{static_cast<int>(map.kind), map.index, x >> 6, y >> 6}].set(static_cast<size_t>((y & 63) * 64 + (x & 63)));
+}
+
+bool editor::TerrainStepSamples::holds(terraincore::MapId map, int x, int y) const {
+    const auto it = blocks.find({static_cast<int>(map.kind), map.index, x >> 6, y >> 6});
+    return it != blocks.end() && it->second.test(static_cast<size_t>((y & 63) * 64 + (x & 63)));
+}
+
+bool editor::TerrainStepSamples::reaches(terraincore::MapKind kind, const terraincore::TexelRect& rect) const {
+    for (const auto& [key, samples] : blocks) {
+        if (std::get<0>(key) != static_cast<int>(kind)) continue;
+        const int left = std::get<2>(key) * 64;
+        const int top = std::get<3>(key) * 64;
+        const terraincore::TexelRect common = intersect(terraincore::TexelRect{left, top, 64, 64}, rect);
+        for (int y = common.y; y < common.bottom(); y++) {
+            for (int x = common.x; x < common.right(); x++) {
+                if (samples.test(static_cast<size_t>((y - top) * 64 + (x - left)))) return true;
+            }
+        }
+    }
+    return false;
+}
+
+void editor::TerrainMapDeltaCmd::forEachSample(const terraincore::TiledMapStore& world, const std::function<bool(terraincore::MapId, int, int)>& visit) const {
+    std::vector<uint8_t> xored;
+    for (const MapDelta& delta : maps) {
+        const size_t stride = static_cast<size_t>(bytesPerTexel(world.format(delta.map)));
+        for (const Tile& tile : delta.tiles) {
+            const terraincore::TexelRect rect = deltaTileRect(tile.x, tile.y, delta.bounds);
+            xored.resize(static_cast<size_t>(rect.area()) * stride);
+            if (!unpackTerrainBytes(tile.bytes, xored)) continue;
+            for (size_t i = 0; i < static_cast<size_t>(rect.area()); i++) {
+                const auto first = xored.begin() + static_cast<std::ptrdiff_t>(i * stride);
+                if (std::all_of(first, first + static_cast<std::ptrdiff_t>(stride), [](uint8_t byte) { return byte == 0; })) continue;
+                const int column = static_cast<int>(i % static_cast<size_t>(rect.w));
+                const int row = static_cast<int>(i / static_cast<size_t>(rect.w));
+                if (!visit(delta.map, rect.x + column, rect.y + row)) return;
+            }
+        }
+    }
+}
+
+void editor::TerrainMapDeltaCmd::addSamples(const terraincore::TiledMapStore& world, TerrainStepSamples& samples) const {
+    forEachSample(world, [&samples](terraincore::MapId map, int x, int y) {
+        samples.add(map, x, y);
+        return true;
+    });
+    for (const auto& hook : undoHooks) {
+        for (const terraincore::TileCoord tile : hook->madeTiles()) samples.addMade(tile);
+    }
+}
+
+bool editor::TerrainMapDeltaCmd::sharesSamples(const terraincore::TiledMapStore& world, const TerrainStepSamples& samples) const {
+    for (const terraincore::TileCoord tile : samples.madeTiles()) {
+        if (reachesTile(world, tile)) return true;
+    }
+    for (const auto& hook : undoHooks) {
+        for (const terraincore::TileCoord tile : hook->madeTiles()) {
+            for (const terraincore::MapKind kind : {terraincore::MapKind::Height, terraincore::MapKind::Blend, terraincore::MapKind::Hole, terraincore::MapKind::Density}) {
+                if (samples.reaches(kind, world.tileRect(terraincore::MapId{kind, 0}, tile))) return true;
+            }
+        }
+    }
+    bool shares = false;
+    forEachSample(world, [&](terraincore::MapId map, int x, int y) {
+        shares = samples.holds(map, x, y);
+        return !shares;
+    });
+    return shares;
+}
+
 std::string editor::TerrainMapDeltaCmd::describe() const {
     std::string action = verb;
     if (action.empty()) {

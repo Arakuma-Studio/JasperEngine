@@ -9,15 +9,33 @@
 #include "terrain/world/TiledMapStore.h"
 #include "texture/TextureData.h"
 
+#include <bitset>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace jasperengine::editor{
 
     class Project;
+
+    // The samples of a World's maps that steps change, exactly: two that share one apply only in their order
+    class TerrainStepSamples{
+    public:
+        void add(terraincore::MapId map, int x, int y);
+        bool holds(terraincore::MapId map, int x, int y) const;
+        bool reaches(terraincore::MapKind kind, const terraincore::TexelRect& rect) const;
+        void addMade(terraincore::TileCoord tile) { made.push_back(tile); }
+        const std::vector<terraincore::TileCoord>& madeTiles() const { return made; }
+
+    private:
+        // kind, index, x / 64, y / 64
+        std::map<std::tuple<int, int, int, int>, std::bitset<64 * 64>> blocks;
+        std::vector<terraincore::TileCoord> made;
+    };
 
     // One undo step of map edits (T1 R24-R26, DC7): per changed map, the 64x64 tiles that changed, each
     // the XOR of its before and after bytes, zstd compressed when that saves bytes, all-zero tiles left
@@ -60,6 +78,10 @@ namespace jasperengine::editor{
         // Whether the step is of this World (T4) and changes this tile of it
         bool isOf(Entity world) const { return entity == world; }
         bool reachesTile(const terraincore::TiledMapStore& world, terraincore::TileCoord tile) const;
+        // What the step changes of that World, and whether it and steps that changed `samples` apply only
+        // in their order: they change the same sample, or one is on a tile the other made
+        void addSamples(const terraincore::TiledMapStore& world, TerrainStepSamples& samples) const;
+        bool sharesSamples(const terraincore::TiledMapStore& world, const TerrainStepSamples& samples) const;
 
         // Tests: how many tiles the step holds, and how many of them stayed raw
         size_t tileCount() const;
@@ -86,6 +108,8 @@ namespace jasperengine::editor{
         };
 
         std::string refusal() const;
+        // Each sample the step changes, until `visit` answers false
+        void forEachSample(const terraincore::TiledMapStore& world, const std::function<bool(terraincore::MapId, int, int)>& visit) const;
         void applyXor(bool makesTiles);
         // The terrain's maps as they are now: a World's store is made again when Play starts and stops
         void onStore(const std::function<void(terraincore::TerrainMapStore&)>& run);
