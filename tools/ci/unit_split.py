@@ -15,7 +15,7 @@
         performance tests: `tests` is every selected test but those, perf-K/N shard K of N of those
     python3 tools/ci/unit_split.py run --binary BIN --result-prefix PREFIX [--parallel N] [--shards M]
             [--timings JSON] [--min-tests K] [--max-skipped S] [--allow-skip-reason R ...]
-            [--xvfb] [--lp-threads T] [--isolate-perf FILTER] [--timeout S] [--wrapper CMD]
+            [--xvfb] [--lp-threads T] [--isolate-perf FILTER] [--timeout S] [--wrapper CMD] [--memory]
             [-- TEST_ARGS...]
         runs BIN across M shards (default N) with up to N concurrent processes on one machine, each
         writing PREFIX-<k>.xml (or PREFIX.xml when one shard and no isolated perf phase); with
@@ -23,7 +23,8 @@
         after the parallel shards finish so wall-clock budgets see no CPU contention; gates all XMLs
         together through tools/ci/gtest-gate.py. Each process's output prints when that process ends;
         one still running after --timeout seconds is stopped and fails, named by the test it was in,
-        after its test process's thread stacks (Linux: gdb's, without gdb each thread's kernel wait)
+        after its test process's thread stacks (Linux: gdb's, without gdb each thread's kernel wait).
+        --memory: each process under tools/ci/memory_watch.py, its log beside its XML (<stem>-memory.tsv)
     python3 tools/ci/unit_split.py timings --out JSON --key KEY XML [XML...]
         JSON's entry KEY (the others kept): each suite's seconds in googletest XML results of whole runs,
         the mean over the runs it ran in (tools/ci/unit-timings.json, AGENTS.md "Generated files")
@@ -437,6 +438,7 @@ def run_parallel_gtest(
     isolate_perf: str | None = None,
     timeout: float | None = None,
     wrapper: list[str] = (),
+    memory: bool = False,
 ) -> int:
     if parallel < 1:
         raise ValueError(f"--parallel must be >= 1 (got {parallel})")
@@ -471,7 +473,6 @@ def run_parallel_gtest(
     prefix_cmd: list[str] = []
     if xvfb:
         prefix_cmd.append(xvfb_script or str(REPO_ROOT / "tools/with-xvfb.sh"))
-    prefix_cmd.extend(wrapper)
 
     # the thread stacks of a process the timeout stops (Linux): gdb's, else each thread's wait from /proc
     linux_timeout = bool(timeout) and sys.platform.startswith("linux")
@@ -479,7 +480,9 @@ def run_parallel_gtest(
     stacks = (gdb, binary) if linux_timeout else None
 
     def make_cmd(flt: str, xml_path: Path) -> list[str]:
-        return [*prefix_cmd, binary, f"--gtest_output=xml:{xml_path}", *rest, f"--gtest_filter={flt}"]
+        watch = [sys.executable, "-I", str(HERE / "memory_watch.py"), "--log",
+                 str(xml_path.with_name(xml_path.stem + "-memory.tsv")), "--"] if memory else []
+        return [*prefix_cmd, *watch, *wrapper, binary, f"--gtest_output=xml:{xml_path}", *rest, f"--gtest_filter={flt}"]
 
     def report(title: str, rc: int, out: str, elapsed: float, timed_out: bool) -> int:
         print(f"=== unit_split {title} ({elapsed:.1f}s, exit {rc}) ===", flush=True)
@@ -653,6 +656,7 @@ def main(argv: list[str]) -> int:
     rn.add_argument("--isolate-perf", default=None)
     rn.add_argument("--timeout", type=float, default=None, help="each process's limit in seconds (0: none)")
     rn.add_argument("--wrapper", default="")
+    rn.add_argument("--memory", action="store_true", help="record each process's memory (tools/ci/memory_watch.py)")
     rn.add_argument("test_args", nargs="*")
     tm = sub.add_parser("timings")
     tm.add_argument("--out", type=Path, required=True)
@@ -732,6 +736,7 @@ def main(argv: list[str]) -> int:
                 isolate_perf=args.isolate_perf,
                 timeout=args.timeout,
                 wrapper=wrapper,
+                memory=args.memory,
             )
         if args.cmd == "timings":
             doc = json.loads(args.out.read_text(encoding="utf-8")) if args.out.is_file() else {}

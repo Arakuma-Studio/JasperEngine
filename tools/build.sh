@@ -52,8 +52,9 @@
 # builds only, UNIT_SUITE=core or editor builds and runs one of the two; UNIT_SHARD=K/N runs shard K
 # of N of the tests UNIT_TEST_ARGS selects (whole suites balanced by tools/ci/unit-timings.json,
 # tools/ci/unit_split.py args); UNIT_PROCESSES=N
-# runs each binary's tests in N processes (each a shard with its own <result>-<k>.xml, for TSan
-# shadow memory); UNIT_PARALLEL=P runs up to P shards concurrently in one container (each under its
+# runs each binary's tests in N processes (each a shard with its own <result>-<k>.xml, for the memory
+# a sanitizer run keeps; with SANITIZE each process's is recorded, tools/ci/memory_watch.py);
+# UNIT_PARALLEL=P runs up to P shards concurrently in one container (each under its
 # own Xvfb and LP_NUM_THREADS=2, tools/ci/unit_split.py run); with either, UNIT_TIMEOUT=<s> stops a
 # process still running after that long (default 3600, 7200 with SANITIZE; 0: no limit) and fails it,
 # naming the test it was in and printing its thread stacks; UNIT_BUILD_PART=K/N compiles only part K
@@ -846,7 +847,7 @@ unit-tests)
                     --parallel $UNIT_PARALLEL --shards \$shards \
                     --timings tools/ci/unit-timings.json \
                     --min-tests \$min --max-skipped 0 \
-                    --xvfb --lp-threads $UNIT_LP_THREADS --timeout $UNIT_TIMEOUT \
+                    --xvfb --lp-threads $UNIT_LP_THREADS --timeout $UNIT_TIMEOUT ${SANITIZE_LIST:+--memory} \
                     --wrapper '$TEST_WRAP' -- \$base || rc=1
                 return \$rc
             fi

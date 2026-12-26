@@ -65,7 +65,11 @@ every shard when there are fewer tests), so no shard runs nothing; an unfiltered
 share of the counts above. `UNIT_PROCESSES=N` runs each binary's tests as N such shards, one process
 after another, each with its own `<result>-<k>.xml` (the nightly's TSan lane: its runtime keeps
 everything a process ever allocated and every stack it recorded, so one process over the whole editor
-suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan).
+suite reached 15 GB where none of the suite needs more than 1.7 GB without TSan; and CI's ASan job of the
+editor's tests, which grew from 3 to 16.5 GB in one process, no suite adding over 0.7 GB, on a 16 GB machine).
+With `SANITIZE`, `tools/ci/memory_watch.py` runs each test process: its peak and the suites after which it
+had grown most end its output, `<result>-memory.tsv` has the memory after each test, and a process the kernel
+killed for lack of memory says so (the report's "out of memory", not a crash of the test it was in).
 With `UNIT_PROCESSES` or `UNIT_PARALLEL` (and `HTMLUI_PARALLEL`), each process's output prints when that
 process ends, and a process still running after `UNIT_TIMEOUT` seconds (`HTMLUI_TIMEOUT`; default 3600,
 7200 with `SANITIZE`, over three times the longest CI ran; `0`: no limit) is stopped and fails the run:
@@ -1327,7 +1331,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `linux` | `SKIP_ENGINE=1 WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
 | `linux-project` | `SKIP_EDITOR=1 WERROR=1 tools/build.sh linux`: the engine sample project (`engine/project`) and its cooked-texture size check, beside `linux` so nothing that takes the editor install waits for its link |
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
-| `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
+| `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests` (`editor` with `UNIT_PROCESSES=2`), the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
 | `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM, the performance tests afterwards, one at a time. When the planned tests hold both big performance suites (`plan_lanes.py` `HTMLUI_PERF_SUITES`), three jobs side by side: `htmlui-1` (`HTMLUI_SHARD=tests`) runs all but the performance tests, `htmlui-2` and `htmlui-3` (`perf-1/2`, `perf-2/2`) those, still one at a time on a machine of their own; a plan of performance tests alone has just those two |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 20 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 20 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
