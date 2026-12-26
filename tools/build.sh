@@ -852,7 +852,8 @@ unit-tests)
             fi
             out=$RESULTS/\$result.xml
             rm -f \$out
-            env \"\$@\" tools/with-xvfb.sh $TEST_WRAP \$binary --gtest_output=xml:\$out \$base || rc=1
+            env \"\$@\" tools/with-xvfb.sh ${SANITIZE_LIST:+python3 -I tools/ci/memory_watch.py --log $RESULTS/\$result-memory.tsv --} \
+                $TEST_WRAP \$binary --gtest_output=xml:\$out \$base || rc=1
             $GTEST_GATE --xml \$out --min-tests \$min --max-skipped 0 || rc=1
             return \$rc
         }
