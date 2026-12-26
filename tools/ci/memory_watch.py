@@ -64,7 +64,7 @@ def verdict(signum: int, oom: int, test: str, at_gb: float, machine_gb: float) -
 class Watch:
     def __init__(self, pid: int, out):
         self.pid, self.out = pid, out
-        self.test = "no test"
+        self.test = "start-up"
         self.last = self.peak = 0
         self.peak_test = self.test
         self.rows: list[tuple[str, int]] = []

@@ -33,6 +33,7 @@ import argparse
 import ast
 import datetime as dt
 import fnmatch
+import itertools
 import json
 import os
 import posixpath
@@ -613,6 +614,9 @@ DEATH_RE = re.compile(r"Segmentation fault|Aborted|core dumped|Illegal instructi
 SMOKE_STEP_RE = re.compile(r"^== (.+)$")
 # tools/ci/unit_split.py run --timeout: a test process still running after its limit, stopped in that test
 TIMEOUT_RE = re.compile(r"^unit_split: .+ stopped after (?P<seconds>\S+) s in (?P<test>\S+)$")
+# tools/ci/memory_watch.py: the kernel killed the test process for lack of memory. What the whole run had kept
+# is the cause, not the test it was in
+OOM_RE = re.compile(r"^memory_watch: (?P<what>out of memory: .+ in (?P<test>\S+) at .+)$")
 SANITIZER_RE = re.compile(r"^==\d+==ERROR: (?P<san>\w+Sanitizer): (?P<msg>.+)$|^WARNING: (?P<tsan>ThreadSanitizer): (?P<tmsg>.+?)(?: \(pid=\d+\))?$")
 UBSAN_RE = re.compile(r"^(?P<file>[^\s:][^:]*?):(?P<line>\d+):(?:\d+:)? runtime error: (?P<msg>.+)$")
 FRAME_RE = re.compile(r"^\s+#\d+ 0x[0-9a-f]+ in (?P<fn>.+?) (?P<file>[^\s()]+):(?P<line>\d+)(?::\d+)?$")
@@ -865,8 +869,16 @@ def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancell
         owner_at, mcp_failed = mcp_test_owners(lines)
         failed |= mcp_failed
     consumed: set[int] = set()
+    out_of_memory = set()
+    for i, m in enumerate(map(OOM_RE.match, lines)):
+        if m:
+            out_of_memory.add(m.group("test"))
+            told = list(itertools.takewhile(lambda l: l.startswith(("memory_watch: ", "  ")), lines[i:i + EXCERPT_LINES]))
+            failures.append(make_failure("test", m.group("what"), "", "\n".join(told), repro))
     for run in runs:
         if cancelled or run["outcome"] != "unfinished" or not (run["died"] or run.get("stopped")):
+            continue
+        if run["name"] in out_of_memory:
             continue
         name, i, end = run["name"], run["start"], run["end"]
         after = lines[i + 1:end]
@@ -921,8 +933,8 @@ def parse_log(path: Path, repro_base: str, transcripts: list[Path] = (), cancell
         if not m:
             continue
         msg = m.group("msg")
-        if GATE_REPEATS_RE.match(msg) or "crashed, or never ran" in msg and any(
-                r["outcome"] == "unfinished" and (r["died"] or r.get("stopped") or cancelled) for r in runs):
+        if GATE_REPEATS_RE.match(msg) or "crashed, or never ran" in msg and (out_of_memory or any(
+                r["outcome"] == "unfinished" and (r["died"] or r.get("stopped") or cancelled) for r in runs)):
             continue
         gate = m.group("gate")
         start = i
