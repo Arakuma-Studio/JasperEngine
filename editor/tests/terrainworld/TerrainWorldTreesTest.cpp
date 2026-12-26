@@ -10,7 +10,9 @@
 #include "../terrain/TerrainProjectFixture.h"
 
 #include "support/QueuedEditorHost.h"
+#include "component/SplineComponent.h"
 #include "component/TerrainWorldComponent.h"
+#include "component/Transform.h"
 #include "foliage/FoliageOpRunner.h"
 #include "foliage/TreeDataFile.h"
 #include "subsystem/FoliageSystem.h"
@@ -23,6 +25,7 @@
 #include "terrainworld/TerrainWorldFiles.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "util/FileUtils.h"
+#include "util/TerrainSplineBake.h"
 #include "window/TerrainFoliagePanel.h"
 
 #include "zstd.h"
@@ -130,6 +133,22 @@ namespace {
             scene->scene->getSystem<TerrainWorldSystem>()->pump(0.0);
             foliage()->update(0.016);
             return foliage()->getRegionCount(world) == 4;
+        }
+
+        // a road 5 m wide on each side, 5 m over the ground, along z = 30
+        Entity addRoad(float fromX, float toX) {
+            const Entity road = scene->scene->createEntity();
+            scene->scene->addComponent<Transform>(road, {});
+            SplineComponent spline;
+            jasperengine::spline::SplineKnot a;
+            a.position = Vector3(fromX, 9.0f, 30.0f);
+            a.radius = 5.0f;
+            jasperengine::spline::SplineKnot b = a;
+            b.position = Vector3(toX, 9.0f, 30.0f);
+            spline.spline.setKnots({a, b});
+            scene->scene->addComponent<SplineComponent>(road, spline);
+            scene->entities.push_back(road);
+            return road;
         }
 
         std::vector<Vector3> points(std::initializer_list<std::pair<float, float>> xz) {
@@ -319,6 +338,91 @@ TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
     ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{40, 40}, {44, 40}}), 4.0f, false, 0, 0.5f, more, error)) << error;
     ASSERT_GT(more, 0);
     EXPECT_EQ(treesOfFile(treesFolderFiles(folder), tile).size(), pulled.size() + static_cast<size_t>(more)) << "the pulled tree went";
+}
+
+// T4 R26: a spline's bake reads the World's own lattice, height and tiles. The bed, the painted band and
+// the cleared trees cross a border as one step
+TEST_F(TerrainWorldTreesTest, ASplineBakeCrossesTheBorder) {
+    ASSERT_TRUE(makeResident());
+    std::string error;
+    int planted = 0;
+    ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{-12, 30}, {-8, 30}, {-4, 30}, {0, 30}, {4, 30}, {8, 30}, {12, 30}}), 8.0f, false, 0, 0.5f, planted, error)) << error;
+    ASSERT_GT(planted, 0);
+
+    const Entity road = addRoad(-20.0f, 20.0f);
+    SplineComponent& spline = scene->scene->getComponent<SplineComponent>(road);
+    spline.terrain.clearTrees = true;
+    spline.terrain.paint = true;
+    spline.terrain.paintLayer = 1;
+    // no Terrain set, and no other terrain has a knot over it
+    scene->scene->getComponent<Transform>(terrainEntity).modelMatrix = Matrix4::translateMatrix(5000.0f, 0.0f, 0.0f);
+    EXPECT_EQ(TerrainSplineBake::findTerrain(scene->scene, road), world);
+    spline.terrain.terrain = world;
+
+    const MapId heights{MapKind::Height, 0}, blend{MapKind::Blend, 0};
+    const auto texel = [&](MapId map, float x, float z) {
+        TiledMapStore& store = runtime()->store();
+        const jasperengine::Vector2 at = store.texelOfWorld(map, x, z);
+        std::vector<float> value(static_cast<size_t>(floatChannels(map, store.format(map))));
+        EXPECT_TRUE(store.read(map, TexelRect{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y)), 1, 1}, value));
+        return value;
+    };
+    MapFormat format = runtime()->store().format(blend);
+    format.channels = 4;
+    format.bitsPerChannel = 8;
+    ASSERT_TRUE(runtime()->store().createMap(blend, format, 0.0f).ok);
+    const std::map<std::string, std::string> before = treesFolderFiles(folder);
+    const size_t steps = history()->position();
+    TerrainBakeChanges changes;
+    ASSERT_TRUE(TerrainSplineBake::apply(project.get(), scene->id, road, changes, error)) << error;
+    EXPECT_TRUE(changes.warnings.empty()) << changes.warnings.front();
+    EXPECT_EQ(history()->position(), steps + 1) << "one step";
+    for (const float x : {-16.0f, 0.0f, 16.0f}) {
+        EXPECT_NEAR(texel(heights, x, 30.0f)[0] * 32.0f, 9.0f, 0.01f) << "the bed at x = " << x;
+        EXPECT_NEAR(texel(heights, x, 50.0f)[0] * 32.0f, 4.0f, 0.01f) << "past the falloff at x = " << x;
+        EXPECT_NEAR(texel(blend, x, 30.0f)[1], 1.0f, 0.01f) << "the painted layer at x = " << x;
+        EXPECT_NEAR(texel(blend, x, 50.0f)[1], 0.0f, 0.01f);
+    }
+    for (int x = -1; x <= 0; x++) {
+        ASSERT_GT(treesOfFile(before, TileCoord(x, 0)).size(), 0u);
+        EXPECT_LT(treesOfFile(treesFolderFiles(folder), TileCoord(x, 0)).size(), treesOfFile(before, TileCoord(x, 0)).size());
+    }
+
+    ASSERT_TRUE(history()->undo());
+    for (int x = -1; x <= 0; x++) {
+        EXPECT_EQ(treesOfFile(treesFolderFiles(folder), TileCoord(x, 0)).size(), treesOfFile(before, TileCoord(x, 0)).size());
+    }
+    for (const float x : {-16.0f, 0.0f, 16.0f}) {
+        EXPECT_NEAR(texel(heights, x, 30.0f)[0] * 32.0f, 4.0f, 0.01f);
+        EXPECT_NEAR(texel(blend, x, 30.0f)[1], 0.0f, 0.01f);
+    }
+}
+
+// Live Terrain past the World's edge makes the tile it reaches: a cancel takes it back, and so does the
+// undo of the finished session
+TEST_F(TerrainWorldTreesTest, ALiveSplineTakesBackTheTilesItMade) {
+    ASSERT_TRUE(makeResident());
+    const Entity road = addRoad(50.0f, 80.0f);
+    scene->scene->getComponent<SplineComponent>(road).terrain.terrain = world;
+    const TileCoord past(1, 0);
+    ASSERT_FALSE(runtime()->present(past));
+    const size_t steps = history()->position();
+    std::string error;
+    TerrainSplineLiveSession live;
+    ASSERT_TRUE(live.begin(project.get(), scene->id, road, error)) << error;
+    EXPECT_TRUE(runtime()->present(past));
+    live.cancel();
+    EXPECT_FALSE(runtime()->present(past)) << "cancelled";
+    EXPECT_EQ(history()->position(), steps);
+
+    ASSERT_TRUE(live.begin(project.get(), scene->id, road, error)) << error;
+    live.end();
+    ASSERT_TRUE(runtime()->present(past));
+    EXPECT_EQ(history()->position(), steps + 1);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_FALSE(runtime()->present(past)) << "undone";
+    ASSERT_TRUE(history()->redo());
+    EXPECT_TRUE(runtime()->present(past)) << "redone";
 }
 
 }  // namespace TerrainWorldTreesTest_cpp
