@@ -255,12 +255,15 @@ void TilesetEditorWindow::pollDisk() {
     // an undo or redo of a write drops the pool's copy: read the file again at once
     const uint64_t revision = TilesetPool::revision();
     const double now = ImGui::GetTime();
-    if (revision == poolRevision && now - lastDiskCheck < 0.5) return;
+    const bool dropped = revision != poolRevision;
+    if (!dropped && now - lastDiskCheck < 0.5) return;
     lastDiskCheck = now;
     poolRevision = revision;
     std::error_code error;
     const auto time = fs::last_write_time(file, error);
-    if (!error && time != fileTime) reload();
+    if (error) return;
+    // (a write and its undo can share a tick of the file's clock: then only the text tells)
+    if (time != fileTime || (dropped && tileseteditor::readFile(file) != fileText)) reload();
 }
 
 bool TilesetEditorWindow::edit(const std::string& name, const std::function<void(TilesetData&)>& change) {

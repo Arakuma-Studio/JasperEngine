@@ -42,8 +42,8 @@ std::vector<TabEntry> decodeTabs(const YAML::Node& node) {
         TabType type;
         if (!stringToTabType(tabNode["type"].as<std::string>(), type)) continue;
         const std::string filepath = tabNode["filepath"].as<std::string>();
-        // a scene tab is a project path, with '/' whatever wrote it
-        tabs.push_back({type, type == TabType::SCENE ? FileUtils::portablePath(filepath) : filepath});
+        // a scene or code tab is a project path, with '/' whatever wrote it
+        tabs.push_back({type, type == TabType::IMAGE_VIEWER ? filepath : FileUtils::portablePath(filepath)});
     }
     return tabs;
 }

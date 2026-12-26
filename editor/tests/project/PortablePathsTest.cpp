@@ -178,7 +178,8 @@ TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
         std::ofstream(root / "project.yaml", std::ios::binary | std::ios::trunc) << old;
         fs::create_directories(Workspace::getUserDirectory(root));
         std::ofstream(Workspace::getUserDirectory(root) / "workspace.yaml", std::ios::binary | std::ios::trunc)
-            << "tabs:\n  - type: scene\n    filepath: scenes\\Level.scene\n";
+            << "tabs:\n  - type: scene\n    filepath: scenes\\Level.scene\n"
+               "  - type: codeeditor\n    filepath: assets\\scripts\\Player.lua\n";
     }
     static auto older = std::make_unique<Project>();
     older->setSkipProjectLock(true);
@@ -190,6 +191,10 @@ TEST(PortablePaths, SceneListAndTabsUseForwardSlashes) {
     }
     ASSERT_TRUE(level && level->scene) << "the tab opened the listed scene";
     EXPECT_TRUE(older->hasTab(TabType::SCENE, "scenes/Level.scene"));
+    // the code editor names its buffers with '/' too: the stored tab is that buffer's, not a second one
+    older->addTab(TabType::CODE_EDITOR, "assets/scripts/Player.lua");
+    ASSERT_EQ(older->getTabs().size(), 2u);
+    EXPECT_EQ(older->getTabs()[1].filepath, "assets/scripts/Player.lua");
     ASSERT_TRUE(older->saveProjectFile());
     editor::test::closeProject(*older);
     EXPECT_EQ(portablePathsReadText(root / "project.yaml"), saved) << "the first save rewrites it with '/'";

@@ -313,7 +313,10 @@ TEST_F(ChangedOnDisk, ATileEditRightAfterAnUndoIsTaken) {
         Access::poll(window, true);
         ASSERT_TRUE(Access::edit(window, rename));
         Access::poll(window, false);
+        const fs::file_time_type written = fs::last_write_time(file);
         ASSERT_TRUE(history()->undo());
+        // both writes in one tick of the file's clock, as on a system where it is coarse
+        fs::last_write_time(file, written);
         Access::poll(window, false);
         EXPECT_TRUE(Access::edit(window, rename)) << file.filename() << ": refused as another program's change";
         EXPECT_NE(dir.read(file).find("Ours"), std::string::npos) << file.filename();
