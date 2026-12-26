@@ -306,12 +306,13 @@ void editor::TerrainMapDeltaCmd::addSamples(const terraincore::TiledMapStore& wo
         return true;
     });
     for (const auto& hook : undoHooks) {
-        for (const terraincore::TileCoord tile : hook->madeTiles()) samples.addMade(tile);
+        for (const terraincore::TileCoord tile : hook->madeTiles()) samples.addTile(tile);
     }
 }
 
 bool editor::TerrainMapDeltaCmd::sharesSamples(const terraincore::TiledMapStore& world, const TerrainStepSamples& samples) const {
-    for (const terraincore::TileCoord tile : samples.madeTiles()) {
+    if (samples.empty()) return false;
+    for (const terraincore::TileCoord tile : samples.tiles()) {
         if (reachesTile(world, tile)) return true;
     }
     for (const auto& hook : undoHooks) {

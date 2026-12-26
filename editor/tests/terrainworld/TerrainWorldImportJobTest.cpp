@@ -8,7 +8,9 @@
 #include "../terrain/TerrainProjectFixture.h"
 
 #include "asset/EditedAssetFiles.h"
+#include "command/CommandGroup.h"
 #include "command/type/TerrainMapDeltaCmd.h"
+#include "command/type/TerrainWorldTilesCmd.h"
 #include "reload/HotReloadService.h"
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
@@ -304,11 +306,12 @@ protected:
         ASSERT_TRUE(live->store().write(MapId{MapKind::Height, 0}, TexelRect{m + at, m + at, 2, 2}, std::vector<float>(4, height)).ok);
     }
     void put(const fs::path& file, const std::string& bytes) { jasperengine::test::TestTempDir::write(file, bytes); }
-    float heightAt(int at) {
+    float heightAt(int at) { return heightAt(at, at); }
+    float heightAt(int x, int z) {
         TerrainWorldRuntime* live = runtime();
         const int m = live->lattice().heightOrigin();
         std::vector<float> value(1, -1.0f);
-        EXPECT_TRUE(live->store().read(MapId{MapKind::Height, 0}, TexelRect{m + at, m + at, 1, 1}, value));
+        EXPECT_TRUE(live->store().read(MapId{MapKind::Height, 0}, TexelRect{m + x, m + z, 1, 1}, value));
         return value[0];
     }
     // The world has ours, theirs (0.7 at sample 20) is pulled, and a stroke is made at sample 30
@@ -334,15 +337,31 @@ protected:
         service.detach();
     }
     // One undo step: 2 x 2 samples at each corner, counted from tile (0, 0)'s
-    void stroke(const std::vector<std::pair<int, int>>& corners, float height) {
-        const int m = runtime()->lattice().heightOrigin();
+    void stroke(const std::vector<std::pair<int, int>>& corners, float value, MapId map = MapId{MapKind::Height, 0}) {
+        std::unique_ptr<Command> step;
+        ASSERT_NO_FATAL_FAILURE(makeStroke(corners, value, map, step));
+        ASSERT_TRUE(history()->addCommandNoMerge(step.release()));
+    }
+    void makeStroke(const std::vector<std::pair<int, int>>& corners, float value, MapId map, std::unique_ptr<Command>& step) {
+        const TexelRect first = runtime()->store().tileRect(map, TileCoord(0, 0));
+        const size_t values = map.kind == MapKind::Blend ? 16 : 4;
         EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
         OverlayMapStore overlay(store);
         for (const auto& [x, z] : corners)
-            ASSERT_TRUE(overlay.write(MapId{MapKind::Height, 0}, TexelRect{m + x, m + z, 2, 2}, std::vector<float>(4, height)).ok);
-        auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, world, world, overlay, false);
+            ASSERT_TRUE(overlay.write(map, TexelRect{first.x + x, first.y + z, 2, 2}, std::vector<float>(values, value)).ok);
+        step = std::make_unique<TerrainMapDeltaCmd>(project.get(), scene->id, world, world, overlay, false);
         overlay.discard();
-        ASSERT_TRUE(history()->addCommandNoMerge(step));
+    }
+    // One undo step over the tiles (-1, 0) to (1, 1)
+    void importRamp() {
+        bool called = false;
+        TerrainWorldImportResult result;
+        startTerrainWorldImport(project.get(), scene->id, world, plan(), [&](const TerrainWorldImportResult& r) {
+            result = r;
+            called = true;
+        });
+        ASSERT_TRUE(host.runUntil(called));
+        ASSERT_TRUE(result.ok) << result.error;
     }
     // The manifest as another program would leave it: its highest height is another one
     std::string otherManifest() {
@@ -521,6 +540,127 @@ TEST_F(TerrainWorldFilesChangedTest, AnUndoneStrokeOverADroppedOneGoesToo) {
     history()->redo();
     history()->redo();
     EXPECT_NEAR(heightAt(10), flat, 0.001f) << "a step redone on heights it was not made on";
+}
+
+// Import Heightmap writes whole tiles: when it goes, the tiles nobody else changed stay as it left them, and
+// no stroke under it applies to them. (The pulled tile is again one the stroke does not reach)
+TEST_F(TerrainWorldFilesChangedTest, AStrokeUnderADroppedImportGoesToo) {
+    const size_t steps = history()->position();
+    const std::string tile = "tiles/-1_0.jtile";
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile(1));
+    ASSERT_NO_FATAL_FAILURE(stroke({{64 + 20, 20}}, 0.9f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string pulled = importFolderFiles(folder)[tile];
+    ASSERT_NO_FATAL_FAILURE(importRamp());
+    const float imported = heightAt(64 + 20, 20);
+    ASSERT_LT(imported, 0.8f);
+    ASSERT_NE(importFolderFiles(folder)[tile], pulled);
+    put(folder / tile, pulled);
+    watcherReports(folder / tile);
+
+    EXPECT_EQ(history()->position(), steps) << "a step is left that would be undone on heights it was not made on";
+    history()->undo();
+    EXPECT_NEAR(heightAt(64 + 20, 20), imported, 0.0001f);
+}
+
+TEST_F(TerrainWorldFilesChangedTest, AnUndoneStrokeOverADroppedImportGoesToo) {
+    const std::string tile = "tiles/-1_0.jtile";
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile(1));
+    const size_t steps = history()->entries().size();
+    const float flat = heightAt(64 + 20, 20);
+    const std::string ours = importFolderFiles(folder)[tile];
+    ASSERT_NO_FATAL_FAILURE(importRamp());
+    const std::string pulled = importFolderFiles(folder)[tile];
+    ASSERT_NE(pulled, ours);
+    ASSERT_NO_FATAL_FAILURE(stroke({{64 + 20, 20}}, 0.9f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    put(folder / tile, pulled);
+    watcherReports(folder / tile);
+
+    EXPECT_EQ(history()->entries().size(), steps) << "a step is left that would be redone on heights it was not made on";
+    history()->redo();
+    EXPECT_NEAR(heightAt(64 + 20, 20), flat, 0.0001f);
+}
+
+TEST_F(TerrainWorldFilesChangedTest, AStrokeUnderDroppedRemovedTilesGoesToo) {
+    const size_t steps = history()->position();
+    const std::string tile = "tiles/2_0.jtile";
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile(2));
+    const std::string pulled = importFolderFiles(folder)[tile];
+    ASSERT_NO_FATAL_FAILURE(stroke({{10, 10}}, 0.9f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    std::string error;
+    ASSERT_TRUE(editTerrainWorldTiles(project.get(), scene->id, world, {TileCoord(0, 0), TileCoord(2, 0)}, true, error)) << error;
+    ASSERT_FALSE(fs::exists(folder / tile));
+    put(folder / tile, pulled);
+    watcherReports(folder / tile);
+
+    EXPECT_EQ(history()->position(), steps) << "a stroke is left on a tile that is not there";
+    history()->undo();
+    EXPECT_FALSE(runtime()->store().tiles().present(TileCoord(0, 0)));
+}
+
+// A blend map has four bytes a sample and an origin of its own
+TEST_F(TerrainWorldFilesChangedTest, APaintedStrokeUnderADroppedOneGoesToo) {
+    const MapId blend{MapKind::Blend, 0};
+    const size_t steps = history()->position();
+    const std::string tile = "tiles/2_0.jtile";
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile(2));
+    TiledMapStore& maps = runtime()->store();
+    ASSERT_TRUE(maps.createMap(blend, MapFormat(), 0.0f).ok);
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string pulled = importFolderFiles(folder)[tile];
+    const TexelRect first = maps.tileRect(blend, TileCoord(0, 0));
+    const int second = maps.tileRect(blend, TileCoord(2, 0)).x - first.x;
+    const auto painted = [&](int at) {
+        std::vector<float> value(4, -1.0f);
+        EXPECT_TRUE(maps.read(blend, TexelRect{first.x + at, first.y + at, 1, 1}, value));
+        return value[0];
+    };
+    const float bare = painted(30);
+    ASSERT_NO_FATAL_FAILURE(stroke({{10, 10}}, 0.4f, blend));
+    ASSERT_NO_FATAL_FAILURE(stroke({{30, 30}}, 0.6f, blend));
+    ASSERT_NO_FATAL_FAILURE(stroke({{10, 10}, {second + 20, 20}}, 0.8f, blend));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    ASSERT_NE(importFolderFiles(folder)[tile], pulled);
+    put(folder / tile, pulled);
+    watcherReports(folder / tile);
+
+    EXPECT_EQ(history()->position(), steps + 1);
+    ASSERT_NEAR(painted(30), 0.6f, 0.01f);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_NEAR(painted(30), bare, 0.01f) << "a stroke on other samples is undone as before";
+    EXPECT_NEAR(painted(10), 0.8f, 0.01f);
+}
+
+// A stroke in a group (an MCP batch) goes as one by itself does: with a tile, and when the world starts again
+TEST_F(TerrainWorldFilesChangedTest, AGroupedStrokeGoesToo) {
+    const auto group = [&](float height) {
+        std::vector<std::unique_ptr<Command>> parts(2);
+        ASSERT_NO_FATAL_FAILURE(makeStroke({{10, 10}}, height, MapId{MapKind::Height, 0}, parts[0]));
+        ASSERT_NO_FATAL_FAILURE(makeStroke({{30, 30}}, height, MapId{MapKind::Height, 0}, parts[1]));
+        ASSERT_TRUE(history()->addCommandNoMerge(new CommandGroup(std::move(parts), "Batch", false)));
+        ASSERT_NEAR(heightAt(30), height, 0.001f);
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    };
+    const size_t steps = history()->position();
+    const std::string pulled = importFolderFiles(folder)[tileName];
+    ASSERT_NO_FATAL_FAILURE(group(0.5f));
+    ASSERT_EQ(history()->position(), steps + 1);
+    put(folder / tileName, pulled);
+    watcherReports(folder / tileName);
+    EXPECT_EQ(history()->position(), steps) << "their tile left the group in the history";
+
+    ASSERT_NO_FATAL_FAILURE(group(0.6f));
+    const size_t position = history()->position();
+    put(folder / "manifest.yaml", otherManifest());
+    watcherReports(folder / "manifest.yaml");
+    TerrainWorldFiles::update(*project, 0.0);
+    ASSERT_EQ(runtime()->manifest().maps.maxHeight, 48.0f) << "the world did not start again";
+    EXPECT_EQ(history()->position(), position - 1) << "the group outlived the world it was cut from";
 }
 
 TEST_F(TerrainWorldFilesChangedTest, AStrokeLeavesTheirManifest) {

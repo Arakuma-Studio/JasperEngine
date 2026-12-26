@@ -150,6 +150,14 @@ namespace {
         for (const Command* part : command.parts()) addWorldStrokes(*part, world, strokes);
     }
 
+    // The tiles of the world in `folder` that a step writes whole (Import Heightmap, Add and Remove Tiles)
+    void addWorldTiles(const std::vector<Command::Touched>& touched, const fs::path& folder, TerrainStepSamples& samples) {
+        for (const Command::Touched& one : touched) {
+            terraincore::TileCoord tile;
+            if (parseTilePath(FileUtils::pathToGenericUtf8(one.path.lexically_normal().lexically_relative(folder)), tile)) samples.addTile(tile);
+        }
+    }
+
     std::map<const TerrainWorldRuntime*, double>& dirtySince() {
         static std::map<const TerrainWorldRuntime*, double> since;
         return since;
@@ -158,21 +166,25 @@ namespace {
 }
 
 void jasperengine::editor::dropWorldFileSteps(Project& project, TerrainWorldRuntime& runtime, const fs::path& file, const terraincore::TileCoord* tile) {
+    const auto* source = dynamic_cast<const EditorWorldSource*>(&runtime.source());
+    if (!source) return;
+    const fs::path folder = source->folder().lexically_normal();
     for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
         CommandHistory* history = sceneProject->scene == runtime.getScene() ? CommandHandle::find(sceneProject->id) : nullptr;
         if (!history) continue;
-        // A stroke that goes leaves its samples on the other tiles as they are. A stroke under it (over it,
+        // A step that goes leaves its samples on the other tiles as they are. A stroke under it (over it,
         // of the redo steps) that changes one of them no longer applies, and goes too
         const size_t dropped = history->dropChainedSteps([&]() -> std::function<bool(Command&)> {
             return [&, gone = std::make_shared<TerrainStepSamples>()](Command& command) {
                 std::vector<const TerrainMapDeltaCmd*> strokes;
                 addWorldStrokes(command, runtime.getEntity(), strokes);
                 const std::vector<Command::Touched> touched = command.touchedPaths(false);
-                const bool goes = (tile && std::any_of(strokes.begin(), strokes.end(), [&](const TerrainMapDeltaCmd* stroke) {
-                                      return stroke->reachesTile(runtime.store(), *tile) || stroke->sharesSamples(runtime.store(), *gone);
-                                  })) || std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
+                const bool goes = std::any_of(strokes.begin(), strokes.end(), [&](const TerrainMapDeltaCmd* stroke) {
+                                      return (tile && stroke->reachesTile(runtime.store(), *tile)) || stroke->sharesSamples(runtime.store(), *gone);
+                                  }) || std::any_of(touched.begin(), touched.end(), [&file](const Command::Touched& one) { return one.path == file; });
                 if (goes) {
                     for (const TerrainMapDeltaCmd* stroke : strokes) stroke->addSamples(runtime.store(), *gone);
+                    addWorldTiles(touched, folder, *gone);
                 }
                 return goes;
             };
@@ -620,7 +632,9 @@ static void restartWorld(Project& project, Scene* scene, Entity entity) {
         CommandHistory* history = sceneProject->scene == scene ? CommandHandle::find(sceneProject->id) : nullptr;
         if (!history) continue;
         history->dropSteps([&](Command& command) {
-            if (const auto* delta = dynamic_cast<const TerrainMapDeltaCmd*>(&command)) return delta->isOf(entity);
+            std::vector<const TerrainMapDeltaCmd*> strokes;
+            addWorldStrokes(command, entity, strokes);
+            if (!strokes.empty()) return true;
             const std::vector<Command::Touched> touched = command.touchedPaths(false);
             return std::any_of(touched.begin(), touched.end(), [&folder](const Command::Touched& one) {
                 const fs::path name = one.path.lexically_normal().lexically_relative(folder);

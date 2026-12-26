@@ -28,13 +28,15 @@ namespace jasperengine::editor{
         void add(terraincore::MapId map, int x, int y);
         bool holds(terraincore::MapId map, int x, int y) const;
         bool reaches(terraincore::MapKind kind, const terraincore::TexelRect& rect) const;
-        void addMade(terraincore::TileCoord tile) { made.push_back(tile); }
-        const std::vector<terraincore::TileCoord>& madeTiles() const { return made; }
+        // All of a tile: a step made it, or wrote it whole
+        void addTile(terraincore::TileCoord tile) { whole.push_back(tile); }
+        const std::vector<terraincore::TileCoord>& tiles() const { return whole; }
+        bool empty() const { return blocks.empty() && whole.empty(); }
 
     private:
         // kind, index, x / 64, y / 64
         std::map<std::tuple<int, int, int, int>, std::bitset<64 * 64>> blocks;
-        std::vector<terraincore::TileCoord> made;
+        std::vector<terraincore::TileCoord> whole;
     };
 
     // One undo step of map edits (T1 R24-R26, DC7): per changed map, the 64x64 tiles that changed, each
@@ -53,6 +55,7 @@ namespace jasperengine::editor{
 
         // What the store created on write, or a registered op's non-map data, in the same step (R86, R89)
         void addUndoHook(std::shared_ptr<terraincore::TerrainStoreUndoHook> hook);
+        // (no edit in the editor makes one; reachesTile and sharesSamples do not look at them)
         void addLargeEdit(std::shared_ptr<terraincore::TerrainLargeEdit> edit);
 
         // Nothing changed: not worth a step
@@ -79,7 +82,7 @@ namespace jasperengine::editor{
         bool isOf(Entity world) const { return entity == world; }
         bool reachesTile(const terraincore::TiledMapStore& world, terraincore::TileCoord tile) const;
         // What the step changes of that World, and whether it and steps that changed `samples` apply only
-        // in their order: they change the same sample, or one is on a tile the other made
+        // in their order: they change the same sample, or one is on a tile the other made or wrote whole
         void addSamples(const terraincore::TiledMapStore& world, TerrainStepSamples& samples) const;
         bool sharesSamples(const terraincore::TiledMapStore& world, const TerrainStepSamples& samples) const;
 
