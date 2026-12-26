@@ -55,6 +55,12 @@ namespace jasperengine::editor {
         bool execute() override;
         void undo() override;
         bool affectsStructure() const override { return false; }
+        std::vector<StepFile> stepFiles(bool undo) const override;
+        // (a loaded document's fields are edited in memory)
+        bool writesOnlyFiles() const override;
+        bool canLeaveFiles() const override { return true; }
+        std::string failure() const override { return report->error; }
+        size_t memoryBytes() const override;
         // "Retarget 3 References to rock.png" / "Clear 2 References"
         std::string describe() const override {
             const std::string count = targets.size() == 1 ? std::string("Reference")
@@ -68,7 +74,7 @@ namespace jasperengine::editor {
         Project* project;
         std::vector<AssetRefTarget> targets;
         AssetRef newRef;
-        std::vector<AssetRefEditor::Undo> undoData;
+        std::vector<AssetRefEditor::Undo> undoData;     // of the last execute, kept after its undo for the redo's comparison
         std::shared_ptr<AssetRefCmdReport> report;
     };
 
