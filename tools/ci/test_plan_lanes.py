@@ -532,8 +532,11 @@ class Rules(unittest.TestCase):
         self.assertIn("unit_run_editor=false", lines)
         # the unit lane's matrix: one job per planned test binary (parallel shards run inside one VM)
         self.assertIn('unit_jobs=[{"job":"core","suite":"core","part":"","other":""}]', lines)
-        # the htmlui lane's matrix: one job (HTMLUI_PARALLEL=4 runs shards inside one VM)
-        self.assertIn('htmlui_jobs=[{"job":"htmlui","shard":""}]', lines)
+        # the htmlui lane's matrix: one job when the filter leaves the performance suites out
+        self.assertIn('htmlui_jobs=[{"job":"htmlui","shard":""}]',
+                      pl.github_output(dict(doc, htmlui_filter="Foo.*"), r["unit_run"]).splitlines())
+        self.assertIn('htmlui_jobs=[{"job":"htmlui-1","shard":"tests"},{"job":"htmlui-2","shard":"perf-1/2"},'
+                      '{"job":"htmlui-3","shard":"perf-2/2"}]', lines)
         # the asan lane's matrix: one job per planned test binary
         self.assertIn('asan_jobs=[{"job":"core","suite":"core"}]', lines)
         self.assertIn("asan_filter_core=Foo.*:*/Foo.*:Foo/*.*", lines)
@@ -882,10 +885,27 @@ class Rules(unittest.TestCase):
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
 
     def test_htmlui_jobs(self):
-        # Intra-runner parallel GTest (HTMLUI_PARALLEL=4) runs inside one VM
-        self.assertEqual(pl.htmlui_job_names(True), ["htmlui"])
-        self.assertEqual(pl.htmlui_job_names(True, split=False), ["htmlui"])
-        self.assertEqual(pl.htmlui_job_names(False), [])
+        # the performance tests, which run one at a time, in two jobs beside the others' when the filter holds
+        # both big suites ("": every test)
+        perf = [f"{s}.*:*/{s}.*:{s}/*.*" for s in pl.HTMLUI_PERF_SUITES]
+        split = [{"job": "htmlui-1", "shard": "tests"}, {"job": "htmlui-2", "shard": "perf-1/2"},
+                 {"job": "htmlui-3", "shard": "perf-2/2"}]
+        for flt in ("", ":".join(["Foo.*:*/Foo.*:Foo/*.*", *perf])):
+            self.assertEqual(pl.htmlui_jobs(flt), split, flt)
+            self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui-1", "htmlui-2", "htmlui-3"])
+        # a pull request of those suites alone: no job for the other tests, which would have none and fail
+        for flt in (":".join(perf), ":".join([*perf, "FooPerf.*:*/FooPerf.*:FooPerf/*.*"])):
+            self.assertEqual(pl.htmlui_jobs(flt), [{"job": "htmlui-1", "shard": "perf-1/2"}, {"job": "htmlui-2", "shard": "perf-2/2"}], flt)
+        # else one job, so no job is left without a test (Check fails one); a push builds in one
+        for flt in ("Foo.*:*/Foo.*:Foo/*.*", perf[0], f"Foo.*:{perf[1]}"):
+            self.assertEqual(pl.htmlui_job_names(True, flt), ["htmlui"], flt)
+        self.assertEqual(pl.htmlui_job_names(True, "", split=False), ["htmlui"])
+        self.assertEqual(pl.htmlui_job_names(False, ""), [])
+        # the suites are real, and ones the script isolates
+        build = (HERE.parent / "build.sh").read_text()
+        self.assertIn("HTMLUI_PERF_FILTER='*Perf*.*:", build)
+        recorded = json.loads((HERE / "unit-timings.json").read_text())["htmlui"]
+        self.assertTrue(all("Perf" in s and s in recorded for s in pl.HTMLUI_PERF_SUITES))
 
     def test_asan_jobs(self):
         # one job per test binary: in one job the cold core build, its tests and the editor's build left
@@ -1225,7 +1245,7 @@ class Routing(unittest.TestCase):
         r = decide("merge_group", plan(["engine/core/Foo.cpp", "engine/platform/apple/Renderer.mm"], unit="all",
                                        mcp=["test_a.py"]))
         doc = dict(r, unit_jobs=pl.unit_job_names(r["unit_run"]), asan_jobs=pl.asan_job_names(r["asan_run"]),
-                   htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"]), mcp=dict(r["mcp"], shards=["1", "2"]))
+                   htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"], "Foo.*"), mcp=dict(r["mcp"], shards=["1", "2"]))
         jobs = pl.planned_jobs(doc)
         self.assertEqual(set(jobs), {"lint", "linux", "htmlui", "smoke", "web", "android", "unit-core",
                                      "unit-editor", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
@@ -2100,7 +2120,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(doc["mcp"]["shards"], ["1"])
         # what check_gate and the report expect a report from (intra-runner parallel shards inside 1 VM per binary)
         self.assertEqual(doc["unit_jobs"], ["core", "editor"])
-        self.assertEqual(doc["htmlui_jobs"], ["htmlui"])
+        self.assertEqual(doc["htmlui_jobs"], ["htmlui-1", "htmlui-2", "htmlui-3"])
         self.assertEqual(doc["asan_jobs"], ["core", "editor"])
 
     def test_fuller_runs_carry_the_pr_selection_as_their_shadow(self):
