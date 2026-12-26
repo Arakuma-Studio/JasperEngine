@@ -123,8 +123,9 @@ async def test_create_and_open(ed: Editor):
 
 
 async def test_a_copy_opened_next_has_no_undo_steps(ed: Editor):
-    """A copy of the project has the same scene ids: opened in the same window, or the project opened
-    again, its scene starts with no undo steps, and an undo changes no file of either"""
+    """A copy of the project has the same scene ids: opened in the same window, its scene starts with
+    no undo steps, and so does the first project's opened again after it; an undo changes no file of
+    either"""
     original, rel = ed.project.resolve(), "scenes/SwitchUndo.scene"
     sid = (await ed.call("create_scene", name="SwitchUndo", type="3D", path=rel))["scene"]["id"]
     await ed.call("create_entity", scene=sid, name="Box", type="box")
@@ -134,7 +135,7 @@ async def test_a_copy_opened_next_has_no_undo_steps(ed: Editor):
     shutil.copytree(original, copy, ignore=shutil.ignore_patterns(".jasperengine"))
     saved = (original / rel).read_bytes()
 
-    for path in (copy, original, original):
+    for path in (copy, original, copy, original):
         await ed.call("open_project", path=str(path))
         opened = (await ed.call("open_scene", scene=rel))["scene"]["id"]
         ed.check_eq(opened, sid, "the scene id is the file's")
