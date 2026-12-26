@@ -2111,6 +2111,8 @@ PR or in the queue, about 100 in the nightly).
   title golden ledger compares the merge commit with its base) and the nightly's and the release's
   build jobs (every commit and tag for `git describe`, `filter: blob:none`: the history without the
   old file contents).
+  A whole-tree checkout of `ci.yml` gives up on a download under 1 MB/s for 30 s and fetches again
+  (`checkout-guard`): GitHub now and then sends one over 9 to 26 min instead of 10 s.
 
 ### Overflow runners
 
