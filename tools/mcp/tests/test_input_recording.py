@@ -309,8 +309,10 @@ async def test_record_game_replays_input(ed: Editor):
                    {"frame": 70, "type": "key", "key": "space", "action": "down"},
                    {"frame": 71, "type": "key", "key": "space", "action": "up"}]}))
     hashes = []
+    # small frames: the cube moves on every one, so a run that is off by a frame differs at any size;
+    # the shots below check the sizes
     for run in range(2):
-        result = await ed.call("record_game", input="Tests/Input/rec120.input.json", format="png", frames=120,
+        result = await ed.call("record_game", input="Tests/Input/rec120.input.json", format="png", frames=120, width=320, height=180,
                                output=f"Recordings/replay{run}", timeout_seconds=600, timeout=900)
         files = result.get("files", [])
         ed.check_eq(len(files), 120, f"run {run}: {result.get('runs')}")

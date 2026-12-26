@@ -290,15 +290,16 @@ async def test_wait_job(ed: Editor):
     cli = await cli_for(ed)
     # generate_shaders writes only to the export folder, the default export location or a folder of the
     # project (upstream's output_dir rule): a project folder
+    # one backend: the CLI follows the job the same way whatever it compiles
     out = ed.project / "call-cli-shaders"
     p = await cli.arun("call", *ATTACH, "--json", "--wait-job", "generate_shaders", "--output-dir", str(out),
-                       "--wait=false", timeout=900)
+                       "--backends", "opengl", "--wait=false", timeout=900)
     env = envelopes(p)
     ed.check(p.returncode == 0 and env and env[-1]["structured"]["status"] == "succeeded",
              f"--wait-job: {p.returncode} {p.stdout[-500:]} {p.stderr[-500:]}")
     # waiting is the default
     p = await cli.arun("call", *ATTACH, "--json", "generate_shaders", "--output-dir", str(ed.project / "call-cli-shaders3"),
-                       "--wait=false", timeout=900)
+                       "--backends", "opengl", "--wait=false", timeout=900)
     env = envelopes(p)
     ed.check(p.returncode == 0 and env and env[-1]["structured"]["status"] == "succeeded" and env[-1]["job"]["status"] == "succeeded",
              f"without --wait-job: {p.returncode} {p.stdout[-500:]} {p.stderr[-500:]}")

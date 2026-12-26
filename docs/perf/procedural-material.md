@@ -6,7 +6,8 @@ interpreter and the window are editor code, and a game ships only the baked PNGs
 (AC18, the player size check below).
 
 ```sh
-UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=ProcMatBudgetsGpuSlow.*' tools/build.sh unit-tests
+# JASPER_TEST_PERF_SLACK: without it the CPU tier bakes at 256, not R25's 1024
+JASPER_TEST_PERF_SLACK=1 UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=ProcMatBudgetsGpuSlow.*' tools/build.sh unit-tests
 # the bake CLI end to end (tier 2: a one-shot headless editor; tier 3: no editor can start)
 jasperengine-editor procedural-material bake <copy>/assets/brick_wall.procmat --size 1024 --overwrite
 env -u DISPLAY PATH=<an empty dir> JASPER_CALL_SPAWN_TIMEOUT=0.001 \
@@ -30,7 +31,8 @@ outputs). Each test prints a `[bench]` line; R25's wall-clock budgets are enforc
   window's 1 ms share of a frame: each image's cost (what the node shows) and each frame's `update`.
   On the device (the window's take: the image stays on it) and on tier 3 (a job per image).
 - **Bake (R25)**: a 1024² plan of every output, on the device from `prepare` (compiles included)
-  and again with the programs compiled, then through `evaluateOnCpu`, the CPU tier's bake entry.
+  and again with the programs compiled, then through `evaluateOnCpu`, the CPU tier's bake entry
+  (at 1024² with `JASPER_TEST_PERF_SLACK`; without it no budget is held, and it bakes at 256²).
 - **The CLI**: wall time of `procedural-material bake --size 1024`, editor start and PNG writes
   included.
 

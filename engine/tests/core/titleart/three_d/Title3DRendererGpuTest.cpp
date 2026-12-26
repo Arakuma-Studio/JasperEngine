@@ -68,6 +68,15 @@ namespace {
         return r;
     }
 
+    // at Medium, for a contract every tier draws alike: doc3D's supersample 1 gives it Bake's k and
+    // samples, and the time of one of these renders is its environment build, whose 512 px cube has a
+    // quarter of the texels of Bake's
+    RenderRequest title3DMediumRequestOf(std::shared_ptr<const TitleArtDoc> doc, uint32_t flags = 0) {
+        RenderRequest r = title3DRendererRequestOf(std::move(doc), flags);
+        r.tier = (int)TitleTier::Medium;
+        return r;
+    }
+
     // the 3D renderer of a TitleArtRenderer (its counters)
     const Title3DStats* stats3D(const TitleArtRenderer& renderer) {
         const std::shared_ptr<void> r = renderer.title3DRendererForTesting();
@@ -143,7 +152,7 @@ namespace {
 TEST_F(Title3DRendererGpu, AGold3DPlateDrawsLitPixels) {
     auto renderer = geometryRenderer();
     std::unique_ptr<TitleRenderJob> job;
-    const Pixels p = render(*renderer, title3DRendererRequestOf(doc3D(plate3D())), &job);
+    const Pixels p = render(*renderer, title3DMediumRequestOf(doc3D(plate3D())), &job);
     ASSERT_EQ(p.width, 512);
     ASSERT_EQ(p.height, 256);
     for (const TitleProblem& problem : job->problems()) ADD_FAILURE() << problem.code << ": " << problem.message;
@@ -157,8 +166,8 @@ TEST_F(Title3DRendererGpu, AGold3DPlateDrawsLitPixels) {
 
 TEST_F(Title3DRendererGpu, TheBendChangesTheRampRedControl) {
     auto renderer = geometryRenderer();
-    const Pixels bent = render(*renderer, title3DRendererRequestOf(doc3D(plate3D(0.6))));
-    const Pixels flat = render(*renderer, title3DRendererRequestOf(doc3D(plate3D(0.0))));
+    const Pixels bent = render(*renderer, title3DMediumRequestOf(doc3D(plate3D(0.6))));
+    const Pixels flat = render(*renderer, title3DMediumRequestOf(doc3D(plate3D(0.0))));
     // among the plate's pixels, the bevel's share changes by more than 8 / 255
     ASSERT_EQ(bent.rgba.size(), flat.rgba.size());
     size_t covered = 0, changed = 0;
@@ -173,12 +182,13 @@ TEST_F(Title3DRendererGpu, TheBendChangesTheRampRedControl) {
     EXPECT_GT((double)changed / covered, 0.02) << "gradient_bend 0 changes the bevels' ramp";
 }
 
-// (its forced render builds the 1024 environment on the CPU twin: 6 min under ASan on 4 cores)
+// (its forced render builds the environment on the CPU twin, the slow part under ASan; the two tests
+// below hold that twin's 1024 px cube to the GPU's)
 TEST_F(Title3DFallbackGpuSlow, CompressedLightAgreesWithFloat) {
     if (!SystemRender::getFeatures().renderRGBA16F || !SystemRender::getFeatures().msaaRGBA16F) GTEST_SKIP() << "no float MSAA here";
     auto renderer = geometryRenderer();
-    const Pixels floats = render(*renderer, title3DRendererRequestOf(doc3D(plate3D())));
-    const Pixels compressed = render(*renderer, title3DRendererRequestOf(doc3D(plate3D()), TITLE_ART_TEST_NO_FLOAT_TARGETS));
+    const Pixels floats = render(*renderer, title3DMediumRequestOf(doc3D(plate3D())));
+    const Pixels compressed = render(*renderer, title3DMediumRequestOf(doc3D(plate3D()), TITLE_ART_TEST_NO_FLOAT_TARGETS));
     const Difference d = compare(floats, compressed, 24.0);
     EXPECT_LE(d.mean, 3.0);
     EXPECT_LE(d.overFraction, 0.02);
@@ -263,7 +273,7 @@ TEST_F(Title3DRendererGpu, The3DRegionIsTheProjectedMesh) {
     Json layer = plate3D();
     layer["size"] = 40;
     layer["transform"] = {{"position", Json::array({-150, 60})}};
-    const Pixels p = render(*renderer, title3DRendererRequestOf(doc3D(layer)));
+    const Pixels p = render(*renderer, title3DMediumRequestOf(doc3D(layer)));
     // the layer sits left of centre and above it: the right half stays empty
     double rightAlpha = 0;
     for (int y = 0; y < p.height; y++) {
@@ -277,17 +287,17 @@ TEST_F(Title3DRendererGpu, DebugViewsShowNormalsAndTheEnvironment) {
     // render_title options.debug_view: the face's normal is +z, so the normals view is blue with
     // equal red and green where the gold render is red over blue
     auto renderer = geometryRenderer();
-    RenderRequest normals = title3DRendererRequestOf(doc3D(plate3D()));
+    RenderRequest normals = title3DMediumRequestOf(doc3D(plate3D()));
     normals.debugView3D = 1;
     const Pixels n = render(*renderer, normals);
     const float* centre = n.at(256, 128);
     EXPECT_GT(centre[3], 0.99f);
     EXPECT_GT(centre[2], centre[0] + 0.1f);
     EXPECT_NEAR(centre[0], centre[1], 0.02f);
-    RenderRequest environment = title3DRendererRequestOf(doc3D(plate3D()));
+    RenderRequest environment = title3DMediumRequestOf(doc3D(plate3D()));
     environment.debugView3D = 2;
     const Pixels e = render(*renderer, environment);
-    const Pixels lit = render(*renderer, title3DRendererRequestOf(doc3D(plate3D())));
+    const Pixels lit = render(*renderer, title3DMediumRequestOf(doc3D(plate3D())));
     EXPECT_GT(e.at(256, 128)[3], 0.99f);
     EXPECT_GT(compare(e, lit, 8.0).overFraction, 0.05) << "the environment view is not the render";
 }
@@ -363,8 +373,8 @@ TEST_F(Title3DRendererGpu, APartsOwnEnvironmentLightsThatPartOnly) {
     base["style_3d"]["bands"][0]["grow"] = 20;
     Json tinted = base;
     tinted["style_3d"]["face"]["environment"] = Json{{"tint", "#ff2020"}};
-    const Pixels plain = render(*renderer, title3DRendererRequestOf(doc3D(base)));
-    const Pixels red = render(*renderer, title3DRendererRequestOf(doc3D(tinted)));
+    const Pixels plain = render(*renderer, title3DMediumRequestOf(doc3D(base)));
+    const Pixels red = render(*renderer, title3DMediumRequestOf(doc3D(tinted)));
     const float* a = plain.at(256, 128);
     const float* b = red.at(256, 128);
     EXPECT_GT(b[0] - b[2], a[0] - a[2] + 0.05f) << "the face lights with its own tinted environment";
@@ -532,15 +542,15 @@ TEST_F(Title3DRendererGpu, TheGlintAddsLightPastTheLetters) {
         const Title3DStats* st = stats3D(*renderer);
         ASSERT_TRUE(st);
         EXPECT_GT(st->glintPasses, 0u);
+        if (tier != 0) continue;
+        // the debug view shows the glint alone (the full chain's, on the renderer that has its cube)
+        RenderRequest view = title3DRendererRequestOf(withGlint(0.5));
+        view.debugView3D = (int)Title3DDebugView::Glint;
+        const Pixels g = render(*renderer, view);
+        double light = 0;
+        for (size_t i = 0; i + 3 < g.rgba.size(); i += 4) light += g.rgba[i + 3];
+        EXPECT_GT(light, 0.0);
     }
-    // the debug view shows the glint alone
-    auto renderer = geometryRenderer();
-    RenderRequest view = title3DRendererRequestOf(withGlint(0.5));
-    view.debugView3D = (int)Title3DDebugView::Glint;
-    const Pixels g = render(*renderer, view);
-    double light = 0;
-    for (size_t i = 0; i + 3 < g.rgba.size(); i += 4) light += g.rgba[i + 3];
-    EXPECT_GT(light, 0.0);
 }
 
 TEST_F(Title3DRendererGpu, PatternsPrintAndRaiseTheFace) {
@@ -553,9 +563,9 @@ TEST_F(Title3DRendererGpu, PatternsPrintAndRaiseTheFace) {
                                                     {"scale", 20}, {"shade", 0.5}, {"relief", relief}};
         return doc3D(layer);
     };
-    const Pixels plain = render(*renderer, title3DRendererRequestOf(doc3D(plate3D(0.0, "chrome"))));
-    const Pixels printed = render(*renderer, title3DRendererRequestOf(withPattern(1, 0)));
-    const Pixels raised = render(*renderer, title3DRendererRequestOf(withPattern(0, 1)));
+    const Pixels plain = render(*renderer, title3DMediumRequestOf(doc3D(plate3D(0.0, "chrome"))));
+    const Pixels printed = render(*renderer, title3DMediumRequestOf(withPattern(1, 0)));
+    const Pixels raised = render(*renderer, title3DMediumRequestOf(withPattern(0, 1)));
     auto changedShare = [&](const Pixels& a, const Pixels& b) {
         size_t covered = 0, changed = 0;
         for (size_t i = 0; i + 3 < a.rgba.size(); i += 4) {
@@ -587,20 +597,20 @@ TEST_F(Title3DRendererGpu, ACookedMeshDrawsWithoutTheMesher) {
     auto renderer = geometryRenderer();
     const Json layer = plate3D();
     const std::shared_ptr<const TitleArtDoc> doc = doc3D(layer);
-    const Pixels meshed = render(*renderer, title3DRendererRequestOf(doc));
+    const Pixels meshed = render(*renderer, title3DMediumRequestOf(doc));
     three_d::TitleMeshRequest r;
     auto content = makeGeometryTitleContentProvider();
     r.source = three_d::collectTitleSource(doc->layers()[0], *doc, *content, nullptr, nullptr);
     r.style = decodeStyle3D(doc->layers()[0]);
     r.blocks = three_d::collectCharBlocks(doc->layers()[0], r.style.bands.size());
-    r.tier = TitleTier::Bake;
+    r.tier = TitleTier::Medium;
     r.outputScale = 1.0;
     three_d::TitleMesher mesher;
     const std::vector<uint8_t> file = writeTitleMesh(*mesher.build(r));
     std::string error;
     std::shared_ptr<TitleMesh> cooked = readTitleMesh(file, &error);
     ASSERT_TRUE(cooked) << error;
-    RenderRequest playerRequest = title3DRendererRequestOf(doc, TITLE_ART_TEST_NO_MESHER);
+    RenderRequest playerRequest = title3DMediumRequestOf(doc, TITLE_ART_TEST_NO_MESHER);
     playerRequest.cookedMeshes3D[doc->layers()[0].value("id", std::string())] = cooked;
     const Pixels fromFile = render(*renderer, playerRequest);
     const Difference d = compare(meshed, fromFile, 2.0);
@@ -608,7 +618,7 @@ TEST_F(Title3DRendererGpu, ACookedMeshDrawsWithoutTheMesher) {
     EXPECT_LE(d.overFraction, 0.0);
     // red control: no cooked mesh, no mesher
     std::unique_ptr<TitleRenderJob> job;
-    const Pixels nothing = render(*renderer, title3DRendererRequestOf(doc, TITLE_ART_TEST_NO_MESHER), &job);
+    const Pixels nothing = render(*renderer, title3DMediumRequestOf(doc, TITLE_ART_TEST_NO_MESHER), &job);
     bool reported = false;
     for (const TitleProblem& p : job->problems()) reported = reported || p.code == "mesher_unavailable";
     EXPECT_TRUE(reported);
@@ -667,9 +677,9 @@ TEST_F(Title3DRendererGpu, AnImageLayerProjectsItsPicture) {
         return makeDoc({{"canvas", canvas(512, 256)}, {"layers", Json::array({layer})}, {"scene_3d", {{"supersample", 1}}}});
     };
     auto renderer = geometryRenderer();
-    RenderRequest withPicture = title3DRendererRequestOf(docWith(1));
+    RenderRequest withPicture = title3DMediumRequestOf(docWith(1));
     withPicture.assets = &assets;
-    RenderRequest without = title3DRendererRequestOf(docWith(0));
+    RenderRequest without = title3DMediumRequestOf(docWith(0));
     without.assets = &assets;
     const Pixels p = render(*renderer, withPicture);
     const Pixels plain = render(*renderer, without);

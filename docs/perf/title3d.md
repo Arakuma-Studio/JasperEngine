@@ -11,7 +11,8 @@ How to run them:
 ```sh
 # geometry (one thread for the build, the job system's workers for the rest)
 build/linux/core-tests/tests/core/je-bench-titlemesh --json titlemesh.json
-# bake (needs a GPU context: the core test binary)
+# bake (needs a GPU context: the core test binary); with the variable set RealtimeTiers takes the
+# median of 5 re-renders a tier, without it one, which is enough for the pass counts it checks
 JASPER_TITLE3D_BENCH_JSON=titlebake.json jasperengine-core-tests --gtest_filter='Title3DBakeBench*'
 python3 tools/perf/check_bench.py titlemesh.json titlebake.json
 ```

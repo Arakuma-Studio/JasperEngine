@@ -667,7 +667,7 @@ Recorded by the implementer; each is the closest correct alternative to the text
    assets); label colours, rename and delete are in Project Settings > Editor > Asset Labels.
 8. **D1 spike result.** Runtime ini reload between frames (`ClearIniSettings` +
    `LoadIniSettingsFromMemory`, then a DockBuilder check of the dockspace and a post-load frame)
-   works with docking: `test_layout_presets` applies presets 51 times and checks the dock node
+   works with docking: `test_layout_presets` applies presets 11 times and checks the dock node
    count does not grow. The DockBuilder-replay fallback was not needed. A preset or working
    layout whose ini leaves the dockspace without nodes falls back to Default.
 9. **Reference doc.** `docs/editor/keyboard-shortcuts.md` is written by the unit test itself

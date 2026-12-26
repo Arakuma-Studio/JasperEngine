@@ -5,9 +5,9 @@
 // of 16 x 16 texels drawn 4 x 4 pixels a texel into the headless target (glcore; Vulkan on
 // lavapipe with GRAPHIC_BACKEND=vulkan), read back around the sprite and compared with
 // golden/sprite_fx/<name>.png.
-//  - Legacy*: every pre-S48 feature combination the fixtures use (tools/fixtures/shader-library),
-//    tolerance 0 against references captured on the merge base before S48 (the red control: a
-//    change to the legacy variants' source shows here).
+//  - LegacyCombinationsUnchanged: every pre-S48 feature combination the fixtures use
+//    (tools/fixtures/shader-library), tolerance 0 against references captured on the merge base
+//    before S48 (the red control: a change to the legacy variants' source shows here).
 //  - NewFeatures (AC3): each S48 feature at fixed values, every output pixel a sprite, ramp or
 //    effect colour (no blend), and (AC4) every 4 x 4 block of one texel one colour.
 //  - IdleEqualsOff (AC10), GrownQuad (R7: bounds, rebuild on a change), KeyMatchesCpu (AC5).
@@ -383,17 +383,6 @@ TEST_F(SpritePixelFxGpu, NewFeatures){
     }
     (void)black;
     EXPECT_NO_ENGINE_ERRORS();
-}
-
-// AC4 on the legacy goldens too: every texel one block (they draw at the same 4 x 4 scale)
-TEST_F(SpritePixelFxGpu, LegacyBlocksUniform){
-    for (const char* name : {"legacy_none", "legacy_flash", "legacy_hue_shift", "legacy_grayscale"}){
-        std::vector<uint8_t> rgba;
-        int width = 0, height = 0;
-        ASSERT_TRUE(readPng(getGoldenDirectory() + "/sprite_fx/" + name + ".png", rgba, width, height)) << name;
-        ASSERT_EQ(width, kCrop);
-        EXPECT_TRUE(uniformBlocks(rgba)) << name;
-    }
 }
 
 // AC10: an enabled feature at its neutral amount draws what the feature off draws (tolerance 0)

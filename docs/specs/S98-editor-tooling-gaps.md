@@ -822,6 +822,9 @@ Avoiding conflicts:
   the scene; a call's time is its wait for the editor's next frame, which grows with the scene for
   every tool (`editor_status` alike). The frame is WP-5's (REQ-41). `test_particles_perf.py` guards
   REQ-42; it passes on the code before WP-3 too (no red run exists).
+- **REQ-42, AC23:** the fixture's 300 calls are the benchmark run's (`JASPER_MCP_PERF_SLACK`), the
+  only one that enforces the ratio. A functional run makes 40 calls into the same 1,000 GameObjects,
+  enough to see `create_particles` fail or hang there.
 - **WP-3, REQ-35:** Material Creation Mode applies to FBX models. A glTF carries the materials it
   draws with and its cook keeps them (S53 R9), so `set_model_import_settings` refuses the key for a
   glTF naming why, and the Inspector row is disabled for one.

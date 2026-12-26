@@ -545,7 +545,7 @@ async def test_play_states_frame_exact(ed: Editor):
     await setup(ed)
     scene, _ = await script_scene(ed, "GameClock", COUNTER)
     await ed.call("save_scene", scene=scene)
-    n = 120   # the issue's frames:120
+    n = 30   # every pair of neighbours is checked, and this is well past the encode queue's 8 frames
     args = {"frames": n, "fps": 30, "format": "png", "width": 320, "height": 180, "exit_play": False, "timeout_seconds": 300}
 
     async def take(label: str, **extra) -> dict:

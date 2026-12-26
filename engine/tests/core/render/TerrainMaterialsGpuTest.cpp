@@ -123,6 +123,18 @@ namespace {
             return *std::max_element(counts.begin(), counts.end());
         }
 
+        // The same on a small frame, for a budget or a comparison: a read more or less shows on every pixel
+        // that takes its path, and this frame still has hundreds on the bank where only one plane draws.
+        // The next render() draws at full size again.
+        int maxFetchesSmall(){
+            frameWidth = 160;
+            frameHeight = 90;
+            const int most = maxFetches();
+            frameWidth = FRAME_WIDTH;
+            frameHeight = FRAME_HEIGHT;
+            return most;
+        }
+
         void setTier(terraincore::TerrainQuality tier){
             terraincore::TerrainQualitySettings::setGlobalOverride(tier);
         }
@@ -248,31 +260,32 @@ TEST_F(TerrainMaterialsGpu, LegacyHighPostColorWithShadows){
 
 // ---------------------------------------------------------------- the tiers (T3 R1-R8)
 
-// AC6: the budgets, structural and exact, over every pixel of a terrain with cliffs
+// AC6: the budgets, structural and exact, over every pixel of a terrain with cliffs (CostMatchesShader
+// holds the exact worst case at full size)
 TEST_F(TerrainMaterialsGpu, FetchBudgets){
     JASPER_REQUIRE_GPU();
     terrainNine(24.0f, cliffBack);
     holesAcross();
     component().macroNormal = true;
     setTier(terraincore::TerrainQuality::HIGH);
-    const int high = maxFetches();
+    const int high = maxFetchesSmall();
     setTier(terraincore::TerrainQuality::MEDIUM);
-    const int medium = maxFetches();
+    const int medium = maxFetchesSmall();
     EXPECT_LE(medium, 23) << "Medium with holes and Macro Normal";
     setTier(terraincore::TerrainQuality::LOW);
-    const int low = maxFetches();
+    const int low = maxFetchesSmall();
     EXPECT_LE(low, 7) << "Low with holes";
     EXPECT_GT(high, medium);
     EXPECT_GT(high, low);
 
     component().holeMap = Texture();
     component().needUpdateTexture = true;
-    EXPECT_LE(maxFetches(), 6) << "Low without holes";
+    EXPECT_LE(maxFetchesSmall(), 6) << "Low without holes";
 
     // up to 3 layers with holes: trimmed to one blend map
     component().surfaceLayers.resize(3);
     holesAcross();
-    EXPECT_LE(maxFetches(), 5) << "Low, 3 layers, holes";
+    EXPECT_LE(maxFetchesSmall(), 5) << "Low, 3 layers, holes";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
@@ -512,11 +525,11 @@ TEST_F(TerrainMaterialsGpu, MacroVariation){
     addPbrLayer(0, "grass", 90, 150, 60);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     component().macroMode = TerrainMacroMode::OFF;
-    const int before = maxFetches();
+    const int before = maxFetchesSmall();
     component().macroMode = TerrainMacroMode::NOISE;
     component().macroScale = 32.0f;
     component().macroStrength = 0.9f;
-    EXPECT_EQ(maxFetches(), before) << "no texture read";
+    EXPECT_EQ(maxFetchesSmall(), before) << "no texture read";
     ASSERT_TRUE(render());
     std::vector<uint8_t> tinted;
     ASSERT_TRUE(readFrame(tinted));
@@ -575,22 +588,22 @@ TEST_F(TerrainMaterialsGpu, CliffProjection){
     addPbrLayer(0, "rock", 140, 130, 120);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     setTier(terraincore::TerrainQuality::HIGH);
-    const int withSides = maxFetches();
+    const int withSides = maxFetchesSmall();
     TerrainSurfaceLayer layer = terrain->getSurfaceLayer(0);
     layer.cliffProjection = TerrainCliffProjection::FLAT_ONLY;
     terrain->setSurfaceLayer(0, layer);
-    const int flatOnly = maxFetches();
+    const int flatOnly = maxFetchesSmall();
     EXPECT_LT(flatOnly, withSides);
     EXPECT_LE(flatOnly, 3 + 3 * 2) << "near and far, on three maps";
 
     layer.cliffProjection = TerrainCliffProjection::AUTO;
     terrain->setSurfaceLayer(0, layer);
     setTier(terraincore::TerrainQuality::MEDIUM);
-    EXPECT_LE(maxFetches(), 1 + 3 * 2) << "one blend map, 2 reads a map";
+    EXPECT_LE(maxFetchesSmall(), 1 + 3 * 2) << "one blend map, 2 reads a map";
     ASSERT_TRUE(render());
     expectFrameGolden("terrain_cliff_medium");
     setTier(terraincore::TerrainQuality::LOW);
-    EXPECT_LE(maxFetches(), 1 + 2) << "colour and normal, once each";
+    EXPECT_LE(maxFetchesSmall(), 1 + 2) << "colour and normal, once each";
     ASSERT_TRUE(render());
     expectFrameGolden("terrain_cliff_low");
     EXPECT_NO_ENGINE_ERRORS();
@@ -616,14 +629,19 @@ TEST_F(TerrainMaterialsGpu, MacroNormal){
     addPbrLayer(0, "grass", 180, 180, 180);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     component().macroNormal = true;
-    ASSERT_TRUE(render());
+    // small until the bake is done: only the golden's frame is read
+    frameWidth = 64;
+    frameHeight = 36;
+    ASSERT_TRUE(render(0));
     // the bake is a job: its strength is 0 until it is uploaded, a frame after it is done
     Scene* current = &scene;
     Entity entity = terrain->getEntity();
     GpuEnvironment::runFrames([current, entity](){
         return current->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
     }, 600);
-    GpuEnvironment::drawFrames(3);
+    frameWidth = FRAME_WIDTH;
+    frameHeight = FRAME_HEIGHT;
+    ASSERT_TRUE(render());
     EXPECT_TRUE(scene.getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity));
     expectFrameGolden("terrain_macro_normal");
     EXPECT_NO_ENGINE_ERRORS();
@@ -700,11 +718,14 @@ namespace {
 
     // Every variant T3 makes, one test each, drawn on a small frame: each layer set (none, nine colour, nine
     // PBR) at each tier, both layer limits on High, with holes and without, at each Lit Quality,
-    // and each feature, limited, at each tier and Lit Quality. A whole combination no test drew once crashed
-    // llvmpipe's JIT (LimitedHighDraws*); one test per variant names each one that fails. Every case sets only
-    // what a terrain can set (its layers and fields, the tier, Lit Quality) and the engine's own rule picks the
-    // defines (RenderSystem::getTerrainDefineBits), so each variant drawn is one a real terrain gets: with no
-    // more layers than the cap, "limited" draws without TERRAIN_LAYER_LIMIT, as such a terrain does.
+    // and each feature, limited, at each tier and Lit Quality. A terrain with no layers draws the same few
+    // programs whatever its tier, cap, feature or Terrain view (TerrainQuality.NoLayersDrawTheBaseAlone holds
+    // that), so it has High only: each Lit Quality with holes and without, and each feature and view once.
+    // A whole combination no test drew once crashed llvmpipe's JIT (LimitedHighDraws*); one test per variant
+    // names each one that fails. Every case sets only what a terrain can set (its layers and fields, the tier,
+    // Lit Quality) and the engine's own rule picks the defines (RenderSystem::getTerrainDefineBits), so each
+    // variant drawn is one a real terrain gets: with no more layers than the cap, "limited" draws without
+    // TERRAIN_LAYER_LIMIT, as such a terrain does.
     enum class VariantLayers { NONE, COLOR, PBR };
     enum class VariantFeature { NONE, MACRO_NOISE, MACRO_BASE_MAP, RESAMPLE, CLIFF, HEIGHT_BLEND, MACRO_NORMAL };
 
@@ -725,9 +746,11 @@ namespace {
         for (VariantLayers layers : {VariantLayers::NONE, VariantLayers::COLOR, VariantLayers::PBR}){
             for (LitQuality lit : {LitQuality::STANDARD, LitQuality::HIGH}){
                 for (terraincore::TerrainQuality tier : {terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::MEDIUM, terraincore::TerrainQuality::LOW}){
+                    const bool noLayers = layers == VariantLayers::NONE;
+                    if (noLayers && tier != terraincore::TerrainQuality::HIGH) continue;
                     for (bool limit : {false, true}){
                         // Medium and Low always cap the layer count. Only High reads the switch.
-                        if (limit && tier != terraincore::TerrainQuality::HIGH) continue;
+                        if (limit && (noLayers || tier != terraincore::TerrainQuality::HIGH)) continue;
                         for (bool holes : {false, true}){
                             cases.push_back({layers, lit, tier, limit, holes, VariantFeature::NONE});
                         }
@@ -735,7 +758,7 @@ namespace {
                     for (int f = static_cast<int>(VariantFeature::MACRO_NOISE); f <= static_cast<int>(VariantFeature::MACRO_NORMAL); f++){
                         // Cliff projection is set on each layer. With none, the base case already drew it.
                         const auto feature = static_cast<VariantFeature>(f);
-                        if (layers == VariantLayers::NONE && feature == VariantFeature::CLIFF) continue;
+                        if (noLayers && (feature == VariantFeature::CLIFF || lit != LitQuality::STANDARD)) continue;
                         cases.push_back({layers, lit, tier, true, false, feature});
                     }
                     // the Scene view's Terrain views (R42), which the editor draws on any terrain

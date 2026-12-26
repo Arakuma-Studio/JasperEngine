@@ -930,11 +930,10 @@ async def test_a_gameobject_bakes_again(ed: Editor):
     await ed.call("undo", scope="scene", scene=sid)
     v = await again("after undoing replace")
     check((v["vertices"], v["bones"], v["texture"]) == layout, f"after undoing replace: {v}")
-    for attempt in range(3):
-        await ed.call("delete_entities", scene=sid, entity="Hero")
-        await ed.call("undo", scope="scene", scene=sid)
-        v = await again(f"right after undoing its deletion ({attempt + 1})")
-        check((v["vertices"], v["bones"], v["texture"]) == layout, f"after undoing its deletion: {v}")
+    await ed.call("delete_entities", scene=sid, entity="Hero")
+    await ed.call("undo", scope="scene", scene=sid)
+    v = await again("right after undoing its deletion")
+    check((v["vertices"], v["bones"], v["texture"]) == layout, f"after undoing its deletion: {v}")
     v = await again("a preview after that")
     check((v["vertices"], v["bones"], v["texture"]) == layout, f"a preview after that: {v}")
     # as a job

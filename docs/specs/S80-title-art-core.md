@@ -1803,7 +1803,7 @@ both, the `tools/htmlui/check_golden_ledger.py` design).
 |---|---|---|---|
 | AC1 | R1: round trip is canonical; unknown members, unknown effect/layer/mask types survive parse → op batch → write | `TitleArtIOTest.CanonicalRoundTrip`, `.UnknownDataSurvivesEdits` | drop unknown-member keeping in the writer: fails |
 | AC2 | R1: lenient read warns with JSON paths and clamps; non-object, wrong format fail with line:col | `TitleArtIOTest.LenientRead`, `.Failures` | |
-| AC3 | R2, R63: newer version refused (`version_newer`); test-only migration chain runs in order, idempotent ("twice equals once"); every v1 fixture loads | `TitleArtMigrationsTest.*` | register the test step out of order: fails |
+| AC3 | R2, R63: newer version refused (`version_newer`); test-only migration chain runs in order; every v1 fixture loads | `TitleArtMigrationsTest.*` | register the test step out of order: fails |
 | AC4 | R3: `.titleart` is a TitleArt asset with an in-file GUID; `.ttc` is a Font; `assetTypeFromName("title_art")` works | `AssetTypesTest.TitleArt`, `AssetTypeTest.NamesRoundTripEveryValue` | leave the bound at `VertexAnimation`: fails |
 | AC5 | R4: edges for every AssetRef kind with fields; missing font listed in Missing Assets with document and field | `AssetIndexTest.TitleArtEdges`, `test_title_art.py::test_missing_font` | |
 | AC6 | R5: renaming a font rewrites the hint in one undo step; moving the `.titleart` moves PNGs and metas and rewrites recipes; scene references to a PNG survive | `TitleArtDocumentTest.RelinkAndMove`, `test_title_art.py::test_move_document` | |
@@ -2359,3 +2359,8 @@ rest of S82 lands in 6B.
     Now an acquire the limit refuses has the pool's reclaim hook drop the cache's least recently
     used entries (a target a job still holds stays the job's) before it fails. Test:
     `TitleTargetPoolTest.TheNodeCacheGivesWayBeforeAnAcquireFails`.
+63. **Tests: no "migrating twice equals once" test while the v1 table is empty (AC3).** The rule that
+    every step is idempotent is about the product's steps, and there are none: run on the test's own two,
+    the check could not fail for any change to the engine. The change that adds the first real step adds
+    the test for it. `TitleArtMigrationsTest.ChainRunsInOrder` and `.OutOfOrderStepsAreRefused` hold
+    the table itself.

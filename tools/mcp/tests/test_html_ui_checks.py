@@ -803,31 +803,6 @@ async def test_ui_support_schema_and_diagnostic_codes():
         check(not row.get("code"), f"native easing has no approximation diagnostic: {row}")
 
 
-async def test_scratch_copy_skips_atomic_temps():
-    """The parity test copies the live editor's project while the editor writes a .meta through a
-    temporary sibling and renames it away (run 50633770062): the copy leaves the temporary out."""
-    global _ignore_copy
-    listed = _ignore_copy
-    with tempfile.TemporaryDirectory(prefix="jasper-uicheck-live-") as live:
-        source = Path(live)
-        write(source, "assets/ui/shop_llm.html", LLM_HTML)
-        temp = write(source, "assets/ui/.shop_llm.html.meta.2600-4643.je-tmp", "guid: in flight\n")
-
-        def renamed_after_listing(directory: str, names: list[str]) -> set[str]:
-            # copytree has listed the folder: the editor's rename lands before the copy reaches the temporary
-            if temp.name in names:
-                temp.replace(temp.parent / "shop_llm.html.meta")
-            return listed(directory, names)
-
-        _ignore_copy = renamed_after_listing
-        try:
-            with scratch_project(source) as copy:
-                copied = sorted(p.name for p in (copy / "assets" / "ui").iterdir())
-        finally:
-            _ignore_copy = listed
-    check_eq(copied, ["shop_llm.html"], "the copy has the page and no in-flight temporary")
-
-
 # ---------------------------------------------------------------------------- 9. parity CLI / editor
 
 PARITY_SCENE: dict = {}

@@ -451,8 +451,10 @@ async def test_shader_list_waits_for_the_first_imports():
     """The same fresh clone: get_build_info answered its shader list complete without the variants of the
     models whose first import had not landed, and generate_shaders built that short list. Now the list
     says it is not complete until the imports land, and both name what an imported copy names."""
+    # the scene's three models convert one after another: 1500 ms each keeps the imports pending for
+    # seconds after the editor answers, past the first call that reads the list
     project = fresh_clone(await import_project_copy())
-    async with Editor(project=str(project), label="import-list", env={DELAY_ENV: "3000"}) as ed:
+    async with Editor(project=str(project), label="import-list", env={DELAY_ENV: "1500"}) as ed:
         await ed.call("edit_build_scenes", action="add", scene=IMPORT_SCENE)
         first = await ed.call("get_build_info", include_shaders=True)
         ed.check(not first["shaders_complete"], f"the list waits for the imports: complete {first['shaders_complete']}, "
@@ -462,7 +464,7 @@ async def test_shader_list_waits_for_the_first_imports():
         reference = listed(await build_info(ed))
         ed.check_eq(sorted(waited), sorted(reference), "the list it completes is the imported copy's")
     project = fresh_clone(await import_project_copy())
-    async with Editor(project=str(project), label="import-generate", env={DELAY_ENV: "3000"}) as ed:
+    async with Editor(project=str(project), label="import-generate", env={DELAY_ENV: "1500"}) as ed:
         await ed.call("edit_build_scenes", action="add", scene=IMPORT_SCENE)
         built, _ = await generated(ed, ed.scratch.root / "fresh-shaders")
         imported = listed(await build_info(ed))

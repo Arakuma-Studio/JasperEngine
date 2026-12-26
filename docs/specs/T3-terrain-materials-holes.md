@@ -757,7 +757,12 @@ a fourth blend map has no slot. Base Map macro multiplies with a neutral at 0.5 
   e.g. `NoLayers_medium_LitStandard` and `NoLayers_high_LitStandard_Limited_MacroNoise` of
   `EveryVariant/TerrainVariantGpu.Draws`: 44 of 180 at the default width, none with layers. sokol's validation
   reports nothing for them, and lavapipe draws all of them. `TerrainQuality.NoLayersDrawTheBaseAlone` pins it.
-  At `LP_NATIVE_VECTOR_WIDTH=128` llvmpipe aborts on most variants, layers or not (not chased).
+  At `LP_NATIVE_VECTOR_WIDTH=128` llvmpipe aborts on most variants, layers or not (not chased). As all of them
+  draw the same few programs, `Draws` has the terrain without layers at High only: each Lit Quality with holes
+  and without, and each feature and Terrain view once.
+- **AC6, AC13, AC15: the fetch counts are read on a 160x90 frame.** The counts are the code's, per pixel, and
+  the cliff's bands keep hundreds of pixels there. The goldens stay at 640x360, and so does
+  `TerrainMaterialsGpu.CostMatchesShader`, which holds Medium's and Low's exact worst case.
 - **R20: no extra pass on a terrain.** `RenderSystem::hasExtraPass` returns false for a terrain, so the extra pass has nothing to cut; `mesh.frag` covers it if that ever changes.
 - **R26: `TerrainComponent::holeMapRevision`** (not saved, not reflected) is new: `SplineSystem` rebuilds on a hole change by it, which the spec's "Spline conform" and "Instantiate" rows need and no existing flag said without also firing on a density stroke.
 - **AC31:** the tests are `NavBake.*` in `engine/tests/core/navigation/NavBakeHolesTest.cpp`: `NavBakeTest.cpp`'s fixtures have a function named `terrain`, which the namespace `jasperengine::terrain` made ambiguous (now `jasperengine::terraincore`, T1 D-42). **AC33:** `NavigationSystem.GridHole` is `NavGridTest.GridHole`; `ParticleCollision.TerrainHole` is `TerrainHolesConsumers.ParticlesPassThroughAHole`; `SplineSystem.InstantiateDropsOverHole` and `.ConformOverHole` are one test, `SplineGpu.InstantiateDropsOverHole`, because pool models load on the device.

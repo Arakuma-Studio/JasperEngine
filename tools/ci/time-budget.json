@@ -604,10 +604,6 @@
     "seconds": 66,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
-   "test_html_ui_effects.py::test_stateful_effects": {
-    "seconds": 66,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "test_undo_ui.py::test_esc_cancels_a_terrain_stroke": {
     "seconds": 66,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"

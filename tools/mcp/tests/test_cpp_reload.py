@@ -18,7 +18,7 @@ CI = True
 EDITOR = {"create": True, "name": "Cpp Reload CI"}
 
 TIMEOUT = 2400
-AFTER_PLAYER_BUILDS = "six C++ builds of the scripts (Play, then each reload)"
+AFTER_PLAYER_BUILDS = "five C++ builds of the scripts (Play, then each reload)"
 
 HEADER = """#pragma once
 
@@ -160,8 +160,8 @@ async def test_cpp_reload_keeps_state(ed: Editor):
     ed.check(any("Mover tick version=2" in e["message"] for e in await ed.console_since(limit=2000)),
              "the old behaviour continues")
 
-    # three more reloads, then Stop: every generation unloads
-    for version in (4, 5, 6):
+    # two more reloads, the third that succeeds in this Play, then Stop: every generation unloads
+    for version in (4, 5):
         await ed.call("write_file", path="scripts/Mover.cpp", content=SOURCE.replace("{version}", str(version)))
         r = await ed.call("reload_scripts", language="cpp", timeout_seconds=1200, timeout=1300)
         ed.check([x for x in r["reloaded"] if x["language"] == "cpp"], f"reload {version}: {r}")

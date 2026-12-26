@@ -13,7 +13,9 @@ Host: the benchmark-only server (4 dedicated vCPU, GL core on llvmpipe, Release)
 2026-10-26 (round 2). "Engine" is the median wall time of 120 frames after 30 warm-ups less the
 time spent in the graphics backend (`RenderBackendTime`), each frame started with the GPU idle
 (`finishGpu`: llvmpipe's threads, one per core, would otherwise take the cores from the engine's
-thread while they draw the last frame, more for the heavier frame). "Frame" is the median wall time
+thread while they draw the last frame, more for the heavier frame). The test now takes the median of
+30 frames for B3 and B5 and of 40 for B7, after 10 warm-ups: their gates are draw, layer and atlas
+counts, and a time budget (B7) with room for it. "Frame" is the median wall time
 with the backend: on llvmpipe it is the software rasterizer's cost and no GPU measure (below).
 
 ## Draws and CPU
@@ -81,5 +83,6 @@ browser draws them; the spec's Deviations keep R21 reported, not gated, for thos
 ## Software rasterizer
 
 llvmpipe pays per instance and per fragment of the SDF shader: the same 5,000 glyphs take 138 ms a
-frame as one instanced draw and 34 ms as one vertex run (33 ms baseline). The frame times above
+frame as one instanced draw and 34 ms as one vertex run (33 ms baseline). The vertex-run figure is
+from that run: the benchmark no longer draws that mode, which nothing gated. The frame times above
 are that cost, not a GPU's; R24's GPU pass timings need a GPU runner.

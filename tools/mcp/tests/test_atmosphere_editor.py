@@ -75,31 +75,26 @@ async def test_create_entity_types(ed: Editor):
 async def test_set_properties_and_undo(ed: Editor):
     ed.require_tools("set_properties", "undo")
     s = await setup(ed)
+    # every field takes the same path, so one call per component; each field is still read back by itself
     edits = [
-        (s["fog"], "fog", {"type": "height"}),
-        (s["fog"], "fog", {"attenuationDistance": 55.0}),
-        (s["fog"], "fog", {"colorMode": "sky"}),
-        (s["fog"], "fog", {"colorMode": "lit"}),
-        (s["fog"], "fog", {"albedo": [0.25, 0.5, 0.75]}),
-        (s["fog"], "fog", {"ambientMultiplier": 2.5}),
-        (s["fog"], "fog", {"emissive": [1.5, 0.0, 0.25]}),
-        (s["fog"], "fog", {"volumetric": True}),
-        (s["fog"], "fog", {"wind": [1.0, 0.0, 2.0]}),
-        (s["fog"], "fog", {"qualityOverride": "medium"}),
-        (s["local_volumetric_fog"], "localvolumetricfog", {"shape": "sphere"}),
-        (s["local_volumetric_fog"], "localvolumetricfog", {"size": [2.0, 3.0, 4.0]}),
-        (s["volumetric_clouds"], "volumetricclouds", {"rendering": "screen"}),
-        (s["volumetric_clouds"], "volumetricclouds", {"coverage": 0.8}),
+        (s["fog"], "fog", {"type": "height", "attenuationDistance": 55.0, "colorMode": "lit", "albedo": [0.25, 0.5, 0.75],
+                           "ambientMultiplier": 2.5, "emissive": [1.5, 0.0, 0.25], "volumetric": True, "wind": [1.0, 0.0, 2.0],
+                           "qualityOverride": "medium"}),
+        (s["local_volumetric_fog"], "localvolumetricfog", {"shape": "sphere", "size": [2.0, 3.0, 4.0]}),
+        (s["volumetric_clouds"], "volumetricclouds", {"rendering": "screen", "coverage": 0.8}),
     ]
     for entity, component, change in edits:
-        name, value = next(iter(change.items()))
-        before = (await values(ed, entity, component, name))[name]
+        before = await values(ed, entity, component, *change)
         made = await ed.call("set_properties", scene=s["scene"], entity=entity, values={component: change})
-        ed.check(made.get("undo", {}).get("id"), f"{component}.{name}: one undo step ({made})")
-        after = (await values(ed, entity, component, name))[name]
-        ed.check(after == value or (isinstance(value, list) and [round(v, 4) for v in after] == value), f"{name} set: {after}")
+        ed.check(made.get("undo", {}).get("id"), f"{component}: one undo step ({made})")
+        after = await values(ed, entity, component, *change)
+        for name, value in change.items():
+            ed.check(after[name] == value or (isinstance(value, list) and [round(v, 4) for v in after[name]] == value),
+                     f"{component}.{name} set: {after[name]}")
         await ed.call("undo", scope="timeline", scene=s["scene"])
-        ed.check_eq((await values(ed, entity, component, name))[name], before, f"undo restores {component}.{name}")
+        undone = await values(ed, entity, component, *change)
+        for name in change:
+            ed.check_eq(undone[name], before[name], f"undo restores {component}.{name}")
     # the Light's volumetric intensity
     sun = (await ed.call("get_entity", scene=s["scene"], entity="Sun", detail="summary"))["id"]
     await ed.call("set_properties", scene=s["scene"], entity=sun, values={"light": {"volumetricIntensity": 2.0}})

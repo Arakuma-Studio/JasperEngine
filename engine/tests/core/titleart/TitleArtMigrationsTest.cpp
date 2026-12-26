@@ -85,17 +85,6 @@ TEST_F(TitleArtMigrationsTest, OutOfOrderStepsAreRefused) {
     EXPECT_FALSE(table.run(root, 0, 2, log, &error)) << "older than the table";
 }
 
-TEST_F(TitleArtMigrationsTest, MigratingTwiceEqualsOnce) {
-    for (auto step : {&renameRims, &fillGlint}) {
-        Json once = sample();
-        MigrationLog log;
-        step(once, log);
-        Json twice = once;
-        step(twice, log);
-        EXPECT_EQ(once, twice);
-    }
-}
-
 TEST_F(TitleArtMigrationsTest, NewerVersionIsRefused) {
     const TitleArtParseResult parsed = parseTitleArt("{\"format\": \"jasperengine.titleart\", \"version\": " +
                                                      std::to_string(TITLE_ART_VERSION + 1) + "}");

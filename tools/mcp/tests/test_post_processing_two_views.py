@@ -107,8 +107,9 @@ def stats_lines(entries: list[dict]) -> list[dict]:
     return out
 
 
-async def measure(ed: Editor, what: str, ball: int, moves: int = 30) -> None:
-    """Both views draw the uber pass and the bloom chain at their own sizes, and nothing is made."""
+async def measure(ed: Editor, what: str, ball: int, moves: int = 10) -> None:
+    """Both views draw the uber pass and the bloom chain at their own sizes, and nothing is made. A target
+    shared by two sizes is remade on every redraw, so a few redraws show it."""
     # an idle editor draws nothing: moving the ball redraws both views (the playing game every frame)
     for i in range(6):
         await ed.call("set_transform", entity=ball, position=[0.1 * (i % 2), 0, 0])
@@ -124,7 +125,7 @@ async def measure(ed: Editor, what: str, ball: int, moves: int = 30) -> None:
     lines = stats_lines(await ed.console_since(contains="Frame stats (frame", limit=1000))
     frame_lines = [x for x in lines if x["view"] == 0 and x["uber"]]
     view_lines = [x for x in lines if x["view"] != 0 and x["uber"]]
-    ed.check(len(frame_lines) >= 20 and len(view_lines) >= 20,
+    ed.check(len(frame_lines) >= 6 and len(view_lines) >= 6,
              f"{what}: both views draw the uber pass ({len(frame_lines)} frame lines, {len(view_lines)} view lines)")
     sizes = {x["uber"] for x in frame_lines} | {x["uber"] for x in view_lines}
     ed.check(len({x["uber"] for x in frame_lines}) == 1 and len({x["uber"] for x in view_lines}) == 1 and len(sizes) == 2,

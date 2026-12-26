@@ -709,7 +709,8 @@ def _near_pairs(man: dict, mono: dict) -> list:
     """P5 §5.7's near-duplicate reading, written here from the spec's text: for the clips of one type and of one
     source, the largest |cross-correlation| over all lags over the root of the two energies, full band and after a
     4th-order Butterworth high-pass at 1 and 3 kHz; pairs whose full band reads 0.7 or more are returned with the
-    smallest of the three (the near-duplicate similarity can only be under the full band's)."""
+    smallest of the three (the near-duplicate similarity can only be under the full band's). Where the spectra
+    alone keep a reading under 0.69, that upper bound stands in for it: no verdict looks under 0.7."""
     import itertools
     import numpy as np
     from scipy import signal
@@ -719,12 +720,22 @@ def _near_pairs(man: dict, mono: dict) -> list:
     def spectra(xs):
         # single precision: a type's 38 beds of 24 s would hold 1.2 GB of spectra in double
         n = fft.next_fast_len(2 * max(len(x) for x in xs), real=True)
-        return n, [(fft.rfft(np.asarray(x, dtype=np.float32), n), float(np.sqrt(np.dot(x, x)))) for x in xs]
+        found = []
+        for x in xs:
+            s = fft.rfft(np.asarray(x, dtype=np.float32), n)
+            found.append((s, np.abs(s), float(np.sqrt(np.dot(x, x)))))
+        return n, found
 
     def ncc(fa, fb, n):
-        (sa, ea), (sb, eb) = fa, fb
+        (sa, ma, ea), (sb, mb, eb) = fa, fb
         if not (ea > 0 and eb > 0):
             return 0.0
+        # No lag can pass the sum of the magnitudes' products (twice the half spectrum: DC and Nyquist count
+        # double, which only raises it). Most pairs end here, without the inverse FFT; 0.01 under the caller's
+        # 0.7 is the room for single precision.
+        bound = 2.0 * float(np.dot(ma, mb)) / n / (ea * eb)
+        if bound < 0.69:
+            return bound
         product = np.conj(sb)
         np.multiply(sa, product, out=product)
         return _max_abs(fft.irfft(product, n, overwrite_x=True)) / (ea * eb)

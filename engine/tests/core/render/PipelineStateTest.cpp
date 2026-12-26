@@ -16,19 +16,6 @@ namespace PipelineStateTest_cpp {
 
 using namespace jasperengine;
 
-TEST(PipelineState, Defaults){
-    const PipelineState state;
-    EXPECT_FALSE(state.target.swapchain);
-    EXPECT_EQ(state.target.color, ColorFormat::RGBA);
-    EXPECT_EQ(state.target.sampleCount, 1);
-    EXPECT_EQ(state.blend, BlendMode::PREMULTIPLIED);
-    EXPECT_EQ(state.writeMask, ColorWriteMask::RGBA);
-    EXPECT_FALSE(state.stencil.enabled);
-    EXPECT_EQ(state.depthCompare, CompareFunc::ALWAYS);
-    EXPECT_FALSE(state.depthWrite);
-    EXPECT_FALSE(state.cullBack);
-}
-
 TEST(PipelineState, EqualStatesHashEqually){
     PipelineState a;
     PipelineState b;

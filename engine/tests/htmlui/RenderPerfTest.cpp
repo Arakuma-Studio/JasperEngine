@@ -4,7 +4,9 @@
 // The HTML UI rendering benchmark (S16 §7, AC9, AC14, AC15), Release builds only. Every document
 // runs twice in the same process: with S16 off (no batching, no SDF primitives, no
 // transform-aware text: the baseline) and with the defaults on; 30 warm-up frames, then 120
-// measured frames on a moving UI clock.
+// measured frames on a moving UI clock (B1 with JASPER_HTMLUI_PERF_SLACK above 1, CI: 30). After 10
+// warm-up frames B3 and B5 measure 30, B7 40: B3 and B5 judge counters of documents where nothing
+// moves, the same in every frame, and B7's rows recycle from its first frame.
 //
 // - B1: the ten example documents (docs/mcp/guide/html-ui-examples): draws <= 30 % of the
 //   baseline and <= 40; the engine's CPU time <= baseline + 5 %.
@@ -62,7 +64,6 @@ static_assert(JASPERENGINE_BACKEND_TIME, "these tests need RenderBackendTime (JA
 #include <array>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -116,6 +117,13 @@ namespace {
         size_t basePages = 0, distancePages = 0;   // the font engine's atlas pages after the run
         RmlRenderer::EffectCounts effects;          // the last frame's
     };
+
+    // B1's measured frames, after its 30 warm-up ones. A shared host (CI, JASPER_HTMLUI_PERF_SLACK above 1)
+    // judges the budgets with that slack, for which the median of 30 will do: 120 of the 11 examples in 3
+    // modes held the HTML UI lane for 200 s
+    int exampleFrames(){
+        return compat::perfSlack() > 1.0 ? 30 : 120;
+    }
 
     double median(std::vector<double> values){
         if (values.empty())
@@ -225,7 +233,7 @@ namespace {
     };
 
     // warm-up and measured frames on the moving clock
-    BenchRun measure(FixtureRunner& runner, int warm = 30, int measured = 120, const std::function<void(int)>& perFrame = {}){
+    BenchRun measure(FixtureRunner& runner, int warm, int measured, const std::function<void(int)>& perFrame = {}){
         Samples samples;
         prime(runner, samples.run);
         RenderBackendTime::setEnabled(true);
@@ -305,14 +313,14 @@ namespace {
 
     // one document both ways: the baseline, then S16 (gated on the engine time when target > 0)
     void both(const std::string& asset, int size, BenchRun& baseline, BenchRun& s16, const std::function<double(const BenchRun&)>& target = {},
-              const std::string& assetRoot = std::string(), int samples = 4, const Prepare& prepare = {}){
+              const std::string& assetRoot = std::string(), int samples = 4, const Prepare& prepare = {}, int warm = 30, int measured = 120){
         {
             S16Mode off(false);
             FixtureRunner runner(size, size == 1024 ? 1024 : 720, samples);
             ASSERT_TRUE(runner.valid());
             ASSERT_TRUE(load(runner, asset, assetRoot));
             const std::function<void(int)> perFrame = prepare ? prepare(runner) : std::function<void(int)>();
-            baseline = gated([&](){ return measure(runner, 30, 120, perFrame); }, 0.0);
+            baseline = gated([&](){ return measure(runner, warm, measured, perFrame); }, 0.0);
         }
         {
             S16Mode on(true);
@@ -322,7 +330,7 @@ namespace {
             const std::function<void(int)> perFrame = prepare ? prepare(runner) : std::function<void(int)>();
             HtmlUI::getFontEngine().finishDistanceGlyphsForTesting();
             const double limit = target ? target(baseline) : 0.0;
-            s16 = gated([&](){ return measure(runner, 30, 120, perFrame); }, limit);
+            s16 = gated([&](){ return measure(runner, warm, measured, perFrame); }, limit);
         }
     }
 
@@ -337,8 +345,8 @@ namespace {
                     100.0 * signatureShare(s16), s16.recordMs + s16.gatherMs);
         results()[name]["s92"] = {{"signatureMs", s16.signatureMs}, {"signatureShare", signatureShare(s16)}};
         if (kept){
-            std::printf("[ ui-bench ] %-24s S92 frame reuse: %u of 120 frames kept, engine %.3f ms (every frame replayed: %.3f ms)\n", "",
-                        kept->framesKept, kept->engineMs, s16.engineMs);
+            std::printf("[ ui-bench ] %-24s S92 frame reuse: %u of %d frames kept, engine %.3f ms (every frame replayed: %.3f ms)\n", "",
+                        kept->framesKept, exampleFrames(), kept->engineMs, s16.engineMs);
             results()[name]["s92"]["framesKept"] = kept->framesKept;
             results()[name]["s92"]["keptEngineMs"] = kept->engineMs;
         }
@@ -362,7 +370,7 @@ namespace {
             prime(*runners[i], samples[i].run);
         }
         RenderBackendTime::setEnabled(true);
-        for (int frame = 0; frame < 30 + 120; frame++){
+        for (int frame = 0; frame < 30 + exampleFrames(); frame++){
             for (int turn = 0; turn < 3; turn++){
                 const int i = (frame + turn) % 3;
                 S16Mode mode(i != 0, i == 2);
@@ -399,7 +407,7 @@ TEST(HtmlUIRenderPerf, B1Examples){
         // wall-clock "kept <= replayed" below cannot fail for a broken frame reuse at CI's slack: a
         // replayed frame costs what it compares with)
         if (stillExample(example)){
-            EXPECT_EQ(kept.framesKept, 120u) << example << ": the measured frames S92's frame reuse kept";
+            EXPECT_EQ(kept.framesKept, (uint32_t)exampleFrames()) << example << ": the measured frames S92's frame reuse kept";
         }
         const double factor = slack > 0.0 ? slack : 1.0;
         const bool engine = s16.engineMs <= baseline.engineMs * 1.05 * factor + 0.05;
@@ -441,20 +449,9 @@ TEST(HtmlUIRenderPerf, B2List500){
 TEST(HtmlUIRenderPerf, B3TextWall){
     JASPER_REQUIRE_GPU();
     BenchRun baseline, s16;
-    both("fixtures/bench/text-wall.html", 1280, baseline, s16);
+    // (nothing moves: a few frames have the draws and the pages of any number of them)
+    both("fixtures/bench/text-wall.html", 1280, baseline, s16, {}, std::string(), 4, {}, 10, 30);
     record("B3 text-wall", baseline, s16);
-    {
-        // (printed: the glyphs batched as vertices instead of instances, for the wall-time comparison
-        // on a software rasterizer, whose instanced draws cost per instance)
-        S16Mode on(true);
-        RmlRenderer::setSdfPrimitivesForTesting(false);
-        FixtureRunner runner(1280, 720, 4);
-        ASSERT_TRUE(runner.valid());
-        ASSERT_TRUE(load(runner, "fixtures/bench/text-wall.html"));
-        const BenchRun vertices = measure(runner);
-        std::printf("[ ui-bench ] B3 as vertices: draws %u, engine %.3f ms, frame %.3f ms\n", vertices.maxDraws, vertices.engineMs, vertices.frameMs);
-        results()["B3 text-wall"]["s16Vertices"] = toJson(vertices);
-    }
     EXPECT_LE(s16.maxDraws, 4u);
     // R23: R8 pages, 1 MiB each where the RGBA8 expansion took 4 (30 % at most)
     // (the page counts of the measured run: the runner releases them)
@@ -500,7 +497,8 @@ TEST(HtmlUIRenderPerf, B4ScalePopin){
 TEST(HtmlUIRenderPerf, B5TextEffects){
     JASPER_REQUIRE_GPU();
     BenchRun baseline, s16;
-    both("fixtures/bench/text-effects.html", 1280, baseline, s16);
+    // (nothing moves: every frame pushes the same layers, and the fallbacks count from the first draw)
+    both("fixtures/bench/text-effects.html", 1280, baseline, s16, {}, std::string(), 4, {}, 10, 30);
     record("B5 text-effects", baseline, s16);
     EXPECT_GT(baseline.maxLayers, 0u);
     EXPECT_EQ(s16.maxLayers, 0u);
@@ -554,8 +552,9 @@ TEST(HtmlUIRenderPerf, B7VirtualListScroll){
         };
     };
     BenchRun baseline, s16;
+    // (50 frames scroll 5 000 px of 48 px rows: about 100 recycle, many times the visible ones)
     both("fixtures/bench/virtual-list.html", 1280, baseline, s16, [&](const BenchRun& b){ return b.engineMs * 1.05 * slack + 0.05; },
-         std::string(), 4, scroll);
+         std::string(), 4, scroll, 10, 40);
     record("B7 virtual-list scroll", baseline, s16);
     EXPECT_GT(baseline.last.geometrySubmitted, 100u) << "the rows are drawn";
     EXPECT_LE(s16.maxDraws, 16u);
@@ -619,40 +618,6 @@ TEST(HtmlUIRenderPerf, OneSampleReport){
                     run.maxLayers, run.engineMs);
         results()[std::string("1 sample ") + asset] = toJson(run);
     }
-}
-
-
-// A profiling target, not a benchmark (JASPER_HTMLUI_PROFILE=<asset>[,seconds]): the document drawn
-// with S16's defaults for that long, for a sampling profiler attached from outside (perf record).
-// Skipped without the variable.
-TEST(HtmlUIRenderPerf, ProfileTarget){
-    const char* value = std::getenv("JASPER_HTMLUI_PROFILE");
-    if (!value || !value[0])
-        GTEST_SKIP() << "JASPER_HTMLUI_PROFILE not set";
-    JASPER_REQUIRE_GPU();
-    std::string asset = value;
-    double seconds = 20.0;
-    const size_t comma = asset.find(',');
-    if (comma != std::string::npos){
-        seconds = std::atof(asset.c_str() + comma + 1);
-        asset = asset.substr(0, comma);
-    }
-    const bool example = asset.find('/') == std::string::npos;
-    S16Mode on(true);
-    FixtureRunner runner(1280, 720, 4);
-    ASSERT_TRUE(runner.valid());
-    ASSERT_TRUE(example ? load(runner, asset + "/" + asset + ".html", examplesRoot().string()) : load(runner, asset));
-    std::printf("[ profile  ] %s for %.0f s\n", asset.c_str(), seconds);
-    std::fflush(stdout);
-    double clock = runner.time();
-    const auto start = std::chrono::steady_clock::now();
-    int frames = 0;
-    while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds){
-        clock += 1.0 / 60.0;
-        runner.frameAt(clock, true);
-        frames++;
-    }
-    std::printf("[ profile  ] %d frames\n", frames);
 }
 
 // S93 R39 (AC14): the first draw of a cold "GO!" at 324 px with the port's outline and glow, the main thread's text

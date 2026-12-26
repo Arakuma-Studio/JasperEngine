@@ -308,7 +308,7 @@ whose scripts never name a music function and whose content has no music needs n
 | AC2 (R4, R6) | `tools/mcp/tests/test_audio_music.py`: music survives a scene load (no `voice_stop` at the load); stops at Play stop (reason `scene`); an edit-mode `eval_lua` `playMusic` leaves no voice in the next capture; routed to `audio.music_group` "Music" and ducked by a `duck` effect on that group (S35 levels show the drop); app pause holds it; `AudioListener.pause` pauses it unless `ignoreListenerPause`. |
 | AC3 (R8–R10) | `test_audio_music.py` on S35 captures: an immediate switch with T = 2 s gives outgoing/incoming gains matching cos/sin within 0.3 dB on the Music group's levels; `sync: bar` starts the incoming voice exactly on the bar's output sample (`music play` line's `boundary_sample` = the incoming `voice_start` sample + delay); `snapshot` produces the `mixer transition` line in the frame containing the boundary; a third switch during a crossfade keeps two voices. |
 | AC4 (R12) | `test_audio_music.py::test_stinger`: `beat` and `bar` stingers start on their boundary samples at 120 bpm with `first_beat_ms` 12.4; without tempo a stinger plays `now` with one warning; a stinger survives a scene load. |
-| AC5 (R13, R14) | `test_audio_music.py::test_callbacks`: over 8 s at 120 bpm, 4/4: `onMusicBeat` fires 16 times in order with bars 1–4, each in the frame whose mix holds the beat; `getMusicPosition` agrees with the capture's grid. |
+| AC5 (R13, R14) | `MusicPlayerTest.BeatsAreCalledBackInTheFrameThatMixesThem` (`editor/tests/audio/MusicPlayerTest.cpp`): over 8 s at 120 bpm, 4/4: `onMusicBeat` fires 16 times in order with bars 1–4, each in the frame whose mix holds the beat. `test_audio_music.py::test_callbacks`: the same from Lua over 4 s, 8 beats in bars 1–2; `getMusicPosition` agrees with the capture's grid. |
 | AC6 (R15) | The `music` lines of AC2–AC5 parse with S35's reader; `audio_session report` lists them; `check silence` counts music voices. |
 | AC7 (R16, R17) | `editor/tests/AudioMusicGridTest.cpp`: synthetic click tracks at 90, 120, 140 BPM (3/4 and 4/4) → bpm within 0.1, first beat within 5 ms, the right meter; a pulse-free noise → no bpm; a 2 s file → "too short". `test_audio_tempo.py`: `analyze_audio` returns `music` for a loop item; passing `fix` to `set_audio_import_settings` writes the block and `agrees` becomes true. |
 | AC8 (R18) | `test_audio_music_editor.py` (xvfb): Detect draws the grid, Use writes one undo step; the event view's Loops column and Play as Music; screenshots in the evidence. |
@@ -361,6 +361,8 @@ whose scripts never name a music function and whose content has no music needs n
 - **A switch replaced before its switch point.** When a second `playMusic` (or a `stopMusic`) comes while the
   incoming track still waits for its boundary, that track was never heard: it stops at once and the playing one
   stays the track the new switch starts from. (Once the switch point passed, R10's rule applies.)
+- **AC5** checks the 16 beats over 8 s in the unit test; from Lua, two bars show the order, the step to the next bar
+  and each callback's frame.
 - **Sequence playlists start at their first clip** and keep their own order, whatever the event's shared
   sequence position is from plays as sound effects; `shuffle` and `random` use S37's picker.
 - **`onMusicSection`** is `FunctionSubscribe<void(int, const std::string&)>`, the signature the Lua bindings

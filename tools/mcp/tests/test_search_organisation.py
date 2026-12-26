@@ -211,12 +211,13 @@ async def test_layout_presets(ed: Editor):
     ed.check(working.exists(), f"the working layout file exists: {working}")
     ed.check(".jasperengine/user" in working.as_posix(), f"in the project's user folder: {working}")
 
-    # D1 spike: applying again and again leaks no dock nodes
+    # D1 spike: applying again and again leaks no dock nodes (five times to Default and back: one node
+    # left each time is already past the limit)
     nodes = applied["dock_nodes"]
-    for i in range(50):
+    for i in range(10):
         last = await ed.call("edit_layout_presets", action="apply", name="A" if i % 2 else "Default")
     last = await ed.call("edit_layout_presets", action="apply", name="A")
-    ed.check(last["dock_nodes"] <= nodes + 2, f"dock nodes after 51 applies: {last['dock_nodes']} (was {nodes})")
+    ed.check(last["dock_nodes"] <= nodes + 2, f"dock nodes after 11 applies: {last['dock_nodes']} (was {nodes})")
 
     # rename, export, import makes a unique name
     await ed.call("edit_layout_presets", action="rename", name="A", new_name="Wide")

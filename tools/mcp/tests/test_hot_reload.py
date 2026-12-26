@@ -381,8 +381,11 @@ async def test_reload_hitch(ed: Editor):
     """AC19: a 2048x2048 PNG reloaded 20 times at 200 ms intervals while the view redraws
     continuously (the scene plays): the reload adds no frame more than 16 ms over the run's
     median, against the same loop of calls without a reload (on a loaded runner with Mesa the
-    editor has spikes of its own); each reload within 500 ms."""
+    editor has spikes of its own); each reload within 500 ms. A functional run checks that no save
+    is missed and that the view keeps redrawing, which five reloads and no control loop show."""
     ed.require_tools("play", "set_properties")
+    bench = harness.perf_slack() > 0
+    rounds = 20 if bench else 5
     big = ed.project / "assets/hr/big.png"
     # Measure the reload from the save. Compress the same two source images only once.
     images = (png_bytes(GREEN, 2048), png_bytes(RED, 2048))
@@ -407,8 +410,8 @@ async def test_reload_hitch(ed: Editor):
     try:
         cursor = (await ed.call("read_console", limit=1))["next_cursor"]
         await ed.call("editor_status")   # frame_ms from here on
-        for run in ("control", "reload"):
-            for i in range(20):
+        for run in (("control", "reload") if bench else ("reload",)):
+            for i in range(rounds):
                 before = (await stat(run))["file_watcher"]["reloads"]
                 t0 = time.monotonic()
                 if run == "reload":
@@ -428,14 +431,17 @@ async def test_reload_hitch(ed: Editor):
     finally:
         await ed.call("play", action="stop")
         await ed.call("play", action="set", auto_pause=True)
-    control, reload = run_stats(runs["control"]), run_stats(runs["reload"])
-    print(f"     [hitch] control {control[0]} frames, median {control[1]:.1f} ms, max {control[2]:.1f} ms; "
-          f"reload {reload[0]} frames, median {reload[1]:.1f} ms, max {reload[2]:.1f} ms; "
+    reload = run_stats(runs["reload"])
+    print(f"     [hitch] reload {reload[0]} frames, median {reload[1]:.1f} ms, max {reload[2]:.1f} ms; "
           f"reload latency max {max(latencies) * 1000:.0f} ms")
-    ed.check(reload[0] >= 100, f"the view redrew continuously: {reload[0]} frames")
-    ed.check(missed == 0, f"{missed} of the 20 saves were not reloaded within 5 s: latencies (s) {latencies!r}")
+    ed.check(reload[0] >= 5 * rounds, f"the view redrew continuously: {reload[0]} frames")
+    ed.check(missed == 0, f"{missed} of the {rounds} saves were not reloaded within 5 s: latencies (s) {latencies!r}")
     # R22-R24's budgets are wall-clock ones: the benchmark run enforces them (harness.over_budget);
     # on a shared builder the neighbours' load makes frames of 60-100 ms with or without a reload
+    if not bench:
+        return
+    control = run_stats(runs["control"])
+    print(f"     [hitch] control {control[0]} frames, median {control[1]:.1f} ms, max {control[2]:.1f} ms")
     hitch = (reload[2] - reload[1]) - max(0.0, control[2] - control[1])
     slow = harness.over_budget("AC19 reload frame hitch over the run's own spikes", {"hitch": hitch}, 16.0, "ms")
     ed.check(not slow, f"a reload frame hitched {hitch:.1f} ms over the run's own spikes: control {control}, reload {reload}")

@@ -26,7 +26,7 @@ WIDTH, HEIGHT, FPS, FRAMES = 1080, 1350, 30, 180
 # The two determinism takes record the composition at half its size: the same canvas, layout and
 # timeline, letterboxed into a quarter of the pixels. Their cost is the recording (render, readback,
 # PNG at level 3: 26.6 s a take at 1080x1350 on a Namespace 8x16 instance, 9.0 s at 540x675; the
-# FFmpeg pass 1.8 s and 0.5 s). The full size is drawn by the profile test's 64 frames and checked by
+# FFmpeg pass 1.8 s and 0.5 s). The full size is drawn by the profile test's 32 frames and checked by
 # assert_ui's 1080x1350 viewport
 TAKE_SCALE = 2
 TAKE_WIDTH, TAKE_HEIGHT = WIDTH // TAKE_SCALE, HEIGHT // TAKE_SCALE
@@ -191,12 +191,14 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
     await start(ed)
     await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
     output = ed.scratch.root / "motion-graphics-profile"
-    recording = await ed.call("record_game", frames=64, fps=FPS, format="png", width=WIDTH, height=HEIGHT,
+    # No time is asserted: ten profiled frames give a median and a worst one, and 32 recorded frames
+    # leave the recording running after them.
+    recording = await ed.call("record_game", frames=32, fps=FPS, format="png", width=WIDTH, height=HEIGHT,
                               output=str(output), exit_play=True, wait=False)
     job_id = recording["job_id"]
     try:
         # Profile the fixed recording clock, so the six-second timeline stays active even
-        # when thirty software-rendered frames take more than six wall-clock seconds.
+        # when ten software-rendered frames take more than six wall-clock seconds.
         for _ in range(120):
             state = await ed.call("get_job", job_id=job_id)
             ed.check_eq(state["status"], "running", f"the recording is still arming: {state}")
@@ -206,9 +208,9 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
         else:
             ed.fail("the profiling recording did not capture its first frame")
 
-        capture = await ed.call("capture_profile", frames=30, gpu=False,
+        capture = await ed.call("capture_profile", frames=10, gpu=False,
                                 save_path="captures/motion-graphics.jetrace.json", timeout=600)
-        # Play ends with the recording's 64th frame: a profile that outlasted it would measure
+        # Play ends with the recording's 32nd frame: a profile that outlasted it would measure
         # edit-mode frames with no procedural callback in them.
         state = await ed.call("get_job", job_id=job_id)
         ed.check(state["status"] == "running" and state["progress"] is not None and state["progress"] < 1.0,
@@ -222,14 +224,14 @@ async def test_motion_graphics_procedural_cost_per_frame(ed: Editor):
             samples.append({"frame": frame, "geometry_cpu_ms": rows[0]["total_ms"], "frame_cpu_ms": profile["cpu_ms"]})
         # Run the game to the recording's last frame, where it ends Play (exit_play): `wait`
         # reports that end as an error, and the job finishes once its writes are flushed.
-        ran = await ed.call_raw("wait", {"frames": 64})
-        ed.check(ran.is_error and "Play ended" in ran.text, f"the recording ended Play within 64 frames: {ran.text[:500]}")
+        ran = await ed.call_raw("wait", {"frames": 32})
+        ed.check(ran.is_error and "Play ended" in ran.text, f"the recording ended Play within 32 frames: {ran.text[:500]}")
         for _ in range(600):
             state = await ed.call("get_job", job_id=job_id)
             if state["status"] != "running":
                 break
         ed.check_eq(state["status"], "succeeded", f"the profiling recording completed: {state}")
-        ed.check_eq(state["result"]["frames"], 64, "the profiling workload captured every fixed-time frame")
+        ed.check_eq(state["result"]["frames"], 32, "the profiling workload captured every fixed-time frame")
         output = ed.scratch.root / "motion-graphics-cost.json"
         output.write_text(json.dumps({"stars": 30, "samples": samples, "capture": capture,
                                       "recording": state}, indent=2))

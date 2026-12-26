@@ -142,6 +142,9 @@ namespace {
 // at the edge (no blue at all there).
 TEST(RenderFilterRegion, BlurReadsTheContentBeyondTheViewport){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across the cases. Each document still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     LayerCacheOff cacheOff;
     for (int samples : {1, 4}){
         for (Edge edge : {Edge::LEFT, Edge::RIGHT, Edge::TOP, Edge::BOTTOM}){
@@ -234,6 +237,9 @@ TEST(RenderFilterRegion, TransformedElementAtTheEdge){
 // square and shadow 64 px further in draw them
 TEST(RenderFilterRegion, DropShadowCastOntoTheScreenFromBeyondIt){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across the cases. Each document still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     LayerCacheOff cacheOff;
     for (int samples : {1, 4}){
         for (bool above : {true, false}){
@@ -323,6 +329,9 @@ namespace {
 // whole (they were cut at the parent's box: its filter region left out the child's filter)
 TEST(RenderFilterRegion, DescendantFilterExtentInTheParentsRegion){
     JASPER_REQUIRE_GPU();
+    // Keep shader references alive across the cases. Each document still gets a fresh renderer.
+    RmlRenderer programs;
+    programs.loadPipelines();
     const char* childFilters[] = {"drop-shadow(#2040e0 40px 40px 0px)", "drop-shadow(#2040e0 40px 40px 4px)", "drop-shadow(#2040e0 -36px 0px 2px)"};
     for (int samples : {1, 4}){
         for (const char* childFilter : childFilters){

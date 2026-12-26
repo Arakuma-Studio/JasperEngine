@@ -495,14 +495,14 @@ async def test_progress_and_cancel(ed: Editor):
     running build (the editor keeps its last build)"""
     grid = "assets/many/grid@4x4.png"
     (ed.project / grid).parent.mkdir(parents=True, exist_ok=True)
-    # 65,536 distinct cells exercise progress across hundreds of pages. HOLD gates cancellation.
-    (ed.project / grid).write_bytes(png(1024, 1024, lambda x, y: (x // 4, y // 4, (x * 7 + y) & 255, 255)))
+    # 4,096 distinct cells fill at least 16 pages. HOLD, not the build's size, keeps a build running.
+    (ed.project / grid).write_bytes(png(256, 256, lambda x, y: (x // 4, y // 4, (x * 7 + y) & 255, 255)))
     await ed.call("sync_files", paths=[grid])
     path = "assets/ui/many.spriteatlas"
     settings = {"max_size": 64, "compression": "lossless", "filter": "point", "extrude": 0, "padding": 0, "trim": False}
     await atlas_call(ed, "edit_sprite_atlas", path=path, create=True, add=[grid], settings=settings, include_pages=False, output=True)
     first = await built(ed, path)
-    check(first["build_state"] == "built" and len(first["pages"]) >= 200, f"65,536 frames on many pages: {len(first.get('pages', []))}")
+    check(first["build_state"] == "built" and len(first["pages"]) >= 16, f"4,096 frames on many pages: {len(first.get('pages', []))}")
     # a build to its end: its job's progress is the pages written (held past the call's wait, then let go)
     hold = ed.project / HOLD
     hold.write_text("")

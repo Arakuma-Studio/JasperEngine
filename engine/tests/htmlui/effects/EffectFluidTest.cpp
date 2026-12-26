@@ -315,22 +315,23 @@ TEST_F(EffectFluid, DrawsTheStartBurstAndEvolves){
 }
 
 // a pinned time draws the same bytes twice, after other times, and in a fresh document; @frame
-// passes do not run again for an unchanged pinned frame
+// passes do not run again for an unchanged pinned frame. The burst is bright from the first steps, so
+// a short replay is enough; EffectGoldenTest compares this effect's long ones (I2, I9)
 TEST_F(EffectFluid, PinnedClockIsDeterministic){
     ASSERT_TRUE(load());
-    const TestImage first = at(0.75);
+    const TestImage first = at(0.3);
     const uint64_t replays = EffectRuntime::get().stats().replays;
     const uint64_t passes = EffectRuntime::get().stats().stepPasses;
-    const TestImage again = at(0.75);
+    const TestImage again = at(0.3);
     EXPECT_EQ(EffectRuntime::get().stats().replays, replays);
     EXPECT_EQ(EffectRuntime::get().stats().stepPasses, passes) << "an unchanged pinned frame ran passes";
     EXPECT_EQ(maxDifference(first, again), 0);
-    at(0.25);
-    const TestImage back = at(0.75);
+    at(0.1);
+    const TestImage back = at(0.3);
     EXPECT_EQ(maxDifference(first, back), 0) << "t replayed after another time differs";
-    const TestImage reloaded = pinned("", 0.75);
+    const TestImage reloaded = pinned("", 0.3);
     EXPECT_EQ(maxDifference(first, reloaded), 0) << "the pinned state depends on what ran before";
-    const TestImage seeded = pinned("seed 7", 0.75);
+    const TestImage seeded = pinned("seed 7", 0.3);
     EXPECT_GT(maxDifference(first, seeded), 40) << "another seed draws another burst";
 }
 
@@ -384,36 +385,38 @@ TEST_F(EffectFluid, PointerPathsReplayExactly){
     EXPECT_LT(brightness(at(0.5)).second, 2) << "a cleared path still paints";
 }
 
-// preset mobile is shading, bloom and sunrays off; ink draws differently from the default
+// preset mobile is shading, bloom and sunrays off; ink draws differently from the default. At 0.25 s
+// the burst's dye already shows every look
 TEST_F(EffectFluid, PresetsDraw){
-    const TestImage plain = pinned("", 0.4);
-    const TestImage mobile = pinned("preset mobile", 0.4);
-    const TestImage explicitOff = pinned("shading off, bloom off, sunrays off", 0.4);
+    const TestImage plain = pinned("", 0.25);
+    const TestImage mobile = pinned("preset mobile", 0.25);
+    const TestImage explicitOff = pinned("shading off, bloom off, sunrays off", 0.25);
     EXPECT_EQ(maxDifference(mobile, explicitOff), 0) << "preset mobile is not its three values";
     EXPECT_GT(maxDifference(plain, mobile), 20);
-    const TestImage ink = pinned("preset ink", 0.4);
+    const TestImage ink = pinned("preset ink", 0.25);
     EXPECT_GT(maxDifference(plain, ink), 20);
-    // bloom and sunrays off: their @frame passes do not run (if bloom, if sunrays)
+    // bloom and sunrays off: their @frame passes do not run (if bloom, if sunrays). They run once
+    // a drawn frame, so the difference is the same after any number of steps
     {
         ASSERT_TRUE(load("bloom off, sunrays off"));
-        at(0.4);
+        at(0.05);
         const uint64_t before = EffectRuntime::get().stats().stepPasses;
         EffectRuntime::get().resetSimulations(scene->element("f"));
-        at(0.45);
+        at(0.1);
         const uint64_t passes = EffectRuntime::get().stats().stepPasses - before;
         ASSERT_TRUE(load());
-        at(0.4);
+        at(0.05);
         const uint64_t before2 = EffectRuntime::get().stats().stepPasses;
         EffectRuntime::get().resetSimulations(scene->element("f"));
-        at(0.45);
+        at(0.1);
         const uint64_t all = EffectRuntime::get().stats().stepPasses - before2;
         // 8 bloom-down, 8 bloom-up, prefilter, final, sunrays, 2 blurs
         EXPECT_EQ(all - passes, 21u) << all << " passes with the look, " << passes << " without";
     }
     // the look's switches each change the image
-    EXPECT_GT(maxDifference(plain, pinned("bloom off", 0.4)), 10);
-    EXPECT_GT(maxDifference(plain, pinned("sunrays off", 0.4)), 10);
-    EXPECT_GT(maxDifference(plain, pinned("shading off", 0.4)), 2);
+    EXPECT_GT(maxDifference(plain, pinned("bloom off", 0.25)), 10);
+    EXPECT_GT(maxDifference(plain, pinned("sunrays off", 0.25)), 10);
+    EXPECT_GT(maxDifference(plain, pinned("shading off", 0.25)), 2);
 }
 
 
@@ -435,15 +438,16 @@ TEST_F(EffectFluid, FutureSplatsWaitForTheirTime){
 // scripted input older than @replay (2 s) still counts: the replay starts at the earliest input
 TEST_F(EffectFluid, OldScriptedInputIsReplayed){
     ASSERT_TRUE(load("splats-on-start off, bloom off, density-dissipation 0"));
-    at(1.0);
+    at(0.05);
     EffectSplatData splat;
     splat.position = Rml::Vector2f(160.f, 100.f);
     splat.radius = 30.f;
     splat.strength = 1.5f;
-    ASSERT_EQ(EffectRuntime::get().splat(scene->element("f"), splat, "fluid", 0.5), 1);
-    const TestImage late = at(3.5);
-    EXPECT_GT(brightness(late).second, 60) << "a splat 3 s before the pinned time was ignored";
-    EXPECT_GE(info().steps, 180) << "the replay did not reach back to the splat";
+    ASSERT_EQ(EffectRuntime::get().splat(scene->element("f"), splat, "fluid", 0.1), 1);
+    const TestImage late = at(2.4);
+    EXPECT_GT(brightness(late).second, 60) << "a splat 2.3 s before the pinned time was ignored";
+    // @replay alone is 120 steps, from 0.4 s
+    EXPECT_GE(info().steps, 138) << "the replay did not reach back to the splat";
 }
 
 // a parameter change redraws the look even without a step (a frozen simulation), and bloom
