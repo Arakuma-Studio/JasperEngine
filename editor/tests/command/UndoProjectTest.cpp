@@ -32,6 +32,7 @@
 #include "diag/HangWatchdog.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/TransformPropagation.h"
+#include "texture/TextureCookQueue.h"
 #include "support/EditorTestSupport.h"
 #include "util/ProjectUtils.h"
 
@@ -647,6 +648,75 @@ TEST_F(UndoProjectTest, SetAssetMetaCmdIsAProjectStep) {
     EXPECT_FALSE(fs::exists(meta)) << "the sidecar the step made goes with its undo";
     ASSERT_TRUE(UndoTimeline::redo(sceneId));
     EXPECT_EQ(SetAssetMetaCmd::read(asset, "import.compression").as<std::string>(), "astc");
+}
+
+// A GUID and a texture's inferred import settings are written outside the history: they are no reason to ask
+// about a step's file, unless another program changed it too, before them or after
+TEST_F(UndoProjectTest, TheEditorsOwnWritesInAStepsFileAreNotAnotherPrograms) {
+    CommandHistory* projectHistory = project->getProjectCommandHistory();
+    auto pixelArt = project->getPixelArtSettings();
+    pixelArt.enabled = true;
+    project->setPixelArtSettings(pixelArt);
+    const std::string relative = "sprites/coin.png";
+    const fs::path image = project->getAssetsPath() / relative;
+    const fs::path meta = SetAssetMetaCmd::metaPathOf(image);
+    const std::string step = "pixelCleanup: {recipe: \"{}\"}\n";
+    const auto editorWrites = [&] {
+        const std::string before = dir.read(meta);
+        project->getAssetDatabase().refresh();
+        const std::string identified = dir.read(meta);
+        EXPECT_NE(identified, before) << "no GUID written";
+        EXPECT_TRUE(writeImportSettingsNow(*project, relative));
+        EXPECT_NE(dir.read(meta), identified) << "no import settings written";
+    };
+    ASSERT_TRUE(projectHistory->addCommandNoMerge(new WriteFilesCmd({{image, "png"}, {meta, step}}, nullptr)));
+    editorWrites();
+    ASSERT_TRUE(projectHistory->undo()) << projectHistory->lastRefusal();
+    EXPECT_FALSE(fs::exists(image) || fs::exists(meta));
+    ASSERT_TRUE(projectHistory->redo()) << projectHistory->lastRefusal();
+    ASSERT_EQ(dir.read(meta), step);
+
+    // another program's change, then the editor's writes over it; and the other way round
+    const std::string theirs = "theirs: 1\n";
+    dir.write(meta, step + theirs);
+    editorWrites();
+    EXPECT_FALSE(projectHistory->undo());
+    EXPECT_NE(projectHistory->lastRefusal().find("coin.png.meta"), std::string::npos) << projectHistory->lastRefusal();
+    dir.write(meta, step);
+    editorWrites();
+    dir.write(meta, dir.read(meta) + theirs);
+    EXPECT_FALSE(projectHistory->undo());
+    EXPECT_NE(dir.read(meta).find(theirs), std::string::npos);
+
+    // both gone, then the image there again: the editor makes it a new sidecar
+    ASSERT_TRUE(fs::remove(meta) && fs::remove(image));
+    project->getAssetDatabase().refresh();
+    dir.write(image, "png");
+    project->getAssetDatabase().refresh();
+    ASSERT_TRUE(fs::exists(meta));
+    EXPECT_TRUE(projectHistory->undo()) << projectHistory->lastRefusal();
+}
+
+TEST_F(UndoProjectTest, AGuidWrittenIntoAStepsFileIsNotAnotherPrograms) {
+    CommandHistory* projectHistory = project->getProjectCommandHistory();
+    const fs::path file = project->getAssetsPath() / "Gold.material";
+    const std::string before = "name: Before\n", after = "name: After\n";
+    dir.write(file, before);
+    ASSERT_TRUE(projectHistory->addCommandNoMerge(new WriteFilesCmd({{file, after}}, nullptr)));
+    const auto identify = [&] {
+        const std::string held = dir.read(file);
+        project->getAssetDatabase().refresh();
+        EXPECT_NE(dir.read(file), held) << "no GUID written";
+    };
+    identify();
+    ASSERT_TRUE(projectHistory->undo()) << projectHistory->lastRefusal();
+    ASSERT_EQ(dir.read(file), before);
+    identify();
+    ASSERT_TRUE(projectHistory->redo()) << projectHistory->lastRefusal();
+    dir.write(file, "name: Theirs\n");
+    identify();
+    EXPECT_FALSE(projectHistory->undo());
+    EXPECT_NE(dir.read(file).find("Theirs"), std::string::npos);
 }
 
 }  // namespace UndoProjectTest_cpp

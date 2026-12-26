@@ -288,6 +288,10 @@ block anyway, they add the attribution.
   - `Command::stepFiles(undo)` lists the files the step would write, with the content it left and the
     content it is about to write. One that holds neither was changed by another program since. A file
     that is gone holds nothing to lose.
+  - What the editor writes into such a file by itself, outside the history (a GUID, a texture's inferred
+    import settings), is no other program's change: it notes the contents before and after each of those
+    writes (`assetio::noteOwnWrite`). Another program's change is asked about whether it came before one
+    of them or after it.
   - `CommandHistory::undo` and `redo` refuse such a step before anything is touched, and
     `lastRefusal()` names every changed file. An agent gets that refusal.
   - For the user (`UndoPrompt`: Ctrl+Z and Ctrl+Y, Edit ▸ Undo/Redo, the Undo History window, the windows'

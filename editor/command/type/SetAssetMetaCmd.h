@@ -29,6 +29,7 @@ namespace jasperengine::editor{
         YAML::Node oldValue;            // null: the key was absent
         bool fileExisted = false;
         bool captured = false;
+        bool ownWrite = false;
         // the undo step's verb when the key alone does not say what was done
         std::string action;
 
@@ -59,6 +60,9 @@ namespace jasperengine::editor{
         // "Set Import Compression (a.png)", or "<action> (a.png)" once setAction gave one
         std::string describe() const override;
         void setAction(std::string name) { action = std::move(name); }
+        // For one executed outside the history with a value the editor worked out by itself: undoing a step that
+        // wrote the sidecar does not take it for another program's change
+        void setOwnWrite() { ownWrite = true; }
         // the project-relative asset whose sidecar it writes (lock-on-edit, S29 R12)
         const std::filesystem::path& getAsset() const { return asset; }
         const char* typeName() const override { return "SetAssetMetaCmd"; }

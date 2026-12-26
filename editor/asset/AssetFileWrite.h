@@ -49,6 +49,15 @@ namespace jasperengine::editor::assetio {
     // Whether the contents with these SHA-1s differ by such edits of this session alone. Any thread
     bool sameButOwnLines(const std::string& sha1, const std::string& otherSha1);
 
+    // A write the editor makes by itself, outside the undo history (an asset's GUID, the import settings
+    // inferred for a texture), told before it is published, so undoing a step that wrote the file does not
+    // take it for another program's change (command/StepFiles.h). `before`: the bytes it starts from,
+    // empty: no file. A write that is a step, or the user's, is not one
+    void noteOwnWrite(const std::string& before, const std::string& bytes);
+    // Whether such writes alone made the contents with this SHA-1, from those with `fromSha1` or from no
+    // file: nothing in them is another program's. Any thread
+    bool madeByOwnWrites(const std::string& sha1, const std::string& fromSha1);
+
     // writeFile for a file that did not exist when it was looked at (a new meta): published only
     // while it is still absent (io::AtomicWriteOptions::createOnly). When another program created
     // it meanwhile, nothing is written and *superseded is set: the caller reads that file instead

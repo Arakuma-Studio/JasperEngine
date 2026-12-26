@@ -3,8 +3,10 @@
 
 #include "RevertFilesCmd.h"
 
+#include "DocumentFile.h"
 #include "Out.h"
 #include "Project.h"
+#include "asset/AssetFileWrite.h"
 #include "io/AtomicFile.h"
 #include "reload/HotReloadService.h"
 #include "vcs/VcsService.h"
@@ -162,6 +164,9 @@ std::vector<editor::StepFile> editor::RevertFilesCmd::stepFiles(bool undo) const
         const bool next = undo ? files[i].before : files[i].after;
         if (left && holdsCopy(files[i].path, copyPath(backupDir, undo, i))) continue;
         if (next && holdsCopy(files[i].path, copyPath(backupDir, !undo, i))) continue;
+        const auto sha1Of = [&](bool exists, bool after) { return exists ? DocumentFiles::fileSha1(copyPath(backupDir, after, i)) : std::string(); };
+        const std::string now = DocumentFiles::fileSha1(files[i].path);
+        if (assetio::madeByOwnWrites(now, sha1Of(left, undo)) || assetio::madeByOwnWrites(now, sha1Of(next, !undo))) continue;
         StepFile file;
         file.path = files[i].path;
         file.changed = true;

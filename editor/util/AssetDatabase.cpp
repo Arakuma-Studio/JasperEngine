@@ -1062,9 +1062,11 @@ bool editor::AssetDatabase::writeInFileIdentityOnce(const fs::path& assetPath, c
     if (isClipFile(fullPath)) {
         // a file that is not a clip (a Unity YAML .anim, broken JSON: its error must keep its
         // line) is left alone
+        const std::string before = text;
         if (!withJsonAssetIdentity(fullPath, text, guid, formerGuids)) {
             return false;
         }
+        assetio::noteOwnWrite(before, text);
         std::string error;
         if (!assetio::rewriteFile(fullPath, text, assetio::Durability::Document, read, superseded, &error)) {
             if (!*superseded) Out::warning("Could not write the GUID of %s: %s", fullPath.string().c_str(), error.c_str());
@@ -1172,6 +1174,7 @@ bool editor::AssetDatabase::writeInFileIdentityOnce(const fs::path& assetPath, c
         }
     }
 
+    assetio::noteOwnWrite(text, updated);
     std::string error;
     if (!assetio::rewriteOwnLines(fullPath, text, updated, read, superseded, &error)) {
         if (!*superseded) Out::warning("Could not write the GUID of %s: %s", fullPath.string().c_str(), error.c_str());
@@ -1582,6 +1585,7 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         if (parsed && bytes == text) {
             return true;
         }
+        assetio::noteOwnWrite(text, bytes);
         std::string error;
         bool superseded = false;
         const bool ok = read.exists ? assetio::rewriteFile(metaPath, bytes, durability, read, &superseded, &error)
