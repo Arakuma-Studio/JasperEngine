@@ -213,6 +213,22 @@ void editor::discardVoxelBackups(const fs::path& projectPath, const std::string&
     }
 }
 
+bool editor::voxelVolumeFileChanged(Project& project, const fs::path& file) {
+    const std::string assetPath = project.normalizeToAssetsRelative(file).generic_string();
+    std::shared_ptr<VoxelAsset> edited;
+    for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
+        eachVolume(*sceneProject, [&](VoxelSystem& system, Entity entity, VoxelVolumeComponent& component) {
+            if (component.volumeData.path != assetPath) return;
+            const std::shared_ptr<VoxelAsset> asset = system.getAsset(entity);
+            if (asset && asset->dirty) edited = asset;
+        });
+    }
+    if (!edited) return reloadVoxelVolumeFile(project, assetPath);
+    // (a file that holds what was read, a checkout that came back to it, asks nothing: the edits are of it)
+    EditedAssetFiles::get().askIfChanged(file, volumeAsRead(*edited));
+    return false;
+}
+
 bool editor::reloadVoxelVolumeFile(Project& project, const std::string& assetPath) {
     bool shown = false;
     bool lostEdits = false;

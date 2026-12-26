@@ -22,7 +22,8 @@ reload. (Specification: [specs/S05-file-watcher-hot-reload.md](specs/S05-file-wa
 | Prefab not open | Its instances follow the file (unsaved edits in the editor win). |
 | Open scene, open prefab, `project.yaml` | **Never reloaded on its own.** The Scene view shows a bar: *"Level1 changed on disk. [Reload] [Keep Mine]"*. Reload reads the file (asking first when there are unsaved changes; it is not an undo step, and the scene's undo history is cleared, as when it closes). Keep Mine keeps the editor's copy, written over the file on the next save. Nothing is saved over the file until you choose. A prefab open in Prefab Mode without unsaved changes follows its file. |
 | A prefab with unsaved changes made from a scene (an apply) | The same bar, with the prefab's name. Its file is not saved until you choose; the scene is. |
-| A navigation grid, Vertex Colors or voxel volume with unsaved edits | The same bar, with the file's name, when a save meets the change. Neither the file nor the scene is saved until you choose. (A voxel volume whose change the watcher sees first is read again at once, and its unsaved edits go, with a warning.) |
+| A navigation grid, Vertex Colors or voxel volume with unsaved edits | The same bar, with the file's name, when a save meets the change (a voxel volume's: as soon as the file changes). Neither the file nor the scene is saved until you choose. |
+| A voxel volume without unsaved edits | Read again at once; the undo steps of its old content go. |
 | Code editor buffer | Without unsaved edits it reloads; with unsaved edits the Files Changed prompt asks. |
 
 Files added, deleted or renamed outside the editor update the Project window (only the folder

@@ -271,6 +271,74 @@ TEST_F(VoxelAssetTest, SceneSaveLeavesAFileAnotherProgramChanged) {
     EXPECT_TRUE(TestTempDir::read(assetFile()) == external);
 }
 
+// #1638: the watcher's report of another program's write asks about a volume with unsaved edits
+TEST_F(VoxelAssetTest, ExternalChangeAsksWhenThereAreUnsavedEdits) {
+    addVolume();
+    ASSERT_TRUE(project->saveSceneNow(sceneProject->id));
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    history->clear();
+    const std::string asRead = TestTempDir::read(assetFile());
+    ASSERT_TRUE(history->addCommandNoMerge(new VoxelEditCmd(project.get(), sceneProject->id, owner, "Dig Sphere", edit(1))));
+    ASSERT_TRUE(asset->dirty);
+    const uint64_t edited = hash();
+    EditedAssetFiles& files = EditedAssetFiles::get();
+    files.clear();
+    const std::set<fs::path> waits{assetFile().lexically_normal()};
+    HotReloadService& service = HotReloadService::get();
+    service.attach(*project);
+    const auto reported = [&](const std::string& content) {
+        TestTempDir::write(assetFile(), content);
+        ApplyOptions options;
+        options.force = true;
+        service.apply(ChangeSet::fromPaths({assetFile()}), options);
+    };
+    const auto untouched = [&]() {
+        EXPECT_EQ(system->getAsset(owner), asset);
+        EXPECT_TRUE(asset->dirty);
+        EXPECT_EQ(hash(), edited);
+        EXPECT_EQ(history->entries().size(), 1u);
+    };
+
+    // the bytes the edits were made on, written again: nothing to choose
+    reported(asRead);
+    EXPECT_TRUE(files.waiting().empty());
+    untouched();
+
+    const std::string external = otherContent(3);
+    reported(external);
+    EXPECT_EQ(files.waiting(*project, *sceneProject), waits);
+    untouched();
+    EXPECT_FALSE(project->saveSceneNow(sceneProject->id));
+    EXPECT_TRUE(TestTempDir::read(assetFile()) == external);
+
+    // Keep Mine answers for that version alone: the next one is asked about
+    files.keepMine(*project, assetFile());
+    EXPECT_TRUE(files.waiting().empty());
+    untouched();
+    const std::string later = otherContent(4);
+    reported(later);
+    EXPECT_EQ(files.waiting(), waits);
+    untouched();
+
+    // Reload takes the file, and with the edits their steps go
+    asset.reset();
+    files.reload(*project, assetFile());
+    EXPECT_TRUE(files.waiting().empty());
+    EXPECT_TRUE(history->entries().empty());
+    system->update(0.0);
+    asset = system->getAsset(owner);
+    ASSERT_NE(asset, nullptr);
+    EXPECT_FALSE(asset->dirty);
+    EXPECT_NE(hash(), edited);
+
+    // without unsaved edits it is read at once
+    reported(external);
+    service.detach();
+    EXPECT_TRUE(files.waiting().empty());
+    system->update(0.0);
+    EXPECT_NE(system->getAsset(owner), asset);
+}
+
 // #1632: Save Anyway answers for the values the scene's file lost alone, not for the volume's file
 TEST_F(VoxelAssetTest, SaveAnywayAsksAboutAFileAnotherProgramChangedFirst) {
     addVolume();
