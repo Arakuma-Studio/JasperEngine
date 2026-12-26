@@ -429,7 +429,8 @@ std::string CommandCatalog::markdownReference() const {
         << "- **Context** says where a key works: *Global* everywhere, the Code Editor and text fields included;\n"
         << "  *Editor* in every window but the Code Editor, and not while typing in a field; a window's name\n"
         << "  while that window has focus (the Scene View also while the mouse is over it).\n"
-        << "- Letters follow the keyboard layout: on AZERTY the Hand Tool is the key labelled Q.\n";
+        << "- Letters follow the keyboard layout: on AZERTY the Hand Tool is the key labelled Q.\n"
+        << "- Fly Through uses physical QWERTY key positions (Z/Q/S/D/A/E on AZERTY).\n";
 
     std::vector<std::string> groups;
     for (const CommandDef& def : defs) {

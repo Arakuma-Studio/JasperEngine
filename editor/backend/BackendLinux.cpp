@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Backend.h"
+#include "LinuxPhysicalKeys.h"
 #include "diag/CrashHandler.h"
 #include "diag/HangWatchdog.h"
 #include "EditorHost.h"
@@ -216,7 +217,7 @@ struct LinuxBackendData {
 
     Cursor mouseCursors[ImGuiMouseCursor_COUNT]{};
     ImGuiMouseCursor lastCursor = ImGuiMouseCursor_COUNT;
-    std::array<ImGuiKey, 256> physicalKeys{};
+    editor::LinuxPhysicalKeys physicalKeys;
 
     std::vector<unsigned long> wmIcon;
 
@@ -1148,35 +1149,6 @@ ImGuiKey keySymToImGui(KeySym key) {
     }
 }
 
-// A first group with no Latin keysym leaves the alphanumeric block unmapped, and
-// XKB names those keys by the position they sit in.
-struct KeyPosition {
-    const char* name;
-    ImGuiKey key;
-};
-
-constexpr KeyPosition KEY_POSITIONS[] = {
-    {"TLDE", ImGuiKey_GraveAccent}, {"BKSL", ImGuiKey_Backslash},
-    {"LSGT", ImGuiKey_Oem102},
-    {"AE01", ImGuiKey_1}, {"AE02", ImGuiKey_2}, {"AE03", ImGuiKey_3},
-    {"AE04", ImGuiKey_4}, {"AE05", ImGuiKey_5}, {"AE06", ImGuiKey_6},
-    {"AE07", ImGuiKey_7}, {"AE08", ImGuiKey_8}, {"AE09", ImGuiKey_9},
-    {"AE10", ImGuiKey_0}, {"AE11", ImGuiKey_Minus}, {"AE12", ImGuiKey_Equal},
-    {"AD01", ImGuiKey_Q}, {"AD02", ImGuiKey_W}, {"AD03", ImGuiKey_E},
-    {"AD04", ImGuiKey_R}, {"AD05", ImGuiKey_T}, {"AD06", ImGuiKey_Y},
-    {"AD07", ImGuiKey_U}, {"AD08", ImGuiKey_I}, {"AD09", ImGuiKey_O},
-    {"AD10", ImGuiKey_P}, {"AD11", ImGuiKey_LeftBracket},
-    {"AD12", ImGuiKey_RightBracket},
-    {"AC01", ImGuiKey_A}, {"AC02", ImGuiKey_S}, {"AC03", ImGuiKey_D},
-    {"AC04", ImGuiKey_F}, {"AC05", ImGuiKey_G}, {"AC06", ImGuiKey_H},
-    {"AC07", ImGuiKey_J}, {"AC08", ImGuiKey_K}, {"AC09", ImGuiKey_L},
-    {"AC10", ImGuiKey_Semicolon}, {"AC11", ImGuiKey_Apostrophe},
-    {"AB01", ImGuiKey_Z}, {"AB02", ImGuiKey_X}, {"AB03", ImGuiKey_C},
-    {"AB04", ImGuiKey_V}, {"AB05", ImGuiKey_B}, {"AB06", ImGuiKey_N},
-    {"AB07", ImGuiKey_M}, {"AB08", ImGuiKey_Comma}, {"AB09", ImGuiKey_Period},
-    {"AB10", ImGuiKey_Slash},
-};
-
 void buildPhysicalKeyTable() {
     XkbDescPtr desc = XkbGetMap(backend->display, 0, XkbUseCoreKbd);
     if (!desc) return;
@@ -1187,12 +1159,7 @@ void buildPhysicalKeyTable() {
             // XKB key names are four characters and are not terminated
             char name[XkbKeyNameLength + 1] = {};
             std::memcpy(name, desc->names->keys[code].name, XkbKeyNameLength);
-            for (const KeyPosition& position : KEY_POSITIONS) {
-                if (std::strcmp(name, position.name) == 0) {
-                    backend->physicalKeys[code] = position.key;
-                    break;
-                }
-            }
+            backend->physicalKeys.setPosition(code, name);
         }
     }
     XkbFreeKeyboard(desc, 0, True);
@@ -1682,9 +1649,12 @@ void handleKeyEvent(NativeWindow* window, XKeyEvent& event, bool pressed) {
     if (keySym == NoSymbol) keySym = XLookupKeysym(&event, 0);
     updateModStateForEvent(io, event, keySym, pressed);
 
+    // Keep positional state separate: camera navigation uses it, while commands and text
+    // continue to receive the layout-translated ImGui key.
+    backend->physicalKeys.setDown(event.keycode, pressed);
     ImGuiKey key = keySymToImGui(keySym);
-    if (key == ImGuiKey_None && event.keycode < backend->physicalKeys.size())
-        key = backend->physicalKeys[event.keycode];
+    if (key == ImGuiKey_None)
+        key = backend->physicalKeys.keyAt(event.keycode);
     if (key != ImGuiKey_None) {
         io.AddKeyEvent(key, pressed);
         io.SetKeyEventNativeData(key, static_cast<int>(keySym), event.keycode, event.keycode);
@@ -1865,6 +1835,7 @@ void processEvent(XEvent& event) {
             }
             break;
         case FocusOut:
+            backend->physicalKeys.clear();
             backend->redrawRequested = true;
             window->focused = false;
             if (window->inputContext) XUnsetICFocus(window->inputContext);
@@ -3152,6 +3123,12 @@ void editor::Backend::closeWindow() {
         const ssize_t ignored = write(backend->wakePipe[1], &byte, 1);
         (void)ignored;
     }
+}
+
+bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
+    if (!backend) return false;
+    const auto down = backend->physicalKeys.down(key);
+    return down.has_value() ? *down : ImGui::IsKeyDown(key);
 }
 
 float editor::Backend::penPressure() {

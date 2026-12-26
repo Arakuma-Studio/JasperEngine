@@ -1327,7 +1327,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `linux` | `WERROR=1 tools/build.sh linux`; its editor install feeds `mcp` and `smoke` |
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
-| `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM (perf suites isolated sequentially afterwards) |
+| `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM, the performance tests afterwards, one at a time. When the planned tests hold both big performance suites (`plan_lanes.py` `HTMLUI_PERF_SUITES`), three jobs side by side: `htmlui-1` (`HTMLUI_SHARD=tests`) runs all but the performance tests, `htmlui-2` and `htmlui-3` (`perf-1/2`, `perf-2/2`) those, still one at a time on a machine of their own; a plan of performance tests alone has just those two |
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 16 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 16 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
@@ -1395,15 +1395,18 @@ chunks of about 10 min, and the chunks go longest first to whichever of a shard'
 so the times have to be right:
 
 - **Committed timings first**: `tools/mcp/ci-timings.json` holds each CI-suite file's seconds (its
-  tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and merge-queue shards. A
+  tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and merge-queue shards, all in
+  `ubuntu-latest` seconds: a Namespace 8x16 shard takes 0.4x as long (`shard.py` `NAMESPACE_SPEED`), so the
+  plan gives shards `1..4` that speed and the longest files go to them. A
   file's tests without a time of their own share what its seconds leave (a test split since the
   refit keeps the file's total), at least the file's default when some are timed. Then the nightly's
   per-test seconds (the `mcp-timings` cache) for the files it lacks, then its default a test (the
   suite's mean). The nightly plans by its own seconds alone: its shards build the games a PR's skip.
   An unreadable file is left out, and the report's fallbacks say so.
 - **The refit**: `mcp-timings-refit.yml`, daily and on demand, runs `tools/ci/mcp_timings.py fetch`
-  (the `mcp.json` of the newest 20 ci.yml runs of this repository's own branches) and `refit`: one
-  sample per run of each file, the median after dropping samples over 3 times or under a third of it,
+  (the `mcp.json` of the newest 20 ci.yml runs of this repository's own branches, and which shards ran on
+  Namespace) and `refit`: one sample per run of each file, `ubuntu-latest` shards' before Namespace shards'
+  scaled to them, the median after dropping samples over 3 times or under a third of it,
   nothing from a single sample, and a new value only outside 25 % (at least 15 s) of the committed one.
   When an entry moved, it force-pushes `ci/mcp-timings-refit` and opens or updates its pull request
   (`tools/mcp/ci-timings.json` is on `CI_NOTHING_READS`: its PR runs only `changes` and `Check`).
@@ -2238,7 +2241,7 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
   `smoke`, `web`, `android`, MCP shards `1..4` with `-j 2`, every Windows leg), and 8x14
   for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
-  `5..20` (`-j 2`, weighted for `ubuntu-latest` CPU speed in `shard.py`) run on GitHub's free
+  `5..20` (`-j 2`; the plan weighs the Namespace shards as the faster, `shard.py` `NAMESPACE_SPEED`) run on GitHub's free
   `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
   Namespace Linux vCPU free.
   The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,

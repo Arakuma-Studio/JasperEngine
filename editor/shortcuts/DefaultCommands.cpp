@@ -482,8 +482,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
               "Step through what lies under the pointer; the next click confirms");
     b.gesture("sceneView.measureVertexSnap", "Measure: Snap to Vertices", C::SceneView, "Hold V",
               "While measuring: the ends snap to the nearest vertex");
-    b.gesture("sceneView.flyThrough", "Fly Through (3D)", C::SceneView, "Right Mouse + W/A/S/D/Q/E",
-              "Hold Shift to move faster");
+    b.gesture("sceneView.flyThrough", "Fly Through (3D)", C::SceneView, "Right Mouse + W/A/S/D/Q/E (physical positions)",
+              "QWERTY key positions (Z/Q/S/D/A/E on AZERTY); hold Shift to move faster");
     b.gesture("sceneView.orbit", "Orbit (3D)", C::SceneView, "Alt+Left Drag / Alt+Two-Finger Drag", "Orbit around the view's pivot");
     b.gesture("sceneView.pan", "Pan", C::SceneView, "Middle Drag / Two-Finger Drag (2D: also Space+Left Drag)",
               "Move the view (Preferences > Scene View > Two-Finger Drag: Zoom makes a two-finger drag zoom)");

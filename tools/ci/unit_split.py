@@ -6,11 +6,13 @@
         sorted and dealt round-robin, so every job of the same configure gets the same parts; and
         DIR/unit-part.ninja to build them with: build.ninja without the libraries and executables CMake
         makes compiles and custom commands wait for (order-only), which would link everything first
-    python3 tools/ci/unit_split.py args --binary BIN --shard K/N [--timings JSON] [-- TEST_ARGS...]
+    python3 tools/ci/unit_split.py args --binary BIN --shard K/N|tests|perf-K/N [--perf FILTER]
+            [--timings JSON] [-- TEST_ARGS...]
         TEST_ARGS with --gtest_filter narrowed to shard K of N of the tests it selects: whole suites,
         balanced by the suites' recorded seconds in JSON's entry for the binary (jasperengine-<key>-tests),
         else by test count (single tests when there are fewer suites than shards; every shard runs them
-        all when there are fewer tests), so no shard runs nothing
+        all when there are fewer tests), so no shard runs nothing. With --perf, the patterns of the
+        performance tests: `tests` is every selected test but those, perf-K/N shard K of N of those
     python3 tools/ci/unit_split.py run --binary BIN --result-prefix PREFIX [--parallel N] [--shards M]
             [--timings JSON] [--min-tests K] [--max-skipped S] [--allow-skip-reason R ...]
             [--xvfb] [--lp-threads T] [--isolate-perf FILTER] [--timeout S] [--wrapper CMD]
@@ -203,6 +205,33 @@ def shard_filter(suites: dict[str, list[str]], base: str | None, k: int, n: int,
     return f"{pos or '*'}-{':'.join(negative)}"
 
 
+def part_filter(suites: dict[str, list[str]], base: str | None, shard: str, perf_patterns: list[str],
+                seconds: dict[str, float] | None = None) -> str:
+    """The filter of a part (`args --shard`) of the tests `--gtest_filter=<base>` listed (suites): K/N,
+    `tests` (all but the performance tests perf_patterns match) or perf-K/N (shard K of N of those)."""
+    m = re.fullmatch(r"tests|perf-(.+)", shard)
+    if not m:
+        return shard_filter(suites, base, *parse_part(shard), seconds)
+    if not perf_patterns:
+        raise ValueError(f"--shard {shard} needs --perf")
+    others, perf = split_perf_suites(suites, perf_patterns)
+    if m.group(1) is None:
+        if not runnable_count(others):
+            raise ValueError(f"the filter {base or '*'} selects only performance tests")
+        return without(base, perf_patterns)
+    by_suite: dict[str, list[str]] = {}
+    for test in perf:
+        suite, _, name = test.partition(".")
+        by_suite.setdefault(suite, []).append(name)
+    return shard_filter(by_suite, ":".join(sorted(perf)), *parse_part(m.group(1)), seconds)
+
+
+def without(base: str | None, patterns: list[str]) -> str:
+    """The filter base minus the tests the patterns match."""
+    pos, _, neg = (base or "*").partition("-")
+    return f"{pos or '*'}-{':'.join([p for p in neg.split(':') if p] + patterns)}"
+
+
 def timings_key(binary: str) -> str:
     """The timings entry of a test binary: jasperengine-core-tests(.exe) -> core."""
     name = Path(binary).name
@@ -261,12 +290,7 @@ def build_run_plan(
 
     parallel_jobs: list[tuple[str, str, Path]] = []
     if parallel_total > 0:
-        if perf_tests:
-            pos, _, neg = (base or "*").partition("-")
-            neg_parts = [p for p in neg.split(":") if p] + perf_patterns
-            parallel_base: str | None = f"{pos or '*'}-{':'.join(neg_parts)}"
-        else:
-            parallel_base = base
+        parallel_base = without(base, perf_patterns) if perf_tests else base
         num_shards = min(max(1, shards), parallel_total)
         if num_shards == 1 and not perf_tests:
             parallel_jobs.append(("1/1", parallel_base or "*", Path(f"{result_prefix}.xml")))
@@ -610,7 +634,8 @@ def main(argv: list[str]) -> int:
     o.add_argument("--ninja", default="ninja")
     a = sub.add_parser("args")
     a.add_argument("--binary", required=True)
-    a.add_argument("--shard", required=True)
+    a.add_argument("--shard", required=True, help="K/N, tests or perf-K/N")
+    a.add_argument("--perf", default="", help="the performance tests' patterns (tests, perf-K/N)")
     a.add_argument("--timings", type=Path, help="recorded seconds per suite (tools/ci/unit-timings.json)")
     a.add_argument("test_args", nargs="*")
     rn = sub.add_parser("run")
@@ -675,7 +700,6 @@ def main(argv: list[str]) -> int:
                   file=sys.stderr)
             return 0
         if args.cmd == "args":
-            k, n = parse_part(args.shard)
             rest, base = split_filter(args.test_args)
             listing = [args.binary, "--gtest_list_tests"] + ([f"--gtest_filter={base}"] if base is not None else [])
             r = subprocess.run(listing, capture_output=True, text=True)
@@ -683,8 +707,8 @@ def main(argv: list[str]) -> int:
                 print(f"unit_split: {' '.join(listing)} failed ({r.returncode}): {r.stderr.strip()[-2000:]}", file=sys.stderr)
                 return 1
             try:
-                flt = shard_filter(parse_listing(r.stdout), base, k, n,
-                                   load_timings(args.timings, timings_key(args.binary)))
+                flt = part_filter(parse_listing(r.stdout), base, args.shard, [p for p in args.perf.split(":") if p],
+                                  load_timings(args.timings, timings_key(args.binary)))
             except ValueError as e:
                 print(f"unit_split: no test to shard: {e}", file=sys.stderr)
                 return 1

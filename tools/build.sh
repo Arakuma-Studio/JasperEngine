@@ -69,7 +69,8 @@
 # tools/check-pollers.py and tools/check_event_clears.py.
 # htmlui-tests: HTMLUI_BACKEND=glcore|vulkan (default glcore), RUN=0 builds only,
 # HTMLUI_TEST_ARGS goes to the test binary (e.g. --gtest_filter=Golden*), HTMLUI_SHARD=K/N runs shard K
-# of N of the tests it selects (as UNIT_SHARD), HTMLUI_PARALLEL=P runs up to P shards concurrently
+# of N of the tests it selects (as UNIT_SHARD), tests all of them but the performance tests, perf-K/N
+# shard K of N of those, HTMLUI_PARALLEL=P runs up to P shards concurrently
 # (with perf suites isolated sequentially afterwards, tools/ci/unit_split.py run), each stopped after
 # HTMLUI_TIMEOUT seconds (as UNIT_TIMEOUT),
 # JASPER_HTMLUI_UPDATE_GOLDEN=1 rewrites the golden images (glcore only).
@@ -875,7 +876,9 @@ htmlui-tests)
     VK_ENV=""
     [[ "$HTMLUI_BACKEND" == vulkan ]] && VK_ENV="VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json"
     HTMLUI_SHARD="${HTMLUI_SHARD:-}"
-    [[ -z "$HTMLUI_SHARD" || "$HTMLUI_SHARD" =~ ^[1-9][0-9]*/[1-9][0-9]*$ ]] || { echo "HTMLUI_SHARD is K/N, e.g. 1/2" >&2; exit 1; }
+    [[ -z "$HTMLUI_SHARD" || "$HTMLUI_SHARD" =~ ^(tests|(perf-)?[1-9][0-9]*/[1-9][0-9]*)$ ]] || { echo "HTMLUI_SHARD is K/N, tests or perf-K/N, e.g. 1/2" >&2; exit 1; }
+    # (a part's own skips: the 8 VatEndToEndTest.*, or ProfileTarget; and one for headroom)
+    case "$HTMLUI_SHARD" in tests) HTMLUI_MAX_SKIPPED=9 ;; perf-*) HTMLUI_MAX_SKIPPED=2 ;; esac
     HTMLUI_PARALLEL="${HTMLUI_PARALLEL:-1}"
     [[ "$HTMLUI_PARALLEL" =~ ^[1-9][0-9]*$ ]] || { echo "HTMLUI_PARALLEL is a positive number" >&2; exit 1; }
     HTMLUI_PERF_FILTER='*Perf*.*:CompatFocusTest.PerFrameCost'
@@ -891,6 +894,7 @@ htmlui-tests)
         args='${HTMLUI_TEST_ARGS:-}'
         if [[ -n '$HTMLUI_SHARD' ]]; then
             args=\$($TEST_WRAP python3 -I tools/ci/unit_split.py args --binary \$binary --shard '$HTMLUI_SHARD' \
+                --perf '$HTMLUI_PERF_FILTER' \
                 --timings tools/ci/unit-timings.json -- \$args)
         fi
         status=0

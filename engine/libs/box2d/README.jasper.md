@@ -97,3 +97,20 @@ scene setting `physics2DContinuousPairs`, off by default):
 
 Disabled, the solver skips bullets as unpatched 3.1 does. When updating Box2D, carry the hunks over
 unless upstream sweeps bullets against bullets.
+
+## Local patch: SIMD contact solver
+
+Every hunk is marked `JASPER PATCH: SIMD contact solver`. Upstream turns `BOX2D_ENABLE_SIMD` on only in
+its own top-level build, so the vendored library solved contacts with the scalar fallback:
+
+- `CMakeLists.txt`: `BOX2D_ENABLE_SIMD` is an option, ON: SSE2 on x86-64, NEON on arm64, simd128 on the web.
+  It stays scalar with `JASPERENGINE_WASM_SIMD=OFF` (which now also drops `-msimd128` here) and on Android's
+  armeabi-v7a, which the engine builds without NEON. The Xcode project defines it in its two box2d targets.
+  `tools/tests/box2d-simd/run.cmake` checks each of these.
+- `base.h` / `contact_solver.c`: `b2GetSimdName`, the path the solver was built with.
+
+On each target SIMD gives the scalar solver's bits: `Box2DSolver.SimulatesWhatTheScalarSolverDoes` pins them.
+arm64 and x86-64 differ from each other, with SIMD or without: the `add_compile_options(-ffp-contract=off)`
+of `CMakeLists.txt` comes after `add_library`, so it does not reach box2d and arm64 compilers fuse
+multiply-adds. `BOX2D_AVX2` stays off: it has no run-time check. When updating Box2D, note that later versions turn SIMD on by default
+(`BOX2D_DISABLE_SIMD`): keep the two scalar cases.

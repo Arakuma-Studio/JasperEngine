@@ -241,6 +241,31 @@ class Shards(unittest.TestCase):
             self.assertEqual(sorted(set(sum(ran, []))), sorted(wanted), base)
             self.assertTrue(all(ran), (base, ran))
 
+    def test_the_performance_tests_beside_the_others(self):
+        # HTMLUI_SHARD tests, perf-1/2 and perf-2/2: together every selected test, each once
+        listed = {"Render": ["Draw", "Clear"], "FocusTest": ["Moves", "PerFrameCost"], "EffectPerfTest": ["Steady", "Table"],
+                  "RenderPerf": ["List", "Wall"], "HitPerf": ["Tree", "DISABLED_Deep"]}
+        perf = ["*Perf*.*", "FocusTest.PerFrameCost"]
+        seconds = {"EffectPerfTest": 640.0, "RenderPerf": 380.0, "Render": 9.0}
+        for base in (None, "*-Render.Clear", "Render.*:EffectPerfTest.*:RenderPerf.*"):
+            wanted = [t for t in names(listed) if matches(t, base or "*") and runnable(t)]
+            selected = {s: [t for t in tests if matches(f"{s}.{t}", base or "*")] for s, tests in listed.items()}
+            selected = {s: tests for s, tests in selected.items() if tests}
+            ran = [[t for t in names(listed) if matches(t, us.part_filter(selected, base, part, perf, seconds)) and runnable(t)]
+                   for part in ("tests", "perf-1/2", "perf-2/2")]
+            self.assertEqual(sorted(sum(ran, [])), sorted(wanted), base)
+            self.assertFalse([t for t in ran[0] if any(fnmatch.fnmatchcase(t, p) for p in perf)], base)
+            # the two long suites apart
+            self.assertIn("EffectPerfTest.Table", ran[1])
+            self.assertIn("RenderPerf.Wall", ran[2])
+        self.assertEqual(us.part_filter(self.suites(), "Vector3.*", "1/1", perf), "Vector3.*")
+        with self.assertRaises(ValueError):
+            us.part_filter(listed, None, "perf-1/2", [])
+        with self.assertRaises(ValueError):
+            us.part_filter({"HitPerf": ["Tree"]}, "HitPerf.*", "tests", perf)
+        with self.assertRaises(ValueError):
+            us.part_filter(listed, None, "perf-3/2", perf)
+
     def test_timings_of_a_binary(self):
         self.assertEqual(us.timings_key("build/linux/core-tests/tests/core/jasperengine-core-tests"), "core")
         self.assertEqual(us.timings_key("build/windows/engine-glcore/tests/core/jasperengine-core-tests.exe"), "core")
@@ -258,7 +283,7 @@ class Shards(unittest.TestCase):
             self.assertIsNone(us.load_timings(None, "core"))
 
     def test_the_committed_timings_hold_the_split_suites(self):
-        # tools/ci/unit-timings.json: the core and HTML UI tests' suites (UNIT_PARTS, HTMLUI_PARTS)
+        # tools/ci/unit-timings.json: the core and HTML UI tests' suites (UNIT_PARTS, HTMLUI_SHARD)
         doc = json.loads((HERE / "unit-timings.json").read_text())
         for key in ("core", "htmlui"):
             self.assertGreater(len(doc[key]), 100, key)

@@ -9,6 +9,11 @@ fetch: the `mcp.json` of every `test-results-mcp-<k>` artifact of the newest ci.
 repository's own branches (pull_request, merge_group, workflow_dispatch; not a fork's, not the
 nightly's, whose shards build real games), until DIR holds RUNS runs: DIR/<run>/<artifact>.json.
 
+fetch also writes DIR/<run>/runners.json, the shards that ran on Namespace: they run a test in 0.4 of the
+time ubuntu-latest takes (tools/mcp/shard.py NAMESPACE_SPEED). The committed seconds are ubuntu-latest's: a
+Namespace shard's are divided by that speed, and count only for a file with fewer than MIN_SAMPLES
+ubuntu-latest samples (the ratio is a mean: a file's own is 0.3 to 0.55).
+
 refit: one sample per run of each file (its tests' seconds summed, when that run reported as many
 tests of it as the newest run did: a crashed chunk's are not all there) and of each test of a
 TESTS_INDEPENDENT file. Every reported test counts, whatever its status: a PR shard skips the game
@@ -57,8 +62,10 @@ BAND = 0.25
 BAND_SECONDS = 15.0
 EVENTS = ("pull_request", "merge_group", "workflow_dispatch")
 ARTIFACT = re.compile(r"^test-results-mcp-\d+$")
+JOB = re.compile(r"^mcp \((\d+)\)$")
+RUNNERS = "runners.json"
 ABOUT = ("Seconds of the MCP CI suite's files (their tests summed) and of each test of a TESTS_INDEPENDENT file, "
-         "medians of CI's pull_request and merge-queue shards. tools/mcp/shard.py plans the shards by them. "
+         "medians of CI's pull_request and merge-queue shards, in ubuntu-latest seconds. tools/mcp/shard.py plans the shards by them. "
          "Written by tools/ci/mcp_timings.py refit (the daily mcp-timings-refit workflow): do not edit by hand.")
 
 
@@ -75,6 +82,28 @@ def wanted(run: dict, repo: str) -> bool:
     """A ci.yml run whose MCP shards time what a PR's do: a PR, the queue or a dispatch, of a branch
     of this repository (a fork's run could upload anything)."""
     return run.get("event") in EVENTS and (run.get("head_repository") or {}).get("full_name") == repo
+
+
+def namespace_shards(jobs: list[dict]) -> list[str]:
+    """The artifacts (test-results-mcp-<k>) of the `mcp (<k>)` jobs that ran on a Namespace runner."""
+    found = set()
+    for job in jobs:
+        m = JOB.match(job.get("name", ""))
+        if m and any(str(label).startswith("nscloud-") for label in job.get("labels") or []):
+            found.add(f"test-results-mcp-{m.group(1)}")
+    return sorted(found)
+
+
+def run_jobs(repo: str, run_id) -> list[dict]:
+    """A run's jobs, every page (a wide run has over 40, a full one over 100)."""
+    jobs: list[dict] = []
+    page = 1
+    while True:
+        batch = json.loads(gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100&page={page}")).get("jobs", [])
+        jobs += batch
+        if len(batch) < 100:
+            return jobs
+        page += 1
 
 
 def fetch(repo: str, runs: int, out: Path, scan: int = 200) -> list[str]:
@@ -99,6 +128,7 @@ def fetch(repo: str, runs: int, out: Path, scan: int = 200) -> list[str]:
                 continue
             target = out / str(run["id"])
             target.mkdir(parents=True, exist_ok=True)
+            (target / RUNNERS).write_text(json.dumps({"namespace": namespace_shards(run_jobs(repo, run["id"]))}))
             for a in mcp:
                 if (target / f"{a['name']}.json").is_file():
                     continue
@@ -111,9 +141,10 @@ def fetch(repo: str, runs: int, out: Path, scan: int = 200) -> list[str]:
                     with zipfile.ZipFile(archive) as z:
                         if "mcp.json" in z.namelist():
                             (target / f"{a['name']}.json").write_bytes(z.read("mcp.json"))
-            if any(target.glob("*.json")):
+            shards = len(list(target.glob("test-results-mcp-*.json")))
+            if shards:
                 got.append(str(run["id"]))
-                print(f"run {run['id']} ({run['event']}, {run['created_at']}): {len(list(target.glob('*.json')))} shard(s)")
+                print(f"run {run['id']} ({run['event']}, {run['created_at']}): {shards} shard(s)")
             else:
                 shutil.rmtree(target, ignore_errors=True)
         page += 1
@@ -123,14 +154,24 @@ def fetch(repo: str, runs: int, out: Path, scan: int = 200) -> list[str]:
 # ---------------------------------------------------------------------------------------- refit
 
 def load_runs(results: Path) -> dict[str, list[dict]]:
-    """run id -> its shards' results (the runner's --json `results` rows)."""
+    """run id -> its shards' results (the runner's --json `results` rows) in ubuntu-latest seconds, a
+    Namespace shard's (RUNNERS; without it, none) scaled and marked so."""
     runs: dict[str, list[dict]] = {}
     for d in sorted((p for p in results.iterdir() if p.is_dir() and p.name.isdigit()), key=lambda p: int(p.name)):
         rows: list[dict] = []
+        try:
+            namespace = set(json.loads((d / RUNNERS).read_text())["namespace"])
+        except (OSError, ValueError, KeyError, TypeError):
+            namespace = set()
         for f in sorted(d.glob("*.json")):
+            if f.name == RUNNERS:
+                continue
             try:
-                rows += json.loads(f.read_text()).get("results", [])
-            except (OSError, ValueError, AttributeError):
+                got = json.loads(f.read_text()).get("results", [])
+                if f.stem in namespace:
+                    got = [dict(r, seconds=float(r["seconds"]) / shard.NAMESPACE_SPEED, scaled=True) for r in got]
+                rows += got
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 print(f"mcp_timings: {f}: unreadable, left out", file=sys.stderr)
         if rows:
             runs[d.name] = rows
@@ -139,9 +180,15 @@ def load_runs(results: Path) -> dict[str, list[dict]]:
 
 def samples(runs: dict[str, list[dict]], independent: set[str]) -> tuple[dict[str, list[tuple[float, int]]], dict[str, list[float]]]:
     """Per file, oldest run first: (seconds, tests) of each run that reported as many of its tests as
-    the newest did; per test of an independent file: its seconds in each run."""
-    files: dict[str, list[tuple[float, int]]] = {}
-    tests: dict[str, list[float]] = {}
+    the newest did; per test of an independent file: its seconds in each run. The samples of Namespace
+    shards only where fewer than MIN_SAMPLES are ubuntu-latest's."""
+    files: dict[str, list[tuple[float, int, bool]]] = {}
+    tests: dict[str, list[tuple[float, bool]]] = {}
+
+    def measured(got: list[tuple]) -> list[tuple]:
+        own = [g for g in got if not g[-1]]
+        return [g[:-1] for g in (own if len(own) >= MIN_SAMPLES else got)]
+
     for run in sorted(runs, key=int):
         by_file: dict[str, list[dict]] = {}
         for r in runs[run]:
@@ -149,10 +196,12 @@ def samples(runs: dict[str, list[dict]], independent: set[str]) -> tuple[dict[st
         for file, rs in by_file.items():
             if file in independent:
                 for r in rs:
-                    tests.setdefault(r["name"], []).append(float(r["seconds"]))
-            files.setdefault(file, []).append((sum(float(r["seconds"]) for r in rs), len(rs)))
+                    tests.setdefault(r["name"], []).append((float(r["seconds"]), bool(r.get("scaled"))))
+            files.setdefault(file, []).append((sum(float(r["seconds"]) for r in rs), len(rs),
+                                               any(r.get("scaled") for r in rs)))
     newest = {file: got[-1][1] for file, got in files.items()}
-    return {file: [g for g in got if g[1] == newest[file]] for file, got in files.items()}, tests
+    return ({file: measured([g for g in got if g[1] == newest[file]]) for file, got in files.items()},
+            {name: [s for s, in measured(got)] for name, got in tests.items()})
 
 
 def robust(values: list[float]) -> float | None:
