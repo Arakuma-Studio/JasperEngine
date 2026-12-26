@@ -282,6 +282,27 @@ class GtestTest(unittest.TestCase):
                            "[ RUN      ] Mesh.Refit\n[       OK ] Mesh.Refit (3 ms)\n")
             self.assertEqual(titles(report.parse_log(log, UNIT_REPRO)), ["Mesh.Refit crashed"])
 
+    def test_a_kill_for_lack_of_memory_says_so_and_gives_the_whole_run_to_repeat(self):
+        # main's run 51954302377: "AsepriteBench.Codec crashed", whose test alone passes in 200 ms. In a test and
+        # after the last one (the leak check at exit); another SIGKILL is still the test's crash
+        repro = "SANITIZE=address,undefined UNIT_SUITE=editor tools/build.sh unit-tests"
+        told = ("memory_watch: {what}\nmemory_watch: peak 15.20 GB in Bench.Codec, of a machine's 15.6 GB (2 tests, 9 s)\n"
+                "memory_watch: suites after whose tests the process had grown most:\n  +4.00 GB  Mesh (1 test)\n"
+                "gtest-gate: build/test-results/editor.xml: 0 ran, 0 failed, 0 skipped, 0 disabled\n"
+                "gtest-gate: FAIL: build/test-results/editor.xml: missing (the test binary crashed, or never ran)\n")
+        oom = "out of memory: the kernel killed the test process in Bench.Codec at 15.10 GB, of a machine's 15.6 GB"
+        started = "[ RUN      ] Mesh.Refit\n[       OK ] Mesh.Refit (3 ms)\n[ RUN      ] Bench.Codec\n[bench] read 182 ms\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "asan-editor.log"
+            for text in (started, started + "[       OK ] Bench.Codec (200 ms)\n"):
+                log.write_text(f"$ {repro}\n{text}\n{told.format(what=oom)}")
+                failures = report.parse_log(log, repro)
+                self.assertEqual(titles(failures), [oom])
+                self.assertEqual(failures[0]["repro"], repro)
+                self.assertIn("+4.00 GB  Mesh (1 test)", failures[0]["excerpt"])
+            log.write_text(f"$ {repro}\n{started}\n" + told.format(what="killed (SIGKILL) in Bench.Codec at 1.00 GB"))
+            self.assertEqual(titles(report.parse_log(log, repro)), ["Bench.Codec crashed"])
+
     def test_a_result_line_with_a_log_line_spliced_in_still_ends_its_test(self):
         # run 50527469908's asan (editor) lane: a parent whose only [ OK ] had another thread's log line
         # spliced in after the name stayed open to the end of the log, so the helper's deliberate SEGVs in
