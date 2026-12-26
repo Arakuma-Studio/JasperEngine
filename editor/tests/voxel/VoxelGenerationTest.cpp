@@ -7,6 +7,8 @@
 #include "VoxelTestScene.h"
 
 #include "support/QueuedEditorHost.h"
+#include "command/UndoTimeline.h"
+#include "command/type/VoxelEditCmd.h"
 #include "component/TerrainComponent.h"
 #include "pool/TextureDataPool.h"
 #include "voxel/VoxelGeneration.h"
@@ -265,12 +267,15 @@ TEST_F(VoxelGenerate, StepsGoWhenTheFileIsReadAgain) {
     EXPECT_EQ(hash(), read);
     EXPECT_FALSE(asset->dirty);
 
-    // Apply to Voxel Size, a step of two commands: the Scale's stays, the volume's has nothing to act on
+    // Apply to Voxel Size, a step of two commands: the Scale's stays, the volume's has nothing to act on.
+    // The step before it is of the content Apply to Voxel Size replaced, and goes too
+    ASSERT_TRUE(history->addCommandNoMerge(new VoxelEditCmd(project.get(), sceneProject->id, owner, "Dig Sphere", edit(1))));
     sceneProject->scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
     ASSERT_TRUE(applyScaleToVoxelSize(project.get(), sceneProject->id, owner, &error)) << error;
     system->update(0.0);
-    ASSERT_EQ(history->entries().size(), 1u);
+    ASSERT_EQ(history->entries().size(), 2u);
     ASSERT_TRUE(reloadVoxelVolumeFile(*project, assetPath));
+    EXPECT_EQ(history->entries().size(), 1u) << "a step of a content nothing shows any more stayed";
     system->update(0.0);
     asset = system->getAsset(owner);
     ASSERT_NE(asset, nullptr);
@@ -278,6 +283,61 @@ TEST_F(VoxelGenerate, StepsGoWhenTheFileIsReadAgain) {
     system->update(0.0);
     EXPECT_EQ(system->getAsset(owner), asset) << "the step put its own bytes over what was read";
     EXPECT_FALSE(system->getAsset(owner)->dirty);
+}
+
+// A jump in the Undo History window takes several steps with no update between them: an Apply to Voxel
+// Size on the way leaves the volume showing nothing yet, and the steps beyond it are taken all the same
+TEST_F(VoxelGenerate, JumpOverApplyToVoxelSize) {
+    addVolume();
+    system->finishPendingWork();
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    ASSERT_NE(history, nullptr);
+    history->clear();
+    const auto content = [&]() {
+        system->update(0.0);
+        const std::shared_ptr<VoxelAsset> shown = system->getAsset(owner);
+        if (!shown || !shown->store) return std::string("nothing");
+        return std::to_string(voxel::contentHash(*shown->store)) + " " + std::to_string(shown->store->desc().voxelSize) + " " +
+               voxel::generatorToJson(shown->generator);
+    };
+    const auto dig = [&](int index) {
+        return history->addCommandNoMerge(new VoxelEditCmd(project.get(), sceneProject->id, owner, "Dig Sphere", edit(index)));
+    };
+
+    std::vector<std::string> states{content()};
+    ASSERT_TRUE(dig(1));
+    states.push_back(content());
+    editor::test::QueuedEditorHost host;
+    editor::test::HostScope scope(host);
+    VoxelGenerationTask task;
+    VoxelGenerateRequest request;
+    request.source = "preset";
+    request.preset = "caves";
+    request.seed = 3;
+    std::string error;
+    ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
+    ASSERT_TRUE(host.waitForTask());
+    VoxelGenerateResult result;
+    ASSERT_TRUE(task.poll(result));
+    ASSERT_TRUE(result.ok) << result.error;
+    states.push_back(content());
+    sceneProject->scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
+    ASSERT_TRUE(applyScaleToVoxelSize(project.get(), sceneProject->id, owner, &error)) << error;
+    states.push_back(content());
+    ASSERT_TRUE(dig(3));
+    states.push_back(content());
+    ASSERT_EQ(history->entries().size(), 4u);
+    std::vector<uint64_t> ids{0};
+    for (const UndoEntry* entry : history->entries()) ids.push_back(entry->info.id);
+    for (size_t i = 1; i < states.size(); i++) ASSERT_NE(states[i - 1], states[i]) << "step " << i << " changes nothing";
+
+    std::string why;
+    for (size_t i = 0; i + 1 < states.size(); i++) {
+        ASSERT_TRUE(UndoTimeline::jumpTo(sceneProject->id, ids[i], &why)) << why;
+        EXPECT_EQ(content(), states[i]) << "undone to state " << i;
+        ASSERT_TRUE(UndoTimeline::jumpTo(sceneProject->id, ids.back(), &why)) << why;
+        EXPECT_EQ(content(), states.back()) << "redone from state " << i;
+    }
 }
 
 // A generation still running when the file is read again ends on a content nothing shows: it says so, and

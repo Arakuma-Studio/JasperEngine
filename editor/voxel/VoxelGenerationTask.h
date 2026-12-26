@@ -21,8 +21,8 @@ namespace jasperengine::editor {
     class Command;
     class Project;
 
-    // Whether the command is the undo step of a generation into this volume
-    bool isVoxelGenerateStepOf(const Command& command, const std::shared_ptr<VoxelAsset>& asset);
+    // Whether the command is the undo step of a generation into the volume this file holds
+    bool isVoxelGenerateStepOf(const Command& command, const std::string& assetPath);
 
     class VoxelGenerationTask {
     public:

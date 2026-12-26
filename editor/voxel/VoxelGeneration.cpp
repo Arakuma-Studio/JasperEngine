@@ -484,9 +484,12 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
 
 void VoxelGeneration::applyUndo(Scene* scene, Entity owner, const VoxelGenerateUndo& undo, bool undoing) {
     std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>();
-    if (!system) return;
-    std::shared_ptr<VoxelAsset> asset = system->getAsset(owner);
-    if (!asset || !asset->store || asset != undo.asset) return;
+    const std::shared_ptr<VoxelAsset>& asset = undo.asset;
+    if (!system || !asset || !asset->store) return;
+    // the file was read again: what the volume shows now is not what this step generated into. One that
+    // shows nothing yet (an Apply to Voxel Size undone a moment ago, before the next update) takes the step
+    const std::shared_ptr<VoxelAsset> current = system->getAsset(owner);
+    if (current && current != asset) return;
     voxel::Store& target = *asset->store;
     for (const voxel::SlotChange& change : undo.slots) target.applySlot(change.key, undoing ? change.before : change.after);
     target.replaceBase(undoing ? undo.oldBase : undo.newBase);

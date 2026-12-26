@@ -234,7 +234,6 @@ bool editor::reloadVoxelVolumeFile(Project& project, const std::string& assetPat
     bool shown = false;
     bool lostEdits = false;
     size_t dropped = 0;
-    std::shared_ptr<VoxelAsset> previous;
     // after this, the next acquire reads the file; the old asset lives until its steps are gone
     for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
         if (sceneProject->playState != ScenePlayState::STOPPED) continue;
@@ -243,7 +242,6 @@ bool editor::reloadVoxelVolumeFile(Project& project, const std::string& assetPat
             if (component.volumeData.path != assetPath) return;
             owners.push_back(entity);
             if (const std::shared_ptr<VoxelAsset> asset = system.getAsset(entity)) {
-                previous = asset;
                 lostEdits = lostEdits || asset->dirty;
             }
         });
@@ -254,9 +252,11 @@ bool editor::reloadVoxelVolumeFile(Project& project, const std::string& assetPat
         for (Entity owner : owners) system->reloadVolume(owner);
         sceneProject->needUpdateRender = true;
         if (CommandHistory* history = CommandHandle::find(sceneProject->id)) {
-            dropped += history->dropSteps([&previous](Command& command) {
+            // by path: the steps before an Apply to Voxel Size are of another content than the one shown
+            // last, and that one is gone too
+            dropped += history->dropSteps([&assetPath](Command& command) {
                 VoxelEditCmd* edit = dynamic_cast<VoxelEditCmd*>(&command);
-                return (edit && edit->asset() == previous) || isVoxelGenerateStepOf(command, previous);
+                return (edit && edit->asset() && edit->asset()->path == assetPath) || isVoxelGenerateStepOf(command, assetPath);
             });
         }
     }

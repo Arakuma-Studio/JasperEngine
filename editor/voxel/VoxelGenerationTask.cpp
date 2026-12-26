@@ -55,9 +55,9 @@ namespace {
 
 }
 
-bool editor::isVoxelGenerateStepOf(const Command& command, const std::shared_ptr<VoxelAsset>& asset) {
+bool editor::isVoxelGenerateStepOf(const Command& command, const std::string& assetPath) {
     const VoxelGenerateCmd* step = dynamic_cast<const VoxelGenerateCmd*>(&command);
-    return step && step->asset() == asset;
+    return step && step->asset() && step->asset()->path == assetPath;
 }
 
 VoxelGenerationTask::~VoxelGenerationTask() {
