@@ -433,6 +433,15 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
         return out;
     }
     if (data.request.dryRun) return out;
+    // its file was read again, or Apply to Voxel Size gave it another content: this one was made for the
+    // old, which nothing shows any more
+    const std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>();
+    if ((!system || system->getAsset(data.owner) != data.asset) && VoxelAssets::acquire(data.asset->path) != data.asset) {
+        out.ok = false;
+        out.error = "volume_changed";
+        out.message = "the volume's content was replaced while this generated, so nothing was applied: generate again";
+        return out;
+    }
     voxel::Store& target = *data.asset->store;
     voxel::Store& source = *data.working;
     const std::shared_ptr<const voxel::BaseSource> base = data.bake ? voxel::makeEmptyBase() : data.base;
@@ -466,7 +475,7 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
     data.asset->generator = data.generator;
     data.asset->baseResolved = true;
     data.asset->dirty = true;
-    if (std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>()) {
+    if (system) {
         const voxel::Int3 dim = target.desc().dimensions;
         system->notifyChanged(&target, voxel::IntBox{voxel::Int3{0, 0, 0}, voxel::Int3{dim.x - 1, dim.y - 1, dim.z - 1}});
     }

@@ -280,4 +280,37 @@ TEST_F(VoxelGenerate, StepsGoWhenTheFileIsReadAgain) {
     EXPECT_FALSE(system->getAsset(owner)->dirty);
 }
 
+// A generation still running when the file is read again ends on a content nothing shows: it says so, and
+// neither the new content nor the history gets anything of it
+TEST_F(VoxelGenerate, FileReadAgainWhileItRunsAppliesNothing) {
+    addVolume();
+    system->finishPendingWork();
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    ASSERT_NE(history, nullptr);
+    history->clear();
+
+    editor::test::QueuedEditorHost host;
+    editor::test::HostScope scope(host);
+    VoxelGenerationTask task;
+    VoxelGenerateRequest request;
+    request.source = "preset";
+    request.preset = "caves";
+    request.seed = 3;
+    std::string error;
+    ASSERT_TRUE(task.start(project.get(), sceneProject->id, owner, request, true, error)) << error;
+    ASSERT_TRUE(reloadVoxelVolumeFile(*project, assetPath));
+    system->update(0.0);
+    asset = system->getAsset(owner);
+    ASSERT_NE(asset, nullptr);
+    const uint64_t read = hash();
+    ASSERT_TRUE(host.waitForTask());
+    VoxelGenerateResult result;
+    ASSERT_TRUE(task.poll(result));
+    EXPECT_FALSE(result.ok) << "it says it generated what the volume does not show";
+    EXPECT_EQ(result.error, "volume_changed");
+    EXPECT_TRUE(history->entries().empty());
+    EXPECT_EQ(hash(), read);
+    EXPECT_FALSE(asset->dirty);
+}
+
 }  // namespace VoxelGenerationTest_cpp

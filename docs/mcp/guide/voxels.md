@@ -146,6 +146,7 @@ A failed call changes nothing. `structuredContent` has `error`, `message` and, w
 | `budget_exceeded` | over the memory budget or a Play call's budget | smaller shapes, or free undo steps |
 | `not_loaded` | disabled, hidden, or its file did not load | the message gives the reason; do not overwrite the file |
 | `volume_busy` | a job is working on this volume | `next` gives the `get_job` call; call again when it ends |
+| `volume_changed` | a job's volume was read again from its file, or got another voxel size, before it ended | nothing was applied; call `generate_voxels` again |
 | `invalid_arguments` | `create` or a call's fields | the message names the field |
 
 ## Lua
