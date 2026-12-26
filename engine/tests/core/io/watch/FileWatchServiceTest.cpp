@@ -17,6 +17,13 @@
 #include <set>
 #include <thread>
 
+#if defined(_WIN32)
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#endif
+
 namespace FileWatchServiceTest_cpp {
 
 using namespace jasperengine;
@@ -428,6 +435,70 @@ TEST_P(FileWatchServiceTests, AnUndeliveredEditIsNotLostToTheEditorsRewrite) {
     service.reportEditorReplacing(file);
     EXPECT_TRUE(service.journalSince(cursor).empty());
 }
+
+#if defined(_WIN32)
+// A project folder has more names than one: its changes are named below the one it was opened by,
+// whatever Windows calls the folder
+class WatchedRootNames : public FileWatchServiceTests {
+protected:
+    fs::path named = dir.path / "A Long Folder Name";
+
+    void SetUp() override {
+        FileWatchServiceTests::SetUp();
+        fs::create_directories(named);
+    }
+    void expectChangesBelow(const fs::path& root) {
+        ASSERT_TRUE(fs::equivalent(root, named));
+        const auto startup = watchHooks().next = std::make_shared<WatchReceipt>();
+        ASSERT_TRUE(service.start(root, GetParam(), fileWatchServiceMs(250)));
+        ASSERT_TRUE(startup->indexed.waitFor(timeLimit(5000.0)));
+        uint64_t cursor = service.journalHead();
+        writeText(named / "a.lua", "a");
+        writeText(named / "scripts of the game" / "a long script.lua", "b");
+        ASSERT_TRUE(service.flush(timeLimit(fileWatchServiceMs(1000))));
+        std::set<std::string> seen;
+        for (const FileChange& change : service.journalSince(cursor)) {
+            if (!change.directory) seen.insert(change.path.generic_string());
+        }
+        EXPECT_EQ(seen, (std::set<std::string>{(root / "a.lua").generic_string(), (root / "scripts of the game" / "a long script.lua").generic_string()}));
+        service.stop();
+    }
+};
+
+// %TEMP% of a user with a long name
+TEST_P(WatchedRootNames, ItsShortName) {
+    wchar_t text[MAX_PATH] = {};
+    const DWORD length = GetShortPathNameW(named.c_str(), text, MAX_PATH);
+    ASSERT_TRUE(length > 0 && length < MAX_PATH) << GetLastError();
+    if (fs::path(text).filename() == named.filename()) GTEST_SKIP() << "this volume makes no short names";
+    expectChangesBelow(text);
+}
+
+TEST_P(WatchedRootNames, AnotherLetterCase) {
+    expectChangesBelow(dir.path / "a long FOLDER name");
+}
+
+TEST_P(WatchedRootNames, AJunction) {
+    const fs::path junction = dir.path / "junction";
+    ASSERT_EQ(_wsystem((L"mklink /J \"" + junction.wstring() + L"\" \"" + named.wstring() + L"\" >nul").c_str()), 0);
+    expectChangesBelow(junction);
+    fs::remove(junction);
+}
+
+TEST_P(WatchedRootNames, ASubstDrive) {
+    std::wstring drive;
+    for (wchar_t letter = L'Z'; letter >= L'G' && drive.empty(); letter--) {
+        if (!(GetLogicalDrives() & (1u << (letter - L'A')))) drive = {letter, L':'};
+    }
+    ASSERT_FALSE(drive.empty());
+    ASSERT_TRUE(DefineDosDeviceW(0, drive.c_str(), named.c_str())) << GetLastError();
+    expectChangesBelow(drive + L"\\");
+    DefineDosDeviceW(DDD_REMOVE_DEFINITION, drive.c_str(), nullptr);
+}
+
+INSTANTIATE_TEST_SUITE_P(Backends, WatchedRootNames, ::testing::Values(WatchBackendKind::Native, WatchBackendKind::Polling),
+                         [](const ::testing::TestParamInfo<WatchBackendKind>& info) { return std::string(info.param == WatchBackendKind::Native ? "Native" : "Polling"); });
+#endif
 
 TEST_P(FileWatchServiceTests, StoppedConsumersStartOver) {
     startWatching();
