@@ -1611,7 +1611,8 @@ bool editor::AssetDatabase::writeIdentity(const Entry& entry, bool yieldToFile, 
         if (parsed && bytes == text) {
             return true;
         }
-        assetio::noteOwnWrite(text, bytes);
+        // (a meta that is there and can't be read starts from bytes nobody knows)
+        if (hadText || !read.exists) assetio::noteOwnWrite(text, bytes);
         std::string error;
         bool superseded = false;
         const bool ok = read.exists ? assetio::rewriteFile(metaPath, bytes, durability, read, &superseded, &error)
