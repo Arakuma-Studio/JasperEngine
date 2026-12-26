@@ -762,8 +762,12 @@ jobs:
           f="${!filter}"
           [[ -n "$f" ]] || f="*"
           if [[ "$f" == *-* ]]; then f="$f:*GpuSlow*"; else f="$f-*GpuSlow*"; fi
-          # ASan runs single-process on 16 GiB VMs (4 parallel ASan processes OOM'd asan-core in run 49240569770)
-          tools/ci/logged.sh "asan-$SUITE" "${BUILD_ONLY}SANITIZE=address,undefined UNIT_SUITE=$SUITE UNIT_TEST_ARGS=$(printf %q "--gtest_filter=$f") tools/build.sh unit-tests"
+          # ASan runs one process at a time on 16 GiB VMs (4 parallel ASan processes OOM'd asan-core in run
+          # 49240569770), the editor's tests in two, one after the other: in one, its memory grew over the whole
+          # suite to 16.5 GB (run 51967046838), and the kernel killed it (run 51954302377)
+          processes=""
+          [[ "$SUITE" != editor ]] || processes="UNIT_PROCESSES=2 "
+          tools/ci/logged.sh "asan-$SUITE" "${BUILD_ONLY}SANITIZE=address,undefined UNIT_SUITE=$SUITE ${processes}UNIT_TEST_ARGS=$(printf %q "--gtest_filter=$f") tools/build.sh unit-tests"
       # the editor tests' binary is the largest we link: past 2 GiB from its first loaded section to its
       # last, x86-64's 32-bit PC-relative relocations no longer reach and the link fails
       - name: Relocation reach of the test binary

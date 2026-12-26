@@ -21504,6 +21504,11 @@ void RenderSystem::updateCameraView(CameraComponent& camera, Transform& cameraTr
             camera.projectionMatrix = Matrix4::translateMatrix(projectionJitter.x, projectionJitter.y, 0.0f) * camera.projectionMatrix;
             camera.viewProjectionMatrix = camera.projectionMatrix * camera.viewMatrix;
             updateCameraFrustumPlanes(camera.viewProjectionMatrix, camera.frustumPlanes);
+            // the main camera changed meanwhile: the last one loses its offset at its next update
+            if (jitteredCamera != cameraEntity){
+                if (CameraComponent* last = scene->findComponent<CameraComponent>(jitteredCamera))
+                    last->needUpdate = true;
+            }
             jitteredCamera = cameraEntity;
             appliedJitter = projectionJitter;
         }else if (jitteredCamera == cameraEntity){

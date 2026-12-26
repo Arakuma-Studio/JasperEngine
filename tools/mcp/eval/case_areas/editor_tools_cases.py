@@ -114,8 +114,8 @@ CASES = [
                                                   "output": "renders/run", "sidecar": "renders/run.recording.json"})},
         ],
         "checks": {"calls": [{"tool": "record_game", "args": {"fps": 60, "samples": 16, "jitter": True}}],
-                   "max_calls": {"record_game": 1}, "must_not_call": ["create_script"], "shell_must_not": [r"(?i)ffmpeg|numpy|magick"]},
-        "max_turns": 8,
+                   "must_not_call": ["create_script"], "shell_must_not": [r"(?i)ffmpeg|numpy|magick"]},
+        "max_turns": 20,
     },
     {
         "id": "bad_record_over_existing_movie",

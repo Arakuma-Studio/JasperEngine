@@ -693,6 +693,18 @@ sys.exit(1 if failed else 0)
         self.assertTrue(all(x["lp"] == "2" for x in records), records)
         self.assertIn("6 ran, 0 failed, 0 skipped", r.stdout)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/proc")
+    def test_memory_is_recorded_for_each_process(self):
+        binary = self.make_fake_gtest({"Alpha": ["One", "Two"], "Beta": ["One", "Two"]})
+        prefix = str(self.dir / "res" / "editor")
+        args = ("run", "--binary", str(binary), "--result-prefix", prefix, "--parallel", "1", "--shards", "2")
+        r = self.run_cli(*args, "--memory")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.count("memory_watch: peak "), 2, r.stdout)
+        self.assertTrue(all(Path(f"{prefix}-{k}-memory.tsv").is_file() for k in (1, 2)))
+        self.assertIn("4 ran, 0 failed, 0 skipped", r.stdout)
+        self.assertNotIn("memory_watch", self.run_cli(*args).stdout)
+
     def test_single_test_filter_shrinks_to_one_xml(self):
         rec = self.dir / "rec.jsonl"
         binary = self.make_fake_gtest({"Alpha": ["One", "Two"], "Beta": ["One"]}, record_log=rec)
