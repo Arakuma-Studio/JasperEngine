@@ -1252,7 +1252,7 @@ class LaneNameTest(unittest.TestCase):
         self.assertEqual(report.lane_jobs("unit", []), ["unit"])
 
     def test_core_and_htmlui_halves_name_their_lane(self):
-        # the core tests in two parts (UNIT_PARTS), the HTML UI tests in two shards (HTMLUI_PARTS)
+        # the core tests in two parts (UNIT_PARTS), the HTML UI tests in two shards (plan_lanes.py htmlui_jobs)
         jobs = ["core-1", "core-2", "editor-1", "editor-2"]
         self.assertEqual((report.lane_label("unit-core-1", [], jobs), report.lane_base("unit-core-1")),
                          ("unit (core 1/2)", "unit"))
