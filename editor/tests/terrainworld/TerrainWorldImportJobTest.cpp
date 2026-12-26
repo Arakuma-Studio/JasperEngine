@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <set>
 #include <sstream>
@@ -175,6 +176,64 @@ TEST_F(TerrainWorldImportJobTest, UndoRedoByteIdentical) {
     auto theirs = after;
     theirs["tiles/1_1.jtile"] = "theirs";
     EXPECT_EQ(importFolderFiles(folder), theirs);
+}
+
+// A stroke on the imported tiles and the import undone (and redone) at once, before the stroke's undo is saved
+TEST_F(TerrainWorldImportJobTest, UndoRightAfterAStrokesUndo) {
+    const MapId height{MapKind::Height, 0};
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    const int m = live->lattice().heightOrigin();
+    const auto shown = [&]() {
+        std::vector<float> value(1, -1.0f);
+        EXPECT_TRUE(live->store().read(height, TexelRect{m + 20, m + 20, 1, 1}, value));
+        return value[0];
+    };
+    const float flat = shown();
+    const auto before = importFolderFiles(folder);
+    bool called = false;
+    startTerrainWorldImport(project.get(), scene->id, world, plan(), [&](const TerrainWorldImportResult& r) {
+        EXPECT_TRUE(r.ok) << r.error;
+        called = true;
+    });
+    ASSERT_TRUE(host.runUntil(called));
+    const auto imported = importFolderFiles(folder);
+    ASSERT_NE(imported, before);
+    ASSERT_NE(shown(), flat);
+    {
+        EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
+        OverlayMapStore overlay(store);
+        ASSERT_TRUE(overlay.write(height, TexelRect{m + 20, m + 20, 2, 2}, std::vector<float>(4, 0.9f)).ok);
+        auto* step = new TerrainMapDeltaCmd(project.get(), scene->id, world, world, overlay, false);
+        overlay.discard();
+        ASSERT_TRUE(history()->addCommandNoMerge(step));
+    }
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(history()->undo());
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty()) << "the import's own undo passes for another program's change";
+    EXPECT_EQ(importFolderFiles(folder), before);
+    EXPECT_EQ(shown(), flat) << "the World shows the imported heights";
+
+    ASSERT_TRUE(history()->redo());
+    EXPECT_EQ(importFolderFiles(folder), imported);
+
+    // another program's change between the two undos is one: nothing is written over it, and the question comes
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    ASSERT_TRUE(history()->undo());
+    const std::string tile = "tiles/0_0.jtile";
+    auto theirs = importFolderFiles(folder);
+    theirs[tile] = before.at(tile);
+    jasperengine::test::TestTempDir::write(folder / tile, theirs[tile]);
+    EXPECT_FALSE(history()->undo());
+    EXPECT_NE(history()->lastRefusal().find("0_0.jtile"), std::string::npos) << history()->lastRefusal();
+    EXPECT_FALSE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), std::set<fs::path>{(folder / tile).lexically_normal()});
+    EXPECT_EQ(importFolderFiles(folder), theirs);
+    EditedAssetFiles::get().clear();
 }
 
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
@@ -354,14 +413,20 @@ protected:
     }
     // One undo step over the tiles (-1, 0) to (1, 1)
     void importRamp() {
+        const TerrainWorldImportResult result = importWhile([] {});
+        ASSERT_TRUE(result.ok) << result.error;
+    }
+    // `during` runs once the import read what the files are, before it writes them
+    TerrainWorldImportResult importWhile(const std::function<void()>& during) {
         bool called = false;
         TerrainWorldImportResult result;
         startTerrainWorldImport(project.get(), scene->id, world, plan(), [&](const TerrainWorldImportResult& r) {
             result = r;
             called = true;
         });
-        ASSERT_TRUE(host.runUntil(called));
-        ASSERT_TRUE(result.ok) << result.error;
+        during();
+        EXPECT_TRUE(host.runUntil(called));
+        return result;
     }
     // The manifest as another program would leave it: its highest height is another one
     std::string otherManifest() {
@@ -602,6 +667,67 @@ TEST_F(TerrainWorldFilesChangedTest, AStrokeUnderDroppedRemovedTilesGoesToo) {
     EXPECT_EQ(history()->position(), steps) << "a stroke is left on a tile that is not there";
     if (history()->position() > steps) history()->undo();
     EXPECT_FALSE(runtime()->store().tiles().present(TileCoord(0, 0)));
+}
+
+// An import replaces whole tiles, so it does not start over edits that are not saved: they are in no file
+TEST_F(TerrainWorldFilesChangedTest, AnImportWaitsForTheAnswerAboutTheirTile) {
+    ASSERT_NO_FATAL_FAILURE(pullUnderAStroke());
+    const size_t steps = history()->position();
+    const auto files = importFolderFiles(folder);
+    const std::set<fs::path> asked{(folder / tileName).lexically_normal()};
+    const TerrainWorldImportResult result = importWhile([] {});
+    EXPECT_FALSE(result.ok) << "written over their tile and the stroke";
+    EXPECT_NE(result.error.find("tile (0, 0)"), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find("Keep Mine"), std::string::npos) << result.error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(importFolderFiles(folder), files);
+    EXPECT_NEAR(heightAt(30), 0.9f, 0.001f) << "the stroke is gone";
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), asked);
+
+    EditedAssetFiles::get().keepMine(*project, folder / tileName);
+    ASSERT_NO_FATAL_FAILURE(importRamp());
+    EXPECT_NE(importFolderFiles(folder), files);
+}
+
+// The stroke is made while the import reads: their file is still the one it read
+TEST_F(TerrainWorldFilesChangedTest, AnImportDoesNotTakeAStrokeMadeMeanwhile) {
+    ASSERT_NO_FATAL_FAILURE(sculpt(10, 0.5f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    const std::string ours = importFolderFiles(folder)[tileName];
+    ASSERT_NO_FATAL_FAILURE(sculpt(20, 0.7f));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    theirs = importFolderFiles(folder)[tileName];
+    put(folder / tileName, ours);
+    runtime()->fileChanged(TileCoord(0, 0), true);
+    put(folder / tileName, theirs);
+    const size_t steps = history()->position();
+    const auto files = importFolderFiles(folder);
+    const TerrainWorldImportResult result = importWhile([&] { sculpt(30, 0.9f); });
+    EXPECT_FALSE(result.ok) << "written over their tile and the stroke";
+    EXPECT_NE(result.error.find("tile (0, 0)"), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find("Keep Mine"), std::string::npos) << result.error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(importFolderFiles(folder), files);
+    EXPECT_NEAR(heightAt(30), 0.9f, 0.001f) << "the stroke is gone";
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), std::set<fs::path>{(folder / tileName).lexically_normal()});
+}
+
+TEST_F(TerrainWorldFilesChangedTest, AnImportDoesNotTakeAnEditThatCannotBeSaved) {
+    ASSERT_NO_FATAL_FAILURE(sculpt(30, 0.9f));
+    fs::remove(folder / tileName);
+    fs::create_directories(folder / tileName);   // no file can take its place
+    const size_t steps = history()->position();
+    const auto files = importFolderFiles(folder);
+    const TerrainWorldImportResult result = importWhile([] {});
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("tile (0, 0)"), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find("not saved"), std::string::npos) << result.error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(importFolderFiles(folder), files);
+    EXPECT_NEAR(heightAt(30), 0.9f, 0.001f) << "the stroke is gone";
+    fs::remove(folder / tileName);
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_TRUE(fs::is_regular_file(folder / tileName));
 }
 
 // A blend map has four bytes a sample, and an origin and a resolution of its own: its 64 x 64 blocks span more
