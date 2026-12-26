@@ -99,7 +99,7 @@ class Rules(unittest.TestCase):
     def test_a_guide_doc_builds_every_platform(self):
         r = decide("pull_request", plan(["docs/mcp/guide/code.md"], mcp=["test_a.py"]))
         # guide docs are embedded in the editor (linux, windows, mcp), not in Emscripten/Android engine builds
-        self.assertEqual(runs(r), {"changes", "lint", "linux", "windows", "mcp"})
+        self.assertEqual(runs(r), {"changes", "lint", "linux", "linux-project", "windows", "mcp"})
         self.assertEqual(r["mcp"], {"mode": "planned", "files": ["tools/mcp/tests/test_a.py"], "not_in_ci": []})
 
     def test_a_pr_filters_the_unit_tests(self):
@@ -884,6 +884,24 @@ class Rules(unittest.TestCase):
         self.assertEqual(pl.unit_job_names({"core": False, "editor": False}), [])
         self.assertEqual(pl.unit_job_names({"core": True, "editor": True}, split=False), ["core", "editor"])
 
+    def test_the_sample_project_builds_beside_the_editor(self):
+        # linux-project (engine/project's build and its size check) runs whenever linux does, but in the
+        # advisory run, which takes only the editor install
+        changed, tool = plan(["engine/core/Foo.cpp"], mcp=["test_a.py"]), plan(["tools/ci/x.py"], builds=())
+        for event in ("pull_request", "merge_group", "full", "push"):
+            for p in (changed, tool, None):
+                r = decide(event, p)
+                self.assertEqual(r["lanes"]["linux-project"], r["lanes"]["linux"], event)
+                self.assertEqual("linux-project" in r["queue_off"], "linux" in r["queue_off"], event)
+        r = decide("advisory", changed, advisory=ADVISORY)
+        self.assertTrue(r["lanes"]["linux"]["run"])
+        self.assertFalse(r["lanes"]["linux-project"]["run"])
+        # nothing that takes the editor install waits for it, and Check does
+        text = (HERE.parent.parent / pl.WORKFLOW).read_text()
+        waits = {job for job, block in re.findall(r"^  ([\w-]+):\n((?:    .*\n|\n|  #.*\n)+)", text[text.index("\njobs:"):], re.M)
+                 if re.search(r"^    needs:.*\blinux-project\b", block, re.M)}
+        self.assertEqual(waits, {"caches", "report", "check"})
+
     def test_htmlui_jobs(self):
         # the performance tests, which run one at a time, in two jobs beside the others' when the filter holds
         # both big suites ("": every test)
@@ -1247,7 +1265,7 @@ class Routing(unittest.TestCase):
         doc = dict(r, unit_jobs=pl.unit_job_names(r["unit_run"]), asan_jobs=pl.asan_job_names(r["asan_run"]),
                    htmlui_jobs=pl.htmlui_job_names(r["lanes"]["htmlui"]["run"], "Foo.*"), mcp=dict(r["mcp"], shards=["1", "2"]))
         jobs = pl.planned_jobs(doc)
-        self.assertEqual(set(jobs), {"lint", "linux", "htmlui", "smoke", "web", "android", "unit-core",
+        self.assertEqual(set(jobs), {"lint", "linux", "linux-project", "htmlui", "smoke", "web", "android", "unit-core",
                                      "unit-editor", "asan-core", "asan-editor", "mcp-1", "mcp-2", "windows-editor",
                                      "windows-engine-glcore", "windows-engine-d3d11", "windows-engine-vulkan",
                                      "macos", "ios", "linux-clang"})
@@ -1269,7 +1287,7 @@ class Routing(unittest.TestCase):
         # the planner runs on GitHub's idle ubuntu-latest pool
         changes = text[text.index("\n  changes:"):text.index("\n  lint:")]
         self.assertIn("runs-on: ubuntu-latest", changes)
-        for key in ("'linux'", "'macos'", "'ios'", "'linux-clang'", "'prebuilt-enginelib-linux'", "'website'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
+        for key in ("'linux'", "'linux-project'", "'macos'", "'ios'", "'linux-clang'", "'prebuilt-enginelib-linux'", "'website'", "format('unit-{0}', matrix.job)", "format('asan-{0}', matrix.job)",
                     "format('mcp-{0}', matrix.shard)", "format('windows-{0}', matrix.part)"):
             self.assertIn(f"fromJSON(needs.changes.outputs.runs_on)[{key}] ||", text, key)
         # the windows matrix is the plan's legs

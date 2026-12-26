@@ -17,7 +17,7 @@ import math
 import os
 from pathlib import Path
 
-from harness import Editor
+from harness import Editor, editor_command
 import ui_input
 
 # Block BVH builds until a read-only ray releases them after the pending UI checks (R16, R33).
@@ -243,6 +243,68 @@ async def test_drags_pan_zoom_and_orbit(ed: Editor):
             ed.check(abs(moved[2]) > 0.1 and max(abs(moved[0]), abs(moved[1])) < 1e-2, f"{gesture} moves along the view: {moved}")
         else:
             ed.check(max(map(abs, turned)) < 1e-2 and abs(moved[0]) > 0.1, f"{gesture} turns around the pivot: {moved}, {turned}")
+
+
+async def check_fly_through(ed: Editor, layout: str, letters: str):
+    ui = ui_input.for_editor(ed)
+    sid = await new_scene(ed, "FlyThroughKeys")
+    await cube(ed, sid, "Box", (0, 0, 0))
+    await ed.call("set_scene_camera", scene=sid, position=[0, 0, 10], target=[0, 0, 0],
+                  camera_settings={"speed": 10, "easing": False, "acceleration": False})
+    rect, _ = await view(ed, sid)
+    await ui.focus_window("scene", scene=sid)
+    for key, axis, sign in zip(letters, (2, 0, 2, 0, 1, 1), (-1, -1, 1, 1, -1, 1)):
+        await ed.call("set_scene_camera", scene=sid, position=[0, 0, 10], target=[0, 0, 0])
+        await ui.press(uv(ui, rect, 0.4, 0.6), button="3")
+        try:
+            before = (await camera(ed, sid))["position"]
+            ui.xdo("keydown", key)
+            try:
+                # Wait for the displacement, not a wall-clock duration.
+                for _ in range(10):
+                    await ui.frames()
+                    after = (await camera(ed, sid))["position"]
+                    moved = [a - b for a, b in zip(after, before)]
+                    if moved[axis] * sign > 0.05:
+                        break
+                ed.check(moved[axis] * sign > 0.05 and
+                         all(abs(v) < 0.02 for i, v in enumerate(moved) if i != axis),
+                         f"{layout} RMB+{key}: expected movement along axis {axis} ({sign}), got {moved}")
+            finally:
+                ui.xdo("keyup", key)
+                await ui.frames()
+            stopped = (await camera(ed, sid))["position"]
+            await ui.frames(4)
+            ed.check(math.dist((await camera(ed, sid))["position"], stopped) < 1e-3,
+                     f"{layout}: releasing {key} stops movement while RMB is held")
+        finally:
+            await ui.release(button="3")
+    if layout == "fr":
+        # W on AZERTY is the bottom-left position (AB01), not forward.
+        await ui.press(uv(ui, rect, 0.4, 0.6), button="3")
+        try:
+            before = (await camera(ed, sid))["position"]
+            ui.xdo("keydown", "w")
+            try:
+                await ui.frames(6)
+                ed.check(math.dist((await camera(ed, sid))["position"], before) < 1e-3,
+                         "the AZERTY letter W does not fly")
+            finally:
+                ui.xdo("keyup", "w")
+                await ui.frames()
+        finally:
+            await ui.release(button="3")
+
+
+async def test_fly_through_physical_keys(ed: Editor):
+    """The same physical movement cluster flies in US QWERTY and French AZERTY."""
+    await setup(ed)
+    await check_fly_through(ed, "us", "wasdqe")
+    # Set the French layout on a second private Xvfb *before* the editor opens its X connection,
+    # so we are testing a real AZERTY input stream rather than a potentially cached US keysym map.
+    command = ["sh", "-c", 'setxkbmap -layout fr && exec "$@"', "sh", *editor_command()]
+    async with Editor(create=True, name="AZERTY fly through", xvfb="harness", command=command) as azerty:
+        await check_fly_through(azerty, "fr", "zqsdae")
 
 
 async def test_gizmo_cube_toggles_projection(ed: Editor):
