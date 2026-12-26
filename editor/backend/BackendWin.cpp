@@ -20,6 +20,7 @@
 
 #include "Engine.h"
 #include "Input.h"
+#include "KeyCodesWin.h"
 
 #include "imgui_impl_win32.h"
 
@@ -117,6 +118,7 @@ struct WinBackendData {
     std::function<void()> liveResizeFrame;
     void (*createImGuiWindow)(ImGuiViewport*) = nullptr;
     NativeMenu menu;
+    std::array<bool, 26> physicalLetterKeys{};
     bool nativeLoadingPaint = true;
 
     GamepadWin gamepads;
@@ -472,6 +474,9 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 WindowWin::updateCursorClip();
                 backend->redrawRequested = true;
                 break;
+            case WM_ACTIVATEAPP:
+                if (!wParam) backend->physicalLetterKeys.fill(false);
+                break;
             case WM_KILLFOCUS: {
                 HWND focused = reinterpret_cast<HWND>(wParam);
                 DWORD processId = 0;
@@ -480,6 +485,7 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                     WindowWin::releaseCursorClip();
                     WindowWin::resetRawMouseDelta();
                 } else {
+                    backend->physicalLetterKeys.fill(false);
                     WindowWin::handleFocusLost();
                 }
                 backend->rawMouseX = backend->rawMouseY = 0;
@@ -970,6 +976,16 @@ unsigned int controlCharForKey(const MSG& message) {
 }
 
 void translateAndDispatch(MSG& message) {
+    // Observe keyboard messages for every editor viewport before the Win32 ImGui backend
+    // translates them to layout-dependent virtual-key letters.
+    if (message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN ||
+            message.message == WM_KEYUP || message.message == WM_SYSKEYUP) {
+        const int physicalKey = winKeyFromMessage(message.wParam, message.lParam);
+        if (physicalKey >= D_KEY_A && physicalKey <= D_KEY_Z) {
+            backend->physicalLetterKeys[physicalKey - D_KEY_A] =
+                message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN;
+        }
+    }
     unsigned int control = controlCharForKey(message);
     if (!control) {
         TranslateMessage(&message);
@@ -1222,6 +1238,11 @@ void editor::Backend::closeWindow() {
     if (!backend) return;
     backend->shouldClose = true;
     if (backend->window) PostMessageW(backend->window, WM_JASPERENGINE_WAKE, 0, 0);
+}
+
+bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
+    return backend && key >= ImGuiKey_A && key <= ImGuiKey_Z &&
+        WindowWin::hasFocus() && backend->physicalLetterKeys[key - ImGuiKey_A];
 }
 
 float editor::Backend::penPressure() {

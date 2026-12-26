@@ -114,6 +114,18 @@ TEST(CommandCatalog, HelpTextsComeFromTheCatalog) {
     EXPECT_EQ(catalog.menuShortcutText("tools.rect"), "");
 }
 
+TEST(CommandCatalog, FlyThroughReferenceDescribesPhysicalPositions) {
+    RecordingCatalog recording;
+    CommandCatalog& catalog = recording.catalog;
+    const CommandDef* fly = catalog.find("sceneView.flyThrough");
+    ASSERT_NE(fly, nullptr);
+    EXPECT_TRUE(fly->readOnly);
+    EXPECT_TRUE(catalog.bindings(fly->id).empty());
+    EXPECT_NE(fly->gesture.find("physical positions"), std::string::npos);
+    EXPECT_NE(fly->description.find("Z/Q/S/D/A/E on AZERTY"), std::string::npos);
+    EXPECT_EQ(catalog.bindingsText("tools.hand"), "Q");
+}
+
 TEST(CommandCatalog, MarkdownReferenceMatchesDocs) {
     RecordingCatalog recording;
     const std::string reference = recording.catalog.markdownReference();

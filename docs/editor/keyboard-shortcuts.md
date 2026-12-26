@@ -13,6 +13,7 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
   *Editor* in every window but the Code Editor, and not while typing in a field; a window's name
   while that window has focus (the Scene View also while the mouse is over it).
 - Letters follow the keyboard layout: on AZERTY the Hand Tool is the key labelled Q.
+- Fly Through uses physical QWERTY key positions (Z/Q/S/D/A/E on AZERTY).
 
 ## File
 
@@ -189,7 +190,7 @@ changes are kept in `shortcuts.yaml` in the editor's settings folder and apply t
 | Store Camera Bookmark 9 | Ctrl+Shift+9 | Scene View |
 | Cycle Overlapping Objects | Ctrl+Mouse Wheel | Scene View |
 | Measure: Snap to Vertices | Hold V | Scene View |
-| Fly Through (3D) | Right Mouse + W/A/S/D/Q/E | Scene View |
+| Fly Through (3D) | Right Mouse + W/A/S/D/Q/E (physical positions) | Scene View |
 | Orbit (3D) | Alt+Left Drag / Alt+Two-Finger Drag | Scene View |
 | Pan | Middle Drag / Two-Finger Drag (2D: also Space+Left Drag) | Scene View |
 | Zoom | Mouse Wheel / Pinch / Ctrl+Two-Finger Drag | Scene View |

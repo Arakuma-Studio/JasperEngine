@@ -35,6 +35,10 @@ namespace jasperengine::editor{
             // take effect, since the backend is chosen at startup from the saved setting.
             static bool isRunningOnWayland();
 
+            // Continuous navigation uses QWERTY key positions, not the letters of the layout.
+            // Pass an ImGui letter key (A-Z); normal commands keep using ImGui's logical keys.
+            static bool isPhysicalKeyDown(ImGuiKey key);
+
             // The latest pointer event's pen pressure: 0..1 for a pen or stylus, -1 for a mouse
             // (each reading also goes to Input::setPenPressure, for a game in Play)
             static float penPressure();
