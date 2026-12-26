@@ -433,9 +433,22 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
         return out;
     }
     if (data.request.dryRun) return out;
+    // its file was read again, or Apply to Voxel Size gave it another content: this one was made for the
+    // old, which nothing shows any more
+    const std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>();
+    if ((!system || system->getAsset(data.owner) != data.asset) && VoxelAssets::acquire(data.asset->path) != data.asset) {
+        out.ok = false;
+        out.error = "volume_changed";
+        out.message = "the volume's content was replaced while this generated, so nothing was applied: generate again";
+        return out;
+    }
     voxel::Store& target = *data.asset->store;
     voxel::Store& source = *data.working;
+    const std::shared_ptr<const voxel::BaseSource> base = data.bake ? voxel::makeEmptyBase() : data.base;
     if (undo) {
+        undo->asset = data.asset;
+        undo->newGenerator = data.generator;
+        undo->newBase = base;
         undo->oldGenerator = data.asset->generator;
         undo->oldBase = target.base();
     }
@@ -457,12 +470,12 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
             }
         }
     }
-    target.replaceBase(data.bake ? voxel::makeEmptyBase() : data.base);
+    target.replaceBase(base);
     target.bumpVersion();
     data.asset->generator = data.generator;
     data.asset->baseResolved = true;
     data.asset->dirty = true;
-    if (std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>()) {
+    if (system) {
         const voxel::Int3 dim = target.desc().dimensions;
         system->notifyChanged(&target, voxel::IntBox{voxel::Int3{0, 0, 0}, voxel::Int3{dim.x - 1, dim.y - 1, dim.z - 1}});
     }
@@ -471,15 +484,16 @@ VoxelGenerateResult VoxelGeneration::finish(Scene* scene, VoxelGenerateUndo* und
 
 void VoxelGeneration::applyUndo(Scene* scene, Entity owner, const VoxelGenerateUndo& undo, bool undoing) {
     std::shared_ptr<VoxelSystem> system = scene->findSystem<VoxelSystem>();
-    if (!system) return;
-    std::shared_ptr<VoxelAsset> asset = system->getAsset(owner);
-    if (!asset || !asset->store) return;
+    const std::shared_ptr<VoxelAsset>& asset = undo.asset;
+    if (!system || !asset || !asset->store) return;
+    // the file was read again: what the volume shows now is not what this step generated into. One that
+    // shows nothing yet (an Apply to Voxel Size undone a moment ago, before the next update) takes the step
+    const std::shared_ptr<VoxelAsset> current = system->getAsset(owner);
+    if (current && current != asset) return;
     voxel::Store& target = *asset->store;
     for (const voxel::SlotChange& change : undo.slots) target.applySlot(change.key, undoing ? change.before : change.after);
-    if (undoing) {
-        target.replaceBase(undo.oldBase);
-        asset->generator = undo.oldGenerator;
-    }
+    target.replaceBase(undoing ? undo.oldBase : undo.newBase);
+    asset->generator = undoing ? undo.oldGenerator : undo.newGenerator;
     target.bumpVersion();
     asset->dirty = true;
     const voxel::Int3 dim = target.desc().dimensions;

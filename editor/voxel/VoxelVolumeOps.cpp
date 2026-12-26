@@ -72,47 +72,51 @@ namespace {
     }
 
     // One undo step of a change of an asset's identity in memory: Voxel Size lives in the file's header,
-    // so old and new are whole file images. The new one is dirty and saves with the scene or Save.
+    // so the volume gets another content. Both are kept as they are, for the steps before and after this
+    // one act on them. The new one is dirty and saves with the scene or Save.
     class VoxelResizeCmd : public Command {
     public:
-        VoxelResizeCmd(Project* project, uint32_t sceneId, std::string path, std::shared_ptr<const std::vector<uint8_t>> before,
-                       std::shared_ptr<const std::vector<uint8_t>> after):
-            project(project), sceneId(sceneId), path(std::move(path)), before(std::move(before)), after(std::move(after)) {}
+        VoxelResizeCmd(Project* project, uint32_t sceneId, std::shared_ptr<VoxelAsset> before, std::shared_ptr<VoxelAsset> after):
+            project(project), sceneId(sceneId), before(std::move(before)), after(std::move(after)) {}
 
         bool execute() override {
-            install(after);
+            install(before, after);
             return true;
         }
-        void undo() override { install(before); }
+        void undo() override { install(after, before); }
         bool mergeWith(Command*) override { return false; }
         bool affectsStructure() const override { return false; }
         std::string describe() const override { return "Apply to Voxel Size"; }
         const char* typeName() const override { return "VoxelResizeCmd"; }
-        size_t memoryBytes() const override { return sizeof(*this) + before->size() + after->size(); }
+        size_t memoryBytes() const override { return sizeof(*this) + kept; }
 
     private:
-        void install(const std::shared_ptr<const std::vector<uint8_t>>& bytes) {
-            const std::shared_ptr<VoxelAsset> asset = VoxelAssets::fromBytes(path, bytes);
-            asset->dirty = true;
+        void install(const std::shared_ptr<VoxelAsset>& from, const std::shared_ptr<VoxelAsset>& to) {
+            // the file was read again under this step: that content is not what it changed
+            if (VoxelAssets::acquire(from->path) != from) return;
+            // the file holds what it held: this is no other program's change of it (#1632)
+            to->fileHash = from->fileHash;
+            to->dirty = true;
+            VoxelAssets::put(to);
             // every GameObject showing the file reads it again
             SceneProject* sceneProject = project->getScene(sceneId);
             if (std::shared_ptr<VoxelSystem> system = opsSystemOf(project, sceneId)) {
                 auto array = sceneProject->scene->getComponentArray<VoxelVolumeComponent>();
                 for (size_t i = 0; i < array->size(); i++) {
-                    if (array->getComponentFromIndex(i).volumeData.path == path) system->reloadVolume(array->getEntity(i));
+                    if (array->getComponentFromIndex(i).volumeData.path == from->path) system->reloadVolume(array->getEntity(i));
                 }
-                held = asset;
             }
             sceneProject->isModified = true;
+            // nothing draws it now: what its base or file gives back need not stay in memory
+            from->store->evictUnmodified(from->store->memory().hotBytes);
+            kept = static_cast<size_t>(from->store->memory().total());
         }
 
         Project* project;
         uint32_t sceneId;
-        std::string path;
-        std::shared_ptr<const std::vector<uint8_t>> before;
-        std::shared_ptr<const std::vector<uint8_t>> after;
-        // the file image stays the cached asset until the system takes it on its next update
-        std::shared_ptr<VoxelAsset> held;
+        std::shared_ptr<VoxelAsset> before;
+        std::shared_ptr<VoxelAsset> after;
+        size_t kept = 0;
     };
 
 }
@@ -212,7 +216,7 @@ bool editor::applyScaleToVoxelSize(Project* project, uint32_t sceneId, Entity ow
 
     CommandHistory* history = CommandHandle::get(sceneId);
     const size_t mark = history->mark();
-    history->addCommandNoMerge(new VoxelResizeCmd(project, sceneId, asset->path, encodeAsset(*asset), encodeAsset(*next)));
+    history->addCommandNoMerge(new VoxelResizeCmd(project, sceneId, asset, next));
     history->addCommandNoMerge(new PropertyCmd<Vector3>(project, sceneId, owner, ComponentType::Transform, "scale", Vector3(1.0f, 1.0f, 1.0f)));
     history->groupSince(mark, "Apply to Voxel Size");
     return true;

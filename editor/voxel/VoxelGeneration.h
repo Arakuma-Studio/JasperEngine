@@ -52,10 +52,11 @@ namespace jasperengine::editor {
         bool estimate = false;     // dry run
     };
 
-    // What one undo step holds (R71): the old base description and every slot it replaced
+    // What one undo step holds (R71): the base description before and after, and every slot it replaced
     struct VoxelGenerateUndo {
-        voxel::GeneratorDesc oldGenerator;
-        std::shared_ptr<const voxel::BaseSource> oldBase;
+        std::shared_ptr<VoxelAsset> asset;   // the content it generated into; one read again since is another
+        voxel::GeneratorDesc oldGenerator, newGenerator;
+        std::shared_ptr<const voxel::BaseSource> oldBase, newBase;
         std::vector<voxel::SlotChange> slots;
     };
 

@@ -38,6 +38,8 @@ namespace {
         const char* typeName() const override { return "VoxelGenerateCmd"; }
         size_t memoryBytes() const override { return sizeof(*this) + state.slots.size() * sizeof(voxel::SlotChange); }
 
+        const std::shared_ptr<VoxelAsset>& asset() const { return state.asset; }
+
     private:
         Scene* sceneOf() const {
             SceneProject* sceneProject = project->getScene(sceneId);
@@ -51,6 +53,11 @@ namespace {
         bool first = true;
     };
 
+}
+
+bool editor::isVoxelGenerateStepOf(const Command& command, const std::string& assetPath) {
+    const VoxelGenerateCmd* step = dynamic_cast<const VoxelGenerateCmd*>(&command);
+    return step && step->asset() && step->asset()->path == assetPath;
 }
 
 VoxelGenerationTask::~VoxelGenerationTask() {

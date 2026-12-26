@@ -192,6 +192,11 @@ std::shared_ptr<VoxelAsset> VoxelAssets::create(const std::string& path, const v
     return asset;
 }
 
+void VoxelAssets::put(const std::shared_ptr<VoxelAsset>& asset){
+    std::lock_guard<std::mutex> lock(assetMutex);
+    assetCache[asset->path] = asset;
+}
+
 void VoxelAssets::forget(const std::string& path){
     std::lock_guard<std::mutex> lock(assetMutex);
     assetCache.erase(path);

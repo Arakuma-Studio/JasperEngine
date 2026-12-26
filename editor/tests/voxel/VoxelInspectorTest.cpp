@@ -6,8 +6,11 @@
 
 #include "VoxelTestScene.h"
 
+#include "asset/EditedAssetFiles.h"
+
 #include "Catalog.h"
 #include "command/type/PropertyCmd.h"
+#include "command/type/VoxelEditCmd.h"
 #include "picking/ScenePicker.h"
 #include "voxel/VoxelSliceRender.h"
 #include "voxel/VoxelVolumeOps.h"
@@ -131,6 +134,70 @@ TEST_F(InspectorVoxels, UndoableFields) {
     ASSERT_NE(resized, nullptr);
     ASSERT_NE(resized->store, nullptr);
     EXPECT_FLOAT_EQ(resized->store->desc().voxelSize, sizeBefore);
+}
+
+// The steps made before Apply to Voxel Size and after it act on the volume again once undo is back at them
+TEST_F(InspectorVoxels, StepsAroundApplyToVoxelSizeUndoAndRedo) {
+    addVolume();
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    history->clear();
+    const auto content = [&]() {
+        system->update(0.0);
+        const std::shared_ptr<VoxelAsset> shown = system->getAsset(owner);
+        return shown && shown->store ? std::make_pair(voxel::contentHash(*shown->store), shown->store->desc().voxelSize) : std::make_pair(uint64_t(0), 0.0f);
+    };
+    const auto dig = [&](int index) { return history->addCommandNoMerge(new VoxelEditCmd(project.get(), sceneProject->id, owner, "Dig Sphere", edit(index))); };
+    std::vector<std::pair<uint64_t, float>> states{content()};
+    ASSERT_TRUE(dig(1));
+    states.push_back(content());
+    sceneProject->scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
+    std::string error;
+    ASSERT_TRUE(applyScaleToVoxelSize(project.get(), sceneProject->id, owner, &error)) << error;
+    states.push_back(content());
+    ASSERT_TRUE(dig(3));
+    states.push_back(content());
+    ASSERT_EQ(history->entries().size(), 3u);
+    ASSERT_NE(states[0], states[1]);
+    ASSERT_NE(states[2], states[3]);
+
+    for (size_t i = 3; i-- > 0;) {
+        ASSERT_TRUE(history->undo());
+        EXPECT_EQ(content(), states[i]) << "undone to state " << i;
+    }
+    for (size_t i = 1; i <= 3; i++) {
+        ASSERT_TRUE(history->redo());
+        EXPECT_EQ(content(), states[i]) << "redone to state " << i;
+    }
+}
+
+// The file still holds the old Voxel Size until the save: that is no other program's change
+TEST_F(InspectorVoxels, SaveAfterApplyToVoxelSizeAsksNothing) {
+    addVolume();
+    Scene* scene = sceneProject->scene;
+    ASSERT_TRUE(project->saveSceneNow(sceneProject->id));
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    const std::string before = jasperengine::test::TestTempDir::read(assetFile());
+    scene->getComponent<Transform>(owner).scale = Vector3(2.0f, 2.0f, 2.0f);
+    std::string error;
+    ASSERT_TRUE(applyScaleToVoxelSize(project.get(), sceneProject->id, owner, &error)) << error;
+    system->update(0.0);
+    EXPECT_TRUE(project->saveSceneNow(sceneProject->id));
+    EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
+    const std::string resized = jasperengine::test::TestTempDir::read(assetFile());
+    EXPECT_TRUE(resized != before);
+
+    ASSERT_TRUE(history->undo());
+    system->update(0.0);
+    EXPECT_TRUE(project->saveSceneNow(sceneProject->id));
+    EXPECT_TRUE(jasperengine::test::TestTempDir::read(assetFile()) == before);
+
+    // another program's change is asked about all the same
+    ASSERT_TRUE(history->redo());
+    system->update(0.0);
+    jasperengine::test::TestTempDir::write(assetFile(), resized);
+    EXPECT_FALSE(project->saveSceneNow(sceneProject->id));
+    EXPECT_EQ(EditedAssetFiles::get().waiting(), std::set<fs::path>{assetFile().lexically_normal()});
+    EditedAssetFiles::get().clear();
 }
 
 TEST_F(InspectorVoxels, MakeUnique) {
