@@ -920,6 +920,9 @@ Recorded while implementing (`terrain/t4-worlds`). The code is what holds; each 
 - **R23: Physics Placement builds one static body per fine chunk in its own Jolt world** (`TerrainWorldCollision::chunkSamplesNow`, the
   collider's sampling and bit depth), for the chunks each context region reaches, never the whole World; `JoltShapeBuilder::buildHeightFieldShape`
   still refuses a World.
+- **R28, D12: `generate_terrain` does not take a World.** A run makes or replaces a Terrain's maps on one `N x N` lattice, so
+  `TerrainGeneration::start` refuses a World (code `terrain-world`), for the tool, the Generate section and the Noise Graph
+  window alike. Generate on a Terrain and convert it. Generating into tiles is still to be done.
 - **R41: the panel opens from the Terrain World inspector's Open Terrain World Panel button and after Create,** not from Window. Its minimap has no camera frustum and no click-to-frame.
 - **R42: the overlay's LOD Level shows the main camera's cut** (the Scene view's camera in the editor, the game's in Play), recorded by render
   only while the overlay shows it, and Collision Chunks shows the World's collider, which exists while the scene simulates (Play); so

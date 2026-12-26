@@ -10,6 +10,9 @@
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
+#include "noise/NoiseGraphRuntime.h"
+#include "noise/TerrainGeneration.h"
+#include "noise/TerrainPresets.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
 #include "terrainworld/TerrainWorldEditor.h"
@@ -153,6 +156,38 @@ TEST_F(TerrainWorldImportJobTest, CancelLeavesFolderUntouched) {
     EXPECT_EQ(importFolderFiles(folder), before) << "the world's folder is untouched";
     std::error_code ec;
     EXPECT_TRUE(!fs::exists(stashRoot(), ec) || fs::is_empty(stashRoot(), ec)) << "the job's own tiles are gone";
+}
+
+// Generate Terrain makes or replaces a Terrain's one height map, which a World has not: it is refused before
+// anything is made (generate_terrain, the Generate section and the Noise Graph window all start here)
+TEST_F(TerrainWorldImportJobTest, GenerateIsRefusedOnAWorld) {
+    noise::registerNoiseKind();
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    const auto before = importFolderFiles(folder);
+    const size_t steps = history()->position();
+    for (const bool dryRun : {true, false}) {
+        SCOPED_TRACE(dryRun ? "dry run" : "write");
+        GenerationRequest request;
+        graph::LoadReport report;
+        request.graph = graph::load(TerrainPresets::json(TerrainPresets::list().front().id), report);
+        ASSERT_TRUE(report.ok) << report.error;
+        request.dryRun = dryRun;
+        bool called = false;
+        GenerationResult got;
+        const std::shared_ptr<TerrainGeneration::Run> run = TerrainGeneration::start(project.get(), scene->id, world, std::move(request), [&](const GenerationResult& result) {
+            got = result;
+            called = true;
+        });
+        EXPECT_EQ(run, nullptr);
+        ASSERT_TRUE(host.runUntil(called, 60));
+        EXPECT_FALSE(got.ok) << got.changed.size() << " map(s) changed";
+        EXPECT_EQ(got.errorCode, "terrain-world") << got.error;
+    }
+    EXPECT_TRUE(scene->scene->getComponent<TerrainComponent>(world).heightMap.empty()) << "a height map no World reads";
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(importFolderFiles(folder), before);
 }
 
 TEST_F(TerrainWorldImportJobTest, EditDuringTheJobRefusesTheSwap) {
