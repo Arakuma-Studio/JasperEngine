@@ -224,6 +224,11 @@ void RecorderWindow::show() {
         checkRow("Exit Play Mode", "##exitPlay", &current.exitPlayMode, "Stop Play when the recording ends");
         checkRow("Record on Play", "##recordOnPlay", &current.recordOnPlay, "Start recording whenever Play starts");
 
+        if (current.kind == recorder::Kind::ImageSequence) {
+            row("Format", "PNG: the Game view as it looks. EXR: its scene in linear half float, highlights kept, before exposure, "
+                          "tone mapping and post-processing, without overlay UI documents");
+            combo("##imageFormat", current.imageFormat, {{recorder::ImageFormat::Png, "PNG"}, {recorder::ImageFormat::Exr, "EXR (Linear, 16-bit Float)"}});
+        }
         if (current.kind == recorder::Kind::Movie) {
             row("Format");
             recorder::Format format = current.format;

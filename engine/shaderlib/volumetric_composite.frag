@@ -158,6 +158,9 @@ void upsample(int layer, vec4 size, vec2 cameraUV, float zFull, FarFog pixel, fl
 vec3 linearFromTarget(vec3 display){
     vec3 wanted = sRGBToLinear(max(display, vec3(0.0)));
     #ifdef USE_POST_COLOR
+        // (no LUT in this pass: the plain encoding, whose inverse is exact at any brightness)
+        if (POST_COLOR_BLOCK.postColor_params.w < 0.5)
+            return wanted;
         vec3 color = wanted;
         for (int i = 0; i < 4; i++)
             color = min(color * (wanted + 1e-4) / (sRGBToLinear(max(encodeOutput(color), vec3(0.0))) + 1e-4), vec3(64.0));

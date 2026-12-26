@@ -193,7 +193,7 @@ Design limits of this stack, each a trade for mobile cost:
   8-bit write (the scene image cannot hold highlights for a later curve), so transparent
   objects blend after the curve, in display values (as Godot's mobile renderer and Unreal's
   mobile LDR mode). Bloom reads that image too: a full-white surface above `bloom_threshold`
-  glows like a light.
+  glows like a light. For linear HDR frames of the scene, `record_game` `format: "exr"`.
 - UI. UI components the main camera draws are part of its image: the uber pass and
   `render_scale` reach them (as fixed resolution and custom passes always did); UI shaders
   never take the in-shader colour. HTML/CSS UI documents (UI Document) of the main camera's

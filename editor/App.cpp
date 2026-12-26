@@ -4306,6 +4306,15 @@ void editor::App::setupRecorder() {
         const SceneProject* scene = playScene();
         return scene ? scene->scene : nullptr;
     };
+    host.sceneToPlay = [this]() -> Scene* {
+        const SceneProject* scene = project.getSelectedScene();
+        return scene ? scene->scene : nullptr;
+    };
+    host.captureLinearScene = [](bool on) { RenderSystem::setFloatSceneCapture(on); };
+    host.linearScene = [](Scene& scene) {
+        RenderSystem& render = *scene.getSystem<RenderSystem>();
+        return recorder::LinearScene{render.getFloatSceneRefusal(), render.getFloatScene(), render.getFloatSceneLeftOut()};
+    };
     host.isEditScene = [this](Scene* scene) {
         for (const SceneProject& open : project.getScenes()) {
             if (open.scene == scene) return true;

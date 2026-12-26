@@ -55,8 +55,9 @@ namespace jasperengine{
         bool createFramebuffer(TextureType textureType, int width, int height, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV, bool shadowMap, FramebufferDepth depth,
                                ColorFormat colorFormat = ColorFormat::RGBA);
         // a multisampled colour + depth-stencil target, resolved into another target's colour
-        // at the end of each pass drawing into it (CameraRender::setMultisample)
-        bool createMultisampleFramebuffer(int width, int height, int samples);
+        // at the end of each pass drawing into it (CameraRender::setMultisample); halfFloat: an
+        // RGBA16F colour, where SystemRender::getFeatures().msaaRGBA16F
+        bool createMultisampleFramebuffer(int width, int height, int samples, bool halfFloat = false);
         int getMsaaSamples() const;
         // the highest sample count up to requested the device has for such a target (1: none)
         static int getMaxMsaaSamples(int requested);

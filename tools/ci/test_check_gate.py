@@ -630,6 +630,20 @@ class WorkflowEnvTest(unittest.TestCase):
             size += len(self.outputs.get(m.group(1), "")) if m else 9 if ref.endswith(".result") else 1024
         return size
 
+    def test_a_checkout_of_the_whole_tree_gives_up_on_a_stalled_download(self):
+        # 13 of about 2,400 jobs of 2026-12-25 and 26 sat 9 to 26 min in it. A partial fetch (filter, sparse) is small
+        # enough for its server to be silent longer than it sends, so it keeps git's default.
+        limits = re.search(r"env: &checkout-guard\n +GIT_HTTP_LOW_SPEED_LIMIT: (\d+)\n +GIT_HTTP_LOW_SPEED_TIME: (\d+)\n", self.text)
+        self.assertTrue(limits, "no checkout-guard")
+        self.assertTrue(all(int(v) > 0 for v in limits.groups()), "git needs both to be set")
+        whole = 0
+        for job, block in self.jobs.items():
+            for step in re.findall(r"^      - uses: actions/checkout@.*\n((?:        .*\n)*)", block, re.M):
+                if "filter:" not in step and "sparse-checkout:" not in step:
+                    whole += 1
+                    self.assertRegex(step, r"env: [&*]checkout-guard\n", f"{job}: the checkout has no checkout-guard")
+        self.assertGreater(whole, 10)
+
     def test_every_env_value_fits_one_environment_string(self):
         blocks = {"(workflow)": self.text[:self.text.index("\njobs:\n")], **self.jobs}
         checked = 0

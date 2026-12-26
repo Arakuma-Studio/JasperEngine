@@ -20,5 +20,6 @@ void main(){
     float revealage = clamp(accum.a, 0.0, 1.0);
     // no transparent layer here: revealage 1, coverage 0, the scene stays as it is
     vec3 average = accum.rgb / max(weight, 1e-5);
-    frag_color = vec4(clamp(average, vec3(0.0), vec3(1.0)), 1.0 - revealage);
+    // (an 8-bit target clips it at 1 itself; a float one keeps what is brighter)
+    frag_color = vec4(max(average, vec3(0.0)), 1.0 - revealage);
 }
