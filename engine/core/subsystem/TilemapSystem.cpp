@@ -558,8 +558,11 @@ void TilemapSystem::updateLayer(Entity entity, TilemapLayerComponent& layer, dou
             listed.needsBuild = false;
         }
         if (!individual && layer.gpuResidency == TilemapGpuResidency::Visible && entry.second->batch.isGpuCreated()){
-            if (listed.lastDrawn + 1 >= frame){
+            // drawn since the last update is in view too: the editor draws each visible scene in a
+            // frame of its own, so this one's last draw can be some frames old
+            if (listed.lastDrawn != entry.second->seenDrawn || listed.lastDrawn + 1 >= frame){
                 entry.second->unseenSeconds = 0.0f;
+                entry.second->seenDrawn = listed.lastDrawn;
             }else{
                 entry.second->unseenSeconds += (float)dt;
                 if (entry.second->unseenSeconds > kChunkResidencySeconds){
