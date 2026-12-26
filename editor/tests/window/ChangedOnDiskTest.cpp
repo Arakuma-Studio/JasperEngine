@@ -16,6 +16,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "Stream.h"
+#include "support/JobsTestUtil.h"
 #include "audio/AudioMixerDocument.h"
 #include "audio/AudioMixerIO.h"
 #include "buildprofile/BuildProfile.h"
@@ -26,13 +27,16 @@
 #include "command/type/UnlinkMaterialCmd.h"
 #include "component/MeshComponent.h"
 #include "input/InputActions.h"
+#include "io/watch/FileWatchService.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleEffectLibrary.h"
 #include "pixelart/Palette.h"
+#include "reload/HotReloadService.h"
 #include "tilemap/TileRules.h"
 #include "tilemap/TileRulesWindow.h"
 #include "tilemap/Tileset.h"
 #include "tilemap/TilesetEditorWindow.h"
+#include "util/AssetDatabase.h"
 #include "window/AudioMixerWindow.h"
 #include "window/InputActionsWindow.h"
 #include "window/InspectorWindow.h"
@@ -42,11 +46,14 @@
 
 #include "imgui.h"
 
+#include <chrono>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace jasperengine::editor {
     struct ChangedOnDiskTestAccess {
@@ -426,7 +433,7 @@ namespace {
             // (the Inspector draws the material's row before anybody edits it)
             EXPECT_TRUE(project->isMaterialFileLinked(scene->id, mesh, 0));
             shown(mesh).metallicFactor = metallic;
-            Access::materialEdited(*window, scene->id, mesh, "assets/stone.material");
+            Access::materialEdited(*window, scene->id, mesh, project->normalizeToProjectRelative(file).generic_string());
         }
         void edit(float metallic) { edit(entity, metallic); }
         Entity duplicated() {
@@ -542,6 +549,109 @@ TEST_F(LinkedMaterialOnDisk, AnEditAfterAnUndoneDeleteStaysOffTheirs) {
     edit(0.25f);
     Access::flush(*window, scene->id);
     expectTheirs(theirs, 0.125f);
+}
+
+// A .material another program just made: the editor puts its GUID in once the file has kept still for two
+// seconds (#1708). What was linked or shown before that is no edit of an older version
+namespace {
+
+    class MaterialWaitingForItsGuid : public LinkedMaterialOnDisk {
+    protected:
+        HotReloadService& reload = HotReloadService::get();
+        std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+        std::string guid;
+
+        void SetUp() override {
+            LinkedMaterialOnDisk::SetUp();
+            AssetDatabase::setSettling(AssetDatabase::SETTLE_TIME, [this]() { return now; });
+            reload.startWatching(*project);
+            ASSERT_TRUE(FileWatchService::get().isAttached());
+        }
+        void TearDown() override {
+            reload.stopWatching();
+            AssetDatabase::setSettling(std::chrono::milliseconds(0));
+            LinkedMaterialOnDisk::TearDown();
+        }
+
+        // what the editor's frames do with the changes they hear of
+        void hear() {
+            EXPECT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+            for (int i = 0; i < 10 && !reload.idle(); i++) {
+                testsupport::SingleBackgroundSlot{}.drain();
+                reload.update();
+            }
+            EXPECT_TRUE(reload.idle());
+        }
+        void arrivesAndIsLinked(const std::string& name) {
+            file = asset(name + ".material");
+            const std::string relative = project->normalizeToProjectRelative(file).generic_string();
+            dir.write(file, "name: " + name + "\nroughnessFactor: 0.5\n");
+            hear();
+            project->refreshAssetDatabase(true);
+            guid = project->getAssetDatabase().getGuid(relative);
+            ASSERT_FALSE(guid.empty());
+            ASSERT_EQ(dir.read(file).find("guid:"), std::string::npos) << "it waits";
+            shown() = Stream::decodeMaterial(DocumentFiles::read(file, DocumentKind::Material).root);
+            shown().name = relative;
+            project->linkMaterialFile(scene->id, entity, 0, relative);
+        }
+        void getsItsGuid() {
+            now += AssetDatabase::SETTLE_TIME;
+            project->refreshAssetDatabase(true);
+            ASSERT_NE(dir.read(file).find("guid: " + guid), std::string::npos);
+        }
+        void expectTheEditInTheFile() {
+            const Material written = Stream::decodeMaterial(DocumentFiles::read(file, DocumentKind::Material).root);
+            EXPECT_FLOAT_EQ(written.metallicFactor, 0.25f) << "the edit was lost";
+            EXPECT_FLOAT_EQ(written.roughnessFactor, 0.5f);
+            EXPECT_NE(dir.read(file).find("guid: " + guid), std::string::npos) << dir.read(file);
+            EXPECT_EQ(project->getAssetDatabase().getGuid(project->normalizeToProjectRelative(file)), guid);
+        }
+    };
+
+}
+
+TEST_F(MaterialWaitingForItsGuid, AnEditOfItIsWritten) {
+    const std::function<void()> theGuid = [this]() { getsItsGuid(); };
+    const std::function<void()> theReload = [this]() { hear(); };
+    const std::function<void()> theEdit = [this]() { edit(0.25f); };
+    const std::function<void()> theWrite = [this]() { Access::flush(*window, scene->id); };
+    const std::vector<std::pair<std::string, std::vector<std::function<void()>>>> orders = {
+        {"made_after", {theGuid, theReload, theEdit, theWrite}},
+        {"made_before_the_reload", {theGuid, theEdit, theReload, theWrite}},
+        {"held_meanwhile", {theEdit, theGuid, theReload, theWrite}},
+        {"written_before_the_reload", {theEdit, theGuid, theWrite, theReload}},
+    };
+    for (const auto& [name, steps] : orders) {
+        SCOPED_TRACE(name);
+        ASSERT_NO_FATAL_FAILURE(arrivesAndIsLinked(name));
+        for (const std::function<void()>& step : steps) ASSERT_NO_FATAL_FAILURE(step());
+        hear();
+        expectTheEditInTheFile();
+        EXPECT_FLOAT_EQ(shown().metallicFactor, 0.25f);
+    }
+}
+
+TEST_F(MaterialWaitingForItsGuid, AnEditInItsOwnInspectorIsWritten) {
+    ASSERT_NO_FATAL_FAILURE(arrivesAndIsLinked("inspected"));
+    Access::inspect(*window, file);
+    ASSERT_NO_FATAL_FAILURE(getsItsGuid());
+    hear();
+    Access::editInspected(*window, 0.25f);
+    hear();
+    expectTheEditInTheFile();
+}
+
+// (the GUID is the only thing an edit goes over)
+TEST_F(MaterialWaitingForItsGuid, AnotherProgramsChangeAfterTheGuidStays) {
+    ASSERT_NO_FATAL_FAILURE(arrivesAndIsLinked("theirs"));
+    edit(0.25f);
+    ASSERT_NO_FATAL_FAILURE(getsItsGuid());
+    const std::string theirs = dir.read(file) + "alphaCutoff: 0.75\n";
+    dir.write(file, theirs);
+    Access::flush(*window, scene->id);
+    EXPECT_EQ(dir.read(file), theirs);
+    EXPECT_FLOAT_EQ(shown().alphaCutoff, 0.75f) << "the mesh shows the file";
 }
 
 }  // namespace ChangedOnDiskTest_cpp

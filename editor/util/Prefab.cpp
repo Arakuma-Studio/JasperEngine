@@ -191,6 +191,18 @@ Prefab::FileHeader Prefab::readHeader(const YAML::Node& node) {
 
 namespace {
 
+    // A version 1 file of one GameObject is that GameObject: without the lines that identify the file, which
+    // its next save would write into the GameObject as keys nobody knows (or not, if the file had none yet)
+    YAML::Node prefabObjectsOf(const YAML::Node& node) {
+        if (!node || !node.IsMap() || node["members"]) return node;
+        YAML::Node objects(YAML::NodeType::Map);
+        for (const auto& entry : node) {
+            const std::string key = entry.first.IsScalar() ? entry.first.Scalar() : std::string();
+            if (key != "guid" && key != "formerGuids" && key != "labels") objects[entry.first] = entry.second;
+        }
+        return objects;
+    }
+
     // Every entity node of a prefab file: the members and their children
     template<typename Fn>
     void forEachPrefabNode(const YAML::Node& node, Fn&& fn) {
@@ -230,7 +242,7 @@ Prefab::FileHeader Prefab::loadRegistry(const YAML::Node& node, const std::strin
 
     // the file holds no world values: computed once the registry is complete
     WorldTransformScope worldTransforms(registry.get());
-    Stream::decodeEntitySelection(node, registry.get(), &registryEntities);
+    Stream::decodeEntitySelection(prefabObjectsOf(node), registry.get(), &registryEntities);
     // the header keys this editor does not know go back into the file on save
     StreamLoad::preserveRootKeys(registry.get(), NULL_ENTITY, node, RootKind::PrefabHeader);
 

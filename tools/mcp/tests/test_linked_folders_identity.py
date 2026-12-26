@@ -217,8 +217,7 @@ async def test_a_link_to_a_project_folder_is_one_asset_under_two_names(ed: Edito
         shutil.copy(root / "d2/tile.png", root / "d2-link/tile2.png")
         shutil.copy(root / "d2/tile.png.meta", root / "d2-link/tile2.png.meta")
         await pickup(ed)
-        copied = guid_line(root / "d2/Copy.prefab")
-        ed.check(copied and copied != prefab_guid, f"the copy has a GUID of its own: {copied}")
+        copied = await ed.written_guid(root / "d2/Copy.prefab", copy_of=prefab_guid)
         ed.check_eq(guid_line(root / "d2/Barrel.prefab"), prefab_guid, "the original keeps its GUID")
         ed.check_eq(await asset(ed, "assets/d2/Copy.prefab"), (copied, "assets/d2/Copy.prefab"), "the database has the copy's")
         ed.check(meta_guid(root / "d2/tile2.png") != tile_guid, "the copy of a texture and its meta too")
@@ -265,8 +264,7 @@ async def test_file_links_and_hard_links_are_the_same_file(ed: Editor):
             else:
                 await pickup(ed)
             ed.check_eq(files(root, ["Keg.prefab"]), prefab_file, f"{when}: the prefab's file is not rewritten")
-            copied = guid_line(root / "KegCopy.prefab")
-            ed.check(copied and copied != prefab_guid, f"{when}: the copy has a GUID of its own: {copied}")
+            copied = await ed.written_guid(root / "KegCopy.prefab", copy_of=prefab_guid)
             for name in ("Keg.prefab", "KegSym.prefab", "KegHard.prefab"):
                 ed.check_eq(await asset(ed, f"assets/d3/{name}"), (prefab_guid, "assets/d3/Keg.prefab"), f"{when}: {name} names the prefab")
             ed.check_eq(await asset(ed, "assets/d3/KegCopy.prefab"), (copied, "assets/d3/KegCopy.prefab"), f"{when}: the copy is its own asset")

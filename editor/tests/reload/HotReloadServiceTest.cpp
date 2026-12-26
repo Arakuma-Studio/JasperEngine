@@ -15,6 +15,8 @@
 
 #include "Project.h"
 #include "Scene.h"
+#include "animation/AnimationClipDocument.h"
+#include "animation/AnimatorAssetDocument.h"
 #include "animation/ClipBinding.h"
 #include "asset/AssetFileWrite.h"
 #include "command/CommandHandle.h"
@@ -58,7 +60,10 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor {
 
@@ -552,6 +557,72 @@ TEST_F(HotReloadServiceTests, EditorWritesAndDeletesReachAnOpenGraph) {
     EXPECT_FALSE(fs::exists(file)) << "never written back";
     GraphDocument::closeAll();
     graph::GraphRegistry::get().unregisterKind("reload_test");
+}
+
+// A document opened while its new file waits for its GUID (#1708) hears of the GUID through the reload: the
+// next edit is on the file as it is
+TEST_F(HotReloadServiceTests, AGuidWrittenLaterReachesTheOpenDocuments) {
+    dialogue::registerDialogueKind();
+    std::chrono::steady_clock::time_point now{std::chrono::hours(1)};
+    AssetDatabase::setSettling(AssetDatabase::SETTLE_TIME, [&now]() { return now; });
+    struct Settled {
+        HotReloadService& service;
+        ~Settled() {
+            service.stopWatching();
+            AssetDatabase::setSettling(std::chrono::milliseconds(0));
+            GraphDocument::closeAll();
+        }
+    } settled{service};
+    service.startWatching(project);
+    ASSERT_TRUE(FileWatchService::get().isAttached());
+
+    const fs::path assets = project.getAssetsPath();
+    ClipData newClip;
+    newClip.frameRate = 30.0f;
+    anim::ControllerDef newController;
+    newController.layers.resize(1);
+    newController.layers[0].name = "Base Layer";
+    hotReloadServiceWriteText(assets / "walk.anim", AnimationClipDocument::fileText(newClip));
+    hotReloadServiceWriteText(assets / "hero.controller", AnimatorAssetDocument::textOf(newController));
+    hotReloadServiceWriteText(assets / "talk.dialogue", R"({"formatVersion": 1, "kind": "dialogue", "kindVersion": 1, "nextId": 2, "nodes": [)"
+                              R"({"id": "n1", "type": "entry", "position": [0, 0], "params": {"name": "start"}}], "edges": []})");
+    const std::vector<std::string> files = {"assets/walk.anim", "assets/hero.controller", "assets/talk.dialogue"};
+    auto text = [&](const std::string& file) {
+        std::ifstream in(project.getProjectPath() / file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    std::map<std::string, std::string> guids;
+    project.refreshAssetDatabase(true);
+    for (const std::string& file : files) {
+        guids[file] = project.getAssetDatabase().getGuid(file);
+        ASSERT_FALSE(guids[file].empty()) << file;
+        ASSERT_EQ(text(file).find(guids[file]), std::string::npos) << file << " waits";
+    }
+    std::string error;
+    const std::shared_ptr<AnimationClipDocument> clip = AnimationClipDocument::open(&project, files[0], &error);
+    ASSERT_TRUE(clip) << error;
+    const std::shared_ptr<AnimatorAssetDocument> controller = AnimatorAssetDocument::open(&project, files[1], &error);
+    ASSERT_TRUE(controller) << error;
+    const std::shared_ptr<GraphDocument> graph = GraphDocument::open(&project, files[2], &error);
+    ASSERT_TRUE(graph) << error;
+
+    now += AssetDatabase::SETTLE_TIME;
+    project.refreshAssetDatabase(true);
+    for (const std::string& file : files) ASSERT_NE(text(file).find(guids[file]), std::string::npos) << file;
+    ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
+    settle();
+
+    ClipData clipEdit = clip->data();
+    clipEdit.frameRate = 12.0f;
+    EXPECT_TRUE(clip->commit(clipEdit, "Frame Rate", "", &error)) << error;
+    anim::ControllerDef controllerEdit = controller->controller();
+    controllerEdit.layers[0].name = "Edited Layer";
+    EXPECT_TRUE(controller->commit(controllerEdit, "Rename Layer", "", &error)) << error;
+    EXPECT_TRUE(graph->apply({{"moveNodes", {{"positions", {{"n1", {77, 5}}}}}}}, "", &error)) << error;
+    for (const std::string& file : files) EXPECT_NE(text(file).find(guids[file]), std::string::npos) << file << " keeps its GUID";
+    EXPECT_FLOAT_EQ(clip->data().frameRate, 12.0f);
+    EXPECT_NE(text(files[1]).find("Edited Layer"), std::string::npos);
+    EXPECT_NE(text(files[2]).find("77"), std::string::npos);
 }
 
 // VFX AC43: another program's write of a .vfx reloads its open document; the document's listeners

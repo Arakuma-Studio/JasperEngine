@@ -378,6 +378,44 @@ async def test_unsaved_path_follows_the_file(ed: Editor):
     ed.check((ed.project / "assets/textures/rock.png").exists(), "the move was not undone")
 
 
+async def test_a_file_seen_while_it_is_written_keeps_its_writers_bytes(ed: Editor):
+    """Another program holds the file open: what the editor sees of it is a whole document already"""
+    own = "5eed5eed5eed5eed5eed5eed5eed5eed"
+    head, rest = "name: Slow\nmetallicFactor: 0.25\n", f"roughnessFactor: 0.75\nguid: {own}\n"
+    slow = ed.project / "materials" / "Slow.material"
+    plain = ed.project / "materials" / "Plain.material"
+    with open(slow, "w", newline="") as out:
+        out.write(head)
+        out.flush()
+        await ed.call("sync_files")
+        made = await ed.call("resolve_asset", asset="materials/Slow.material")
+        assert made["guid"], made
+        assert slow.read_text() == head, "written over while its writer has it open"
+        out.write(rest)
+    assert slow.read_text() == head + rest, slow.read_text()
+    found = await ed.call("resolve_asset", asset="materials/Slow.material")
+    assert found["guid"] == own, (made, found)
+    # one without a GUID answers at once too, and gets it without another change
+    plain.write_text("name: Plain\n")
+    await ed.call("sync_files")
+    guid = (await ed.call("resolve_asset", asset="materials/Plain.material"))["guid"]
+    assert guid, "no GUID yet"
+    # copies made meanwhile, alone and with their folder, are the steps' own, GUID and all: the undo asks nothing
+    copies = {"materials/Plain.material": "materials/Copied.material", "materials": "materials_copied"}
+    for source, target in copies.items():
+        await ed.call("move_asset", path=source, to=target, copy=True)
+    await ed.written_guid(plain)
+    assert plain.read_text() == f"guid: {guid}\nname: Plain\n"
+    for copy in ("materials/Copied.material", "materials_copied/Plain.material"):
+        copied = (ed.project / copy).read_text()
+        assert copied.startswith("guid: ") and copied.endswith("name: Plain\n") and guid not in copied, (copy, copied)
+    for target in reversed(copies.values()):
+        await ed.call("undo", scope="project")
+        assert not (ed.project / target).exists(), target
+    assert plain.exists()
+    assert slow.read_text() == head + rest
+
+
 async def test_a_folder_deleted_file_by_file_leaves_no_meta(ed: Editor):
     """A folder deleted file by file, a meta before its file (a file manager, rm -rf): the editor does
     not write that meta again in between, so the folder goes. A meta deleted alone comes back with its

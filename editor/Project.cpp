@@ -132,6 +132,7 @@
 #include <unordered_set>
 #include <algorithm>
 #include <unordered_map>
+#include <utility>
 #include <limits>
 #include <random>
 #include <thread>
@@ -1463,7 +1464,15 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             ++it;
             continue;
         }
-        if (inFile) it->second.fileSha1 = version;
+        if (inFile) {
+            const std::string shown = std::exchange(it->second.fileSha1, version);
+            // only the editor's own lines are new (its GUID): the submesh shows the file already, or an
+            // edit made on it that is not written yet
+            if (shown != version && assetio::madeByOwnWrites(version, shown)) {
+                ++it;
+                continue;
+            }
+        }
         // a Sprite or Tilemap keeps its own texture (#978)
         Material applied = updatedMaterial;
         MeshSystem::keepRendererTexture(sceneProject->scene, keyEntity, mesh->submeshes[keySubmeshIndex].material, applied);

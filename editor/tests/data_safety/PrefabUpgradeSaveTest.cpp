@@ -22,7 +22,9 @@
 #include "command/type/PropertyCmd.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
+#include "organisation/AssetLabels.h"
 #include "reload/HotReloadService.h"
+#include "util/AssetDatabase.h"
 #include "util/Prefab.h"
 
 #include "yaml-cpp/yaml.h"
@@ -351,6 +353,47 @@ TEST_F(PrefabFileBeingWritten, AFileWithoutGameObjectsIsNotAnOldPrefab) {
 }
 
 // A scene opened while the file holds only its first lines: a Missing Prefab, back with the rest
+// The file of a version 1 prefab is its GameObject: read before or after the editor put the GUID in, a save
+// writes the same one (#1708)
+TEST(PrefabUpgradeSave, AVersion1FilesIdentityIsNotItsGameObjects) {
+    const std::string object = "type: Entity\nentity: 1050\nname: Gem\nkept: 1\ncomponents:\n  transform:\n    position: [1, 2, 3]\n";
+    const auto saved = [](const std::string& file) {
+        Prefab prefab;
+        prefab.loadRegistry(YAML::Load(file));
+        return YAML::Dump(Stream::encodeEntity(1050, prefab.registry.get()));
+    };
+    const std::string without = saved(object);
+    EXPECT_NE(without.find("kept: 1"), std::string::npos) << "a key nobody knows stays: " << without;
+    EXPECT_EQ(saved("guid: 0123456789abcdef0123456789abcdef\nformerGuids: [fedcba9876543210fedcba9876543210]\nlabels: [Props]\n" + object), without);
+    // one saved into it by an earlier editor stays, as any key nobody knows
+    const std::string stray = "guid: 0123456789abcdef0123456789abcdef";
+    EXPECT_NE(saved("type: Prefab\nversion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Prefab)) +
+                    "\nnextEntity: 1051\nroot: 1050\nmembers:\n  - type: Entity\n    entity: 1050\n    name: Gem\n    " + stray + "\n").find(stray),
+              std::string::npos);
+}
+
+// ... and the upgraded file has it in its header
+TEST_F(PrefabFileBeingWritten, AVersion1FilesIdentityStaysTheFiles) {
+    const std::string guid = project->getAssetDatabase().getGuid(ENEMY);
+    const std::string former = "fedcba9876543210fedcba9876543210";
+    project->getAssetLabels().waitUntilReady();
+    dir.write(ENEMY, "guid: " + guid + "\nformerGuids: [" + former + "]\nlabels: [Props]\n"
+                     "type: Entity\nentity: 1050\nname: Gem\ncomponents:\n  transform:\n    position: [1, 2, 3]\n");
+    project->refreshAssetDatabase(true);
+    open();
+    std::string error;
+    ASSERT_TRUE(project->saveSceneNow(project->findSceneByPath(MAIN), {}, &error)) << error;
+    ASSERT_EQ(fileVersion(abs(ENEMY)), StreamMigrations::currentVersion(DocumentKind::Prefab));
+    const YAML::Node file = YAML::Load(text(ENEMY));
+    EXPECT_EQ(file["guid"].as<std::string>(""), guid);
+    ASSERT_TRUE(file["formerGuids"] && file["labels"]) << text(ENEMY);
+    EXPECT_EQ(file["formerGuids"][0].as<std::string>(""), former);
+    EXPECT_EQ(file["labels"][0].as<std::string>(""), "Props");
+    const YAML::Node object = file["members"][0]["children"][0];
+    ASSERT_EQ(object["name"].as<std::string>(""), "Gem") << text(ENEMY);
+    EXPECT_FALSE(object["guid"] || object["formerGuids"] || object["labels"]) << text(ENEMY);
+}
+
 TEST_F(PrefabFileBeingWritten, ASceneOpenedOnAFilesFirstLinesGetsItsInstancesWithTheRest) {
     const std::vector<std::string> before = open();
     ASSERT_NO_FATAL_FAILURE(close());

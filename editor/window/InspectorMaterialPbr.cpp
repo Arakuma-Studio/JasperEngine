@@ -18,6 +18,7 @@
 
 #include "Backend.h"
 #include "DocumentFile.h"
+#include "asset/AssetFileWrite.h"
 #include "EditorHost.h"
 #include "Out.h"
 #include "Catalog.h"
@@ -160,6 +161,7 @@ void editor::InspectorWindow::readMaterialAsset(const std::filesystem::path& ass
     view.path = asset;
     view.time = std::filesystem::last_write_time(asset, ec);
     view.size = std::filesystem::file_size(asset, ec);
+    view.fileSha1 = DocumentFiles::fileSha1(asset);
     view.error.clear();
     try {
         Material material = Stream::decodeMaterial(DocumentFiles::read(asset, DocumentKind::Material).root);
@@ -188,7 +190,8 @@ void editor::InspectorWindow::writeMaterialAsset(){
         std::error_code timeError, sizeError;
         const std::filesystem::file_time_type time = std::filesystem::last_write_time(view.path, timeError);
         const std::uintmax_t size = std::filesystem::file_size(view.path, sizeError);
-        if (timeError || sizeError || time != view.time || size != view.size) {
+        if (timeError || sizeError ||
+            ((time != view.time || size != view.size) && !assetio::madeByOwnWrites(DocumentFiles::fileSha1(view.path), view.fileSha1))) {
             editor::Out::warning("%s changed on disk during this edit: the edit was not written", view.path.filename().string().c_str());
             keepFile();
             return;
@@ -215,6 +218,7 @@ void editor::InspectorWindow::writeMaterialAsset(){
         std::error_code ec;
         view.time = std::filesystem::last_write_time(view.path, ec);
         view.size = std::filesystem::file_size(view.path, ec);
+        view.fileSha1 = DocumentFiles::fileSha1(view.path);
     } else {
         keepFile();
     }

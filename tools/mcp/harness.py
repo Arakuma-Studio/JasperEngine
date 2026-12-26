@@ -1478,6 +1478,17 @@ class Editor:
         finally:
             worker.join()
 
+    async def written_guid(self, file: Path, copy_of: str | None = None) -> str:
+        """The GUID in an asset's own file (a material, prefab, scene or clip another program wrote). The
+        editor puts it there once the file kept still for a moment. `copy_of`: the GUID a copy came with"""
+        deadline = time.monotonic() + 30
+        while True:
+            found = re.search(r'^(?:guid: *|\s*"guid"\s*:\s*")([0-9a-f]{32})', file.read_text(), re.MULTILINE)
+            if found and found[1] != copy_of:
+                return found[1]
+            self.check(time.monotonic() < deadline, f"no GUID of its own in {file} after 30 s: {file.read_text()[:200]}")
+            await self.call("wait", frames=5)
+
     async def wait_for_stderr(self, ready):
         """Check the whole log after each change. Arm before reading to catch a concurrent write."""
         while True:

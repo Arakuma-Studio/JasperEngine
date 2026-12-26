@@ -3817,9 +3817,14 @@ namespace jasperengine::editor{
         // Assets moved, copied, deleted or edited outside the editor (S04 refresh: moves keep
         // their GUIDs and record redirects, orphan metas are adopted). Called every frame: it
         // applies the walk the file watcher's last changes started (applyFileChanges), and
-        // starts none of its own (no poll). `force` (Assets > Refresh, a tool answering from
+        // starts none of its own (no poll) but the one that writes the GUID into a new file that
+        // kept still since (AssetDatabase::identitiesDue). `force` (Assets > Refresh, a tool answering from
         // the database) looks at the disk now. Does nothing while a scene plays.
         void refreshAssetDatabase(bool force = false);
+        // Waits, `limit` at most, until every file the database chose a GUID for kept still for long
+        // enough and holds it (AssetDatabase::SETTLE_TIME). For the moments that hand the files on: the
+        // end of a session, a commit. Returns those still being written; does not wait while a scene plays
+        std::vector<std::string> settleAssetIdentities(std::chrono::milliseconds limit);
         // Every editor loop iteration: starts or applies the walk the watcher asked for
         void updateAssetScan() { refreshAssetDatabase(false); }
         // Files added, removed, renamed or edited on disk by another program (the file
