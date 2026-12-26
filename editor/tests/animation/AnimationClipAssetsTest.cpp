@@ -1070,6 +1070,10 @@ TEST_F(AnimationClipAssets, ACommitNeverOverwritesAnUnseenOutsideEdit) {
     EXPECT_EQ(history()->position(), steps + 1);
     ASSERT_TRUE(history()->undo());
     EXPECT_EQ(document->data().tracks.size(), 2u) << "the outside edit survives the undo";
+    // the drag's own undo would take their track away: the user is asked first (#1640)
+    EXPECT_FALSE(history()->undo());
+    EXPECT_EQ(document->data().tracks.size(), 2u);
+    const CommandHistory::AnsweredScope overwrite({CommandHistory::lastChangedFiles().steps, false});
     ASSERT_TRUE(history()->undo());
     EXPECT_FLOAT_EQ(lastKeyY(document->data()), 1.0f);
 }

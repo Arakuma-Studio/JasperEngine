@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "AppSettings.h"
+#include "command/UndoPrompt.h"
 #include "command/UndoTimeline.h"
 #include "widget/CanvasNavigation.h"
 #include "pixelart/draw/SpriteDocCache.h"
@@ -927,7 +928,7 @@ void SpritePreviewWindow::drawAgentEditLine() {
     ImGui::BeginDisabled(!onTop);
     if (ImGui::SmallButton("Undo##agentEdit")) {
         std::string why;
-        if (!UndoTimeline::undo(sceneId, &why)) setStatus(why, true);
+        if (!UndoPrompt::undo(sceneId, &why)) setStatus(why, true);
     }
     ImGui::EndDisabled();
     UIProbe::item("spritePreview.agentEdit.undo");

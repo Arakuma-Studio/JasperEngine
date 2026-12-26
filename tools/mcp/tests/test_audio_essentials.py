@@ -202,10 +202,14 @@ async def test_import_sound_essentials_command(ed: Editor):
     ed.check_eq(len(list(folder.rglob("*.ogg.meta"))), 40, "40 metas")
     # again: skipped
     first = folder / "ui/tick.ogg"
-    first.write_bytes(first.read_bytes() + b"\0")
+    clip = first.read_bytes()
+    first.write_bytes(clip + b"\0")
     await ed.call("run_command", id="assets.importSoundEssentials")
     await ed.call("editor_status")
     ed.check(first.read_bytes().endswith(b"\0"), "a different file is left alone")
+    await ed.check_error("undo", {"scope": "project"}, contains="tick.ogg")
+    ed.check_eq(len(list(folder.rglob("*.ogg"))), 40, "an undo that would lose that change removes nothing")
+    first.write_bytes(clip)
     await ed.call("undo", scope="project")
     ed.check_eq(len(list(folder.rglob("*.ogg"))), 0, "one undo removes the 40")
 

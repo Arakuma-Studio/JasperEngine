@@ -52,9 +52,32 @@ namespace {
         return scene ? scene->getPlayStartId() : 0;
     }
 
-    std::string refusal(const char* fallback){
+    std::string refusal(const editor::CommandHistory& history, const char* fallback){
         const std::string& why = editor::CommandHistory::lastBusyRefusal();
-        return why.empty() ? std::string(fallback) : "Busy: " + why;
+        if (!why.empty()) return "Busy: " + why;
+        return editor::CommandHistory::lastChangedFiles() ? history.lastRefusal() : std::string(fallback);
+    }
+
+    // The steps linked to `first` that go with it, first to last: whether a file of any of them changed
+    // on disk is one question, asked before the first is taken
+    std::vector<const editor::UndoEntry*> linkedSteps(const editor::UndoEntry& first, bool undoing){
+        std::vector<const editor::UndoEntry*> steps;
+        if (first.info.linkId == 0) return {&first};
+        for (editor::CommandHistory* history : editor::CommandHistory::all()){
+            const std::vector<const editor::UndoEntry*> list = history->entries();
+            // (its next one: the end of what it applied, or the start of what it can redo)
+            const editor::UndoEntry* next = undoing ? history->top() : history->nextRedo();
+            size_t at = static_cast<size_t>(std::find(list.begin(), list.end(), next) - list.begin());
+            while (at < list.size() && list[at]->info.linkId == first.info.linkId){
+                steps.push_back(list[at]);
+                if (undoing && at == 0) break;
+                at += undoing ? size_t(-1) : size_t(1);
+            }
+        }
+        std::sort(steps.begin(), steps.end(), [undoing](const editor::UndoEntry* a, const editor::UndoEntry* b){
+            return undoing ? a->info.id > b->info.id : a->info.id < b->info.id;
+        });
+        return steps;
     }
 
     // Undoes the newest applied step of each history holding `linkId` on top, newest first;
@@ -221,8 +244,8 @@ bool editor::UndoTimeline::undo(uint32_t sceneId, std::string* why, std::vector<
     }
     const uint64_t linkId = next.entry->info.linkId;
     Step step{next.entry->info.id, next.entry->name(), next.project, next.sceneId};
-    if (!next.history->undo()){
-        if (why) *why = refusal("The step could not be undone.");
+    if ((linkId != 0 && next.history->changedFilesRefuse(linkedSteps(*next.entry, true), true)) || !next.history->undo()){
+        if (why) *why = refusal(*next.history, "The step could not be undone.");
         return false;
     }
     if (steps) steps->push_back(step);
@@ -253,8 +276,8 @@ bool editor::UndoTimeline::redo(uint32_t sceneId, std::string* why, std::vector<
     }
     const uint64_t linkId = next.entry->info.linkId;
     Step step{next.entry->info.id, next.entry->name(), next.project, next.sceneId};
-    if (!next.history->redo()){
-        if (why) *why = refusal("The step could not be redone.");
+    if ((linkId != 0 && next.history->changedFilesRefuse(linkedSteps(*next.entry, false), false)) || !next.history->redo()){
+        if (why) *why = refusal(*next.history, "The step could not be redone.");
         return false;
     }
     if (steps) steps->push_back(step);

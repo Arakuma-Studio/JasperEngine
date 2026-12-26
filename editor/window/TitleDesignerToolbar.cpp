@@ -18,6 +18,7 @@
 #include "titleart/TitleArtSettings.h"
 #include "titleart/TitleArtSettingsCmd.h"
 #include "command/CommandHistory.h"
+#include "command/UndoPrompt.h"
 #include "command/UndoTimeline.h"
 #include "titleart/TitlePreviewQueue.h"
 #include "titleart/designer/TitleCanvasView.h"
@@ -443,7 +444,7 @@ void TitleDesignerWindow::drawStatusBar() {
             ImGui::SameLine();
             if (ImGui::SmallButton("Undo###chipundo")) {
                 std::string why;
-                if (!UndoTimeline::undo(project->getSelectedSceneId(), &why)) reportError(why);
+                if (!UndoPrompt::undo(project->getSelectedSceneId(), &why)) reportError(why);
                 chipText.clear();
             }
         }

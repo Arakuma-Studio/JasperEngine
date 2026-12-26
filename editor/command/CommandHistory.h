@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -291,6 +292,49 @@ namespace jasperengine::editor{
         // `id` has been applied. False when the id is not here or a step was refused.
         bool undoTo(uint64_t id);
         bool redoTo(uint64_t id);
+        // An undo() or redo() is refused too while a file the step writes whole is another program's
+        // version (Command::stepFiles): which step, or linked steps, and which files. No step when the
+        // last one, of any history, was not refused for that.
+        struct ChangedFiles{
+            std::vector<uint64_t> steps;
+            std::string name;                           // the first step's
+            bool undoing = true;
+            std::vector<std::filesystem::path> files;   // absolute
+
+            explicit operator bool() const { return !steps.empty(); }
+        };
+        static const ChangedFiles& lastChangedFiles();
+        // The same question for steps taken together (UndoTimeline: linked ones), in the order they are
+        // taken: true, with nothing changed and lastRefusal() set, when this undo or redo must not go on
+        bool changedFilesRefuse(const std::vector<const UndoEntry*>& steps, bool undoing);
+        // A file's name for messages (Project: relative to it); its path unless set
+        static std::function<std::string(const std::filesystem::path&)> fileName;
+        // The user answered for the files of these steps (UndoPrompt): write over what they hold, or leave
+        // them as they are and take the rest of each step (Command::LeaveFiles)
+        struct Answered{
+            std::vector<uint64_t> steps;
+            bool leaveFiles = false;
+        };
+        class AnsweredScope{
+        private:
+            Answered previous;
+
+        public:
+            explicit AnsweredScope(Answered answer);
+            ~AnsweredScope();
+            AnsweredScope(const AnsweredScope&) = delete;
+            AnsweredScope& operator=(const AnsweredScope&) = delete;
+        };
+
+        // While it lives, a refusal for changed files is not said in the Console: the user is asked
+        class QuietChangedFiles{
+        public:
+            QuietChangedFiles();
+            ~QuietChangedFiles();
+            QuietChangedFiles(const QuietChangedFiles&) = delete;
+            QuietChangedFiles& operator=(const QuietChangedFiles&) = delete;
+        };
+
         // Why the last undo() / redo() was refused by its step (Command::undoRefusal / redoRefusal);
         // "" when that call was not refused or the step gave no reason (a child scene cycle)
         const std::string& lastRefusal() const { return refusal; }

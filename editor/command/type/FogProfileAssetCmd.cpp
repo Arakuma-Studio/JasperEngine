@@ -135,6 +135,12 @@ std::vector<editor::Command::Touched> editor::FogProfileAssetCmd::touchedPaths(b
     return out;
 }
 
+std::vector<editor::StepFile> editor::FogProfileAssetCmd::stepFiles(bool undo) const {
+    // (no text: the step made the file)
+    const auto old = stepText(before, !before.empty());
+    return {{file(), undo ? stepText(after) : old, undo ? old : stepText(after)}};
+}
+
 std::string editor::FogProfileAssetCmd::describe() const {
     return (before.empty() ? "Create Fog Profile " : "Edit Fog Profile ") + CommandNames::file(path);
 }

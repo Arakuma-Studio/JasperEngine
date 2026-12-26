@@ -42,9 +42,9 @@ namespace jasperengine::editor {
 
         bool execute() override {
             for (size_t i = 0; i < commands.size(); ++i) {
-                if (!commands[i]->execute()){
+                if (!commands[i]->isLeft() && !commands[i]->execute()){
                     while (i > 0) {
-                        commands[--i]->undo();
+                        if (!commands[--i]->isLeft()) commands[i]->undo();
                     }
                     return false;
                 }
@@ -54,6 +54,7 @@ namespace jasperengine::editor {
 
         void undo() override {
             for (auto it = commands.rbegin(); it != commands.rend(); ++it) {
+                if ((*it)->isLeft()) continue;
                 (*it)->undo();
                 const std::string problem = (*it)->takeUndoProblem();
                 if (!problem.empty()) undoProblem += (undoProblem.empty() ? "" : "; ") + problem;
@@ -183,6 +184,21 @@ namespace jasperengine::editor {
                 std::vector<Touched> some = cmd->touchedPaths(undo);
                 all.insert(all.end(), some.begin(), some.end());
             }
+            return all;
+        }
+
+        std::vector<StepFile> stepFiles(bool undo) const override {
+            std::vector<StepFile> all;
+            for (size_t i = 0; i < commands.size(); i++) {
+                std::vector<StepFile> some = commands[undo ? commands.size() - 1 - i : i]->stepFiles(undo);
+                all.insert(all.end(), some.begin(), some.end());
+            }
+            return all;
+        }
+
+        std::vector<const Command*> parts() const override {
+            std::vector<const Command*> all;
+            for (const auto& cmd : commands) all.push_back(cmd.get());
             return all;
         }
 

@@ -6,6 +6,8 @@
 #include "PlayChangeReview.h"
 #include "util/SafeWrite.h"
 
+#include <iterator>
+
 using namespace jasperengine;
 
 editor::CommandGroup::CommandGroup(std::vector<std::unique_ptr<Command>> commands, std::string label, bool applied):
@@ -27,6 +29,7 @@ bool editor::CommandGroup::execute(){
         failureText.clear();
         std::vector<Command*> doneNow;
         for (const std::unique_ptr<Command>& cmd : commands){
+            if (cmd->isLeft()) continue;
             const unsigned long long mark = safewrite::scopedFailureCount();
             if (cmd->execute()){
                 doneNow.push_back(cmd.get());
@@ -70,6 +73,7 @@ bool editor::CommandGroup::execute(){
 
 void editor::CommandGroup::undo(){
     for (auto it = commands.rbegin(); it != commands.rend(); ++it){
+        if ((*it)->isLeft()) continue;
         (*it)->undo();
         const std::string problem = (*it)->takeUndoProblem();
         if (!problem.empty()) undoProblem += (undoProblem.empty() ? "" : "; ") + problem;
@@ -98,6 +102,22 @@ std::vector<editor::Command::Touched> editor::CommandGroup::touchedPaths(bool un
         std::vector<Touched> some = cmd->touchedPaths(undo);
         all.insert(all.end(), some.begin(), some.end());
     }
+    return all;
+}
+
+std::vector<editor::StepFile> editor::CommandGroup::stepFiles(bool undo) const{
+    // (an undo takes the commands back newest first)
+    std::vector<StepFile> all;
+    for (size_t i = 0; i < commands.size(); i++){
+        std::vector<StepFile> some = commands[undo ? commands.size() - 1 - i : i]->stepFiles(undo);
+        all.insert(all.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
+    }
+    return all;
+}
+
+std::vector<const editor::Command*> editor::CommandGroup::parts() const{
+    std::vector<const Command*> all;
+    for (const std::unique_ptr<Command>& cmd : commands) all.push_back(cmd.get());
     return all;
 }
 

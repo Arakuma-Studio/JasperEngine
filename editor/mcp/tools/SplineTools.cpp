@@ -71,7 +71,7 @@ public:
     }
     void commit() { history->groupSince(start); }
     void rollback() {
-        while (history->position() > start && history->canUndo()) history->undo();
+        while (history->position() > start && history->canUndo() && history->undo()) {}
     }
 
 private:

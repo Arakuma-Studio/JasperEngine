@@ -81,6 +81,10 @@ namespace jasperengine::editor {
         void keep(const std::string& name, std::span<const uint8_t> bytes);
         // The file has the edits now, or they are gone
         void settled(const std::string& name) { kept.erase(name); }
+        // A tile's file is the one the world knows from here on: read at the start, written, or taken
+        void noteTile(terraincore::TileCoord tile);
+        // Whether another program wrote the tile's file since, known before the watcher reports it
+        bool tileChanged(terraincore::TileCoord tile) const;
         // The runtime's manifest as it was read or last written: another one is an edit
         const std::string& manifestAsRead() const { return manifestText; }
         void noteManifest(std::string text);
@@ -98,6 +102,8 @@ namespace jasperengine::editor {
         std::string manifestInFile;
         // hashContent64 of the bytes Keep Mine was chosen for, by name
         std::map<std::string, uint64_t> kept;
+        // each tile file's size and time as last noted, by TileCoord::key
+        std::map<uint32_t, std::pair<uintmax_t, std::filesystem::file_time_type>> noted;
     };
 
     // T1 R30's forced flush points and its debounce, for every edit-mode world of every open scene
@@ -125,6 +131,9 @@ namespace jasperengine::editor {
     // The undo steps that would put the file's old content, or a stroke on it, over what it has now. `tile`: the
     // one of a tile's file, whose strokes are found by the samples they changed
     void dropWorldFileSteps(Project& project, TerrainWorldRuntime& runtime, const std::filesystem::path& file, const terraincore::TileCoord* tile);
+    // Whether undoing a stroke on the tile would change another program's version of it: its file changed, and
+    // the tile is not in memory or was read since. (An older one in memory asks when it is written.)
+    bool worldTileHasOthersChange(const TerrainWorldRuntime& runtime, const EditorWorldSource& source, terraincore::TileCoord tile);
     // The watcher's report of another program's change of one (removed ones too): what has no unsaved
     // edits takes the file, and the bar asks about what has
     void worldFileChanged(Project& project, const std::filesystem::path& file);

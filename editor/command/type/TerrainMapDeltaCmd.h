@@ -46,6 +46,8 @@ namespace jasperengine::editor{
         std::string undoRefusal() const override;
         std::string redoRefusal() const override;
         std::vector<Touched> touchedPaths(bool undo) const override;
+        // A World's tiles that another program changed and the stroke would be taken out of
+        std::vector<StepFile> stepFiles(bool undo) const override;
 
         bool affectsStructure() const override { return false; }
         bool isNoOp() const override { return empty(); }

@@ -6,11 +6,13 @@
 // Changes review (R26-R29, AC13).
 
 #include "UndoFakeCommand.h"
+#include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
 
 #include "Project.h"
 #include "command/PlayChangeReview.h"
+#include "command/CommandGroup.h"
 #include "command/PrefabEditUndo.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/ComponentValuesCmd.h"
@@ -23,6 +25,7 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/RemoveComponentCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "command/type/WriteFilesCmd.h"
 #include "log/LogSinks.h"
 #include "log/Logger.h"
 #include "Stream.h"
@@ -129,6 +132,27 @@ namespace {
             history()->endPlaySession(restored);
             ASSERT_TRUE(restored);
             PlayChangeReview::get().afterRestore(project.get(), scene);
+        }
+    };
+
+    // Skip This Step (#1640) on a step that also edited the scene, as an agent's batch does
+    class SkippedStepTests : public UndoProjectTest {
+    protected:
+        std::vector<UndoPrompt::Question> questions;
+        fs::path file;
+
+        void SetUp() override {
+            ASSERT_NO_FATAL_FAILURE(UndoProjectTest::SetUp());
+            UndoPrompt::ask = [this](UndoPrompt::Question question) { questions.push_back(std::move(question)); };
+            UndoTimeline::setProjectHistory(project->getProjectCommandHistory());
+            file = dir.path() / "shared.lua";
+            dir.write(file, "before");
+        }
+        void run(Command* edit) {
+            std::vector<std::unique_ptr<Command>> both;
+            both.emplace_back(edit);
+            both.push_back(std::make_unique<WriteFilesCmd>(std::vector<WriteFilesCmd::Item>{{file, "after"}}, nullptr));
+            ASSERT_TRUE(history()->addCommandNoMerge(new CommandGroup(std::move(both), "Batch", false)));
         }
     };
 
@@ -564,6 +588,45 @@ TEST_F(UndoProjectTest, RemovingATransformAndItsUndoKeepGrandchildFlags) {
     settle();
     EXPECT_EQ(world->getComponent<Transform>(grandchild).parent, child);
     EXPECT_FALSE(world->getComponent<Transform>(hidden).visible) << "the undo reparents back, it shows nothing";
+}
+
+// The steps around a skipped one run on the scene they were recorded on
+TEST_F(SkippedStepTests, ARedoneStepStillHasItsGameObject) {
+    auto* create = new CreateEntityCmd(project.get(), sceneId, "Made");
+    ASSERT_NO_FATAL_FAILURE(run(create));
+    const Entity made = create->getEntity();
+    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), sceneId, made, ComponentType::LightComponent)));
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_FALSE(scene->scene->isEntityCreated(made));
+
+    dir.write(file, "theirs");
+    ASSERT_TRUE(UndoPrompt::redo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    EXPECT_NE(questions[0].message.find("Skipping it leaves the file and redoes the rest of the step."), std::string::npos) << questions[0].message;
+    questions[0].onSkip();
+    ASSERT_TRUE(UndoPrompt::redo(sceneId));
+    ASSERT_TRUE(scene->scene->isEntityCreated(made));
+    EXPECT_EQ(scene->scene->getEntityName(made), "Made") << "the component went onto a GameObject nobody made";
+    EXPECT_NE(scene->scene->findComponent<LightComponent>(made), nullptr);
+    EXPECT_EQ(dir.read(file), "theirs");
+    EXPECT_EQ(questions.size(), 1u);
+}
+
+TEST_F(SkippedStepTests, AnOlderStepStillHasItsGameObject) {
+    ASSERT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), sceneId, GAME, ComponentType::LightComponent)));
+    ASSERT_NO_FATAL_FAILURE(run(new DeleteEntityCmd(project.get(), sceneId, GAME)));
+    ASSERT_FALSE(scene->scene->isEntityCreated(GAME));
+
+    dir.write(file, "theirs");
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_EQ(questions.size(), 1u);
+    questions[0].onSkip();
+    ASSERT_TRUE(UndoPrompt::undo(sceneId));
+    ASSERT_TRUE(scene->scene->isEntityCreated(GAME));
+    EXPECT_EQ(scene->scene->findComponent<LightComponent>(GAME), nullptr);
+    EXPECT_EQ(dir.read(file), "theirs");
+    EXPECT_EQ(questions.size(), 1u);
 }
 
 TEST_F(UndoProjectTest, SetAssetMetaCmdIsAProjectStep) {

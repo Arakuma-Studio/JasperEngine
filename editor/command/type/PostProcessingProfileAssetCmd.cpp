@@ -135,6 +135,12 @@ std::vector<editor::Command::Touched> editor::PostProcessingProfileAssetCmd::tou
     return out;
 }
 
+std::vector<editor::StepFile> editor::PostProcessingProfileAssetCmd::stepFiles(bool undo) const {
+    // (no text: the step made the file)
+    const auto old = stepText(before, !before.empty());
+    return {{file(), undo ? stepText(after) : old, undo ? old : stepText(after)}};
+}
+
 std::string editor::PostProcessingProfileAssetCmd::describe() const {
     return (before.empty() ? "Create Post-processing Profile " : "Edit Post-processing Profile ") + CommandNames::file(path);
 }
