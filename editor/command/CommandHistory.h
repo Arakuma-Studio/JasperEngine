@@ -358,6 +358,10 @@ namespace jasperengine::editor{
         // undoable; they must not depend on the steps dropped. Marks stay good, also those of an
         // operation that is running (a stroke finds the file changed). Returns how many went.
         size_t dropSteps(const std::function<bool(Command&)>& matches);
+        // The same for steps that lean on one another. `chain` makes the matcher of a run of steps, which
+        // gets them in the order they would be taken: the undo steps from the newest, the redo ones from
+        // the oldest. So it can also name the steps that lean on the ones it named
+        size_t dropChainedSteps(const std::function<std::function<bool(Command&)>()>& chain);
         // Frees the redo tail (UndoTimeline: a step of the partner history ends it)
         void freeRedo();
         // Why the last push/undo/redo was refused (beforeMutation)
