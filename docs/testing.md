@@ -1328,7 +1328,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `unit` (two jobs per test binary: `core-1`, `core-2`; `editor-1`, `editor-2`) | `UNIT_SHARD=<k>/2 UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>' WERROR=1 tools/build.sh unit-tests`, plus in `core-1` the scalar picking rerun and, when planned, the crash ctests (`UNIT_CTEST=crash`: "Native crash diagnostics"); each part after compiling half the objects (`UNIT_BUILD_PART=<k>/2`) and taking the other half from the other part (below); in the advisory run with `--gtest_shuffle --gtest_random_seed=<seed>` added (below) |
 | `asan` (one job per test binary: `core`, `editor`) | `SANITIZE=address,undefined UNIT_SUITE=<suite> UNIT_TEST_ARGS='--gtest_filter=<f>-*GpuSlow*' tools/build.sh unit-tests`, the unit lane's filter (on a PR: below) without the `*GpuSlow*` suites (the nightly runs them under ASan); the editor job prints how much of x86-64's 2 GiB relocation reach its test binary uses (`tools/ci/reloc_reach.py`), with a warning annotation past 90 % |
 | `htmlui` | `HTMLUI_PARALLEL=4 JASPER_HTMLUI_PERF_SLACK=3 WERROR=1 tools/build.sh htmlui-tests`: runs 4 balanced shards in parallel on one VM (perf suites isolated sequentially afterwards) |
-| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 16 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 16 shards on `ubuntu-latest`), without the fixture project |
+| `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 20 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 20 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
 | `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs); path-gated to `ANDROID_LANE_INPUTS` |
@@ -1390,7 +1390,7 @@ pull request and in the queue though the list names them, so they are in `check`
 
 `changes` plans the `mcp` lane's shards (`tools/ci/plan_lanes.py`, `tools/mcp/shard.py plan`): each
 file is one chunk (one editor, its tests in order), a `TESTS_INDEPENDENT` file's tests are cut into
-chunks of about 10 min, and the chunks go longest first to whichever of a shard's workers ends first
+chunks of about 5 min, and the chunks go longest first to whichever of a shard's workers ends first
 (its plan file's `workers`, 2 on every kind of runner). The lane ends with its slowest shard,
 so the times have to be right:
 
@@ -1414,9 +1414,10 @@ so the times have to be right:
   the PR and turns on auto-merge: the workflow token may not open pull requests here, its push starts
   no pull_request run (whose `Check` the ruleset requires) and its auto-merge does not enqueue. The
   App's push runs CI as any PR's, and the merge queue lands the PR once `Check` is green.
-- **The shard count**: the fewest shards that no larger count (up to 8 on a PR and in the queue) beats
-  by more than the 4 min of setup each added shard costs (checkout, image, editor install: median
-  236 s over 46 shards). Once the longest chunk sets the length, more shards save nothing.
+- **The shard count**: the fewest shards that no larger count (up to `MAX_PLANNED_SHARDS` on a PR and in the
+  queue) beats by more than the added shards cost: 25 s each on Namespace, its setup, and 15 s on free
+  `ubuntu-latest` (`hybrid_shard_cost`); the nightly counts 4 min. Once the longest chunk sets the length,
+  more shards save nothing.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)
   runs as `test_gate_<k>_of_8`.
 
@@ -2241,7 +2242,7 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
   `smoke`, `web`, `android`, MCP shards `1..4` with `-j 2`, every Windows leg), and 8x14
   for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
-  `5..20` (`-j 2`; the plan weighs the Namespace shards as the faster, `shard.py` `NAMESPACE_SPEED`) run on GitHub's free
+  `5..24` (`-j 2`; the plan weighs the Namespace shards as the faster, `shard.py` `NAMESPACE_SPEED`) run on GitHub's free
   `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
   Namespace Linux vCPU free.
   The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,

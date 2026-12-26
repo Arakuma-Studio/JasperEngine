@@ -1863,9 +1863,8 @@ class Shards(unittest.TestCase):
         tests = [f"test_f{i}.py::test_x" for i in range(60)]
         times = {t: 300.0 for t in tests}
         spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
-        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
         n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS,
-                           shard_spec=spec_fn, setup_for=cost_fn)
+                           shard_spec=spec_fn, setup_for=pl.hybrid_shard_cost)
         # 60 x 300s = 18000s: overflows past the 4 Namespace 8x16 shards into free hosted shards
         self.assertGreater(n, pl.MCP_NAMESPACE_SHARDS)
         self.assertLessEqual(n, pl.MAX_PLANNED_SHARDS)
@@ -1875,11 +1874,24 @@ class Shards(unittest.TestCase):
         # (the timings are ubuntu-latest seconds)
         self.assertEqual(spec_fn(5), f"5:{pl.SHARD_WORKERS}")
 
+    def test_a_few_files_take_more_than_one_shard_when_setup_is_cheap(self):
+        # a pull request's 8 files of 5 min: two shards ended after 8 min (4 min in setup's name); a CI shard
+        # starts in under half a minute, so each file gets a worker of its own and the lane ends with the longest
+        tests = [f"test_f{i}.py::test_x" for i in range(8)]
+        times = {t: 300.0 for t in tests}
+        spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS,
+                           shard_spec=spec_fn, setup_for=pl.hybrid_shard_cost)
+        self.assertEqual(n, 4)
+        # one short file still takes one
+        self.assertEqual(pl.shard_count(self.shard, tests[:1], {tests[0]: 20.0}, self.tests, pl.MAX_PLANNED_SHARDS,
+                                        shard_spec=spec_fn, setup_for=pl.hybrid_shard_cost), 1)
+
     def test_the_longest_file_goes_to_the_fast_pool_and_the_shards_end_together(self):
         # measured 2026-12-25/26: a 710 s file on a hosted shard set the lane's length (18 min) in each of 14
         # runs, while the Namespace shards, 2.5 times as fast, ended first: the plan had them the other way round
-        tests = ["test_long.py::test_x"] + [f"test_f{i}.py::test_x" for i in range(150)]
-        times = {t: 100.0 for t in tests} | {tests[0]: 710.0}
+        tests = ["test_long.py::test_x"] + [f"test_f{i}.py::test_x" for i in range(300)]
+        times = {t: 50.0 for t in tests} | {tests[0]: 710.0}
         shards = [self.shard.parse_shard(pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED))
                   for k in range(1, pl.MAX_PLANNED_SHARDS + 1)]
         chunks = self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests)
@@ -1891,8 +1903,7 @@ class Shards(unittest.TestCase):
         # nor does it end the count early: counted at its ubuntu-latest time the plan stopped at 7 shards, twice
         # as long as all of them take
         spec_fn = lambda k: pl.mcp_shard_spec(k, hybrid=True, ns_speed=self.shard.NAMESPACE_SPEED)
-        cost_fn = lambda k: pl.SHARD_SETUP_SECONDS if k <= pl.MCP_NAMESPACE_SHARDS else pl.HOSTED_SHARD_MIN_SAVE_SECONDS
-        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS, shard_spec=spec_fn, setup_for=cost_fn)
+        n = pl.shard_count(self.shard, tests, times, self.tests, pl.MAX_PLANNED_SHARDS, shard_spec=spec_fn, setup_for=pl.hybrid_shard_cost)
         planned = [self.shard.parse_shard(spec_fn(k)) for k in range(1, n + 1)]
         self.shard.assign(self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests), planned)
         self.assertLess(max(max(s.finish) for s in planned), 1.4 * max(ends), n)
