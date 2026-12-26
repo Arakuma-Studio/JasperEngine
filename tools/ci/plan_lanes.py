@@ -117,7 +117,6 @@ PLATFORM_LANES = ("linux", "web", "android", "windows", "macos", "ios")
 # 44735818671, 44745111854, 44753600317, 44764139781, 44799402546
 SHARD_SETUP_SECONDS = 240.0
 HOSTED_SHARD_MIN_SAVE_SECONDS = 25.0  # free ubuntu-latest shards run in parallel (~74s setup); worth adding while cutting >=25s wall time
-HOSTED_MCP_SPEED = 1.6      # ubuntu-latest per-worker time relative to Namespace 4x8/8x16 (ci-timings.json)
 SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu-latest runner
 # Namespace 8x16 MCP shards run -j 2: at -j 4 each test took ~1.5x as long (4 editors on 8 vCPU; queue runs
 # 50047852296 at -j 2 and 50146986895 at -j 4, the hosted shards' 1.06x as the control), and the lane waits on
@@ -372,16 +371,13 @@ def list_tests(root: Path, files: list[str]) -> tuple[list[str] | None, str]:
 
 def mcp_shard_spec(k: int, *, hybrid: bool = False, hosted_only: bool = False,
                    workers: int = SHARD_WORKERS, ns_workers: int = SHARD_WORKERS_MQ,
-                   ns_speed: float = 1.0, hosted_speed: float = HOSTED_MCP_SPEED) -> str:
-    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2) shards 1..4
-    with free GitHub-hosted ubuntu-latest (-j 2, speed=1.6) overflow shards 5..20 so all shards finish
-    at the same wall-clock time."""
-    if hybrid:
-        if k <= MCP_NAMESPACE_SHARDS:
-            return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
-        return f"{k}:{workers}:speed={hosted_speed}"
-    if hosted_only:
-        return f"{k}:{workers}:speed={hosted_speed}"
+                   ns_speed: float = 1.0) -> str:
+    """shard.py --shard spec for 1-based shard k: hybrid mixes fast Namespace 8x16 (-j 2, ns_speed:
+    shard.py NAMESPACE_SPEED) shards 1..4 with free GitHub-hosted ubuntu-latest (-j 2) overflow shards
+    5..20 so all shards finish at the same wall-clock time. The timings are ubuntu-latest seconds, so a
+    hosted shard's speed is 1."""
+    if hybrid and k <= MCP_NAMESPACE_SHARDS:
+        return f"{k}:{ns_workers}" + (f":speed={ns_speed}" if ns_speed != 1.0 else "")
     return f"{k}:{workers}"
 
 
@@ -446,7 +442,7 @@ def plan_shards(root: Path, tests: list[str], test_seconds: Path | None, cap: in
                                        if p and p.is_file()])
     times = shard.load_timings(paths)
     if hybrid:
-        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers)
+        spec_fn = lambda k: mcp_shard_spec(k, hybrid=True, workers=workers, ns_speed=shard.NAMESPACE_SPEED)
         cost_fn = lambda k: SHARD_SETUP_SECONDS if k <= MCP_NAMESPACE_SHARDS else HOSTED_SHARD_MIN_SAVE_SECONDS
     elif hosted_only:
         spec_fn = lambda k: mcp_shard_spec(k, hosted_only=True, workers=workers)

@@ -1395,15 +1395,18 @@ chunks of about 10 min, and the chunks go longest first to whichever of a shard'
 so the times have to be right:
 
 - **Committed timings first**: `tools/mcp/ci-timings.json` holds each CI-suite file's seconds (its
-  tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and merge-queue shards. A
+  tests summed) and each test of a `TESTS_INDEPENDENT` file, medians of PR and merge-queue shards, all in
+  `ubuntu-latest` seconds: a Namespace 8x16 shard takes 0.4x as long (`shard.py` `NAMESPACE_SPEED`), so the
+  plan gives shards `1..4` that speed and the longest files go to them. A
   file's tests without a time of their own share what its seconds leave (a test split since the
   refit keeps the file's total), at least the file's default when some are timed. Then the nightly's
   per-test seconds (the `mcp-timings` cache) for the files it lacks, then its default a test (the
   suite's mean). The nightly plans by its own seconds alone: its shards build the games a PR's skip.
   An unreadable file is left out, and the report's fallbacks say so.
 - **The refit**: `mcp-timings-refit.yml`, daily and on demand, runs `tools/ci/mcp_timings.py fetch`
-  (the `mcp.json` of the newest 20 ci.yml runs of this repository's own branches) and `refit`: one
-  sample per run of each file, the median after dropping samples over 3 times or under a third of it,
+  (the `mcp.json` of the newest 20 ci.yml runs of this repository's own branches, and which shards ran on
+  Namespace) and `refit`: one sample per run of each file, `ubuntu-latest` shards' before Namespace shards'
+  scaled to them, the median after dropping samples over 3 times or under a third of it,
   nothing from a single sample, and a new value only outside 25 % (at least 15 s) of the committed one.
   When an entry moved, it force-pushes `ci/mcp-timings-refit` and opens or updates its pull request
   (`tools/mcp/ci-timings.json` is on `CI_NOTHING_READS`: its PR runs only `changes` and `Check`).
@@ -2238,7 +2241,7 @@ unless the repository variable `NAMESPACE_RUNNERS` says otherwise:
   112) runs out of first. So 8x16 for every build and test lane (`linux`, `unit`, `asan`, `htmlui`,
   `smoke`, `web`, `android`, MCP shards `1..4` with `-j 2`, every Windows leg), and 8x14
   for `macos` and `ios`. `changes`, `lint`, `website`, `advisory` MCP shards, and MCP overflow shards
-  `5..20` (`-j 2`, weighted for `ubuntu-latest` CPU speed in `shard.py`) run on GitHub's free
+  `5..20` (`-j 2`; the plan weighs the Namespace shards as the faster, `shard.py` `NAMESPACE_SPEED`) run on GitHub's free
   `ubuntu-latest` pool so PRs and `merge_group` combine both pools for maximum parallelism while keeping
   Namespace Linux vCPU free.
   The disk comes with the shape (32 GB plus 8 GB per vCPU or per 2 GB of memory,
