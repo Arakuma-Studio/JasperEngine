@@ -9,6 +9,7 @@
 #include "component/TerrainComponent.h"
 
 #include "asset/EditedAssetFiles.h"
+#include "command/UndoTimeline.h"
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "io/AtomicFile.h"
 #include "reload/HotReloadService.h"
@@ -379,10 +380,37 @@ TEST_F(TerrainMapFileChangedTest, AClosedProjectLeavesNothingBehind) {
     commitEdit();
     settleFiles();
     ASSERT_EQ(EditedAssetFiles::get().waiting(), waits());
+    const uint32_t sceneId = scene->id;
     project->releaseScenes();
+    EXPECT_EQ(CommandHandle::find(sceneId), nullptr) << "a step of the closed project is left for the next one";
     EXPECT_FALSE(knownOrHeld());
     EXPECT_TRUE(EditedAssetFiles::get().waiting().empty());
     EXPECT_TRUE(fileText(mapFile) == theirs);
+}
+
+// The same window opens a copy of the project, whose scene has the same id: the steps of the first
+// are not the copy's, an undo changes neither project's files
+TEST_F(TerrainMapFileChangedTest, ACopyOpenedNextHasNoSteps) {
+    commitEdit();
+    settleFiles();
+    const uint32_t sceneId = scene->id;
+    ASSERT_TRUE(UndoTimeline::canUndo(sceneId));
+    jasperengine::test::TestTempDir copy{"terrain-project-copy"};
+    fs::copy(dir.path(), copy.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    const fs::path mapOfCopy = copy.path() / fs::relative(mapFile, dir.path());
+    const std::string mine = fileText(mapFile);
+    ASSERT_TRUE(fileText(mapOfCopy) == mine);
+
+    ASSERT_TRUE(project->loadProject(copy.path(), false));
+    scene = nullptr;
+    ASSERT_NE(project->getScene(sceneId), nullptr) << "the copy's scene has the id of the first";
+    EXPECT_FALSE(UndoTimeline::canUndo(sceneId));
+    EXPECT_TRUE(UndoTimeline::entries(sceneId, true).empty());
+    EXPECT_FALSE(UndoTimeline::undo(sceneId));
+    settleFiles();
+    EXPECT_TRUE(fileText(mapFile) == mine);
+    EXPECT_TRUE(fileText(mapOfCopy) == mine);
+    project->releaseScenes();   // before its folder goes
 }
 
 // A map of another format is converted in its own file at its first stroke
