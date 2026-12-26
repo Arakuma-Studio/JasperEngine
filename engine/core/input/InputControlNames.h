@@ -65,6 +65,9 @@ namespace jasperengine {
         // ---- path segments
         // a key's canonical name ("space", "left_shift"; the code as a number when it has none)
         static std::string keyName(int key);
+        // the key's name for people, as a US keyboard prints it ("W", ";", "Left Shift", "Numpad 4").
+        // Input::getKeyLabel gives what the user's keyboard prints
+        static std::string keyDisplayName(int key);
         static std::string mouseButtonName(int button);       // "left", "button4"
         static std::string gamepadButtonName(int button);     // "a", "dpad_up"
         static std::string gamepadAxisName(int axis);         // "left_x"

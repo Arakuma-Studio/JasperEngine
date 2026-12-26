@@ -17,6 +17,7 @@ agent drives and checks it with `send_input`, `get_input_state` (group `gameplay
 | `Input.anyKeyDown` (also `Input.anyKeyDown()`), `Input.anyKey` | a key, mouse button or gamepad button pressed this frame / held now |
 | `Input.inputString` | UTF-8 text typed this frame (backspace `"\b"`, return `"\n"`) |
 | `Engine.onCharInput(char)` | one call per typed character, a one-character UTF-8 string (`char32_t` in C++): a character beyond U+FFFF (an emoji) is one call on every platform, although Windows and Android deliver it as two UTF-16 halves |
+| `Input.getKeyLabel(key)` | what the user's keyboard prints on a key ("Z" for `"w"` on a French one): show it in prompts, never the key's name |
 | `Input.getPressedControl()` | the first control pressed this frame by name (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`, `"right_trigger"`), nil when none: "press a key" screens |
 | `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (raw motion while the pointer is locked; moves outside the canvas count) |
 | `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up) |
@@ -188,6 +189,7 @@ InputActions.getMap("Menu"):enable()                               -- an exclusi
   length at most 1). Mouse and touch deltas are neither deadzoned nor clamped (read them in
   `onUpdate`: in `onFixedUpdate` every step sees the frame's delta).
 - **Control paths.** `keyboard/<key>` (the send_input names: `space`, `a`, `left_shift`, `f1`...),
+  a position named by the US layout (`keyboard/w` is the key above S on any keyboard),
   `mouse/left|right|middle|button4..8`, `mouse/delta`, `mouse/delta/x|y`, `mouse/scroll`,
   `mouse/scroll/x|y`, `gamepad/a|b|x|y|left_bumper|start|dpad_up...`, `gamepad/left_x..right_trigger`
   (triggers 0..1; the sticks' y is up-positive), `gamepad/left_stick|right_stick`,

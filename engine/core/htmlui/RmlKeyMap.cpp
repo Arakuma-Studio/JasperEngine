@@ -178,6 +178,22 @@ int RmlKeyMap::fromRmlKey(KeyIdentifier key){
     return D_KEY_UNKNOWN;
 }
 
+namespace {
+    const RmlKeyMap::Dispatch* dispatching = nullptr;
+}
+
+RmlKeyMap::Dispatch::Dispatch(int dKey): position(dKey), printed(toRmlKey(Input::getPrintedKey(dKey))), outer(dispatching){
+    dispatching = this;
+}
+
+RmlKeyMap::Dispatch::~Dispatch(){
+    dispatching = outer;
+}
+
+int RmlKeyMap::positionOf(KeyIdentifier key){
+    return dispatching && key != KI_UNKNOWN && dispatching->printed == key ? dispatching->position : fromRmlKey(key);
+}
+
 int RmlKeyMap::toRmlModifiers(int dMods){
     int result = 0;
     if (dMods & D_MODIFIER_SHIFT) result |= KM_SHIFT;
@@ -209,6 +225,7 @@ std::string RmlKeyMap::domCode(int dKey){
 }
 
 std::string RmlKeyMap::domKey(int dKey, int dMods){
+    dKey = Input::getPrintedKey(dKey);
     const KeyEntry* entry = findEntry(dKey);
     if (!entry)
         return "Unidentified";

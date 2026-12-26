@@ -319,6 +319,30 @@ EM_JS(void, jasper_languages_install, (), {
     window.addEventListener('languagechange', function() { ccall('jasper_web_languages_changed', null, [], []); });
 });
 
+extern "C" EMSCRIPTEN_KEEPALIVE void jasper_web_key_label(const char* code, const char* label) {
+    const int key = jasperengine::web::keyFromCode(code);
+    if (key != 0)
+        jasperengine::Input::setKeyLabel(key, label);
+}
+
+// What the layout prints on each key (Input::getKeyLabel), where the browser tells: Chromium, in a
+// secure page. Read again when the page gets the focus, as the layout may have changed; elsewhere
+// the presses tell (key_callback)
+EM_JS(void, jasper_key_labels_install, (), {
+    if (Module.jasperKeyLabelsInstalled || !navigator.keyboard || !navigator.keyboard.getLayoutMap) return;
+    Module.jasperKeyLabelsInstalled = true;
+    var read = function() {
+        // (a frame without the keyboard-map permission refuses)
+        navigator.keyboard.getLayoutMap().then(function(map) {
+            map.forEach(function(label, code) {
+                ccall('jasper_web_key_label', null, ['string', 'string'], [code, label]);
+            });
+        }).catch(function() {});
+    };
+    window.addEventListener('focus', read);
+    read();
+});
+
 EM_JS(void, jasper_safe_area_create, (), {
     if (document.getElementById('jasper-safe-area')) return;
     var probe = document.createElement('div');
@@ -679,6 +703,7 @@ int JasperEngineWeb::init(int argc, char **argv){
     jasper_ime_create();
     jasper_safe_area_create();
     jasper_languages_install();
+    jasper_key_labels_install();
     jasper_pen_install();
 
     sampleCount = 4;
@@ -1298,7 +1323,10 @@ EM_BOOL JasperEngineWeb::key_callback(int eventType, const EmscriptenKeyboardEve
     // event brings the text: RmlUi would ask for the clipboard synchronously, which the
     // asynchronous browser clipboard cannot answer
     static bool pasteKeyDown = false;
-    if (code == D_KEY_V && (e->ctrlKey || e->metaKey)){
+    // (the key that prints V; on a layout without Latin letters, the one at its position)
+    const bool printsAscii = key[0] > ' ' && static_cast<unsigned char>(key[0]) < 0x7F && key[1] == '\0';
+    const bool pasteKey = printsAscii ? key[0] == 'v' || key[0] == 'V' : code == D_KEY_V;
+    if (pasteKey && (e->ctrlKey || e->metaKey)){
         if (eventType == EMSCRIPTEN_EVENT_KEYDOWN && jasperengine::Engine::wantsTextComposition()){
             pasteKeyDown = true;
             return 0;
@@ -1310,6 +1338,9 @@ EM_BOOL JasperEngineWeb::key_callback(int eventType, const EmscriptenKeyboardEve
     }
 
     if (eventType == EMSCRIPTEN_EVENT_KEYDOWN){
+        // a key's name ("Enter", "Dead") is not what it prints; Ctrl and Cmd leave the letter as it is
+        if (!e->shiftKey && !e->altKey && toCodepoint(key) != 0 && toUTF8(toCodepoint(key)) == key)
+            jasperengine::Input::setKeyLabel(code, key);
         jasperengine::Engine::systemKeyDown(code, e->repeat, modifiers);
         if (skey==1) jasperengine::Engine::systemCharInput('\t');
         if (skey==2) jasperengine::Engine::systemCharInput('\b');

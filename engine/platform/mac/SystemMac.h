@@ -70,6 +70,7 @@ namespace jasperengine {
         float getRefreshRate() override;
         void setKeepScreenOn(bool keepOn) override;
         void applyFramePacing(const FramePacing& pacing) override;
+        std::string getKeyLabel(int key) override;
 
     protected:
         bool platformOpenURL(const std::string& url) override;

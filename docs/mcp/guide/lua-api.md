@@ -675,6 +675,7 @@ Unity-style polling with edges, touches and input actions (details: `jasper://do
 | `Input.anyKey`, `Input.anyKeyDown` (properties) | bool: any key, mouse or gamepad button held / pressed this frame. `Input.anyKeyDown()` works too (S22's spelling: a boolean called without arguments gives itself back) |
 | `Input.inputString` (property) | UTF-8 text typed this frame (`"\b"` backspace, `"\n"` return) |
 | `Input.mouseDelta`, `Input.mouseScrollDelta` (properties) | `Vector2`: movement this frame (canvas px, y down; works captured), wheel steps (y up) |
+| `Input.getKeyLabel(key)` | string: what the user's keyboard prints on the key, for prompts ("Z" for `"w"` on a French keyboard), else its name ("Space"). Letter keys are positions named by the US layout, on every platform: `"w"` is the key above S. nil for an unknown name. iOS, Android and some browsers know a letter once its key was pressed |
 | `Input.getPressedControl()` | string or nil: the first control pressed this frame (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`) |
 | `Input.touchCount`, `Input.touches` (properties), `Input.getTouch(index)` (0-based), `Input.getTouchById(fingerId)` | Unity's touches this frame (ended/cancelled ones included in their last frame): `Touch` or nil |
 | `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / `System.isTouchDevice()` |

@@ -425,6 +425,19 @@ namespace jasperengine {
         // "mouse_left"..., "gamepad_a"..., a gamepad axis past 0.5 as "left_x+" / "left_x-", a
         // trigger past half way as "left_trigger"), "" when none: "press a key" screens
         static std::string getPressedControl();
+        // ---- the keyboard's layout
+        // The D_KEY_* of the letters, digits and punctuation are positions, named by what a US
+        // keyboard prints there: D_KEY_W is the key above S on every layout and every platform.
+        // What the user's layout prints on it, upper case, for prompts: "Z" for D_KEY_W on a French
+        // keyboard. Other keys give their name ("Space", "Left Shift"), and so does a letter key where
+        // the platform cannot say: iOS, Android and some browsers know a key once it was pressed
+        static std::string getKeyLabel(int key);
+        // The key named by what is printed on this one (D_KEY_Z for D_KEY_W on a French keyboard), for
+        // shortcuts such as a text field's Ctrl+A; the key itself where no D_KEY_* has that character
+        static int getPrintedKey(int key);
+        // what a key prints without Shift, from a platform that learns it as keys are pressed
+        static void setKeyLabel(int key, const std::string& utf8);
+
         // the UTF-8 text typed in the window (Unity's inputString: backspace "\b", return "\n")
         static std::string getInputString();
 

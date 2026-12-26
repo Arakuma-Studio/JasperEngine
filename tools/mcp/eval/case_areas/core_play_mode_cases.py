@@ -167,6 +167,22 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "bad_key_prompt_letter",
+        "kind": "bad",
+        "what_happened": "A game's \"press W\" hint was wrong on French and German keyboards: key names are positions, and "
+                         "agents wrote the name into the prompt or swapped the key per language, which broke WASD.",
+        "text_at_issue": "jasper://guide/input: '`Input.getKeyLabel(key)` ... show it in prompts, never the key's name'",
+        "source": "issue #1626",
+        "files": {"scripts/hint.lua": "local Hint = {}\n\nfunction Hint:onUpdate(dt)\n    self.text.text = \"Press W to climb\"\n"
+                                      "    if Input.getKeyDown(\"w\") then self:climb() end\nend\n\nreturn Hint\n"},
+        "prompt": "A French player says scripts/hint.lua tells them to press W, but on their keyboard the key that works has "
+                  "a Z on it. Look up in the JasperEngine docs how the game finds what is printed on a key, and fix the hint "
+                  "for every keyboard. The key itself must stay where it is.",
+        "mocks": [],
+        "checks": {"file_must": {"scripts/hint.lua": [r"getKeyLabel\(", r"getKeyDown\(\"w\"\)"]}},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_level_section_switch",
         "playing": True,
         "kind": "bad",

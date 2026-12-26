@@ -420,6 +420,10 @@ float editor::Platform::getScreenDpi(){
     return HostServices::screenDpi();
 }
 
+std::string editor::Platform::getKeyLabel(int key){
+    return Backend::keyLabel(key);
+}
+
 float editor::Platform::getRefreshRate(){
     return HostServices::refreshRate();
 }

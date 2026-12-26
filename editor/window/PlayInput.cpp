@@ -8,6 +8,7 @@
 #include "Project.h"
 #include "Engine.h"
 #include "Input.h"
+#include "backend/KeyPositions.h"
 #include "window/StatusBar.h"
 
 #include "imgui_internal.h"
@@ -276,23 +277,29 @@ void editor::PlayInput::forwardKeyboard(ImGuiIO& io, int mods){
         // repeats included; only imgui_impl_osx leaves them out
         charInput = 0;
 #endif
+        // the game gets the key's position; a held key keeps the one it went down as
+        const auto held = pressedKeys.find(imguiKey);
+        const int position = KeyPositions::engineKeyAt(imguiKey);
+        if (held != pressedKeys.end()) engineKey = held->second;
+        else if (position != D_KEY_UNKNOWN) engineKey = position;
+
         if (ImGui::IsKeyPressed(imguiKey, false)){
             if (charInput != 0){
                 Engine::systemCharInput(charInput);
             }
             Engine::systemKeyDown(engineKey, false, mods);
-            pressedKeys.insert(engineKey);
+            pressedKeys[imguiKey] = engineKey;
         }else if (allowRepeat && ImGui::IsKeyPressed(imguiKey, true)){
             if (charInput != 0){
                 Engine::systemCharInput(charInput);
             }
             Engine::systemKeyDown(engineKey, true, mods);
-            pressedKeys.insert(engineKey);
+            pressedKeys[imguiKey] = engineKey;
         }
 
         if (ImGui::IsKeyReleased(imguiKey)){
             Engine::systemKeyUp(engineKey, false, mods);
-            pressedKeys.erase(engineKey);
+            pressedKeys.erase(imguiKey);
         }
     };
 
@@ -361,8 +368,8 @@ void editor::PlayInput::forwardKeyboard(ImGuiIO& io, int mods){
 }
 
 void editor::PlayInput::releaseKeys(int mods){
-    for (int key : pressedKeys){
-        Engine::systemKeyUp(key, false, mods);
+    for (const auto& [key, engineKey] : pressedKeys){
+        Engine::systemKeyUp(engineKey, false, mods);
     }
     pressedKeys.clear();
 }
@@ -388,6 +395,7 @@ void editor::PlayInput::releaseMouseButtons(int mods){
 }
 
 int editor::PlayInput::engineKey(ImGuiKey key) {
+    if (const int position = KeyPositions::engineKeyAt(key); position != D_KEY_UNKNOWN) return position;
     if (key >= ImGuiKey_0 && key <= ImGuiKey_9) return D_KEY_0 + (key - ImGuiKey_0);
     if (key >= ImGuiKey_A && key <= ImGuiKey_Z) return D_KEY_A + (key - ImGuiKey_A);
     if (key >= ImGuiKey_F1 && key <= ImGuiKey_F24) return D_KEY_F1 + (key - ImGuiKey_F1);

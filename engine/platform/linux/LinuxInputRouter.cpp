@@ -24,11 +24,7 @@ void LinuxInputRouter::setMousePosition(double x, double y) {
 void LinuxInputRouter::handleKey(XKeyEvent& event, bool pressed) {
     const unsigned int keycode = event.keycode & 0xff;
 
-    // Level-0 keysym keeps a key on its printed position, and where a layout
-    // spells none the position it sits in answers for it
-    const KeySym symbol = XLookupKeysym(&event, 0);
-    int key = linuxKeyFromSym(symbol);
-    if (key == D_KEY_UNKNOWN) key = linuxKeycodeTable(event.display)[keycode];
+    const int key = linuxKeyFromEvent(event);
     const int mods = linuxKeyModifiers(event.state);
 
     // handleEvent swallows the release half of a repeat pair, so a press
@@ -80,6 +76,10 @@ void LinuxInputRouter::handleKey(XKeyEvent& event, bool pressed) {
             filtered += static_cast<char>(c);
     }
     if (!filtered.empty()) Engine::systemTextInput(filtered);
+}
+
+std::string LinuxInputRouter::getKeyLabel(int key) const {
+    return linuxKeyLabel(WindowLinux::display(), WindowLinux::handle(), inputContext, key);
 }
 
 void LinuxInputRouter::openInputMethod(Display* display, Window window) {

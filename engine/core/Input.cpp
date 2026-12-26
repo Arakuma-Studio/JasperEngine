@@ -6,16 +6,21 @@
 
 #include "Engine.h"
 #include "Log.h"
+#include "System.h"
 #include "input/InputActions.h"
 #include "input/InputScheme.h"
 #include "input/InputControlNames.h"
 #include "subsystem/GamepadCursor.h"
 #include "util/PlatformRules.h"
+#include "util/StringUtils.h"
 
 #include <array>
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <map>
+#include <string>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -1110,6 +1115,66 @@ bool Input::isAnyKeyDown(){
 
 std::string Input::getPressedControl(){
     return state().framePressed;
+}
+
+namespace {
+
+    // the keys a layout prints a character of its own on
+    bool isLayoutKey(int key){
+        return (key > D_KEY_SPACE && key <= D_KEY_GRAVE_ACCENT) || key == D_KEY_WORLD_1 || key == D_KEY_WORLD_2;
+    }
+
+    // Latin, Greek and Cyrillic, whatever the C locale
+    char32_t upperCase(char32_t c){
+        if ((c >= U'a' && c <= U'z') || (c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) ||
+            (c >= 0x430 && c <= 0x44F))
+            return c - 0x20;
+        return (c >= 0x450 && c <= 0x45F) ? c - 0x50 : c;
+    }
+
+    std::map<int, std::string>& learnedKeyLabels(){
+        static std::map<int, std::string> labels;
+        return labels;
+    }
+
+    // what the layout prints on the key, "" when nobody knows
+    std::string printedOn(int key){
+        if (!isLayoutKey(key))
+            return std::string();
+        std::string printed = System::hasInstance() ? System::instance().getKeyLabel(key) : std::string();
+        if (printed.empty()){
+            const auto learned = learnedKeyLabels().find(key);
+            if (learned != learnedKeyLabels().end())
+                printed = learned->second;
+        }
+        bool invalid = false;
+        const std::vector<uint32_t> characters = StringUtils::decodeUtf8ToCodepoints(printed, invalid);
+        if (invalid || characters.empty() || characters[0] <= U' ' || characters[0] == 0x7F)
+            return std::string();
+        std::string upper;
+        for (const uint32_t c : characters)
+            upper += StringUtils::toUTF8(upperCase(static_cast<char32_t>(c)));
+        return upper;
+    }
+
+}
+
+std::string Input::getKeyLabel(int key){
+    const std::string printed = printedOn(key);
+    return printed.empty() ? InputControlNames::keyDisplayName(key) : printed;
+}
+
+int Input::getPrintedKey(int key){
+    const std::string printed = printedOn(key);
+    // (the D_KEY_* of these characters are their ASCII codes, the letters' upper case)
+    if (printed.size() == 1 && isLayoutKey(printed[0]) && InputControlNames::keyDisplayName(printed[0]) == printed)
+        return printed[0];
+    return key;
+}
+
+void Input::setKeyLabel(int key, const std::string& utf8){
+    if (isLayoutKey(key) && !utf8.empty())
+        learnedKeyLabels()[key] = utf8;
 }
 
 std::string Input::getInputString(){

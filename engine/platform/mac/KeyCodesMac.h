@@ -11,6 +11,8 @@
 
 #include "Input.h"
 
+#include <string>
+
 namespace jasperengine {
 
     inline const short* macKeycodeTable() {
@@ -104,6 +106,20 @@ namespace jasperengine {
     inline int macKeyFromCode(unsigned short keyCode) {
         if (keyCode >= 256) return D_KEY_UNKNOWN;
         return macKeycodeTable()[keyCode];
+    }
+
+    // What the keyboard layout in use prints on the key at a position, UTF-8 (System::getKeyLabel);
+    // "" for a dead key
+    inline std::string macKeyLabel(int key) {
+        const short* keys = macKeycodeTable();
+        int code = 0;
+        while (code < 256 && keys[code] != key) code++;
+        if (code == 256 || key == D_KEY_UNKNOWN) return std::string();
+        NSEvent* event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                         timestamp:0 windowNumber:0 context:nil characters:@""
+                       charactersIgnoringModifiers:@"" isARepeat:NO keyCode:(unsigned short)code];
+        const char* printed = [[event charactersByApplyingModifiers:0] UTF8String];
+        return printed ? std::string(printed) : std::string();
     }
 
     inline int macKeyModifiers(NSUInteger flags) {

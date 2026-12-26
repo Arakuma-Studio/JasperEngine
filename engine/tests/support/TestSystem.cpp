@@ -3,6 +3,7 @@
 
 #include "TestSystem.h"
 
+#include "Input.h"
 #include "TestPaths.h"
 #include "log/LogSinks.h"
 
@@ -15,6 +16,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <memory>
 
 using namespace jasperengine;
@@ -29,6 +31,22 @@ TestSystem::TestSystem(){
 
 TestSystem& TestSystem::get(){
     return static_cast<TestSystem&>(System::instance());
+}
+
+TestSystem::FrenchKeyboard::FrenchKeyboard(){
+    get().keyLabel = [](int key) -> std::string {
+        static const std::map<int, std::string> differs = {
+            {D_KEY_Q, "a"}, {D_KEY_A, "q"}, {D_KEY_W, "z"}, {D_KEY_Z, "w"}, {D_KEY_SEMICOLON, "m"}, {D_KEY_M, ","},
+            {D_KEY_COMMA, ";"}, {D_KEY_2, "\xC3\xA9"}, {D_KEY_LEFT_BRACKET, ""},
+        };
+        const auto found = differs.find(key);
+        if (found != differs.end()) return found->second;
+        return key >= D_KEY_A && key <= D_KEY_Z ? std::string(1, static_cast<char>(key - D_KEY_A + 'a')) : std::string();
+    };
+}
+
+TestSystem::FrenchKeyboard::~FrenchKeyboard(){
+    get().keyLabel = nullptr;
 }
 
 std::mutex& TestSystem::instanceMutex(){

@@ -21,6 +21,8 @@
 
 #include "Input.h"
 
+#include <string>
+
 namespace jasperengine {
 
     // Indexed by scancode including the extended bit (0x100), so 0..0x1ff.
@@ -184,6 +186,25 @@ namespace jasperengine {
 
         if (scancode < 0 || scancode >= 0x200) return D_KEY_UNKNOWN;
         return winScancodeTable()[scancode];
+    }
+
+    // What the thread's keyboard layout prints on the key at a position, UTF-8
+    // (System::getKeyLabel); "" for a dead key
+    inline std::string winKeyLabel(int key) {
+        const int* keys = winScancodeTable();
+        int scancode = 0;
+        while (scancode < 0x200 && keys[scancode] != key) scancode++;
+        if (scancode == 0x200 || key == D_KEY_UNKNOWN) return std::string();
+
+        const HKL layout = GetKeyboardLayout(0);
+        const UINT virtualKey = MapVirtualKeyExW(static_cast<UINT>(scancode), MAPVK_VSC_TO_VK, layout);
+        const UINT character = virtualKey ? MapVirtualKeyExW(virtualKey, MAPVK_VK_TO_CHAR, layout) : 0;
+        // the top bit marks a dead key
+        if (!character || (character & 0x80000000u)) return std::string();
+        const wchar_t wide = static_cast<wchar_t>(character & 0xFFFF);
+        char utf8[8];
+        const int length = WideCharToMultiByte(CP_UTF8, 0, &wide, 1, utf8, sizeof(utf8), nullptr, nullptr);
+        return std::string(utf8, static_cast<size_t>(length > 0 ? length : 0));
     }
 
     // GLFW-compatible modifier bits for the current keyboard state.

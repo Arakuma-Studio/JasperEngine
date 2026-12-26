@@ -39,6 +39,9 @@ namespace jasperengine::editor{
             // Pass an ImGui letter key (A-Z); normal commands keep using ImGui's logical keys.
             static bool isPhysicalKeyDown(ImGuiKey key);
 
+            // What the keyboard layout prints on the key at a D_KEY_* position (System::getKeyLabel)
+            static std::string keyLabel(int key);
+
             // The latest pointer event's pen pressure: 0..1 for a pen or stylus, -1 for a mouse
             // (each reading also goes to Input::setPenPressure, for a game in Play)
             static float penPressure();

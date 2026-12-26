@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Backend.h"
+#include "KeyPositions.h"
 #include "LinuxPhysicalKeys.h"
 #include "diag/CrashHandler.h"
 #include "diag/HangWatchdog.h"
@@ -9,6 +10,7 @@
 #include "EditorFrame.h"
 #include "GamepadDB.h"
 #include "Input.h"
+#include "KeyCodesLinux.h"
 #include "WindowLinux.h"
 #include "X11Visibility.h"
 #include "X11Pen.h"
@@ -1656,6 +1658,7 @@ void handleKeyEvent(NativeWindow* window, XKeyEvent& event, bool pressed) {
     if (key == ImGuiKey_None)
         key = backend->physicalKeys.keyAt(event.keycode);
     if (key != ImGuiKey_None) {
+        if (pressed) editor::KeyPositions::note(key, linuxKeycodeTable(backend->display)[event.keycode & 0xff]);
         io.AddKeyEvent(key, pressed);
         io.SetKeyEventNativeData(key, static_cast<int>(keySym), event.keycode, event.keycode);
     }
@@ -3129,6 +3132,11 @@ bool editor::Backend::isPhysicalKeyDown(ImGuiKey key) {
     if (!backend) return false;
     const auto down = backend->physicalKeys.down(key);
     return down.has_value() ? *down : ImGui::IsKeyDown(key);
+}
+
+std::string editor::Backend::keyLabel(int key) {
+    if (!backend || !backend->mainWindow) return std::string();
+    return linuxKeyLabel(backend->display, backend->mainWindow->handle, backend->mainWindow->inputContext, key);
 }
 
 float editor::Backend::penPressure() {

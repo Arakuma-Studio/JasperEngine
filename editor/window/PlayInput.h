@@ -5,6 +5,7 @@
 
 #include "imgui.h"
 #include <cstdint>
+#include <map>
 #include <set>
 
 namespace jasperengine::editor {
@@ -17,10 +18,10 @@ namespace jasperengine::editor {
     private:
         Project* project;
 
-        // Engine keys sent down during play but not yet released, and the scene the
-        // play session belongs to. Engine Input state is static, so a missed key-up
+        // Engine keys sent down during play but not yet released, by the ImGui key that holds
+        // them, and the scene the play session belongs to. Engine Input state is static, so a missed key-up
         // would stay pressed into the next play session.
-        std::set<int> pressedKeys;
+        std::map<ImGuiKey, int> pressedKeys;
         uint32_t keysSceneId = 0;
 
         // Same for mouse buttons, which stop being forwarded as soon as the pointer

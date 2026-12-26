@@ -22,6 +22,28 @@ namespace jasperengine {
         // D_KEY_UNKNOWN for KI_UNKNOWN and keys the engine has not
         static int fromRmlKey(Rml::Input::KeyIdentifier key);
 
+        // While it lives, RmlUi dispatches this key. RmlUi's own shortcuts (a text field's Ctrl+A, C, X and
+        // V) go by the letter the user's keyboard prints, so it gets that one, and positionOf gives the
+        // key's position back
+        class JASPERENGINE_INTERNAL Dispatch {
+        public:
+            explicit Dispatch(int dKey);
+            ~Dispatch();
+            Dispatch(const Dispatch&) = delete;
+            Dispatch& operator=(const Dispatch&) = delete;
+
+            Rml::Input::KeyIdentifier rmlKey() const { return printed; }
+
+        private:
+            int position;
+            Rml::Input::KeyIdentifier printed;
+            const Dispatch* outer;
+
+            friend class RmlKeyMap;
+        };
+        // fromRmlKey, for an event: the key being dispatched when the event carries it
+        static int positionOf(Rml::Input::KeyIdentifier key);
+
         // D_MODIFIER_* to Rml::Input::KM_*. With the Apple mapping, SUPER (Cmd) also sets
         // KM_CTRL: RmlUi's text widget reads only ctrl for copy/cut/paste/select all
         static int toRmlModifiers(int dMods);
@@ -31,8 +53,8 @@ namespace jasperengine {
         // DOM `code`: the physical key ("KeyA", "Digit1", "Space", "ShiftLeft", "Numpad0",
         // "ArrowLeft", "F5"); "" for an unknown key
         static std::string domCode(int dKey);
-        // DOM `key`: the character the key produces on a US layout with shift (and caps
-        // lock for letters) applied ("a", "A", "!", " "), else its name ("Enter", "Escape",
+        // DOM `key`: the character printed on the key (Input::getPrintedKey), with a US layout's
+        // shift (and caps lock for letters) applied ("a", "A", "!", " "), else its name ("Enter", "Escape",
         // "ArrowLeft", "Backspace", "Tab", "Shift", "F5"); "Unidentified" when unknown
         static std::string domKey(int dKey, int dMods);
 

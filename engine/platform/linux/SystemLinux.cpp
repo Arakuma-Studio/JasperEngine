@@ -89,6 +89,10 @@ std::string SystemLinux::getClipboardText() {
     return WindowLinux::getClipboardText();
 }
 
+std::string SystemLinux::getKeyLabel(int key) {
+    return router ? router->getKeyLabel(key) : std::string();
+}
+
 void SystemLinux::setTextInputArea(float x, float y, float width, float height) {
     (void)width;
     if (router) router->setTextInputArea(int(x), int(y), int(height));
