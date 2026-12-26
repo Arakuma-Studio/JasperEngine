@@ -13,6 +13,7 @@ screenshot's next says why the image is empty. The exported prebuilt player draw
 A 2D scene saved before (format 11) without a camera gets its Main Camera on load, and Play / Stop
 do not write it (#89)."""
 
+import functools
 import os
 import shutil
 
@@ -204,8 +205,12 @@ async def test_target_turns_use_target_on(ed: Editor):
 
 # ---------------------------------------------------------------- no camera
 
+# a test reads many points of one screenshot, and pngdiff decodes in Python; callers only read the pixels
+decoded = functools.lru_cache(maxsize=4)(pngdiff.decode)
+
+
 def rgb_at(png: bytes, fx: float, fy: float) -> tuple:
-    width, height, rgba = pngdiff.decode(png)
+    width, height, rgba = decoded(png)
     x, y = min(width - 1, int(width * fx)), min(height - 1, int(height * fy))
     i = (y * width + x) * 4
     return tuple(rgba[i:i + 3])

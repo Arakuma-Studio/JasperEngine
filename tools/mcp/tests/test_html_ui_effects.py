@@ -320,6 +320,9 @@ STATE_CSS = """body { margin: 0; width: 1280px; height: 720px; background-color:
 .b4 { left: 50%; top: 50%; background-color: #3498db; }
 """
 
+# 15 simulation steps after each effect's seed and warm-up: enough for the fog and the trail to draw
+# and for a replay to differ if it is not deterministic
+STATE_PIN = 0.25
 STATE_REGIONS = {"fog": (44, 44, 396, 256), "ink": (444, 44, 796, 256), "trail": (840, 40, 1200, 260)}
 
 
@@ -350,11 +353,12 @@ async def test_stateful_effects(ed: Editor):
     write(ed, "assets/ui/stateful.css", STATE_CSS)
     made = await ed.call("create_scene", name="HtmlUiStateful", type="UI")
     S["state-scene"] = made["scene"]["id"]
+    # Pin before the document can start its simulations on the live clock.
+    await ed.call("set_ui_effect_time", time=STATE_PIN)
     r = await ed.call("create_ui_document", scene=S["state-scene"], html="assets/ui/stateful.html", name="Stateful")
     S["state-entity"] = r["entity"]["id"]
     ed.check_eq(r["diagnostics"], [], "the stateful document loads clean")
     await ed.call("save_scene", scene=S["state-scene"], path="scenes/HtmlUiStateful")
-    await ed.call("set_ui_effect_time", time=1.5)
     # the variants compile on first use (async in the editor), each simulation's its own, and a pass's
     # pipeline is made when it first runs (on a GPU the fog can be done while the trail still waits):
     # wait for all three to have replayed, then for the fog
@@ -379,7 +383,7 @@ async def test_stateful_effects(ed: Editor):
         ed.check_eq(effect["name"], name, selector)
         state = effect.get("state")
         ed.check(state and state["bytes"] > 0 and state["steps"] > 0 and not state["paused"], f"{selector}: the simulation's state: {effect}")
-        ed.check(abs(state["time"] - 1.5) < 1e-6, f"{selector}: the simulation time is the pinned time: {state}")
+        ed.check(abs(state["time"] - STATE_PIN) < 1e-6, f"{selector}: the simulation time is the pinned time, {STATE_PIN}: {state}")
     plain = await ed.call("inspect_ui", scene=S["scene"], entity=S["entity"], selector=".hero", depth=0)
     ed.check("state" not in plain["elements"][0]["effects"][0], "a stateless effect has no state")
     # list_ui_effects names a simulation's images and passes

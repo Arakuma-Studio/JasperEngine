@@ -81,5 +81,6 @@ browser draws them; the spec's Deviations keep R21 reported, not gated, for thos
 ## Software rasterizer
 
 llvmpipe pays per instance and per fragment of the SDF shader: the same 5,000 glyphs take 138 ms a
-frame as one instanced draw and 34 ms as one vertex run (33 ms baseline). The frame times above
+frame as one instanced draw and 34 ms as one vertex run (33 ms baseline). The vertex-run figure is
+from that run: the benchmark no longer draws that mode, which nothing gated. The frame times above
 are that cost, not a GPU's; R24's GPU pass timings need a GPU runner.

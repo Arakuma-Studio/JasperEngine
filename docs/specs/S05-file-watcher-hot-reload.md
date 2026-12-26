@@ -589,6 +589,9 @@ Each backend test is parameterised over `{Native, Polling}`.
   control's. Measured: control 465 frames median 15.1 / max 46.3 ms, reload 365 frames median
   14.5 / max 50.1 ms, reload latency ≤ 270 ms. `frame_ms` is each drawn frame's work time
   (start to present), not the interval between frames (an idle editor draws on demand).
+  The 20 reloads and the control loop are the benchmark run's (`JASPER_MCP_PERF_SLACK`), the only
+  one that enforces these times. A functional run reloads 5 times without a control: enough to see
+  a missed save or a view that stops redrawing.
 - **What the watcher reloaded before a call** keeps the `external_changes` contract: its
   problems (a Lua syntax error, an HTML UI finding) come with the next call, and the HTML UI
   documents it reloaded are that call's `ui_reloaded` when the call's `flush` delivered them,

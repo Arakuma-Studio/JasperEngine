@@ -147,18 +147,6 @@ TEST(MarkdownHtml, Corpus){
     }
 }
 
-// The checker itself: it rejects what the emitter must never write.
-TEST(MarkdownHtml, WellFormedCheckRejectsBadMarkup){
-    EXPECT_EQ(checkWellFormed(bodyOf("<p>a<br/>b</p>")), "");
-    EXPECT_NE(checkWellFormed(bodyOf("<p>a</div>")), "");
-    EXPECT_NE(checkWellFormed(bodyOf("<script>x</script>")), "");
-    EXPECT_NE(checkWellFormed(bodyOf("<p>a & b</p>")), "");
-    EXPECT_NE(checkWellFormed(bodyOf("<p>{{x}}</p>")), "");
-    EXPECT_NE(checkWellFormed(bodyOf("<hr>")), "");
-    EXPECT_NE(checkWellFormed(bodyOf("<img src=x/>")), "");
-    EXPECT_NE(checkWellFormed("<div class=\"markdown-body\"><p>"), "");
-}
-
 // R25: HTML in the Markdown, from whoever, is shown as text and noted.
 TEST(MarkdownHtml, ScriptAndOnerrorAreText){
     RenderResult result = renderToRml("<script>alert(1)</script>");

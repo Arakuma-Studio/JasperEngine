@@ -38,10 +38,6 @@
     "seconds": 283,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
-   "ProcMatBudgetsGpuSlow.ABakeOf1024OnTheDeviceAndOnTheCpu": {
-    "seconds": 223,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "TitleGenGpuSlow.Deterministic": {
     "seconds": 212,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
@@ -64,10 +60,6 @@
    },
    "TitleGenGpu.FallbackWithinClass": {
     "seconds": 75,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "TitleGenParityGpu.PachislopPresets": {
-    "seconds": 74,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "Title3DRendererGpu.MoreEnvironmentsThanTheCacheKeepsBuildOnce": {
@@ -94,16 +86,8 @@
     "seconds": 55,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
-   "Title3DBakeBenchGpu.RealtimeTiers": {
-    "seconds": 44,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "TerrainMaterialsGpu.BlockSizes": {
     "seconds": 41,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "Title3DRendererGpu.TheGlintAddsLightPastTheLetters": {
-    "seconds": 37,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "TerrainMaterialsGpu.MacroVariation": {
@@ -123,10 +107,6 @@
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "TitleArtRendererGpu.SlicedEqualsOneShot": {
-    "seconds": 24,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "InstancingGoldenGpu.FadingMeshAmongBatchesMatchesUnbatched": {
     "seconds": 24,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
@@ -198,10 +178,6 @@
     "seconds": 16,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
-   "TerrainMaterialsGpu.MacroNormal": {
-    "seconds": 16,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "Title3DRendererGpu.APartsOwnEnvironmentLightsThatPartOnly": {
     "seconds": 16,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
@@ -247,11 +223,11 @@
   },
   "htmlui": {
    "EffectPerfTest.CostTable": {
-    "seconds": 1667,
+    "seconds": 133,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "HtmlUIRenderPerf.B1Examples": {
-    "seconds": 440,
+    "seconds": 119,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "EffectLifecycleTest.HundredCyclesOfEveryStatefulEffect": {
@@ -271,47 +247,23 @@
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "EveryEffect/EffectGoldenTest.GoldensAndInvariants/fog": {
-    "seconds": 120,
+    "seconds": 73,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "EveryEffect/EffectGoldenTest.GoldensAndInvariants/ink_flow": {
-    "seconds": 116,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "EveryEffect/EffectGoldenTest.GoldensAndInvariants/fluid_cursor_trail": {
-    "seconds": 96,
+    "seconds": 65,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "EveryEffect/EffectGoldenTest.GoldensAndInvariants/fluid": {
     "seconds": 95,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
-   "EveryEffect/EffectGoldenTest.GoldensAndInvariants/smoke_flow": {
-    "seconds": 90,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "HtmlUIRenderPerf.B2List500": {
     "seconds": 55,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
-   "EveryEffect/EffectGoldenTest.GoldensAndInvariants/smoke_fill": {
-    "seconds": 53,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
    "HtmlUIRenderPerf.B6TextureList500": {
     "seconds": 52,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "EveryEffect/EffectGoldenTest.GoldensAndInvariants/fluid_smoke": {
-    "seconds": 47,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "EveryEffect/EffectGoldenTest.GoldensAndInvariants/reaction_diffusion": {
-    "seconds": 40,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "HtmlUIRenderPerf.B3TextWall": {
-    "seconds": 36,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "EveryEffect/EffectGoldenTest.GoldensAndInvariants/particles": {
@@ -324,10 +276,6 @@
    },
    "HtmlUIRenderPerf.B7VirtualListScroll": {
     "seconds": 33,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "EveryEffect/EffectGoldenTest.GoldensAndInvariants/boids": {
-    "seconds": 32,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    }
   },
@@ -458,10 +406,6 @@
    },
    "test_shadows.py::test_shadow_invalidation": {
     "seconds": 139,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "test_mesh_update_flags.py::test_stop_on_600_boxes_costs_what_it_should": {
-    "seconds": 130,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "test_foliage_ui.py::test_panel_rows_and_stamp_erase": {
@@ -601,10 +545,6 @@
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },
    "test_checks.py::test_cpp_cli_and_compile_scripts": {
-    "seconds": 66,
-    "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
-   },
-   "test_html_ui_effects.py::test_stateful_effects": {
     "seconds": 66,
     "reason": "baseline: the most merge-queue runs 44745111854, 44735818671 and PR run 44850307863 measured when the budget began"
    },

@@ -43,8 +43,9 @@ async def until(ed: Editor, probe, what: str, frames: int = 600):
     ed.fail(f"{what} (last: {value!r})")
 
 
-def pixels_in(png: bytes, rect: dict) -> list[tuple[int, int, int]]:
-    width, height, rgba = pngdiff.decode(png)
+def pixels_in(image: tuple[int, int, bytes], rect: dict) -> list[tuple[int, int, int]]:
+    """The RGB pixels of a rect of a decoded image (pngdiff.decode)."""
+    width, height, rgba = image
     out = []
     for y in range(int(rect["y"]), min(height, int(rect["y"] + rect["height"]))):
         for x in range(int(rect["x"]), min(width, int(rect["x"] + rect["width"]))):
@@ -89,7 +90,7 @@ async def test_pixel_shape_icons(ed: Editor):
             break
         await ui_input.frames(ed, 2)
     ed.check(len(rows) >= 9, f"the menu's nine shape rows: {len(rows)}")
-    shot = await editor_shot(ed)
+    shot = pngdiff.decode(await editor_shot(ed))   # once: decoding the whole window is the slow part
     for i, row in enumerate(rows):
         rect = row["rect"]
         icon = {"x": rect["x"], "y": rect["y"], "width": rect["height"], "height": rect["height"]}

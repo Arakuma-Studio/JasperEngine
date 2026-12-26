@@ -7,7 +7,8 @@ Runs in one new empty project; tests run in order and share the editor.
 
 create_particles costs the same in a big scene (S98 REQ-25, REQ-42, AC23): 300 calls into a scene
 of 1,000 GameObjects, the mean of the last 50 at most 1.5 times the mean of the first 50 (a wall-clock
-budget, reported through harness.over_budget).
+budget, which the benchmark run enforces through harness.over_budget). A functional run makes 40 calls,
+enough to see one fail or hang in that scene, and prints the ratio of its first and last 10.
 """
 
 from __future__ import annotations
@@ -383,8 +384,8 @@ async def test_migration_report(ed: Editor):
 # ---- create_particles in a big scene (S98 REQ-25) ----
 
 PERF_GAMEOBJECTS = 1000
-PERF_CALLS = 300
-PERF_WINDOW = 50
+PERF_CALLS = 300 if harness.perf_slack() > 0 else 40
+PERF_WINDOW = 50 if harness.perf_slack() > 0 else 10
 
 
 async def test_create_particles_flat_cost(ed: Editor):

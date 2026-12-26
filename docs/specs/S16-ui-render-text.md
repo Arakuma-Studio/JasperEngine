@@ -574,7 +574,8 @@ one line pointing here.
   clip does not clip a composite); runs split by textures are gone (1 or 0 per example). Merging
   them would change what the browser draws (a blur of a group is not the group of blurs).
   `HtmlUIRenderPerf.B1Examples` prints the target per example, and gates "no more draws than the
-  baseline" and the engine time (baseline + 5 %).
+  baseline" and the engine time (baseline + 5 %). It measures 120 frames of each example; with
+  `JASPER_HTMLUI_PERF_SLACK` above 1 (CI) 30, whose median the slack covers.
 - **R22 B2 met.** "<= 50 % of the baseline" for the engine time: 2.477 -> 1.084 ms (44 %), B6 43 %,
   gated by `B2List500` and `B6TextureList500` (round 2: the paint traversal's shortcuts S16-F6,
   culling S16-F4, the benchmark's frames started with the GPU idle).
@@ -583,7 +584,8 @@ one line pointing here.
 - **Wall frame times on a software rasterizer** (llvmpipe, the CI and benchmark hosts) are higher
   with S16: llvmpipe pays per instance (B3 text-wall: 128 ms instanced, 38 ms as a vertex run, 37 ms
   baseline). They are not a criterion (R22 excludes the backend, R24 needs GPU pass timings) and
-  are reported in `docs/html-ui/render-benchmark.md`.
+  are reported in `docs/html-ui/render-benchmark.md`. The vertex-run figure is a recorded one: B3 no
+  longer draws that mode, which nothing gated.
 - **AC8 compare budget.** `RenderPrimitive.MatchesTheMeshPath` uses the default threshold and mean
   with up to 0.5 % bad pixels (default 0.05 %): at 1 and 4 samples the meshes' feathered edges,
   polygonal curves and aliased shadow textures differ from the exact coverage on edge pixels
@@ -637,7 +639,7 @@ one line pointing here.
 
 - S17 merged (348362026): FORK.md keeps both sections; `inspect_ui` keeps `reload` and
   `render_stats`; TOOLS.md to be regenerated.
-- B2 profile (perf on the benchmark host, `HtmlUIRenderPerf.ProfileTarget`): the main thread's
+- B2 profile (perf on the benchmark host, a profiling loop since removed): the main thread's
   time is spread over RmlUi's per-element paint (`Element::Update` 7 %, `Element::Render` 5 %,
   `GetClippingRegion` 5 %, `SetTransform`, `GetRenderBox`, `ElementText::OnRender`,
   `RenderPrimitives`/`toInstance`, `ElementBackgroundBorder::Render` about 3 % each; clip shapes'

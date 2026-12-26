@@ -244,10 +244,14 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
         EXPECT_GT(maxDifference(t0, t1), 1) << m->name << ": its simulation draws the same at t0 and t1 (I8)";
     }
 
+    // I1, I5 and I6 check the composite and the sizes, not the simulation: a stateful effect already
+    // draws by the end of the harness's 0.5 s pointer arc, and the renders above cover its long replays
+    const double drawTime = m->stateful() ? 0.5 : kT1;
+
     // I1: opacity 0 is the render without the effect
     TestImage transparent, without;
     // Glitch is calm at both golden times. Probe the burst from EffectFilterTest.GlitchBursts.
-    const double opacityTime = m->name == "glitch" ? 2.3 : kT1;
+    const double opacityTime = m->name == "glitch" ? 2.3 : drawTime;
     ASSERT_TRUE(render(scene, *m, fixture, declarationOf(*m, "opacity 0"), opacityTime, transparent, &error)) << error;
     ASSERT_TRUE(render(scene, *m, fixture, noEffectDeclaration(*m), opacityTime, without, &error)) << error;
     EXPECT_LE(maxDifference(transparent, without), 1) << m->name << ": opacity 0 differs from no effect (I1)";
@@ -278,7 +282,7 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
     // I6: a paint effect in filter form over nothing leaves nothing
     if (m->kind == EffectKind::Paint){
         TestImage empty;
-        ASSERT_TRUE(render(scene, *m, "empty", "filter: effect(" + m->name + ")", kT1, empty, &error)) << error;
+        ASSERT_TRUE(render(scene, *m, "empty", "filter: effect(" + m->name + ")", drawTime, empty, &error)) << error;
         int alpha = 0;
         for (size_t i = 3; i < empty.rgba.size(); i += 4)
             alpha = std::max(alpha, (int)empty.rgba[i]);
@@ -288,9 +292,6 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
     // I5: 0x0, 1x1, 1x400 and 400x1 elements render without a renderer error (the log is checked in TearDown)
     {
         EffectScene sizes(420, 420);
-        // Exercise the full pointer trail. I5 checks the dimensions, while the
-        // main fixture above covers the long simulation and its replay.
-        const double drawTime = m->stateful() ? 0.5 : kT1;
         TestImage image;
         ASSERT_TRUE(render(sizes, *m, "sizes", declaration, drawTime, image, &error)) << error;
         if (m->kind == EffectKind::Paint){

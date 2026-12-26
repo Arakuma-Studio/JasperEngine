@@ -532,15 +532,15 @@ TEST_F(Title3DRendererGpu, TheGlintAddsLightPastTheLetters) {
         const Title3DStats* st = stats3D(*renderer);
         ASSERT_TRUE(st);
         EXPECT_GT(st->glintPasses, 0u);
+        if (tier != 0) continue;
+        // the debug view shows the glint alone (the full chain's, on the renderer that has its cube)
+        RenderRequest view = title3DRendererRequestOf(withGlint(0.5));
+        view.debugView3D = (int)Title3DDebugView::Glint;
+        const Pixels g = render(*renderer, view);
+        double light = 0;
+        for (size_t i = 0; i + 3 < g.rgba.size(); i += 4) light += g.rgba[i + 3];
+        EXPECT_GT(light, 0.0);
     }
-    // the debug view shows the glint alone
-    auto renderer = geometryRenderer();
-    RenderRequest view = title3DRendererRequestOf(withGlint(0.5));
-    view.debugView3D = (int)Title3DDebugView::Glint;
-    const Pixels g = render(*renderer, view);
-    double light = 0;
-    for (size_t i = 0; i + 3 < g.rgba.size(); i += 4) light += g.rgba[i + 3];
-    EXPECT_GT(light, 0.0);
 }
 
 TEST_F(Title3DRendererGpu, PatternsPrintAndRaiseTheFace) {
