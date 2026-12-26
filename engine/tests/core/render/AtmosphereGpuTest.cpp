@@ -44,6 +44,8 @@
 #include "ImageCompare.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "render/FrameReadback.h"
+#include "texture/TexturePrepare.h"
 
 #include <gtest/gtest.h>
 
@@ -989,6 +991,67 @@ TEST_F(AtmosphereGpu, UnshadowedFarFogKeepsThinSurfaces){
             EXPECT_LE(difference.largest, 2) << AtmosphereTiers::getName(quality) << ", " << distance << " m marched";
         }
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The Recorder's linear capture (S27) behind a volumetric fog: the composite takes the surface back
+// to linear light and must not cap what is brighter than its post-processing search does
+TEST_F(AtmosphereGpu, VolumetricFogKeepsHighlightsInTheFloatCapture){
+    JASPER_REQUIRE_GPU();
+    smallView();
+    PostProcessingSettings post;
+    post.tonemap = TonemapMode::ACES;
+    scene.setPostProcessing(post);
+    Primitive wall(&scene);
+    wall.createWall(6.0f, 6.0f);
+    wall.setPosition(0.0f, 2.0f, -10.0f);
+    Material material = wall.getMaterial();
+    material.baseColorFactor = Vector4(400.0f, 400.0f, 400.0f, 1.0f);
+    material.lighting = MaterialLighting::NONE;
+    wall.setMaterial(material);
+    Fog fog(&scene);
+    fog.setType(FogType::HEIGHT);
+    fog.setColor(0.0f, 0.0f, 0.0f);
+    fog.setAttenuationDistance(100.0f);
+    fog.setBaseHeight(50.0f);
+    fog.setMaximumHeight(100.0f);
+    fog.setVolumetric(true);
+    fog.setVolumetricDistance(40.0f);
+    camera.setPosition(0.0f, 2.0f, 0.0f);
+    camera.setTarget(0.0f, 2.0f, -10.0f);
+    RenderSystem::setFloatSceneCapture(true);
+    struct Off{ ~Off(){ RenderSystem::setFloatSceneCapture(false); } } off;
+    const auto captured = [&](float light, float& linear){
+        material.baseColorFactor = Vector4(light, light, light, 1.0f);
+        wall.setMaterial(material);
+        ASSERT_TRUE(render());
+        ASSERT_TRUE(info().volumetricActive);
+        TextureRender* texture = renderSystem().getFloatScene();
+        ASSERT_NE(texture, nullptr);
+        const int width = texture->getWidth(), height = texture->getHeight();
+        std::vector<uint8_t> bytes;
+        ASSERT_TRUE(FrameReadback::readTexture(*texture, width, height, 8, bytes));
+        uint16_t red = 0;
+        std::memcpy(&red, &bytes[((size_t)(height / 2) * width + width / 2) * 8], sizeof(red));
+        linear = std::pow(halfToFloat(red), 2.2f);
+    };
+    // ten of its hundred metres of attenuation in front: exp(-0.1)
+    float open = 0.0f;
+    ASSERT_NO_FATAL_FAILURE(captured(400.0f, open));
+    EXPECT_NEAR(open, 400.0f * std::exp(-0.1f), 12.0f);
+
+    // a black volume the surfaces' own fog knows nothing of: it takes the same share of any light
+    LocalVolumetricFog volume(&scene);
+    volume.setPosition(0.0f, 2.0f, -5.0f);
+    volume.setSize(8.0f, 8.0f, 4.0f);
+    volume.setAttenuationDistance(10.0f);
+    volume.setAlbedo(0.0f, 0.0f, 0.0f);
+    float bright = 0.0f, dim = 0.0f;
+    ASSERT_NO_FATAL_FAILURE(captured(400.0f, bright));
+    ASSERT_EQ(info().volumesUsed, 1);
+    ASSERT_NO_FATAL_FAILURE(captured(4.0f, dim));
+    EXPECT_LT(dim, 3.0f) << "the volume is in front of the wall";
+    EXPECT_NEAR(bright / 100.0f, dim, 0.04f * dim);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

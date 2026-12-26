@@ -21,10 +21,13 @@
 #include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
 #include "pool/TexturePool.h"
+#include "recorder/LinearFrame.h"
+#include "render/FrameReadback.h"
 #include "render/ObjectRender.h"
 #include "render/SystemRender.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/MeshSystem.h"
+#include "subsystem/RenderSystem.h"
 #include "subsystem/UISystem.h"
 #include "texture/Framebuffer.h"
 #include "texture/Texture.h"
@@ -147,6 +150,12 @@ mcp::Json Result::sidecarJson() const {
     if (playEnded) j["play_ended"] = true;
     if (!requested.empty()) j["renamed_from"] = requested.generic_string();
     if (!consoleErrors.empty()) j["console_errors"] = consoleErrors;
+    if (encoder == "exr") {
+        j["pixels"] = "linear RGB, half float, Rec. 709 primaries";
+        j["left_out"] = leftOut;
+        if (invalidPixels > 0) j["invalid_pixels"] = invalidPixels;
+        if (clampedPixels > 0) j["clamped_pixels"] = clampedPixels;
+    }
     return j;
 }
 
@@ -171,7 +180,9 @@ struct RecorderSession::Sink {
     struct Encoded {
         std::string error;
         std::error_code code;
+        LinearFrameStats stats;
     };
+    LinearFrameStats stats;
     struct Frame {
         fs::path file;
         fs::path staged;
@@ -358,12 +369,15 @@ struct RecorderSession::Sink {
         fail("video", reason);
     }
 
-    // a frame, blocking while the queue is full (the frames are never dropped); false once the
-    // recording has failed
+    // the step an image that cannot be written fails
+    const char* imageStep() const { return isExr(settings) ? "exr" : "png"; }
+
+    // a frame (RGBA8; RGBA16F for an EXR), blocking while the queue is full (the frames are never
+    // dropped); false once the recording has failed
     bool push(std::vector<uint8_t>&& rgba, int64_t frame) {
         if (settings.kind == Kind::ImageSequence) {
             // what has finished is looked at now: the first failure stops the next frame
-            while (!encodes.empty() && (encodes.size() >= kQueueFrames || encodes.front().isReady())) {
+            while (!encodes.empty() && (encodes.size() >= queueLimit(settings, width, height) || encodes.front().isReady())) {
                 collect(encodes.front());
                 encodes.pop_front();
             }
@@ -377,25 +391,28 @@ struct RecorderSession::Sink {
             const bool injected = (int64_t)frames.size() == faults.pngWrite;
             frames.push_back(staged);
             const int w = width, h = height;
+            const bool exr = isExr(settings);
             auto pixels = std::make_shared<std::vector<uint8_t>>(std::move(rgba));
-            encodes.push_back(jobs::submit([pixels, target, w, h, injected]() -> Encoded {
+            encodes.push_back(jobs::submit([pixels, target, w, h, injected, exr]() -> Encoded {
                 Encoded done;
                 if (injected) {
                     done.code = std::make_error_code(std::errc::no_space_on_device);
                     return done;
                 }
-                std::string png;
-                if (!stbi_write_png_to_func(&appendPng, &png, w, h, 4, pixels->data(), w * 4)) {
+                std::string image;
+                if (exr) {
+                    if (!encodeLinearExr(*pixels, w, h, image, done.stats, done.error)) return done;
+                } else if (!stbi_write_png_to_func(&appendPng, &image, w, h, 4, pixels->data(), w * 4)) {
                     done.error = "PNG encoding failed: " + target.string();
                     return done;
                 }
-                const io::WriteResult written = io::writeFileAtomic(target, png);
+                const io::WriteResult written = io::writeFileAtomic(target, image);
                 if (!written.ok()) {
                     done.error = written.message;
                     done.code = written.code;
                 }
                 return done;
-            }, {jobs::Lane::Background, jobs::GateClass::Default, "recorder-png"}));
+            }, {jobs::Lane::Background, jobs::GateClass::Default, "recorder-image"}));
             maxQueued = std::max(maxQueued, encodes.size());
             return true;
         }
@@ -414,11 +431,13 @@ struct RecorderSession::Sink {
             const Encoded done = task.get();
             if (done.error.empty() && !done.code) {
                 if (!failed()) framesWritten++;
+                stats.invalid += done.stats.invalid;
+                stats.clamped += done.stats.clamped;
             } else {
-                fail("png", writeReason(done.code, done.error));
+                fail(imageStep(), writeReason(done.code, done.error));
             }
         } catch (const std::exception& e) {
-            fail("png", std::string("PNG job: ") + e.what());
+            fail(imageStep(), std::string("image job: ") + e.what());
         }
     }
 
@@ -463,7 +482,7 @@ struct RecorderSession::Sink {
             std::lock_guard<std::mutex> lock(mutex);
             result.failedStep = failedStep;
             if (!failure.empty()) {
-                result.error = (failedStep == "png" ? "the image write failed" :
+                result.error = (failedStep == "png" || failedStep == "exr" ? "the image write failed" :
                                 failedStep == "audio" ? "the audio write failed" :
                                 failedStep == "video" ? "the video write failed" :
                                 failedStep == "mux" ? "muxing the audio in failed" :
@@ -486,7 +505,11 @@ struct RecorderSession::Sink {
             collect(encodes.front());
             encodes.pop_front();
         }
-        result.encoder = "png";
+        result.encoder = imageStep();
+        result.invalidPixels = stats.invalid;
+        result.clampedPixels = stats.clamped;
+        if (stats.invalid) result.warnings.push_back(std::to_string(stats.invalid) + " pixels were negative or not a number: 0 in the files");
+        if (stats.clamped) result.warnings.push_back(std::to_string(stats.clamped) + " pixels were over 65504, the most a half float holds: 65504 in the files");
         result.output = frames.empty() ? sequenceFolder : frames.front().file.parent_path();
         std::error_code ec;
         size_t published = 0;
@@ -776,6 +799,16 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     current = settings;
     current.frameRate = std::clamp(current.frameRate, kMinFrameRate, kMaxFrameRate);
     working = Result();
+    if (isExr(current)) {
+        // said before Play starts where the scene already tells (a game may still change it later)
+        Scene* scene = host.gameScene ? host.gameScene() : nullptr;
+        if (!scene && host.sceneToPlay) scene = host.sceneToPlay();
+        const std::string refusal = scene ? scene->getSystem<RenderSystem>()->getFloatSceneRefusal() : std::string();
+        if (!refusal.empty()) {
+            error = "An EXR sequence cannot be recorded: " + refusal + ". Record PNG";
+            return false;
+        }
+    }
     int gw = 0, gh = 0;
     if (host.gameViewSize) host.gameViewSize(gw, gh);
     const int maxTexture = host.maxTextureSize ? host.maxTextureSize() : 0;
@@ -863,6 +896,7 @@ bool RecorderSession::arm(const Settings& settings, bool fromPlayStart, std::str
     if (previousFixedDelta > 0.0 && std::fabs(1.0 / previousFixedDelta - current.frameRate) > 1e-6) working.overriddenFixedFps = 1.0 / previousFixedDelta;
     Engine::setFixedDeltatime(1.0 / current.frameRate);
     if (host.setGameRenderSize) host.setGameRenderSize(width, height);
+    if (isExr(current)) RenderSystem::setFloatSceneCapture(true);
     recorded = 0;
     frameIndex = -1;
     settleGivenUp = false;
@@ -1039,7 +1073,7 @@ void RecorderSession::captureFrame() {
     // frame the last load shows up late in
     const FrameMarks before = drawn;
     drawn = readMarks();
-    const bool drawnReady = drawnWithAllReady(before, drawn);
+    const bool drawnReady = drawnWithAllReady(before, drawn) && linearSceneReady();
     const uint64_t frames = Engine::getTotalGameFrames();
     // frames run while Play is not running (none should) are not the recording's
     if (!host.isPlaying()) {
@@ -1125,9 +1159,50 @@ void RecorderSession::checkHold(const FrameMarks& before) {
     }
 }
 
+bool RecorderSession::linearSceneReady() const {
+    // (one that will not come is recordFrame's failure)
+    if (!isExr(current) || settleGivenUp) return true;
+    Scene* scene = host.gameScene ? host.gameScene() : nullptr;
+    if (!scene) return true;
+    RenderSystem* render = scene->getSystem<RenderSystem>().get();
+    TextureRender* linear = render->getFloatScene();
+    return !render->getFloatSceneRefusal().empty() || (linear && linear->getWidth() == width && linear->getHeight() == height);
+}
+
+bool RecorderSession::readLinearFrame(std::vector<uint8_t>& pixels) {
+    const std::string number = std::to_string(frameIndex);
+    Scene* scene = host.gameScene ? host.gameScene() : nullptr;
+    RenderSystem* render = scene ? scene->getSystem<RenderSystem>().get() : nullptr;
+    const std::string refusal = render ? render->getFloatSceneRefusal() : std::string("no game scene is drawn");
+    if (!refusal.empty()) {
+        sink->fail("readback", "frame " + number + " has no linear scene: " + refusal + ". Record PNG");
+        return false;
+    }
+    TextureRender* linear = render->getFloatScene();
+    std::string error = "its main camera did not draw it at " + std::to_string(width) + "x" + std::to_string(height);
+    if (!linear || linear->getWidth() != width || linear->getHeight() != height ||
+        !FrameReadback::readTexture(*linear, width, height, 8, pixels, &error)) {
+        sink->fail("readback", "frame " + number + " has no linear scene: " + error);
+        return false;
+    }
+    for (const std::string& what : render->getFloatSceneLeftOut()) {
+        if (std::find(working.leftOut.begin(), working.leftOut.end(), what) == working.leftOut.end()) working.leftOut.push_back(what);
+    }
+    return true;
+}
+
 void RecorderSession::recordFrame() {
     if (!sink) return;
     std::vector<uint8_t> rgba;
+    if (isExr(current)) {
+        if (!readLinearFrame(rgba) || !sink->push(std::move(rgba), frameIndex)) {
+            finish();
+            return;
+        }
+        recorded++;
+        if (onProgress) onProgress(recorded);
+        return;
+    }
     Framebuffer* framebuffer = host.gameFramebuffer();
     if (!GraphicUtils::readFramebufferRGBA(framebuffer, rgba)) {
         // (a movie with a frame missing is a damaged one)
@@ -1258,6 +1333,7 @@ void RecorderSession::restoreEngine() {
     AnimEngine::instance().alignClockSources(HtmlUIClock::now(), HtmlUIClock::now(UIDocumentUpdateMode::GAME_TIME),
                                              HtmlUIClock::now(UIDocumentUpdateMode::UNSCALED_PAUSABLE));
     Engine::setFixedDeltatime(previousFixedDelta);
+    RenderSystem::setFloatSceneCapture(false);
     if (host.setGameRenderSize) host.setGameRenderSize(0, 0);
     if (audio) {
         AudioTap::unsubscribe(audioTap);

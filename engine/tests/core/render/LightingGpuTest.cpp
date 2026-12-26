@@ -24,12 +24,15 @@
 #include "ImageCompare.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "render/FrameReadback.h"
+#include "texture/TexturePrepare.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <utility>
@@ -451,6 +454,40 @@ TEST_F(LightingGpu, OrderIndependentThreePlanesInBothOrders){
     ASSERT_TRUE(render());
     const LightingDifference difference = lightingDifferenceOf(forward, readLightingTarget());
     EXPECT_LE(difference.maxDiff, 2) << "the order of the planes changed the image (mean " << difference.meanDiff << ")";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The Recorder's linear capture (S27): a transparent surface brighter than white stays so through
+// the accumulation and its resolve
+TEST_F(LightingGpu, OrderIndependentKeepsHighlightsInTheFloatCapture){
+    JASPER_REQUIRE_GPU();
+    camera.setPosition(0.0f, 1.0f, 5.0f);
+    camera.setTarget(0.0f, 1.0f, 0.0f);
+    scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+    scene.getComponent<CameraComponent>(camera.getEntity()).transparencyMode = TransparencyMode::ORDER_INDEPENDENT;
+    Primitive wall(&scene);
+    wall.createWall(4.0f, 4.0f);
+    wall.setPosition(0.0f, 1.0f, 0.0f);
+    Material material = wall.getMaterial();
+    material.baseColorFactor = Vector4(8.0f, 8.0f, 8.0f, 0.5f);
+    material.blendMode = MaterialBlendMode::ALPHA;
+    material.lighting = MaterialLighting::NONE;
+    wall.setMaterial(material);
+    wall.setTransparent(true);
+    RenderSystem::setFloatSceneCapture(true);
+    struct Off{ ~Off(){ RenderSystem::setFloatSceneCapture(false); } } off;
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(hasPass(passLabels(), "oit accumulation"));
+    TextureRender* captured = renderSystem().getFloatScene();
+    ASSERT_NE(captured, nullptr);
+    const int width = captured->getWidth(), height = captured->getHeight();
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(FrameReadback::readTexture(*captured, width, height, 8, bytes));
+    uint16_t red = 0;
+    std::memcpy(&red, &bytes[((size_t)(height / 2) * width + width / 2) * 8], sizeof(red));
+    // (blended as the engine blends: half of the encoded colour over black)
+    const float encoded = 0.5f * std::pow(8.0f, 1.0f / 2.2f);
+    EXPECT_NEAR(halfToFloat(red), encoded, 0.01f * encoded);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -23,6 +23,8 @@ points per game second. record_game:
 - get_job's progress counts the frames, and MCP calls during a take change no frame (#87);
 - a take Play ends early (a script error) fails naming the error; an error that leaves Play running is named in
   the text and `next` (#88);
+- exr: linear half-float frames of the scene without its post-processing, highlights above 1 kept, the
+  size and count of a PNG take, what they leave out named; a fixed resolution is refused (#1468);
 - shadows_debug_view shadow_factor records a grey shadow mask and leaves the scene's own view (#79).
 """
 
@@ -30,7 +32,9 @@ import array
 import json
 import math
 import shutil
+import struct
 import subprocess
+import zlib
 from functools import cache
 from pathlib import Path
 
@@ -124,6 +128,46 @@ def red_centre(png: bytes) -> tuple[float, int, int]:
             if rgba[i] > 200 and rgba[i + 1] < 60 and rgba[i + 2] < 60:
                 xs.append(x)
     return (sum(xs) / len(xs) if xs else -1.0), width, height
+
+
+def read_exr(data: bytes) -> tuple[int, int, dict]:
+    """A ZIP scanline EXR of half channels, as the Recorder writes: width, height, {channel: rows of floats}"""
+    assert struct.unpack_from("<II", data) == (20000630, 2), "an EXR, version 2, one scanline part"
+    at, attributes = 8, {}
+    while data[at]:
+        name_end = data.index(0, at)
+        type_end = data.index(0, name_end + 1)
+        size, = struct.unpack_from("<i", data, type_end + 1)
+        attributes[data[at:name_end].decode()] = data[type_end + 5:type_end + 5 + size]
+        at = type_end + 5 + size
+    at += 1
+    assert attributes["compression"][0] == 3, "ZIP"
+    x0, y0, x1, y1 = struct.unpack("<4i", attributes["dataWindow"])
+    width, height = x1 - x0 + 1, y1 - y0 + 1
+    names, rest = [], attributes["channels"]
+    while rest[0]:
+        end = rest.index(0)
+        assert struct.unpack_from("<i", rest, end + 1)[0] == 1, "half"
+        names.append(rest[:end].decode())
+        rest = rest[end + 17:]
+    channels: dict = {name: [None] * height for name in names}
+    line = width * 2 * len(names)
+    for offset in struct.unpack_from(f"<{(height + 15) // 16}Q", data, at):
+        y, size = struct.unpack_from("<ii", data, offset)
+        rows = min(16, y1 - y + 1)
+        block = data[offset + 8:offset + 8 + size]
+        if size < line * rows:
+            coded = bytearray(zlib.decompress(block))
+            for i in range(1, len(coded)):
+                coded[i] = (coded[i - 1] + coded[i] - 128) & 255
+            half = (len(coded) + 1) // 2
+            raw = bytearray(len(coded))
+            raw[0::2], raw[1::2] = coded[:half], coded[half:]
+            block = bytes(raw)
+        for r in range(rows):
+            for c, name in enumerate(names):
+                channels[name][y - y0 + r] = struct.unpack_from(f"<{width}e", block, r * line + c * width * 2)
+    return width, height, channels
 
 
 async def test_tool_group(ed: Editor):
@@ -678,6 +722,58 @@ async def test_play_ending_early_fails(ed: Editor):
                 ed.check("of 90 frames" in r.text and data.get("play_ended") is True, f"{name}: {r.text[:600]}")
                 ed.check_eq(len(data.get("files", [])), frames, f"{name}: what was recorded is kept")
             await back_to(ed, s["scene"])
+    finally:
+        await back_to(ed, s["scene"])
+
+
+# ---- linear frames (#1468)
+
+async def test_exr_sequence(ed: Editor):
+    s = await setup(ed)
+    made = await ed.call("create_scene", name="ExrRec", type="3D", path="scenes/ExrRec")
+    scene = made["scene"]["id"]
+    try:
+        camera = (await ed.call("create_entity", scene=scene, type="camera", name="Camera", position=[0, 0, 6]))["entity_id"]
+        await ed.call("set_main_camera", scene=scene, entity=camera)
+        await ed.call("set_properties", scene=scene, entity=camera, values={"camera": {"useTarget": True, "target": [0, 0, 0]}})
+        await ed.call("create_entity", scene=scene, type="cube", name="Lamp", scale=[2, 2, 2], select=False,
+                      values={"mesh": {"submeshes[0].material.baseColorFactor": [6, 1.5, 0.25, 1], "submeshes[0].material.lighting": "none"}})
+        await ed.call("set_scene_settings", scene=scene, settings={"post_processing": {"tonemap": "aces", "exposure": -1.0, "fxaa_enabled": True}})
+        await ed.call("save_scene", scene=scene)
+        args = {"frames": 3, "fps": 30, "width": 160, "height": 90}
+        png = await record(ed, format="png", output=str(ed.scratch.root / "rec-exr-png"), **args)
+        exr = await record(ed, format="exr", output=str(ed.scratch.root / "rec-exr"), **args)
+        ed.check_eq([Path(f).name for f in exr["files"]], ["frame_0000.exr", "frame_0001.exr", "frame_0002.exr"], f"{json.dumps(exr)[:600]}")
+        ed.check_eq(exr["encoder"], "exr")
+        ed.check(any("post-processing" in what for what in exr["left_out"]), f"says what the files leave out: {exr.get('left_out')}")
+        width, height, channels = read_exr(Path(exr["files"][-1]).read_bytes())
+        ed.check_eq((width, height, sorted(channels)), (160, 90, ["B", "G", "R"]))
+        centre = [channels[c][45][80] for c in "RGB"]
+        ed.check(all(abs(value - want) <= 0.01 * want for value, want in zip(centre, (6, 1.5, 0.25))),
+                 f"the lamp's own linear colour, highlights and all: {centre}")
+        # the same picture as the PNG's: the lamp covers the same pixels
+        w, h, rgba = pngdiff.decode(Path(png["files"][-1]).read_bytes())
+        ed.check_eq((w, h), (width, height), "the size of the PNG take")
+        graded = rgba[(45 * w + 80) * 4:(45 * w + 80) * 4 + 3]
+        in_png = {(x, y) for y in range(h) for x in range(w) if max(abs(a - b) for a, b in zip(rgba[(y * w + x) * 4:(y * w + x) * 4 + 3], graded)) <= 8}
+        in_exr = {(x, y) for y in range(h) for x in range(w)
+                  if all(abs(channels[c][y][x] - want) <= 0.02 * want for c, want in zip("RGB", (6, 1.5, 0.25)))}
+        differs = sorted(in_png ^ in_exr)
+        ed.check(200 < len(in_exr) < w * h // 2 and len(differs) <= w + h,
+                 f"the lamp is where the PNG shows it: {len(in_png)} pixels there, {len(in_exr)} here, {len(differs)} differ: " +
+                 str([(at, list(rgba[(at[1] * w + at[0]) * 4:(at[1] * w + at[0]) * 4 + 3]), [round(channels[c][at[1]][at[0]], 3) for c in "RGB"]) for at in differs[:4]]))
+        # a take after it is a graded PNG again
+        again = await record(ed, format="png", output=str(ed.scratch.root / "rec-exr-png2"), **args)
+        ed.check_eq(Path(again["files"][-1]).read_bytes(), Path(png["files"][-1]).read_bytes(), "a PNG take after it is as before it")
+
+        # refused before Play starts
+        await ed.call("set_scene_settings", scene=scene, settings={"fixed_resolution_enabled": True, "fixed_resolution_width": 160, "fixed_resolution_height": 90})
+        r = await ed.call_raw("record_game", {"format": "exr", "output": str(ed.scratch.root / "rec-exr-fixed"), **args})
+        ed.check(r.is_error and "Fixed Resolution" in r.text and "PNG" in r.text, f"a fixed resolution is refused: {r.text[:400]}")
+        state = await ed.call("get_play_state")
+        ed.check(state.get("state") in (None, "stopped"), f"Play did not start: {state}")
+        r = await ed.call_raw("record_game", {"format": "exr", "encoder": "libx264", **args})
+        ed.check(r.is_error and "MP4" in r.text, f"an encoder is a movie's: {r.text[:300]}")
     finally:
         await back_to(ed, s["scene"])
 

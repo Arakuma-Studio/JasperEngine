@@ -1,6 +1,6 @@
 # Recorder
 
-**Window > General > Recorder** records the Game view to a PNG sequence or a movie at a fixed
+**Window > General > Recorder** records the Game view to a PNG or EXR sequence or a movie at a fixed
 frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
 
 ## Settings
@@ -25,6 +25,8 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
   **Overwrite Existing** is on: then the finished movie replaces the old file (in one rename, so
   the name never holds half of either). A sequence writes its frames over the files of their names.
 - **Take** goes up after each recording.
+- Image sequences: **Format** PNG (the Game view as it looks) or EXR (Linear, 16-bit Float), for
+  grading and compositing: see [EXR sequences](#exr-sequences).
 - Movies: **Format** MP4 (H.264) or MOV (ProRes 422 HQ, when your FFmpeg has `prores_ks`),
   **Quality** Low/Medium/High (CRF 28/23/18 for libx264; a bitrate for hardware encoders),
   **Capture Audio**. An MP4 also has:
@@ -38,6 +40,29 @@ frame rate, like Unity Recorder (docs/specs/S27-editor-tools.md R24-R31).
     h264_nvenc; many players and phones show only 4:2:0).
 
 The settings are the project's (`.jasperengine/user/recorder.yaml`).
+
+## EXR sequences
+
+Each frame is an OpenEXR file (RGB half float, ZIP, linear sRGB primaries) of the scene **before**
+exposure, tone mapping, grading and every full-screen effect, so a light at 40 is 40 in the file and
+a compositor can do those steps.
+
+- **In the file**: everything the main camera draws, fog and volumetric fog, order-independent
+  transparency, MSAA, UI components.
+- **Not in it**: post-processing, screen-space reflections, custom post-process passes, overlay UI
+  documents (`UIRenderMode` other than Camera), scene layers over the main scene and VFX screen
+  effects. The result and the sidecar's `left_out` list the ones the scene has. `render_scale` and
+  dynamic resolution do not apply: the frame is drawn at the output resolution.
+- **Accuracy.** Shaders write display-encoded values that the Recorder converts (power 2.2). An opaque
+  pixel is exact to half-float precision; what is blended, antialiased or fogged was blended in encoded
+  values, as in the Game view. Planar mirrors, reflection probes and cameras that render to a texture keep
+  their own 8-bit or clamped images, so a highlight seen in one of those stops at 1.
+- A channel that is negative or not a number is written as 0, and one over 65504 as 65504; the sidecar
+  counts those pixels (`invalid_pixels`, `clamped_pixels`) and a warning says so.
+- **While it records** the Game view shows the ungraded picture. Recording PNG again shows the effects.
+- **Refused**, with the reason, when the device cannot blend into half-float targets, or the scene has a
+  Pixel Perfect Camera, a Fixed Resolution or a main camera that renders to a texture. Record PNG there.
+- A 1080p frame takes 16 MB of memory while it waits to be written; the queue holds at most 512 MB.
 
 ## FFmpeg
 
@@ -84,7 +109,7 @@ hidden files, never a damaged movie under its name).
   ("This recording needs about 1.2 GB and the disk has 300 MB free"); it still starts. A recording
   with no set end is estimated by its first minute.
 - **Every write is checked**: the audio chunks and the WAV header, the frames to the encoder, the
-  encoder's and the mux's output, each PNG. The first failure stops the recording. Play goes on and
+  encoder's and the mux's output, each PNG or EXR. The first failure stops the recording. Play goes on and
   your Exit Play Mode does not apply: only the recording ended.
 - **The result** says what failed and why, in the window, the Console and `record_game`'s failed
   job: "Recording failed: the audio write failed: disk full, 3 MB free; 412 frames were kept as
@@ -103,5 +128,5 @@ jasperengine-editor call --project MyGame record_game --frames 90 --format mp4 -
 ```
 
 `record_game` takes `frames` or `seconds`, `start_frame`, `fps`, `width`/`height`, `format`
-(png, mp4, mov), `quality`, `encoder`, `constant_quality`, `chroma` (420, 444), `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
+(png, exr, mp4, mov), `quality`, `encoder`, `constant_quality`, `chroma` (420, 444), `audio`, `output`, `overwrite`, `shadows_debug_view` (none, shadow_factor, cascades) and `exit_play`,
 and returns the sidecar with the files (`jasper://docs/editor-tools`).

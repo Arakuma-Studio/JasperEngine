@@ -1421,6 +1421,7 @@ void RenderSystem::destroy(){
     rv().msaaHeight = 0;
     rv().msaaSamples = 1;
     rv().msaaResolveFramebuffer.destroy();
+    rv().floatScene.destroy();
     if (frameBlurredScene == &rv().blurTargets.up[0].getRender().getColorTexture() ||
             frameBlurredScene == &rv().blurTargets.down[0].getRender().getColorTexture())
         frameBlurredScene = nullptr;
@@ -6984,10 +6985,11 @@ bool RenderSystem::ensurePostChainTargets(PostChainTargets& targets, unsigned in
     return true;
 }
 
-bool RenderSystem::ensureMsaaFramebuffer(unsigned int width, unsigned int height, int samples){
+bool RenderSystem::ensureMsaaFramebuffer(unsigned int width, unsigned int height, int samples, bool halfFloat){
     if (width == 0 || height == 0 || samples < 2)
         return false;
-    if (rv().msaaFramebuffer.isCreated() && rv().msaaWidth == width && rv().msaaHeight == height && rv().msaaSamples == samples)
+    if (rv().msaaFramebuffer.isCreated() && rv().msaaWidth == width && rv().msaaHeight == height && rv().msaaSamples == samples
+            && rv().msaaHalfFloat == halfFloat)
         return true;
     // made again in place for a new size (no pile-up)
     rv().msaaFramebuffer.destroy();
@@ -6995,12 +6997,83 @@ bool RenderSystem::ensureMsaaFramebuffer(unsigned int width, unsigned int height
     rv().msaaHeight = 0;
     rv().msaaSamples = 1;
     JE_GPU_ALLOC_SCOPE(RenderTargets, "MSAA");
-    if (!rv().msaaFramebuffer.getRender().createMultisampleFramebuffer((int)width, (int)height, samples))
+    if (!rv().msaaFramebuffer.getRender().createMultisampleFramebuffer((int)width, (int)height, samples, halfFloat))
         return false;
     rv().msaaWidth = width;
     rv().msaaHeight = height;
     rv().msaaSamples = samples;
+    rv().msaaHalfFloat = halfFloat;
     return true;
+}
+
+bool RenderSystem::floatSceneCapture = false;
+
+void RenderSystem::setFloatSceneCapture(bool on){
+#ifdef JE_VIEW_DRAW_MODES
+    floatSceneCapture = on;
+    SokolObject::setFloatTargets(on);
+#else
+    (void)on;
+#endif
+}
+
+std::string RenderSystem::getFloatSceneRefusal() const{
+    const RenderFeatures& features = SystemRender::getFeatures();
+    if (!features.renderRGBA16F || !features.blendRGBA16F || !features.filterRGBA16F)
+        return "this graphics device cannot draw and blend into a half-float target";
+    if (viewPixelPerfect())
+        return "the main camera draws through a Pixel Perfect Camera";
+    if (scene->isFixedResolutionEnabled() && scene->getFixedResolutionWidth() > 0 && scene->getFixedResolutionHeight() > 0)
+        return "the scene has a Fixed Resolution";
+    const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
+    if (camera && camera->renderToTexture)
+        return "the main camera renders to a texture";
+    if (SokolObject::hasFloatVariantFailed())
+        return "a pipeline could not be made for the half-float target (the Console has its error)";
+    return std::string();
+}
+
+TextureRender* RenderSystem::getFloatScene(){
+    if (!floatSceneCapture || !primaryView.floatScene.isCreated() || !primaryView.floatSceneDrawn)
+        return nullptr;
+    return &primaryView.floatScene.getRender().getColorTexture();
+}
+
+std::vector<std::string> RenderSystem::getFloatSceneLeftOut() const{
+    std::vector<std::string> out;
+    if (postTiers.tailColor || postTiers.uber)
+        out.push_back("post-processing (exposure, tone mapping, grading and its effects)");
+    if (scene->isSSREnabled())
+        out.push_back("screen-space reflections");
+    if (!scene->getPostProcessPasses().empty())
+        out.push_back("custom post-process passes");
+    if (msaaPipelineSamples > 1 && !SystemRender::getFeatures().msaaRGBA16F)
+        out.push_back("MSAA (this device has none for half-float targets)");
+    if (scene->getHtmlUiRenderMode() != UIRenderMode::CAMERA && scene->getComponentArray<UIDocumentComponent>()->size() > 0)
+        out.push_back("overlay UI documents");
+    if (Engine::getSceneLayers().size() > 1)
+        out.push_back("the scenes over the main one");
+    return out;
+}
+
+bool RenderSystem::ensureFloatScene(unsigned int width, unsigned int height){
+    if (width == 0 || height == 0)
+        return false;
+    Framebuffer& framebuffer = rv().floatScene;
+    if (framebuffer.isCreated() && framebuffer.getWidth() == width && framebuffer.getHeight() == height)
+        return true;
+    framebuffer.destroy();
+    const ColorFormat format = ColorFormat::RGBA16F;
+    framebuffer.setColorAttachments(1, &format);
+    framebuffer.setWidth(width);
+    framebuffer.setHeight(height);
+    framebuffer.setMinFilter(TextureFilter::LINEAR);
+    framebuffer.setMagFilter(TextureFilter::LINEAR);
+    framebuffer.setWrapU(TextureWrap::CLAMP_TO_EDGE);
+    framebuffer.setWrapV(TextureWrap::CLAMP_TO_EDGE);
+    JE_GPU_ALLOC_SCOPE(RenderTargets, "Float scene capture");
+    framebuffer.create();
+    return framebuffer.isCreated();
 }
 
 bool RenderSystem::ensureMsaaResolveFramebuffer(unsigned int width, unsigned int height){
@@ -14838,12 +14911,14 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
     if (width == 0 || height == 0)
         return nullptr;
     RenderView& view = rv();
+    // the copy of a float scene keeps what is brighter than 1 for its readers
+    const bool halfFloat = color && passFloatScene;
     // the view's draw this is (counted from 1: a target made in it is never unused in it)
     const uint64_t viewDraw = view.sceneInputDraws + 1;
     // one target per size and kind: cameras of different sizes keep theirs from frame to
     // frame instead of resizing a shared one
     for (std::unique_ptr<SceneInputTarget>& target : view.sceneInputTargets){
-        if (target->color == color && target->normals == normals && target->width == width && target->height == height && target->framebuffer.isCreated()){
+        if (target->color == color && target->halfFloat == halfFloat && target->normals == normals && target->width == width && target->height == height && target->framebuffer.isCreated()){
             target->lastUsed = drawCount;
             target->lastViewDraw = viewDraw;
             return target.get();
@@ -14859,6 +14934,7 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
         }), view.sceneInputTargets.end());
     std::unique_ptr<SceneInputTarget> target = std::make_unique<SceneInputTarget>();
     target->color = color;
+    target->halfFloat = halfFloat;
     target->normals = normals;
     target->width = width;
     target->height = height;
@@ -14869,6 +14945,10 @@ RenderSystem::SceneInputTarget* RenderSystem::ensureSceneInputTarget(bool color,
     if (normals){
         ColorFormat formats[2] = { ColorFormat::RGBA, ColorFormat::RGBA };
         framebuffer.setColorAttachments(2, formats);
+    }
+    if (halfFloat){
+        const ColorFormat format = ColorFormat::RGBA16F;
+        framebuffer.setColorAttachments(1, &format);
     }
     framebuffer.setWidth(width);
     framebuffer.setHeight(height);
@@ -14966,6 +15046,7 @@ void RenderSystem::releaseUndrawnTargets(){
     view.msaaHeight = 0;
     view.msaaSamples = 1;
     view.msaaResolveFramebuffer.destroy();
+    view.floatScene.destroy();
 
     view.atmosphere.destroy();
     releaseWaterReflections(view, true);
@@ -14991,7 +15072,7 @@ uint32_t RenderSystem::countViewTargets(){
             &view.gbufferFramebuffer, &view.sceneColorFramebuffer, &view.ssrFramebuffer, &view.ssrBlurFramebuffer,
             &view.fixedResFramebuffer, &view.postSceneFramebuffer, &view.postProcessFramebuffer[0],
             &view.postProcessFramebuffer[1], &view.postProcessFramebuffer[2], &view.msaaFramebuffer,
-            &view.msaaResolveFramebuffer, &view.sceneColorRedirect})
+            &view.msaaResolveFramebuffer, &view.sceneColorRedirect, &view.floatScene})
         count += framebuffer->isCreated() ? 1u : 0u;
     count += (uint32_t)view.postScaledTargets.size();
     for (const PostChainTargets* chain : {&view.bloomTargets, &view.blurTargets, &view.halationTargets, &view.dofTargets})
@@ -23543,6 +23624,26 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     Framebuffer* target = targetFramebuffer();
     const Rect viewRect = targetViewRect();
 
+    // The Recorder's linear capture: the scene goes into a half-float target of the view target's
+    // size, without the full-screen effects below, and a blit then writes the view
+    bool useFloatScene = false;
+#ifdef JE_VIEW_DRAW_MODES
+    bool gameView = isMainCamera && !pass.renderToTexture && target && isBaseLayer() && &rv() == &primaryView;
+#ifdef JASPERENGINE_EDITOR
+    gameView = gameView && !passDrawsOverlays;
+#endif
+    if (floatSceneCapture && gameView){
+        rv().floatSceneDrawn = false;
+        if (passWorld && getFloatSceneRefusal().empty()){
+            loadBlit();
+            useFloatScene = blitLoaded && ensureFloatScene(target->getWidth(), target->getHeight());
+        }
+    }else if (!floatSceneCapture && isMainCamera && rv().floatScene.isCreated()){
+        rv().floatScene.destroy();
+    }
+#endif
+    passFloatScene = useFloatScene;
+
     // The uber pass (shader library phase 4): the post-processed camera (as the post-process
     // chain: the main camera of the base layer, or a main camera drawing into a texture; the
     // view lets it) draws its scene offscreen, at the render scale, and the uber pass draws that
@@ -23552,7 +23653,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // uber pass's sharp bilinear, with or without post-processing
     const PixelPerfectDrive* mainPixelDrive = (isMainCamera && !pass.renderToTexture && isBaseLayer()) ? viewPixelPerfect() : nullptr;
     const bool sharpBilinear = useFixedRes && mainPixelDrive && mainPixelDrive->mode == PixelUpscaleMode::STRETCH_FILL;
-    const bool postUber = postTiers.uber && rv().postProcessing;
+    const bool postUber = postTiers.uber && rv().postProcessing && !useFloatScene;
     bool useUber = false;
     unsigned int uberSceneWidth = 0;
     unsigned int uberSceneHeight = 0;
@@ -23627,7 +23728,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // the view's SSR stats are this frame's: none until its G-buffer pass runs (get_render_stats)
     if (ownsView)
         rv().ssr.stats.valid = false;
-    if (isMainCamera && passWorld && scene->isSSREnabled() && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
+    if (isMainCamera && passWorld && scene->isSSREnabled() && !useFloatScene && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadSSR();
         unsigned int sw = (unsigned int)viewRect.getWidth();
         unsigned int sh = (unsigned int)viewRect.getHeight();
@@ -23683,7 +23784,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // writes every pixel, so a layer scene would erase the scene below it.
     bool usePostProcess = false;
     FramebufferRender* postDestination = nullptr;
-    if (isMainCamera && passWorld && !scene->getPostProcessPasses().empty()
+    if (isMainCamera && passWorld && !scene->getPostProcessPasses().empty() && !useFloatScene
             && (isBaseLayer() || pass.renderToTexture)
             && (target || pass.renderToTexture || useFixedRes || useUber || swapchainRedirect)){
         loadPostProcess();
@@ -23783,7 +23884,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // what reads that target, SSR, the chain, the bloom and the uber pass, reads it resolved)
     int passMsaa = 1;
     if (msaaPipelineSamples > 1 && isMainCamera && (isBaseLayer() || pass.renderToTexture) && rv().postProcessing
-            && offscreenTarget && !camera.invertCulling)
+            && offscreenTarget && !camera.invertCulling && (!useFloatScene || SystemRender::getFeatures().msaaRGBA16F))
         passMsaa = msaaPipelineSamples;
 
     // The colour target of the pass (null: the swapchain), its size and viewport, as the
@@ -24079,7 +24180,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // reach on every tier (#78): the uber pass gives them to it with the frame; the in-shader
     // tier (the pass's own post-processing colour, as passPostColorActive below) grades the clear
     // here and draws the vignette and dither over the pixels nothing covers (drawBackground)
-    const bool backgroundTail = postTiers.tailColor && postTiers.tailGrade && isMainCamera && (isBaseLayer() || pass.renderToTexture) &&
+    const bool backgroundTail = !useFloatScene && postTiers.tailColor && postTiers.tailGrade && isMainCamera && (isBaseLayer() || pass.renderToTexture) &&
         rv().postProcessing && postTailLut.isCreated();
     bool backgroundDraw = false;
     Vector4 backgroundClear;
@@ -24128,7 +24229,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (passMsaa > 1){
             // the multisampled target the size of the one it resolves into
             TextureRender& resolve = framebuffer->getColorTexture();
-            if (ensureMsaaFramebuffer((unsigned int)resolve.getWidth(), (unsigned int)resolve.getHeight(), passMsaa)){
+            if (ensureMsaaFramebuffer((unsigned int)resolve.getWidth(), (unsigned int)resolve.getHeight(), passMsaa, useFloatScene)){
                 camera.render.setMultisample(&rv().msaaFramebuffer.getRender());
             }else{
                 passMsaa = 1;
@@ -24224,7 +24325,9 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         startColorPass(&rv().msaaResolveFramebuffer.getRender());
     }else if (!pass.renderToTexture){
         colorPassViewport = viewRect;
-        if (target){
+        if (useFloatScene){
+            startColorPass(&rv().floatScene.getRender());
+        }else if (target){
             if (!target->isCreated()){
                 JE_GPU_ALLOC_SCOPE(RenderTargets, "View target");
                 target->create();
@@ -24264,7 +24367,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // (the main camera of the base layer, as the post-process chain; not mirrors, probes or other
     // render-to-texture cameras), neutral for the others (updatePassFrame)
     bool passPostColorActive = false;
-    if (postTiers.tailColor && isMainCamera && (isBaseLayer() || pass.renderToTexture) && rv().postProcessing){
+    if (!useFloatScene && postTiers.tailColor && isMainCamera && (isBaseLayer() || pass.renderToTexture) && rv().postProcessing){
         // (an engine target is covered whole; the view's target or the swapchain may letterbox)
         const float targetHeight = (target && (!colorTarget || colorTarget == &target->getRender())) ? (float)target->getHeight()
                                  : (colorTarget ? colorPassViewport.getY() + colorPassViewport.getHeight() : (float)System::instance().getScreenHeight());
@@ -25117,7 +25220,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // composited inside it onto the view itself (the pass continues on its alias)
     const bool ssrPassOnView = ssrInPass && ssrPassTarget != &rv().ssrSceneTarget && !usePostProcess && !useUber && !useFixedRes;
     const bool laterOutputPass = useUber || useFixedRes || usePostProcess || (useSSR && !ssrPassOnView) || useSceneColorRedirect
-        || useMsaaRedirect;
+        || useMsaaRedirect || useFloatScene;
     overlayDocumentsPending = drawDocuments && !documentsSceneView && laterOutputPass
         && scene->getHtmlUiRenderMode() == UIRenderMode::OVERLAY;
     if (drawDocuments)
@@ -25332,6 +25435,12 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // the resolved multisampled scene, onto the swapchain
     if (useMsaaRedirect){
         renderBlit(&rv().msaaResolveFramebuffer.getRender().getColorTexture(), targetViewRect(), barsColor);
+    }
+    // the float scene (bars included), onto the view: clipped there, whole in its own target
+    if (useFloatScene){
+        renderBlit(&rv().floatScene.getRender().getColorTexture(), Rect(0, 0, (float)target->getWidth(), (float)target->getHeight()));
+        rv().floatSceneDrawn = true;
+        passFloatScene = false;
     }
     // (a pass above that wrote the view drew the held documents and the screen effects)
     overlayDocumentsPending = false;
@@ -26023,6 +26132,7 @@ void RenderSystem::destroyRenderView(RenderView& view){
     view.msaaHeight = 0;
     view.msaaSamples = 1;
     view.msaaResolveFramebuffer.destroy();
+    view.floatScene.destroy();
 
     releaseSceneInputTargets(view, true);
     view.sceneColorRedirect.destroy();

@@ -968,6 +968,7 @@ void SokolSystem::shutdown(){
     SokolAsyncCreate::forgetWarmDraws();
     SokolPassPreview::destroy();
     SokolDrawBatch::shutdown();
+    SokolObject::setFloatTargets(false);
     SokolPipelineCache::clear();
     SokolTraceHub::uninstall();
 #if JASPERENGINE_PROFILER

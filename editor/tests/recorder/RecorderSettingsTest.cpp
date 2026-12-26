@@ -4,13 +4,19 @@
 // The Recorder's pure parts (docs/specs/S27-editor-tools.md R24-R30)
 
 #include "audio/AudioClock.h"
+#include "recorder/LinearFrame.h"
 #include "recorder/RecorderSettings.h"
+#include "texture/TexturePrepare.h"
+#include "util/FloatImage.h"
 
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
 
 namespace RecorderSettingsTest_cpp {
 
@@ -83,6 +89,8 @@ TEST(RecorderSettings, Names) {
     EXPECT_EQ(expandName("<Date> <Time> <Resolution>", c), "2026-10-30 14-05-09 640x360");
     const fs::path project = "/game";
     EXPECT_EQ(outputFile(s, project, c), fs::path("/game/Recordings/Level1_007/frame_0042.png"));
+    s.imageFormat = ImageFormat::Exr;
+    EXPECT_EQ(outputFile(s, project, c), fs::path("/game/Recordings/Level1_007/frame_0042.exr"));
     s.kind = Kind::Movie;
     c.frame = -1;
     EXPECT_EQ(outputFile(s, project, c), fs::path("/game/Recordings/Level1_007.mp4"));
@@ -216,6 +224,8 @@ TEST(RecorderSettings, Estimates) {
     settings.kind = Kind::ImageSequence;
     // 100 frames of RGBA at a third
     EXPECT_NEAR((double)estimateRecordingBytes(settings, 1000, 1000, 100), 100 * 1000 * 1000 * 4 * 0.35, 1000.0);
+    settings.imageFormat = ImageFormat::Exr;
+    EXPECT_NEAR((double)estimateRecordingBytes(settings, 1000, 1000, 100), 100 * 1000 * 1000 * 6 * 0.6, 1000.0);
     settings.kind = Kind::Movie;
     settings.format = Format::Mp4;
     settings.quality = Quality::High;
@@ -232,6 +242,51 @@ TEST(RecorderSettings, Estimates) {
     settings.captureAudio = true;
     // the video twice (its temporary and the mux), the WAV of 60 s and the AAC of 60 s
     EXPECT_NEAR((double)estimateRecordingBytes(settings, 1920, 1080, 1800), 2.0 * oneMinute + 60 * 192000 + 60 * 24000, 1000.0);
+}
+
+// the frames waiting for their encoder: eight, fewer when they would hold more than half a gigabyte
+TEST(RecorderSettings, QueueLimit) {
+    Settings settings;
+    EXPECT_EQ(queueLimit(settings, 1920, 1080), 8u);
+    EXPECT_EQ(queueLimit(settings, 3840, 2160), 8u);
+    settings.imageFormat = ImageFormat::Exr;
+    EXPECT_EQ(queueLimit(settings, 1920, 1080), 8u);
+    EXPECT_EQ(queueLimit(settings, 3840, 2160), 8u);
+    EXPECT_EQ(queueLimit(settings, 8192, 4320), 2u);
+    EXPECT_EQ(queueLimit(settings, 8192, 8192), 2u) << "one encodes while the next is read";
+}
+
+// an EXR frame: the engine's 2.2 power undone, R G B in halves, what a half cannot hold counted
+TEST(RecorderSettings, LinearExrFrame) {
+    const float encoded[4][4] = {{std::pow(6.0f, 1.0f / 2.2f), std::pow(0.5f, 1.0f / 2.2f), 0.0f, 1.0f},
+                                 {std::pow(0.02f, 1.0f / 2.2f), 1.0f, std::pow(1000.0f, 1.0f / 2.2f), 0.0f},
+                                 {std::numeric_limits<float>::quiet_NaN(), -0.5f, 1.0f, 1.0f},
+                                 {std::numeric_limits<float>::infinity(), 200.0f, 1.0f, 1.0f}};
+    std::vector<uint8_t> frame(4 * 8);
+    for (int p = 0; p < 4; p++) {
+        for (int c = 0; c < 4; c++) {
+            const uint16_t half = jasperengine::floatToHalf(encoded[p][c]);
+            std::memcpy(&frame[(size_t)(p * 8 + c * 2)], &half, 2);
+        }
+    }
+    std::string bytes, error;
+    LinearFrameStats stats;
+    ASSERT_TRUE(encodeLinearExr(frame, 2, 2, bytes, stats, error)) << error;
+    EXPECT_EQ(stats.invalid, 1u);
+    EXPECT_EQ(stats.clamped, 1u);
+    FloatImage image;
+    ASSERT_TRUE(readFloatImageFromMemory(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(), "frame.exr", image, &error)) << error;
+    EXPECT_EQ(image.width, 2);
+    EXPECT_EQ(image.height, 2);
+    EXPECT_EQ(image.sourceChannels, 3);
+    EXPECT_EQ(image.sourceBits, 16);
+    EXPECT_TRUE(image.sourceFloat);
+    const float expected[4][3] = {{6.0f, 0.5f, 0.0f}, {0.02f, 1.0f, 1000.0f}, {0.0f, 0.0f, 1.0f}, {kMaxHalf, kMaxHalf, 1.0f}};
+    for (int p = 0; p < 4; p++) {
+        for (int c = 0; c < 3; c++)
+            EXPECT_NEAR(image.rgba[(size_t)(p * 4 + c)], expected[p][c], expected[p][c] * 0.003f) << "pixel " << p << " channel " << c;
+    }
+    EXPECT_FALSE(encodeLinearExr(frame, 3, 2, bytes, stats, error)) << "a frame of another size";
 }
 
 TEST(RecorderSettings, SizesAndReasons) {
@@ -288,6 +343,7 @@ TEST(RecorderSettings, Persist) {
     s.timeEnd = 3.5f;
     s.take = 9;
     s.format = Format::Mov;
+    s.imageFormat = ImageFormat::Exr;
     s.captureAudio = true;
     s.encoder = "h264_nvenc";
     s.constantQuality = 19;

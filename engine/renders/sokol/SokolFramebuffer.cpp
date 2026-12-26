@@ -136,7 +136,7 @@ int SokolFramebuffer::getMaxMsaaSamples(int requested){
     return jasperengine_sg_max_msaa_samples(requested);
 }
 
-bool SokolFramebuffer::createMultisampleFramebuffer(int width, int height, int samples){
+bool SokolFramebuffer::createMultisampleFramebuffer(int width, int height, int samples, bool halfFloat){
     destroyFramebuffer();
     if (samples < 2)
         return false;
@@ -151,7 +151,7 @@ bool SokolFramebuffer::createMultisampleFramebuffer(int width, int height, int s
     color.width = width;
     color.height = height;
     color.sample_count = samples;
-    color.pixel_format = SG_PIXELFORMAT_RGBA8;
+    color.pixel_format = halfFloat ? SG_PIXELFORMAT_RGBA16F : SG_PIXELFORMAT_RGBA8;
     color.label = "msaa-color-image";
     msaaColorImage = makeImage(color);
 
