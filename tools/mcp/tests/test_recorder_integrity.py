@@ -291,9 +291,8 @@ async def test_free_space_warning_does_not_refuse():
     async with Editor(create=True, name="Free Space", env={"JASPER_TEST_RECORDER_FAIL": "free=1"}) as ed:
         await small_scene(ed)
         out = ed.scratch.root / "seq"
-        # the estimate comes from the settings, before the first frame: these ask for 12.9 MB
-        r = await ed.call("record_game", frames=40, format="png", width=640, height=360, output=str(out), timeout_seconds=600)
-        ed.check_eq(r["frames"], 40, f"it did not refuse: {r}")
+        r = await ed.call("record_game", frames=200, format="png", width=640, height=360, output=str(out), timeout_seconds=600)
+        ed.check_eq(r["frames"], 200, f"it did not refuse: {r}")
         warning = " ".join(r["warnings"])
         ed.check("needs about" in warning and "1 MB free" in warning, f"it warns with the estimate: {r['warnings']}")
         ed.check(r["estimated_bytes"] > 10 * 1024 * 1024 and r["free_bytes"] == 1024 * 1024, f"{r}")

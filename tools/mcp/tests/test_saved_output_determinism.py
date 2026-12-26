@@ -256,8 +256,8 @@ async def test_terrain_maps_draw_the_same_whatever_wrap_an_old_file_says():
         authored = path.read_text()
         ed.check("wrapU: repeat" in authored, "the fixture's maps say Repeat, as an old file does")
         shots = {}
-        for wrap in ("repeat", "clamp_to_edge"):
-            await ed.call("create_scene", name="Holder", type="2D", path=f"Holder-{wrap}.scene")
+        for wrap in ("repeat", "clamp_to_edge", "repeat"):
+            await ed.call("create_scene", name="Holder", type="2D", path=f"Holder-{len(shots)}-{wrap}.scene")
             for scene in (await ed.call("list_scenes"))["scenes"]:
                 if scene.get("path") == rel and scene.get("opened"):
                     await ed.call("close_scene", scene=scene["id"], unsaved="discard")
@@ -266,7 +266,8 @@ async def test_terrain_maps_draw_the_same_whatever_wrap_an_old_file_says():
             await draw_with_assets(ed, sid)
             shot = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 640, "timeout_seconds": SHOT_TIMEOUT})
             ed.check(not shot.is_error, f"the view draws: {shot.text[:300]}")
-            shots[wrap] = shot.images[0][0]
+            first_shot = shots.setdefault(wrap, shot.images[0][0])
+            ed.check_eq(first_shot, shot.images[0][0], f"{wrap}: the same file draws the same when opened again")
         ed.check_eq(shots["clamp_to_edge"], shots["repeat"], "a Clamp file draws what a Repeat file draws")
         await ed.call("set_properties", scene=sid, entity="Terrain", values={"transform": {"visible": False}})
         await draw_with_assets(ed, sid)
