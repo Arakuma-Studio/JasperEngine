@@ -1415,7 +1415,8 @@ so the times have to be right:
   no pull_request run (whose `Check` the ruleset requires) and its auto-merge does not enqueue. The
   App's push runs CI as any PR's, and the merge queue lands the PR once `Check` is green.
 - **The shard count**: the fewest shards that no larger count (up to `MAX_PLANNED_SHARDS` on a PR and in the
-  queue) beats by more than the added shards cost: 25 s each on Namespace, its setup, and 15 s on free
+  queue) beats by more than the added shards cost: 35 s each on Namespace, all it adds from queued to
+  finished, and 15 s on free
   `ubuntu-latest` (`hybrid_shard_cost`); the nightly counts 4 min. Once the longest chunk sets the length,
   more shards save nothing.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)

@@ -116,10 +116,12 @@ PLATFORM_LANES = ("linux", "web", "android", "windows", "macos", "ios")
 # (checkout, disk, the image, the editor install), median 236 + 6 s over 46 shards of runs 44666496445,
 # 44735818671, 44745111854, 44753600317, 44764139781, 44799402546
 SHARD_SETUP_SECONDS = 240.0
-# a CI shard's price in the lane's length. On Namespace its setup: 23 s (median of the pull request and queue runs of
-# 2026-12-19..26; 90 % under 26), where 240 s, the nightly's above, left a pull request's few files on one or two
-# shards. On free ubuntu-latest (42 s, beside the others) what it must cut
-NAMESPACE_SHARD_SETUP_SECONDS = 25.0
+# a CI shard's price in the lane's length. On Namespace all it adds, from the job's creation to its tests' first
+# second and from their last to the job's end: 33 s (median of 1,375 shards of 2026-12-19..26, 24 of them the
+# runner's own setup), where 240 s, the nightly's above, left a pull request's few files on one or two shards. On
+# free ubuntu-latest (49 s, beside the others) what it must cut: replayed with the measured waits, five more shards
+# cost the lane about 4 s each
+NAMESPACE_SHARD_SETUP_SECONDS = 35.0
 HOSTED_SHARD_MIN_SAVE_SECONDS = 15.0
 SHARD_WORKERS = 2           # tools/ci/mcp_shard.sh runs -j 2 on a 4-vCPU ubuntu-latest runner
 # Namespace 8x16 MCP shards run -j 2: at -j 4 each test took ~1.5x as long (4 editors on 8 vCPU; queue runs
