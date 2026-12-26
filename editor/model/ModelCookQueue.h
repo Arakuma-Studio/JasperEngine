@@ -165,6 +165,8 @@ namespace jasperengine::editor {
 
         bool cookedEntry(const std::string& assetPath, CookedModelEntry& out);
         static bool sourceIsCooked(const ModelCookState& state);
+        // the cache still has the cooked file
+        bool artifactIsThere(const ModelCookState& state) const;
         void startJobs();
         void collectJobs();
         void reloadShown();

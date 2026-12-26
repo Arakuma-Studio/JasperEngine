@@ -24,6 +24,7 @@
 #include "Scene.h"
 #include "System.h"
 #include "component/ModelComponent.h"
+#include "model/CookedModels.h"
 #include "object/Model.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
@@ -236,6 +237,65 @@ TEST_F(MeshSystemImportGate, AModelWaitsForTheCookThatGivesItItsSize) {
     editor::test::closeProject(*project);
     // useProjectPaths registered it: the tests' end releases it (deleted now, that would read freed memory)
     (void)project.release();
+}
+
+// The cache deletes its least recently used cooks over its size limit. A model cooked in this session
+// whose file went that way loads its source, or waits for the new cook when that gives it its size:
+// it was sent to the file that is gone, and showed nothing until the editor started again
+TEST_F(MeshSystemImportGate, AModelWhoseCookTheCacheDroppedLoadsAndCooksAgain) {
+    jasperengine::test::TestTempDir dir{"mesh-cook-dropped"};
+    const fs::path assets = dir.path() / "assets";
+    fs::create_directories(assets / "models");
+    fs::create_directories(dir.path() / ".jasperengine");
+    std::ofstream(dir.path() / "project.yaml") << "name: cookdropped\nassetsDir: assets\n";
+    writeModel(assets, "dropped_plain.glb", triangleGlb(), "", "6c1f0e2a9b8d4c3e8f7a6b5c4d3e2f21");
+    writeModel(assets, "dropped_scaled.glb", triangleGlb(), "100", "6c1f0e2a9b8d4c3e8f7a6b5c4d3e2f22");
+
+    // useProjectPaths keeps a pointer until global teardown, including on an assertion failure.
+    static std::vector<std::unique_ptr<editor::Project>> projects;
+    auto& project = projects.emplace_back(std::make_unique<editor::Project>());
+    project->setSkipProjectLock(true);
+    editor::test::useProjectPaths(project.get());
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    project->getAssetIndex().waitUntilReady();
+    Engine::setAsyncLoading(false);
+    editor::ModelCookQueue& queue = editor::ModelCookQueue::get();
+    queue.attach(project.get());
+    const std::vector<std::string> both = {"models/dropped_plain.glb", "models/dropped_scaled.glb"};
+    for (const std::string& path : both) queue.request(path, editor::ModelFamily::Desktop, editor::ModelCookQueue::Selected);
+    queue.waitFor(both, {editor::ModelFamily::Desktop}, 120.0);
+    std::vector<fs::path> cooks;
+    for (const std::string& path : both) {
+        CookedModelEntry cooked;
+        EXPECT_TRUE(CookedModels::find(path, cooked)) << path;
+        if (!cooked.file.empty()) cooks.push_back(cooked.file);
+    }
+    EXPECT_EQ(cooks.size(), 2u);
+    for (const fs::path& cook : cooks) EXPECT_TRUE(fs::remove(cook));
+
+    {
+        Scene scene;
+        auto modelOf = [&scene](const std::string& filename) {
+            auto model = std::make_unique<Model>(&scene);
+            model->getComponent<ModelComponent>().filename = filename;
+            model->getComponent<ModelComponent>().needUpdateModel = true;
+            return model;
+        };
+        std::shared_ptr<MeshSystem> meshes = scene.getSystem<MeshSystem>();
+        std::unique_ptr<Model> plain = modelOf(both[0]);
+        std::unique_ptr<Model> scaled = modelOf(both[1]);
+        meshes->update(0);
+        EXPECT_EQ(plain->getVerticesAABB().getMaximum(), Vector3(1, 2, 0)) << "its source";
+        EXPECT_EQ(scaled->getVerticesAABB().getMaximum(), Vector3::ZERO) << "it waits for the cook that gives it its size";
+        EXPECT_TRUE(scaled->getComponent<ModelComponent>().needUpdateModel);
+
+        queue.waitFor(both, {editor::ModelFamily::Desktop}, 120.0);
+        meshes->update(0);
+        EXPECT_NEAR(scaled->getVerticesAABB().getMaximum().x, 100.0f, 1e-3f);
+        for (const fs::path& cook : cooks) EXPECT_TRUE(fs::is_regular_file(cook)) << "not cooked again: " << cook;
+    }
+    queue.attach(nullptr);
+    editor::test::closeProject(*project);
 }
 
 // #1138's follow-up: every second the editor checks the open scenes' FBX files for a change

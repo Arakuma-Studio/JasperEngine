@@ -215,6 +215,18 @@ bool ModelCookQueue::cookedEntry(const std::string& assetPath, CookedModelEntry&
     // the file must still be what was cooked (a save the watcher has not delivered yet)
     if (!sourceIsCooked(state))
         return false;
+    if (!artifactIsThere(state)){
+        // the cache dropped it for its size limit (ModelCookCache::sweep), or someone deleted it: the
+        // source loads, and it cooks again
+        Entry& entry = it->second;
+        entry.state.status = ModelCookStatus::Queued;
+        if (!entry.queued){
+            entry.queued = true;
+            progressTotal++;
+        }
+        entry.order = sequence++;
+        return false;
+    }
     out = CookedModelEntry();
     out.file = cache.artifactPath(state.record.key).string();
     out.bytes = state.record.diskBytes;
@@ -235,8 +247,9 @@ bool ModelCookQueue::waitsForCook(const std::string& assetPath){
             const ModelCookState& state = it->second.state;
             // landed and current (its cooked file loads), failed or not cookable (the source loads, as
             // it did), or cancelled (status bar; a stale cook not queued again): the gate opens. A cook
-            // whose source changed since (a reimport the watcher has not reported yet) comes again first.
-            if (state.status != ModelCookStatus::Cooked || state.stale || sourceIsCooked(state))
+            // whose source changed since (a reimport the watcher has not reported yet) or whose file is
+            // gone from the cache comes again first.
+            if (state.status != ModelCookStatus::Cooked || state.stale || (sourceIsCooked(state) && artifactIsThere(state)))
                 return false;
             recook = true;
         }else if (it != entries.end() &&
@@ -276,6 +289,11 @@ bool ModelCookQueue::waitsForCook(const std::string& assetPath){
 bool ModelCookQueue::sourceIsCooked(const ModelCookState& state){
     std::error_code ec;
     return (uint64_t)fs::file_size(state.sourceFile, ec) == state.sourceSize && !ec && fileTime(state.sourceFile) == state.sourceTime;
+}
+
+bool ModelCookQueue::artifactIsThere(const ModelCookState& state) const{
+    std::error_code ec;
+    return fs::is_regular_file(cache.artifactPath(state.record.key), ec);
 }
 
 void ModelCookQueue::request(const std::string& assetPath, ModelFamily family, int priority){
