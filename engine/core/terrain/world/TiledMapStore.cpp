@@ -302,12 +302,17 @@ std::shared_ptr<WorldTile> TiledMapStore::makeTile(TileCoord coord) {
 }
 
 bool TiledMapStore::canCreate(TileCoord tile, std::string* why) const {
+    TileCoord low, high;
+    const bool hasBox = access->bounds(low, high);
+    return fitsLimits(tile, hasBox, low, high, why);
+}
+
+bool TiledMapStore::fitsLimits(TileCoord tile, bool hasBox, TileCoord low, TileCoord high, std::string* why) const {
     if (!tile.addressable() || !tileWithinLimit(worldLattice, tile)) {
         if (why) *why = "tile (" + std::to_string(tile.x) + ", " + std::to_string(tile.z) + ") is past the world's limit of +-16384 m";
         return false;
     }
-    TileCoord low, high;
-    if (access->bounds(low, high)) {
+    if (hasBox) {
         const int width = std::max<int>(high.x, tile.x) - std::min<int>(low.x, tile.x) + 1;
         const int length = std::max<int>(high.z, tile.z) - std::min<int>(low.z, tile.z) + 1;
         if (width > storeOptions.maxBoxTiles || length > storeOptions.maxBoxTiles) {
@@ -754,6 +759,49 @@ Vector2 TiledMapStore::texelOfWorld(MapId map, float localX, float localZ) const
 TexelRect TiledMapStore::preferredBlock(MapId map) const {
     const MapGeometry geo = geometry(map);
     return TexelRect{geo.origin, geo.origin, geo.period, geo.period};
+}
+
+std::vector<TexelRect> TiledMapStore::blocksOf(MapId map, TexelRect rect, bool makes) const {
+    std::vector<TexelRect> blocks;
+    if (rect.empty()) return blocks;
+    const MapGeometry geo = geometry(map);
+    // as writeStored: a hole never makes a tile
+    const bool mayMake = makes && storeOptions.autoAddTiles && map.kind != MapKind::Hole;
+    TileCoord low, high;
+    const bool hasBox = access->bounds(low, high);
+    if (!hasBox && !mayMake) return blocks;
+    int firstX = floorDiv(rect.x - geo.origin, geo.period), lastX = floorDiv(rect.right() - 1 - geo.origin, geo.period);
+    int firstZ = floorDiv(rect.y - geo.origin, geo.period), lastZ = floorDiv(rect.bottom() - 1 - geo.origin, geo.period);
+    if (!mayMake) {
+        // the present tiles, and the cells past them that start with their shared border
+        const int past = geo.shared ? 1 : 0;
+        firstX = std::max<int>(firstX, low.x);
+        lastX = std::min<int>(lastX, high.x + past);
+        firstZ = std::max<int>(firstZ, low.z);
+        lastZ = std::min<int>(lastZ, high.z + past);
+    }
+    const auto add = [&](const TexelRect& part) {
+        const TexelRect block = intersect(part, rect);
+        if (!block.empty()) blocks.push_back(block);
+    };
+    for (int z = firstZ; z <= lastZ; z++) {
+        for (int x = firstX; x <= lastX; x++) {
+            const TileCoord coord(x, z);
+            const TexelRect cell{geo.origin + x * geo.period, geo.origin + z * geo.period, geo.period, geo.period};
+            if (access->present(coord) || (mayMake && fitsLimits(coord, hasBox, low, high, nullptr))) {
+                add(cell);
+                continue;
+            }
+            if (!geo.shared) continue;
+            // an absent tile's first column and row are its present neighbours' last ones
+            const bool left = access->present(TileCoord(x - 1, z));
+            const bool above = access->present(TileCoord(x, z - 1));
+            if (left) add(TexelRect{cell.x, cell.y, 1, cell.h});
+            if (above) add(TexelRect{cell.x + (left ? 1 : 0), cell.y, cell.w - (left ? 1 : 0), 1});
+            if (!left && !above && access->present(TileCoord(x - 1, z - 1))) add(TexelRect{cell.x, cell.y, 1, 1});
+        }
+    }
+    return blocks;
 }
 
 std::unique_ptr<TerrainLargeEdit> TiledMapStore::beginLarge(MapId map, TexelRect rect) {

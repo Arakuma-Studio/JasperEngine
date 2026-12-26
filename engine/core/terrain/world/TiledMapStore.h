@@ -147,6 +147,8 @@ namespace jasperengine::terraincore {
         Vector2 worldOfTexel(MapId map, int x, int y) const override;
         Vector2 texelOfWorld(MapId map, float localX, float localZ) const override;
         TexelRect preferredBlock(MapId map) const override;
+        bool sparse() const override { return true; }
+        std::vector<TexelRect> blocksOf(MapId map, TexelRect rect, bool makes) const override;
         std::unique_ptr<TerrainLargeEdit> beginLarge(MapId map, TexelRect rect) override;
         std::unique_ptr<TerrainStoreUndoHook> takeUndoHook() override;
         TiledMapStore* tiled() override { return this; }
@@ -167,6 +169,8 @@ namespace jasperengine::terraincore {
 
         MapGeometry geometry(MapId map) const;
         void defaultTexel(MapId map, uint8_t* out) const;
+        // canCreate against a box of tiles already at hand; hasBox false for a world with none
+        bool fitsLimits(TileCoord tile, bool hasBox, TileCoord low, TileCoord high, std::string* why) const;
         // The map of a tile a texel goes to; allocated with the default when allocate, else null
         TileMap* tileMap(WorldTile& tile, MapId map, bool allocate);
         const TileMap* tileMap(const WorldTile& tile, MapId map) const;

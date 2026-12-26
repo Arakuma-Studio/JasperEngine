@@ -394,6 +394,9 @@ WriteResult OverlayMapStore::createMap(MapId map, MapFormat format, float fill) 
         return write(map, format.bounds, values);
     }
     mapState.tiles.clear();
+    const MapFormat own = baseStore->format(map);
+    mapState.baseLattice = !own.bounds.empty();
+    if (mapState.baseLattice) format.bounds = own.bounds;
     mapState.format = format;
     mapState.format.exists = true;
     mapState.created = true;
@@ -441,7 +444,7 @@ void OverlayMapStore::takeDirty(std::vector<std::pair<MapId, TexelRect>>& out) {
 
 Vector2 OverlayMapStore::worldOfTexel(MapId map, int x, int y) const {
     const MapState* mapState = findState(map);
-    if (mapState && mapState->created) {
+    if (mapState && mapState->created && !mapState->baseLattice) {
         // the lattice of a map the base has not made yet: any map of its size over the same square.
         // Height is the reference; a size of its own scales from it.
         const MapFormat height = baseStore->format(MapId{MapKind::Height, 0});
@@ -463,7 +466,7 @@ Vector2 OverlayMapStore::worldOfTexel(MapId map, int x, int y) const {
 
 Vector2 OverlayMapStore::texelOfWorld(MapId map, float localX, float localZ) const {
     const MapState* mapState = findState(map);
-    if (mapState && mapState->created) {
+    if (mapState && mapState->created && !mapState->baseLattice) {
         const Vector2 origin = worldOfTexel(map, mapState->format.bounds.x, mapState->format.bounds.y);
         const Vector2 next = worldOfTexel(map, mapState->format.bounds.x + 1, mapState->format.bounds.y + 1);
         const float stepX = next.x - origin.x;
@@ -476,8 +479,14 @@ Vector2 OverlayMapStore::texelOfWorld(MapId map, float localX, float localZ) con
 
 TexelRect OverlayMapStore::preferredBlock(MapId map) const {
     const MapState* mapState = findState(map);
-    if (mapState && mapState->created) return mapState->format.bounds;
+    if (mapState && mapState->created && !mapState->baseLattice) return mapState->format.bounds;
     return baseStore->preferredBlock(map);
+}
+
+std::vector<TexelRect> OverlayMapStore::blocksOf(MapId map, TexelRect rect, bool makes) const {
+    const MapState* mapState = findState(map);
+    if (mapState && mapState->created && !mapState->baseLattice) return TerrainMapStore::blocksOf(map, rect, makes);
+    return baseStore->blocksOf(map, rect, makes);
 }
 
 std::unique_ptr<TerrainLargeEdit> OverlayMapStore::beginLarge(MapId, TexelRect) {

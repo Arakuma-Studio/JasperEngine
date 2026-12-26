@@ -4,6 +4,7 @@
 #include "terrain/TerrainOps.h"
 
 #include "jobs/JobSystem.h"
+#include "terrain/FoliageRules.h"
 #include "terrain/TerrainDeterministic.h"
 #include "terrain/TerrainErosion.h"
 #include "terrain/TerrainHoles.h"
@@ -17,7 +18,9 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <mutex>
+#include <set>
 #include <utility>
 
 using namespace jasperengine;
@@ -110,12 +113,41 @@ namespace {
         return type == OpType::PaintDensity || type == OpType::EraseDensity;
     }
 
+    // The same for a World: its colliders take the height samples, and a tile's are counted from its
+    // own holes and one square around them, as a sample on a border needs the neighbour's squares
+    int worldCollisionSamplesOpen(const TerrainMapStore& store, const MapFormat& holes, const MapFormat& heights) {
+        const int quadsPerSide = heights.bounds.w - 1;
+        const int perQuad = std::max(1, holes.bounds.w / quadsPerSide);     // hole texels a quad's side
+        const int perTexel = std::max(1, quadsPerSide / holes.bounds.w);    // quads a hole texel's side
+        std::vector<uint8_t> texels;
+        std::vector<uint8_t> open;
+        std::vector<uint8_t> gaps;
+        int count = 0;
+        for (const TexelRect& block : store.blocksOf(HOLE_MAP, holes.bounds, false)) {
+            const TexelRect window = intersect(grow(block, perQuad), holes.bounds);
+            texels.resize(static_cast<size_t>(window.area()));
+            if (!store.readBytes(HOLE_MAP, window, texels)) continue;
+            if (std::none_of(texels.begin(), texels.end(), [](uint8_t texel) { return texel < 128; })) continue;
+            const int samples = window.w / perQuad * perTexel + 1;
+            openSquares(HoleMapView{texels.data(), window.w, window.h}, samples, 1.0f, 1.0f, open);
+            noCollisionSamples(open, samples, gaps);
+            // the block's samples up to its far border, which is the next one's first
+            const int firstX = (block.x - window.x) / perQuad * perTexel, firstY = (block.y - window.y) / perQuad * perTexel;
+            const int side = block.w / perQuad * perTexel;
+            for (int y = firstY; y < firstY + side; y++) {
+                for (int x = firstX; x < firstX + side; x++) count += gaps[static_cast<size_t>(y) * samples + x];
+            }
+        }
+        return count;
+    }
+
     // T3 R27: what the map's holes open on the lattice of the default collider: a sample per height
     // texel of the smaller side, at most 1025 (JoltShapeBuilder::defaultHeightFieldSamples)
     int collisionSamplesOpen(const TerrainMapStore& store) {
         const MapFormat holes = store.format(HOLE_MAP);
         const MapFormat heights = store.format(HEIGHT_MAP);
         if (!holes.exists || !heights.exists) return 0;
+        if (store.sparse()) return worldCollisionSamplesOpen(store, holes, heights);
         std::vector<uint8_t> texels(static_cast<size_t>(holes.bounds.area()));
         if (!store.readBytes(HOLE_MAP, holes.bounds, texels)) return 0;
         const int samples = std::clamp(std::min(heights.bounds.w, heights.bounds.h), 4, 1025);
@@ -148,30 +180,12 @@ namespace {
         return HEIGHT_MAP;
     }
 
-    // floor(value / step)
-    int floorDivide(int value, int step) {
-        return value >= 0 ? value / step : -((-value + step - 1) / step);
+    // The blocks a shape's op walks: with a place it may make what is absent there, a whole-map op
+    // edits only what is there
+    std::vector<TexelRect> blocksOfShape(const TerrainMapStore& store, MapId map, const TexelRect& rect, const ShapeEvaluator& shape) {
+        LocalBounds place;
+        return store.blocksOf(map, rect, shape.bounds(place));
     }
-
-    // The cells of a store's block grid a rectangle reaches: always the same cells for the same
-    // texels, and one when the store's block holds the whole rectangle
-    struct BlockGrid {
-        int stepX = 1, stepY = 1;
-        int firstX = 0, firstY = 0;
-        TexelRect rect;
-
-        BlockGrid(const TerrainMapStore& store, MapId map, const TexelRect& rect): rect(rect) {
-            const TexelRect preferred = store.preferredBlock(map);
-            stepX = preferred.w > 0 ? preferred.w : std::max(rect.w, 1);
-            stepY = preferred.h > 0 ? preferred.h : std::max(rect.h, 1);
-            firstX = preferred.x + floorDivide(rect.x - preferred.x, stepX) * stepX;
-            firstY = preferred.y + floorDivide(rect.y - preferred.y, stepY) * stepY;
-        }
-
-        bool many() const {
-            return firstX + stepX < rect.right() || firstY + stepY < rect.bottom();
-        }
-    };
 
     int blendMapCountOf(const TerrainMapStore& store) {
         int count = 0;
@@ -685,8 +699,8 @@ namespace {
         if (rect.empty()) return counters;
 
         const int channels = floatChannels(map, format);
-        const BlockGrid grid(target, map, rect);
-        const bool manyBlocks = grid.many();
+        const std::vector<TexelRect> blocks = blocksOfShape(target, map, rect, shape);
+        const bool manyBlocks = blocks.size() > 1;
         // the filter reads heights one texel past a block for its forward difference
         const int border = std::max(margin, op.filter.active() ? 2 : 0);
         saved.clear();
@@ -697,98 +711,95 @@ namespace {
         FloatScratch& weights = scratch.weights;
         FloatScratch& out = scratch.out;
 
-        for (int cellY = grid.firstY; cellY < rect.bottom() && !failed(); cellY += grid.stepY) {
-            if (manyBlocks) forgetBorders(cellY, border);
-            for (int cellX = grid.firstX; cellX < rect.right() && !failed(); cellX += grid.stepX) {
-                const TexelRect blockRect = intersect(TexelRect{cellX, cellY, grid.stepX, grid.stepY}, rect);
-                if (blockRect.empty()) continue;
+        for (const TexelRect& blockRect : blocks) {
+            if (failed()) break;
+            if (manyBlocks) forgetBorders(blockRect.y, border);
 
-                Block block;
-                block.map = map;
-                block.format = format;
-                block.lattice = lattice;
-                block.rect = blockRect;
-                block.source = intersect(grow(blockRect, margin), format.bounds);
-                block.channels = channels;
+            Block block;
+            block.map = map;
+            block.format = format;
+            block.lattice = lattice;
+            block.rect = blockRect;
+            block.source = intersect(grow(blockRect, margin), format.bounds);
+            block.channels = channels;
 
-                if (!readPreOp(map, block.source, source.resize(static_cast<size_t>(block.source.area()) * channels))) {
-                    fail("could not read the map");
-                    return counters;
-                }
-                block.values = source.data();
-
-                const bool filtered = op.filter.active();
-                if (filtered) {
-                    evaluateFilter(target, op.filter, lattice, blockRect, weights.resize(static_cast<size_t>(blockRect.area())), &Run::readPreOpThunk, this);
-                }
-
-                prepare(block);
-
-                const std::span<float> outValues = out.resize(static_cast<size_t>(blockRect.area()) * channels);
-                // the rows reach the buffers through these, not through the scratch the caller may own
-                float* const outData = outValues.data();
-                const float* const weightData = filtered ? weights.data() : nullptr;
-                const bool heights = map.kind == MapKind::Height;
-
-                std::vector<Counters> rowCounters(static_cast<size_t>(blockRect.h));
-                auto row = [&](size_t rowIndex) {
-                    Counters& rowCount = rowCounters[rowIndex];
-                    const int y = blockRect.y + static_cast<int>(rowIndex);
-                    const float z = lattice.z(y);
-                    const size_t rowStart = rowIndex * blockRect.w;
-                    // the row's samples in one call; a worker keeps its buffer from row to row
-                    thread_local std::vector<ShapeSample> rowSamples;
-                    if (!forced) {
-                        rowSamples.resize(static_cast<size_t>(blockRect.w));
-                        shape.sampleRow(lattice, blockRect.x, blockRect.w, z, rowSamples.data());
-                    }
-                    for (int x = blockRect.x; x < blockRect.right(); x++) {
-                        const size_t column = static_cast<size_t>(x - blockRect.x);
-                        const float* current = block.at(x, y);
-                        float* next = outData + (rowStart + column) * channels;
-                        for (int c = 0; c < channels; c++) {
-                            next[c] = current[c];
-                        }
-
-                        const ShapeSample& sample = forced ? forcedSample : rowSamples[column];
-                        const float base = useFalloff ? sample.falloff : sample.weight;
-                        if (base <= 0.0f) continue;
-                        rowCount.touched++;
-
-                        const float filterWeight = filtered ? weightData[rowStart + column] : 1.0f;
-                        if (filterWeight <= 0.0f) {
-                            rowCount.filteredOut++;
-                            continue;
-                        }
-                        const float weight = detClamp01(base * filterWeight * gain);
-                        texel(block, x, y, sample, weight, current, next, rowCount);
-
-                        bool changed = false;
-                        for (int c = 0; c < channels; c++) {
-                            if (quantizeChannel(current[c], format.bitsPerChannel) != quantizeChannel(next[c], format.bitsPerChannel)) {
-                                changed = true;
-                            }
-                        }
-                        if (changed) {
-                            rowCount.changed++;
-                            if (heights) pairHeights(current[0], next[0], rowCount);
-                        }
-                    }
-                };
-                if (options.parallel && blockRect.area() >= PARALLEL_TEXELS) {
-                    jobs::parallelFor(static_cast<size_t>(blockRect.h), row);
-                } else {
-                    for (size_t rowIndex = 0; rowIndex < static_cast<size_t>(blockRect.h); rowIndex++) {
-                        row(rowIndex);
-                    }
-                }
-                for (const Counters& rowCount : rowCounters) {
-                    counters.add(rowCount);
-                }
-
-                if (manyBlocks) saveBorders(block, border);
-                writeBlock(block, outValues);
+            if (!readPreOp(map, block.source, source.resize(static_cast<size_t>(block.source.area()) * channels))) {
+                fail("could not read the map");
+                return counters;
             }
+            block.values = source.data();
+
+            const bool filtered = op.filter.active();
+            if (filtered) {
+                evaluateFilter(target, op.filter, lattice, blockRect, weights.resize(static_cast<size_t>(blockRect.area())), &Run::readPreOpThunk, this);
+            }
+
+            prepare(block);
+
+            const std::span<float> outValues = out.resize(static_cast<size_t>(blockRect.area()) * channels);
+            // the rows reach the buffers through these, not through the scratch the caller may own
+            float* const outData = outValues.data();
+            const float* const weightData = filtered ? weights.data() : nullptr;
+            const bool heights = map.kind == MapKind::Height;
+
+            std::vector<Counters> rowCounters(static_cast<size_t>(blockRect.h));
+            auto row = [&](size_t rowIndex) {
+                Counters& rowCount = rowCounters[rowIndex];
+                const int y = blockRect.y + static_cast<int>(rowIndex);
+                const float z = lattice.z(y);
+                const size_t rowStart = rowIndex * blockRect.w;
+                // the row's samples in one call; a worker keeps its buffer from row to row
+                thread_local std::vector<ShapeSample> rowSamples;
+                if (!forced) {
+                    rowSamples.resize(static_cast<size_t>(blockRect.w));
+                    shape.sampleRow(lattice, blockRect.x, blockRect.w, z, rowSamples.data());
+                }
+                for (int x = blockRect.x; x < blockRect.right(); x++) {
+                    const size_t column = static_cast<size_t>(x - blockRect.x);
+                    const float* current = block.at(x, y);
+                    float* next = outData + (rowStart + column) * channels;
+                    for (int c = 0; c < channels; c++) {
+                        next[c] = current[c];
+                    }
+
+                    const ShapeSample& sample = forced ? forcedSample : rowSamples[column];
+                    const float base = useFalloff ? sample.falloff : sample.weight;
+                    if (base <= 0.0f) continue;
+                    rowCount.touched++;
+
+                    const float filterWeight = filtered ? weightData[rowStart + column] : 1.0f;
+                    if (filterWeight <= 0.0f) {
+                        rowCount.filteredOut++;
+                        continue;
+                    }
+                    const float weight = detClamp01(base * filterWeight * gain);
+                    texel(block, x, y, sample, weight, current, next, rowCount);
+
+                    bool changed = false;
+                    for (int c = 0; c < channels; c++) {
+                        if (quantizeChannel(current[c], format.bitsPerChannel) != quantizeChannel(next[c], format.bitsPerChannel)) {
+                            changed = true;
+                        }
+                    }
+                    if (changed) {
+                        rowCount.changed++;
+                        if (heights) pairHeights(current[0], next[0], rowCount);
+                    }
+                }
+            };
+            if (options.parallel && blockRect.area() >= PARALLEL_TEXELS) {
+                jobs::parallelFor(static_cast<size_t>(blockRect.h), row);
+            } else {
+                for (size_t rowIndex = 0; rowIndex < static_cast<size_t>(blockRect.h); rowIndex++) {
+                    row(rowIndex);
+                }
+            }
+            for (const Counters& rowCount : rowCounters) {
+                counters.add(rowCount);
+            }
+
+            if (manyBlocks) saveBorders(block, border);
+            writeBlock(block, outValues);
         }
         saved.clear();
         return counters;
@@ -1015,86 +1026,83 @@ namespace {
         const TexelRect rect = shapeTexels(target, HEIGHT_MAP, format, shape);
         if (rect.empty()) return;
 
-        const BlockGrid grid(target, HEIGHT_MAP, rect);
-
         Counters counters;
         std::vector<float> window;
         std::vector<float> weights;
         std::vector<float> out;
         const bool filtered = op.filter.active();
 
-        for (int y0 = grid.firstY; y0 < rect.bottom() && !failed(); y0 += grid.stepY) {
-            for (int x0 = grid.firstX; x0 < rect.right() && !failed(); x0 += grid.stepX) {
-                const TexelRect block = intersect(TexelRect{x0, y0, grid.stepX, grid.stepY}, rect);
-                if (block.empty()) continue;
-                const TexelRect source = intersect(grow(block, 2), format.bounds);
-                window.resize(static_cast<size_t>(source.area()));
-                if (!target.read(HEIGHT_MAP, source, window)) {
-                    fail("could not read the map");
-                    return;
-                }
-                std::vector<float> before = window;
-                if (filtered) {
-                    weights.resize(static_cast<size_t>(block.area()));
-                    evaluateFilter(target, op.filter, lattice, block, weights);
-                }
+        for (const TexelRect& block : blocksOfShape(target, HEIGHT_MAP, rect, shape)) {
+            if (failed()) break;
+            const TexelRect source = intersect(grow(block, 2), format.bounds);
+            window.resize(static_cast<size_t>(source.area()));
+            if (!target.read(HEIGHT_MAP, source, window)) {
+                fail("could not read the map");
+                return;
+            }
+            std::vector<float> before = window;
+            if (filtered) {
+                weights.resize(static_cast<size_t>(block.area()));
+                evaluateFilter(target, op.filter, lattice, block, weights);
+            }
 
-                // The kernels work relative to the map's corner; T4's signed texels stay out of them
-                const int cornerX = format.bounds.x;
-                const int cornerY = format.bounds.y;
-                ErosionField field;
-                field.heights = window.data();
-                field.windowX = source.x - cornerX;
-                field.windowY = source.y - cornerY;
-                field.windowWidth = source.w;
-                field.windowHeight = source.h;
-                field.mapWidth = format.bounds.w;
-                field.mapHeight = format.bounds.h;
-                const ErosionRegion region{block.x - cornerX, block.y - cornerY, block.right() - 1 - cornerX, block.bottom() - 1 - cornerY};
+            // The kernels work relative to the map's corner; T4's signed texels stay out of them
+            const int cornerX = format.bounds.x;
+            const int cornerY = format.bounds.y;
+            ErosionField field;
+            field.heights = window.data();
+            field.windowX = source.x - cornerX;
+            field.windowY = source.y - cornerY;
+            field.windowWidth = source.w;
+            field.windowHeight = source.h;
+            field.mapWidth = format.bounds.w;
+            field.mapHeight = format.bounds.h;
+            const ErosionRegion region{block.x - cornerX, block.y - cornerY, block.right() - 1 - cornerX, block.bottom() - 1 - cornerY};
 
-                auto weightAt = [&](int x, int y) {
-                    const int mapX = x + cornerX;
-                    const int mapY = y + cornerY;
-                    if (mapX < block.x || mapY < block.y || mapX >= block.right() || mapY >= block.bottom()) return 0.0f;
-                    const ShapeSample sample = shape.sample(lattice.x(mapX), lattice.z(mapY));
-                    const float filter = filtered ? weights[static_cast<size_t>(mapY - block.y) * block.w + (mapX - block.x)] : 1.0f;
-                    return sample.weight * filter;
-                };
+            auto weightAt = [&](int x, int y) {
+                const int mapX = x + cornerX;
+                const int mapY = y + cornerY;
+                if (mapX < block.x || mapY < block.y || mapX >= block.right() || mapY >= block.bottom()) return 0.0f;
+                const ShapeSample sample = shape.sample(lattice.x(mapX), lattice.z(mapY));
+                const float filter = filtered ? weights[static_cast<size_t>(mapY - block.y) * block.w + (mapX - block.x)] : 1.0f;
+                return sample.weight * filter;
+            };
 
-                const float halfWidth = static_cast<float>(block.w) * 0.5f;
-                const float halfHeight = static_cast<float>(block.h) * 0.5f;
-                int droplets = 0;
-                if (op.droplets) {
-                    droplets = *op.droplets;
-                } else {
-                    erodeCarry += halfWidth * halfHeight * ERODE_DROPLETS_PER_SECOND * strength * seconds;
-                    droplets = static_cast<int>(erodeCarry);
-                    erodeCarry -= static_cast<float>(droplets);
-                }
-                if (droplets > 0) {
-                    TerrainErosion::hydraulic(field, region, heightScale, droplets, op.seed + (++erodeSeed), weightAt);
-                }
-                // Talus is scaled on its own, so it settles on every application
-                TerrainErosion::thermal(field, region, heightScale, ERODE_TALUS, detClamp01(strength * HEIGHT_FLOW * seconds), weightAt);
+            const float halfWidth = static_cast<float>(block.w) * 0.5f;
+            const float halfHeight = static_cast<float>(block.h) * 0.5f;
+            int droplets = 0;
+            if (op.droplets) {
+                droplets = *op.droplets;
+            } else {
+                erodeCarry += halfWidth * halfHeight * ERODE_DROPLETS_PER_SECOND * strength * seconds;
+                droplets = static_cast<int>(erodeCarry);
+                erodeCarry -= static_cast<float>(droplets);
+            }
+            // the border a World's tile shares with an absent one, on its own: no ground for a drop to run over
+            if (target.sparse() && (block.w < 2 || block.h < 2)) droplets = 0;
+            if (droplets > 0) {
+                TerrainErosion::hydraulic(field, region, heightScale, droplets, op.seed + (++erodeSeed), weightAt);
+            }
+            // Talus is scaled on its own, so it settles on every application
+            TerrainErosion::thermal(field, region, heightScale, ERODE_TALUS, detClamp01(strength * HEIGHT_FLOW * seconds), weightAt);
 
-                out.resize(static_cast<size_t>(block.area()));
-                for (int y = 0; y < block.h; y++) {
-                    for (int x = 0; x < block.w; x++) {
-                        const size_t sourceIndex = static_cast<size_t>(y + block.y - source.y) * source.w + (x + block.x - source.x);
-                        const float next = window[sourceIndex];
-                        const float previous = before[sourceIndex];
-                        out[static_cast<size_t>(y) * block.w + x] = next;
-                        if (quantizeChannel(previous, format.bitsPerChannel) != quantizeChannel(next, format.bitsPerChannel)) {
-                            counters.changed++;
-                            pairHeights(previous, next, counters);
-                        }
+            out.resize(static_cast<size_t>(block.area()));
+            for (int y = 0; y < block.h; y++) {
+                for (int x = 0; x < block.w; x++) {
+                    const size_t sourceIndex = static_cast<size_t>(y + block.y - source.y) * source.w + (x + block.x - source.x);
+                    const float next = window[sourceIndex];
+                    const float previous = before[sourceIndex];
+                    out[static_cast<size_t>(y) * block.w + x] = next;
+                    if (quantizeChannel(previous, format.bitsPerChannel) != quantizeChannel(next, format.bitsPerChannel)) {
+                        counters.changed++;
+                        pairHeights(previous, next, counters);
                     }
                 }
-                Block written;
-                written.map = HEIGHT_MAP;
-                written.rect = block;
-                writeBlock(written, out);
             }
+            Block written;
+            written.map = HEIGHT_MAP;
+            written.rect = block;
+            writeBlock(written, out);
         }
         finishEntry(counters, entry, op);
     }
@@ -1365,79 +1373,75 @@ namespace {
                 warn("map_created", "This op created blend map " + std::to_string(m) + ".");
                 format = work.format(destination);
             }
-            const BlockGrid grid(work, destination, format.bounds);
             const int count = floatChannels(destination, format);
             const MapLattice lattice = latticeOf(work, destination, format);
 
             std::vector<float> out;
-            for (int y0 = grid.firstY; y0 < format.bounds.bottom() && !failed(); y0 += grid.stepY) {
-                for (int x0 = grid.firstX; x0 < format.bounds.right() && !failed(); x0 += grid.stepX) {
-                    const TexelRect block = intersect(TexelRect{x0, y0, grid.stepX, grid.stepY}, format.bounds);
-                    if (block.empty()) continue;
-                    out.assign(static_cast<size_t>(block.area()) * count, 0.0f);
-                    if (hadMap[m]) {
-                        if (!target.read(destination, block, out)) {
-                            fail("could not read the map");
-                            return;
-                        }
-                    } else if (count >= 4) {
-                        // a new blend map is opaque
-                        for (size_t i = 3; i < out.size(); i += static_cast<size_t>(count)) {
-                            out[i] = 1.0f;
-                        }
-                    }
-                    // Each channel takes the texels of the layer that moves here, where its map
-                    // puts that position: maps of different sizes stay aligned by place
-                    for (int c = 0; c < 3 && c < count; c++) {
-                        int layer = -1;
-                        for (int l = 0; l < layerCount; l++) {
-                            const LayerChannel dest = terrainLayerChannel(l);
-                            if (dest.map == m && dest.channel == c) layer = l;
-                        }
-                        if (layer < 0) continue;
-                        const LayerChannel from = terrainLayerChannel(sourceOf[layer]);
-                        const MapId sourceMap{MapKind::Blend, from.map};
-                        const MapFormat sourceFormat = target.format(sourceMap);
-                        if (!sourceFormat.exists) {
-                            for (int64_t i = 0; i < block.area(); i++) {
-                                out[static_cast<size_t>(i) * count + c] = 0.0f;
-                            }
-                            continue;
-                        }
-                        const MapLattice sourceLattice = latticeOf(target, sourceMap, sourceFormat);
-                        const int sourceCount = floatChannels(sourceMap, sourceFormat);
-                        const float invX = sourceLattice.stepX != 0.0f ? 1.0f / sourceLattice.stepX : 1.0f;
-                        const float invZ = sourceLattice.stepZ != 0.0f ? 1.0f / sourceLattice.stepZ : 1.0f;
-                        auto nearestX = [&](int x) {
-                            return std::clamp(static_cast<int>(std::round(static_cast<float>(sourceLattice.baseX) + (lattice.x(x) - sourceLattice.originX) * invX)),
-                                              sourceFormat.bounds.x, sourceFormat.bounds.right() - 1);
-                        };
-                        auto nearestY = [&](int y) {
-                            return std::clamp(static_cast<int>(std::round(static_cast<float>(sourceLattice.baseY) + (lattice.z(y) - sourceLattice.originZ) * invZ)),
-                                              sourceFormat.bounds.y, sourceFormat.bounds.bottom() - 1);
-                        };
-                        const int sx0 = nearestX(block.x), sx1 = nearestX(block.right() - 1);
-                        const int sy0 = nearestY(block.y), sy1 = nearestY(block.bottom() - 1);
-                        const TexelRect sourceRect{std::min(sx0, sx1), std::min(sy0, sy1), std::abs(sx1 - sx0) + 1, std::abs(sy1 - sy0) + 1};
-                        std::vector<float> sourceValues(static_cast<size_t>(sourceRect.area()) * sourceCount);
-                        if (!target.read(sourceMap, sourceRect, sourceValues)) {
-                            fail("could not read the map");
-                            return;
-                        }
-                        for (int y = 0; y < block.h; y++) {
-                            const int sy = nearestY(block.y + y);
-                            for (int x = 0; x < block.w; x++) {
-                                const int sx = nearestX(block.x + x);
-                                out[(static_cast<size_t>(y) * block.w + x) * count + c] =
-                                    sourceValues[(static_cast<size_t>(sy - sourceRect.y) * sourceRect.w + (sx - sourceRect.x)) * sourceCount + from.channel];
-                            }
-                        }
-                    }
-                    const WriteResult wrote = work.write(destination, block, out);
-                    if (!wrote.ok) {
-                        fail(wrote.error);
+            for (const TexelRect& block : work.blocksOf(destination, format.bounds, false)) {
+                if (failed()) break;
+                out.assign(static_cast<size_t>(block.area()) * count, 0.0f);
+                if (hadMap[m]) {
+                    if (!target.read(destination, block, out)) {
+                        fail("could not read the map");
                         return;
                     }
+                } else if (count >= 4) {
+                    // a new blend map is opaque
+                    for (size_t i = 3; i < out.size(); i += static_cast<size_t>(count)) {
+                        out[i] = 1.0f;
+                    }
+                }
+                // Each channel takes the texels of the layer that moves here, where its map
+                // puts that position: maps of different sizes stay aligned by place
+                for (int c = 0; c < 3 && c < count; c++) {
+                    int layer = -1;
+                    for (int l = 0; l < layerCount; l++) {
+                        const LayerChannel dest = terrainLayerChannel(l);
+                        if (dest.map == m && dest.channel == c) layer = l;
+                    }
+                    if (layer < 0) continue;
+                    const LayerChannel from = terrainLayerChannel(sourceOf[layer]);
+                    const MapId sourceMap{MapKind::Blend, from.map};
+                    const MapFormat sourceFormat = target.format(sourceMap);
+                    if (!sourceFormat.exists) {
+                        for (int64_t i = 0; i < block.area(); i++) {
+                            out[static_cast<size_t>(i) * count + c] = 0.0f;
+                        }
+                        continue;
+                    }
+                    const MapLattice sourceLattice = latticeOf(target, sourceMap, sourceFormat);
+                    const int sourceCount = floatChannels(sourceMap, sourceFormat);
+                    const float invX = sourceLattice.stepX != 0.0f ? 1.0f / sourceLattice.stepX : 1.0f;
+                    const float invZ = sourceLattice.stepZ != 0.0f ? 1.0f / sourceLattice.stepZ : 1.0f;
+                    auto nearestX = [&](int x) {
+                        return std::clamp(static_cast<int>(std::round(static_cast<float>(sourceLattice.baseX) + (lattice.x(x) - sourceLattice.originX) * invX)),
+                                          sourceFormat.bounds.x, sourceFormat.bounds.right() - 1);
+                    };
+                    auto nearestY = [&](int y) {
+                        return std::clamp(static_cast<int>(std::round(static_cast<float>(sourceLattice.baseY) + (lattice.z(y) - sourceLattice.originZ) * invZ)),
+                                          sourceFormat.bounds.y, sourceFormat.bounds.bottom() - 1);
+                    };
+                    const int sx0 = nearestX(block.x), sx1 = nearestX(block.right() - 1);
+                    const int sy0 = nearestY(block.y), sy1 = nearestY(block.bottom() - 1);
+                    const TexelRect sourceRect{std::min(sx0, sx1), std::min(sy0, sy1), std::abs(sx1 - sx0) + 1, std::abs(sy1 - sy0) + 1};
+                    std::vector<float> sourceValues(static_cast<size_t>(sourceRect.area()) * sourceCount);
+                    if (!target.read(sourceMap, sourceRect, sourceValues)) {
+                        fail("could not read the map");
+                        return;
+                    }
+                    for (int y = 0; y < block.h; y++) {
+                        const int sy = nearestY(block.y + y);
+                        for (int x = 0; x < block.w; x++) {
+                            const int sx = nearestX(block.x + x);
+                            out[(static_cast<size_t>(y) * block.w + x) * count + c] =
+                                sourceValues[(static_cast<size_t>(sy - sourceRect.y) * sourceRect.w + (sx - sourceRect.x)) * sourceCount + from.channel];
+                        }
+                    }
+                }
+                const WriteResult wrote = work.write(destination, block, out);
+                if (!wrote.ok) {
+                    fail(wrote.error);
+                    return;
                 }
             }
         }
@@ -1602,6 +1606,63 @@ namespace {
                 break;
             }
         }
+    }
+
+    // ------------------------------------------------------------------ what a World's edit holds
+
+    // Whether a shape can reach a block of its bounding box: a long stroke's box is mostly out of its reach
+    bool reachesBlock(const Shape& shape, const MapLattice& lattice, const TexelRect& block) {
+        const bool line = shape.type == ShapeType::Stroke || (shape.type == ShapeType::Polyline && !shape.closed);
+        if (!line || shape.points.empty()) return true;
+        const float halfX = std::fabs(lattice.stepX) * static_cast<float>(block.w) * 0.5f;
+        const float halfZ = std::fabs(lattice.stepZ) * static_cast<float>(block.h) * 0.5f;
+        const float x = (lattice.x(block.x) + lattice.x(block.right() - 1)) * 0.5f;
+        const float z = (lattice.z(block.y) + lattice.z(block.bottom() - 1)) * 0.5f;
+        // a square end's corner is a diagonal away
+        const float radius = shape.radius * (shape.squareEnds ? 1.5f : 1.0f);
+        return foliageDistanceToPolyline(shape.points, x, z) <= radius + std::sqrt(halfX * halfX + halfZ * halfZ);
+    }
+
+    // What a transaction over a World can come to hold for these ops: the working value and the bytes
+    // before and after of every texel they reach, one they share counted once
+    uint64_t heldBytes(const TerrainMapStore& store, std::span<const Op> ops) {
+        std::map<std::array<int, 4>, int64_t> texelsOf;     // by map and cell of its block grid
+        std::set<std::array<int, 6>> counted;               // the blocks an earlier op reached whole
+        uint64_t bytes = 0;
+        for (const Op& op : ops) {
+            if (op.type == OpType::Registered || op.type == OpType::PlaceObjects || op.type == OpType::EraseObjects) continue;
+            std::vector<MapId> maps = {latticeMapOf(op, store)};
+            if (isHoleOp(op.type)) {
+                maps = {HOLE_MAP};
+            } else if (isDensityOp(op.type) && op.layer) {
+                maps = {MapId{MapKind::Density, *op.layer}};
+            } else if (op.type == OpType::PaintLayer && op.layer) {
+                maps = {MapId{MapKind::Blend, terrainLayerChannel(*op.layer).map}};
+            } else if (op.type == OpType::PaintByRules || op.type == OpType::RemapLayers || (op.type == OpType::PaintBase && !op.layer)) {
+                int layers = static_cast<int>(op.order.size());
+                for (const PaintRule& rule : op.rules) layers = std::max(layers, rule.layer + 1);
+                const int count = std::max(blendMapCountOf(store), layers > 0 ? terrainBlendMapCount(layers) : 0);
+                maps.clear();
+                for (int m = 0; m < count; m++) maps.push_back(MapId{MapKind::Blend, m});
+            }
+            const ShapeEvaluator shape(op.shape);
+            for (const MapId& map : maps) {
+                const MapFormat format = store.format(map);
+                const MapLattice lattice = latticeOf(store, map, format);
+                const TexelRect cell = store.preferredBlock(map);
+                const uint64_t perTexel = static_cast<uint64_t>(floatChannels(map, format)) * sizeof(float) + 2u * static_cast<uint64_t>(bytesPerTexel(format));
+                for (const TexelRect& block : blocksOfShape(store, map, shapeTexels(store, map, format, shape), shape)) {
+                    if (!reachesBlock(op.shape, lattice, block)) continue;
+                    if (!counted.insert({static_cast<int>(map.kind), map.index, block.x, block.y, block.w, block.h}).second) continue;
+                    // (a World's texels are never negative)
+                    int64_t& held = texelsOf[{static_cast<int>(map.kind), map.index, block.x / cell.w, block.y / cell.h}];
+                    const int64_t now = std::min(cell.area(), held + block.area());
+                    bytes += static_cast<uint64_t>(now - held) * perTexel;
+                    held = now;
+                }
+            }
+        }
+        return bytes;
     }
 
     // ------------------------------------------------------------------ results
@@ -1845,6 +1906,17 @@ TerrainOpResult jasperengine::terraincore::applyOps(TerrainMapStore& store, std:
     }
     const bool straight = options.inPlace || !tokens.empty();
 
+    if (!straight && store.sparse()) {
+        // refused before anything is read: a World has no size of its own to bound a transaction by
+        const uint64_t bytes = heldBytes(store, ops);
+        if (bytes > options.worldEditBytes) {
+            const auto megabytes = [](uint64_t value) { return std::to_string((value + (1u << 20) - 1) >> 20); };
+            failResult(result, "The ops reach " + megabytes(bytes) + " MB of the Terrain World's maps, and one edit holds at most " +
+                               megabytes(options.worldEditBytes) + " MB: give each op a smaller shape, or send the ops in several calls over parts of the World.");
+            return result;
+        }
+    }
+
     std::unique_ptr<OverlayMapStore> overlay;
     if (!straight) overlay = std::make_unique<OverlayMapStore>(store);
     TerrainMapStore& target = straight ? store : static_cast<TerrainMapStore&>(*overlay);
@@ -1922,42 +1994,37 @@ TerrainOpResult jasperengine::terraincore::applyField(TerrainMapStore& store, Ma
     const int channels = floatChannels(map, format);
 
     // Blocks of the store's own size, so no buffer outgrows it (R87)
-    const BlockGrid grid(store, map, rect);
     std::vector<float> current;
     std::vector<float> next;
-    for (int y0 = grid.firstY; y0 < rect.bottom(); y0 += grid.stepY) {
-        for (int x0 = grid.firstX; x0 < rect.right(); x0 += grid.stepX) {
-            const TexelRect block = intersect(TexelRect{x0, y0, grid.stepX, grid.stepY}, rect);
-            if (block.empty()) continue;
-            current.resize(static_cast<size_t>(block.area()) * channels);
-            if (!overlay.read(map, block, current)) {
-                failResult(result, "could not read the map");
-                return result;
-            }
-            next = current;
-            for (int y = 0; y < block.h; y++) {
-                const float z = lattice.z(block.y + y);
-                for (int x = 0; x < block.w; x++) {
-                    const size_t index = (static_cast<size_t>(y) * block.w + x) * channels;
-                    const FieldSample sample = field(user, lattice.x(block.x + x), z, std::span<const float>(current.data() + index, static_cast<size_t>(channels)));
-                    if (!(sample.weight > 0.0f)) continue;
-                    const float weight = detClamp01(sample.weight);
-                    bool changed = false;
-                    for (int c = 0; c < channels; c++) {
-                        const float value = current[index + c] + (sample.target[c] - current[index + c]) * weight;
-                        if (value < 0.0f) entry.clippedLow++;
-                        else if (value > 1.0f) entry.clippedHigh++;
-                        next[index + c] = detClamp01(value);
-                        if (quantizeChannel(current[index + c], format.bitsPerChannel) != quantizeChannel(next[index + c], format.bitsPerChannel)) changed = true;
-                    }
-                    if (changed) entry.changedTexels++;
+    for (const TexelRect& block : store.blocksOf(map, rect, true)) {
+        current.resize(static_cast<size_t>(block.area()) * channels);
+        if (!overlay.read(map, block, current)) {
+            failResult(result, "could not read the map");
+            return result;
+        }
+        next = current;
+        for (int y = 0; y < block.h; y++) {
+            const float z = lattice.z(block.y + y);
+            for (int x = 0; x < block.w; x++) {
+                const size_t index = (static_cast<size_t>(y) * block.w + x) * channels;
+                const FieldSample sample = field(user, lattice.x(block.x + x), z, std::span<const float>(current.data() + index, static_cast<size_t>(channels)));
+                if (!(sample.weight > 0.0f)) continue;
+                const float weight = detClamp01(sample.weight);
+                bool changed = false;
+                for (int c = 0; c < channels; c++) {
+                    const float value = current[index + c] + (sample.target[c] - current[index + c]) * weight;
+                    if (value < 0.0f) entry.clippedLow++;
+                    else if (value > 1.0f) entry.clippedHigh++;
+                    next[index + c] = detClamp01(value);
+                    if (quantizeChannel(current[index + c], format.bitsPerChannel) != quantizeChannel(next[index + c], format.bitsPerChannel)) changed = true;
                 }
+                if (changed) entry.changedTexels++;
             }
-            const WriteResult wrote = overlay.write(map, block, next);
-            if (!wrote.ok) {
-                failResult(result, wrote.error);
-                return result;
-            }
+        }
+        const WriteResult wrote = overlay.write(map, block, next);
+        if (!wrote.ok) {
+            failResult(result, wrote.error);
+            return result;
         }
     }
 
@@ -1980,6 +2047,18 @@ uint64_t jasperengine::terraincore::mapHash(const TerrainMapStore& store, MapId 
     const MapFormat format = store.format(map);
     uint64_t hash = FNV1A64_SEED;
     if (!format.exists) return hash;
+    if (store.sparse()) {
+        // the texels there are, each block with where it is
+        std::vector<uint8_t> bytes;
+        for (const TexelRect& block : store.blocksOf(map, format.bounds, false)) {
+            bytes.resize(static_cast<size_t>(block.area()) * bytesPerTexel(format));
+            if (!store.readBytes(map, block, bytes)) continue;
+            const int32_t place[4] = {block.x, block.y, block.w, block.h};
+            hash = fnv1a64(place, sizeof(place), hash);
+            hash = fnv1a64(bytes.data(), bytes.size(), hash);
+        }
+        return hash;
+    }
     std::vector<uint8_t> row(static_cast<size_t>(format.bounds.w) * bytesPerTexel(format));
     for (int y = format.bounds.y; y < format.bounds.bottom(); y++) {
         if (!store.readBytes(map, TexelRect{format.bounds.x, y, format.bounds.w, 1}, row)) continue;

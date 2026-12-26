@@ -264,8 +264,13 @@ float ShapeEvaluator::characteristicRadius() const {
 TexelRect jasperengine::terraincore::shapeTexels(const TerrainMapStore& store, MapId map, const MapFormat& format, const ShapeEvaluator& evaluator, int64_t* rawArea) {
     LocalBounds local;
     if (!evaluator.bounds(local)) {
-        if (rawArea) *rawArea = format.bounds.area();
-        return format.bounds;
+        TexelRect whole = format.bounds;
+        if (store.sparse()) {
+            whole = TexelRect{};
+            for (const TexelRect& block : store.blocksOf(map, format.bounds, false)) whole = unite(whole, block);
+        }
+        if (rawArea) *rawArea = whole.area();
+        return whole;
     }
     const Vector2 a = store.texelOfWorld(map, local.min.x, local.min.y);
     const Vector2 b = store.texelOfWorld(map, local.max.x, local.max.y);

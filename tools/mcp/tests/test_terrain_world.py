@@ -248,6 +248,12 @@ async def test_brush_across_border(ed: Editor):
     await flush()
     ed.check_eq(files(folder), before, "one undo removes the made tiles and restores every file byte for byte")
 
+    # an op without a shape is about the tiles there are: 129 samples a side, not the 32,769 they can be in
+    whole = await ed.call("edit_terrain", scene=sid, entity=world, dry_run=True, ops=[{"op": "raise", "delta": 1}])
+    ed.check_eq(whole["ops"][0]["changed_texels"], 129 * 129, "a raise without a shape reaches the World's tiles")
+    message = await ed.check_error("export_terrain_heightmap", scene=sid, entity=world, path="assets/world.r16")
+    ed.check("Terrain World" in message, message)
+
     await ed.call("sculpt_terrain", scene=sid, entity=world, strokes=[{"mode": "raise", "points": [[60, 10], [68, 10]], "size": 3}])
     await flush()
     made = tiles(folder)

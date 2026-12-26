@@ -230,6 +230,8 @@ namespace jasperengine {
         Vector2 worldOfTexel(terraincore::MapId map, int x, int y) const override;
         Vector2 texelOfWorld(terraincore::MapId map, float localX, float localZ) const override;
         terraincore::TexelRect preferredBlock(terraincore::MapId map) const override;
+        bool sparse() const override;
+        std::vector<terraincore::TexelRect> blocksOf(terraincore::MapId map, terraincore::TexelRect rect, bool makes) const override;
         std::unique_ptr<terraincore::TerrainLargeEdit> beginLarge(terraincore::MapId map, terraincore::TexelRect rect) override;
         std::unique_ptr<terraincore::TerrainStoreUndoHook> takeUndoHook() override;
         terraincore::TiledMapStore* tiled() override;

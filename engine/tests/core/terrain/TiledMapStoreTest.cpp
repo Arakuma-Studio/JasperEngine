@@ -10,6 +10,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <set>
+#include <stdexcept>
+
 namespace TiledMapStoreTest_cpp {
 
 using namespace terrainworldtest;
@@ -33,6 +39,55 @@ namespace {
         int m() const { return lattice.heightOrigin(); }
         int n() const { return lattice.tileQuads; }
     };
+
+    // Tiles that count how often a store asks for one, and stop an edit that walks the lattice (512 tiles a
+    // side, most of them absent) instead of the tiles there are, long before it takes the machine's memory
+    class CountedTileAccess final : public MemoryTileAccess {
+    public:
+        static constexpr int EDIT_LIMIT = 10000;    // an edit of three tiles, kernels, report, commit and gutters
+        int limit = std::numeric_limits<int>::max();
+        mutable int asked = 0;
+
+        template<typename Run>
+        auto limited(Run&& run) {
+            asked = 0;
+            limit = EDIT_LIMIT;
+            auto result = run();
+            limit = std::numeric_limits<int>::max();
+            return result;
+        }
+
+        std::shared_ptr<const WorldTile> tile(TileCoord coord) const override {
+            if (++asked > limit) throw std::runtime_error("the edit walks more than the tiles there are");
+            return MemoryTileAccess::tile(coord);
+        }
+    };
+
+    // Tiles (0, 0), (1, 0) and (3, 2) of a World that makes tiles where it is painted
+    struct SparseWorld {
+        WorldLattice lattice;
+        WorldMaps maps;
+        CountedTileAccess access;
+        TiledMapStore store;
+
+        explicit SparseWorld(bool autoAdd = true): lattice(smallLattice(64, 1.0f)), store(lattice, maps, access, TiledStoreOptions{autoAdd}) {
+            maps.maxHeight = 16.0f;
+            for (const TileCoord tile : {TileCoord(0, 0), TileCoord(1, 0), TileCoord(3, 2)}) access.add(tile, fixtureTile(lattice, tile));
+            for (const TileCoord tile : access.coords()) store.syncGutters(tile);
+        }
+    };
+
+    // Every texel of the present tiles once, borders two of them share included
+    int64_t texelsThereAre(const TiledMapStore& store, const MemoryTileAccess& access, MapId map) {
+        std::set<std::pair<int, int>> texels;
+        for (const TileCoord tile : access.coords()) {
+            const TexelRect own = store.tileRect(map, tile);
+            for (int y = own.y; y < own.bottom(); y++) {
+                for (int x = own.x; x < own.right(); x++) texels.insert({x, y});
+            }
+        }
+        return static_cast<int64_t>(texels.size());
+    }
 
     std::vector<uint8_t> fileOf(const WorldTile& tile) {
         std::vector<uint8_t> bytes;
@@ -367,6 +422,221 @@ TEST(TiledMapStore, PaintAcrossBorderSharesBlendSamples) {
     ASSERT_TRUE(world.store.readBytes(blend, TexelRect{mb + 4 * nb, mb, 1, 1}, back));
     EXPECT_EQ(back[0], 0);
     EXPECT_EQ(back[3], 255);
+}
+
+// #1660: the blocks an edit walks are every texel it can change, each once, and nothing else
+TEST(TiledMapStore, BlocksAreWhatAnEditCanChange) {
+    SparseWorld world;
+    world.store.options().maxBoxTiles = 5;      // tiles -1..4 by -2..4 fit beside (0, 0) to (3, 2)
+    world.maps.hasHoles = true;
+    world.maps.blendMaps = 1;
+    for (const MapId map : {MapId{MapKind::Height, 0}, MapId{MapKind::Blend, 0}, MapId{MapKind::Hole, 0}}) {
+        const TexelRect tile = world.store.tileRect(map, TileCoord(0, 0));
+        const int period = world.store.tileTexelOrigin(map, 1) - world.store.tileTexelOrigin(map, 0);
+        const TexelRect everywhere = grow(TexelRect{tile.x, tile.y, period, period}, 4 * period);
+        const TexelRect inside{tile.x + period / 2, tile.y + period - 3, 2 * period, period};
+        for (const TexelRect& rect : {everywhere, inside}) {
+            for (const bool makes : {false, true}) {
+                std::vector<int> walked(static_cast<size_t>(rect.area()), 0);
+                int top = rect.y;
+                for (const TexelRect& block : world.store.blocksOf(map, rect, makes)) {
+                    ASSERT_TRUE(rect.contains(block));
+                    EXPECT_LE(block.w, period);
+                    EXPECT_LE(block.h, period);
+                    EXPECT_GE(block.y, top) << "a kernel's borders need the blocks from the top row down";
+                    top = block.y;
+                    for (int y = block.y; y < block.bottom(); y++) {
+                        for (int x = block.x; x < block.right(); x++) walked[static_cast<size_t>(y - rect.y) * rect.w + (x - rect.x)]++;
+                    }
+                }
+                int wrong = 0;
+                for (int y = rect.y; y < rect.bottom(); y++) {
+                    for (int x = rect.x; x < rect.right(); x++) {
+                        bool reachable = false;
+                        for (const TileCoord tileHere : world.store.tilesOf(map, TexelRect{x, y, 1, 1})) {
+                            reachable = reachable || world.access.present(tileHere);
+                            if (reachable || !makes || map.kind == MapKind::Hole) continue;
+                            // an absent tile is made by a change inside it, or on the first row and column its cell holds
+                            const TexelRect own = world.store.tileRect(map, tileHere);
+                            reachable = TexelRect{own.x, own.y, period, period}.contains(TexelRect{x, y, 1, 1}) && world.store.canCreate(tileHere, nullptr);
+                        }
+                        if (walked[static_cast<size_t>(y - rect.y) * rect.w + (x - rect.x)] != (reachable ? 1 : 0)) wrong++;
+                    }
+                }
+                EXPECT_EQ(wrong, 0) << "map kind " << static_cast<int>(map.kind) << ", makes " << makes << ", rect " << rect.w << " x " << rect.h;
+            }
+        }
+    }
+}
+
+// #1660: an op without a shape is about the World's tiles, not the 131,073 samples a side they can be in
+TEST(TiledMapStore, AnOpWithoutAShapeEditsTheTilesThereAre) {
+    Op raise;
+    raise.type = OpType::Raise;
+    raise.delta = 2.0f;
+    Op smooth;
+    smooth.type = OpType::Smooth;
+    Op erode;
+    erode.type = OpType::Erode;
+    erode.droplets = 50;
+    Op flat;
+    flat.type = OpType::SetHeight;
+    flat.height = 3.0f;
+    for (const Op& op : {raise, smooth, erode, flat}) {
+        SparseWorld world;
+        const int64_t texels = texelsThereAre(world.store, world.access, TILED_MAP_STORE_HEIGHT);
+        OpOptions dry;
+        dry.dryRun = true;
+        const TerrainOpResult preview = world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&op, 1), dry); });
+        ASSERT_TRUE(preview.ok) << preview.error;
+        const TerrainOpResult result = world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&op, 1)); });
+        ASSERT_TRUE(result.ok) << result.error;
+        EXPECT_GT(result.ops[0].changedTexels, 0);
+        EXPECT_LE(result.ops[0].changedTexels, texels);
+        EXPECT_EQ(preview.ops[0].changedTexels, result.ops[0].changedTexels);
+        EXPECT_EQ(result.tilesCreated, 0);
+        EXPECT_EQ(world.access.count(), 3u) << "no shape names no place to make a tile at";
+        for (const TileCoord tile : world.access.coords()) EXPECT_EQ(world.store.seamErrors(tile, false), 0);
+    }
+    // every sample of every tile, the border an absent neighbour would share included
+    SparseWorld world;
+    ASSERT_TRUE(world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&flat, 1)); }).ok);
+    const uint16_t wanted = static_cast<uint16_t>(quantizeChannel(3.0f / 16.0f, 16));
+    for (const TileCoord tile : world.access.coords()) {
+        for (const uint16_t sample : readSamples(world.store, world.store.tileRect(TILED_MAP_STORE_HEIGHT, tile))) ASSERT_EQ(sample, wanted);
+    }
+    // and a World with no tile has nothing to edit
+    TiledMapStoreWorld empty;
+    const TerrainOpResult nothing = applyOps(empty.store, std::span<const Op>(&flat, 1));
+    EXPECT_TRUE(nothing.ok) << nothing.error;
+    EXPECT_EQ(empty.access.count(), 0u);
+}
+
+// #1660: a shape far larger than the World costs the tiles there are, where the edit makes none
+TEST(TiledMapStore, AShapeLargerThanTheWorldCostsItsTiles) {
+    SparseWorld world(false);
+    Op raise = tiledMapStoreCircle(OpType::Raise, 0.0f, 0.0f, 20000.0f);
+    raise.shape.falloff = Falloff::Constant;
+    raise.delta = 1.0f;
+    OpOptions dry;
+    dry.dryRun = true;
+    const TerrainOpResult result = world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&raise, 1), dry); });
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.ops[0].changedTexels, texelsThereAre(world.store, world.access, TILED_MAP_STORE_HEIGHT));
+}
+
+// #1660: what would still hold too much is refused with nothing read, and the text says what to do
+TEST(TiledMapStore, AnEditThatHoldsTooMuchIsRefusedFirst) {
+    SparseWorld world;
+    OpOptions options;
+    Op raise;
+    raise.type = OpType::Raise;
+    raise.delta = 1.0f;
+    // the two tiles side by side share a border, which counts once: 3 tiles of 65 x 65 less those 65
+    options.worldEditBytes = (3 * 65 * 65 - 65) * 8;
+    options.dryRun = true;
+    EXPECT_TRUE(world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&raise, 1), options); }).ok);
+    world.access.asked = 0;
+    options.worldEditBytes--;
+    for (const bool dry : {true, false}) {
+        options.dryRun = dry;
+        const TerrainOpResult refused = applyOps(world.store, std::span<const Op>(&raise, 1), options);
+        EXPECT_FALSE(refused.ok);
+        EXPECT_NE(refused.error.find(" MB"), std::string::npos) << refused.error;
+        EXPECT_NE(refused.error.find("smaller shape"), std::string::npos) << refused.error;
+    }
+    EXPECT_EQ(world.access.asked, 0) << "refused before a tile is read";
+    // ops over the same tiles hold them once
+    options.dryRun = true;
+    options.worldEditBytes++;
+    const std::vector<Op> twice = {raise, raise};
+    EXPECT_TRUE(applyOps(world.store, twice, options).ok);
+    // a long stroke is what it passes over, not its box: 8 tiles along a diagonal, not 64
+    Op stroke;
+    stroke.type = OpType::Raise;
+    stroke.strength = 1.0f;
+    stroke.shape.type = ShapeType::Stroke;
+    stroke.shape.radius = 4.0f;
+    stroke.shape.spacing = 32.0f;
+    stroke.shape.points = {Vector2(8.0f, 8.0f), Vector2(500.0f, 500.0f)};
+    options.worldEditBytes = 40ull * 65 * 65 * 8;
+    const TerrainOpResult drawn = applyOps(world.store, std::span<const Op>(&stroke, 1), options);
+    EXPECT_TRUE(drawn.ok) << drawn.error;
+}
+
+// #1660: the hash of a World's map is its tiles', and another tile or another sample is another hash
+TEST(TiledMapStore, HashReadsTheTilesThereAre) {
+    SparseWorld world, same;
+    const uint64_t before = world.access.limited([&]() { return mapHash(world.store, TILED_MAP_STORE_HEIGHT); });
+    EXPECT_EQ(mapHash(same.store, TILED_MAP_STORE_HEIGHT), before);
+    const TexelRect far = world.store.tileRect(TILED_MAP_STORE_HEIGHT, TileCoord(3, 2));
+    const std::vector<float> one(1, 0.9f);
+    ASSERT_TRUE(world.store.write(TILED_MAP_STORE_HEIGHT, TexelRect{far.right() - 1, far.bottom() - 1, 1, 1}, one).ok);
+    EXPECT_NE(mapHash(world.store, TILED_MAP_STORE_HEIGHT), before) << "the last sample of the last tile counts";
+    ASSERT_TRUE(same.store.addTile(TileCoord(2, 2)));
+    EXPECT_NE(mapHash(same.store, TILED_MAP_STORE_HEIGHT), before);
+}
+
+// #1660: a World's first hole and its first painted layer make a map, which is its tiles' too: on its own
+// lattice, and never as large as the World's
+TEST(TiledMapStore, TheFirstHoleAndLayerOfAWorld) {
+    const MapId hole{MapKind::Hole, 0}, blend{MapKind::Blend, 0};
+    const auto cutAt = [&](SparseWorld& world, float x, float z) {
+        const Op cut = tiledMapStoreCircle(OpType::CutHoles, x, z, 5.0f);
+        OpOptions dry;
+        dry.dryRun = true;
+        const TerrainOpResult preview = world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&cut, 1), dry); });
+        EXPECT_TRUE(preview.ok) << preview.error;
+        EXPECT_EQ(preview.createdMaps, std::vector<MapId>{hole});
+        EXPECT_FALSE(world.maps.hasHoles) << "a dry run makes nothing";
+        const TerrainOpResult result = world.access.limited([&]() { return applyOps(world.store, std::span<const Op>(&cut, 1)); });
+        EXPECT_TRUE(result.ok) << result.error;
+        EXPECT_TRUE(world.maps.hasHoles);
+        EXPECT_EQ(preview.ops[0].collisionSamplesOpen, result.ops[0].collisionSamplesOpen);
+        return result.ops.empty() ? OpEntry() : result.ops[0];
+    };
+    SparseWorld middle, border, edge;
+    const OpEntry inOneTile = cutAt(middle, 32.0f, 32.0f);
+    const OpEntry acrossTwo = cutAt(border, 64.0f, 32.0f);
+    const OpEntry overTheEdge = cutAt(edge, 32.0f, 0.0f);
+    EXPECT_GT(inOneTile.holeTexels, 60);
+    EXPECT_GT(inOneTile.collisionSamplesOpen, 20);
+    EXPECT_EQ(acrossTwo.holeTexels, inOneTile.holeTexels) << "the same circle over the border of two tiles";
+    EXPECT_EQ(acrossTwo.collisionSamplesOpen, inOneTile.collisionSamplesOpen);
+    EXPECT_LT(overTheEdge.collisionSamplesOpen, inOneTile.collisionSamplesOpen) << "where the land ends there is none to open";
+    EXPECT_EQ(edge.access.count(), 3u) << "a hole makes no tile";
+    // the texels whose centres are in the circle, where the hole map has them
+    const std::shared_ptr<const WorldTile> cut = middle.access.tile(TileCoord(0, 0));
+    ASSERT_FALSE(cut->holes.empty());
+    const int side = middle.lattice.holeSide();
+    for (int z = 0; z < side; z++) {
+        for (int x = 0; x < side; x++) {
+            const float dx = (static_cast<float>(x) + 0.5f) * 64.0f / static_cast<float>(side) - 32.0f;
+            const float dz = (static_cast<float>(z) + 0.5f) * 64.0f / static_cast<float>(side) - 32.0f;
+            ASSERT_EQ(cut->holes.texel(x, z)[0] < 128, dx * dx + dz * dz <= 25.0f) << x << ", " << z;
+        }
+    }
+
+    // the blend lattice is half the heights': the paint lands where the op says
+    SparseWorld painted;
+    Op paint = tiledMapStoreCircle(OpType::PaintLayer, 80.0f, 20.0f, 6.0f);
+    paint.shape.falloff = Falloff::Constant;
+    paint.layer = 1;
+    const TerrainOpResult result = applyOps(painted.store, std::span<const Op>(&paint, 1));
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(result.createdMaps, std::vector<MapId>{blend});
+    ASSERT_EQ(painted.maps.blendMaps, 1);
+    EXPECT_EQ(painted.access.count(), 3u);
+    std::vector<uint8_t> texel(4);
+    const auto weightAt = [&](float x, float z) {
+        const Vector2 at = painted.store.texelOfWorld(blend, x, z);
+        EXPECT_TRUE(painted.store.readBytes(blend, TexelRect{static_cast<int>(std::lround(at.x)), static_cast<int>(std::lround(at.y)), 1, 1}, texel));
+        return static_cast<int>(*std::max_element(texel.begin(), texel.begin() + 3));
+    };
+    EXPECT_EQ(weightAt(80.0f, 20.0f), 255);
+    EXPECT_EQ(weightAt(80.0f, 24.0f), 255);
+    EXPECT_EQ(weightAt(80.0f, 28.0f), 0);
+    EXPECT_EQ(weightAt(40.0f, 20.0f), 0);
 }
 
 }  // namespace TiledMapStoreTest_cpp

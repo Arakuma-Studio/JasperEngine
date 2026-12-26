@@ -17,11 +17,14 @@
 #include "noise/TerrainPresets.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
+#include "terrain/TerrainOps.h"
+#include "terrain/TerrainOpsUndo.h"
 #include "terrainworld/TerrainWorldEditor.h"
 #include "terrainworld/TerrainWorldFiles.h"
 #include "terrainworld/TerrainWorldImport.h"
 #include "util/FileUtils.h"
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <set>
@@ -139,6 +142,45 @@ TEST_F(TerrainWorldImportJobTest, UndoRedoByteIdentical) {
     EXPECT_EQ(importFolderFiles(folder), after) << "redo writes the import's files again";
     ASSERT_TRUE(history()->undo());
     EXPECT_EQ(importFolderFiles(folder), before);
+}
+
+// #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
+// the whole lattice, in one undo step; and an op without a shape is about the tiles there are
+TEST_F(TerrainWorldImportJobTest, EditTerrainMakesAMapOfTheWorlds) {
+    TerrainWorldRuntime* live = runtime();
+    ASSERT_NE(live, nullptr);
+    const auto before = importFolderFiles(folder);
+    Op cut;
+    cut.type = OpType::CutHoles;
+    cut.shape.type = ShapeType::Circle;
+    cut.shape.center = Vector2(0.0f, 0.0f);
+    cut.shape.radius = 5.0f;
+    Op raise;
+    raise.type = OpType::Raise;
+    raise.delta = 2.0f;
+    const std::vector<Op> ops = {cut, raise};
+    const size_t start = history()->position();
+    const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, ops, OpOptions());
+    ASSERT_TRUE(preview.ok) << preview.error;
+    EXPECT_EQ(preview.createdMaps, (std::vector<MapId>{MapId{MapKind::Hole, 0}}));
+    TerrainOpResult reported;
+    std::string error;
+    ASSERT_TRUE(applyTerrainOpsWithUndo(project.get(), scene, world, ops, OpOptions(), preview, "Edit Terrain", reported, error)) << error;
+    EXPECT_EQ(history()->position(), start + 1);
+    EXPECT_EQ(reported.ops[1].changedTexels, 129 * 129) << "the four tiles, their shared borders once";
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    const auto edited = importFolderFiles(folder);
+    EXPECT_FALSE(live->store().tiles().tile(TileCoord(0, 0))->holes.empty());
+    EXPECT_NE(edited.at("tiles/0_0.jtile"), before.at("tiles/0_0.jtile"));
+
+    ASSERT_TRUE(history()->undo());
+    std::vector<uint8_t> texels(100);
+    const TexelRect own = live->store().tileRect(MapId{MapKind::Hole, 0}, TileCoord(0, 0));
+    ASSERT_TRUE(live->store().readBytes(MapId{MapKind::Hole, 0}, TexelRect{own.x - 5, own.y - 5, 10, 10}, texels));
+    EXPECT_EQ(std::count(texels.begin(), texels.end(), 255), 100) << "the undo closes the hole";
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*live));
+    EXPECT_EQ(importFolderFiles(folder), edited);
 }
 
 TEST_F(TerrainWorldImportJobTest, CancelLeavesFolderUntouched) {

@@ -137,7 +137,8 @@ namespace jasperengine::terraincore {
         Vector2 half = Vector2(0.0f, 0.0f);
     };
 
-    // The texels of a map a shape's bounding box reaches, clipped to the map. rawArea gets the box's
+    // The texels of a map a shape's bounding box reaches, clipped to the map; without a shape, the box
+    // of what the map holds (a World's tiles). The store's blocksOf says which of them it has. rawArea gets the box's
     // texel count before clipping, which is what R9 calls outside once the clipped area is taken away.
     JASPERENGINE_API TexelRect shapeTexels(const TerrainMapStore& store, MapId map, const MapFormat& format, const ShapeEvaluator& evaluator,
                                            int64_t* rawArea = nullptr);

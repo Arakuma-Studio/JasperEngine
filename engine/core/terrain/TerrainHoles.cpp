@@ -26,20 +26,6 @@ namespace {
         return map.texels[static_cast<size_t>(y) * map.width + x] < 128;
     }
 
-    // The rectangle in pieces no larger than a store's block (S53 R87)
-    template<typename Visit>
-    void forEachBlock(const TerrainMapStore& store, MapId map, TexelRect rect, Visit&& visit) {
-        const TexelRect preferred = store.preferredBlock(map);
-        const int stepX = preferred.w > 0 ? preferred.w : rect.w;
-        const int stepY = preferred.h > 0 ? preferred.h : rect.h;
-        for (int y = rect.y; y < rect.bottom(); y += stepY) {
-            for (int x = rect.x; x < rect.right(); x += stepX) {
-                const TexelRect block = intersect(TexelRect{x, y, stepX, stepY}, rect);
-                if (!block.empty()) visit(block);
-            }
-        }
-    }
-
 }
 
 namespace {
@@ -194,9 +180,11 @@ int jasperengine::terraincore::rasterizeRegion(TerrainMapStore& store, const Sha
     TexelRect changedRect;
     MapFormat format = store.format(holeId);
 
-    // Before any map exists, the region is measured on the lattice the map will have
-    const MapFormat latticeFormat = format.exists ? format : store.format(heightId);
-    if (!latticeFormat.exists) {
+    // Before any map exists, the region is measured on the lattice the map will have: its own where the
+    // store knows it (a World's), else the height map's
+    const bool ownLattice = !format.bounds.empty();
+    const MapFormat latticeFormat = ownLattice ? format : store.format(heightId);
+    if (!format.exists && !store.format(heightId).exists) {
         if (detail) *detail = result;
         if (changed) *changed = changedRect;
         return 0;
@@ -208,7 +196,7 @@ int jasperengine::terraincore::rasterizeRegion(TerrainMapStore& store, const Sha
         return 0;
     }
 
-    const MapId latticeId = format.exists ? holeId : heightId;
+    const MapId latticeId = ownLattice ? holeId : heightId;
     const MapLattice lattice = latticeOf(store, latticeId, latticeFormat);
     const ShapeEvaluator evaluator(region);
     const TexelRect rect = shapeTexels(store, latticeId, latticeFormat, evaluator);
@@ -217,7 +205,7 @@ int jasperengine::terraincore::rasterizeRegion(TerrainMapStore& store, const Sha
     std::vector<float> values;
     bool created = false;
 
-    forEachBlock(store, latticeId, rect, [&](const TexelRect& block) {
+    for (const TexelRect& block : store.blocksOf(latticeId, rect, true)) {
         weights.resize(static_cast<size_t>(block.area()));
         if (filter) {
             evaluateFilter(store, *filter, lattice, block, weights);
@@ -226,7 +214,7 @@ int jasperengine::terraincore::rasterizeRegion(TerrainMapStore& store, const Sha
         }
         values.resize(static_cast<size_t>(block.area()));
         if (format.exists) {
-            if (!store.read(holeId, block, values)) return;
+            if (!store.read(holeId, block, values)) continue;
         } else {
             std::fill(values.begin(), values.end(), 1.0f);
         }
@@ -251,7 +239,7 @@ int jasperengine::terraincore::rasterizeRegion(TerrainMapStore& store, const Sha
                 changedRect = unite(changedRect, TexelRect{x, y, 1, 1});
             }
         }
-        if (blockChanged == 0) return;
+        if (blockChanged == 0) continue;
         result.changed += blockChanged;
 
         if (!format.exists) {
@@ -261,28 +249,29 @@ int jasperengine::terraincore::rasterizeRegion(TerrainMapStore& store, const Sha
             newFormat.exists = true;
             if (!store.createMap(holeId, newFormat, 1.0f).ok) {
                 result.changed = 0;
-                return;
+                continue;
             }
             created = true;
             format = store.format(holeId);
         }
         store.write(holeId, block, values);
-    });
+    }
 
     result.mapCreated = created;
 
     // The map's own count, so a repeated or partial fill knows when the last hole went
     if (format.exists) {
         int64_t holes = 0;
-        forEachBlock(store, holeId, format.bounds, [&](const TexelRect& block) {
+        int64_t total = 0;
+        for (const TexelRect& block : store.blocksOf(holeId, format.bounds, false)) {
+            total += block.area();
             values.resize(static_cast<size_t>(block.area()));
-            if (!store.read(holeId, block, values)) return;
+            if (!store.read(holeId, block, values)) continue;
             for (float stored : values) {
                 if (stored < 0.5f) holes++;
             }
-        });
+        }
         result.holeTexels = holes;
-        const int64_t total = format.bounds.area();
         result.holeFraction = total > 0 ? static_cast<float>(static_cast<double>(holes) / static_cast<double>(total)) : 0.0f;
 
         if (!cutting && holes == 0 && store.canRemoveMap(holeId)) {
