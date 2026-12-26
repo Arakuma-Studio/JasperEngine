@@ -310,16 +310,18 @@ async def test_vorbis_cook_export(ed: Editor):
                 (len(sources[wav]), len(cooked_wav), False), "the WAV's before and after")
     ed.check(rows[f"assets/{low}"].get("kept", "").startswith("not smaller"), f"why the Ogg kept its bytes: {rows[f'assets/{low}']}")
 
-    # an Ogg of high quality (the WAV's cook) re-encoded at quality 20: smaller; the WAV again, from the cache: the same bytes
+    # an Ogg of high quality (the WAV's cook) re-encoded at quality 20: smaller; again from the cache, the same bytes
     (ed.project / high).write_bytes(cooked_wav)
     await ed.call("sync_files", paths=[high])
     await ed.call("set_audio_import_settings", paths=[high], settings={"compression_format": "vorbis", "quality": 20})
     second = await source_export(ed, "cook-b")
+    third = await source_export(ed, "cook-c")
     reencoded = shipped_file(second, high).read_bytes()
     ed.check(reencoded[:4] == b"OggS" and len(reencoded) < len(cooked_wav), f"the Ogg re-encoded smaller ({len(reencoded)} < {len(cooked_wav)})")
-    ed.check_eq(shipped_file(second, wav).read_bytes(), cooked_wav, "two exports, the same bytes")
-    rows = {row["path"]: row for row in json.loads(next(second.rglob("build-report.json")).read_text()).get("audio_cook", [])}
-    ed.check_eq([rows[f"assets/{path}"]["cached"] for path in (wav, high)], [True, False], f"the WAV from the cache, the Ogg new: {rows}")
+    ed.check_eq(shipped_file(third, high).read_bytes(), reencoded, "two exports, the same bytes")
+    ed.check_eq(shipped_file(third, wav).read_bytes(), cooked_wav, "and the WAV's, three exports on")
+    rows = {row["path"]: row for row in json.loads(next(third.rglob("build-report.json")).read_text()).get("audio_cook", [])}
+    ed.check_eq([rows[f"assets/{path}"]["cached"] for path in (wav, high)], [True, True], f"from the cache: {rows}")
     info = await ed.call("get_build_report")
     ed.check_eq((info["report"]["audio_cook"]["cooked"], info["report"]["audio_cook"]["kept"]), (2, 1),
                 f"get_build_report's audio_cook: {info['report'].get('audio_cook')}")
@@ -330,7 +332,7 @@ async def test_vorbis_cook_export(ed: Editor):
         r = await ed.call("set_audio_import_settings", paths=[plain], settings={"gain_db": None})
         ed.check_eq((r["items"][0]["resolved"]["cook"]["mobile"], r["items"][0]["resolved"]["cook"]["desktop"]),
                     ("vorbis q40 preserve", "original"), "the project's mobile default, the built-in elsewhere")
-        out = ed.scratch.root / "cook-c"
+        out = ed.scratch.root / "cook-d"
         job = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"])
         job = await wait_job(ed, job)
         ed.check_eq(job["status"], "succeeded", f"{job}")

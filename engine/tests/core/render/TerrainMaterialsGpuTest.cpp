@@ -718,14 +718,11 @@ namespace {
 
     // Every variant T3 makes, one test each, drawn on a small frame: each layer set (none, nine colour, nine
     // PBR) at each tier, both layer limits on High, with holes and without, at each Lit Quality,
-    // and each feature, limited, at each tier and Lit Quality. A terrain with no layers draws the same few
-    // programs whatever its tier, cap, feature or Terrain view (TerrainQuality.NoLayersDrawTheBaseAlone holds
-    // that), so it has High only: each Lit Quality with holes and without, and each feature and view once.
-    // A whole combination no test drew once crashed llvmpipe's JIT (LimitedHighDraws*); one test per variant
-    // names each one that fails. Every case sets only what a terrain can set (its layers and fields, the tier,
-    // Lit Quality) and the engine's own rule picks the defines (RenderSystem::getTerrainDefineBits), so each
-    // variant drawn is one a real terrain gets: with no more layers than the cap, "limited" draws without
-    // TERRAIN_LAYER_LIMIT, as such a terrain does.
+    // and each feature, limited, at each tier and Lit Quality. A whole combination no test drew once crashed
+    // llvmpipe's JIT (LimitedHighDraws*); one test per variant names each one that fails. Every case sets only
+    // what a terrain can set (its layers and fields, the tier, Lit Quality) and the engine's own rule picks the
+    // defines (RenderSystem::getTerrainDefineBits), so each variant drawn is one a real terrain gets: with no
+    // more layers than the cap, "limited" draws without TERRAIN_LAYER_LIMIT, as such a terrain does.
     enum class VariantLayers { NONE, COLOR, PBR };
     enum class VariantFeature { NONE, MACRO_NOISE, MACRO_BASE_MAP, RESAMPLE, CLIFF, HEIGHT_BLEND, MACRO_NORMAL };
 
@@ -746,11 +743,9 @@ namespace {
         for (VariantLayers layers : {VariantLayers::NONE, VariantLayers::COLOR, VariantLayers::PBR}){
             for (LitQuality lit : {LitQuality::STANDARD, LitQuality::HIGH}){
                 for (terraincore::TerrainQuality tier : {terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::MEDIUM, terraincore::TerrainQuality::LOW}){
-                    const bool noLayers = layers == VariantLayers::NONE;
-                    if (noLayers && tier != terraincore::TerrainQuality::HIGH) continue;
                     for (bool limit : {false, true}){
                         // Medium and Low always cap the layer count. Only High reads the switch.
-                        if (limit && (noLayers || tier != terraincore::TerrainQuality::HIGH)) continue;
+                        if (limit && tier != terraincore::TerrainQuality::HIGH) continue;
                         for (bool holes : {false, true}){
                             cases.push_back({layers, lit, tier, limit, holes, VariantFeature::NONE});
                         }
@@ -758,7 +753,7 @@ namespace {
                     for (int f = static_cast<int>(VariantFeature::MACRO_NOISE); f <= static_cast<int>(VariantFeature::MACRO_NORMAL); f++){
                         // Cliff projection is set on each layer. With none, the base case already drew it.
                         const auto feature = static_cast<VariantFeature>(f);
-                        if (noLayers && (feature == VariantFeature::CLIFF || lit != LitQuality::STANDARD)) continue;
+                        if (layers == VariantLayers::NONE && feature == VariantFeature::CLIFF) continue;
                         cases.push_back({layers, lit, tier, true, false, feature});
                     }
                     // the Scene view's Terrain views (R42), which the editor draws on any terrain
