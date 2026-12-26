@@ -116,7 +116,7 @@ Run the generator and commit its output:
 - `tools/build.sh linux|web|android|players|unit-tests|htmlui-tests|htmlui-editor-tests|mcp-tests|web-gate`
   builds inside the Docker images.
 - The editor lands at `build/linux/editor-install/bin/jasperengine-editor`.
-- `SKIP_ENGINE=1` builds only the editor (`linux` target).
+- `SKIP_ENGINE=1` builds only the editor (`linux` target), `SKIP_EDITOR=1` only the engine sample project.
 - `JOBS` caps build parallelism.
 - `CPUS` caps the container's CPUs.
 - Inside an image: `tools/build.sh shell <target>` or `tools/build.sh exec <target> <cmd...>`.

@@ -109,9 +109,9 @@ sys.path.insert(0, str(TOOLS))
 import check_changed as cc  # noqa: E402
 
 EVENTS = ("pull_request", "merge_group", "push", "workflow_dispatch", "full", "nightly", "advisory")
-LANES = ("changes", "lint", "linux", "unit", "asan", "htmlui", "mcp", "smoke", "web", "android", "windows", "macos", "ios",
+LANES = ("changes", "lint", "linux", "linux-project", "unit", "asan", "htmlui", "mcp", "smoke", "web", "android", "windows", "macos", "ios",
          "linux-clang", "prebuilt-enginelib-linux", "website")
-PLATFORM_LANES = ("linux", "web", "android", "windows", "macos", "ios")
+PLATFORM_LANES = ("linux", "linux-project", "web", "android", "windows", "macos", "ios")
 # what one more MCP shard costs a runner besides its tests: job start to the shard's step and after it
 # (checkout, disk, the image, the editor install), median 236 + 6 s over 46 shards of runs 44666496445,
 # 44735818671, 44745111854, 44753600317, 44764139781, 44799402546
@@ -556,6 +556,13 @@ def decide(event: str, plan: dict | None, plan_error: str, ci: list[str], left_o
             and not advisory_throttled
             and bool(set(advisory) & {*QUEUE_DEFERRABLE, *report.TEST_REPORTS})
         )
+    if event != "advisory":
+        # the engine sample project: linux's other half, beside it, so the jobs that take the editor install do
+        # not wait for its link (the advisory run only needs the install)
+        result["lanes"]["linux-project"] = dict(result["lanes"]["linux"])
+        result["queue_off"] = [n for n in result["queue_off"] if n != "linux-project"]
+        if "linux" in result["queue_off"]:
+            result["queue_off"].append("linux-project")
     result["lanes"] = {name: result["lanes"][name] for name in LANES}
     result["unit_ctest"] = unit_ctest(plan, result)
     return result
@@ -1521,7 +1528,7 @@ HOSTED_PREFERRED_JOBS = ("lint", "website")
 # than 16 GB (8x16), nor macOS more than 14 (8x14). merge_group MCP shards run on 8x16 with -j 2 (2 editors
 # per shard); PR and advisory MCP shards stay on GitHub-hosted ubuntu-latest (-j 2). Nightly TSan runs on
 # 16x32 with UNIT_PARALLEL=2 (safe at 03:17 UTC when CI is idle).
-NAMESPACE_SHAPES = {"lint": "4x8", "website": "2x4", "linux": "8x16", "unit-": "8x16", "asan-core": "8x16", "asan-editor": "8x16",
+NAMESPACE_SHAPES = {"lint": "4x8", "website": "2x4", "linux": "8x16", "linux-project": "8x16", "unit-": "8x16", "asan-core": "8x16", "asan-editor": "8x16",
                     "htmlui": "8x16", "htmlui-": "8x16", "smoke": "8x16", "web": "8x16", "android": "8x16", "mcp-": "8x16",
                     "linux-clang": "8x16", "prebuilt-enginelib-linux": "8x16",
                     "windows-editor": "8x16", "windows-engine-glcore": "8x16", "macos": "8x14", "ios": "8x14",
@@ -1536,7 +1543,7 @@ NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
 # the jobs with a cache volume, by tag (its ccache lane; mcp's holds the images only). Windows has them too
 # (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
 # not ios (its Xcode cache is the nightly's Actions cache entry), nor lint
-NAMESPACE_CACHE = {"linux": "linux", "unit-core": "unit-core", "unit-core-": "unit-core", "unit-editor": "unit-editor",
+NAMESPACE_CACHE = {"linux": "linux", "linux-project": "project-linux", "unit-core": "unit-core", "unit-core-": "unit-core", "unit-editor": "unit-editor",
                    "unit-editor-": "unit-editor",
                    "asan-core": "asan-core",
                    "asan-editor": "asan-editor", "htmlui": "htmlui", "htmlui-": "htmlui", "smoke": "smoke", "web": "web", "android": "android",
@@ -1661,7 +1668,7 @@ def planned_jobs(doc: dict) -> dict[str, str]:
     """Every job the plan runs, with its OS, by its runs_on name."""
     lanes = doc["lanes"]
     jobs: dict[str, str] = {}
-    for name in ("lint", "linux", "smoke", "web", "android", *PATH_LANES, WEBSITE_JOB):
+    for name in ("lint", "linux", "linux-project", "smoke", "web", "android", *PATH_LANES, WEBSITE_JOB):
         if lanes[name]["run"]:
             jobs[name] = "linux"
     if lanes["htmlui"]["run"]:
