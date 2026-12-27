@@ -11,7 +11,6 @@
 
 #include "Scene.h"
 #include "math/Vector4.h"
-#include "terrain/TerrainMapStore.h"
 #include "util/Signal.h"
 
 #include "yaml-cpp/yaml.h"
@@ -26,6 +25,10 @@
 namespace jasperengine {
     class Mesh;
     struct TerrainComponent;
+}
+
+namespace jasperengine::terraincore {
+    class TerrainMapStore;
 }
 
 namespace jasperengine::editor {

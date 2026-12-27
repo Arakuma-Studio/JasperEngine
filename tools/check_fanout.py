@@ -37,6 +37,7 @@ TYPICAL_LIMIT = 80
 HEADER_LIMITS = {
     "engine/core/pool/TextureDataPool.h": 45,
     "engine/core/texture/TexturePrepare.h": 185,
+    "engine/core/terrain/TerrainMapStore.h": 150,
 }
 TOP_EDITOR_HEADERS = 20
 # fewer units than this: a tree that is not built (the editor alone has over a thousand)

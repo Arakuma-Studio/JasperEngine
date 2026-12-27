@@ -1307,7 +1307,8 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   `tools/check-changed` and CI's `linux` lane; `--table` prints the numbers) fails when a component
   header rebuilds more than 150 editor units, or the median one more than 80, from the tree's
   `ninja -t deps`. Its `HEADER_LIMITS` gives a limit of its own to each header a wide one used to
-  bring everywhere (`pool/TextureDataPool.h` through `texture/Texture.h`).
+  bring everywhere (`pool/TextureDataPool.h` through `texture/Texture.h`, `terrain/TerrainMapStore.h`
+  through `editor/terrain/TerrainOverlay.h`).
   `tools/check_headers.py` compiles each header alone, without the precompiled header; `tools/check-changed`
   runs it on the headers a change edits. "Incomplete type" in a new source of `editor/` or `engine/core/`
   means an include this file used to get by accident: add it there, not to a hub.
