@@ -539,6 +539,10 @@ void editor::ShaderBuilder::dropSourceSnapshot(const std::string& fork) {
     clearCustomSourceCache([&fork](const std::string& name) { return name == fork; });
 }
 
+void editor::ShaderBuilder::dropSourceSnapshots() {
+    clearCustomSourceCache([](const std::string&) { return true; });
+}
+
 void editor::ShaderBuilder::invalidateCustomShaders(const std::function<bool(const std::string& fork)>& which) {
     std::lock_guard<std::mutex> lock(cacheMutex);
     // the engine library's effects (library ids) do not change with the project

@@ -27,6 +27,12 @@ namespace jasperengine::editor {
         static std::filesystem::path treeListFailure(const Exporter& exporter) { return exporter.treeListFailure; }
         // the export's wait for the model cooks its reloads need (#1138)
         static void waitForModelCooks(Exporter& exporter, const std::function<int()>& waiting) { exporter.waitForModelCooks(waiting); }
+        // what every export starts with
+        static bool prepare(Exporter& exporter, Project* project) {
+            exporter.project = project;
+            exporter.resetResult();
+            return exporter.prepareBuildProfile();
+        }
         using TreeStep = Exporter::TreeStep;
 
         // what preparing an export of `mode` for `platform` makes of `project` (prepareBuildProfile): the Android Min SDK

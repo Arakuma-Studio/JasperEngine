@@ -43,6 +43,7 @@
 #include "render/PostProcessingProfile.h"
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
+#include "shader/ShaderManifest.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/Texture.h"
 #include "Log.h"
@@ -419,6 +420,33 @@ TEST_F(HotReloadServiceTests, ShaderIncludeReachesOnlyItsForks) {
     EXPECT_TRUE(reload::shaderSourcesReach(&project, "shaders/a", 0, changed)) << "a includes it";
     EXPECT_FALSE(reload::shaderSourcesReach(&project, "shaders/b", 0, changed)) << "b does not";
     EXPECT_TRUE(reload::shaderSourcesReach(&project, "shaders/b", 0, {"shaders/b.frag"})) << "its own entry point";
+}
+
+// A fork nothing open draws (a .material's, a closed scene's) is read again when its file changes or is made
+// after it was asked for, whatever name it is read under: a build takes the textures' versions from it
+TEST_F(HotReloadServiceTests, AForkNothingOpenDrawsIsReadAgainUnderEveryName) {
+    const fs::path assets = project.getAssetsPath();
+    auto write = [&](const std::string& stem, const char* texture) {
+        hotReloadServiceWriteText(assets / (stem + ".vert"), "#version 450\n");
+        hotReloadServiceWriteText(assets / (stem + ".frag"), "#version 450\n// @shader mesh\n// @name \"Raw\"\n// @category \"Test\"\n"
+                                                             "// @lighting none\n// @texture u_tex " + std::string(texture) + "\n");
+    };
+    auto readsLinear = [](const std::string& name) {
+        const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(name);
+        return manifest && manifest->textures.size() == 1 && manifest->textures[0].linear;
+    };
+    for (const bool there : {true, false}) {
+        const std::string stem = there ? "edited" : "made";
+        const std::vector<std::string> names = {stem, "assets/" + stem, stem + ".vert|" + stem + ".frag",
+                                                "assets/" + stem + ".vert|assets/" + stem + ".frag"};
+        if (there) write(stem, "white");
+        for (const std::string& name : names) EXPECT_EQ(ShaderManifests::get(name) != nullptr, there) << name;
+        write(stem, "white linear");
+        for (const std::string& name : names) EXPECT_FALSE(readsLinear(name)) << name << " is not cached: this test says nothing";
+        service.apply(ChangeSet::fromPaths({assets / (stem + ".vert"), assets / (stem + ".frag")}), {});
+        for (const std::string& name : names) EXPECT_TRUE(readsLinear(name)) << name << (there ? " after an edit" : " made after it was asked for");
+        drain();
+    }
 }
 
 TEST_F(HotReloadServiceTests, OpenSceneChangedOnDiskShowsTheBarAndStays) {

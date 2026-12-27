@@ -10,12 +10,16 @@
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
 #include "pool/TextureDataPool.h"
+#include "pool/ShaderPool.h"
 #include "render/SystemRender.h"
+#include "shader/ShaderBuilder.h"
+#include "shader/ShaderManifest.h"
 #include "texture/CookedTextures.h"
 #include "texture/IBLEnvironment.h"
 #include "texture/Material.h"
@@ -38,6 +42,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -303,6 +308,43 @@ TEST(ProjectTextureSources, ShipsTheVersionsOfAFloatImageItsUsesRead) {
     fs::remove_all(assets / "float");
     h.project->refreshAssetDatabase(true);
     h.project->getAssetIndex().waitUntilReady();
+}
+
+// A build reads the project's shaders from the disk as they are when it starts, not what the editor read of
+// them before a change it has not reloaded: the manifest (which versions of a texture ship) and the source
+TEST(ProjectTextureSources, ABuildReadsTheShadersAsTheyAreNow) {
+    AssetFilesProject& h = assetFilesProject();
+    ASSERT_TRUE(h.ready);
+    const fs::path assets = h.project->getAssetsPath();
+    auto write = [&](const std::string& texture, const std::string& main) {
+        std::ofstream(assets / "now.frag") << "#version 450\n// @shader mesh\n// @name \"Now\"\n// @category \"Test\"\n// @lighting none\n"
+                                              "// @texture u_tex " << texture << "\nlayout(location = 0) out vec4 frag_color;\nvoid main() { " << main << " }\n";
+        std::ofstream(assets / "now.vert") << "#version 450\nvoid main() { gl_Position = vec4(0.0); }\n";
+    };
+    ShaderBuilder builder;
+    const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader("now"));
+    auto compiles = [&]() {
+        try {
+            (void)builder.buildShaderForExport(key, h.project.get(), ShaderBackend::GLCore);
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+    auto linear = [&]() {
+        const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("now");
+        return manifest && manifest->textures.size() == 1 && manifest->textures[0].linear;
+    };
+    write("white", "frag_color = vec4(1.0);");
+    ASSERT_FALSE(linear());
+    ASSERT_TRUE(compiles());
+
+    write("white linear", "not_glsl");
+    Exporter exporter;
+    EXPECT_TRUE(ExporterTestAccess::prepare(exporter, h.project.get()));
+    EXPECT_TRUE(linear()) << "the manifest is the one read before the change";
+    EXPECT_FALSE(compiles()) << "the source is the one read before the change";
+    for (const char* file : {"now.frag", "now.vert"}) fs::remove(assets / file);
 }
 
 // A Title Art bake that only HTML or Lua UI reads (the arcade port's 13 titles): the .titleart's
