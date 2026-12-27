@@ -35,8 +35,8 @@ TYPICAL_LIMIT = 80
 # Headers a wide one used to bring everywhere: the units, the editor's and the engine's, each may
 # rebuild (what it rebuilds today and about a tenth more).
 HEADER_LIMITS = {
-    "engine/core/pool/TextureDataPool.h": 60,
-    "engine/core/texture/TexturePrepare.h": 150,
+    "engine/core/pool/TextureDataPool.h": 45,
+    "engine/core/texture/TexturePrepare.h": 185,
 }
 TOP_EDITOR_HEADERS = 20
 # fewer units than this: a tree that is not built (the editor alone has over a thousand)

@@ -9,6 +9,7 @@
 
 #include "render/Render.h"
 #include "texture/TextureImportSettings.h"
+#include "texture/TexturePrepare.h"
 
 namespace PixelArtImportTest_cpp {
 
