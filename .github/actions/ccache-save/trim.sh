@@ -6,7 +6,7 @@
 # build itself runs without a cap (ccache-restore): a cleanup in the middle of a build evicts the restored
 # entries it has not reached yet, and every miss after that evicts more.
 #
-#   LANE=<lane> EVENT=<event> REF=<ref> [JOB_STATUS=<job.status>] .github/actions/ccache-save/trim.sh
+#   LANE=<lane> EVENT=<event> REF=<ref> [JOB_STATUS=<job.status>] [ADVISORY_SEED=true] .github/actions/ccache-save/trim.sh
 #
 # A Namespace cache volume (ccache-restore's JASPER_CCACHE_VOLUME) is trimmed and cut the same way, in
 # place: Namespace commits the volume as the job ends, from the jobs of a push and of the merge queue
@@ -15,7 +15,7 @@
 # that failed or was cancelled (JOB_STATUS) keeps its volume whole, only cut to the cap: its working set
 # lacks what the build did not reach, all of it when a step before the build failed, and Namespace
 # commits a job whose runner exits cleanly, a failed one too. On a push, and in ci.yml's advisory run on
-# main (ADVISORY_STAGE; a push builds no linux, asan or smoke lane on Namespace), the volume's most recently
+# main where the lane asks for it (ADVISORY_SEED: linux, which a push does not build), the volume's most recently
 # used files that fit the entry's cap (max-size; seed.py) are also uploaded, as the lane's Actions-cache
 # entry, when that entry, the seed of an empty volume and of a run on GitHub's runners (ccache-restore), is
 # missing or SEED_MAX_AGE old; `gh` lists the entries. What is kept names the run that kept it (SAVED_BY,
@@ -176,7 +176,7 @@ if [[ "$kept" == true && ( "$save" == true || "${JASPER_CCACHE_VOLUME:-}" == 1 )
 fi
 
 # (main's only: the nightly's own volumes keep no Actions-cache entry, which would crowd CI's out)
-if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$REF" == refs/heads/main && ( "$EVENT" == push || "${ADVISORY_STAGE:-}" == true ) ]]; then
+if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$REF" == refs/heads/main && ( "$EVENT" == push || "${ADVISORY_SEED:-}" == true ) ]]; then
     seed=false
     # the newest entry's age in seconds, empty when there is none
     age="$(gh cache list --repo "${GITHUB_REPOSITORY:-}" --ref "$REF" --key "${JASPER_CCACHE_PREFIX:-}" --sort created_at \

@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "actions" / "ccache-save" / "trim.sh"
+PRUNE = SCRIPT.with_name("prune.sh")
 
 FAKE_CCACHE = r'''#!/usr/bin/env bash
 echo "$* maxsize=${CCACHE_MAXSIZE:-}" >> "$FAKE_CCACHE_LOG"
@@ -173,16 +174,16 @@ class CcacheTrim(unittest.TestCase):
         self.assertEqual(len(list((volume / "0").iterdir())), 6)
 
     def test_the_advisory_run_on_main_seeds_too_and_no_other_dispatch(self):
-        # a push builds no linux, asan or smoke lane on Namespace: the advisory run on main is what does
+        # a push builds no linux lane on Namespace: the advisory run on main is what does
         volume = self.volume()
         common = dict(FAKE_GH_AGE="", JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), JASPER_CCACHE_ENTRY_CAP="0.9G")
         for event in ("workflow_dispatch", "schedule"):
-            self.trim(800 * 1024, event=event, ADVISORY_STAGE="true", **common)
+            self.trim(800 * 1024, event=event, ADVISORY_SEED="true", **common)
             self.assertEqual(self.output.read_text(), "save=true\n", event)
             self.assertTrue((self.cache / "saved-by.txt").read_text().startswith(f"run 4242 attempt 1 (CI {event})"))
             self.output.unlink()
         self.gh_log.unlink()
-        for extra in ({"ADVISORY_STAGE": "false"}, {"ADVISORY_STAGE": "true", "REF": "refs/heads/x"}):
+        for extra in ({"ADVISORY_SEED": "false"}, {"ADVISORY_SEED": "true", "REF": "refs/heads/x"}):
             self.trim(800 * 1024, event="workflow_dispatch", **common, **extra)
             self.assertEqual(self.output.read_text(), "save=false\n", extra)
             self.assertFalse(self.gh_log.exists(), extra)
@@ -285,6 +286,24 @@ class CcacheTrim(unittest.TestCase):
         # an Actions-cache entry is no volume: trimmed as before
         calls = self.trim(1000 * 1024, JOB_STATUS="failure")
         self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], calls)
+
+    def prune(self, listed: str) -> list[str]:
+        """prune.sh after the save of the entry `new`, with the lane's entries listed; the gh calls."""
+        self.gh_log.unlink(missing_ok=True)
+        env = dict(os.environ, PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", LANE="linux",
+                   GITHUB_REPOSITORY="o/r", GITHUB_REF="refs/heads/main", JASPER_CCACHE_KEY="new",
+                   FAKE_GH_LOG=str(self.gh_log), FAKE_GH_AGE=listed)
+        done = subprocess.run(["bash", str(PRUNE)], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.stdout = done.stdout
+        return [c for c in self.gh_log.read_text().splitlines() if c.startswith("cache delete")]
+
+    def test_the_older_entries_go_only_once_the_new_one_is_there(self):
+        self.assertEqual(self.prune("7 new\n5 old\n4 older"), ["cache delete --repo o/r 5", "cache delete --repo o/r 4"])
+        # GitHub refuses a save over the cache's budget with a warning, and the step passes (htmlui, run
+        # 52042125517, 2026-12-27): the only seed the lane had was deleted after it
+        self.assertEqual(self.prune("5 old"), [])
+        self.assertIn("::warning::", self.stdout)
 
     def test_what_main_keeps_names_its_run(self):
         # an Actions-cache entry too; not a push that saves nothing

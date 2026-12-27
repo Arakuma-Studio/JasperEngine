@@ -1753,15 +1753,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
 - **Seeds**: an empty volume (6 of 105 restores of main's runs on 2026-11-28, each a cold build:
   asan-editor 75-102 min) starts from the lane's Actions-cache entry, and so does a job on GitHub's
   runners, which has no volume and no shared remote cache: a rerun, a fork's pull request. A push, and the
-  advisory run on `main` for the lanes a push does not build (linux, asan, smoke), refresh that entry from
+  advisory run on `main` for linux (`advisory-seed`), which a push does not build, refresh that entry from
   the volume when it is missing or a day old (`ccache-save`: one upload a day per lane): the volume's most
   recently used files up to the lane's `max-size` (`seed.py`), as a volume holds several commits' objects.
-  web, android, linux-project and the Windows engine legs, which no run on `main` builds regularly, keep an
-  old entry or none; the Namespace Macs' Xcode 26.1.1
+  asan and smoke, which a pull request does not run while `PR_ADVISORY_LANES` is off, and web, android, linux-project and the Windows engine
+  legs, which no run on `main` builds regularly, refresh none on Namespace. The lane's older entry goes once
+  the new one is there (`prune.sh`): over the repository's cache budget (reached at 11 GB on 2026-12-27,
+  below `max_cache_size_gb`) GitHub refuses a save with a warning only. The `caches` job deletes the entries
+  no run has read for 7 days. The Namespace Macs' Xcode 26.1.1
   had no entry before (the hosted runners' 26.6 one never matched). What main keeps carries
   `saved-by.txt` (run, commit, time), which `ccache-restore` prints: `restored <size>, saved by run ...`.
-  Every lane's entry (and Gradle, the Vulkan SDK, `xcode-cas`) comes to about 11.5 GB of the
-  repository's 20.
 - **ccache in the nightly** (`nightly.yml`): its `env` sets ci.yml's `JASPERENGINE_PCH=OFF`,
   `JASPERENGINE_DEBUG_INFO=lines` and `KEEP_GOING=1`, which go into ccache's key or keep a failed build's
   working set whole; the release it calls (`build-release.yml`) inherits none and keeps full debug

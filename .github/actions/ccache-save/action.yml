@@ -6,10 +6,10 @@ description: >
   caches job then deletes the lane's older entries, so each lane keeps one live copy
   (docs/superpowers/specs/2026-11-12-ci-design.md §10.2); prune: true does that here instead, for a job that
   has actions: write. A Namespace cache volume (ccache-restore) is trimmed the same way: Namespace commits
-  it as the job ends, from the jobs of a push and of the merge queue (and the nightly's own). A push and
-  the advisory run on main upload its most recently used files, up to the entry's cap (seed.py), as the
-  lane's entry, the seed of an empty volume and of a run on GitHub's runners, when that entry is missing or
-  a day old.
+  it as the job ends, from the jobs of a push and of the merge queue (and the nightly's own). A push, and
+  the advisory run on main with advisory-seed, uploads its most recently used files, up to the entry's cap
+  (seed.py), as the lane's entry, the seed of an empty volume and of a run on GitHub's runners, when that
+  entry is missing or a day old.
   The volume of a job that failed or was cancelled (status) is kept whole, only cut to the cap. What main
   keeps names the run that kept it. A read-only cache (ccache-restore's read-only) only gets its
   statistics printed.
@@ -18,7 +18,7 @@ inputs:
     description: The lane ccache-restore was given
     required: true
   prune:
-    description: Delete the lane's older entries after the save (needs actions write on the job)
+    description: Delete the lane's older entries once the new one is saved (needs actions write on the job)
     required: false
     default: 'false'
   status:
@@ -27,6 +27,12 @@ inputs:
       since its working set lacks what the build did not reach. Empty: success
     required: false
     default: ''
+  advisory-seed:
+    description: >
+      true: this is ci.yml's advisory run, and the lane's seed is refreshed from it: a lane a push does not
+      build on Namespace, and whose job a pull request may run on GitHub's runners
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -38,6 +44,7 @@ runs:
         EVENT: ${{ github.event_name }}
         REF: ${{ github.ref }}
         JOB_STATUS: ${{ inputs.status }}
+        ADVISORY_SEED: ${{ inputs.advisory-seed }}
         # (a volume's seed: the lane's entries, by gh cache list)
         GH_TOKEN: ${{ github.token }}
       run: '"$GITHUB_ACTION_PATH/trim.sh"'
@@ -55,7 +62,4 @@ runs:
       env:
         GH_TOKEN: ${{ github.token }}
         LANE: ${{ inputs.lane }}
-      run: |
-        gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "ccache-$LANE-" --limit 100 \
-            --json id,key --jq ".[] | select(.key != \"$JASPER_CCACHE_KEY\") | .id" |
-            while read -r id; do gh cache delete --repo "$GITHUB_REPOSITORY" "$id"; done
+      run: '"$GITHUB_ACTION_PATH/prune.sh"'
