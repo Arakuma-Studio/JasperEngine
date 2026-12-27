@@ -11,7 +11,7 @@ description: >
   onto it (nscloud-cache-action), macOS and Windows point CCACHE_DIR into it, and every OS seeds it from
   the lane's entry while it holds none. ccache-save writes the entry back on push to main only
   (docs/superpowers/specs/2026-11-12-ci-design.md §10.2), and trims the volume's, which Namespace commits
-  from the jobs of a push and of the merge queue (a push also refreshes its seed). Prints which run saved
+  from the jobs of a push and of the merge queue (a push and the advisory run also refresh its seed). Prints which run saved
   the cache it restored.
   read-only: the cache is another workflow's (the nightly reading a CI lane's): ccache-save prints the
   statistics and changes and saves nothing.

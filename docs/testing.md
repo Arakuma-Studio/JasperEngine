@@ -1748,12 +1748,16 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   working set lacks what the build did not reach, all of it when a step before the build failed, and
   Namespace commits a job whose runner exits cleanly, a failed one too. Concurrent committers do not
   shrink a volume: Namespace keeps the last commit, which holds one whole build's working set. A push
-  only, not the queue nor the nightly, refreshes a seed (an entry of the queue's branch reaches no other
-  run).
+  and the advisory run on `main`, not the queue nor the nightly, refresh a seed (an entry of the queue's
+  branch reaches no other run).
 - **Seeds**: an empty volume (6 of 105 restores of main's runs on 2026-11-28, each a cold build:
-  asan-editor 75-102 min) starts from the lane's Actions-cache entry. A push refreshes that entry from
-  the volume when it is missing or a day old (`ccache-save`: one upload a day per lane), and when the
-  volume's cache fits the lane's `max-size`, which smoke's does not; the Namespace Macs' Xcode 26.1.1
+  asan-editor 75-102 min) starts from the lane's Actions-cache entry, and so does a job on GitHub's
+  runners, which has no volume and no shared remote cache: a rerun, a fork's pull request. A push, and the
+  advisory run on `main` for the lanes a push does not build (linux, asan, smoke), refresh that entry from
+  the volume when it is missing or a day old (`ccache-save`: one upload a day per lane): the volume's most
+  recently used files up to the lane's `max-size` (`seed.py`), as a volume holds several commits' objects.
+  web, android, linux-project and the Windows engine legs, which no run on `main` builds regularly, keep an
+  old entry or none; the Namespace Macs' Xcode 26.1.1
   had no entry before (the hosted runners' 26.6 one never matched). What main keeps carries
   `saved-by.txt` (run, commit, time), which `ccache-restore` prints: `restored <size>, saved by run ...`.
   Every lane's entry (and Gradle, the Vulkan SDK, `xcode-cas`) comes to about 11.5 GB of the

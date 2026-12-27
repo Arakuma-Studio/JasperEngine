@@ -6,8 +6,10 @@ description: >
   caches job then deletes the lane's older entries, so each lane keeps one live copy
   (docs/superpowers/specs/2026-11-12-ci-design.md §10.2); prune: true does that here instead, for a job that
   has actions: write. A Namespace cache volume (ccache-restore) is trimmed the same way: Namespace commits
-  it as the job ends, from the jobs of a push and of the merge queue (and the nightly's own), and a push
-  uploads it as the lane's entry, the seed of an empty volume, when that entry is missing or a day old.
+  it as the job ends, from the jobs of a push and of the merge queue (and the nightly's own). A push and
+  the advisory run on main upload its most recently used files, up to the entry's cap (seed.py), as the
+  lane's entry, the seed of an empty volume and of a run on GitHub's runners, when that entry is missing or
+  a day old.
   The volume of a job that failed or was cancelled (status) is kept whole, only cut to the cap. What main
   keeps names the run that kept it. A read-only cache (ccache-restore's read-only) only gets its
   statistics printed.
