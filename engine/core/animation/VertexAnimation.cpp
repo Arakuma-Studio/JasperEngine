@@ -18,6 +18,7 @@
 #include <cstring>
 #include <type_traits>
 #include <variant>
+#include <exception>
 
 using namespace jasperengine;
 

@@ -23,6 +23,7 @@
 #include "json.hpp"
 
 #include <RmlUi/Core.h>
+#include <exception>
 
 #include <algorithm>
 #include <chrono>

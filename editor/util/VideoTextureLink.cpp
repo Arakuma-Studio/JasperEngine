@@ -8,6 +8,7 @@
 #include "media/VideoTextureConverter.h"
 
 #include <memory>
+#include <exception>
 
 using namespace jasperengine;
 

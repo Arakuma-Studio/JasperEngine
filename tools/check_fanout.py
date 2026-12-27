@@ -8,8 +8,9 @@ translation units an edit of a header rebuilds, from the dependency database of 
     tools/check_fanout.py --show a.h,b.h    # these headers as well, by path suffix
 
 A component header is the file of engine/core/component/. Its limits count the units of the editor's
-targets: the worst one rebuilds at most WORST_LIMIT, the median one at most TYPICAL_LIMIT. The
-tables also list the most included editor headers and the engine's units, which have no limit.
+targets: the worst one rebuilds at most WORST_LIMIT, the median one at most TYPICAL_LIMIT. A header
+of HEADER_LIMITS has a limit of its own, over every unit of the tree. The tables also list the most
+included editor headers and the engine's units, which have no limit.
 
 Needs a tree that is built (`tools/build.sh linux`; run in the build image, which has Ninja). A tree
 whose database lists no component header, or too few units, is an error: nothing measured is not a pass.
@@ -31,6 +32,12 @@ DEFAULT_TREE = ROOT / "build" / "linux" / "editor"
 COMPONENT_DIR = "engine/core/component/"
 WORST_LIMIT = 150
 TYPICAL_LIMIT = 80
+# Headers a wide one used to bring everywhere: the units, the editor's and the engine's, each may
+# rebuild (what it rebuilds today and about a tenth more).
+HEADER_LIMITS = {
+    "engine/core/pool/TextureDataPool.h": 45,
+    "engine/core/texture/TexturePrepare.h": 185,
+}
 TOP_EDITOR_HEADERS = 20
 # fewer units than this: a tree that is not built (the editor alone has over a thousand)
 MIN_UNITS = 1000
@@ -107,12 +114,24 @@ def check_limits(rows: list[tuple[str, int, int]]) -> list[str]:
     return failures
 
 
+def check_header_limits(fan: dict[str, dict[str, int]], root: Path) -> list[str]:
+    """HEADER_LIMITS' failures. A header that is gone fails too: its limit would check nothing."""
+    failures = []
+    for header, limit in HEADER_LIMITS.items():
+        units = sum(fan.get(header, {}).values())
+        if not (root / header).is_file():
+            failures.append(f"{header} has a limit and does not exist: move its line of HEADER_LIMITS with it")
+        elif units > limit:
+            failures.append(f"{header} rebuilds {units} units (its limit {limit})")
+    return failures
+
+
 def verdict_lines(failures: list[str]) -> list[str]:
     """The failures as gate verdicts, the fix first: tools/ci/report.py turns each `<gate>: FAIL: ` line,
     with the lines of its gate above it, into a failure of CI's report."""
     if not failures:
         return []
-    return [f"{GATE}: a header that only names a component forward-declares it (engine/core/ecs/ComponentFwd.h); "
+    return [f"{GATE}: a header that only names a type forward-declares it (a component: engine/core/ecs/ComponentFwd.h); "
             "only the sources that read it include it (docs/testing.md, \"Build speed\")"] + \
         [f"{GATE}: FAIL: {failure}" for failure in failures]
 
@@ -151,6 +170,8 @@ def main(argv: list[str]) -> int:
     typical = statistics.median(r[1] for r in rows)
     print(f"check_fanout: {len(units)} units ({editor_units} of the editor's targets), {len(rows)} component headers: "
           f"worst {worst[1]} ({worst[0]}), median {typical:g}; limits {WORST_LIMIT} and {TYPICAL_LIMIT}")
+    for header, limit in HEADER_LIMITS.items():
+        print(f"  {header}: {sum(fan.get(header, {}).values())} units, limit {limit}")
     for suffix in filter(None, args.show.split(",")):
         for header in sorted(h for h in fan if h.endswith(suffix)):
             print(f"  {header}: {fan[header]['editor']} editor, {fan[header]['other']} other")
@@ -162,7 +183,7 @@ def main(argv: list[str]) -> int:
         args.json.write_text(json.dumps(fan, indent=0, sort_keys=True))
 
     sys.stdout.flush()  # (the summary before the verdicts, which go to the unbuffered stderr)
-    failures = check_limits(rows)
+    failures = check_limits(rows) + check_header_limits(fan, ROOT)
     for line in verdict_lines(failures):
         print(line, file=sys.stderr)
     return 1 if failures else 0

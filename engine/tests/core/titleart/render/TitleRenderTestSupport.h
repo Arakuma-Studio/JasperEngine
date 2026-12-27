@@ -22,6 +22,7 @@
 #include "titleart/render/TitleGpu.h"
 #include "titleart/runtime/TitleArtLive.h"
 #include "titleart/runtime/TitleArtScheduler.h"
+#include "jobs/JobSystem.h"
 
 #include <gtest/gtest.h>
 

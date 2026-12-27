@@ -1800,6 +1800,7 @@
 		50525443E25280FDE470A7E1 /* ParticleEval.h in Headers */ = {isa = PBXBuildFile; fileRef = 50525443067E2C446ADF8A3E /* ParticleEval.h */; };
 		50525443479E864CE0D9D08C /* ParticleEffectLibrary.h in Headers */ = {isa = PBXBuildFile; fileRef = 5052544381B088BEAEF6E097 /* ParticleEffectLibrary.h */; };
 		5052544313932E5B81782887 /* ParticleEffectLibrary.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5052544355ADF5DFBDA12DF9 /* ParticleEffectLibrary.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
+		4A534E476CCBA56945312550 /* TextureImportTypes.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E4770B3B3FA5F5C2459 /* TextureImportTypes.h */; };
 		50525443E6784F6D448F6DF6 /* ParticleEffectLibrary.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5052544355ADF5DFBDA12DF9 /* ParticleEffectLibrary.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
 		5052544323DB94A427E2786E /* ParticleEffectCodec.h in Headers */ = {isa = PBXBuildFile; fileRef = 50525443A22923ED9C3049F9 /* ParticleEffectCodec.h */; };
 		505254436A17A77216B4DE5A /* ParticleEffectCodec.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 505254431CDBBE309A83E052 /* ParticleEffectCodec.cpp */; settings = {COMPILER_FLAGS = "-ffp-contract=off"; }; };
@@ -5198,6 +5199,7 @@
 		4A534E4704F6208E481C1D1C /* GpuQuirks.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47AD57B08E511AAFFF /* GpuQuirks.cpp */; };
 		4A534E473116202EB23D317E /* GpuQuirksData.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E474564060F0F13042E /* GpuQuirksData.cpp */; };
 		4A534E473EFEC6B02AFAB2FF /* GpuQuirksData.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E474564060F0F13042E /* GpuQuirksData.cpp */; };
+		4A534E4706CD1CD8CDBF7F3A /* TextureLoadResult.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47AF36D7B128408F93 /* TextureLoadResult.h */; };
 		4A534E4729AECE279C965B13 /* Journal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47987280132C6A553A /* Journal.cpp */; };
 		4A534E47F58C995541F203AF /* Journal.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47987280132C6A553A /* Journal.cpp */; };
 		4A534E478B3D7882842B561A /* UserReport.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4792A80D2DF7E35E88 /* UserReport.cpp */; };
@@ -7006,6 +7008,7 @@
 		716A72EA2B5DFA0E00DDE179 /* SoftBodySharedSettings.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SoftBodySharedSettings.cpp; sourceTree = "<group>"; };
 		716A72EB2B5DFA0E00DDE179 /* SoftBodySharedSettings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SoftBodySharedSettings.h; sourceTree = "<group>"; };
 		716A72EC2B5DFA0E00DDE179 /* SoftBodyUpdateContext.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SoftBodyUpdateContext.h; sourceTree = "<group>"; };
+		4A534E4770B3B3FA5F5C2459 /* TextureImportTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = TextureImportTypes.h; sourceTree = "<group>"; };
 		716A72ED2B5DFA0E00DDE179 /* SoftBodyMotionProperties.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SoftBodyMotionProperties.cpp; sourceTree = "<group>"; };
 		716A72EE2B5DFA0E00DDE179 /* SoftBodyShape.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = SoftBodyShape.cpp; sourceTree = "<group>"; };
 		716A72EF2B5DFA0E00DDE179 /* SoftBodyCreationSettings.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SoftBodyCreationSettings.h; sourceTree = "<group>"; };
@@ -9572,6 +9575,7 @@
 		307CF4D0CF6BD27F75C43DC6 /* ThreadUtil.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ThreadUtil.h; path = ThreadUtil.h; sourceTree = "<group>"; };
 		9ECE89D24D34E5E3B4A00BF8 /* ThreadUtil.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = ThreadUtil.cpp; path = ThreadUtil.cpp; sourceTree = "<group>"; };
 		F7796983B1548A1074758DEB /* BackgroundGate.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = BackgroundGate.cpp; path = ../jobs/BackgroundGate.cpp; sourceTree = "<group>"; };
+		4A534E47AF36D7B128408F93 /* TextureLoadResult.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = TextureLoadResult.h; sourceTree = "<group>"; };
 		AE69C840359F9E935C5178F5 /* JobCounter.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = JobCounter.cpp; path = ../jobs/JobCounter.cpp; sourceTree = "<group>"; };
 		B1BCAE7F72F90BB776DCC7EA /* JobSystem.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = JobSystem.cpp; path = ../jobs/JobSystem.cpp; sourceTree = "<group>"; };
 		23FFDDBDE2CC5FE4A95A8F2E /* ParallelFor.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = ParallelFor.cpp; path = ../jobs/ParallelFor.cpp; sourceTree = "<group>"; };
@@ -13670,6 +13674,7 @@
 				5458545219451F6A0FD682A2 /* TextureDecode.h */,
 				54585452DD0B0EDD41C1B3CB /* TextureDecode.cpp */,
 				5458545236E136CC3FB208F8 /* MipChain.h */,
+				4A534E4770B3B3FA5F5C2459 /* TextureImportTypes.h */,
 				54585452649E3C76E0AEE624 /* MipChain.cpp */,
 				5458545232AE562A7DC09DF6 /* Ktx2.h */,
 				5458545245EC4E4B78AB2446 /* Ktx2.cpp */,
@@ -15204,6 +15209,7 @@
 				17C554F72FB903B0008804C2 /* ModelPool.cpp */,
 				17235AD72FCF546A00AF8D04 /* ObjModelData.h */,
 				71BE623725B1DB9E006D6E02 /* ShaderPool.h */,
+				4A534E47AF36D7B128408F93 /* TextureLoadResult.h */,
 				71BE623525B1DB9E006D6E02 /* ShaderPool.cpp */,
 				172130392FB012BD00390DC2 /* SoundPool.h */,
 				1721303A2FB012BD00390DC2 /* SoundPool.cpp */,
@@ -18224,6 +18230,7 @@
 				434F4D501D55A6E3AB86B8B3 /* CssParser.h in Headers */,
 				434F4D5033EE59D9C48D98BF /* CssAst.h in Headers */,
 				434F4D50D1495C21B0FCC0D1 /* VirtualFiles.h in Headers */,
+				4A534E476CCBA56945312550 /* TextureImportTypes.h in Headers */,
 				434F4D5026A2B49D839A8652 /* UrlResolver.h in Headers */,
 				434F4D504CD43D5F47E15415 /* SupportTables.h in Headers */,
 				434F4D50632B8B5FA5220798 /* SourceFiles.h in Headers */,
@@ -18358,6 +18365,7 @@
 				4A534E47F446F90181305FB9 /* PlayerLaunch.h in Headers */,
 				4A534E47D8C8930C399C7C40 /* LaunchOptions.h in Headers */,
 				4A534E47FC186D22BB2313BB /* PlayerConfig.h in Headers */,
+				4A534E4706CD1CD8CDBF7F3A /* TextureLoadResult.h in Headers */,
 				4A534E47A61EB369AD208C05 /* RunControl.h in Headers */,
 				4A534E472223184F71BA2919 /* FrameReadback.h in Headers */,
 				4A534E47C72CDFCCCC159631 /* CookCodecs.h in Headers */,
