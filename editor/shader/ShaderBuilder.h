@@ -72,6 +72,8 @@ namespace jasperengine::editor {
         static void primeCache(ShaderKey shaderKey, const ShaderData& data);
         // The next build of `fork` reads its files again
         static void dropSourceSnapshot(const std::string& fork);
+        // The same for every fork (an export builds from the files as they are)
+        static void dropSourceSnapshots();
 
         static void requestShutdown();
 

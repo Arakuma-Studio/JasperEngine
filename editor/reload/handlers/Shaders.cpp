@@ -72,11 +72,20 @@ void reload::reloadShaders(Context& ctx, const std::vector<fs::path>& files) {
     for (const fs::path& path : files) {
         const std::string relative = rel(ctx.project, path);
         std::vector<ProjectChecks::ShaderUse> forks = ProjectChecks::shaderForksUsingFiles(project, {relative});
+        std::set<std::string> forkBases;
+        for (const ProjectChecks::ShaderUse& fork : forks) forkBases.insert(shaderForkBase(fork.base));
+        // The file under a name no check below compiles (a closed scene's or a .material's: relative to the
+        // assets, or its two entry points): what was read of it goes now, or the next build ships it
+        const bool include = path.extension() == ".glsl";
+        project->invalidateCustomShaders([&](const std::string& fork) {
+            const std::string base = shaderForkBase(fork);
+            if (ShaderReference::isBuiltin(base) || forkBases.count(base)) return false;
+            const Util::CustomShaderPaths paths = project->resolveCustomShaderFiles(base);
+            return include || paths.vert == relative || paths.frag == relative;
+        });
         if (forks.empty()) continue;   // nothing uses it
         // the edit may have changed the @property rows: the variant chosen and the manifest
         // check read the file as it is now, not the manifest cached from the last build
-        std::set<std::string> forkBases;
-        for (const ProjectChecks::ShaderUse& fork : forks) forkBases.insert(shaderForkBase(fork.base));
         ShaderManifests::clearForks([&forkBases](const std::string& fork) { return forkBases.count(shaderForkBase(fork)) > 0; });
         std::vector<ShaderKey> keys;
         for (ProjectChecks::ShaderUse& fork : forks) keys.push_back(ProjectChecks::prepareShaderCheck(project, fork));

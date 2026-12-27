@@ -1213,6 +1213,10 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
 }
 
 bool editor::Exporter::prepareBuildProfile() {
+    // the build reads the project's shaders from the disk as they are now: a file changed a moment ago
+    // (or with Auto Refresh off) has not been reloaded
+    ShaderManifests::clearForks();
+    ShaderBuilder::dropSourceSnapshots();
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
     if (!prepareNativePlugins()) return false;
