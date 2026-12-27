@@ -43,6 +43,9 @@ namespace {
         return projects;
     }
 
+    // whose files useProjectPaths last had the manifests of shader forks read from
+    Project* forkReaderProject = nullptr;
+
     // a test's project paths end with it: the next test runs on the test System's own. So does the
     // work its edits left on its projects' asset databases (a cache save, content hashes): the
     // next test does not find it writing the project's files
@@ -119,6 +122,7 @@ void editor::test::useProjectPaths(Project* project) {
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
         return project->readShaderFile(relativePath, content);
     });
+    forkReaderProject = project;
 }
 
 void editor::test::finishAssetWorkAtTestEnd(Project* project) {
@@ -145,6 +149,11 @@ void editor::test::closeProject(Project& project) {
     project.getAssetDatabase().waitForBackgroundWork();
     std::erase(projectsToRelease(), &project);
     std::erase(projectsOfTheTest(), &project);
+    // (~Project takes back only the reader its own load installed)
+    if (forkReaderProject == &project) {
+        ShaderManifests::setForkReader(nullptr);
+        forkReaderProject = nullptr;
+    }
 }
 
 double editor::test::perfSlack() {
