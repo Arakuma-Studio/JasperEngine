@@ -5,6 +5,7 @@
 
 #include "command/type/SetAssetMetaCmd.h"
 #include "render/Render.h"
+#include "texture/TexturePrepare.h"
 
 #include <algorithm>
 #include <cmath>

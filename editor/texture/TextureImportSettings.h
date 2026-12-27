@@ -19,7 +19,7 @@
 
 #include "texture/MipChain.h"
 #include "texture/TextureFilterMode.h"
-#include "texture/TexturePrepare.h"
+#include "texture/TextureImportTypes.h"
 
 #include "util/YamlValue.h"
 #include "yaml-cpp/yaml.h"
@@ -29,6 +29,10 @@
 #include <optional>
 #include <string>
 #include <vector>
+
+namespace jasperengine {
+    struct TextureProcessing;   // texture/TexturePrepare.h
+}
 
 namespace jasperengine::editor {
 

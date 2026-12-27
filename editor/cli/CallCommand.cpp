@@ -17,6 +17,7 @@
 #include "util/FileUtils.h"
 
 #include <yaml-cpp/yaml.h>
+#include <exception>
 
 #include <algorithm>
 #include <atomic>

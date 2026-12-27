@@ -8,7 +8,7 @@
 #include "texture/Framebuffer.h"
 #include "texture/TextureData.h"
 #include "pool/TexturePool.h"
-#include "pool/TextureDataPool.h"
+#include "pool/TextureLoadResult.h"
 #include "asset/Guid.h"
 #include "math/Vector4.h"
 #include <span>

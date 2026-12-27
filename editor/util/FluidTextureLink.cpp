@@ -8,6 +8,7 @@
 #include "fluid/FluidSimulator.h"
 
 #include <memory>
+#include <exception>
 
 using namespace jasperengine;
 

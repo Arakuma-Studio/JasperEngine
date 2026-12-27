@@ -10,6 +10,8 @@
 #include "component/FluidSimulationComponent.h"
 #include "component/VideoPlayerComponent.h"
 
+#include <exception>
+
 using namespace jasperengine;
 
 namespace {

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <string>
 #include <vector>
+#include <stdexcept>
 #include "stb_image.h"
 #include "util/LunaSVGRuntime.h"
 #include "Log.h"

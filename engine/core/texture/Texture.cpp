@@ -10,6 +10,7 @@
 
 #include "pixelart/PaletteRampTexture.h"
 #include "render/SystemRender.h"
+#include "pool/TextureDataPool.h"
 
 #include <algorithm>
 #include <atomic>

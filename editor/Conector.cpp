@@ -17,6 +17,7 @@
 #include <atomic>
 #include <system_error>
 #include <vector>
+#include <exception>
 
 #ifdef _WIN32
 #ifndef NOMINMAX

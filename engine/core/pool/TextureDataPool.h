@@ -5,6 +5,7 @@
 #define TEXTUREDATAPOOL_H
 
 #include "Engine.h"
+#include "pool/TextureLoadResult.h"
 #include "render/TextureRender.h"
 #include "texture/TextureData.h"
 #include "texture/CookedTextures.h"
@@ -30,19 +31,6 @@
 namespace jasperengine{
 
     typedef std::map< std::string, std::shared_ptr<std::array<TextureData,6>> > texturesdata_t;
-
-    struct TextureLoadResult {
-        std::string id;
-        ResourceLoadState state = ResourceLoadState::NotStarted;
-        std::string errorMessage;
-        std::shared_ptr<std::array<TextureData, 6>> data = nullptr;
-
-        TextureLoadResult() = default;
-
-        explicit operator bool() const {
-            return state == ResourceLoadState::Finished;
-        }
-    };
 
     // What a file-backed pool entry was decoded from, so a hot reload decodes it again with
     // the same settings (S05 R11)

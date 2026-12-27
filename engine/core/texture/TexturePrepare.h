@@ -14,6 +14,7 @@
 #include "Export.h"
 #include "texture/MipChain.h"
 #include "texture/TextureFormat.h"
+#include "texture/TextureImportTypes.h"
 
 #include <array>
 #include <cstdint>
@@ -23,16 +24,6 @@
 namespace jasperengine {
 
     class TextureData;
-
-    // Unity's Texture Type, in the importer's names (spec S14 R1)
-    enum class TextureImportType : uint8_t { Default, Normal, Sprite, UI, Lightmap, SingleChannel, HDR };
-    enum class TextureAlphaSource : uint8_t { Input, FromGray, None };
-    enum class TextureChannel : uint8_t { R, G, B, A, Luma };
-    // the project's power-of-two strategy (Engine::getTextureStrategy), applied at cook time too
-    enum class TextureSizeStrategy : uint8_t { None, Fit, Resize };
-
-    JASPERENGINE_API const char* textureImportTypeName(TextureImportType type);   // "default", "single_channel"
-    JASPERENGINE_API bool textureImportTypeFromName(const std::string& name, TextureImportType& type);
 
     struct TextureProcessing {
         TextureImportType type = TextureImportType::Default;

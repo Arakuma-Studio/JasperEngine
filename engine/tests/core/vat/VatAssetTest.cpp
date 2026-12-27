@@ -12,6 +12,7 @@
 
 #include "animation/VertexAnimation.h"
 #include "texture/Texture.h"
+#include "pool/TextureDataPool.h"
 
 #include <cmath>
 
