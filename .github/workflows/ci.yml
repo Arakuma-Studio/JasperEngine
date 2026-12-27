@@ -435,6 +435,7 @@ jobs:
           lane: linux
           prune: 'true'
           status: ${{ job.status }}
+          advisory-seed: ${{ env.ADVISORY_STAGE }}
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -1782,13 +1783,28 @@ jobs:
                         ccache-windows-compile- ccache-macos- ccache-unit-core- ccache-unit-editor- ccache-asan-core- \
                         ccache-asan-editor- ccache-htmlui- ccache-smoke- ccache-linux-clang- ccache-prebuilt-enginelib-linux- \
                         website-npm-; do
+              # (gh lists by prefix, and ccache-linux- also starts linux-clang's keys: a lane's whole
+              # <toolchain>-<run>-<attempt>)
+              rest=''
+              [[ "$prefix" == ccache-* ]] && rest='[^-]+-[0-9]+-[0-9]+$'
               gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$prefix" --sort created_at \
-                  --order desc --limit 100 --json id,key --jq '.[1:][] | "\(.id) \(.key)"' |
+                  --order desc --limit 100 --json id,key \
+                  --jq "[.[] | select(.key | test(\"^$prefix$rest\"))][1:][] | \"\(.id) \(.key)\"" |
                   while read -r id key; do
                       echo "delete $key"
                       gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
                   done
           done
+          # an entry no run has read for a week: its image or compiler is an old one, or its lane saves none
+          # now (asan's, smoke's on Namespace). GitHub kept them past its 7 days while it refused new entries
+          # over the cache's budget
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key ccache- --limit 100 \
+              --json id,key,lastAccessedAt \
+              --jq '.[] | select(now - (.lastAccessedAt | sub("\\.[0-9]+"; "") | fromdateiso8601) > 7 * 86400) | "\(.id) \(.key)"' |
+              while read -r id key; do
+                  echo "delete $key (not read for 7 days)"
+                  gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+              done
           # a lane that gave its entry up (docs/testing.md "CI"): its last one would hold the budget 7 days;
           # the plan inputs moved to the ci-plan-inputs branch
           for prefix in plan-inputs- coverage-map-; do

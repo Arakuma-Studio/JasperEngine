@@ -17,6 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / ".github" / "actions" / "ccache-save" / "trim.sh"
+PRUNE = SCRIPT.with_name("prune.sh")
 
 FAKE_CCACHE = r'''#!/usr/bin/env bash
 echo "$* maxsize=${CCACHE_MAXSIZE:-}" >> "$FAKE_CCACHE_LOG"
@@ -133,7 +134,7 @@ class CcacheTrim(unittest.TestCase):
         self.trim(800 * 1024, JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), JASPER_CCACHE_CAP="1.4G",
                   JASPER_CCACHE_ENTRY_CAP="0.9G", FAKE_GH_AGE="")
         self.assertIn("holds no seed of ccache-linux-tag-", self.stdout)
-        self.assertIn("saving the volume's cache as the lane's Actions-cache seed", self.stdout)
+        self.assertIn("saving 1 of the volume's 1 files (0 MB) as the lane's Actions-cache seed", self.stdout)
         self.assertEqual(self.output.read_text(), "save=true\n")
         self.assertEqual((self.cache / "0" / "volR").read_text(), "an object of the volume")
         self.assertIn("--key ccache-linux-tag-", self.gh_log.read_text())
@@ -151,16 +152,68 @@ class CcacheTrim(unittest.TestCase):
         self.assertIn("seed is 30 h old", self.stdout)
         self.assertEqual(self.output.read_text(), "save=true\n")
 
-    def test_no_seed_over_the_entrys_cap_nor_without_the_list_nor_off_main(self):
+    def test_a_seed_is_the_volumes_newest_used_files_that_fit_the_entrys_cap(self):
+        # a volume holds several commits' objects, 3 to 6 times its entry's cap: with the seed all or nothing,
+        # no Linux lane but htmlui had one of its image from 2026-12-14 on
+        volume = self.volume()
+        (volume / "0" / "volR").unlink()
+        for name, mtime in (("oldR", 100), ("usedR", 300), ("usedM", 301), ("olderR", 50)):
+            (volume / "0" / name).write_bytes(b"x" * 400_000)
+            os.utime(volume / "0" / name, (mtime, mtime))
+        (volume / "0" / "stats").write_text("0")
+        (volume / "0" / "bigR").write_bytes(b"x" * 900_000)   # newer than what does not fit after it
+        os.utime(volume / "0" / "bigR", (200, 200))
+        calls = self.trim(5000 * 1024, FAKE_GH_AGE="", JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume),
+                          JASPER_CCACHE_CAP="6G", JASPER_CCACHE_ENTRY_CAP="1M")
+        self.assertEqual(self.output.read_text(), "save=true\n")
+        self.assertIn("saving 2 of the volume's 5 files (0 MB)", self.stdout)
+        self.assertEqual(sorted(p.name for p in (self.cache / "0").iterdir()), ["usedM", "usedR"])
+        self.assertEqual((self.cache / "0" / "usedR").stat().st_mtime, 300)
+        # ccache counts the copy anew, without a cap; the volume keeps everything
+        self.assertEqual([c for c in calls if c.startswith("--cleanup")], ["--cleanup maxsize=0"])
+        self.assertEqual(len(list((volume / "0").iterdir())), 6)
+
+    def test_the_advisory_run_on_main_seeds_too_and_no_other_dispatch(self):
+        # a push builds no linux lane on Namespace: the advisory run on main is what does
+        volume = self.volume()
+        common = dict(FAKE_GH_AGE="", JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), JASPER_CCACHE_ENTRY_CAP="0.9G")
+        for event in ("workflow_dispatch", "schedule"):
+            self.trim(800 * 1024, event=event, ADVISORY_SEED="true", **common)
+            self.assertEqual(self.output.read_text(), "save=true\n", event)
+            self.assertTrue((self.cache / "saved-by.txt").read_text().startswith(f"run 4242 attempt 1 (CI {event})"))
+            self.output.unlink()
+        self.gh_log.unlink()
+        for extra in ({"ADVISORY_SEED": "false"}, {"ADVISORY_SEED": "true", "REF": "refs/heads/x"}):
+            self.trim(800 * 1024, event="workflow_dispatch", **common, **extra)
+            self.assertEqual(self.output.read_text(), "save=false\n", extra)
+            self.assertFalse(self.gh_log.exists(), extra)
+            self.output.unlink()
+
+    def test_linux_unmounts_the_volume_before_the_seed_takes_its_place(self):
+        # (the volume is bound on the entry's path, which the image mounts: a volume still there stays whole)
+        volume = self.root / "volume"
+        for name, text in (("docker", '#!/usr/bin/env bash\necho "docker $*" >> "$FAKE_CCACHE_LOG"\n'),
+                           ("sudo", '#!/usr/bin/env bash\n[[ -z "${FAKE_BUSY:-}" ]] || exit 32\n'
+                                    '[[ "$1" == umount ]] && mkdir "$FAKE_VOLUME" && mv "$2"/* "$FAKE_VOLUME"\n')):
+            (self.root / "bin" / name).write_text(text)
+            (self.root / "bin" / name).chmod(0o755)
+        common = dict(RUNNER_OS="Linux", JASPER_DOCKER_IMAGE="image:tag", FAKE_GH_AGE="", JASPER_CCACHE_VOLUME="1",
+                      JASPER_CCACHE_ENTRY_CAP="0.9G", FAKE_VOLUME=str(volume))
+        self.trim(800 * 1024, FAKE_BUSY="1", **common)
+        self.assertIn("could not be unmounted", self.stdout)
+        self.assertEqual(self.output.read_text(), "save=false\n")
+        self.assertTrue((self.cache / "0" / "abcR").exists())
+        self.output.unlink()
+        calls = self.trim(800 * 1024, **common)
+        self.assertEqual(self.output.read_text(), "save=true\n")
+        self.assertTrue((volume / "0" / "abcR").exists())
+        self.assertTrue((self.cache / "0" / "abcR").exists())
+        self.assertIn("/build/.cache/ccache:/ccache -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=0 image:tag ccache --cleanup", calls[-1])
+
+    def test_no_seed_without_the_list_nor_off_main(self):
         volume = self.volume()
         common = dict(JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume), JASPER_CCACHE_CAP="3.5G")
-        # 1,000 MiB over a 0.5G entry: the volume stays whole, and no entry
-        self.trim(1000 * 1024, FAKE_GH_AGE="", JASPER_CCACHE_ENTRY_CAP="0.5G", **common)
-        self.assertIn("over the Actions-cache cap 0.5G: no seed", self.stdout)
-        self.assertEqual(self.output.read_text(), "save=false\n")
-        self.assertFalse([c for c in self.log.read_text().splitlines() if c.startswith("--cleanup")])
         # the list failed
-        self.output.unlink()
         self.trim(800 * 1024, JASPER_CCACHE_ENTRY_CAP="0.9G", **common)
         self.assertIn("could not be listed", self.stdout)
         self.assertEqual(self.output.read_text(), "save=false\n")
@@ -233,6 +286,30 @@ class CcacheTrim(unittest.TestCase):
         # an Actions-cache entry is no volume: trimmed as before
         calls = self.trim(1000 * 1024, JOB_STATUS="failure")
         self.assertTrue([c for c in calls if c.startswith("--evict-older-than")], calls)
+
+    def prune(self, listed: str) -> list[str]:
+        """prune.sh after the save of the entry `new`, with the lane's entries listed; the gh calls."""
+        self.gh_log.unlink(missing_ok=True)
+        env = dict(os.environ, PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", LANE="linux",
+                   GITHUB_REPOSITORY="o/r", GITHUB_REF="refs/heads/main", JASPER_CCACHE_KEY="ccache-linux-tag2-12-1",
+                   FAKE_GH_LOG=str(self.gh_log), FAKE_GH_AGE=listed)
+        done = subprocess.run(["bash", str(PRUNE)], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.stdout = done.stdout
+        return [c for c in self.gh_log.read_text().splitlines() if c.startswith("cache delete")]
+
+    def test_the_older_entries_go_only_once_the_new_one_is_there(self):
+        new, old, older = (f"{i} ccache-linux-tag{t}-{run}-1" for i, t, run in ((7, 2, 12), (5, 2, 11), (4, 1, 10)))
+        self.assertEqual(self.prune(f"{new}\n{old}\n{older}"), ["cache delete --repo o/r 5", "cache delete --repo o/r 4"])
+        # GitHub refuses a save over the cache's budget with a warning, and the step passes (htmlui, run
+        # 52042125517, 2026-12-27): the only seed the lane had was deleted after it
+        self.assertEqual(self.prune(old), [])
+        self.assertIn("::warning::", self.stdout)
+
+    def test_a_lane_whose_name_starts_with_this_ones_keeps_its_entries(self):
+        # gh lists by prefix: ccache-linux- is also the start of linux-clang's
+        self.assertEqual(self.prune("7 ccache-linux-tag2-12-1\n6 ccache-linux-clang-tag2-11-1\n5 ccache-linux-tag2-10-2"),
+                         ["cache delete --repo o/r 5"])
 
     def test_what_main_keeps_names_its_run(self):
         # an Actions-cache entry too; not a push that saves nothing
