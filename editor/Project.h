@@ -2262,7 +2262,7 @@ namespace jasperengine::editor{
         void cleanupInspectedAsset(const std::filesystem::path& deletedPath);
 
         // The C++ scripts the build compiles: every scene's and the build prefabs'
-        std::vector<SceneScriptSource> getBuildCppScripts() const { return collectAllSceneCppScripts(); }
+        std::vector<SceneScriptSource> getBuildCppScripts() const;
         // the C++ scripts a loaded scene's Script components name, into its list
         void updateSceneCppScripts(SceneProject* sceneProject);
         // Writes what a C++ build of the scripts needs (scene and prefab sources, the generated
@@ -2329,7 +2329,7 @@ namespace jasperengine::editor{
         // no asset is scanned and nothing is watched. Its setters change only it: a build applies a
         // profile's overrides here, and the open project, its file and the engine stay as they are.
         static std::shared_ptr<Project> makeSettingsSnapshot(Project& source);
-        bool isSettingsSnapshot() const { return settingsSnapshot; }
+        bool isSettingsSnapshot() const;
         // Stream::decodeProject, after the settings and before the first scene: sprite sheets
         // resolve through this project's import cache from the first scene on (#1015)
         void provideImportedSheets();
@@ -2405,7 +2405,7 @@ namespace jasperengine::editor{
 
         std::string getName() const;
         // The C++ scripts library's name (the project name as an identifier)
-        const std::string& getLibName() const { return libName; }
+        const std::string& getLibName() const;
         void setName(std::string name);
 
         void setCanvasSize(unsigned int width, unsigned int height);
@@ -2464,9 +2464,9 @@ namespace jasperengine::editor{
         // (InputActions::loadDefault at Play and at game start) and the default deadzone
         static constexpr float defaultInputDeadzone = 0.15f;
         // the Default Palette (Project Settings, palettes.default; S43 R4b)
-        void setDefaultPalette(const std::filesystem::path& palette) { defaultPalette = palette; }
-        std::filesystem::path& getDefaultPalette() { return defaultPalette; }
-        const std::filesystem::path& getDefaultPalette() const { return defaultPalette; }
+        void setDefaultPalette(const std::filesystem::path& palette);
+        std::filesystem::path& getDefaultPalette();
+        const std::filesystem::path& getDefaultPalette() const;
         void setInputActionsAsset(const std::filesystem::path& asset);
         std::filesystem::path& getInputActionsAsset();
         const std::filesystem::path& getInputActionsAsset() const;
@@ -2475,8 +2475,8 @@ namespace jasperengine::editor{
         std::string getInputActionsEnginePath() const;
         void setInputDeadzone(float deadzone);
         float getInputDeadzone() const;
-        void setSimulateTouchFromMouse(bool simulate) { simulateTouchFromMouse = simulate; }
-        bool isSimulateTouchFromMouse() const { return simulateTouchFromMouse; }
+        void setSimulateTouchFromMouse(bool simulate);
+        bool isSimulateTouchFromMouse() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor
@@ -2485,13 +2485,13 @@ namespace jasperengine::editor{
         static constexpr double defaultMaximumDeltaTime = 0.25;
         static constexpr double minFixedTimestep = 0.0001;
         static constexpr double maxFixedTimestep = 10.0;
-        void setFixedTimestep(double seconds) { fixedTimestep = seconds; }
-        double getFixedTimestep() const { return fixedTimestep; }
-        void setMaximumDeltaTime(double seconds) { maximumDeltaTime = seconds; }
-        double getMaximumDeltaTime() const { return maximumDeltaTime; }
+        void setFixedTimestep(double seconds);
+        double getFixedTimestep() const;
+        void setMaximumDeltaTime(double seconds);
+        double getMaximumDeltaTime() const;
         static constexpr int maxSmoothStartFrames = 1000;
-        void setSmoothStartFrames(int frames) { smoothStartFrames = frames; }
-        int getSmoothStartFrames() const { return smoothStartFrames; }
+        void setSmoothStartFrames(int frames);
+        int getSmoothStartFrames() const;
 
         // Project Settings > Input > Gamepad Cursor (GamepadCursor's defaults at Play and in the game)
         void setGamepadCursorSettings(const GamepadCursorSettings& settings);
@@ -2507,11 +2507,11 @@ namespace jasperengine::editor{
         // Project Settings > Pixel Art (S42 R1, R18): turning Pixel Art Mode on or off changes
         // nothing else; it registers or removes the mode's import and Play hooks
         void setPixelArtSettings(const pixelart::PixelArtSettings& settings);
-        const pixelart::PixelArtSettings& getPixelArtSettings() const { return pixelArtSettings; }
+        const pixelart::PixelArtSettings& getPixelArtSettings() const;
         // Graphics > Default Filter Mode (S42 R3: Bilinear or Point): what references start with
         // when assigned without import settings, and what the game's runtime-made Textures use
         void setDefaultFilterMode(TextureFilterMode mode);
-        TextureFilterMode getDefaultFilterMode() const { return defaultFilterMode; }
+        TextureFilterMode getDefaultFilterMode() const;
         // Bitmap Text Cache (S51 R12): MiB of styled bitmap glyphs, 0 = 2 MiB on Android, iOS and
         // HTML5 and 8 MiB on desktop; applied at once and written into exports
         void setBitmapTextCacheMiB(int mib);
@@ -2519,7 +2519,7 @@ namespace jasperengine::editor{
         // Default Font (#984): the TrueType/OpenType font of every Text that names none, assets-
         // relative ("" the engine font); applied at once to the open scenes and written into exports
         void setUIDefaultFont(const std::string& path);
-        const std::string& getUIDefaultFont() const { return uiDefaultFont; }
+        const std::string& getUIDefaultFont() const;
         // the Default Font follows its file's move (true when it changed; project.yaml is saved)
         bool moveUIDefaultFontHint(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
         // a Default Font as stored: "" stays ""; a TrueType/OpenType file inside the assets folder,
@@ -2556,12 +2556,12 @@ namespace jasperengine::editor{
         // T3 R51: graphics.terrainQuality.<platform> and the export's terrain switches
         void setTerrainQualityTier(int platform, terraincore::TerrainQuality tier);
         terraincore::TerrainQuality getTerrainQualityTier(int platform) const;
-        bool isTerrainQualityWritten() const { return terrainQualityWritten; }
-        void setTerrainQualityWritten(bool written) { terrainQualityWritten = written; }
-        void setShipAllTerrainTiers(bool ship) { shipAllTerrainTiers = ship; }
-        bool isShipAllTerrainTiers() const { return shipAllTerrainTiers; }
-        void setCompressTerrainLayers(bool compress) { compressTerrainLayers = compress; }
-        bool isCompressTerrainLayers() const { return compressTerrainLayers; }
+        bool isTerrainQualityWritten() const;
+        void setTerrainQualityWritten(bool written);
+        void setShipAllTerrainTiers(bool ship);
+        bool isShipAllTerrainTiers() const;
+        void setCompressTerrainLayers(bool compress);
+        bool isCompressTerrainLayers() const;
         // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
         // Android and iOS Low, and Compress Terrain Layers on
         void applyNewProjectTerrainDefaults();
@@ -2613,7 +2613,7 @@ namespace jasperengine::editor{
         // docs/specs/excluded-folders.md): project-relative globs no editor scan enters. A change
         // applies at once: the asset database rescans, the file watcher and the MCP auto-sync
         // start again on the new set.
-        const std::vector<std::string>& getExcludedFolders() const { return excludedFolders; }
+        const std::vector<std::string>& getExcludedFolders() const;
         void setExcludedFolders(const std::vector<std::string>& globs);
 
         void setLuaDir(const std::filesystem::path& luaDir);
@@ -2635,17 +2635,17 @@ namespace jasperengine::editor{
         void setCxxStandard(int standard);
         int getCxxStandard() const;
 
-        void setChangedPropertyDefaults(ChangedPropertyDefaults mode) { changedPropertyDefaults = mode; }
-        ChangedPropertyDefaults getChangedPropertyDefaults() const { return changedPropertyDefaults; }
-        bool followsPropertyDefaults() const { return changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
+        void setChangedPropertyDefaults(ChangedPropertyDefaults mode);
+        ChangedPropertyDefaults getChangedPropertyDefaults() const;
+        bool followsPropertyDefaults() const;
 
         // what the setting does, where a user decides it (Project Settings, get_project_settings)
         static constexpr const char* sharedScriptModulesText =
             "On: an attached script and require() of the same file run it once, so its file-level locals and its class "
             "table's own fields are shared by every instance and every require() caller; each instance's self fields stay "
             "its own. Off (the default): every attached instance runs the file for itself.";
-        void setSharedScriptModules(bool shared) { sharedScriptModules = shared; }
-        bool isSharedScriptModules() const { return sharedScriptModules; }
+        void setSharedScriptModules(bool shared);
+        bool isSharedScriptModules() const;
 
         void setPhysics2DEnabled(bool enabled);
         bool isPhysics2DEnabled() const;
@@ -2705,7 +2705,7 @@ namespace jasperengine::editor{
         const PhysicsQuerySettings& getPhysicsQuerySettings() const;
         // also what a scene made at runtime in Play starts with (Physics2D::setNewSceneSweeps)
         void setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings);
-        const Physics2DNewSceneSettings& getPhysics2DNewSceneSettings() const { return physics2DNewScenes; }
+        const Physics2DNewSceneSettings& getPhysics2DNewSceneSettings() const;
         // Puts the project's values back into the engine, undoing what scripts changed in a Play
         void applyPhysicsQuerySettings() const;
 
@@ -2787,7 +2787,7 @@ namespace jasperengine::editor{
                                          bool refuseUnsavedBuffers = false);
         // The asset-root preflight's writability check (default: append-open the file and create a
         // probe folder beside it); tests replace it
-        void setAssetRootWriteProbe(std::function<bool(const std::filesystem::path&)> probe) { assetRootWriteProbe = std::move(probe); }
+        void setAssetRootWriteProbe(std::function<bool(const std::filesystem::path&)> probe);
 
         void setPackNativeResources(bool enabled);
         bool shouldPackNativeResources() const;
@@ -2799,7 +2799,7 @@ namespace jasperengine::editor{
         // Version control (docs/specs/S29-version-control.md): the project's choice, saved in
         // project.yaml (versionControl), and the service that runs it. A new project uses Git
         // LFS for its binaries; one saved before without the key does not (R21).
-        const VcsProjectSettings& getVcsProjectSettings() const { return vcsProjectSettings; }
+        const VcsProjectSettings& getVcsProjectSettings() const;
         // apply: a new provider restarts the service, LFS and lockable scenes rewrite the
         // generated .gitattributes (false while project.yaml is read)
         void setVcsProjectSettings(const VcsProjectSettings& settings, bool apply = true);
@@ -2832,71 +2832,67 @@ namespace jasperengine::editor{
         const SourceCodeExportSettings& getSourceCodeExportSettings() const;
         DesktopExportSettings& getDesktopExportSettings();
         const DesktopExportSettings& getDesktopExportSettings() const;
-        bool isDevelopmentBuild() const { return developmentBuild; }
-        void setDevelopmentBuild(bool enabled) { developmentBuild = enabled; }
-        bool isIncludeTests() const { return includeTests; }
-        void setIncludeTests(bool enabled) { includeTests = enabled; }
+        bool isDevelopmentBuild() const;
+        void setDevelopmentBuild(bool enabled);
+        bool isIncludeTests() const;
+        void setIncludeTests(bool enabled);
         // Build Settings > Build Method (S30 R29): auto, prebuilt or compile; Pack Content
-        const std::string& getBuildMethod() const { return buildMethod; }
-        void setBuildMethod(const std::string& method) { buildMethod = method; }
-        const std::string& getEngineLibrary() const { return engineLibrary; }
-        void setEngineLibrary(const std::string& mode) { engineLibrary = mode; }
-        bool isPackContent() const { return packContent; }
-        void setPackContent(bool enabled) { packContent = enabled; }
-        bool isStripEngineCode() const { return stripEngineCode; }
-        const std::vector<std::string>& getAlwaysIncludeModules() const { return alwaysIncludeModules; }
-        void setAlwaysIncludeModules(const std::vector<std::string>& modules) { alwaysIncludeModules = modules; }
-        void setStripEngineCode(bool enabled) { stripEngineCode = enabled; }
+        const std::string& getBuildMethod() const;
+        void setBuildMethod(const std::string& method);
+        const std::string& getEngineLibrary() const;
+        void setEngineLibrary(const std::string& mode);
+        bool isPackContent() const;
+        void setPackContent(bool enabled);
+        bool isStripEngineCode() const;
+        const std::vector<std::string>& getAlwaysIncludeModules() const;
+        void setAlwaysIncludeModules(const std::vector<std::string>& modules);
+        void setStripEngineCode(bool enabled);
         // Player > Build > Protect Content and Strip Lua Line Numbers (content-bundles R50, R55), off
         // by default; a Build Profile may override them (player.* overrides)
-        bool isProtectContent() const { return protectContent; }
-        void setProtectContent(bool enabled) { protectContent = enabled; }
-        bool isStripLuaLineNumbers() const { return stripLuaLineNumbers; }
-        void setStripLuaLineNumbers(bool enabled) { stripLuaLineNumbers = enabled; }
+        bool isProtectContent() const;
+        void setProtectContent(bool enabled);
+        bool isStripLuaLineNumbers() const;
+        void setStripLuaLineNumbers(bool enabled);
         // Player > Bundles > Apply Updates (content-bundles R19): "next_start" (the default) or
         // "when_mounted", what a mounted bundle does to the content a running game already has
-        const std::string& getBundleApplyUpdates() const { return bundleApplyUpdates; }
-        void setBundleApplyUpdates(const std::string& mode) { bundleApplyUpdates = mode; }
+        const std::string& getBundleApplyUpdates() const;
+        void setBundleApplyUpdates(const std::string& mode);
         // Publishing Settings > Size Budgets (build-size-tools R12): the rows, and When Over Budget (false: warn)
-        const std::vector<SizeBudgetRow>& getSizeBudgets() const { return sizeBudgets; }
-        void setSizeBudgets(const std::vector<SizeBudgetRow>& rows) { sizeBudgets = rows; }
-        bool isSizeBudgetFail() const { return sizeBudgetFail; }
-        void setSizeBudgetFail(bool fail) { sizeBudgetFail = fail; }
-        const AssetStrippingSettings& getAssetStripping() const { return assetStripping; }
-        void setAssetStripping(const AssetStrippingSettings& settings) { assetStripping = settings; }
-        const std::vector<DefaultPreset>& getPresetManager() const { return presetManager; }
-        void setPresetManager(const std::vector<DefaultPreset>& rows) { presetManager = rows; }
-        double getDownloadBudgetMB(ModelFamily family) const { return downloadBudgetMB[(size_t)family]; }
-        void setDownloadBudgetMB(ModelFamily family, double megabytes) { downloadBudgetMB[(size_t)family] = megabytes; }
+        const std::vector<SizeBudgetRow>& getSizeBudgets() const;
+        void setSizeBudgets(const std::vector<SizeBudgetRow>& rows);
+        bool isSizeBudgetFail() const;
+        void setSizeBudgetFail(bool fail);
+        const AssetStrippingSettings& getAssetStripping() const;
+        void setAssetStripping(const AssetStrippingSettings& settings);
+        const std::vector<DefaultPreset>& getPresetManager() const;
+        void setPresetManager(const std::vector<DefaultPreset>& rows);
+        double getDownloadBudgetMB(ModelFamily family) const;
+        void setDownloadBudgetMB(ModelFamily family, double megabytes);
         // Target Platforms: where the game ships. Build Settings, build_project and get_build_info default
         // to them; any platform still builds. 0 sets all six (a game has a target)
         static constexpr uint8_t allTargetPlatforms = 0x3F;
         static uint8_t targetPlatformBit(BuildPlatform platform) { return static_cast<uint8_t>(1u << static_cast<unsigned>(platform)); }
-        uint8_t getTargetPlatforms() const { return targetPlatforms; }
-        bool isTargetPlatform(BuildPlatform platform) const { return (targetPlatforms & targetPlatformBit(platform)) != 0; }
+        uint8_t getTargetPlatforms() const;
+        bool isTargetPlatform(BuildPlatform platform) const;
         void setTargetPlatforms(uint8_t platforms);
         // what a build without a platform makes: this computer's platform if it is a target, else the
         // first target in the Build Settings window's order (Windows, macOS, Linux, Android, iOS, Web)
         BuildPlatform defaultBuildPlatform() const;
         // Project Settings > 2D > Sprite Atlas > Mode (S45 R18); a change re-resolves which atlases
         // the editor draws from
-        const std::string& getSpriteAtlasMode() const { return spriteAtlasMode; }
+        const std::string& getSpriteAtlasMode() const;
         void setSpriteAtlasMode(const std::string& mode);
         // S30: what the generated main.cpp gives SceneManager::registerScene, for game.json
-        void collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
-            collectInvolvedScenes(sceneId, involvedSceneIds);
-        }
-        void collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
-            collectStartActiveScenes(sceneId, activeSceneIds);
-        }
+        void collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds);
+        void collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds);
         ApplicationSettings& getApplicationSettings();
         const ApplicationSettings& getApplicationSettings() const;
         PresentationSettings& getPresentationSettings();
         const PresentationSettings& getPresentationSettings() const;
-        LocalizationSettings& getLocalizationSettings() { return localizationSettings; }
-        const LocalizationSettings& getLocalizationSettings() const { return localizationSettings; }
-        DialogueSettings& getDialogueSettings() { return dialogueSettings; }
-        const DialogueSettings& getDialogueSettings() const { return dialogueSettings; }
+        LocalizationSettings& getLocalizationSettings();
+        const LocalizationSettings& getLocalizationSettings() const;
+        DialogueSettings& getDialogueSettings();
+        const DialogueSettings& getDialogueSettings() const;
         // Play start: Engine.targetFrameRate / vSyncCount, Screen and the application info from
         // these settings, before any script runs (the generated main of an export does the same)
         void applyPresentationSettings();
@@ -2952,19 +2948,19 @@ namespace jasperengine::editor{
         uint32_t getMaxDecals() const;
         void setMaxDecals(uint32_t max);
         // Project Settings > Graphics > Particle Checks (S91 R28)
-        const ParticleQaSettings& getParticleQaSettings() const { return particleQa; }
-        void setParticleQaSettings(const ParticleQaSettings& settings) { particleQa = settings; }
+        const ParticleQaSettings& getParticleQaSettings() const;
+        void setParticleQaSettings(const ParticleQaSettings& settings);
         // Project Settings > Graphics > Material Checks (S90 R36)
-        const procmat::ProcMatQaSettings& getProcMatQaSettings() const { return procMatQa; }
-        void setProcMatQaSettings(const procmat::ProcMatQaSettings& settings) { procMatQa = settings; }
+        const procmat::ProcMatQaSettings& getProcMatQaSettings() const;
+        void setProcMatQaSettings(const procmat::ProcMatQaSettings& settings);
         // Project Settings > Graphics > Visual Effect Checks (VFX R96)
-        const vfxedit::VfxQaSettings& getVfxQaSettings() const { return vfxQa; }
-        void setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { vfxQa = settings; }
+        const vfxedit::VfxQaSettings& getVfxQaSettings() const;
+        void setVfxQaSettings(const vfxedit::VfxQaSettings& settings);
         // Project Settings > Graphics > Visual Effects > Reduce Flashing (VFX R35): what a game's
         // VisualEffect.reduceFlashing starts from (0 to 1, scales every Flash and Impact Frame);
         // Play starts from it, a script's value is the run-time override
         static constexpr float defaultVfxReduceFlashing = 1.0f;
-        float getVfxReduceFlashing() const { return vfxReduceFlashing; }
+        float getVfxReduceFlashing() const;
         void setVfxReduceFlashing(float scale);
 
         const ThreadingProjectSettings& getThreadingSettings() const;
@@ -3045,8 +3041,8 @@ namespace jasperengine::editor{
 
         // The user's Lua breakpoints (docs/specs/script-debugging.md R27): per user, kept in the
         // workspace file, handed to the engine on every change (ScriptBreakpoints::apply)
-        ScriptBreakpoints& getScriptBreakpoints() { return *scriptBreakpoints; }
-        const ScriptBreakpoints& getScriptBreakpoints() const { return *scriptBreakpoints; }
+        ScriptBreakpoints& getScriptBreakpoints();
+        const ScriptBreakpoints& getScriptBreakpoints() const;
 
         // Project Settings > Debug (project.yaml `debug:`). Changed through DebugSettingsCmd
         // (undoable), read by Generator and Play start; a running Play takes a change at once
@@ -3059,15 +3055,15 @@ namespace jasperengine::editor{
 
         // Project Settings > Title Art (project.yaml `titleArt:`), changed through
         // TitleArtSettingsCmd (undoable); read by Auto Bake and the export
-        const TitleArtProjectSettings& getTitleArtSettings() const { return titleArtSettings; }
-        void setTitleArtSettings(const TitleArtProjectSettings& settings) { titleArtSettings = settings; }
+        const TitleArtProjectSettings& getTitleArtSettings() const;
+        void setTitleArtSettings(const TitleArtProjectSettings& settings);
 
         TerrainEditorSettings& getTerrainEditorSettings();
         const TerrainEditorSettings& getTerrainEditorSettings() const;
         // Replaces them as a whole (a project's workspace loaded, the project closed): the Terrain
         // window reads them again, by the generation, before it writes its own values back
         void setTerrainEditorSettings(const TerrainEditorSettings& settings);
-        uint64_t getTerrainEditorSettingsGeneration() const { return terrainEditorSettingsGeneration; }
+        uint64_t getTerrainEditorSettingsGeneration() const;
 
         // Project Settings > Texture (S14 R24): per-family cook defaults, the Android ETC2 and
         // low-memory fallbacks, the runtime quality and budget per platform, the cook cache
@@ -3087,7 +3083,7 @@ namespace jasperengine::editor{
         const NavigationProjectSettings& getNavigationSettings() const;
         void setNavigationSettings(const NavigationProjectSettings& settings);
         // Project Settings > Voxels (T6 R7)
-        const VoxelProjectSettings& getVoxelSettings() const { return voxelSettings; }
+        const VoxelProjectSettings& getVoxelSettings() const;
         void setVoxelSettings(const VoxelProjectSettings& settings);
 
         // The Sprite Normal Map window's last settings, view and light, and the auto-regenerate
@@ -3147,7 +3143,7 @@ namespace jasperengine::editor{
         // Another program changed project.yaml since this session read or wrote it: saves leave it alone
         bool isProjectFileReplaced() const;
         // the saves of project.yaml that left it alone for that, so far (an MCP call says that one of its did)
-        uint64_t getRefusedProjectFileSaves() const { return refusedProjectFileSaves; }
+        uint64_t getRefusedProjectFileSaves() const;
         // Asks about every file a save of all unsaved documents and project.yaml would write over, for a
         // refusal whose way out (save_project allow_data_loss) accepts them together
         void refuseFilesSaveAllWritesOver();
@@ -3157,8 +3153,8 @@ namespace jasperengine::editor{
         bool saveWorkspaceFile();
         // The next load opens the project without the scenes its workspace had open (the
         // Project Hub's Open Without Last Scene); takeSkipWorkspaceTabs reads and clears it
-        void setSkipWorkspaceTabs(bool skip) { skipWorkspaceTabs = skip; }
-        bool takeSkipWorkspaceTabs() { const bool skip = skipWorkspaceTabs; skipWorkspaceTabs = false; return skip; }
+        void setSkipWorkspaceTabs(bool skip);
+        bool takeSkipWorkspaceTabs();
 
         bool loadProject(const std::filesystem::path path, bool updateLastOpened = true);
 
@@ -3173,7 +3169,7 @@ namespace jasperengine::editor{
         // an editor that may be upgrading the same files: the asset database writes no
         // identities (metas, in-file GUIDs) and no cache (AssetDatabase::setReadOnly). Before
         // loadProject.
-        void setReadOnlyAssets(bool readOnly) { readOnlyAssets = readOnly; }
+        void setReadOnlyAssets(bool readOnly);
         // The last loadProject failed because another live editor holds the project
         bool wasProjectLocked() const;
         const std::string& getProjectLockMessage() const;
@@ -3211,7 +3207,7 @@ namespace jasperengine::editor{
         // An untitled scene's backup back as an untitled, modified scene
         bool restoreUntitledBackup(const SceneBackupInfo& backup);
         // What project.yaml's load could not read
-        const LoadReport& getProjectLoadReport() const { return projectLoadReport; }
+        const LoadReport& getProjectLoadReport() const;
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
@@ -3334,7 +3330,7 @@ namespace jasperengine::editor{
             size_t prefabsToFree = 0;
         };
         CookProgress getCookProgress() const;
-        bool isCookPassActive() const { return cookPass.active; }
+        bool isCookPassActive() const;
         // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it
         void cancelCookPass();
         // Exporter::runExport, around its whole run (any thread): updateGeneratedSources waits until
@@ -3417,7 +3413,7 @@ namespace jasperengine::editor{
         bool reloadSceneFromDisk(uint32_t sceneId, std::string* error = nullptr);
         // The editor (and its MCP server) watch the open project's files; the CLI commands do
         // not (no watcher thread for a one-shot export or check). Off by default.
-        void setWatchFiles(bool watch) { watchFiles = watch; }
+        void setWatchFiles(bool watch);
         void removeScene(uint32_t sceneId);
 
         //=== Non-interactive scene and project APIs (MCP server, CLI) ===
@@ -3733,17 +3729,17 @@ namespace jasperengine::editor{
 
         //=== Asset identity (S04, editor/project/ProjectAssets.cpp) ===
 
-        AssetIndex& getAssetIndex() { return assetIndex; }
-        const AssetIndex& getAssetIndex() const { return assetIndex; }
+        AssetIndex& getAssetIndex();
+        const AssetIndex& getAssetIndex() const;
         // S25 (editor/organisation, editor/search)
-        AssetLabels& getAssetLabels() { return assetLabels; }
-        const AssetLabels& getAssetLabels() const { return assetLabels; }
-        Organisation& getOrganisation() { return organisation; }
-        const Organisation& getOrganisation() const { return organisation; }
+        AssetLabels& getAssetLabels();
+        const AssetLabels& getAssetLabels() const;
+        Organisation& getOrganisation();
+        const Organisation& getOrganisation() const;
         // Brought up to date first (the database and the labels may have changed)
         AssetSearchIndex& getAssetSearchIndex();
         // The project's file list (findProjectFiles' walk, kept from the watcher's journal); null before a project opens
-        ProjectFileList* getProjectFileList() const { return projectFileList.get(); }
+        ProjectFileList* getProjectFileList() const;
         // The Missing Assets lists, brought up to date with the database and the index
         MissingAssetTracker& getMissingAssets();
         // The roots reference hints are relative to (assets and Lua directories), project-relative
@@ -3784,7 +3780,7 @@ namespace jasperengine::editor{
         std::string materialFileText(const std::filesystem::path& file, const Material& material);
         // The Inspector's scene for a .material's rows: getScene answers to its id, no scene list
         // holds it, so nothing else ever draws, saves or closes it
-        void setMaterialAssetScene(SceneProject* sceneProject) { materialAssetScene = sceneProject; }
+        void setMaterialAssetScene(SceneProject* sceneProject);
         // The edges of the loaded documents, unsaved edits included (the index overlay)
         void collectMemoryEdges(std::unordered_map<Guid, std::vector<DepEdge>>& edges);
         // The asset reference edges of one registry's GameObjects as it is now (edge.entity is the
@@ -3800,8 +3796,8 @@ namespace jasperengine::editor{
         // until `budgetMs` passes, after the load (not under its modal) and before anything else
         // runs on the main thread. False while some are left; waits while a scene plays.
         bool applyOpenAssetChanges(double budgetMs);
-        size_t getOpenAssetChangesLeft() const { return openAssetChanges.size() - openAssetChangesDone; }
-        size_t getOpenAssetChangesTotal() const { return openAssetChanges.size(); }
+        size_t getOpenAssetChangesLeft() const;
+        size_t getOpenAssetChangesTotal() const;
         // A scene file or a directory holding some moved: the scene list and the open tabs
         // follow (project.yaml is written); false when no scene was there
         bool moveSceneFileHints(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
@@ -3809,8 +3805,8 @@ namespace jasperengine::editor{
         //=== Prefab part ===
 
         // Asset GUIDs (editor/project/PREFABS.md)
-        AssetDatabase& getAssetDatabase() { return assetDatabase; }
-        const AssetDatabase& getAssetDatabase() const { return assetDatabase; }
+        AssetDatabase& getAssetDatabase();
+        const AssetDatabase& getAssetDatabase() const;
         // The GUID of a prefab file: the database's, else the one an upgrade would give it
         std::string getPrefabGuid(const std::filesystem::path& filepath) const;
         // Where a prefab reference points now: by GUID (a GUID no file has is missing, even
@@ -3944,7 +3940,7 @@ namespace jasperengine::editor{
         void followPrefabFile(const std::filesystem::path& filepath);
         // The prefabs with unsaved changes whose file another program changed: not saved until
         // reloadPrefabFile (their changes go) or keepPrefabFile (the next save writes over the file)
-        const std::set<std::filesystem::path>& getReplacedPrefabs() const { return replacedPrefabs; }
+        const std::set<std::filesystem::path>& getReplacedPrefabs() const;
         std::vector<std::filesystem::path> getReplacedPrefabs(uint32_t sceneId) const;
         bool reloadPrefabFile(const std::filesystem::path& filepath);
         void keepPrefabFile(const std::filesystem::path& filepath);
@@ -3955,9 +3951,9 @@ namespace jasperengine::editor{
         // Once a frame: one whose changes were undone follows its file again
         void updateReplacedPrefabs();
         // How many saves left such a file alone (an MCP call reports its own)
-        uint64_t getRefusedPrefabFileSaves() const { return refusedPrefabFileSaves; }
+        uint64_t getRefusedPrefabFileSaves() const;
         // The same for open scenes and prefab stages (HotReloadService::hasExternalChange)
-        uint64_t getRefusedChangedSaves() const { return refusedChangedSaves; }
+        uint64_t getRefusedChangedSaves() const;
         // The prefabs a save of the scene writes: with changes, or read in an older format
         std::vector<std::filesystem::path> prefabsSavedWith(uint32_t sceneId) const;
         // While an API call (an MCP tool) edits prefab assets: the policy of the saves it
@@ -4396,8 +4392,8 @@ namespace jasperengine::editor{
         const PrefabStage* getPrefabStage(uint32_t sceneId) const;
         // The shown stage (the top one), nullptr outside Prefab Mode
         PrefabStage* getActivePrefabStage();
-        size_t getPrefabStageCount() const { return prefabStages.size(); }
-        PrefabStage* getPrefabStageAt(size_t index) { return index < prefabStages.size() ? prefabStages[index].get() : nullptr; }
+        size_t getPrefabStageCount() const;
+        PrefabStage* getPrefabStageAt(size_t index);
         size_t getPrefabStageDepth(uint32_t sceneId) const;  // 1-based, 0 for a scene
         bool hasUnsavedPrefabStage(uint32_t sceneId) const;
         // Runs `body` (an export's cook) with each Prefab Mode stage that has unsaved changes as its
@@ -4421,9 +4417,9 @@ namespace jasperengine::editor{
         void updatePrefabStages(bool userEditing);
         // A command changed a scene (CommandHistory::onSceneModified)
         void notePrefabStageChange(uint32_t sceneId);
-        bool isPrefabAutoSave() const { return prefabAutoSave; }
-        void setPrefabAutoSave(bool autoSave) { prefabAutoSave = autoSave; }
-        PrefabContextVisibility getPrefabContextVisibility() const { return prefabContextVisibility; }
+        bool isPrefabAutoSave() const;
+        void setPrefabAutoSave(bool autoSave);
+        PrefabContextVisibility getPrefabContextVisibility() const;
         void setPrefabContextVisibility(PrefabContextVisibility visibility);
         // The Scene view of a stage In Context: before its activation (the context scene under
         // it, its camera following the stage's), and around its draw (the instance edited hidden)
@@ -4440,7 +4436,7 @@ namespace jasperengine::editor{
 
         // ---- C++ scripts reloaded during Play (S23 R10-R13; ScriptReloadService drives it)
         // Play loaded a C++ script library
-        bool hasCppPlayLibrary() const { return conector.isLibraryConnected(); }
+        bool hasCppPlayLibrary() const;
         // Starts the rebuild of the scripts (the old library keeps running); false and why
         // when it cannot (no library, the generation cap, a build already running)
         bool startCppReload(const std::vector<std::filesystem::path>& changed, std::chrono::steady_clock::time_point firstSeen, std::string& error);
@@ -4448,7 +4444,7 @@ namespace jasperengine::editor{
         // loaded next to the old one and swapped in once the build ends
         void updateCppReload();
         // Cancel Build: the reload's build stops (the old library keeps running)
-        void cancelCppReload() { if (cppReload.running) generator.cancelBuild(); }
+        void cancelCppReload();
 
         bool isAnyScenePlaying() const;
         bool isPlaySessionActive() const;
@@ -4472,14 +4468,14 @@ namespace jasperengine::editor{
         // scene gets at project load; forgets collectClosedSceneCppScripts' read of it
         void readSceneFileCppScripts(SceneProject& sceneProject);
         // How many times that read a scene file (tests)
-        size_t getClosedSceneScriptReads() const { return closedSceneScriptReads; }
+        size_t getClosedSceneScriptReads() const;
 
         // saveFor: an MCP client's key (McpUndo::callClient): Play saves only the open modified
         // scenes that client alone changed (CommandHistory::changedSinceSave) and plays the others
         // from memory, unsaved (#598). Empty (the toolbar, the editor's user): every modified scene.
         void start(uint32_t sceneId, const std::string& saveFor = {});
         // What the last Play start saved and did not (main thread)
-        const PlaySaveReport& getPlaySaveReport() const { return playSaveReport; }
+        const PlaySaveReport& getPlaySaveReport() const;
         void pause(uint32_t sceneId);
         // the Gameplay Journal's engine.play entry (start, pause, resume, stop)
         void journalPlay(const char* playState);
