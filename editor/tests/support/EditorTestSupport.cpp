@@ -10,6 +10,7 @@
 #include "System.h"
 #include "TestSystem.h"
 #include "command/CommandHandle.h"
+#include "shader/ShaderManifest.h"
 #include "util/BackgroundRelease.h"
 
 #include <gtest/gtest.h>
@@ -41,6 +42,9 @@ namespace {
         static std::vector<Project*> projects;
         return projects;
     }
+
+    // whose files useProjectPaths last had the manifests of shader forks read from
+    Project* forkReaderProject = nullptr;
 
     // a test's project paths end with it: the next test runs on the test System's own. So does the
     // work its edits left on its projects' asset databases (a cache save, content hashes): the
@@ -113,6 +117,12 @@ void editor::test::useProjectPaths(Project* project) {
     provider.lua = [project]() { return project->getLuaPath().string(); };
     provider.userData = [project]() { return project->getUserDataPath().string(); };
     jasperengine::test::TestSystem::get().setPathProvider(std::move(provider));
+    // a project's load installs the reader of its forks' manifests: another file's project, loaded since,
+    // would read this one's forks from its own folder
+    ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
+        return project->readShaderFile(relativePath, content);
+    });
+    forkReaderProject = project;
 }
 
 void editor::test::finishAssetWorkAtTestEnd(Project* project) {
@@ -139,6 +149,11 @@ void editor::test::closeProject(Project& project) {
     project.getAssetDatabase().waitForBackgroundWork();
     std::erase(projectsToRelease(), &project);
     std::erase(projectsOfTheTest(), &project);
+    // (~Project takes back only the reader its own load installed)
+    if (forkReaderProject == &project) {
+        ShaderManifests::setForkReader(nullptr);
+        forkReaderProject = nullptr;
+    }
 }
 
 double editor::test::perfSlack() {
