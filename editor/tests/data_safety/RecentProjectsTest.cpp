@@ -7,6 +7,7 @@
 
 #include "AppSettings.h"
 #include "EditorHost.h"
+#include "support/QueuedEditorHost.h"
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "TempDir.h"
@@ -34,8 +35,8 @@ namespace {
     };
 
     struct RecentProjectsHostGuard {
-        explicit RecentProjectsHostGuard(EditorHost* host) { setEditorHost(host); }
-        ~RecentProjectsHostGuard() { setEditorHost(nullptr); }
+        explicit RecentProjectsHostGuard(EditorHost* host) { editor::test::useEditorHost(host); }
+        ~RecentProjectsHostGuard() { editor::test::useEditorHost(nullptr); }
     };
 
     void releaseRecentProject(Project& project) {

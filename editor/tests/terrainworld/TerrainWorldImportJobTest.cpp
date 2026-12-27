@@ -61,7 +61,7 @@ namespace {
 
         void SetUp() override {
             TerrainProjectFixture::SetUp();
-            setEditorHost(&host);
+            jasperengine::editor::test::useEditorHost(&host);
             installTerrainWorldHost(project.get());
             TerrainWorldSettings settings;
             settings.name = "Imported";
@@ -84,7 +84,7 @@ namespace {
 
         void TearDown() override {
             TerrainWorldSystem::setHost(TerrainWorldSystem::Host());
-            setEditorHost(nullptr);
+            jasperengine::editor::test::useEditorHost(nullptr);
             TerrainProjectFixture::TearDown();
         }
 

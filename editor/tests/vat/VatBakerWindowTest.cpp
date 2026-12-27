@@ -53,6 +53,7 @@
 #include "imgui.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -936,7 +937,7 @@ TEST_F(VatBakerWindow_, OpeningAnotherFileAsksBeforeDroppingAnUnwrittenResult) {
     vatBakerWindowRunToEnd(*window);
     ASSERT_TRUE(window->holdsUnsavedResult());
     AskingHost host;
-    setEditorHost(&host);
+    editor::test::useEditorHost(&host);
     // the Project window's double-click (a .vat or a model): asked first, nothing replaced yet
     vatAppHooks().openBaker(vatBakerWindowProject(), vatBakerWindowRoot() / "assets/models/morph_blob.gltf", VatBakerSource::Bake);
     ASSERT_EQ(host.asked.size(), 1u);
@@ -957,7 +958,7 @@ TEST_F(VatBakerWindow_, OpeningAnotherFileAsksBeforeDroppingAnUnwrittenResult) {
     vatBakerWindowRunToEnd(*window);
     ASSERT_FALSE(window->statusIsError()) << window->getStatus();
     EXPECT_FALSE(window->holdsUnsavedResult());
-    setEditorHost(nullptr);
+    editor::test::useEditorHost(nullptr);
     ASSERT_TRUE(vatBakerWindowProject()->getProjectCommandHistory()->undo());
 }
 

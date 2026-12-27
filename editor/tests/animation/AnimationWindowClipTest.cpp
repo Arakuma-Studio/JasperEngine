@@ -55,6 +55,7 @@
 #include "audio/TimelineAudioPreview.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <algorithm>
 #include <chrono>
@@ -274,7 +275,7 @@ namespace {
 
         void SetUp() override {
             ASSERT_TRUE(headless().ready);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
             AnimationClipController::installHistoryTimeline(project());
             previousContext = ImGui::GetCurrentContext();
             context = ImGui::CreateContext();
@@ -326,7 +327,7 @@ namespace {
             AnimationClipController::release(project());
             ImGui::DestroyContext(context);
             ImGui::SetCurrentContext(previousContext);
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
         }
 
         static uint32_t& spareScene() {

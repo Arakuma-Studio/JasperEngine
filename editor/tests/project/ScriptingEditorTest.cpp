@@ -44,6 +44,7 @@
 #include "LogCapture.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <algorithm>
 #include <chrono>
@@ -173,10 +174,10 @@ namespace {
         EditorHost host;
         void SetUp() override {
             ASSERT_TRUE(scriptingHeadless().ready);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
         }
         void TearDown() override {
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
         }
         fs::path lua(const std::string& name) { return scriptingProject()->getProjectPath() / "lua" / name; }
     };

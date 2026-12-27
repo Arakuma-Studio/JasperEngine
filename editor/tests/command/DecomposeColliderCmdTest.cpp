@@ -14,6 +14,7 @@
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
 #include "support/TestTempDir.h"
+#include "support/QueuedEditorHost.h"
 
 #include <gtest/gtest.h>
 
@@ -105,7 +106,7 @@ namespace {
         void SetUp() override {
             fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", dir.path(),
                      fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
             project = std::make_unique<Project>();
             project->setSkipProjectLock(true);
             ASSERT_TRUE(project->loadProject(dir.path(), false));
@@ -130,7 +131,7 @@ namespace {
                 project->releaseScenes();
             }
             project.reset();
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
         }
 
         Entity addRing(int n) {

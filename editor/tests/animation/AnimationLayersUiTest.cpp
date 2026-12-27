@@ -37,6 +37,7 @@
 #include "window/InspectorAnimLayers.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -220,13 +221,13 @@ namespace {
         LayersHost host;
         void SetUp() override {
             ASSERT_TRUE(animationLayersUiHeadless().ready);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
             fs::remove_all(animationLayersUiAssets() / "layers");
             writeClips();
         }
         void TearDown() override {
             AnimationClipController::release(animationLayersUiProject());
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
         }
     };
 
