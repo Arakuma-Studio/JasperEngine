@@ -10,6 +10,7 @@
 #include "System.h"
 #include "TestSystem.h"
 #include "command/CommandHandle.h"
+#include "shader/ShaderManifest.h"
 #include "util/BackgroundRelease.h"
 
 #include <gtest/gtest.h>
@@ -113,6 +114,11 @@ void editor::test::useProjectPaths(Project* project) {
     provider.lua = [project]() { return project->getLuaPath().string(); };
     provider.userData = [project]() { return project->getUserDataPath().string(); };
     jasperengine::test::TestSystem::get().setPathProvider(std::move(provider));
+    // a project's load installs the reader of its forks' manifests: another file's project, loaded since,
+    // would read this one's forks from its own folder
+    ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
+        return project->readShaderFile(relativePath, content);
+    });
 }
 
 void editor::test::finishAssetWorkAtTestEnd(Project* project) {

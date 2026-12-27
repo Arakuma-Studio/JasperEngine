@@ -28,6 +28,7 @@ namespace jasperengine::editor::test {
     // editor's Platform gives), read live, until the test ends: a test on a project of its own
     // calls it (the engine keeps TestMain's TestSystem; a second Engine::systemInit would leave
     // its log capture reading another object). Before the project loads, so the load sees them.
+    // The manifests of shader forks are read from its files too.
     // It calls finishAssetWorkAtTestEnd too.
     void useProjectPaths(Project* project);
 
