@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -131,6 +132,9 @@ namespace jasperengine::editor {
         // materials are made; a change of it makes the .glb stale.
         static Result import(const std::filesystem::path& fbxPath, const std::filesystem::path& glbPath,
                              const std::filesystem::path& assetsRoot, bool force = false);
+
+        // Test hook: called by each import once it has read the FBX and its textures
+        static void setAfterReadForTest(std::function<void()> hook);
     };
 
 }

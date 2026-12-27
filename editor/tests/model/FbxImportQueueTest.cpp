@@ -216,6 +216,35 @@ TEST(FbxImportQueue, AFailedFileWaitsForAChange) {
     EXPECT_EQ(importer.count(a), 3) << "tried again once it changed";
 }
 
+// A program writes the FBX while its half converts: what failed is the file the conversion started
+// on, not the finished one, which nothing reports again
+TEST(FbxImportQueue, AFileFinishedWhileItsHalfFailedIsTriedAgain) {
+    jasperengine::test::TempDir dir;
+    const fs::path a = dir.write("a.fbx", "ha");
+    FakeImporter importer;
+    importer.fails[a] = true;
+    FbxImportQueue::Hooks hooks = importer.hooks();
+    const auto convert = hooks.convert;
+    bool writing = true;
+    hooks.convert = [&](const fs::path& fbx, bool force) {
+        const bool converted = convert(fbx, force);
+        if (writing) dir.write("a.fbx", "half and the rest");
+        return converted;
+    };
+    FbxImportQueue queue(hooks);
+    queue.request(a);
+    queue.drain();
+    EXPECT_EQ(importer.count(a), 1);
+    EXPECT_FALSE(queue.hasFailed(a)) << "the finished file was never converted";
+
+    writing = false;
+    importer.fails[a] = false;
+    queue.request(a);
+    queue.drain();
+    EXPECT_EQ(importer.count(a), 2) << "the finished file is converted";
+    EXPECT_FALSE(queue.hasFailed(a));
+}
+
 TEST(FbxImportQueue, ConvertNowRunsTheFileOnTheCallingThread) {
     jasperengine::test::TempDir dir;
     const fs::path a = dir.write("a.fbx", "a");

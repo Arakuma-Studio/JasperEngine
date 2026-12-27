@@ -1634,7 +1634,8 @@ bool editor::Project::isModelReloadPending(const std::string& filename) {
     return modelReloads.count(fbxPath) > 0;
 }
 
-bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
+bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force, bool* failed) {
+    if (failed) *failed = false;
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
         return requestModelImport(fbxPath, force ? ModelImportRequest::Reimport : ModelImportRequest::Load) != ModelImport::Failed;
@@ -1643,9 +1644,11 @@ bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
         return false;
     }
+    if (fbxImports->convertNow(fbxPath, force)) return true;
+    if (failed) *failed = true;
     std::error_code ec;
     // A stale import still loads
-    return fbxImports->convertNow(fbxPath, force) || fs::exists(getImportedModelPath(fbxPath), ec);
+    return fs::exists(getImportedModelPath(fbxPath), ec);
 }
 
 editor::Project::ModelImport editor::Project::prepareModelFile(const std::string& modelPath) {

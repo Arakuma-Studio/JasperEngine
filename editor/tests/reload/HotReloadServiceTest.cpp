@@ -10,6 +10,7 @@
 #include "support/JobsTestUtil.h"
 #include "support/ManualClock.h"
 #include "support/ModelFixtures.h"
+#include "support/QueuedEditorHost.h"
 #include "support/SystemTestAccess.h"
 #include "TempDir.h"
 
@@ -64,6 +65,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace jasperengine::editor {
@@ -976,6 +978,45 @@ namespace {
         return text;
     }
 
+}
+
+// The reload of an FBX that does not import read its last import again and said "Reloaded"
+TEST_F(HotReloadServiceTests, AnFbxThatDoesNotImportIsNotReloaded) {
+    // the reload's job converts the file: only the test's thread is the main one, as in the editor
+    struct ThreadedHost : editor::test::QueuedEditorHost {
+        const std::thread::id mainThread = std::this_thread::get_id();
+        bool isMainThread() const override { return std::this_thread::get_id() == mainThread; }
+    } host;
+    SceneProject* sceneProject = project.getSelectedScene();
+    ASSERT_NE(sceneProject, nullptr);
+    ASSERT_NE(sceneProject->scene, nullptr);
+    const fs::path fbx = (project.getAssetsPath() / "models" / "broken.fbx").lexically_normal();
+    const fs::path glb = project.getImportedModelPath(fbx);
+    importArcade(project, fbx, arcadeFbx({kArcades, kPlane}, "first"), false);
+    const Entity model = createArcadeModel(project, sceneProject->id, fbx.generic_string(), false);
+    ASSERT_TRUE(sceneProject->scene->getComponent<ModelComponent>(model).gltfModel);
+    service.takeLateProblems();
+
+    editor::test::HostScope scope(host);
+    hotReloadServiceWriteText(fbx, "");
+    service.apply(ChangeSet::fromPaths({fbx}), ApplyOptions());
+    settle();
+    HotReloadService::Record record;
+    ASSERT_TRUE(service.lastRecordOf("assets/models/broken.fbx", record));
+    EXPECT_FALSE(record.ok) << "the model is its last import, not the edited file";
+    EXPECT_NE(record.error.find("could not be imported"), std::string::npos) << record.error;
+    bool problem = false;
+    for (const Json& item : service.takeLateProblems()) problem = problem || item.value("path", std::string()) == "assets/models/broken.fbx";
+    EXPECT_TRUE(problem) << "a problem names the file";
+
+    // and the finished file reloads
+    hotReloadServiceWriteText(fbx, arcadeFbx({kArcades, kPlane}, "second"));
+    service.apply(ChangeSet::fromPaths({fbx}), ApplyOptions());
+    settle();
+    ASSERT_TRUE(service.lastRecordOf("assets/models/broken.fbx", record));
+    EXPECT_TRUE(record.ok) << record.error;
+    EXPECT_EQ(FbxImporter::getState(fbx, glb, project.getAssetsPath()), FbxImporter::State::UpToDate);
+    host.processMainThreadTasks();
 }
 
 TEST_F(HotReloadServiceTests, AReimportKeepsWhatTheSceneSetOnTheModelsParts) {

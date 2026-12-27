@@ -284,8 +284,15 @@ std::vector<unsigned char> GlbBuilder::write(const tinygltf::Value& extras) {
     return std::vector<unsigned char>(data.begin(), data.end());
 }
 
-const std::set<fs::path>& GlbBuilder::getDependencies() const {
+const std::map<fs::path, std::string>& GlbBuilder::getDependencies() const {
     return dependencies;
+}
+
+void GlbBuilder::addDependency(const fs::path& path) {
+    // the first read's hash stays: a file that changed between two reads is not what the .glb holds
+    if (dependencies.count(path) == 0) {
+        dependencies[path] = options.hashFile ? options.hashFile(path) : std::string();
+    }
 }
 
 bool GlbBuilder::isLinked(const fs::path& path) const {
@@ -521,8 +528,8 @@ std::shared_ptr<GlbBuilder::Pixels> GlbBuilder::loadPixels(uint32_t fileIndex) {
     fs::path path;
     if (resolveTexture(fileIndex, bytes, path)) {
         if (!path.empty()) {
+            addDependency(path);
             readFile(path, bytes);
-            dependencies.insert(path);
         }
         int width = 0;
         int height = 0;
@@ -575,7 +582,7 @@ int GlbBuilder::imageForFile(uint32_t fileIndex) {
         const std::string name = stemOf(textureName(scene->texture_files.data[fileIndex]));
         if (!path.empty() && Util::isInsidePath(path, assetsRoot)) {
             // Not embedded, but an edit must still reimport, also one that fixes an unreadable file
-            dependencies.insert(path);
+            addDependency(path);
             std::vector<unsigned char> fileBytes;
             int width = 0;
             int height = 0;
@@ -594,8 +601,8 @@ int GlbBuilder::imageForFile(uint32_t fileIndex) {
             }
         } else {
             if (!path.empty()) {
+                addDependency(path);
                 readFile(path, bytes);
-                dependencies.insert(path);
             }
             const std::string mimeType = sniffMimeType(bytes);
             if (!mimeType.empty()) {

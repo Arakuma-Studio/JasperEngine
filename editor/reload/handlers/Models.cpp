@@ -47,7 +47,15 @@ void reload::reloadModels(Context& ctx, const std::vector<fs::path>& files) {
             // an FBX loads from its import: made from the edited file first, or the parse reads the
             // old one and its adoption undoes the reload the import queues (the model cook's request
             // imports at once, S53)
-            if (fbx) project->importFbxModel(path);
+            bool importFailed = false;
+            if (fbx) project->importFbxModel(path, false, &importFailed);
+            if (importFailed) {
+                // its last import still parses, but it is not the edited file
+                return [](std::string& error) {
+                    error = "it could not be imported (the FBX importer's error is in the Console)";
+                    return false;
+                };
+            }
             std::shared_ptr<MeshSystem::ModelReload> parsed = MeshSystem::parseModelForReload(filename);
             return [parsed, filename, project, rebuild](std::string& note) {
                 std::string why;
