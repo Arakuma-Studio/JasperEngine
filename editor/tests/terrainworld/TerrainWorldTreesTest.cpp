@@ -83,7 +83,7 @@ namespace {
 
         void SetUp() override {
             TerrainProjectFixture::SetUp();
-            setEditorHost(&host);
+            jasperengine::editor::test::useEditorHost(&host);
             registerFoliageOps();
             installTerrainWorldHost(project.get());
             TerrainWorldSettings settings;
@@ -107,7 +107,7 @@ namespace {
         void TearDown() override {
             panel.reset();
             TerrainWorldSystem::setHost(TerrainWorldSystem::Host());
-            setEditorHost(nullptr);
+            jasperengine::editor::test::useEditorHost(nullptr);
             TerrainProjectFixture::TearDown();
         }
 

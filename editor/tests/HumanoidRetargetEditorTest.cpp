@@ -45,6 +45,7 @@
 #include "yaml-cpp/yaml.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -200,12 +201,12 @@ namespace {
         void SetUp() override {
             asyncLoadingBefore = Engine::isAsyncLoading();
             ASSERT_TRUE(humanoidRetargetHeadless().ready);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
         }
         void TearDown() override {
             ClipRecordHooks::endAllGestures();
             AnimationClipController::release(humanoidRetargetProject());
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
             Engine::setAsyncLoading(asyncLoadingBefore);
         }
     };

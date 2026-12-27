@@ -26,6 +26,7 @@
 #include "project/SceneFileIdentity.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "support/QueuedEditorHost.h"
 #include "util/EntityPayload.h"
 #include "util/ProjectUtils.h"
 #include "window/dialog/ProjectSaveDialog.h"
@@ -150,8 +151,8 @@ namespace {
     };
 
     struct SceneIntegrityHostGuard {
-        explicit SceneIntegrityHostGuard(EditorHost* host) { setEditorHost(host); }
-        ~SceneIntegrityHostGuard() { setEditorHost(nullptr); }
+        explicit SceneIntegrityHostGuard(EditorHost* host) { editor::test::useEditorHost(host); }
+        ~SceneIntegrityHostGuard() { editor::test::useEditorHost(nullptr); }
     };
 
 }

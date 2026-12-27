@@ -46,6 +46,7 @@
 #include "window/AnimationWindowClipUtil.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -361,12 +362,12 @@ namespace {
         ClipRecordCurvesHost host;
         void SetUp() override {
             ASSERT_TRUE(clipRecordCurvesHeadless().ready);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
         }
         void TearDown() override {
             ClipRecordHooks::endAllGestures();
             AnimationClipController::release(clipRecordCurvesProject());
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
         }
     };
 

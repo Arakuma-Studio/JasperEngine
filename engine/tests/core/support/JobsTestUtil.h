@@ -119,6 +119,8 @@ namespace testsupport {
                 auto marker = system.submit([&]{
                     // A worker admitted under the old cap may still hold its slot.
                     taken = gate.taken();
+                    // Alone, with the only slot: nothing leaves the queues meanwhile.
+                    queuedBehind = system.stats().lanes[(size_t)jasperengine::jobs::Lane::Background].queued;
                     receipt.set();
                 }, {jasperengine::jobs::Lane::Background, kind, "background-marker"});
                 if (marker.status() == jasperengine::jobs::TaskStatus::Cancelled){
@@ -158,10 +160,20 @@ namespace testsupport {
             }
         }
 
+        // Drains until a marker runs alone with nothing queued behind it: every Background job of
+        // either gate class has ended, and what those submitted in turn (a then()).
+        bool drainAll(){
+            do {
+                if (!drain()) return false;
+            } while (queuedBehind > 0);
+            return true;
+        }
+
     private:
         jasperengine::jobs::JobSystem& system = jasperengine::jobs::system();
         jasperengine::jobs::BackgroundGate& gate = system.getGate();
         int previous = gate.getMaxOverride();
+        uint32_t queuedBehind = 0;
     };
 
     // Occupies a worker until unblock(). On the Background lane with a SingleBackgroundSlot

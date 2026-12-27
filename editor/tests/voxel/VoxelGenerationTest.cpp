@@ -171,7 +171,7 @@ TEST_F(VoxelGenerate, CancelBeforeThePollAppliesNothing) {
     ASSERT_NE(history, nullptr);
     CountingHost host;
     EditorHost& previous = getEditorHost();
-    setEditorHost(&host);
+    editor::test::useEditorHost(&host);
     const uint64_t hashBefore = hash();
     const uint64_t versionBefore = asset->store->version();
     const bool dirtyBefore = asset->dirty;
@@ -188,7 +188,7 @@ TEST_F(VoxelGenerate, CancelBeforeThePollAppliesNothing) {
     task.cancel();
     VoxelGenerateResult result;
     const bool finished = task.poll(result);
-    setEditorHost(&previous);
+    editor::test::useEditorHost(&previous);
 
     ASSERT_TRUE(ended) << "the worker never asked for the poll that finishes it";
     ASSERT_TRUE(finished);
@@ -209,7 +209,7 @@ TEST_F(VoxelGenerate, CancelAfterThePollKeepsItsUndoStep) {
     ASSERT_NE(history, nullptr);
     CountingHost host;
     EditorHost& previous = getEditorHost();
-    setEditorHost(&host);
+    editor::test::useEditorHost(&host);
     const uint64_t hashBefore = hash();
     const size_t stepsBefore = history->position();
 
@@ -224,7 +224,7 @@ TEST_F(VoxelGenerate, CancelAfterThePollKeepsItsUndoStep) {
     VoxelGenerateResult result;
     const bool finished = task.poll(result);
     task.cancel();
-    setEditorHost(&previous);
+    editor::test::useEditorHost(&previous);
 
     ASSERT_TRUE(ended) << "the worker never asked for the poll that finishes it";
     ASSERT_TRUE(finished);

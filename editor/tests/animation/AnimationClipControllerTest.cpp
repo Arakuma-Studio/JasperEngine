@@ -85,6 +85,7 @@
 #include "subsystem/RenderSystem.h"
 
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -404,7 +405,7 @@ namespace {
 
         void SetUp() override {
             ASSERT_TRUE(headless().ready);
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
             fs::remove_all(assets() / "anim");
             fs::remove_all(assets() / "pose");
             writeClip("anim/arm.anim", armClip());
@@ -416,7 +417,7 @@ namespace {
 
         void TearDown() override {
             AnimationClipController::release(project());
-            setEditorHost(nullptr);
+            editor::test::useEditorHost(nullptr);
         }
 
         AnimationClipController& controller() { return AnimationClipController::shared(project()); }

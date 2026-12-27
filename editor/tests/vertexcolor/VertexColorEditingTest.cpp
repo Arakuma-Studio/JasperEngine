@@ -10,6 +10,7 @@
 #include "VertexColorTestScene.h"
 
 #include "EditorHost.h"
+#include "support/QueuedEditorHost.h"
 #include "command/UndoOrigin.h"
 #include "command/type/PropertyCmd.h"
 #include "component/InstancedMeshComponent.h"
@@ -65,7 +66,7 @@ namespace vertex_color_editing_test {
                 ++calls;
             };
             EditorHost* previous = &getEditorHost();
-            setEditorHost(&host);
+            editor::test::useEditorHost(&host);
             {
                 UndoOriginScope attribution(origin);
                 started = vce::applyEdit(project.get(), sceneId, request);
@@ -74,7 +75,7 @@ namespace vertex_color_editing_test {
                 jobs::pump(100.0);
                 commit.wait();
             }
-            setEditorHost(previous);
+            editor::test::useEditorHost(previous);
             EXPECT_TRUE(started.async) << started.error;
             if (!started.async) return started;
             EXPECT_EQ(calls, 0);
@@ -954,13 +955,13 @@ TEST_F(VertexColorEditing, TextureAoCancelsDuringTracingAndRechecksBeforePublish
             ++calls;
         };
         EditorHost* previous = &getEditorHost();
-        setEditorHost(&host);
+        editor::test::useEditorHost(&host);
         const auto started = vce::bakeTextureAO(project.get(), sceneId, floor, request);
         if (started.async) {
             jobs::pump(100.0);
             commit.wait();
         }
-        setEditorHost(previous);
+        editor::test::useEditorHost(previous);
         ASSERT_TRUE(started.async) << started.error;
         EXPECT_EQ(calls, 0);
         if (cancelling) cancel = true;

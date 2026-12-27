@@ -10,6 +10,7 @@
 
 #include "support/EditorTestSupport.h"
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include "AppSettings.h"
 #include "EditorHost.h"
@@ -618,13 +619,13 @@ TEST_F(VertexPaint, TextureAoShowsWhyAnEditInvalidatedThePreview) {
     } host;
     auto publish = host.next.get_future();
     EditorHost* previous = &getEditorHost();
-    setEditorHost(&host);
+    editor::test::useEditorHost(&host);
     const std::string started = frame();
     if (window.isJobRunning()) {
         jobs::pump(100.0);
         publish.wait();
     }
-    setEditorHost(previous);
+    editor::test::useEditorHost(previous);
     ASSERT_TRUE(window.isJobRunning()) << started;
     ASSERT_TRUE(history()->addCommandNoMerge(
         new PropertyCmd<Vector3>(project, sceneId, floor, ComponentType::Transform, "position", Vector3(3, 0, 0))));

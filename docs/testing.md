@@ -897,6 +897,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
   suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
   `BackgroundRelease`.
+- `editor::test::HostScope` and `useEditorHost` (`editor/tests/support/QueuedEditorHost.h`): how a test
+  sets its own `EditorHost`. Both end the Background and channel jobs before the host changes, since a
+  worker's last act can be to wake the editor's loop through `getEditorHost()`; a test never calls
+  `setEditorHost` itself.
 - `PoolLeftoversCheck` (installed by `TestMain.cpp`): a test that ends with loads it added to
   `TextureDataPool` (first loads, a finished one nobody claimed too, replacements, stopped loads,
   Basis transcodes) or `SoundPool` fails, with what it left: a later test would count them as its
