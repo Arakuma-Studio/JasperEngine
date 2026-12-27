@@ -291,7 +291,7 @@ class CcacheTrim(unittest.TestCase):
         """prune.sh after the save of the entry `new`, with the lane's entries listed; the gh calls."""
         self.gh_log.unlink(missing_ok=True)
         env = dict(os.environ, PATH=f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}", LANE="linux",
-                   GITHUB_REPOSITORY="o/r", GITHUB_REF="refs/heads/main", JASPER_CCACHE_KEY="new",
+                   GITHUB_REPOSITORY="o/r", GITHUB_REF="refs/heads/main", JASPER_CCACHE_KEY="ccache-linux-tag2-12-1",
                    FAKE_GH_LOG=str(self.gh_log), FAKE_GH_AGE=listed)
         done = subprocess.run(["bash", str(PRUNE)], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -299,11 +299,17 @@ class CcacheTrim(unittest.TestCase):
         return [c for c in self.gh_log.read_text().splitlines() if c.startswith("cache delete")]
 
     def test_the_older_entries_go_only_once_the_new_one_is_there(self):
-        self.assertEqual(self.prune("7 new\n5 old\n4 older"), ["cache delete --repo o/r 5", "cache delete --repo o/r 4"])
+        new, old, older = (f"{i} ccache-linux-tag{t}-{run}-1" for i, t, run in ((7, 2, 12), (5, 2, 11), (4, 1, 10)))
+        self.assertEqual(self.prune(f"{new}\n{old}\n{older}"), ["cache delete --repo o/r 5", "cache delete --repo o/r 4"])
         # GitHub refuses a save over the cache's budget with a warning, and the step passes (htmlui, run
         # 52042125517, 2026-12-27): the only seed the lane had was deleted after it
-        self.assertEqual(self.prune("5 old"), [])
+        self.assertEqual(self.prune(old), [])
         self.assertIn("::warning::", self.stdout)
+
+    def test_a_lane_whose_name_starts_with_this_ones_keeps_its_entries(self):
+        # gh lists by prefix: ccache-linux- is also the start of linux-clang's
+        self.assertEqual(self.prune("7 ccache-linux-tag2-12-1\n6 ccache-linux-clang-tag2-11-1\n5 ccache-linux-tag2-10-2"),
+                         ["cache delete --repo o/r 5"])
 
     def test_what_main_keeps_names_its_run(self):
         # an Actions-cache entry too; not a push that saves nothing

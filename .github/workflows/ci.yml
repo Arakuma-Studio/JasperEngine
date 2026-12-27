@@ -1783,8 +1783,13 @@ jobs:
                         ccache-windows-compile- ccache-macos- ccache-unit-core- ccache-unit-editor- ccache-asan-core- \
                         ccache-asan-editor- ccache-htmlui- ccache-smoke- ccache-linux-clang- ccache-prebuilt-enginelib-linux- \
                         website-npm-; do
+              # (gh lists by prefix, and ccache-linux- also starts linux-clang's keys: a lane's whole
+              # <toolchain>-<run>-<attempt>)
+              rest=''
+              [[ "$prefix" == ccache-* ]] && rest='[^-]+-[0-9]+-[0-9]+$'
               gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "$prefix" --sort created_at \
-                  --order desc --limit 100 --json id,key --jq '.[1:][] | "\(.id) \(.key)"' |
+                  --order desc --limit 100 --json id,key \
+                  --jq "[.[] | select(.key | test(\"^$prefix$rest\"))][1:][] | \"\(.id) \(.key)\"" |
                   while read -r id key; do
                       echo "delete $key"
                       gh cache delete --repo "$GITHUB_REPOSITORY" "$id"

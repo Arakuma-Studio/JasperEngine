@@ -11,6 +11,8 @@ if ! awk -v key="$JASPER_CCACHE_KEY" '$2 == key { found = 1 } END { exit !found 
     echo "::warning::ccache-save: the Actions cache did not take $JASPER_CCACHE_KEY (the save step says why): the lane's older entries stay"
     exit 0
 fi
+# (gh lists by prefix, and ccache-linux- also starts linux-clang's keys: the whole <toolchain>-<run>-<attempt>)
+lane_key="^ccache-$LANE-[^-]+-[0-9]+-[0-9]+\$"
 while read -r id key; do
-    [[ "$key" == "$JASPER_CCACHE_KEY" ]] || gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
+    [[ "$key" == "$JASPER_CCACHE_KEY" || ! "$key" =~ $lane_key ]] || gh cache delete --repo "$GITHUB_REPOSITORY" "$id"
 done <<< "$entries"

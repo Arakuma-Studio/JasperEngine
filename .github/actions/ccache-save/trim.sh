@@ -200,7 +200,8 @@ if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$REF" == refs/heads/main && ( "$EVENT
         entry=build/.cache/ccache
         copy="$entry-seed"
         py=python3
-        command -v python3 > /dev/null 2>&1 || py=python
+        # (run, not only found: Windows has a python3 that only opens its store)
+        python3 -c '' > /dev/null 2>&1 || py=python
         rm -rf "$copy" && mkdir -p "$copy"
         if [[ -z "$cap" ]] || ! copied="$("$py" -I "$(dirname "${BASH_SOURCE[0]}")/seed.py" "$DIR" "$copy" "$cap")"; then
             echo "ccache-save: nothing copied under the Actions-cache cap ${JASPER_CCACHE_ENTRY_CAP:-?} (${copied:-no output}): no seed"
