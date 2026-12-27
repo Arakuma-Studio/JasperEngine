@@ -214,17 +214,19 @@ bool FbxImportQueue::process(const std::vector<Item>& items) {
         if (const int delay = fbxImportDelayMs.load(); delay > 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(delay));
         }
+        // Taken before the conversion reads the file: a file finished while a half of it converted is
+        // not the one that failed, and is tried again
+        Stamp stamp;
+        const std::optional<Stamp> read = stampOf(fbx, stamp) ? std::optional<Stamp>(stamp) : std::nullopt;
         const bool converted = hooks.convert(fbx, force);
         ok = ok && converted;
-        finish(fbx, true, converted);
+        finish(fbx, true, converted, read);
         if (hooks.changed) hooks.changed();
     }
     return ok;
 }
 
-void FbxImportQueue::finish(const fs::path& fbx, bool converted, bool ok) {
-    Stamp stamp;
-    const bool stamped = !ok && converted && stampOf(fbx, stamp);
+void FbxImportQueue::finish(const fs::path& fbx, bool converted, bool ok, const std::optional<Stamp>& read) {
     {
         std::lock_guard<std::mutex> lock(mutex);
         running.erase(fbx);
@@ -235,7 +237,7 @@ void FbxImportQueue::finish(const fs::path& fbx, bool converted, bool ok) {
                 failures.erase(fbx);
             } else {
                 counts.failed++;
-                if (stamped) failures[fbx] = stamp;
+                if (read) failures[fbx] = *read;
             }
         }
     }

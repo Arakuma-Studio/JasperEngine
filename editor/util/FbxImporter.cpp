@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -107,6 +108,7 @@ struct CachedInfo {
 };
 
 std::mutex importMutex;
+std::function<void()> afterReadForTest;   // importMutex
 std::mutex cacheMutex;
 // the last reimport of each FBX that moved its nodes, by its normalized path (cacheMutex)
 struct StoredRelayout {
@@ -473,9 +475,10 @@ std::string joinedNames(const std::vector<std::string>& names) {
 }
 
 // The marker that ties a .glb to the files it was imported from, with what the import made of it
-// (its options, no materials) and its warnings (the import report: inspect_models, the Model Importer)
-tinygltf::Value describeImport(const GlbBuilder& builder, const fs::path& fbxPath, const fs::path& assetsRoot, const std::string& options,
-                               bool materials, const std::vector<std::string>& warnings) {
+// (its options, no materials) and its warnings (the import report: inspect_models, the Model Importer).
+// Each file's hash is from before it was read: one that changed meanwhile makes the import stale.
+tinygltf::Value describeImport(const GlbBuilder& builder, const fs::path& fbxPath, const std::string& fbxHash, const fs::path& assetsRoot,
+                               const std::string& options, bool materials, const std::vector<std::string>& warnings) {
     const fs::path fbxDir = fbxPath.parent_path().lexically_normal();
     // Relative to the FBX when part of the project
     auto pathOf = [&](const fs::path& path) {
@@ -483,19 +486,19 @@ tinygltf::Value describeImport(const GlbBuilder& builder, const fs::path& fbxPat
         const bool relative = Util::isInsidePath(normal, fbxDir) || Util::isInsidePath(normal, assetsRoot);
         return FileUtils::pathToGenericUtf8(relative ? normal.lexically_relative(fbxDir) : normal);
     };
-    auto describe = [&](const fs::path& path) {
+    auto describe = [&](const fs::path& path, const std::string& hash) {
         tinygltf::Value::Object entry;
         entry["path"] = tinygltf::Value(pathOf(path));
-        entry["hash"] = tinygltf::Value(hashFile(path.lexically_normal()));
+        entry["hash"] = tinygltf::Value(hash);
         if (builder.isLinked(path)) {
             entry["linked"] = tinygltf::Value(true);
         }
         return tinygltf::Value(entry);
     };
 
-    tinygltf::Value::Array files = {describe(fbxPath)};
-    for (const fs::path& dependency : builder.getDependencies()) {
-        files.push_back(describe(dependency));
+    tinygltf::Value::Array files = {describe(fbxPath, fbxHash)};
+    for (const auto& [dependency, hash] : builder.getDependencies()) {
+        files.push_back(describe(dependency, hash));
     }
     tinygltf::Value::Array textures;
     for (const GlbBuilder::TextureLookup& lookup : builder.getTextureLookups()) {
@@ -799,6 +802,11 @@ std::vector<fs::path> FbxImporter::findLinkedFiles(const fs::path& fbxPath, cons
     return linked;
 }
 
+void FbxImporter::setAfterReadForTest(std::function<void()> hook) {
+    std::lock_guard<std::mutex> lock(importMutex);
+    afterReadForTest = std::move(hook);
+}
+
 FbxImporter::Result FbxImporter::import(const fs::path& fbxPath, const fs::path& glbPath, const fs::path& assetsRoot, bool force) {
     std::lock_guard<std::mutex> lock(importMutex);
 
@@ -830,6 +838,7 @@ FbxImporter::Result FbxImporter::import(const fs::path& fbxPath, const fs::path&
     // ByPolygon smoothing groups are bit masks ufbx keeps only in the DOM
     options.retain_dom = importOptions.smoothingGroups;
 
+    const std::string fbxHash = hashFile(fbxPath);
     ufbx_error error;
     ufbx_scene* scene = ufbx_load_file(FileUtils::pathToUtf8(fbxPath).c_str(), &options, &error);
     if (!scene) {
@@ -853,6 +862,7 @@ FbxImporter::Result FbxImporter::import(const fs::path& fbxPath, const fs::path&
     buildOptions.restPoseTake = importOptions.restPoseTake;
     buildOptions.usedMaterialsOrder = importOptions.usedMaterialsOrder;
     buildOptions.collapseSingleRoot = importOptions.collapseSingleRoot;
+    buildOptions.hashFile = [](const fs::path& path) { return hashFile(path.lexically_normal()); };
 
     // what the last import drew, by mesh and submesh
     Json previous;
@@ -875,7 +885,10 @@ FbxImporter::Result FbxImporter::import(const fs::path& fbxPath, const fs::path&
         if (!built) {
             return result;
         }
-        glb = builder.write(describeImport(builder, fbxPath, assetsRoot, importOptions.canonical(), materials, result.warnings));
+        if (afterReadForTest) {
+            afterReadForTest();
+        }
+        glb = builder.write(describeImport(builder, fbxPath, fbxHash, assetsRoot, importOptions.canonical(), materials, result.warnings));
     } catch (const std::exception& e) {
         result.error = e.what();
         return result;

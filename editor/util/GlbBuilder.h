@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -55,6 +56,8 @@ namespace jasperengine::editor {
             // written, the file's top nodes are the scene's roots, and a single one is marked as
             // the model's own GameObject (MeshSystem::GLTF_COLLAPSED_ROOT_KEY)
             bool collapseSingleRoot = false;
+            // The hash of a file's contents, asked for each texture file before it is read
+            std::function<std::string(const std::filesystem::path& path)> hashFile;
         };
 
         // The custom vertex attribute that numbers the corners that share a smoothed normal
@@ -67,8 +70,9 @@ namespace jasperengine::editor {
         // The .glb contents, with extras in its asset info; empty on failure
         std::vector<unsigned char> write(const tinygltf::Value& extras);
 
-        // Texture files the .glb was made from. Linked ones are referenced by a URI relative to the FBX.
-        const std::set<std::filesystem::path>& getDependencies() const;
+        // Texture files the .glb was made from, with their hash (Options::hashFile) from before they were
+        // read. Linked ones are referenced by a URI relative to the FBX.
+        const std::map<std::filesystem::path, std::string>& getDependencies() const;
         bool isLinked(const std::filesystem::path& path) const;
         // Every texture file the FBX names and where it was found
         std::vector<TextureLookup> getTextureLookups() const;
@@ -107,7 +111,7 @@ namespace jasperengine::editor {
         const ufbx_node* collapsedNode = nullptr;
 
         tinygltf::Model model;
-        std::set<std::filesystem::path> dependencies;
+        std::map<std::filesystem::path, std::string> dependencies;
         std::set<std::filesystem::path> linkedFiles;
         std::map<uint32_t, TextureLookup> textureLookups;
 
@@ -122,6 +126,8 @@ namespace jasperengine::editor {
         std::map<uint32_t, std::shared_ptr<Pixels>> pixelCache;
 
         void warn(const std::string& message);
+        // Call it before reading the file
+        void addDependency(const std::filesystem::path& path);
 
         int addBufferView(const void* data, size_t size, int target);
         int addAccessor(int view, int componentType, size_t count, int type);

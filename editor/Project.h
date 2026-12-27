@@ -3239,8 +3239,9 @@ namespace jasperengine::editor{
         bool isModelReloadPending(const std::string& filename);
         // Imports an FBX into its .glb when that is missing or stale, or always when forced, on the
         // calling thread; false when there is nothing to load. Never waits on the main thread, where
-        // it only queues (requestModelImport).
-        bool importFbxModel(const std::filesystem::path& fbxPath, bool force = false);
+        // it only queues (requestModelImport). An older import still loads: `failed` says that this one
+        // did not land.
+        bool importFbxModel(const std::filesystem::path& fbxPath, bool force = false, bool* failed = nullptr);
         // Imports every FBX in the assets a build would ship (S98 REQ-12: Asset Stripping), since
         // scripts can load any of them by path. Not on the main thread (Play startup, an export).
         void importFbxModels();

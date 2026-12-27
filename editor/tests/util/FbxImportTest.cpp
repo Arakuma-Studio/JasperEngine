@@ -28,6 +28,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <sstream>
@@ -302,6 +303,35 @@ TEST(FbxImport, ReimportsWhenTheFbxOrATextureChanges) {
     ASSERT_TRUE(forced.success) << forced.error;
     EXPECT_NE(std::find_if(forced.warnings.begin(), forced.warnings.end(),
         [](const std::string& w) { return w.find("checker.png") != std::string::npos; }), forced.warnings.end());
+}
+
+// A file written while it is imported (a program still saving it) is not what the .glb holds, so the
+// import is stale and the next check redoes it: the FBX, a linked texture and an embedded one
+TEST(FbxImport, AFileChangedWhileItIsImportedLeavesTheImportStale) {
+    struct AfterRead {
+        explicit AfterRead(std::function<void()> hook) { FbxImporter::setAfterReadForTest(std::move(hook)); }
+        ~AfterRead() { FbxImporter::setAfterReadForTest(nullptr); }
+    };
+    struct Case { const char* name; bool texture; bool embedded; };
+    for (const Case& change : {Case{"fbx", false, false}, Case{"linked", true, false}, Case{"embedded", true, true}}) {
+        SCOPED_TRACE(change.name);
+        FbxProject project(std::string("midimport-") + change.name);
+        // a texture outside the assets is embedded
+        const fs::path assets = change.embedded ? project.root / "elsewhere" : project.assets;
+        {
+            AfterRead write([&]() {
+                if (change.texture) {
+                    writeChecker(project.assets / "models" / "textures" / "checker.png", 128);
+                } else {
+                    writeText(project.fbx, replaced(readText(project.fbx), "0.8,0.2,0.2", "0.2,0.8,0.2"));
+                }
+            });
+            ASSERT_TRUE(FbxImporter::import(project.fbx, project.glb, assets).success);
+        }
+        EXPECT_EQ(FbxImporter::getState(project.fbx, project.glb, assets), FbxImporter::State::Stale);
+        ASSERT_TRUE(FbxImporter::import(project.fbx, project.glb, assets).success);
+        EXPECT_EQ(FbxImporter::getState(project.fbx, project.glb, assets), FbxImporter::State::UpToDate);
+    }
 }
 
 // A same-size write inside the tick of the clock that dated the first one (15.6 ms on Windows)

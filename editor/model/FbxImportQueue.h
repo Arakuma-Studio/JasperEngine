@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -88,7 +89,8 @@ namespace jasperengine::editor {
         static bool stampOf(const std::filesystem::path& fbx, Stamp& stamp);
         // the files are in `running`; true when none failed
         bool process(const std::vector<Item>& items);
-        void finish(const std::filesystem::path& fbx, bool converted, bool ok);
+        // `read`: the file as it was when its conversion started, kept with a failure
+        void finish(const std::filesystem::path& fbx, bool converted, bool ok, const std::optional<Stamp>& read = std::nullopt);
         void enter(); // a file joins the queue or the conversions (lock held)
         std::vector<Item> takeQueued(); // lock held
         void runJob();
