@@ -13,6 +13,7 @@
 #include "util/ProjectUtils.h"
 #include "util/YamlFootprint.h"
 #include "command/PlayChangeReview.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <map>

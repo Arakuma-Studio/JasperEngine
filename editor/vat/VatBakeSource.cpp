@@ -37,6 +37,7 @@
 #include "json.hpp"
 #include "tiny_gltf.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>

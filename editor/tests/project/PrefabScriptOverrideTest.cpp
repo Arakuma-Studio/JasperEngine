@@ -32,6 +32,7 @@
 #include "util/Prefab.h"
 #include "window/InspectorWindow.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <filesystem>

@@ -76,7 +76,7 @@ namespace jasperengine::editor{
                 for (size_t i = 0; i < (size_t)MAX_MORPHTARGETS; i++){
                     if (target.after[i] != target.before[i]) changed.push_back("morphWeights[" + std::to_string(i) + "]");
                 }
-                if (!changed.empty()) project->prefabs().recordPrefabEdit(sceneId, target.entity, ComponentType::MeshComponent, changed);
+                if (!changed.empty()) PrefabEditUndo::recordEdit(project, sceneId, target.entity, ComponentType::MeshComponent, changed);
             }
             {
                 ClipRecordHooks::ExplicitWrite write;

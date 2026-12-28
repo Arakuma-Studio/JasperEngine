@@ -7,6 +7,7 @@
 #include "Catalog.h"
 #include "util/EntityClipboard.h"
 #include "util/ProjectUtils.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

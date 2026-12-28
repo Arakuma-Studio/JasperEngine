@@ -83,6 +83,7 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectScripts.h"
 #include "asset/AssetTypes.h"
+#include "project/ProjectPrefabs.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>

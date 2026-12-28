@@ -104,6 +104,7 @@
 #include "util/AssetDatabase.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectPrefabs.h"
 
 #include <unordered_set>
 #include <algorithm>

@@ -12,6 +12,7 @@
 
 #include "command/CommandNames.h"
 #include "command/PlayChangeReview.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

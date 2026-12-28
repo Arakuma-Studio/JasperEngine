@@ -39,6 +39,7 @@
 #include "util/ScriptFieldInfo.h"
 #include "preset/Preset.h"
 #include "util/FileUtils.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>

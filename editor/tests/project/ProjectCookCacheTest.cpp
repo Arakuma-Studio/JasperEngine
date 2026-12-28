@@ -44,6 +44,7 @@
 #include "project/ProjectCook.h"
 #include "project/ProjectScripts.h"
 #include "organisation/AssetLabels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <atomic>

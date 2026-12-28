@@ -144,6 +144,7 @@
 #include "util/Prefab.h"
 #include "project/ProjectSettings.h"
 #include "asset/AssetTypes.h"
+#include "project/ProjectPrefabs.h"
 #include <algorithm>
 #include <cctype>
 #include <tuple>

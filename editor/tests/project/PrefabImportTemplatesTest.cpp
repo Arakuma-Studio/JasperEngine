@@ -35,6 +35,7 @@
 #include "project/PrefabImportTemplates.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <chrono>

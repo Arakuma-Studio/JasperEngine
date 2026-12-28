@@ -250,6 +250,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

@@ -3,6 +3,7 @@
 
 #include "EntityNameCmd.h"
 #include "command/PlayChangeReview.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

@@ -49,6 +49,7 @@
 #include "util/ProjectUtils.h"
 #include "util/PrefabPlacement.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <gtest/gtest.h>
 

@@ -5,6 +5,7 @@
 #include "command/CommandNames.h"
 
 #include "Catalog.h"
+#include "project/ProjectPrefabs.h"
 
 #include <string>
 

@@ -29,6 +29,7 @@
 #include "io/FileData.h"
 #include "Backend.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>

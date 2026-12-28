@@ -28,6 +28,7 @@
 #include "util/Prefab.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <chrono>
 #include <cstdio>

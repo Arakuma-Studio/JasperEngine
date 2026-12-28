@@ -6,6 +6,7 @@
 
 #include "command/CommandNames.h"
 #include "terrain/TerrainBytes.h"
+#include "project/ProjectPrefabs.h"
 
 #include <utility>
 

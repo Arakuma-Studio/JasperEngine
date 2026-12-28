@@ -20,6 +20,7 @@
 #include "util/Util.h"
 #include "window/CodeEditor.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <set>

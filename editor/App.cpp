@@ -248,6 +248,7 @@
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <filesystem>
 #include <cstdlib>

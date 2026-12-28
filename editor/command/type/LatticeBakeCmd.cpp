@@ -10,6 +10,7 @@
 #include "component/ModelComponent.h"
 #include "subsystem/MeshSystem.h"
 #include "util/ProjectUtils.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 

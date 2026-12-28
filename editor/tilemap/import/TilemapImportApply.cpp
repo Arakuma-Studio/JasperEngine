@@ -28,6 +28,7 @@
 #include "tilemap/import/TiledImporter.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>

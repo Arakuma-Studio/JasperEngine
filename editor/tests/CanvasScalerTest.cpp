@@ -33,6 +33,7 @@
 #include "command/type/MultiPropertyCmd.h"
 #include "command/CommandHandle.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectPrefabs.h"
 
 #include <cmath>
 

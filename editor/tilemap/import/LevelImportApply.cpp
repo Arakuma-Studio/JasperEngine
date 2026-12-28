@@ -53,6 +53,7 @@
 
 #include "stb_image.h"
 #include "asset/AssetTypes.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>

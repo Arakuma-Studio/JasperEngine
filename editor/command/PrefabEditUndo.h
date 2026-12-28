@@ -4,17 +4,21 @@
 #pragma once
 
 #include "Project.h"
-#include "project/ProjectPrefabs.h"
+#include "util/PrefabInstance.h"
 
+#include <cstdint>
 #include <map>
 #include <optional>
+#include <string>
+#include <vector>
 
 namespace jasperengine::editor{
 
     // The prefab overrides of the GameObjects an edit command touches, as they were before
     // its first run: Unity's instance edits record overrides (ProjectPrefabs::recordPrefabEdit and
     // friends), and their undo puts the overrides back with the values. Merged commands keep
-    // the oldest state (mergeOlder), like their old values.
+    // the oldest state (mergeOlder), like their old values. What calls ProjectPrefabs is in
+    // PrefabEditUndo.cpp: the command headers include this one, and few of their readers use prefabs.
     class PrefabEditUndo{
     private:
         // nullopt: not a GameObject of a prefab instance when captured
@@ -22,33 +26,15 @@ namespace jasperengine::editor{
 
     public:
         // Before the edit; a later call for the same GameObject keeps the first state
-        void capture(Project* project, uint32_t sceneId, Entity entity){
-            if (saved.count(entity)){
-                return;
-            }
-            PrefabObjectOverrides overrides;
-            if (project->prefabs().getPrefabEditOverrides(sceneId, entity, overrides)){
-                saved[entity] = overrides;
-            }else{
-                saved[entity] = std::nullopt;
-            }
-        }
+        void capture(Project* project, uint32_t sceneId, Entity entity);
 
         // After the edit was undone
-        void restore(Project* project, uint32_t sceneId) const{
-            for (const auto& [entity, overrides] : saved){
-                if (overrides){
-                    project->prefabs().setPrefabEditOverrides(sceneId, entity, *overrides);
-                }
-            }
-        }
+        void restore(Project* project, uint32_t sceneId) const;
+        void restore(Project* project, uint32_t sceneId, Entity entity) const;
 
-        void restore(Project* project, uint32_t sceneId, Entity entity) const{
-            auto it = saved.find(entity);
-            if (it != saved.end() && it->second){
-                project->prefabs().setPrefabEditOverrides(sceneId, entity, *it->second);
-            }
-        }
+        // ProjectPrefabs::recordPrefabEdit and recordPrefabStateEdit, for the commands defined in their headers
+        static void recordEdit(Project* project, uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties);
+        static void recordStateEdit(Project* project, uint32_t sceneId, Entity entity, uint8_t stateBits);
 
         // `older` ran before this command: its states are the ones from before both
         void mergeOlder(const PrefabEditUndo& older){

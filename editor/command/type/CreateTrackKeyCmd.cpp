@@ -9,6 +9,7 @@
 #include "component/RotateTracksComponent.h"
 #include "component/ScaleTracksComponent.h"
 #include "component/TranslateTracksComponent.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

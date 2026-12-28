@@ -86,6 +86,7 @@
 
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
+#include "project/ProjectPrefabs.h"
 
 #include <cstdlib>
 #include <filesystem>

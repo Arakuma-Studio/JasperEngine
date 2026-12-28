@@ -7,6 +7,7 @@
 
 #include "Catalog.h"
 #include "util/EntityClipboard.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <string>

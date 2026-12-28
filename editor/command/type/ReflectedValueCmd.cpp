@@ -7,6 +7,7 @@
 #include "Project.h"
 #include "animation/ClipRecordHooks.h"
 #include "command/type/PropertyCmd.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;

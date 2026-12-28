@@ -125,6 +125,7 @@
 #include "util/Prefab.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>

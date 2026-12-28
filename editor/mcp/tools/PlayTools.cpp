@@ -115,6 +115,7 @@
 #include "math/Vector3.h"
 #include "math/Vector4.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <optional>
