@@ -145,7 +145,7 @@ namespace jasperengine::editor {
         };
         static CppHeaderInfo checkCppHeader(const std::string& code, const std::string& name);
 
-        // Building the C++ scripts as Play and compile_scripts do: Project::prepareScriptBuild
+        // Building the C++ scripts as Play and compile_scripts do: ProjectScripts::prepareScriptBuild
         // (generated sources, CMake configuration), the toolchain check, a Generator build.
         struct CppBuildPlan {
             std::vector<SceneScriptSource> scripts;

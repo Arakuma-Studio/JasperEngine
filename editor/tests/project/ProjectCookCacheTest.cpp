@@ -42,6 +42,7 @@
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <atomic>
@@ -218,7 +219,7 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     EXPECT_TRUE(passed.count("game.json"));
 
     fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     EXPECT_EQ(cooked(), passed) << "the same files as one cook of them all";
 
     // a pass stopped half-way (cancel_job) leaves the rest, which a script build cooks at once
@@ -228,7 +229,7 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     project->cook().cancelCookPass();
     finishPass();
     EXPECT_FALSE(project->cook().getCookProgress().active);
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     EXPECT_EQ(cooked(), passed);
 }
 
@@ -277,7 +278,7 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsDecodedOnceAndCooksAsItsLoadedCopy) {
     ASSERT_TRUE(project->loadScene(level->filepath, false, false, true));
     ASSERT_NE(project->getScene(id)->scene, nullptr);
     fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     EXPECT_EQ(text(".jasperengine/cooked/scenes/" + std::to_string(id) + ".jscn"), fromFile)
         << "the loaded scene's cook (through text) writes the same bytes";
 }
@@ -319,7 +320,7 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsReadOffTheMainThreadAndCooksTheSameFil
     ASSERT_TRUE(passed.count("game.json"));
 
     fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     EXPECT_EQ(cooked(), passed) << "the same files as the script build's cook";
 }
 
@@ -395,7 +396,7 @@ namespace {
         std::map<std::string, std::string> scriptBuildFiles() {
             std::error_code ec;
             fs::remove_all(abs(".jasperengine/cooked"), ec);
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             return cooked();
         }
 
@@ -681,7 +682,7 @@ TEST_F(ProjectCookSliceTest, WhileASceneIsHeldTheScriptBuildCooksItWithThePrefab
         changeSpare(++changes);
         if (changes == 40) {
             // held now: the script build, the last change just made
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             built = text(".jasperengine/cooked/scenes/2.jscn");
         }
     });
@@ -785,7 +786,7 @@ TEST_F(ProjectCookSliceTest, AScriptBuildOrACancelHalfWayDropsTheProbe) {
             if (built || !halfWay(decodes)) return;
             built = true;
             EXPECT_GT(probeRecords("prefabs/Enemy.prefab"), 0u) << "the probe holds Level2's Enemy";
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "the script build's cook drops the probe";
         });
         ASSERT_TRUE(built);
@@ -840,13 +841,13 @@ namespace {
             const std::string file = ".jasperengine/cooked/scenes/1.jscn";
             const std::string marked = text(file) + "marked";
             dir.write(file, marked);
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             return text(file) != marked;
         }
         // script builds until nothing is left to cook: the first writes the project's CMakeLists.txt,
         // and a change may reach the editor's prefabs and asset database a frame after the file list
         void warm() {
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             for (int i = 0; i < 5; i++) {
                 if (!cooks()) return;
             }
@@ -872,7 +873,7 @@ TEST_F(ScriptBuildCookTest, AnOpenSceneWithNothingChangedIsNotCookedAgain) {
     project->getScene(1)->isModified = false;
     std::error_code ec;
     fs::remove(abs(".jasperengine/cooked/scenes/1.jscn"), ec);
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     EXPECT_TRUE(exists(".jasperengine/cooked/scenes/1.jscn")) << "a cooked file that is gone is made again";
 }
 
@@ -943,10 +944,10 @@ TEST_F(ScriptBuildCookTest, AFileAnotherCookWroteIsMadeAgain) {
 TEST_F(ScriptBuildCookTest, WithoutAFileListThatVouchesEveryScriptBuildCooks) {
     for (int i = 0; i < 3; i++) {
         const std::string file = ".jasperengine/cooked/scenes/1.jscn";
-        project->prepareScriptBuild();
+        project->scripts().prepareScriptBuild();
         const std::string cooked = text(file);
         dir.write(file, cooked + "marked");
-        project->prepareScriptBuild();
+        project->scripts().prepareScriptBuild();
         EXPECT_EQ(text(file), cooked) << "no watcher";
     }
     watch();
@@ -1606,7 +1607,7 @@ TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWrit
     saved->isModified = true;
     ASSERT_TRUE(saveInTheBackground(id));
     EXPECT_FALSE(exists(cookedScene(id)));
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     ASSERT_TRUE(exists(cookedScene(id))) << "the script build cooks what it needs";
     EXPECT_NE(text(cookedScene(id)).find("Named before the next save"), std::string::npos) << "the saved scene";
     EXPECT_FALSE(project->cook().getCookProgress().active);
@@ -1778,7 +1779,7 @@ TEST_F(SceneSaveWhileEditingTest, ADiscardedEditIsNotInTheScriptBuildsCook) {
     const std::string expected = text(cookedScene(id));
     ASSERT_FALSE(expected.empty());
     rename(id, "Discarded name");
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     project->closeScene(id, true);
     ASSERT_EQ(project->getScene(id)->scene, nullptr);
     runCookPass();
@@ -1816,7 +1817,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedPrefabChangeAsSav
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     const std::map<std::string, std::string> expected = cooked();
     ASSERT_TRUE(expected.count("scenes/" + std::to_string(id) + ".jscn"));
     // an override applied to the prefab, its file not saved
@@ -1826,7 +1827,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedPrefabChangeAsSav
     ASSERT_NE(enemy->root, NULL_ENTITY);
     enemy->registry->getComponent<Transform>(enemy->root).scale = Vector3(7, 7, 7);
     enemy->isModified = true;
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     ASSERT_FALSE(cooked() == expected) << "the change is in the script build's cook";
     project->endProjectSession();
     const std::map<std::string, std::string> after = cooked();
@@ -1843,7 +1844,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedNestedPrefabChang
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     const std::map<std::string, std::string> expected = cooked();
     const std::string enemy = "prefabs/e0e0e0e0e0e0e0e0e0e0e0e0e0e00001.jpfb";
     const std::string wheel = "prefabs/f0f0f0f0f0f0f0f0f0f0f0f0f0f00002.jpfb";
@@ -1889,7 +1890,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksAnUndonePrefabChangeAsSaved
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     const std::map<std::string, std::string> expected = cooked();
     const Entity body = 1004;   // Enemy's Body
     ASSERT_TRUE(saved->scene->isEntityCreated(body));
@@ -1897,7 +1898,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksAnUndonePrefabChangeAsSaved
     ASSERT_TRUE(CommandHandle::get(id)->addCommandNoMerge(
         new PropertyCmd<Vector3>(project.get(), id, body, ComponentType::Transform, "position", Vector3(4, 5, 6))));
     ASSERT_TRUE(project->prefabs().applyPropertyOverride(id, body, ComponentType::Transform, {"position"}));
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     ASSERT_FALSE(cooked() == expected) << "the change is in the script build's cook";
     project->prefabs().restorePrefabUndoState(undo);
     CommandHandle::get(id)->undo();
@@ -1917,7 +1918,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatASaveLeftWithThePrefabs
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     ASSERT_TRUE(project->saveSceneToPath(id, saved->filepath));
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     const std::map<std::string, std::string> expected = cooked();
     ASSERT_TRUE(saveInTheBackground(id));
     Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");

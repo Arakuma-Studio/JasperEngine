@@ -53,6 +53,7 @@
 #include "yaml-cpp/yaml.h"
 #include "util/FileUtils.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <cctype>
@@ -710,12 +711,12 @@ std::string editor::ProjectChecks::checkCppToolchain(const LocalBuildSettings& s
 
 editor::ProjectChecks::CppPrepare editor::ProjectChecks::prepareCppBuild(Project* project, CppBuildPlan& plan, std::string& error) {
     try {
-        plan.scripts = project->prepareScriptBuild();
+        plan.scripts = project->scripts().prepareScriptBuild();
     } catch (const std::exception& e) {
         error = std::string("Generating the build files failed: ") + e.what();
         return CppPrepare::Failed;
     }
-    if (plan.scripts.empty() && project->getBuildScriptDirs().empty()) {
+    if (plan.scripts.empty() && project->scripts().getBuildScriptDirs().empty()) {
         return CppPrepare::NothingToBuild;
     }
     const LocalBuildSettings settings = AppSettings::getBuildSettings(project->getProjectPath() / "project.yaml");

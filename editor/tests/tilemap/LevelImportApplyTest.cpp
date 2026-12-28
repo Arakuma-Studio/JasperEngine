@@ -48,6 +48,7 @@
 #include "util/Prefab.h"
 #include "util/ProjectUtils.h"
 #include "util/PrefabPlacement.h"
+#include "project/ProjectScripts.h"
 
 #include <gtest/gtest.h>
 
@@ -259,7 +260,7 @@ namespace {
             entry.path = script;
             entry.className = fs::path(script).stem().string();
             std::vector<ScriptEntry> scripts{entry};
-            project->updateScriptProperties(sceneProject(), entity, scripts);
+            project->scripts().updateScriptProperties(sceneProject(), entity, scripts);
             ScriptComponent component;
             component.scripts = scripts;
             s->addComponent<ScriptComponent>(entity, component);

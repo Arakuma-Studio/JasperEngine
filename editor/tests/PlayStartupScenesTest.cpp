@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // Play and the project's scenes: a closed scene's scripts are read from its file once per version
-// of it (Project::collectClosedSceneCppScripts, run on every Play's startup), the played scene is
+// of it (ProjectScripts::collectClosedSceneCppScripts, run on every Play's startup), the played scene is
 // found by id however the scenes vector moves (Project::runtimeOf), and no scene leaves the project
 // while a scene plays (closing a never-saved scene, removing one, deleting a listed .scene file).
 // Play itself runs in the editor (tools/mcp/tests/test_play_startup_scenes.py).
@@ -271,34 +271,34 @@ TEST(ClosedSceneScripts, ReadOncePerVersionOfTheFile) {
     closed.opened = false;
     closed.filepath = file;
 
-    EXPECT_TRUE(project.collectClosedSceneCppScripts(closed)) << "the first Play reads the file";
-    EXPECT_EQ(project.getClosedSceneScriptReads(), 1u);
+    EXPECT_TRUE(project.scripts().collectClosedSceneCppScripts(closed)) << "the first Play reads the file";
+    EXPECT_EQ(project.scripts().getClosedSceneScriptReads(), 1u);
     EXPECT_TRUE(closed.cppScripts.empty()) << "a Lua-only scene has no C++ scripts";
     EXPECT_TRUE(closed.cppScriptsRead);
 
-    EXPECT_FALSE(project.collectClosedSceneCppScripts(closed)) << "the next Play does not decode it again";
-    EXPECT_FALSE(project.collectClosedSceneCppScripts(closed));
-    EXPECT_EQ(project.getClosedSceneScriptReads(), 1u);
+    EXPECT_FALSE(project.scripts().collectClosedSceneCppScripts(closed)) << "the next Play does not decode it again";
+    EXPECT_FALSE(project.scripts().collectClosedSceneCppScripts(closed));
+    EXPECT_EQ(project.scripts().getClosedSceneScriptReads(), 1u);
 
     // the file changes (saved from elsewhere): read again, once
     writeLuaOnlyScene(file, "Second");
     fs::last_write_time(file, closed.cppScriptsReadStamp + std::chrono::seconds(5));
-    EXPECT_TRUE(project.collectClosedSceneCppScripts(closed));
-    EXPECT_FALSE(project.collectClosedSceneCppScripts(closed));
-    EXPECT_EQ(project.getClosedSceneScriptReads(), 2u);
+    EXPECT_TRUE(project.scripts().collectClosedSceneCppScripts(closed));
+    EXPECT_FALSE(project.scripts().collectClosedSceneCppScripts(closed));
+    EXPECT_EQ(project.scripts().getClosedSceneScriptReads(), 2u);
 
     // the same write time, another size (a copy keeping the time, two writes within one tick)
     writeLuaOnlyScene(file, "Third, with a longer name");
     fs::last_write_time(file, closed.cppScriptsReadStamp);
-    EXPECT_TRUE(project.collectClosedSceneCppScripts(closed));
-    EXPECT_FALSE(project.collectClosedSceneCppScripts(closed));
-    EXPECT_EQ(project.getClosedSceneScriptReads(), 3u);
+    EXPECT_TRUE(project.scripts().collectClosedSceneCppScripts(closed));
+    EXPECT_FALSE(project.scripts().collectClosedSceneCppScripts(closed));
+    EXPECT_EQ(project.scripts().getClosedSceneScriptReads(), 3u);
 
     // an open scene, or one with no file, is never read
     SceneProject& unsaved = addScene(project, 502, "Unsaved");
     unsaved.opened = false;
-    EXPECT_FALSE(project.collectClosedSceneCppScripts(unsaved));
-    EXPECT_EQ(project.getClosedSceneScriptReads(), 3u);
+    EXPECT_FALSE(project.scripts().collectClosedSceneCppScripts(unsaved));
+    EXPECT_EQ(project.scripts().getClosedSceneScriptReads(), 3u);
 
     fs::remove_all(dir);
 }
@@ -389,7 +389,7 @@ TEST(ClosedSceneScripts, TheFileListAgainWhenTheSceneCloses) {
 
     auto buildClasses = [&project]() {
         std::vector<std::string> classes;
-        for (const SceneScriptSource& script : project.getBuildCppScripts()) classes.push_back(script.className);
+        for (const SceneScriptSource& script : project.scripts().getBuildCppScripts()) classes.push_back(script.className);
         return classes;
     };
     EXPECT_EQ(buildClasses(), std::vector<std::string>{"Unsaved"}) << "an open scene builds what it has";
@@ -410,9 +410,9 @@ TEST(ClosedSceneScripts, TheFileListAgainWhenTheSceneCloses) {
     ASSERT_NE(luaClosed, nullptr);
     EXPECT_TRUE(luaClosed->cppScripts.empty());
     EXPECT_FALSE(luaClosed->cppScriptsRead) << "the next Play reads its file again";
-    EXPECT_TRUE(project.collectClosedSceneCppScripts(*luaClosed));
-    EXPECT_FALSE(project.collectClosedSceneCppScripts(*luaClosed));
-    EXPECT_EQ(project.getClosedSceneScriptReads(), 1u);
+    EXPECT_TRUE(project.scripts().collectClosedSceneCppScripts(*luaClosed));
+    EXPECT_FALSE(project.scripts().collectClosedSceneCppScripts(*luaClosed));
+    EXPECT_EQ(project.scripts().getClosedSceneScriptReads(), 1u);
 
     fs::remove_all(dir);
 }
@@ -535,12 +535,12 @@ namespace {
             }
 
             if (play) {
-                const size_t readsBefore = project.getClosedSceneScriptReads();
+                const size_t readsBefore = project.scripts().getClosedSceneScriptReads();
                 std::string message;
                 EXPECT_TRUE(PlaySessionTestAccess::preparePlay(project, startId, message, [&]() {
                     outcome.recordsInPlay = recordsUnder(project, levelId);
                 })) << message;
-                outcome.sceneReads = project.getClosedSceneScriptReads() - readsBefore;
+                outcome.sceneReads = project.scripts().getClosedSceneScriptReads() - readsBefore;
             } else {
                 outcome.recordsInPlay = recordsUnder(project, levelId);
             }

@@ -500,7 +500,7 @@ bool editor::Project::Impl::pushPrefabStage(const std::filesystem::path& named, 
         ScriptPropertyCache scriptCache;
         for (Entity entity : sceneProject.entities) {
             if (ScriptComponent* scripts = scene->findComponent<ScriptComponent>(entity)) {
-                facade().updateScriptProperties(&sceneProject, entity, scripts->scripts, "", "", &scriptCache);
+                facade().scripts().updateScriptProperties(&sceneProject, entity, scripts->scripts, "", "", &scriptCache);
             }
         }
         sceneProject.isModified = modified;

@@ -30,6 +30,7 @@
 #include "window/vcs/VcsOverlay.h"
 #include "window/vcs/VcsUi.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectScripts.h"
 #include <fstream>
 #include <sstream>
 #include <algorithm>
@@ -789,14 +790,14 @@ void editor::CodeEditor::updateScriptPropertiesForPath(const fs::path& relFilepa
 
             for (const auto& scriptEntry : scriptComponent->scripts) {
                 // by resolved file: a Lua entry's path is relative to the Lua directory
-                const bool matchesFile = project->scriptPropertyFile(scriptEntry) == fullPath;
+                const bool matchesFile = project->scripts().scriptPropertyFile(scriptEntry) == fullPath;
                 if (!matchesFile)
                     continue;
 
                 std::vector<ScriptEntry> newScripts = scriptComponent->scripts;
 
                 // Ignore edits that do not change script properties
-                if (project->updateScriptProperties(&sceneProject, entity, newScripts, inMemoryContent, fullPath.string())) {
+                if (project->scripts().updateScriptProperties(&sceneProject, entity, newScripts, inMemoryContent, fullPath.string())) {
                     PropertyCmd<std::vector<ScriptEntry>> propertyCmd(project, sceneProject.id, entity, ComponentType::ScriptComponent, "scripts", newScripts);
                     propertyCmd.execute();
                 }
@@ -1360,7 +1361,7 @@ void editor::CodeEditor::insertCppEntityProperty(EditorInstance& instance, Entit
                 if (scriptComp->scripts[si].headerPath != headerPath.string()) continue;
 
                 std::vector<ScriptEntry> newScripts = scriptComp->scripts;
-                project->updateScriptProperties(&sceneProject, sceneEntity, newScripts, inMemoryContent, resolveFilepath(headerPath).string());
+                project->scripts().updateScriptProperties(&sceneProject, sceneEntity, newScripts, inMemoryContent, resolveFilepath(headerPath).string());
 
                 for (ScriptEntry& newScript : newScripts) {
                     if (!related || newScript.headerPath != headerPath.string()) continue;
@@ -1846,7 +1847,7 @@ void editor::CodeEditor::syncBreakpointGutter(EditorInstance& instance) {
     instance.editor->SetBreakpointGutter(lua);
     if (!lua || !project) return;
     const std::string file = ScriptBreakpoints::normalizeFile(ScriptBreakpoints::rootsOf(project), instance.filepath.string());
-    ScriptBreakpoints& breakpoints = project->getScriptBreakpoints();
+    ScriptBreakpoints& breakpoints = project->scripts().getScriptBreakpoints();
     bool hasAny = false;
     for (const ScriptBreakpoint& breakpoint : breakpoints.list()) hasAny = hasAny || breakpoint.file == file;
     const bool edited = instance.codeLinesTextVersion != instance.editor->GetTextVersion();
@@ -1893,14 +1894,14 @@ void editor::CodeEditor::syncBreakpointGutter(EditorInstance& instance) {
         const ScriptBreakpoints::Roots roots = ScriptBreakpoints::rootsOf(project);
         const std::string clicked = ScriptBreakpoints::normalizeFile(roots, target->filepath.string());
         if (right) {
-            if (const ScriptBreakpoint* existing = project->getScriptBreakpoints().find(clicked, line + 1)) {
+            if (const ScriptBreakpoint* existing = project->scripts().getScriptBreakpoints().find(clicked, line + 1)) {
                 target->breakpointMenuLine = line + 1;
                 target->breakpointDraft = ScriptBreakpointDraft::of(*existing);
             }
             return;
         }
         std::string error;
-        if (!project->getScriptBreakpoints().toggle(roots, clicked, line + 1, error)) {
+        if (!project->scripts().getScriptBreakpoints().toggle(roots, clicked, line + 1, error)) {
             target->breakpointMessage = error;
             target->breakpointMessageTime = ImGui::GetTime();
             return;
@@ -1938,7 +1939,7 @@ void editor::CodeEditor::showBreakpointMenu(EditorInstance& instance) {
     draft.hitCount = std::max(0, draft.hitCount);
     if (ImGui::Button("Apply")) {
         std::string error;
-        if (project->getScriptBreakpoints().set(roots, draft.toBreakpoint(file, shownLine), error)) {
+        if (project->scripts().getScriptBreakpoints().set(roots, draft.toBreakpoint(file, shownLine), error)) {
             project->saveWorkspaceFile();
             instance.breakpointMessage.clear();
         } else {
@@ -1950,8 +1951,8 @@ void editor::CodeEditor::showBreakpointMenu(EditorInstance& instance) {
     }
     ImGui::SameLine();
     if (ImGui::Button("Remove")) {
-        project->getScriptBreakpoints().remove(file, shownLine);
-        project->getScriptBreakpoints().apply(roots);
+        project->scripts().getScriptBreakpoints().remove(file, shownLine);
+        project->scripts().getScriptBreakpoints().apply(roots);
         project->saveWorkspaceFile();
         instance.breakpointMenuLine = -1;
         ImGui::CloseCurrentPopup();

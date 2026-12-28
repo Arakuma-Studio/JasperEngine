@@ -34,6 +34,7 @@
 #include "tilemap/ObjectPlacement.h"
 #include "util/Prefab.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectScripts.h"
 
 #include <cmath>
 #include <filesystem>
@@ -138,7 +139,7 @@ namespace {
             if (!files.empty()) {
                 std::vector<ScriptEntry> scripts;
                 for (const std::string& file : files) scripts.push_back(luaEntry(file));
-                project->updateScriptProperties(sceneProject(), entity, scripts);
+                project->scripts().updateScriptProperties(sceneProject(), entity, scripts);
                 ScriptComponent component;
                 component.scripts = scripts;
                 s->addComponent<ScriptComponent>(entity, component);

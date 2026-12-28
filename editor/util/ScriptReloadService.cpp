@@ -22,6 +22,7 @@
 #include "util/SourceLocation.h"
 #include "lua.hpp"
 #include "project/ProjectSettings.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -186,7 +187,7 @@ void ScriptReloadService::requestReload(const std::vector<fs::path>& paths, bool
                 }
             }
         }
-        if (cpp && project->hasCppPlayLibrary()) pendingCpp[project->getProjectPath()] = {now, now};
+        if (cpp && project->scripts().hasCppPlayLibrary()) pendingCpp[project->getProjectPath()] = {now, now};
     }
     for (const fs::path& raw : targets) {
         const fs::path path = raw.lexically_normal();
@@ -466,7 +467,7 @@ bool ScriptReloadService::rebuildCpp(std::string& message){
             message = "a scene is playing: turn on Preferences > Scripting > Reload C++ Scripts During Play, or stop Play";
             return false;
         }
-        if (!project->hasCppPlayLibrary()) {
+        if (!project->scripts().hasCppPlayLibrary()) {
             message = "this Play loaded no C++ scripts";
             return false;
         }
@@ -497,7 +498,7 @@ bool ScriptReloadService::rebuildCpp(std::string& message){
 
 void ScriptReloadService::cancelCppBuild(){
     if (editBuild) editBuild->cancelBuild();
-    if (project && cppBuildRunning) project->cancelCppReload();
+    if (project && cppBuildRunning) project->scripts().cancelCppReload();
     pendingCpp.clear();
 }
 
@@ -559,7 +560,7 @@ void ScriptReloadService::update(){
             for (const auto& [path, pending] : pendingCpp) changed.push_back(path);
             pendingCpp.clear();
             std::string error;
-            if (project->startCppReload(changed, firstSeen, error)) {
+            if (project->scripts().startCppReload(changed, firstSeen, error)) {
                 cppBuildRunning = true;
             } else if (!error.empty()) {
                 Record record;
@@ -573,7 +574,7 @@ void ScriptReloadService::update(){
             }
         }
     }
-    if (cppBuildRunning) project->updateCppReload();
+    if (cppBuildRunning) project->scripts().updateCppReload();
 }
 
 }

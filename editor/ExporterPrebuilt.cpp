@@ -51,6 +51,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <fstream>
@@ -181,7 +182,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
     }
     // and the C++ scripts the scenes and the prefabs scripts instantiate use (what the Compile
     // path compiles: Exporter::copyCppScripts), wherever they are
-    for (const SceneScriptSource& script : proj->getBuildCppScripts()) {
+    for (const SceneScriptSource& script : proj->scripts().getBuildCppScripts()) {
         if (script.path.empty()) continue;
         const fs::path source = script.path.is_absolute() ? script.path : proj->getProjectPath() / script.path;
         const std::string name = projectRelativeName(proj, source);

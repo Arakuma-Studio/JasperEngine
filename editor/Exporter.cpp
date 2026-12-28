@@ -165,6 +165,7 @@
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectScripts.h"
 
 
 namespace {
@@ -3144,7 +3145,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                  sceneProject.name.c_str(), sceneProject.loadReport.dropped());
                 }
                 project->warnPreservedNotInBuild(sceneProject);
-                project->updateSceneCppScripts(&sceneProject);
+                project->scripts().updateSceneCppScripts(&sceneProject);
                 // the shader lists read these after the closed scenes unload; a save used to refresh them
                 std::set<ShaderKey> shaderKeys;
                 project->collectSavedShaderKeys(&sceneProject, shaderKeys);
@@ -3219,7 +3220,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
             }
             // the C++ scripts the build compiles (scene_scripts.cpp)
-            buildCppScripts = project->getBuildCppScripts();
+            buildCppScripts = project->scripts().getBuildCppScripts();
 
             // The UI Documents the build ships, checked by checkHtmlUIReferences()
             htmlUIDocuments.clear();
@@ -5845,7 +5846,7 @@ bool editor::Exporter::copyCppScripts() {
     };
 
     // the scenes' scripts and those of the prefabs scripts instantiate
-    const std::vector<SceneScriptSource> buildScripts = project->getBuildCppScripts();
+    const std::vector<SceneScriptSource> buildScripts = project->scripts().getBuildCppScripts();
     // a registered script's file, at its project-relative place under scripts/
     auto copyScriptFile = [&](const fs::path& file, bool source) {
         fs::path path = file;
@@ -5880,7 +5881,7 @@ bool editor::Exporter::copyCppScripts() {
 
     // Sources under a script root are compiled without a script component
     // referencing them, so they ship even when nothing registered pulls them in.
-    for (const fs::path& scriptDir : project->getBuildScriptDirs()) {
+    for (const fs::path& scriptDir : project->scripts().getBuildScriptDirs()) {
         const fs::path relDir = scriptDirRelativePath(scriptDir);
         if (relDir.empty()) {
             Out::warning("Script directory outside the project is not exported: %s", scriptDir.generic_string().c_str());
@@ -6692,7 +6693,7 @@ std::vector<std::string> editor::Exporter::getExportedScriptRoots() const {
     // copyCppScripts() mirrors the project-relative layout under scripts/, so a
     // root keeps its path there.
     std::vector<std::string> roots;
-    for (const fs::path& scriptDir : project->getBuildScriptDirs()) {
+    for (const fs::path& scriptDir : project->scripts().getBuildScriptDirs()) {
         const fs::path relDir = scriptDirRelativePath(scriptDir);
         if (relDir.empty()) {
             continue;
@@ -9765,7 +9766,7 @@ std::string editor::Exporter::webTreeRefusal(const std::vector<fs::path>& roots)
 
 std::vector<fs::path> editor::Exporter::webSourceRoots(const Project* project) {
     std::vector<fs::path> roots = {project->getAssetsPath(), project->getLuaPath()};
-    for (const fs::path& dir : project->getBuildScriptDirs()) {
+    for (const fs::path& dir : project->scripts().getBuildScriptDirs()) {
         roots.push_back(dir.is_absolute() ? dir : (project->getProjectPath() / dir).lexically_normal());
     }
     return roots;

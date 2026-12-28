@@ -48,7 +48,7 @@ namespace {
 
     // the file an entry reads its code from (the Lua file, the C++ source), to tell two entries apart
     fs::path attachedScriptFile(Project* project, const ScriptEntry& entry) {
-        return project->scriptSourceFile(entry);
+        return project->scripts().scriptSourceFile(entry);
     }
 
     // the class a C++ script class derives, "" when not found
@@ -162,7 +162,7 @@ bool ScriptAttach::attach(Project* project, SceneProject* sceneProject, const st
         size_t position = scripts.size();
         if (index >= 0 && static_cast<size_t>(index) < scripts.size()) position = static_cast<size_t>(index);
         scripts.insert(scripts.begin() + static_cast<std::ptrdiff_t>(position), entry);
-        project->updateScriptProperties(sceneProject, entity, scripts);
+        project->scripts().updateScriptProperties(sceneProject, entity, scripts);
 
         if (!component) {
             multi->addCommand(std::make_unique<AddComponentCmd>(project, sceneProject->id, entity, ComponentType::ScriptComponent));

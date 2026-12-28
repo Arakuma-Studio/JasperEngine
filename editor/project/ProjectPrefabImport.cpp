@@ -929,7 +929,7 @@ bool editor::Project::Impl::readPrefabFile(const std::filesystem::path& filepath
         // not an edit of the prefab, written with its next save
         {
             ScriptPropertyCache scriptCache;
-            facade().updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", &scriptCache);
+            facade().scripts().updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", &scriptCache);
         }
         // its linked .material files as they are now, not the copies the file embeds (S98 REQ-29),
         // unless the file is older than that and keeps its copies

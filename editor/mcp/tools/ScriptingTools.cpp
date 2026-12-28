@@ -20,6 +20,7 @@
 #include "util/NumericExpression.h"
 #include "util/ScriptReloadService.h"
 #include "util/ScriptStatus.h"
+#include "project/ProjectScripts.h"
 
 #include <cmath>
 
@@ -71,7 +72,7 @@ void reloadScriptsTool(const CallPtr& call) {
             }
             notes.push_back("C++ scripts are not reloaded during Play (Preferences > Scripting > Reload C++ Scripts During Play is off).");
         }
-        const bool cppNow = cpp && ScriptReloadService::cppReloadEnabled() && project->hasCppPlayLibrary();
+        const bool cppNow = cpp && ScriptReloadService::cppReloadEnabled() && project->scripts().hasCppPlayLibrary();
         reloads.requestReload(paths, lua, cppNow);
         cppStarted = cppNow;
     } else {

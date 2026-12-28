@@ -34,6 +34,7 @@
 #include "util/CameraTextureLink.h"
 #include "project/PrefabImportTemplates.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <chrono>
@@ -375,7 +376,7 @@ namespace {
             Parts passed;
             addCooked("", passed);
             removeCooked();
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             Parts built;
             addCooked("", built);
             size_t prefabs = 0;
@@ -429,7 +430,7 @@ namespace {
             runPass();
             addCooked("pass", parts);
             removeCooked();
-            project->prepareScriptBuild();
+            project->scripts().prepareScriptBuild();
             addCooked("script build", parts);
             jasperengine::editor::test::closeProject(*project);
             project.reset();
@@ -591,7 +592,7 @@ TEST_F(PrefabImportTemplatesTest, TheCookPassMakesAPrefabsGameObjectsReadyOverSe
     addCooked("", passed);
     ASSERT_TRUE(passed.count(" scenes/" + std::to_string(sceneId) + ".jscn"));
     removeCooked();
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     Parts built;
     addCooked("", built);
     EXPECT_TRUE(built == passed) << "the same files as the script build's cook";
@@ -649,7 +650,7 @@ TEST_F(PrefabImportTemplatesTest, ClosedScenesWithAHolderEachCookAsTheScriptBuil
     Parts passed;
     addCooked("", passed);
     removeCooked();
-    project->prepareScriptBuild();
+    project->scripts().prepareScriptBuild();
     Parts built;
     addCooked("", built);
     ASSERT_GE(built.size(), 4u);

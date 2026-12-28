@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectUtils.h"
+#include "project/ProjectScripts.h"
 
 #include <map>
 #include <mutex>
@@ -53,7 +54,7 @@ void ScriptFieldInfo::record(const fs::path& file, const std::vector<ScriptPrope
 ScriptPropertyAttributes ScriptFieldInfo::attributes(Project* project, const ScriptEntry& entry, const std::string& property) {
     ScriptPropertyAttributes out;
     if (!project || entry.type != ScriptType::LUA) return out;
-    const fs::path file = project->scriptPropertyFile(entry);
+    const fs::path file = project->scripts().scriptPropertyFile(entry);
     if (file.empty()) return out;
     bool known = false;
     if (storedAttributes(file, property, known, out) || known) return out;

@@ -81,6 +81,7 @@
 #include "component/PoseAnimatorComponent.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectScripts.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -1737,7 +1738,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                 std::vector<ScriptEntry> newScripts = sc.scripts;
                 if (scriptIdx < newScripts.size()) {
                     newScripts.erase(newScripts.begin() + scriptIdx);
-                    project->updateScriptProperties(sceneProject, entity, newScripts);
+                    project->scripts().updateScriptProperties(sceneProject, entity, newScripts);
                     cmd = new PropertyCmd<std::vector<ScriptEntry>>(project, sceneProject->id, entity, ComponentType::ScriptComponent, "scripts", newScripts);
                     CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
                 }
@@ -1759,7 +1760,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                     if (scriptIdx < newScripts.size() && scriptIdx > 0) {
                         std::swap(newScripts[scriptIdx], newScripts[scriptIdx - 1]);
 
-                        project->updateScriptProperties(sceneProject, entity, newScripts);
+                        project->scripts().updateScriptProperties(sceneProject, entity, newScripts);
 
                         cmd = new PropertyCmd<std::vector<ScriptEntry>>(project, sceneProject->id, entity, ComponentType::ScriptComponent, "scripts", newScripts);
                         CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -1776,7 +1777,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                     if (scriptIdx < newScripts.size() - 1) {
                         std::swap(newScripts[scriptIdx], newScripts[scriptIdx + 1]);
 
-                        project->updateScriptProperties(sceneProject, entity, newScripts);
+                        project->scripts().updateScriptProperties(sceneProject, entity, newScripts);
 
                         cmd = new PropertyCmd<std::vector<ScriptEntry>>(project, sceneProject->id, entity, ComponentType::ScriptComponent, "scripts", newScripts);
                         CommandHandle::get(project->getSelectedSceneId())->addCommand(cmd);
@@ -2125,7 +2126,7 @@ void editor::InspectorWindow::drawScriptComponent(ComponentType cpType, ScenePro
                             const ScriptEntry& updated = newScripts[scriptIdx];
                             bool hasAnyPath = !updated.path.empty() || !updated.headerPath.empty();
                             if (hasAnyPath) {
-                                project->updateScriptProperties(sceneProject, entity, newScripts);
+                                project->scripts().updateScriptProperties(sceneProject, entity, newScripts);
                             }
 
                             cmd = new PropertyCmd<std::vector<ScriptEntry>>(project, sceneProject->id, entity, ComponentType::ScriptComponent, "scripts", newScripts);

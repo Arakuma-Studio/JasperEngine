@@ -9,7 +9,7 @@
 
 namespace jasperengine::editor{
 
-    std::vector<SceneScriptSource> Project::getBuildCppScripts() const { return impl->collectAllSceneCppScripts(); }
+    std::vector<SceneScriptSource> ProjectScripts::getBuildCppScripts() const { return impl->collectAllSceneCppScripts(); }
     bool Project::isSettingsSnapshot() const { return impl->settingsSnapshot; }
     const std::string& Project::getLibName() const { return impl->libName; }
     void ProjectSettings::setDefaultPalette(const std::filesystem::path& palette) { impl->defaultPalette = palette; }
@@ -91,8 +91,8 @@ namespace jasperengine::editor{
     const vfxedit::VfxQaSettings& ProjectSettings::getVfxQaSettings() const { return impl->vfxQa; }
     void ProjectSettings::setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { impl->vfxQa = settings; }
     float ProjectSettings::getVfxReduceFlashing() const { return impl->vfxReduceFlashing; }
-    ScriptBreakpoints& Project::getScriptBreakpoints() { return *impl->scriptBreakpoints; }
-    const ScriptBreakpoints& Project::getScriptBreakpoints() const { return *impl->scriptBreakpoints; }
+    ScriptBreakpoints& ProjectScripts::getScriptBreakpoints() { return *impl->scriptBreakpoints; }
+    const ScriptBreakpoints& ProjectScripts::getScriptBreakpoints() const { return *impl->scriptBreakpoints; }
     const TitleArtProjectSettings& ProjectSettings::getTitleArtSettings() const { return impl->titleArtSettings; }
     void ProjectSettings::setTitleArtSettings(const TitleArtProjectSettings& settings) { impl->titleArtSettings = settings; }
     uint64_t ProjectSettings::getTerrainEditorSettingsGeneration() const { return impl->terrainEditorSettingsGeneration; }
@@ -124,9 +124,9 @@ namespace jasperengine::editor{
     bool ProjectPrefabs::isPrefabAutoSave() const { return impl->prefabAutoSave; }
     void ProjectPrefabs::setPrefabAutoSave(bool autoSave) { impl->prefabAutoSave = autoSave; }
     PrefabContextVisibility ProjectPrefabs::getPrefabContextVisibility() const { return impl->prefabContextVisibility; }
-    bool Project::hasCppPlayLibrary() const { return impl->conector.isLibraryConnected(); }
-    void Project::cancelCppReload() { if (impl->cppReload.running) impl->generator.cancelBuild(); }
-    size_t Project::getClosedSceneScriptReads() const { return impl->closedSceneScriptReads; }
+    bool ProjectScripts::hasCppPlayLibrary() const { return impl->conector.isLibraryConnected(); }
+    void ProjectScripts::cancelCppReload() { if (impl->cppReload.running) impl->generator.cancelBuild(); }
+    size_t ProjectScripts::getClosedSceneScriptReads() const { return impl->closedSceneScriptReads; }
     const PlaySaveReport& Project::getPlaySaveReport() const { return impl->playSaveReport; }
     ProjectModels& Project::models() { return impl->models; }
     const ProjectModels& Project::models() const { return impl->models; }
@@ -144,5 +144,9 @@ namespace jasperengine::editor{
     const ProjectCook& Project::cook() const { return impl->cook; }
     Project& ProjectCook::facade() { return impl->facade(); }
     const Project& ProjectCook::facade() const { return impl->facade(); }
+    ProjectScripts& Project::scripts() { return impl->scripts; }
+    const ProjectScripts& Project::scripts() const { return impl->scripts; }
+    Project& ProjectScripts::facade() { return impl->facade(); }
+    const Project& ProjectScripts::facade() const { return impl->facade(); }
 
 }

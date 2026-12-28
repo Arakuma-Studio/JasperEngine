@@ -34,6 +34,7 @@
 #include "util/EntityClipboard.h"
 #include "util/Util.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectScripts.h"
 
 #include <filesystem>
 #include <fstream>
@@ -113,7 +114,7 @@ namespace {
             entry.path = "patrol.lua";
             entry.className = "patrol";
             std::vector<ScriptEntry> scripts = {entry};
-            project->updateScriptProperties(sceneProject(), entity, scripts);
+            project->scripts().updateScriptProperties(sceneProject(), entity, scripts);
             ScriptComponent component;
             component.scripts = scripts;
             scene()->addComponent<ScriptComponent>(entity, component);

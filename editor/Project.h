@@ -137,6 +137,7 @@ namespace jasperengine::editor{
     class ProjectPrefabs;
     class ProjectSettings;
     class ProjectCook;
+    class ProjectScripts;
     struct LocalBuildSettings;
 
     // project/ProjectSettingsTypes.h and project/PrefabRecords.h
@@ -321,6 +322,7 @@ namespace jasperengine::editor{
         friend class ModuleUsageDetector;
         friend class ScriptAttach;
         friend class ModelUsageIndex;
+        friend class ProjectScripts;
         friend class ProjectCook;
         friend class ProjectSettings;
         friend class ProjectPrefabs;
@@ -336,6 +338,10 @@ namespace jasperengine::editor{
         explicit Project(SettingsSnapshotTag);
 
     public:
+        // C++ and Lua scripts (editor/project/ProjectScripts.h): a new one goes there, not here
+        ProjectScripts& scripts();
+        const ProjectScripts& scripts() const;
+
         // Cooked scenes, generated sources and what an export prepares (editor/project/ProjectCook.h): a new one goes there, not here
         ProjectCook& cook();
         const ProjectCook& cook() const;
@@ -365,17 +371,6 @@ namespace jasperengine::editor{
         // cleared when it (or its folder) is deleted; the file commands call these (T2b)
         void remapInspectedAsset(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
         void cleanupInspectedAsset(const std::filesystem::path& deletedPath);
-
-        // The C++ scripts the build compiles: every scene's and the build prefabs'
-        std::vector<SceneScriptSource> getBuildCppScripts() const;
-        // the C++ scripts a loaded scene's Script components name, into its list
-        void updateSceneCppScripts(SceneProject* sceneProject);
-        // Writes what a C++ build of the scripts needs (scene and prefab sources, the generated
-        // CMakeLists.txt), as Play does before it builds, without playing: the C++ script lists
-        // of the loaded scenes are collected again first. An open scene is cooked again only when
-        // something its cook reads changed. Returns the scripts the build compiles.
-        // Main thread, not while playing (MCP compile_scripts).
-        std::vector<SceneScriptSource> prepareScriptBuild();
 
         static constexpr bool defaultRuntimeShadersEnabled = true;
 
@@ -478,11 +473,6 @@ namespace jasperengine::editor{
         // Scans the project's assets (S04): every asset gets its GUID before anything references it
         void openAssetDatabase();
 
-        // What the Play library and the exports compile: settings().getScriptDirs() plus plugins/native/cpp
-        // (the C++ native plugins) when that folder exists
-        std::vector<std::filesystem::path> getBuildScriptDirs() const;
-        // plugins/native/cpp has C++ sources (the Play library is built for them)
-        bool hasNativeCppPlugins() const;
         // The engine API sync leaves out SDK bundles (.framework, .xcframework, .bundle): their
         // headers are no engine API
         static bool isEngineApiSkippedDir(const std::filesystem::path& dir);
@@ -654,11 +644,6 @@ namespace jasperengine::editor{
         void beginPlayAudioCapture(const SceneProject* mainSceneProject);
         void endPlayAudioCapture();
         void releasePlayAudioDriver();
-
-        // The user's Lua breakpoints (docs/specs/script-debugging.md R27): per user, kept in the
-        // workspace file, handed to the engine on every change (ScriptBreakpoints::apply)
-        ScriptBreakpoints& getScriptBreakpoints();
-        const ScriptBreakpoints& getScriptBreakpoints() const;
 
         // the engine as Play starts: the log buffer and stack traces, the development build
         // flag, DebugOverlay::configure (development mode: on in the editor's Play)
@@ -1151,26 +1136,6 @@ namespace jasperengine::editor{
         bool hasSceneUnsavedChanges(uint32_t sceneId) const;
         bool hasScenesUnsavedChanges() const;
 
-        // the declared properties of every script in the scene, from the saved files (one cache
-        // for the pass when none is given)
-        void updateAllScriptsProperties(uint32_t sceneId, ScriptPropertyCache* cache = nullptr, bool markModified = true);
-        // Returns true when a script property definition changed. inMemoryContent: the code being
-        // edited of the file at inMemoryPath. cache: shared by the calls of one pass. markModified
-        // false: the lists only follow the script files (written with the next save, as a load does)
-        // A value that held its property's old default takes the new one (logged: by the cache's
-        // pass when one is given, else at once)
-        bool updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent = "",
-                                    const std::string& inMemoryPath = "", ScriptPropertyCache* cache = nullptr, bool markModified = true);
-        // Every script of a registry (a prefab asset's) refreshed the same way; owner names it in the log
-        bool updateRegistryScriptProperties(EntityRegistry* registry, const std::string& owner, ScriptPropertyCache* cache);
-        // Where a script entry's properties come from (absolute, normalised): the Lua file, or the
-        // C++ header; empty when it names none
-        std::filesystem::path scriptPropertyFile(const ScriptEntry& entry) const;
-        // the C++ source of an entry (the Lua file of a Lua one), absolute and normalised
-        std::filesystem::path scriptSourceFile(const ScriptEntry& entry) const;
-        // entry reads its properties from, or runs, the file at `absolute`
-        bool scriptEntryUsesFile(const ScriptEntry& entry, const std::filesystem::path& absolute) const;
-
         static std::vector<Entity> getTopLevelEntities(const EntityRegistry* registry, const std::vector<Entity>& orderedEntities);
         // Remaps every entity reference across a set of entities. References to a mapped
         // member are translated. By default references outside the map are cleared so raw
@@ -1305,18 +1270,6 @@ namespace jasperengine::editor{
         // prefab bookkeeping) back, what Play created destroyed; false without a snapshot
         bool restorePlaySnapshot(SceneProject* sceneProject);
 
-        // ---- C++ scripts reloaded during Play (S23 R10-R13; ScriptReloadService drives it)
-        // Play loaded a C++ script library
-        bool hasCppPlayLibrary() const;
-        // Starts the rebuild of the scripts (the old library keeps running); false and why
-        // when it cannot (no library, the generation cap, a build already running)
-        bool startCppReload(const std::vector<std::filesystem::path>& changed, std::chrono::steady_clock::time_point firstSeen, std::string& error);
-        // Every frame while it builds, at the frame boundary: the new library is checked,
-        // loaded next to the old one and swapped in once the build ends
-        void updateCppReload();
-        // Cancel Build: the reload's build stops (the old library keeps running)
-        void cancelCppReload();
-
         bool isAnyScenePlaying() const;
         bool isPlaySessionActive() const;
         // The Scenes the active Play session runs (its main scene and the copies of the scenes
@@ -1329,17 +1282,6 @@ namespace jasperengine::editor{
         // Play mode is starting (its scene LOADING): the startup compiles shaders and C++
         // scripts from the scenes as they were when it read them
         bool isPlayStarting() const;
-
-        // A closed scene's C++ scripts (Play builds them: SceneManager can load the scene while
-        // playing), read from its file once per version of it (its write time): a scene without
-        // any, as in a Lua-only project, would otherwise be decoded again on every Play. True if
-        // it read the file now.
-        bool collectClosedSceneCppScripts(SceneProject& sceneProject);
-        // The C++ script list the scene file's header has (what it had when saved), as a closed
-        // scene gets at project load; forgets collectClosedSceneCppScripts' read of it
-        void readSceneFileCppScripts(SceneProject& sceneProject);
-        // How many times that read a scene file (tests)
-        size_t getClosedSceneScriptReads() const;
 
         // saveFor: an MCP client's key (McpUndo::callClient): Play saves only the open modified
         // scenes that client alone changed (CommandHistory::changedSinceSave) and plays the others
