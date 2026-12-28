@@ -15,6 +15,7 @@
 #include "subsystem/MeshSystem.h"
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -122,7 +123,7 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
         row.issues = issues(row);
         return row;
     }
-    const fs::path read = FbxImporter::isFbxFile(absolute) ? project.getImportedModelPath(absolute) : absolute;
+    const fs::path read = FbxImporter::isFbxFile(absolute) ? project.models().getImportedModelPath(absolute) : absolute;
     row.headerRead = readModelHeader(read, row.header, row.headerError);
     if (read != absolute)
         row.importWarnings = FbxImporter::getImportWarnings(read);
@@ -130,9 +131,9 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
     row.storedRead = modelSettingsOf(project, assetPath, row.stored, &error);
     if (!row.storedRead)
         row.headerError = "its import settings cannot be read: " + error;
-    row.resolved = row.stored.resolve(family, project.getModelSettings());
-    row.materialCreationMode = row.stored.materialCreationMode.value_or(project.getModelSettings().materialCreationMode);
-    row.collapseSingleRoot = row.stored.collapseSingleRoot.value_or(project.getModelSettings().collapseSingleRoot);
+    row.resolved = row.stored.resolve(family, project.models().getModelSettings());
+    row.materialCreationMode = row.stored.materialCreationMode.value_or(project.models().getModelSettings().materialCreationMode);
+    row.collapseSingleRoot = row.stored.collapseSingleRoot.value_or(project.models().getModelSettings().collapseSingleRoot);
     if (cooked){
         row.hasState = true;
         row.state = *cooked;
@@ -142,7 +143,7 @@ ModelAuditRow ModelAudit::row(Project& project, const std::string& assetPath, Mo
     ModelUsageIndex& usage = ModelUsageIndex::get();
     row.usage = usage.usageOf(assetPath);
     const bool baked = row.hasState && row.state.status == ModelCookStatus::Cooked && row.state.record.lodPrimitives > 0;
-    row.readWrite = usage.decideReadWrite(assetPath, row.resolved.readWrite, project.getModelSettings().scriptMeshData, row.header.skinned, baked);
+    row.readWrite = usage.decideReadWrite(assetPath, row.resolved.readWrite, project.models().getModelSettings().scriptMeshData, row.header.skinned, baked);
     if (row.hasState && (row.state.status == ModelCookStatus::Cooked || row.state.status == ModelCookStatus::Failed))
         row.diagnostics = row.state.record.diagnostics;
     // the last load's, unless the cook's record has the finding: their messages name the file by
@@ -163,7 +164,7 @@ ModelCheckRun ModelAudit::check(Project& project, std::vector<std::string> asset
                                 const std::function<void(const std::string&)>& say){
     ModelCheckRun run;
     ModelCookCache cache;
-    cache.open(project.getProjectInternalPath() / "cache" / "models" / "v1", (uint64_t)std::max(project.getModelSettings().cacheSizeMB, 64) << 20);
+    cache.open(project.getProjectInternalPath() / "cache" / "models" / "v1", (uint64_t)std::max(project.models().getModelSettings().cacheSizeMB, 64) << 20);
     ModelUsageIndex::get().refresh(project);
     if (assetPaths.empty())
         assetPaths = projectModelSources(project, true);
@@ -469,7 +470,7 @@ Json ModelAudit::toJson(const ModelAuditRow& row, bool details){
 
 Json ModelAudit::cookSummaryJson(Project& project, const std::string& assetPath){
     const fs::path absolute = (project.getAssetsPath() / FileUtils::pathFromUtf8(assetPath)).lexically_normal();
-    const fs::path read = FbxImporter::isFbxFile(absolute) ? project.getImportedModelPath(absolute) : absolute;
+    const fs::path read = FbxImporter::isFbxFile(absolute) ? project.models().getImportedModelPath(absolute) : absolute;
     ModelHeader header;
     std::string error;
     Json out = Json::object();

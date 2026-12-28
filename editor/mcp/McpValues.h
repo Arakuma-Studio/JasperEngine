@@ -261,7 +261,7 @@ namespace jasperengine::editor::mcp {
         // metres, before the Transform's scale}, laid out first; null for any other GameObject
         static Json textMeshSizeJson(Scene* scene, Entity entity);
         // A Model GameObject whose meshes are being built: its load is in flight, or its file's
-        // import is queued, converting or waiting for the scenes' reload (Project::isModelReloadPending)
+        // import is queued, converting or waiting for the scenes' reload (ProjectModels::isModelReloadPending)
         static bool isModelLoading(Project* project, uint32_t sceneId, Entity entity);
 
         // A Canvas Scaler as {mode, scale_factor, reference, match_mode, match, physical_unit,

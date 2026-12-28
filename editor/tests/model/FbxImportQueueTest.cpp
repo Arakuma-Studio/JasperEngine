@@ -84,7 +84,7 @@ TEST(FbxImportQueue, AQueuedFileIsPendingUntilConverted) {
     EXPECT_EQ(importer.count(a), 1);
 }
 
-// #1138's follow-up: the open scenes' models are checked every second (Project::refreshFbxImports).
+// #1138's follow-up: the open scenes' models are checked every second (ProjectModels::refreshFbxImports).
 // A check is no import: while it finds the file current it is not pending (get_model_info.loading
 // said true for a frame each second); once it finds a change it is, before the conversion starts;
 // a request is pending at once, also for a file a check holds.

@@ -270,7 +270,7 @@ TEST(ProjectPrefabMaterials, AnOlderPrefabKeepsItsEmbeddedCopies) {
         asset = project.loadPrefabAsset(PREFAB);
         ASSERT_NE(asset, nullptr) << when;
         // a change of the .material reaches no copy of it
-        project.reapplyLinkedMaterialFiles();
+        project.models().reapplyLinkedMaterialFiles();
         EXPECT_EQ(meshColor(asset->registry.get(), asset->registryEntities), RED) << when << ": after the files are read again";
         const auto baked = project.bakePrefabsForExport();
         const auto found = baked.find(fs::path(PREFAB));
@@ -428,7 +428,7 @@ TEST(ProjectPrefabMaterials, ReadingTheFilesAgainChangesNoMatchingCopy) {
     }
     SceneProject* scene = project->getScene(sceneId);
     ASSERT_NE(scene->scene, nullptr);
-    ASSERT_FALSE(project->getLinkedMaterialFiles().empty()) << "the fixture links .material files";
+    ASSERT_FALSE(project->models().getLinkedMaterialFiles().empty()) << "the fixture links .material files";
     scene->isModified = false;
     std::vector<Material> before;
     for (Entity entity : scene->entities) {
@@ -436,7 +436,7 @@ TEST(ProjectPrefabMaterials, ReadingTheFilesAgainChangesNoMatchingCopy) {
             for (unsigned int i = 0; i < mesh->numSubmeshes; i++) before.push_back(mesh->submeshes[i].material);
         }
     }
-    project->reapplyLinkedMaterialFiles();
+    project->models().reapplyLinkedMaterialFiles();
     EXPECT_FALSE(scene->isModified) << "files holding what the copies hold change nothing";
     std::vector<Material> after;
     for (Entity entity : scene->entities) {
@@ -561,7 +561,7 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
             EXPECT_EQ(materialOf(scene, sheet).baseColorTexture.getMinFilter(), TextureFilter::NEAREST) << when;
             EXPECT_EQ(materialOf(scene, body).baseColorFactor, RED) << when << ": the rest is the file's";
             EXPECT_EQ(materialOf(scene, body).name.path, SHARED) << when;
-            EXPECT_TRUE(project->isMaterialFileLinked(sceneId, body, 0)) << when;
+            EXPECT_TRUE(project->models().isMaterialFileLinked(sceneId, body, 0)) << when;
         };
         expectLinked("linked");
 
@@ -569,13 +569,13 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
         for (int i = 0; i < 6; i++) ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
         EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << "undone";
         EXPECT_TRUE(materialOf(scene, body).name.empty()) << "undone";
-        EXPECT_FALSE(project->isMaterialFileLinked(sceneId, body, 0)) << "undone";
+        EXPECT_FALSE(project->models().isMaterialFileLinked(sceneId, body, 0)) << "undone";
         for (int i = 0; i < 6; i++) ASSERT_TRUE(CommandHandle::get(sceneId)->redo());
         expectLinked("redone");
 
         // the file turns blue and is read again (its hot reload, Stop): the colour follows, the textures stay
         writeSharedMaterial(root, BLUE);
-        project->reapplyLinkedMaterialFiles();
+        project->models().reapplyLinkedMaterialFiles();
         EXPECT_EQ(materialOf(scene, body).baseColorFactor, BLUE) << "read again";
         EXPECT_EQ(materialOf(scene, cube).baseColorFactor, BLUE) << "read again";
         EXPECT_EQ(materialOf(scene, body).baseColorTexture.getPath(), "textures/body.png") << "read again";

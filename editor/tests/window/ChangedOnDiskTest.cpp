@@ -45,6 +45,7 @@
 #include "window/dialog/BuildProfilesPane.h"
 
 #include "imgui.h"
+#include "project/ProjectModels.h"
 
 #include <chrono>
 #include <filesystem>
@@ -98,7 +99,7 @@ namespace jasperengine::editor {
             InspectorWindow::MaterialAssetView& view = *window.materialAsset;
             Material& edited = view.host.scene->getComponent<MeshComponent>(view.entity).submeshes[0].material;
             edited.metallicFactor = metallic;
-            window.project->applyLinkedMaterialFile(view.inFile.name, edited, false);
+            window.project->models().applyLinkedMaterialFile(view.inFile.name, edited, false);
             window.writeMaterialAsset();
         }
 
@@ -450,7 +451,7 @@ namespace {
             Access::pauseThumbnails();
             file = asset("stone.material");
             material.name = "assets/stone.material";
-            ASSERT_EQ(project->writeMaterialFile("assets/stone.material", material), SaveResult::Saved);
+            ASSERT_EQ(project->models().writeMaterialFile("assets/stone.material", material), SaveResult::Saved);
             project->createNewScene("Stones", SceneType::SCENE_3D);
             scene = project->getScene(project->getSelectedSceneId());
             ASSERT_TRUE(scene && scene->scene);
@@ -460,7 +461,7 @@ namespace {
             MeshComponent& mesh = scene->scene->getComponent<MeshComponent>(entity);
             mesh.numSubmeshes = 1;
             mesh.submeshes[0].material = material;
-            project->linkMaterialFile(scene->id, entity, 0, "assets/stone.material");
+            project->models().linkMaterialFile(scene->id, entity, 0, "assets/stone.material");
             window = std::make_unique<InspectorWindow>(project.get());
         }
 
@@ -475,7 +476,7 @@ namespace {
         Material& shown() { return shown(entity); }
         void edit(Entity mesh, float metallic) {
             // (the Inspector draws the material's row before anybody edits it)
-            EXPECT_TRUE(project->isMaterialFileLinked(scene->id, mesh, 0));
+            EXPECT_TRUE(project->models().isMaterialFileLinked(scene->id, mesh, 0));
             shown(mesh).metallicFactor = metallic;
             Access::materialEdited(*window, scene->id, mesh, project->normalizeToProjectRelative(file).generic_string());
         }
@@ -489,7 +490,7 @@ namespace {
         std::string theyWrite(float roughness) {
             Material theirs = material;
             theirs.roughnessFactor = roughness;
-            const std::string text = project->materialFileText(file, theirs);
+            const std::string text = project->models().materialFileText(file, theirs);
             dir.write(file, text);
             return text;
         }
@@ -554,7 +555,7 @@ TEST_F(LinkedMaterialOnDisk, ACopyFollowsTheFile) {
     const Entity copy = duplicated();
     ASSERT_NE(copy, NULL_ENTITY);
     theyWrite(0.125f);
-    project->reapplyLinkedMaterialFiles();
+    project->models().reapplyLinkedMaterialFiles();
     EXPECT_FLOAT_EQ(shown().roughnessFactor, 0.125f);
     EXPECT_FLOAT_EQ(shown(copy).roughnessFactor, 0.125f);
 
@@ -563,9 +564,9 @@ TEST_F(LinkedMaterialOnDisk, ACopyFollowsTheFile) {
     UnlinkMaterialCmd unlink(project.get(), scene->id, ComponentType::MeshComponent, "submeshes[0].material", 0, {entity, copy});
     ASSERT_TRUE(unlink.execute());
     theyWrite(0.5f);
-    project->reapplyLinkedMaterialFiles();
+    project->models().reapplyLinkedMaterialFiles();
     EXPECT_FLOAT_EQ(shown(copy).roughnessFactor, 0.125f) << "unlinked";
-    EXPECT_FALSE(project->isMaterialFileLinked(scene->id, copy, 0));
+    EXPECT_FALSE(project->models().isMaterialFileLinked(scene->id, copy, 0));
     EXPECT_FLOAT_EQ(shown(last).roughnessFactor, 0.5f);
 }
 
@@ -588,7 +589,7 @@ TEST_F(LinkedMaterialOnDisk, AnEditAfterAnUndoneDeleteStaysOffTheirs) {
     DeleteEntityCmd remove(project.get(), scene->id, std::vector<Entity>{entity});
     ASSERT_TRUE(remove.execute());
     const std::string theirs = theyWrite(0.125f);
-    project->reapplyLinkedMaterialFiles();
+    project->models().reapplyLinkedMaterialFiles();
     remove.undo();
     edit(0.25f);
     Access::flush(*window, scene->id);
@@ -637,7 +638,7 @@ namespace {
             ASSERT_EQ(dir.read(file).find("guid:"), std::string::npos) << "it waits";
             shown() = Stream::decodeMaterial(DocumentFiles::read(file, DocumentKind::Material).root);
             shown().name = relative;
-            project->linkMaterialFile(scene->id, entity, 0, relative);
+            project->models().linkMaterialFile(scene->id, entity, 0, relative);
         }
         void getsItsGuid() {
             now += AssetDatabase::SETTLE_TIME;

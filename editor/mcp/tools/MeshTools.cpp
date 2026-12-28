@@ -32,6 +32,7 @@
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -190,7 +191,7 @@ bool settingsEditArg(const CallPtr& call, const Json& settings, const Json& rese
 bool fbxReloadsPending(Project* project, const std::vector<fs::path>& files) {
     if (!HotReloadService::get().idleFor(files)) return true;
     for (const fs::path& file : files)
-        if (project->isModelImportPending(file)) return true;
+        if (project->models().isModelImportPending(file)) return true;
     for (SceneProject* sp : project->getScenesAndPrefabStages()) {
         if (!sp->scene || !sp->scene->isComponentRegistered<ModelComponent>()) continue;
         auto models = sp->scene->getComponentArray<ModelComponent>();
@@ -710,7 +711,7 @@ void checkRenderBudgetsTool(const CallPtr& call) {
             call->fail(error);
             return;
         }
-        RenderBudget budget = project->getModelSettings().renderBudgets[(size_t)family];
+        RenderBudget budget = project->models().getModelSettings().renderBudgets[(size_t)family];
         const std::string platformName = modelFamilyName(family);
         // phones (and the web, which phones open too) get a starting budget when the project sets
         // none: a mid-range phone's draws and triangles a frame

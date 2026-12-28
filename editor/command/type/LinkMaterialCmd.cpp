@@ -5,6 +5,7 @@
 #include "DocumentFile.h"
 
 #include "subsystem/MeshSystem.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine;
 
@@ -28,8 +29,8 @@ editor::LinkMaterialCmd::LinkMaterialCmd(Project* project, uint32_t sceneId, Ent
     }
 
     // Save current linked file path (if any)
-    oldLinkedFilePath = project->getMaterialFilePath(sceneId, entity, submeshIndex);
-    if (!oldLinkedFilePath.empty()) oldVersion = project->getMaterialFileVersion(sceneId, entity, submeshIndex, oldLinkedFilePath);
+    oldLinkedFilePath = project->models().getMaterialFilePath(sceneId, entity, submeshIndex);
+    if (!oldLinkedFilePath.empty()) oldVersion = project->models().getMaterialFileVersion(sceneId, entity, submeshIndex, oldLinkedFilePath);
     if (!this->newMaterial.name.empty()) newVersion = DocumentFiles::fileSha1(project->getProjectPath() / this->newMaterial.name.path);
 }
 
@@ -64,7 +65,7 @@ bool editor::LinkMaterialCmd::execute(){
 
     // Link the new material file
     if (!newMaterial.name.empty()) {
-        project->linkMaterialFile(sceneId, entity, submeshIndex, newMaterial.name, newVersion);
+        project->models().linkMaterialFile(sceneId, entity, submeshIndex, newMaterial.name, newVersion);
     }
 
     sceneProject->isModified = true;
@@ -83,7 +84,7 @@ void editor::LinkMaterialCmd::undo(){
     }
 
     // Unlink the current material file
-    project->unlinkMaterialFile(sceneId, entity, submeshIndex);
+    project->models().unlinkMaterialFile(sceneId, entity, submeshIndex);
 
     // Restore old material value
     PropertyData prop = Catalog::getProperty(sceneProject->scene, entity, componentType, propertyName);
@@ -101,7 +102,7 @@ void editor::LinkMaterialCmd::undo(){
 
     // Re-link old file if there was one
     if (!oldLinkedFilePath.empty()) {
-        project->linkMaterialFile(sceneId, entity, submeshIndex, oldLinkedFilePath, oldVersion);
+        project->models().linkMaterialFile(sceneId, entity, submeshIndex, oldLinkedFilePath, oldVersion);
     }
 
     sceneProject->isModified = wasModified;

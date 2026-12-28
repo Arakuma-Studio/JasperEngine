@@ -71,6 +71,7 @@
 #include "procmat/ProcMatQaSettings.h"
 #include "vfx/VfxQaSettings.h"
 #include "voxel/VoxelProjectSettings.h"
+#include "project/ProjectModels.h"
 
 #include <cmath>
 #include <algorithm>
@@ -2362,11 +2363,11 @@ std::vector<Setting> mcpSettingsTable() {
                 s.type = type;
                 s.description = description;
                 s.values = std::move(values);
-                s.get = [get](SettingsContext& ctx) { return get(ctx.project()->getModelSettings()); };
+                s.get = [get](SettingsContext& ctx) { return get(ctx.project()->models().getModelSettings()); };
                 s.set = [set](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
-                    ModelProjectSettings next = ctx.project()->getModelSettings();
+                    ModelProjectSettings next = ctx.project()->models().getModelSettings();
                     if (!set(next, value, error)) return false;
-                    if (apply) ctx.project()->setModelSettings(next);
+                    if (apply) ctx.project()->models().setModelSettings(next);
                     return true;
                 };
                 add(s);

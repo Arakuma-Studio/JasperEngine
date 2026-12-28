@@ -22,6 +22,7 @@
 #include "util/Sha256.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -546,7 +547,7 @@ bool jasperengine::editor::procmat::encodeBake(Project* project, const BakeWrite
     file.role = "material";
     file.absolute = materialFile;
     file.path = out.material;
-    file.bytes = project->materialFileText(materialFile, material);
+    file.bytes = project->models().materialFileText(materialFile, material);
     out.files.push_back(std::move(file));
     return true;
 }

@@ -29,6 +29,7 @@
 #include "support/PosixCompat.h"
 #include "support/EditorTestSupport.h"
 #include "util/FileUtils.h"
+#include "project/ProjectModels.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -336,13 +337,13 @@ TEST(SpriteNormalsApply, LinkedMaterialWarns) {
     const Entity hero = spriteNormalsApplySprite(sceneId, dir + "/hero.png");
     AssetRef& linked = spriteNormalsApplySceneOf(sceneId)->getComponent<MeshComponent>(hero).submeshes[0].material.name;
     linked = dir + "/hero.material";
-    spriteNormalsApplyProject()->linkMaterialFile(sceneId, hero, 0, dir + "/hero.material");
+    spriteNormalsApplyProject()->models().linkMaterialFile(sceneId, hero, 0, dir + "/hero.material");
     const sn::ApplyResult r = sn::applyToSprite(spriteNormalsApplyProject(), still(sceneId, hero, dir + "/hero_normal.png", dir + "/hero.png"));
     ASSERT_TRUE(r.ok) << r.error.message;
     ASSERT_EQ(r.warnings.size(), 1u);
     EXPECT_EQ(r.warnings[0].kind, "material_linked");
     EXPECT_EQ(r.warnings[0].message, "The sprite's material comes from " + dir + "/hero.material; the scene's copy changed, the file did not.");
-    spriteNormalsApplyProject()->unlinkMaterialFile(sceneId, hero, 0);
+    spriteNormalsApplyProject()->models().unlinkMaterialFile(sceneId, hero, 0);
     linked.clear();
 }
 

@@ -247,6 +247,7 @@
 #include "InspectorWindowHelpers.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine;
 
@@ -323,14 +324,14 @@ void editor::InspectorWindow::markMaterialDirty(unsigned int sceneId, Entity ent
             entry.timer = 0.0f;
             if (entry.relativePath != relativePath) {
                 entry.relativePath = relativePath;
-                entry.fileSha1 = project->getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath);
+                entry.fileSha1 = project->models().getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath);
             }
             return;
         }
     }
 
     dirtyMaterials.push_back({sceneId, entity, submeshIndex, relativePath, 0.0f,
-                              project->getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath)});
+                              project->models().getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath)});
 }
 
 void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry) {
@@ -356,12 +357,12 @@ void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry
             Out::warning("%s changed on disk during this edit: the edit was not written", absolutePath.filename().string().c_str());
             Material inFile = Stream::decodeMaterial(DocumentFiles::read(absolutePath, DocumentKind::Material).root);
             inFile.name = entry.relativePath;
-            project->linkMaterialFile(entry.sceneId, entry.entity, entry.submeshIndex, entry.relativePath);
-            project->applyLinkedMaterialFile(entry.relativePath, inFile);
+            project->models().linkMaterialFile(entry.sceneId, entry.entity, entry.submeshIndex, entry.relativePath);
+            project->models().applyLinkedMaterialFile(entry.relativePath, inFile);
             return;
         }
         std::string error;
-        const SaveResult saved = project->writeMaterialFile(entry.relativePath, material, DegradedSavePolicy::Refuse, &error);
+        const SaveResult saved = project->models().writeMaterialFile(entry.relativePath, material, DegradedSavePolicy::Refuse, &error);
         if (saved == SaveResult::RefusedDegraded) {
             // the editor's lossy-save modal decides (Save Anyway writes it)
             DegradedSaveRequest request;
@@ -375,7 +376,7 @@ void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry
             const std::filesystem::path relativePath = entry.relativePath;
             const Material copy = material;
             request.saveAnyway = [owner, relativePath, copy]() {
-                owner->writeMaterialFile(relativePath, copy, DegradedSavePolicy::SaveAnyway);
+                owner->models().writeMaterialFile(relativePath, copy, DegradedSavePolicy::SaveAnyway);
             };
             editor::getEditorHost().confirmDegradedSave(request);
         }
@@ -388,7 +389,7 @@ void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry
 
             // the other submeshes linked to the file follow through the hot reload (the
             // save is the editor's own write, delivered to it: S05 R10)
-            project->linkMaterialFile(entry.sceneId, entry.entity, entry.submeshIndex, entry.relativePath);
+            project->models().linkMaterialFile(entry.sceneId, entry.entity, entry.submeshIndex, entry.relativePath);
 
             if (ProjectWindow* projectWindow = Backend::getApp().getProjectWindow()) {
                 projectWindow->notifyResourceFileChanged(absolutePath);
@@ -2377,7 +2378,7 @@ bool editor::InspectorWindow::propertyRow(RowPropertyType type, ComponentType cp
         bool hasLinkedMaterial = false;
         if (sceneProject && hasMaterialSubmeshIndex) {
             for (Entity& entity : entities) {
-                if (project->isMaterialFileLinked(sceneProject->id, entity, materialSubmeshIndex)) {
+                if (project->models().isMaterialFileLinked(sceneProject->id, entity, materialSubmeshIndex)) {
                     hasLinkedMaterial = true;
                     break;
                 }

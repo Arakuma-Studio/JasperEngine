@@ -243,6 +243,7 @@
 #include "animation/AnimationClipAppHooks.h"
 #include "animation/AnimationClipController.h"
 #include "unity/UnityParticleImport.h"
+#include "project/ProjectModels.h"
 
 #include <filesystem>
 #include <cstdlib>
@@ -4504,13 +4505,13 @@ void editor::App::updateHubCreation() {
             vcs.lfs = true;   // S29 R21: a new project's binaries are LFS objects
             project.setVcsProjectSettings(vcs, false);
             // S77 R38: a new project places a model of many clips without an Animation entity per clip
-            ModelProjectSettings models = project.getModelSettings();
+            ModelProjectSettings models = project.models().getModelSettings();
             models.animationEntities = AnimationEntitiesMode::Auto;
             // S94 F44: and keeps every model's node hierarchy, as Unity's Preserve Hierarchy
             models.preserveHierarchyForNewModels = true;
             // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
             models.collapseSingleRoot = true;
-            project.setModelSettings(models);
+            project.models().setModelSettings(models);
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");
@@ -4884,7 +4885,7 @@ void editor::App::engineRender(){
     processMainThreadTasks();
     // upstream's FBX reimports: their own throttled check, hashing on a Background job
     // (not the hot reload's watcher yet)
-    project.refreshFbxImports();
+    project.models().refreshFbxImports();
     // scripts saved while a scene plays swap in here, at the frame boundary (no Lua runs now)
     ScriptStatus::get().update();
     ScriptReloadService::get().update();

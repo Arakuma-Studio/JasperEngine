@@ -42,6 +42,7 @@
 #include <thread>
 #include <utility>
 #include "util/FileUtils.h"
+#include "project/ProjectModels.h"
 
 namespace fs = std::filesystem;
 using nlohmann::json;
@@ -1319,7 +1320,7 @@ namespace jasperengine::editor::spritenormals {
             if (Project* project = editorProject()) {
                 for (SceneProject& sp : project->getScenes()) {
                     if (sp.scene != scene) continue;
-                    const std::string linked = project->getMaterialFilePath(sp.id, entity, submesh);
+                    const std::string linked = project->models().getMaterialFilePath(sp.id, entity, submesh);
                     if (!linked.empty()) {
                         add(warnings, "material_linked", "", "The sprite's material comes from " + linked + "; the scene's copy changed, the file did not.",
                             "Save the material from the Inspector to keep the map in " + linked + ".");

@@ -71,7 +71,7 @@
 
 namespace jasperengine::editor {
 
-    // the queue of the scenes' model reloads, which the editor's frames run (Project::refreshFbxImports)
+    // the queue of the scenes' model reloads, which the editor's frames run (ProjectModels::refreshFbxImports)
     struct ModelReloadTestAccess {
         static void queue(Project& project, const std::filesystem::path& fbx) { project.impl->queueModelReload(fbx); }
         static std::filesystem::path apply(Project& project) { return project.impl->applyModelReloads(true); }
@@ -873,16 +873,16 @@ TEST_F(HotReloadServiceTests, AQueuedModelReloadSaysLoadingUntilItRuns) {
     scene->scene->addComponent<Transform>(entity);
     scene->scene->addComponent<ModelComponent>(entity);
     scene->scene->getComponent<ModelComponent>(entity).filename = std::string("models/crate.fbx");
-    EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
+    EXPECT_FALSE(project.models().isModelReloadPending("models/crate.fbx"));
     EXPECT_FALSE(mcp::McpValues::isModelLoading(&project, scene->id, entity));
 
     ModelReloadTestAccess::queue(project, fbx);
-    EXPECT_TRUE(project.isModelReloadPending("models/crate.fbx")) << "the reload has not run";
+    EXPECT_TRUE(project.models().isModelReloadPending("models/crate.fbx")) << "the reload has not run";
     EXPECT_TRUE(mcp::McpValues::isModelLoading(&project, scene->id, entity)) << "get_model_info says loading";
 
     // nothing of it is loaded, so the reload has nothing to wait for and ends here
     EXPECT_TRUE(ModelReloadTestAccess::apply(project).empty());
-    EXPECT_FALSE(project.isModelReloadPending("models/crate.fbx"));
+    EXPECT_FALSE(project.models().isModelReloadPending("models/crate.fbx"));
     EXPECT_FALSE(mcp::McpValues::isModelLoading(&project, scene->id, entity));
     scene->scene->destroyEntity(entity);
 }
@@ -937,7 +937,7 @@ namespace {
         hotReloadServiceWriteText(fbx, text);
         hotReloadServiceWriteText(fs::path(fbx.string() + ".meta"), std::string("import:\n  modelImporter:\n    version: 1\n    collapseSingleRoot: ") +
                                                                     (collapse ? "true" : "false") + "\n");
-        const FbxImporter::Result result = FbxImporter::import(fbx, project.getImportedModelPath(fbx), project.getAssetsPath(), true);
+        const FbxImporter::Result result = FbxImporter::import(fbx, project.models().getImportedModelPath(fbx), project.getAssetsPath(), true);
         ASSERT_TRUE(result.success) << result.error;
     }
 
@@ -975,7 +975,7 @@ namespace {
 
     std::string joinedWarnings(Project& project) {
         std::string text;
-        for (const std::string& line : project.takeModelReloadWarnings()) text += line + "\n";
+        for (const std::string& line : project.models().takeModelReloadWarnings()) text += line + "\n";
         return text;
     }
 
@@ -992,7 +992,7 @@ TEST_F(HotReloadServiceTests, AnFbxThatDoesNotImportIsNotReloaded) {
     ASSERT_NE(sceneProject, nullptr);
     ASSERT_NE(sceneProject->scene, nullptr);
     const fs::path fbx = (project.getAssetsPath() / "models" / "broken.fbx").lexically_normal();
-    const fs::path glb = project.getImportedModelPath(fbx);
+    const fs::path glb = project.models().getImportedModelPath(fbx);
     importArcade(project, fbx, arcadeFbx({kArcades, kPlane}, "first"), false);
     const Entity model = createArcadeModel(project, sceneProject->id, fbx.generic_string(), false);
     ASSERT_TRUE(sceneProject->scene->getComponent<ModelComponent>(model).gltfModel);
@@ -1038,7 +1038,7 @@ TEST_F(HotReloadServiceTests, AReimportKeepsWhatTheSceneSetOnTheModelsParts) {
                                  Layout{"flat_collapsed", false, true}, Layout{"hierarchy_collapsed", true, true}}) {
         SCOPED_TRACE(layout.name);
         const fs::path fbx = (project.getAssetsPath() / "models" / (std::string("arcade_") + layout.name + ".fbx")).lexically_normal();
-        const fs::path glb = project.getImportedModelPath(fbx);
+        const fs::path glb = project.models().getImportedModelPath(fbx);
         importArcade(project, fbx, arcadeFbx({kArcades, kPlane}, "first"), layout.collapse);
         const Entity model = createArcadeModel(project, sceneId, fbx.generic_string(), layout.preserve);
         const Entity arcades = hotReloadNamed(scene, model, "Arcades");

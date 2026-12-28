@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //
 // .material files (S05 R11): read, parsed and migrated on a worker, then applied on the main
-// thread to every submesh linked to the file (Project::applyLinkedMaterialFile). The textures
+// thread to every submesh linked to the file (ProjectModels::applyLinkedMaterialFile). The textures
 // the material names load through the texture rule.
 
 #include "ReloadHandlers.h"
@@ -10,6 +10,7 @@
 #include "DocumentFile.h"
 #include "Project.h"
 #include "Stream.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 
@@ -22,13 +23,13 @@ void reload::reloadMaterials(Context& ctx, const std::vector<fs::path>& filesIn)
     std::vector<fs::path> files = filesIn;
     if (ctx.options.full) {
         // a full sync: every linked file
-        for (const std::string& linked : ctx.project.getLinkedMaterialFiles()) {
+        for (const std::string& linked : ctx.project.models().getLinkedMaterialFiles()) {
             const fs::path path = (ctx.project.getProjectPath() / linked).lexically_normal();
             if (std::find(files.begin(), files.end(), path) == files.end()) files.push_back(path);
         }
     }
     if (files.empty()) return;
-    const std::vector<std::string> linked = ctx.project.getLinkedMaterialFiles();
+    const std::vector<std::string> linked = ctx.project.models().getLinkedMaterialFiles();
     Project* project = &ctx.project;
     for (const fs::path& path : files) {
         const std::string relative = rel(ctx.project, path);
@@ -38,7 +39,7 @@ void reload::reloadMaterials(Context& ctx, const std::vector<fs::path>& filesIn)
             YAML::Node root = DocumentFiles::read(path, DocumentKind::Material).root;
             return [root, relative, project](std::string& error) {
                 try {
-                    project->applyLinkedMaterialFile(relative, Stream::decodeMaterial(root));
+                    project->models().applyLinkedMaterialFile(relative, Stream::decodeMaterial(root));
                 } catch (const std::exception& e) {
                     error = e.what();
                     return false;

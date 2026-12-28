@@ -278,7 +278,7 @@ result changes S91's first milestone.
   draws the rows of a submesh's material (moved into `drawSubmeshMaterialRows`, so Advanced Surface,
   Surface, Extra pass and presets are the same rows) on a mesh in a scene of its own that no scene list
   holds. An edit reaches the linked submeshes as it is made and the file when the gesture ends, as one
-  project undo step through `update_material`'s write path (`Project::materialFileText`). The rows'
+  project undo step through `update_material`'s write path (`ProjectModels::materialFileText`). The rows'
   own commands go to that scene's history (`CommandHandle::Redirect`), so they never enter the open
   scene's undo. Open as Text was prefab-only at the cited line, so `.material` and `.particles` get
   the context menu item.

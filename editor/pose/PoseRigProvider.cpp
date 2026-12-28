@@ -16,6 +16,7 @@
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
+#include "project/ProjectModels.h"
 
 #include <cstdint>
 #include <cstring>
@@ -253,7 +254,7 @@ bool editor::PoseRigProvider::adoptNameRules(Project* project, const fs::path& m
     // the rig of the model file, or of an FBX's converted .glb, against the current naming rules
     auto adopt = [](Project* project, const fs::path& file, bool fbx) -> bool {
         pose::Skeleton skeleton;
-        if (!gltfJsonSkeleton(fbx ? project->getImportedModelPath(file) : file, skeleton) || skeleton.bones.empty()) return false;
+        if (!gltfJsonSkeleton(fbx ? project->models().getImportedModelPath(file) : file, skeleton) || skeleton.bones.empty()) return false;
         const fs::path sidecar = sidecarOf(file);
         pose::HumanoidOverrides overrides;
         std::vector<std::string> notes;
@@ -279,11 +280,11 @@ bool editor::PoseRigProvider::adoptNameRules(Project* project, const fs::path& m
         return true;
     };
     const bool fbx = FbxImporter::isFbxFile(file);
-    if (fbx && !project->importFbxModel(file)) return false;
+    if (fbx && !project->models().importFbxModel(file)) return false;
     // the main thread only queues the conversion (S98 REQ-32): the rig is read once it landed, without
     // asking for the import again (a request queues even a current FBX)
-    if (fbx && project->isModelImportPending(file)) {
-        project->whenModelImported(file, [project, file, adopt]() { adopt(project, file, true); });
+    if (fbx && project->models().isModelImportPending(file)) {
+        project->models().whenModelImported(file, [project, file, adopt]() { adopt(project, file, true); });
         return false;
     }
     return adopt(project, file, fbx);

@@ -107,6 +107,7 @@
 #include "texture/PsdLayerImport.h"
 #include "asset/ExcludedFolders.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -796,7 +797,7 @@ bool loadMaterialFile(const fs::path& file, Material& material, std::string& err
 // The file's text with its identity (S04: the GUID it has, or a new one for a new file),
 // formatVersion first and the existing file's unknown root keys kept (docs/data-safety.md)
 std::string materialFileContent(Project* project, const fs::path& file, const Material& material) {
-    return project->materialFileText(file, material);
+    return project->models().materialFileText(file, material);
 }
 
 // A material file that did not load completely is written only with allow_data_loss: false
@@ -1104,7 +1105,7 @@ void getAssetInfoTool(const CallPtr& call) {
             if (!project->isInsideAssetsPath(file)) {
                 error = "Outside the assets directory, so never converted.";
             } else {
-                const fs::path glbPath = project->getImportedModelPath(file);
+                const fs::path glbPath = project->models().getImportedModelPath(file);
                 const FbxImporter::State state = FbxImporter::getState(file, glbPath, project->getAssetsPath());
                 data["fbx_import"] = {{"path", projectRelative(project, glbPath)},
                     {"state", state == FbxImporter::State::UpToDate ? "current" : state == FbxImporter::State::Stale ? "stale" : "missing"}};
@@ -2375,7 +2376,7 @@ bool importLocalFiles(const CallPtr& call, const std::vector<std::string>& local
     // is made, so the next tool can use it
     auto importFbx = [&](const fs::path& fbxPath) {
         if (!FbxImporter::isFbxFile(fbxPath) || !project->isInsideAssetsPath(fbxPath)) return;
-        project->requestModelImport(fbxPath);
+        project->models().requestModelImport(fbxPath);
         fbxQueued.push_back(fbxPath);
     };
     for (const fs::path& path : changed) {
@@ -2415,7 +2416,7 @@ void addFbxImportResults(Project* project, const std::vector<fs::path>& fbxQueue
     Json fbxImports = Json::array();
     Json fbxFailed = Json::array();
     for (const fs::path& fbxPath : fbxQueued) {
-        const bool current = FbxImporter::getState(fbxPath, project->getImportedModelPath(fbxPath), project->getAssetsPath()) ==
+        const bool current = FbxImporter::getState(fbxPath, project->models().getImportedModelPath(fbxPath), project->getAssetsPath()) ==
                              FbxImporter::State::UpToDate;
         (current ? fbxImports : fbxFailed).push_back(projectRelative(project, fbxPath));
     }
@@ -2713,7 +2714,7 @@ void importFilesTool(const CallPtr& call) {
         // the conversions run on the import queue's job: other calls answer meanwhile
         call->waitUntil([call, fbxQueued]() {
             Project* current = call->ctx().project();
-            return std::none_of(fbxQueued.begin(), fbxQueued.end(), [current](const fs::path& fbx) { return current->isModelImportPending(fbx); });
+            return std::none_of(fbxQueued.begin(), fbxQueued.end(), [current](const fs::path& fbx) { return current->models().isModelImportPending(fbx); });
         }, 600000, [call, state, remote, fbxQueued, data, text](bool timedOut) mutable {
             if (timedOut) {
                 data["next"] = "The FBX import still runs (editor_status lists its model_import job): its models load once it ends.";
@@ -2769,7 +2770,7 @@ bool writeMaterialFile(const CallPtr& call, const fs::path& file, const std::str
     if (!writeFilesUndoable(call->ctx(), {{file, materialFileContent(project, file, material)}}, error)) return false;
     Material written;
     std::string unread;
-    if (loadMaterialFile(file, written, unread)) project->applyLinkedMaterialFile(rel, written);
+    if (loadMaterialFile(file, written, unread)) project->models().applyLinkedMaterialFile(rel, written);
     return true;
 }
 
@@ -2899,7 +2900,7 @@ void linkMaterialTool(const CallPtr& call) {
     const bool unlink = !args.contains("material") || args["material"].is_null() ||
                         (args["material"].is_string() && args["material"].get<std::string>().empty());
     if (unlink) {
-        if (!project->isMaterialFileLinked(sceneProject->id, entity, submesh)) {
+        if (!project->models().isMaterialFileLinked(sceneProject->id, entity, submesh)) {
             call->fail("Submesh " + std::to_string(submesh) + " is not linked to a material file.");
             return;
         }
@@ -3085,7 +3086,7 @@ void applyMaterialPresetTool(const CallPtr& call) {
             if (oneSubmesh && (int)s != onlySubmesh) continue;
             Material from = mesh->submeshes[s].material;
             const std::string property = "submeshes[" + std::to_string(s) + "].material";
-            const std::string linked = project->getMaterialFilePath(sceneProject->id, entity, s);
+            const std::string linked = project->models().getMaterialFilePath(sceneProject->id, entity, s);
             if (!linked.empty()) {
                 // the preset makes it the GameObject's own material, as an inline material edit does
                 multi->addCommand(std::make_unique<UnlinkMaterialCmd>(project, sceneProject->id, ComponentType::MeshComponent, property, s,
@@ -3247,7 +3248,7 @@ void forkShaderTool(const CallPtr& call) {
             std::vector<unsigned int> own;
             std::map<std::string, Material> linkedFiles;
             for (unsigned int i : submeshes) {
-                std::string linked = project->getMaterialFilePath(sceneId, entity, i);
+                std::string linked = project->models().getMaterialFilePath(sceneId, entity, i);
                 if (linked.empty() && Util::isMaterialFile(mesh->submeshes[i].material.name.path)) linked = mesh->submeshes[i].material.name.path;
                 if (linked.empty()) {
                     own.push_back(i);

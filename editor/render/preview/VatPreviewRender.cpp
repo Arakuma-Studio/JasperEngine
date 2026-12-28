@@ -19,6 +19,7 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/VertexAnimatorSystem.h"
 #include "util/FileUtils.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -131,7 +132,7 @@ bool editor::VatPreviewView::loadSource(Project* project, const std::string& pat
     }else{
         const std::string asset = ClipConverters::assetRelative(project, absolute);
         // the import runs on its job (S98 REQ-32): nothing waits for it here
-        if (project->prepareModelFile(asset) == Project::ModelImport::Pending){
+        if (project->models().prepareModelFile(asset) == Project::ModelImport::Pending){
             error = "the model '" + path + "' is still importing";
             return false;
         }

@@ -51,6 +51,7 @@
 #include "window/VisualEffectDesignerWindow.h"
 #include "window/ProjectWindow.h"
 #include "window/AssetPanels.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -688,7 +689,7 @@ void reportEditorStatus(const CallPtr& call) {
 
     // the FBX imports (S98 REQ-33): models still converting, with done/total
     const JobPtr importJob = syncModelImportJob(ctx);
-    const Project::ModelImportProgress imports = project->getModelImportProgress();
+    const Project::ModelImportProgress imports = project->models().getModelImportProgress();
     const JobPtr cookJob = syncCookScenesJob(ctx);
     const Project::CookProgress cooks = project->getCookProgress();
     Json jobs = Json::array();

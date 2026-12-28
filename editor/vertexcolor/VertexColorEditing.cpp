@@ -30,6 +30,7 @@
 #include "texture/MaterialPbr.h"
 #include "util/Prefab.h"
 #include "vertexcolor/VertexColorSplit.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -521,7 +522,7 @@ std::vector<jasperengine::editor::vertexcolor::TargetInfo> editor::vertexcolor::
         info.hasOcclusionTexture = material && !material->occlusionTexture.empty();
         info.alphaCandidate = material && material->pbr->vertexColor == MaterialPbrExtensions::VertexColor() &&
             (!info.hasAssetColors || !scene->findComponent<ModelComponent>(entity)) &&
-            !vcd::componentOf(project, sceneId, entity) && !project->isMaterialFileLinked(sceneId, target.meshEntity, target.submesh) &&
+            !vcd::componentOf(project, sceneId, entity) && !project->models().isMaterialFileLinked(sceneId, target.meshEntity, target.submesh) &&
             !vcLatticeUsesAlpha(scene, entity) && (entity == target.meshEntity || !vcLatticeUsesAlpha(scene, target.meshEntity));
         const jasperengine::vertexcolor::TargetData* painted = data ? data->find(target.key) : nullptr;
         info.painted = painted != nullptr;

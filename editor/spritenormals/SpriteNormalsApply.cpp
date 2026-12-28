@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <memory>
 #include "util/FileUtils.h"
+#include "project/ProjectModels.h"
 
 namespace fs = std::filesystem;
 
@@ -221,7 +222,7 @@ namespace jasperengine::editor::spritenormals {
             // a normal map shows only under lights: an unlit Sprite (a new one is, #364) takes them
             if (!mesh->receiveLights) multi->addPropertyCmd<bool>(project, sceneProject->id, entity, meshType, "receiveLights", true);
             for (int i : given) {
-                const std::string linked = project->getMaterialFilePath(sceneProject->id, entity, static_cast<unsigned int>(i));
+                const std::string linked = project->models().getMaterialFilePath(sceneProject->id, entity, static_cast<unsigned int>(i));
                 if (linked.empty()) continue;
                 result.warnings.push_back({"material_linked", "", "The sprite's material comes from " + linked + "; the scene's copy changed, the file did not.",
                                            "Save the material from the Inspector to keep the map in " + linked + "."});

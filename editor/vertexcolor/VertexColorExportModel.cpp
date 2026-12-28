@@ -37,6 +37,7 @@
 #include "util/FileUtils.h"
 #include "vertexcolor/VertexColorSplit.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -431,7 +432,7 @@ namespace {
                             const ExportModelOptions& options, const fs::path& destination, std::vector<uint8_t>& glb, std::string& error) {
         const std::string name = scene->getEntityName(entity);
         fs::path source = vcd::absoluteAssetPath(*project, model.filename.path);
-        if (FbxImporter::isFbxFile(source)) source = project->getImportedModelPath(source);
+        if (FbxImporter::isFbxFile(source)) source = project->models().getImportedModelPath(source);
         GltfDocument doc;
         std::string why;
         if (!doc.load(source, why)) {
@@ -475,7 +476,7 @@ namespace {
         // the import's Scale Factor is in the painted positions, not in the file's (read only when the orders differ)
         auto scaleOf = [&]() {
             ModelImportSettings settings;
-            return modelSettingsOf(*project, model.filename.path, settings) ? settings.resolve(ModelFamily::Desktop, project->getModelSettings()).scaleFactor : 1.0f;
+            return modelSettingsOf(*project, model.filename.path, settings) ? settings.resolve(ModelFamily::Desktop, project->models().getModelSettings()).scaleFactor : 1.0f;
         };
         const std::vector<vc::TargetKey> merged = vcMergedFileKeys(root);
         // the meshes several nodes draw: a painted node gets its own copy

@@ -934,7 +934,7 @@ bool editor::Project::Impl::readPrefabFile(const std::filesystem::path& filepath
         // its linked .material files as they are now, not the copies the file embeds (S98 REQ-29),
         // unless the file is older than that and keeps its copies
         if (prefab.followMaterialFiles) {
-            facade().applyLinkedMaterialFiles(prefab.registry.get(), false, "Prefab " + FileUtils::pathToGenericUtf8(filepath));
+            facade().models().applyLinkedMaterialFiles(prefab.registry.get(), false, "Prefab " + FileUtils::pathToGenericUtf8(filepath));
         }
         if (prefab.root == NULL_ENTITY) {
             Out::error("Prefab %s has no GameObject", filepath.string().c_str());
@@ -948,11 +948,11 @@ bool editor::Project::Impl::readPrefabFile(const std::filesystem::path& filepath
     }
 }
 
-void editor::Project::resolveMaterialRefGuids(Material& material) const {
+void editor::ProjectModels::resolveMaterialRefGuids(Material& material) const {
     if (!impl->assetDatabase.isOpen()) {
         return;
     }
-    const AssetIndex::Roots roots = getAssetRoots();
+    const AssetIndex::Roots roots = facade().getAssetRoots();
     AssetRefSchema::forEachMaterialRef(material, std::string(), [&](AssetRef& ref, const AssetRefSite& site) {
         if (!ref.guid.isNull() || ref.path.empty()) {
             return;
@@ -966,7 +966,7 @@ void editor::Project::resolveMaterialRefGuids(Material& material) const {
     });
 }
 
-bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender, const std::string& document) const {
+bool editor::ProjectModels::applyLinkedMaterialFiles(EntityRegistry* registry, bool updateRender, const std::string& document) const {
     if (!registry) {
         return false;
     }
@@ -986,7 +986,7 @@ bool editor::Project::applyLinkedMaterialFiles(EntityRegistry* registry, bool up
             auto found = files.find(normalizedPath);
             if (found == files.end()) {
                 std::optional<Material> read;
-                const fs::path materialPath = getProjectPath() / normalizedPath;
+                const fs::path materialPath = facade().getProjectPath() / normalizedPath;
                 std::error_code ec;
                 if (fs::is_regular_file(materialPath, ec)) {
                     try {

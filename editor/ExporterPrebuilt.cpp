@@ -48,6 +48,7 @@
 #include "util/AssetDatabase.h"
 #include "asset/AssetIndex.h"
 #include "texture/TextureImportSettings.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <fstream>
@@ -606,10 +607,10 @@ bool editor::Exporter::runPrebuilt() {
     // clone has none yet
     struct FbxImportPause {
         Project* project;
-        explicit FbxImportPause(Project* project): project(project) { project->setFbxImportsPaused(true); }
-        ~FbxImportPause() { project->setFbxImportsPaused(false); }
+        explicit FbxImportPause(Project* project): project(project) { project->models().setFbxImportsPaused(true); }
+        ~FbxImportPause() { project->models().setFbxImportsPaused(false); }
     } fbxImportPause(project);
-    project->importFbxModels();
+    project->models().importFbxModels();
     if (cancelled()) return false;
 
     // content-bundles R50 to R59: a release build of a project with Protect Content (keys loaded now,

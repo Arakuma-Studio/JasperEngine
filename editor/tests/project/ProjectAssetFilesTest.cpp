@@ -40,6 +40,7 @@
 #include "TextureLoadTestAccess.h"
 #include "json.hpp"
 #include "asset/AssetIndex.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -107,7 +108,7 @@ TEST(MaterialFileText, KeepsTheIdentityAndLineEndingsOfTheFileItReplaces) {
     std::ofstream(file, std::ios::binary) << "formatVersion: 1\r\nguid: " << guid << "\r\nmetallicFactor: 0.5\r\n";
     Material material;
     material.metallicFactor = 0.25f;
-    const std::string text = h.project->materialFileText(file, material);
+    const std::string text = h.project->models().materialFileText(file, material);
     EXPECT_NE(text.find("guid: " + guid), std::string::npos) << text;
     EXPECT_NE(text.find("\r\n"), std::string::npos) << "a file of a Windows checkout keeps its line endings";
     EXPECT_EQ(text.find("\n", text.find("\r\n") + 2), text.find("\r\n", text.find("\r\n") + 2) + 1) << "every line";

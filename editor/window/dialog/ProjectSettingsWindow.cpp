@@ -90,6 +90,7 @@
 #include "util/Color.h"
 #include "imgui_internal.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <map>
@@ -1162,7 +1163,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     for (int i = 0; i < 3; i++)
         m_foliageDistanceScale[i] = project->getFoliageDistanceScale()[i];
     m_textureSettings = project->getTextureSettings();
-    m_modelSettings = project->getModelSettings();
+    m_modelSettings = project->models().getModelSettings();
     m_playerLogging = project->getPlayerLogging();
     m_playerCrash = project->getPlayerCrash();
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->getHtmlUiMsaaSamples());
@@ -7722,7 +7723,7 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->getProjectCommandHistory()->addCommand(command);
     }
     // undoable: every scene's crowds and grids read them at their next fixed tick
-    if (m_modelSettings != m_project->getModelSettings()) {
+    if (m_modelSettings != m_project->models().getModelSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ModelSettingsCmd(m_project, m_modelSettings));
     }
     if (m_navigation != m_project->getNavigationSettings()) {

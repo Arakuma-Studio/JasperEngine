@@ -69,6 +69,7 @@
 #include "window/dialog/ComponentAddDialog.h"
 #include "util/AssetDatabase.h"
 #include "project/PrefabRecords.h"
+#include "project/ProjectModels.h"
 
 #include <optional>
 #include <algorithm>
@@ -670,7 +671,7 @@ std::map<std::pair<Entity, unsigned int>, std::string> linkedSubmeshes(Project* 
         const MeshComponent* mesh = scene->scene->findComponent<MeshComponent>(entity);
         if (!mesh) continue;
         for (unsigned int i = 0; i < mesh->numSubmeshes; i++) {
-            std::string file = project->getMaterialFilePath(scene->id, entity, i);
+            std::string file = project->models().getMaterialFilePath(scene->id, entity, i);
             if (file.empty() && Util::isMaterialFile(mesh->submeshes[i].material.name.path)) file = mesh->submeshes[i].material.name.path;
             if (!file.empty()) links[{entity, i}] = file;
         }

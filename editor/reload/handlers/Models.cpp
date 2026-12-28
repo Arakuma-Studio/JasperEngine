@@ -14,6 +14,7 @@
 #include "subsystem/MeshSystem.h"
 #include "model/ModelCookQueue.h"
 #include "util/FbxImporter.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -48,7 +49,7 @@ void reload::reloadModels(Context& ctx, const std::vector<fs::path>& files) {
             // old one and its adoption undoes the reload the import queues (the model cook's request
             // imports at once, S53)
             bool importFailed = false;
-            if (fbx) project->importFbxModel(path, false, &importFailed);
+            if (fbx) project->models().importFbxModel(path, false, &importFailed);
             if (importFailed) {
                 // its last import still parses, but it is not the edited file
                 return [](std::string& error) {
