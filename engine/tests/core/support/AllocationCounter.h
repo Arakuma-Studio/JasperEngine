@@ -7,8 +7,8 @@
 // The test binaries count heap allocations (AllocationCounter.cpp): an AllocationCountScope
 // counts every allocation of the process (every thread) while it is open, so "0 allocations at
 // steady state" can be checked through the whole job system; a ThreadAllocationCount counts
-// only the calling thread's, for code that must not allocate while other threads (the logger's
-// drain thread, workers) may.
+// only the calling thread's, for code that runs on it: other threads may allocate meanwhile (the
+// logger's drain thread, workers, the scan of the compiled-shader cache an earlier GPU test started).
 
 #include <cstdint>
 

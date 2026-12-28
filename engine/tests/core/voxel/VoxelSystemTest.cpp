@@ -333,7 +333,7 @@ TEST_F(VoxelSystemFixture, NoComponentNoCost) {
     EXPECT_EQ(system->getGeneratedEntities(NULL_ENTITY).size(), 0u);
     scene->update(1.0 / 60.0);
     bool pending = false;
-    testsupport::AllocationCountScope scope;
+    testsupport::ThreadAllocationCount scope;
     for (int i = 0; i < 100; i++) {
         system->update(1.0 / 60.0);
         system->fixedUpdate(1.0 / 60.0);

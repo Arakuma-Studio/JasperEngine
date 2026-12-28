@@ -308,7 +308,7 @@ TEST(TerrainWorldZeroCost, PlainTerrainCostsNothing) {
     const auto start = std::chrono::steady_clock::now();
     uint64_t allocations = 0;
     {
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         for (int frame = 0; frame < 10000; frame++) {
             system.pump(static_cast<double>(frame) * 0.016);
             system.update(0.016);

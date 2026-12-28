@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <thread>
@@ -852,6 +853,32 @@ namespace{
         // single-thread mode: drops the queue entries of the jobs the waits ran inline
         system.pump(0.0);
     }
+
+    // Waits until every worker has nothing left to do, and returns the allocations their threads made so
+    // far: nullopt when one never came. The process's count would also hold what other threads allocate,
+    // such as the scan of the compiled-shader cache an earlier GPU test started.
+    std::optional<uint64_t> drainedWorkerAllocations(JobSystem& system){
+        if (system.isSingleThreaded()) return 0;
+        // Each worker must finish its local backlog and take a marker from the tail
+        // of the Normal queue. One marker alone could be stolen from a local batch.
+        Event drained, release;
+        std::atomic<int> arrived{0};
+        std::atomic<uint64_t> allocations{0};
+        std::vector<Task<void>> markers;
+        const int workers = system.getWorkerCount();
+        for (int i = 0; i < workers; i++){
+            markers.push_back(system.submit([&]{
+                allocations.fetch_add(testsupport::threadAllocations());
+                if (++arrived == workers) drained.set();
+                release.wait();
+            }));
+        }
+        const bool allDrained = drained.waitFor(30000.0);
+        release.set();
+        for (auto& marker : markers) marker.wait();
+        if (!allDrained) return std::nullopt;
+        return allocations.load();
+    }
 }
 
 TEST_P(JobsAlloc, SteadyStateZero){
@@ -870,24 +897,7 @@ TEST_P(JobsAlloc, SteadyStateZero){
         for (int i = 0; i < kWindow; i++)
             steadyCycle(system, sink);
     }
-    if (!system.isSingleThreaded()){
-        // Each worker must finish its local backlog and take a marker from the tail
-        // of the Normal queue. One marker alone could be stolen from a local batch.
-        Event drained, release;
-        std::atomic<int> arrived{0};
-        std::vector<Task<void>> markers;
-        const int workers = system.getWorkerCount();
-        for (int i = 0; i < workers; i++){
-            markers.push_back(system.submit([&]{
-                if (++arrived == workers) drained.set();
-                release.wait();
-            }));
-        }
-        const bool allDrained = drained.waitFor(30000.0);
-        release.set();
-        for (auto& marker : markers) marker.wait();
-        ASSERT_TRUE(allDrained);
-    }
+    ASSERT_TRUE(drainedWorkerAllocations(system).has_value());
     const Stats stats = system.stats();
     ASSERT_EQ(stats.lanes[0].queued + stats.lanes[1].queued + stats.lanes[2].queued, 0u);
     for (int i = 0; i < 2000; i++)
@@ -895,10 +905,16 @@ TEST_P(JobsAlloc, SteadyStateZero){
 
     if (!testsupport::countsAllocations())
         GTEST_SKIP() << "this platform's test binary cannot count allocations";
-    const testsupport::AllocationCountScope scope;
+    const std::optional<uint64_t> before = drainedWorkerAllocations(system);
+    ASSERT_TRUE(before.has_value());
+    const testsupport::ThreadAllocationCount scope;
     for (int i = 0; i < kWindow; i++)
         steadyCycle(system, sink);
-    EXPECT_EQ(scope.count(), 0u) << "the steady parallelFor + submit + JobCounter cycle reached the heap";
+    const uint64_t here = scope.count();
+    const std::optional<uint64_t> after = drainedWorkerAllocations(system);
+    ASSERT_TRUE(after.has_value());
+    EXPECT_EQ(here, 0u) << "the steady parallelFor + submit + JobCounter cycle reached the heap on this thread";
+    EXPECT_EQ(*after - *before, 0u) << "the cycle's jobs reached the heap on the workers";
 }
 
 // ---- AC22 worker policy

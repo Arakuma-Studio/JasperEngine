@@ -156,7 +156,7 @@ TEST_F(AnimatorHotPath, MeshSpaceRotationAllocatesNothingAfterTheBind){
     // the recording's checks run on every build (sanitizers included); the counts where it can count
     const bool counts = testsupport::countsAllocations();
     if (counts){
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         for (int i = 0; i < 600; i++) step(kHotPathDt);
         EXPECT_EQ(scope.count(), 0u);
     }
@@ -164,7 +164,7 @@ TEST_F(AnimatorHotPath, MeshSpaceRotationAllocatesNothingAfterTheBind){
     EXPECT_EQ(instance(root).layerMeshSpaceUnpassed(1), nullptr) << "nothing recorded before an update";
     step(kHotPathDt);
     if (counts){
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         for (int i = 0; i < 120; i++) step(kHotPathDt);
         EXPECT_EQ(scope.count(), 0u) << "the recording allocates in its setter only";
     }

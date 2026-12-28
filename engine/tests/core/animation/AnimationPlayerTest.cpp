@@ -151,7 +151,7 @@ TEST_F(Player, IdleAllocatesNothingAndMarksNothingDirty){
     AnimationPlayer idle = player({{"slide", playerSlide("Arm", 3.0f)}});
     step(kIdleDt, 3);
     {
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         step(kIdleDt, 600);
         EXPECT_EQ(scope.count(), 0u) << "never played";
     }
@@ -166,7 +166,7 @@ TEST_F(Player, IdleAllocatesNothingAndMarksNothingDirty){
     const Vector3 last = scene.getComponent<Transform>(arm).position;
     EXPECT_NEAR(last.x, 3.0f, 1e-5f);
     {
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         step(kIdleDt, 600);
         EXPECT_EQ(scope.count(), 0u) << "holding its last pose";
     }

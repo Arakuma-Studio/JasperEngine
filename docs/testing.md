@@ -926,8 +926,9 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `engine/tests/core/support/AllocationCounter.h` (core tests and the S06 benches): counts heap
   allocations at `malloc` (wrapped by GNU ld, so on Linux; elsewhere `countsAllocations()` is
   false and the counts stay 0). `AllocationCountScope` counts the whole process,
-  `ThreadAllocationCount` only the calling thread (for code that must not allocate while the
-  logger's drain thread or the workers may); `perfSlack()` is the factor wall-clock budgets are
+  `ThreadAllocationCount` only the calling thread: a zero-allocation test counts the threads its
+  work runs on, since others may allocate meanwhile (the logger's drain thread, the workers, the scan of
+  the compiled-shader cache that an earlier GPU test started); `perfSlack()` is the factor wall-clock budgets are
   enforced with: `JASPER_TEST_PERF_SLACK`, unset (0) by default and under a sanitizer, where the
   budgets are only printed. `*Bench` suites (`LoggerBench`, `SchedulerBench`, `SignalBench`, S10's
   `ShadowBench`, S03's `AtomicFileBench` Document write), `SchedulerTest.Process10kUnder2ms`, `JobsPriority.BackgroundProgressGuarantee`'s latency and S12's `AtmosphereNoise` bake budgets check
