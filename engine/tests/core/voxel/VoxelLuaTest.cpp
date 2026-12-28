@@ -234,7 +234,7 @@ TEST(VoxelRuntime, NoOpAllocatesNothing) {
     const EditOp op = digOp(sphereShape(32.0, 32.0, 32.0, 6.0));
     const uint64_t version = store.version();
     {
-        testsupport::AllocationCountScope scope;
+        testsupport::ThreadAllocationCount scope;
         const EditResult result = applyEdit(store, std::span<const EditOp>(&op, 1));
         EXPECT_TRUE(result.ok);
         EXPECT_EQ(result.voxelsChanged, 0);

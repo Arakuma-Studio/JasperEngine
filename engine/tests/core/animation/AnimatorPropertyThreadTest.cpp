@@ -683,7 +683,7 @@ TEST_F(AnimatorPropertyThread, WaitingRowsAllocateNothing){
     // job system's slab pool, whose worker caches fill over a varying number of frames (traced:
     // jobs::detail::acquireSlab in runParallelFor, 1 or 20 allocations in 6 of 100 runs). R9's parallel
     // zero is Crowd200's (je-bench-anim --count-allocs)
-    testsupport::AllocationCountScope scope;
+    testsupport::ThreadAllocationCount scope;
     step(kAnimatorPropertyThreadDt, 600);
     EXPECT_EQ(scope.count(), 0u);
 }

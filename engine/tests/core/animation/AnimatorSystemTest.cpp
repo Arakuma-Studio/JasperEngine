@@ -837,7 +837,7 @@ TEST(AnimatorSystemAllocations, ZeroAllocationsInTheSteadyState){
     component.onEvent.add("test", [&](const AnimationEvent&){ fired++; });
     f.step(0.0);
     for (int i = 0; i < 120; i++) f.step(kAnimatorSystemDt);
-    testsupport::AllocationCountScope scope;
+    testsupport::ThreadAllocationCount scope;
     for (int i = 0; i < 600; i++) f.step(kAnimatorSystemDt);
     EXPECT_EQ(scope.count(), 0u);
     EXPECT_GE(fired, 10u) << "events fired during the measurement";

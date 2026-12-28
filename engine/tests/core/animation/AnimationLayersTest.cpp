@@ -1820,7 +1820,7 @@ TEST_F(Layers, PlayerMeshSpaceRotationAllocatesNothingPerFrame){
     object.play("run");
     object.play("attack");
     step(1.0 / 60.0, 3);
-    testsupport::AllocationCountScope scope;
+    testsupport::ThreadAllocationCount scope;
     step(1.0 / 60.0, 300);
     EXPECT_EQ(scope.count(), 0u);
 }

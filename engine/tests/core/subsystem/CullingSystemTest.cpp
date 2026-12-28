@@ -453,7 +453,7 @@ TEST_F(CullingGroupTest, ManyFollowsReadOnWorkers){
 TEST_F(CullingGroupTest, NoAllocationsAndZeroCost){
     // AC6: a scene with neither groups nor components touches nothing and allocates nothing
     {
-        testsupport::AllocationCountScope allocations;
+        testsupport::ThreadAllocationCount allocations;
         for (int i = 0; i < 100; i++) culling->update(DT);
         EXPECT_EQ(allocations.count(), 0u);
     }
