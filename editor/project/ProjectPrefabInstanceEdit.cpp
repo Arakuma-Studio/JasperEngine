@@ -8,6 +8,7 @@
 // snapshot of the instances' bookkeeping.
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "component/Transform.h"
 #include "ProjectPrefabInternal.h"
 #include "Out.h"
@@ -377,7 +378,7 @@ editor::PlayPrefabState editor::Project::capturePlayPrefabState(const SceneProje
     if (!sceneProject) {
         return state;
     }
-    for (const auto& [path, prefab] : prefabAssets) {
+    for (const auto& [path, prefab] : impl->prefabAssets) {
         auto it = prefab.instances.find(sceneProject->id);
         if (it != prefab.instances.end()) {
             state.instances[path] = it->second;
@@ -394,7 +395,7 @@ void editor::Project::restorePlayPrefabState(SceneProject* sceneProject) {
     }
     PlayPrefabState& state = sceneProject->playPrefabState;
     // The entities are back with their ids (the play snapshot), so is what describes them
-    for (auto& [path, prefab] : prefabAssets) {
+    for (auto& [path, prefab] : impl->prefabAssets) {
         auto saved = state.instances.find(path);
         if (saved != state.instances.end()) {
             prefab.instances[sceneProject->id] = std::move(saved->second);
@@ -404,6 +405,6 @@ void editor::Project::restorePlayPrefabState(SceneProject* sceneProject) {
     }
     sceneProject->missingPrefabs = std::move(state.missingPrefabs);
     sceneProject->playPrefabState = PlayPrefabState();
-    updateScenePrefabs(sceneProject);
+    impl->updateScenePrefabs(sceneProject);
     sceneProject->structureVersion++;
 }

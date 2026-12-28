@@ -4,6 +4,7 @@
 #include "ModelUsage.h"
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "util/Util.h"
@@ -265,7 +266,7 @@ ModelUsageIndex::Plan ModelUsageIndex::plan(Project& project, bool barrier){
             if (reads(file))
                 files.push_back(FileUtils::pathFromUtf8(file));
     }else{
-        files = project.findProjectFiles(reads);
+        files = project.impl->findProjectFiles(reads);
     }
     const bool vouched = list && list->vouched() && jobs::isMainThread();
     for (const fs::path& relativePath : files){

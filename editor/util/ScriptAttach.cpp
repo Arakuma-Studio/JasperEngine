@@ -8,6 +8,7 @@
 
 #include "Out.h"
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "command/CommandHandle.h"
 #include "command/type/AddComponentCmd.h"
 #include "command/type/MultiPropertyCmd.h"
@@ -222,7 +223,7 @@ std::vector<ScriptCandidate> ScriptAttach::findProjectScripts(Project* project) 
     // a data class (S95) is no component: its assets are made with Create > Data Asset
     std::set<std::string> dataClasses;
     for (const DataAssets::Class& dataClass : DataAssets::listClasses(luaPath)) dataClasses.insert(dataClass.file.lexically_normal().generic_string());
-    for (const fs::path& rel : project->findProjectFiles([](const std::string& p) { return Util::isLuaFile(p); })) {
+    for (const fs::path& rel : project->impl->findProjectFiles([](const std::string& p) { return Util::isLuaFile(p); })) {
         const fs::path file = (projectPath / rel).lexically_normal();
         if (!Util::isInsidePath(file, luaPath)) continue;
         if (dataClasses.count(file.generic_string())) continue;
@@ -232,7 +233,7 @@ std::vector<ScriptCandidate> ScriptAttach::findProjectScripts(Project* project) 
         candidate.file = file;
         scripts.push_back(std::move(candidate));
     }
-    for (const fs::path& rel : project->findProjectFiles([](const std::string& p) { return Util::isHeaderFile(p); })) {
+    for (const fs::path& rel : project->impl->findProjectFiles([](const std::string& p) { return Util::isHeaderFile(p); })) {
         const fs::path header = (projectPath / rel).lexically_normal();
         const bool inScriptDir = std::any_of(project->getScriptDirs().begin(), project->getScriptDirs().end(), [&](const fs::path& dir) {
             return Util::isInsidePath(header, dir.is_absolute() ? dir : projectPath / dir);

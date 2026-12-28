@@ -16,6 +16,7 @@
 #include "texture/TextureTypeInference.h"
 #include "tilemap/TilesetPool.h"
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "Catalog.h"
 #include "component/MeshComponent.h"
 #include "component/ParticleSystemComponent.h"
@@ -97,18 +98,18 @@ AssetRef editor::Project::makeAssetRef(const std::string& hint, AssetPathBase ba
     if (hint.empty()) {
         return AssetRef();
     }
-    const AssetDatabase::Resolution found = assetDatabase.lookupPath(assetHintToProjectPath(hint, base));
+    const AssetDatabase::Resolution found = impl->assetDatabase.lookupPath(assetHintToProjectPath(hint, base));
     return AssetRef(hint, found.found() ? found.guid : Guid());
 }
 
 // a settings snapshot has a resolver that never answers: the open project's stays
-editor::Project::EditorAssetResolver::~EditorAssetResolver() {
+editor::Project::Impl::EditorAssetResolver::~EditorAssetResolver() {
     if (AssetMap::getResolver() == this) AssetMap::setResolver(nullptr);
 }
 
 // Paths as references hold them: relative to the assets directory for asset types, to the
 // project otherwise (the form assetmap.bin has in builds)
-bool editor::Project::EditorAssetResolver::findPath(const Guid& guid, std::string& path, AssetType& type) const {
+bool editor::Project::Impl::EditorAssetResolver::findPath(const Guid& guid, std::string& path, AssetType& type) const {
     const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(guid, std::string(), AssetType::Unknown, false);
     if (!found.found()) {
         return false;
@@ -121,7 +122,7 @@ bool editor::Project::EditorAssetResolver::findPath(const Guid& guid, std::strin
     return true;
 }
 
-Guid editor::Project::EditorAssetResolver::findGuid(const std::string& path) const {
+Guid editor::Project::Impl::EditorAssetResolver::findGuid(const std::string& path) const {
     const AssetDatabase& database = project->getAssetDatabase();
     const AssetIndex::Roots roots = project->getAssetRoots();
     // an asset-type path is relative to the assets directory; any other to the project
@@ -134,12 +135,12 @@ Guid editor::Project::EditorAssetResolver::findGuid(const std::string& path) con
 }
 
 editor::MissingAssetTracker& editor::Project::getMissingAssets() {
-    missingAssets.update(assetDatabase, assetIndex);
-    return missingAssets;
+    impl->missingAssets.update(impl->assetDatabase, impl->assetIndex);
+    return impl->missingAssets;
 }
 
 bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool loading) {
-    if (!registry || !assetDatabase.isOpen()) {
+    if (!registry || !impl->assetDatabase.isOpen()) {
         return false;
     }
     const AssetIndex::Roots roots = getAssetRoots();
@@ -151,7 +152,7 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
             return;
         }
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, ref.path);
-        AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected,
+        AssetDatabase::Resolution found = impl->assetDatabase.resolve(ref.guid, hint, site.expected,
                                                                 !isPrefabExpected(site), !loading);
         // a plain path stays as it is written while it names the file: RefVisit::pathOnly keeps it too
         if (site.kind == DepEdgeKind::ComponentFile &&
@@ -162,11 +163,11 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
             // #998: a project-relative path in an assets-relative field ("assets/x" stored as is
             // by an older editor): the one asset without the second assets folder, in memory only;
             // the scene is written with it when it is next saved
-            found = assetDatabase.resolveDoubledAssetsDir(hint, site.expected);
+            found = impl->assetDatabase.resolveDoubledAssetsDir(hint, site.expected);
             if (found.found()) {
                 ref.path = AssetIndex::fromProjectRelative(roots, site.base, found.path);
                 ref.guid = found.guid;
-                doubledAssetPathsCorrected++;
+                impl->doubledAssetPathsCorrected++;
                 hintChanged = true;
                 return;
             }
@@ -186,9 +187,9 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
         if (ref.path != current) {
             // a path that names another asset than the GUID (a hand-edited path, a stale GUID),
             // not a moved file: the GUID wins, and that is said once (#348)
-            const AssetDatabase::Resolution named = ref.path.empty() ? AssetDatabase::Resolution() : assetDatabase.lookupPath(hint);
+            const AssetDatabase::Resolution named = ref.path.empty() ? AssetDatabase::Resolution() : impl->assetDatabase.lookupPath(hint);
             if (named.found() && named.guid != found.guid &&
-                    assetRefConflictsLogged.insert(site.locator() + "|" + hint + "|" + found.path).second) {
+                    impl->assetRefConflictsLogged.insert(site.locator() + "|" + hint + "|" + found.path).second) {
                 const std::string owner = site.entity != NULL_ENTITY ? "GameObject '" + registry->getEntityName(site.entity) + "' " : std::string();
                 Log::warn("%s%s names '%s', but its GUID is that of '%s', which it uses (the GUID wins): set the field again to use '%s'",
                           owner.c_str(), (site.component.empty() ? site.field : site.component + "." + site.field).c_str(), ref.path.c_str(),
@@ -202,7 +203,7 @@ bool editor::Project::resolveRegistryAssetRefs(EntityRegistry* registry, bool lo
 }
 
 void editor::Project::bindLoadedAssetRefs() {
-    if (!assetDatabase.isOpen()) {
+    if (!impl->assetDatabase.isOpen()) {
         return;
     }
     for (SceneProject* sceneProject : getScenesAndPrefabStages()) {
@@ -210,7 +211,7 @@ void editor::Project::bindLoadedAssetRefs() {
             resolveSceneAssetRefs(*sceneProject, false);
         }
     }
-    for (auto& [path, prefab] : prefabAssets) {
+    for (auto& [path, prefab] : impl->prefabAssets) {
         if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
             prefab.contentVersion++;
         }
@@ -218,14 +219,14 @@ void editor::Project::bindLoadedAssetRefs() {
 }
 
 bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loading) {
-    if (!sceneProject.scene || !assetDatabase.isOpen()) {
+    if (!sceneProject.scene || !impl->assetDatabase.isOpen()) {
         return false;
     }
     bool hintChanged = resolveRegistryAssetRefs(sceneProject.scene, loading);
     const AssetIndex::Roots roots = getAssetRoots();
     auto refresh = [&](AssetRef& ref, const AssetRefSite& site) {
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, ref.path);
-        const AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected, true, !loading);
+        const AssetDatabase::Resolution found = impl->assetDatabase.resolve(ref.guid, hint, site.expected, true, !loading);
         if (!found.found()) {
             return;
         }
@@ -250,7 +251,7 @@ bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loa
     for (AssetRef& table : sceneProject.stringTables) refresh(table, tableSite);
     if (hintChanged) {
         // the links of submeshes whose .material file moved follow it
-        for (auto& [key, link] : materialFileLinks) {
+        for (auto& [key, link] : impl->materialFileLinks) {
             if (std::get<0>(key) != sceneProject.id) continue;
             MeshComponent* mesh = sceneProject.scene->findComponent<MeshComponent>(std::get<1>(key));
             if (mesh && std::get<2>(key) < mesh->numSubmeshes) {
@@ -262,7 +263,7 @@ bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loa
 }
 
 void editor::Project::bindMaterialAssetRefs(Material& material) {
-    if (!assetDatabase.isOpen()) {
+    if (!impl->assetDatabase.isOpen()) {
         return;
     }
     const AssetIndex::Roots roots = getAssetRoots();
@@ -273,9 +274,9 @@ void editor::Project::bindMaterialAssetRefs(Material& material) {
         }
         // a path picked on Windows holds '\': a separator, as on every platform (Stream::portablePath)
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, Stream::portablePath(ref.path));
-        AssetDatabase::Resolution found = assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
+        AssetDatabase::Resolution found = impl->assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
         // written a moment ago (a fork_shader, a tool's file) and not seen by a refresh yet
-        if (!found.found() && importUnseenAsset(hint)) found = assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
+        if (!found.found() && importUnseenAsset(hint)) found = impl->assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
         if (found.found()) {
             // the GUID, and the path in the database's form, as the scene resolver writes it
             // (resolveAssetRefs): the file opens anywhere, not only where it was picked
@@ -286,29 +287,29 @@ void editor::Project::bindMaterialAssetRefs(Material& material) {
 }
 
 bool editor::Project::importUnseenAsset(const std::string& relative) {
-    if (relative.empty() || !assetDatabase.isOpen() || assetDatabase.lookupPath(relative).found()) return false;
+    if (relative.empty() || !impl->assetDatabase.isOpen() || impl->assetDatabase.lookupPath(relative).found()) return false;
     const fs::path file = FileUtils::pathFromUtf8(relative);
     std::error_code ec;
-    if (!fs::is_regular_file(projectPath / file, ec)) return false;
+    if (!fs::is_regular_file(impl->projectPath / file, ec)) return false;
     // what else the database learns waits for the next refresh, as resolvePrefabPath does
-    std::vector<AssetDatabase::Change> changes = assetDatabase.importAssets(file);
-    pendingAssetChanges.insert(pendingAssetChanges.end(), changes.begin(), changes.end());
-    return assetDatabase.lookupPath(relative).found();
+    std::vector<AssetDatabase::Change> changes = impl->assetDatabase.importAssets(file);
+    impl->pendingAssetChanges.insert(impl->pendingAssetChanges.end(), changes.begin(), changes.end());
+    return impl->assetDatabase.lookupPath(relative).found();
 }
 
 editor::AssetDatabase::Resolution editor::Project::resolveAsset(const std::string& asset, const std::string& hint, AssetType expected) {
     const auto lookup = [&]() {
-        if (Guid::isValidText(asset)) return assetDatabase.resolve(Guid::parse(asset), hint, expected, expected != AssetType::Prefab);
+        if (Guid::isValidText(asset)) return impl->assetDatabase.resolve(Guid::parse(asset), hint, expected, expected != AssetType::Prefab);
         const std::string path = normalizeToProjectRelative(asset).generic_string();
-        AssetDatabase::Resolution found = assetDatabase.lookupPath(path);
-        if (!found.found()) found = assetDatabase.resolve(Guid(), path, expected, false);
+        AssetDatabase::Resolution found = impl->assetDatabase.lookupPath(path);
+        if (!found.found()) found = impl->assetDatabase.resolve(Guid(), path, expected, false);
         return found;
     };
     AssetDatabase::Resolution found = lookup();
     if (found.found()) {
         // found by a path whose file was still being written when the database last read it: the GUID
         // it shows by now is the asset's, not the one kept in memory for it
-        if (Guid::isValidText(asset) || !assetDatabase.changedWhileWaiting(found.path)) return found;
+        if (Guid::isValidText(asset) || !impl->assetDatabase.changedWhileWaiting(found.path)) return found;
         refreshAssetDatabase(true);
         return lookup();
     }
@@ -326,7 +327,7 @@ void editor::Project::refreshAssetHints() {
         }
     }
     // prefab files get the new hints when they are saved anyway (PREFABS.md §3)
-    for (auto& [prefabPath, prefab] : prefabAssets) {
+    for (auto& [prefabPath, prefab] : impl->prefabAssets) {
         if (prefab.registry && resolveRegistryAssetRefs(prefab.registry.get(), false)) {
             prefab.contentVersion++;
         }
@@ -338,7 +339,7 @@ Guid editor::Project::prepareDocumentIdentity(YAML::Node& root, const fs::path& 
     AssetDatabase::AssetInfo info;
     Guid guid;
     std::vector<Guid> formerGuids;
-    if (assetDatabase.getInfo(fs::path(relative), info)) {
+    if (impl->assetDatabase.getInfo(fs::path(relative), info)) {
         guid = info.guid;
         formerGuids = info.formerGuids;
     }
@@ -352,7 +353,7 @@ Guid editor::Project::prepareDocumentIdentity(YAML::Node& root, const fs::path& 
     }
     if (guid.isNull()) {
         guid = Guid::parse(AssetDatabase::generateGuid());
-        while (!assetDatabase.getPath(guid).empty()) {
+        while (!impl->assetDatabase.getPath(guid).empty()) {
             guid = Guid::parse(AssetDatabase::generateGuid());
         }
     }
@@ -364,10 +365,10 @@ Guid editor::Project::prepareDocumentIdentity(YAML::Node& root, const fs::path& 
     // S25 R22: the asset's labels, from the label store (the file's own until the store has
     // read them), so a save keeps them and a label edit needs no save
     std::vector<std::string> labels;
-    if (assetLabels.isReady()) {
-        labels = assetLabels.labelsOf(guid);
+    if (impl->assetLabels.isReady()) {
+        labels = impl->assetLabels.labelsOf(guid);
     } else {
-        AssetLabels::readFileLabels(projectPath / relative, true, labels);
+        AssetLabels::readFileLabels(impl->projectPath / relative, true, labels);
     }
     auto place = [&]() {
         ordered["guid"] = guid.str();
@@ -409,7 +410,7 @@ std::string editor::Project::materialFileText(const fs::path& file, const Materi
     YAML::Node root = Stream::encodeMaterial(bound);
     // a file the database has not scanned yet (copied in from outside) keeps the GUID it came with
     AssetDatabase::AssetInfo known;
-    if (!assetDatabase.getInfo(normalizeToProjectRelative(file), known)) {
+    if (!impl->assetDatabase.getInfo(normalizeToProjectRelative(file), known)) {
         std::error_code ec;
         if (fs::exists(file, ec)) {
             try {
@@ -427,21 +428,21 @@ std::string editor::Project::materialFileText(const fs::path& file, const Materi
 editor::SaveResult editor::Project::writeMaterialFile(const fs::path& relativePath, const Material& material,
                                                     DegradedSavePolicy policy, std::string* error) {
     // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
-    assetDatabase.writeMissingMetas();
+    impl->assetDatabase.writeMissingMetas();
     const fs::path relative = normalizeToProjectRelative(relativePath);
     Material bound = material;
     bindMaterialAssetRefs(bound);
     YAML::Node root = Stream::encodeMaterial(bound);
     const Guid guid = prepareDocumentIdentity(root, relative);
-    const bool held = MadeDocuments::holds(projectPath / relative);
-    const SaveResult saved = DocumentFiles::saveMaterial(projectPath / relative, root, policy, error);
+    const bool held = MadeDocuments::holds(impl->projectPath / relative);
+    const SaveResult saved = DocumentFiles::saveMaterial(impl->projectPath / relative, root, policy, error);
     if (saved == SaveResult::Saved) {
-        MadeDocuments::saved(projectPath / relative, held);
-        assetDatabase.registerAsset(relative, guid.str());
-        assetIndex.updateReferrer(relative.generic_string());
+        MadeDocuments::saved(impl->projectPath / relative, held);
+        impl->assetDatabase.registerAsset(relative, guid.str());
+        impl->assetIndex.updateReferrer(relative.generic_string());
         // what is linked to it takes it through the hot reload; an edit until then is no edit of another program's version
-        const std::string written = DocumentFiles::fileSha1(projectPath / relative);
-        for (auto& [key, link] : materialFileLinks) {
+        const std::string written = DocumentFiles::fileSha1(impl->projectPath / relative);
+        for (auto& [key, link] : impl->materialFileLinks) {
             if (link.filePath == relative.generic_string()) link.fileSha1 = written;
         }
     }
@@ -464,10 +465,10 @@ void editor::Project::collectRegistryEdges(EntityRegistry* registry, const Guid&
         edge.target = ref.guid;
         edge.targetPath = AssetIndex::toProjectRelative(roots, site.base, ref.path);
         if (edge.target.isNull()) {
-            const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
+            const AssetDatabase::Resolution found = impl->assetDatabase.lookupPath(edge.targetPath);
             if (found.found()) edge.target = found.guid;
         }
-        AssetIndex::followDoubledAssetsDir(assetDatabase, edge);
+        AssetIndex::followDoubledAssetsDir(impl->assetDatabase, edge);
         if (!isValidDepEdge(edge)) return;
         if (site.expected == AssetType::Texture && site.entity != NULL_ENTITY) describeOpenTexture(registry, site, edge);
         out.push_back(std::move(edge));
@@ -490,10 +491,10 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
         Guid referrer;
         DepEdgeKind kind = DepEdgeKind::SceneComponent;
         if (PrefabStage* stage = getPrefabStage(sceneProject->id)) {
-            referrer = assetDatabase.getAssetGuid(stage->assetPath);
+            referrer = impl->assetDatabase.getAssetGuid(stage->assetPath);
             kind = DepEdgeKind::PrefabComponent;
         } else if (!sceneProject->filepath.empty()) {
-            referrer = assetDatabase.getAssetGuid(sceneProject->filepath);
+            referrer = impl->assetDatabase.getAssetGuid(sceneProject->filepath);
         }
         if (referrer.isNull()) {
             continue;
@@ -532,7 +533,7 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
             edge.field = "scene/childScenes[" + std::to_string(i) + "]";
             edge.expected = AssetType::Scene;
             edge.targetPath = child->filepath.generic_string();
-            edge.target = assetDatabase.getAssetGuid(child->filepath);
+            edge.target = impl->assetDatabase.getAssetGuid(child->filepath);
             if (isValidDepEdge(edge)) out.push_back(std::move(edge));
         }
         // its String Tables, as AssetRefSchema's stringTables row reads them from the file
@@ -546,17 +547,17 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
             edge.target = table.guid;
             edge.targetPath = table.path;
             if (edge.target.isNull()) {
-                const AssetDatabase::Resolution found = assetDatabase.lookupPath(edge.targetPath);
+                const AssetDatabase::Resolution found = impl->assetDatabase.lookupPath(edge.targetPath);
                 if (found.found()) edge.target = found.guid;
             }
             if (isValidDepEdge(edge)) out.push_back(std::move(edge));
         }
     }
-    for (auto& [prefabPath, prefab] : prefabAssets) {
+    for (auto& [prefabPath, prefab] : impl->prefabAssets) {
         if (!prefab.registry) {
             continue;
         }
-        const Guid referrer = assetDatabase.getAssetGuid(prefabPath);
+        const Guid referrer = impl->assetDatabase.getAssetGuid(prefabPath);
         if (referrer.isNull() || edges.count(referrer)) {
             continue;
         }
@@ -565,7 +566,7 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
 }
 
 bool editor::Project::applyOpenAssetChanges(double budgetMs) {
-    if (openAssetChangesDone >= openAssetChanges.size()) {
+    if (impl->openAssetChangesDone >= impl->openAssetChanges.size()) {
         return true;
     }
     // as a refresh's changes, applied after Play
@@ -576,19 +577,19 @@ bool editor::Project::applyOpenAssetChanges(double budgetMs) {
     // per batch and a large set of new files does not hold one frame
     constexpr size_t batch = 16;
     const auto started = std::chrono::steady_clock::now();
-    while (openAssetChangesDone < openAssetChanges.size()) {
-        const size_t end = std::min(openAssetChanges.size(), openAssetChangesDone + batch);
-        const std::vector<AssetDatabase::Change> changes(openAssetChanges.begin() + (std::ptrdiff_t)openAssetChangesDone,
-                                                         openAssetChanges.begin() + (std::ptrdiff_t)end);
-        openAssetChangesDone = end;
+    while (impl->openAssetChangesDone < impl->openAssetChanges.size()) {
+        const size_t end = std::min(impl->openAssetChanges.size(), impl->openAssetChangesDone + batch);
+        const std::vector<AssetDatabase::Change> changes(impl->openAssetChanges.begin() + (std::ptrdiff_t)impl->openAssetChangesDone,
+                                                         impl->openAssetChanges.begin() + (std::ptrdiff_t)end);
+        impl->openAssetChangesDone = end;
         onAssetFilesChanged(changes);
         if (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() >= budgetMs) break;
     }
-    if (openAssetChangesDone < openAssetChanges.size()) {
+    if (impl->openAssetChangesDone < impl->openAssetChanges.size()) {
         return false;
     }
-    openAssetChanges.clear();
-    openAssetChangesDone = 0;
+    impl->openAssetChanges.clear();
+    impl->openAssetChangesDone = 0;
     return true;
 }
 
@@ -598,8 +599,8 @@ void editor::Project::onAssetFilesChanged(const std::vector<AssetDatabase::Chang
     }
     // prefabs: moved ones get their new path in memory, removed ones leave Missing Prefab
     // instances, added ones relink them (PREFABS.md §3)
-    applyAssetChanges(changes);
-    assetIndex.update(changes);
+    impl->applyAssetChanges(changes);
+    impl->assetIndex.update(changes);
     // S45: a member the database saw move (renamed with its .meta) rebuilds the atlases packing it, which
     // find it by GUID: the rebuild its file change started ran on the database before this walk, and
     // found the GUID's old path gone
@@ -615,7 +616,7 @@ void editor::Project::onAssetFilesChanged(const std::vector<AssetDatabase::Chang
     // S25: an asset edited, put back or arriving outside the editor brings its labels
     for (const AssetDatabase::Change& change : changes) {
         if (change.type != AssetDatabase::Change::Type::Removed && Guid::isValidText(change.guid)) {
-            assetLabels.refreshAsset(Guid::parse(change.guid));
+            impl->assetLabels.refreshAsset(Guid::parse(change.guid));
         }
     }
     if (std::any_of(changes.begin(), changes.end(), [](const AssetDatabase::Change& change) {
@@ -629,7 +630,7 @@ void editor::Project::onAssetFilesChanged(const std::vector<AssetDatabase::Chang
         TilesetPool::clear();
     }
     // Pixel Art Mode (S42 R1): an added image is pixel art from its import, drawn or not yet
-    if (pixelArtSettings.enabled) {
+    if (impl->pixelArtSettings.enabled) {
         for (const AssetDatabase::Change& change : changes) {
             if (change.type != AssetDatabase::Change::Type::Added) continue;
             const fs::path absolute = getProjectPath() / change.path;

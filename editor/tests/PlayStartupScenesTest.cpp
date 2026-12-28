@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "bundle/BundlePlaySession.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
@@ -89,87 +90,87 @@ namespace jasperengine::editor {
     // A play session as Project::preparePlayStartup leaves it, without starting the game
     struct PlaySessionTestAccess {
         static void beginSession(Project& project, uint32_t playedSceneId) {
-            auto session = std::make_shared<Project::PlaySession>();
+            auto session = std::make_shared<Project::Impl::PlaySession>();
             session->mainSceneId = playedSceneId;
-            Project::PlayRuntimeScene entry;
+            Project::Impl::PlayRuntimeScene entry;
             entry.sourceSceneId = playedSceneId;
             entry.ownedRuntime = false;
             session->runtimeScenes.push_back(entry);
-            project.activePlaySession = session;
+            project.impl->activePlaySession = session;
         }
 
         static void setProjectPath(Project& project, const fs::path& path) {
-            project.projectPath = path;
+            project.impl->projectPath = path;
         }
 
         static void endSession(Project& project) {
-            project.activePlaySession.reset();
+            project.impl->activePlaySession.reset();
         }
 
         static SceneProject* playedRuntime(Project& project) {
-            return project.runtimeOf(project.activePlaySession->runtimeScenes.front());
+            return project.impl->runtimeOf(project.impl->activePlaySession->runtimeScenes.front());
         }
 
         static Scene* playedScene(Project& project) {
-            return project.runtimeSceneOf(project.activePlaySession->runtimeScenes.front());
+            return project.impl->runtimeSceneOf(project.impl->activePlaySession->runtimeScenes.front());
         }
 
         static SceneProject* sceneProjectOf(Project& project, Scene* scene) {
-            return project.findSceneProjectByScene(scene);
+            return project.impl->findSceneProjectByScene(scene);
         }
 
         // a session whose played scene a load has already replaced (retired): the next load builds it anew
         static void beginRetiredSession(Project& project, uint32_t playedSceneId) {
-            auto session = std::make_shared<Project::PlaySession>();
+            auto session = std::make_shared<Project::Impl::PlaySession>();
             session->mainSceneId = playedSceneId;
-            project.activePlaySession = session;
+            project.impl->activePlaySession = session;
         }
 
         // SceneManager.loadScene of the played scene in Play: what that load replaced is retired
         // (retireReplacedRuntimeScenes), then the load factory builds the stack; the played scene's copy
         static SceneProject* loadPlayedAgain(Project& project) {
-            std::shared_ptr<Project::PlaySession> session = project.activePlaySession;
+            std::shared_ptr<Project::Impl::PlaySession> session = project.impl->activePlaySession;
             session->retiredRuntimeScenes.insert(session->retiredRuntimeScenes.end(), session->runtimeScenes.begin(),
                                                  session->runtimeScenes.end());
             session->runtimeScenes.clear();
             std::vector<size_t> stack;
-            if (!project.buildRuntimeSceneStack(session->mainSceneId, stack) || stack.empty()) return nullptr;
-            return project.runtimeOf(session->runtimeScenes[stack.front()]);
+            if (!project.impl->buildRuntimeSceneStack(session->mainSceneId, stack) || stack.empty()) return nullptr;
+            return project.impl->runtimeOf(session->runtimeScenes[stack.front()]);
         }
 
         // persistence: the session's DontDestroyOnLoad scene, the editor's side of a move
         static void markStarted(Project& project) {
-            project.activePlaySession->startupSucceeded.store(true);
+            project.impl->activePlaySession->startupSucceeded.store(true);
         }
         static Scene* createPersistent(Project& project) {
-            return project.createPersistentRuntimeScene();
+            return project.impl->createPersistentRuntimeScene();
         }
         static void objectsMoved(Project& project, Scene* from, Scene* to, const std::unordered_map<Entity, Entity>& moved) {
-            project.onPlayObjectsMoved(from, to, moved);
+            project.impl->onPlayObjectsMoved(from, to, moved);
         }
         static void setInspectedScene(Project& project, uint32_t sceneId) {
-            project.selectedSceneForProperties = sceneId;
+            project.impl->selectedSceneForProperties = sceneId;
         }
         static uint32_t inspectedScene(Project& project) {
-            return project.selectedSceneForProperties;
+            return project.impl->selectedSceneForProperties;
         }
         // a scene of the played stack whose scripts already ran (Play's start, before finalizeStart)
         static void addStartedScene(Project& project, uint32_t sceneId) {
-            for (Project::PlayRuntimeScene& entry : project.activePlaySession->runtimeScenes) {
+            for (Project::Impl::PlayRuntimeScene& entry : project.impl->activePlaySession->runtimeScenes) {
                 entry.initialized = true;
             }
-            Project::PlayRuntimeScene entry;
+            Project::Impl::PlayRuntimeScene entry;
             entry.sourceSceneId = sceneId;
             entry.initialized = true;
             entry.scriptsRan = true;
-            project.activePlaySession->runtimeScenes.push_back(entry);
+            project.impl->activePlaySession->runtimeScenes.push_back(entry);
         }
         static void finalizeStart(Project& project, SceneProject* played) {
-            project.finalizeStart(played, project.activePlaySession->runtimeScenes);
+            project.impl->finalizeStart(played, project.impl->activePlaySession->runtimeScenes);
         }
         static void cleanup(Project& project) {
-            project.cleanupPlaySession(project.activePlaySession);
-            project.activePlaySession.reset();
+            project.impl->cleanupPlaySession(project.impl->activePlaySession);
+            project.impl->activePlaySession.reset();
         }
 
         // What Play's start does with the scenes on the main thread (preparePlayStartup: saves, the
@@ -177,20 +178,20 @@ namespace jasperengine::editor {
         // does (failPlayStartup): no game runs. onPrepared sees the session's copies still alive.
         static bool preparePlay(Project& project, uint32_t sceneId, std::string& message,
                                 const std::function<void()>& onPrepared = {}) {
-            auto session = std::make_shared<Project::PlaySession>();
+            auto session = std::make_shared<Project::Impl::PlaySession>();
             session->mainSceneId = sceneId;
-            project.activePlaySession = session;
-            const Project::PlayStartupPrepared prepared = project.preparePlayStartup(session, sceneId);
+            project.impl->activePlaySession = session;
+            const Project::Impl::PlayStartupPrepared prepared = project.impl->preparePlayStartup(session, sceneId);
             message = prepared.message;
             if (onPrepared) onPrepared();
-            project.cleanupPlaySession(session);
+            project.impl->cleanupPlaySession(session);
             bundleplay::end(project);
             SceneManager::clearAll();
             PrefabManager::clearAll();
             ObjectManager::clearAll();
-            project.clearPlayPrefabTemplates();
-            project.activePlaySession.reset();
-            return prepared.status == Project::PlayStartupPrepared::Status::Ready;
+            project.impl->clearPlayPrefabTemplates();
+            project.impl->activePlaySession.reset();
+            return prepared.status == Project::Impl::PlayStartupPrepared::Status::Ready;
         }
     };
 

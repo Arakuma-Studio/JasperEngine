@@ -1312,6 +1312,8 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   `tools/check_headers.py` compiles each header alone, without the precompiled header; `tools/check-changed`
   runs it on the headers a change edits. "Incomplete type" in a new source of `editor/` or `engine/core/`
   means an include this file used to get by accident: add it there, not to a hub.
+  `Project`'s private part is `editor/project/ProjectImpl.h`, which only the sources that define `Project`
+  read: a new private field, type or method goes there, never to `editor/Project.h` (about 800 readers).
 
 - **C++-script games** (S30's Compile builds) build in a compile tree per kit in the user cache
   (`<cache>/jasperengine/compile-builds/<key>/`), shared by every project of that kit: the engine

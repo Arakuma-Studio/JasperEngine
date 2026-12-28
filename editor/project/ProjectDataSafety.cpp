@@ -6,6 +6,7 @@
 
 #include "terrain/TerrainMapPersistence.h"
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "log/LogFormatCheck.h"
 
 #include "AppSettings.h"
@@ -88,30 +89,30 @@ namespace {
 // ---- the project lock (R10) ----
 
 void editor::Project::setIgnoreProjectLock(bool ignore) {
-    ignoreProjectLock = ignore;
+    impl->ignoreProjectLock = ignore;
 }
 
 void editor::Project::setSkipProjectLock(bool skip) {
-    skipProjectLock = skip;
+    impl->skipProjectLock = skip;
 }
 
 bool editor::Project::wasProjectLocked() const {
-    return projectLockedFailure;
+    return impl->projectLockedFailure;
 }
 
 const std::string& editor::Project::getProjectLockMessage() const {
-    return projectLockMessage;
+    return impl->projectLockMessage;
 }
 
 fs::path editor::Project::getProjectLockPath() const {
-    return Workspace::getUserDirectory(projectPath) / "editor.lock";
+    return Workspace::getUserDirectory(impl->projectPath) / "editor.lock";
 }
 
 bool editor::Project::holdsProjectLock() const {
-    return projectLock && projectLock->isLocked();
+    return impl->projectLock && impl->projectLock->isLocked();
 }
 
-bool editor::Project::takeProjectLock(const fs::path& path, std::unique_ptr<io::ScopedFileLock>* left) {
+bool editor::Project::Impl::takeProjectLock(const fs::path& path, std::unique_ptr<io::ScopedFileLock>* left) {
     projectLockedFailure = false;
     projectLockMessage.clear();
     if (skipProjectLock) {
@@ -183,7 +184,7 @@ bool editor::Project::takeProjectLock(const fs::path& path, std::unique_ptr<io::
         editor::getEditorHost().requestProjectChange([this, path]() {
             const bool previous = ignoreProjectLock;
             ignoreProjectLock = true;
-            loadProject(path);
+            facade().loadProject(path);
             ignoreProjectLock = previous;
         });
     };
@@ -199,7 +200,7 @@ bool editor::Project::takeProjectLock(const fs::path& path, std::unique_ptr<io::
 
 // ---- the orphan sweep (R12) ----
 
-void editor::Project::sweepOrphanedTemporaryFiles() {
+void editor::Project::Impl::sweepOrphanedTemporaryFiles() {
     // the asset database walked the project already; .jasperengine is skipped by it
     std::vector<fs::path> candidates = assetDatabase.takeTemporaryFiles();
     const fs::path internal = projectPath / ".jasperengine";
@@ -237,8 +238,8 @@ void editor::Project::sweepOrphanedTemporaryFiles() {
 // ---- Auto Save (R13-R15) ----
 
 float editor::Project::getAutosaveInterval(uint32_t sceneId) const {
-    auto it = autosaveScenes.find(sceneId);
-    return it != autosaveScenes.end() && it->second.interval > 0.0f ? it->second.interval : configuredAutosaveInterval();
+    auto it = impl->autosaveScenes.find(sceneId);
+    return it != impl->autosaveScenes.end() && it->second.interval > 0.0f ? it->second.interval : configuredAutosaveInterval();
 }
 
 // the temporary project the editor makes for itself (<temp>/<name>, deleted when the next one is
@@ -253,72 +254,72 @@ bool editor::Project::isEditorTempProject() const {
     if (ec) {
         return false;
     }
-    const bool same = fs::equivalent(projectPath.parent_path(), temp, ec);
+    const bool same = fs::equivalent(impl->projectPath.parent_path(), temp, ec);
     return same && !ec;
 }
 
 void editor::Project::tickAutosave(float deltaSeconds, bool userInteracting) {
     // with nothing to do this is the whole cost of a frame
-    autosaveClock += deltaSeconds;
-    autosaveLastTick = std::chrono::steady_clock::now();
-    if (autosaveClock < autosaveNextCheck) {
+    impl->autosaveClock += deltaSeconds;
+    impl->autosaveLastTick = std::chrono::steady_clock::now();
+    if (impl->autosaveClock < impl->autosaveNextCheck) {
         return;
     }
     if (userInteracting) {
-        autosaveNextCheck = autosaveClock;  // the next frame
+        impl->autosaveNextCheck = impl->autosaveClock;  // the next frame
         return;
     }
-    autosaveNextCheck = autosaveClock + 1.0f;
-    if (!AppSettings::isAutosaveEnabled() || !modelLoaded || projectPath.empty() || isEditorTempProject() || isAnyScenePlaying()) {
+    impl->autosaveNextCheck = impl->autosaveClock + 1.0f;
+    if (!AppSettings::isAutosaveEnabled() || !impl->modelLoaded || impl->projectPath.empty() || isEditorTempProject() || isAnyScenePlaying()) {
         return;
     }
 
     const float interval = configuredAutosaveInterval();
     // T1 R30: what a backup refers to should be on disk by the time a crash needs it
     TerrainMapPersistence::get().handOverAll();
-    for (SceneProject& sceneProject : scenes) {
+    for (SceneProject& sceneProject : impl->scenes) {
         if (sceneProject.opened && sceneProject.scene) {
-            autosaveDocument(sceneProject, sceneProject.filepath.empty() ? BackupKind::Untitled : BackupKind::Scene,
+            impl->autosaveDocument(sceneProject, sceneProject.filepath.empty() ? BackupKind::Untitled : BackupKind::Scene,
                              sceneProject.filepath, interval);
         }
     }
     // Prefab Mode writes the asset itself while Auto Save is on
-    if (!prefabAutoSave) {
-        for (const auto& stage : prefabStages) {
+    if (!impl->prefabAutoSave) {
+        for (const auto& stage : impl->prefabStages) {
             if (hasUnsavedPrefabStage(stage->sceneProject.id) && !isPrefabStageDegraded(stage->sceneProject.id)) {
-                autosaveDocument(stage->sceneProject, BackupKind::Prefab, stage->assetPath, interval);
+                impl->autosaveDocument(stage->sceneProject, BackupKind::Prefab, stage->assetPath, interval);
             }
         }
     }
 }
 
 bool editor::Project::isAutosaveDue() const {
-    if (!AppSettings::isAutosaveEnabled() || !modelLoaded || projectPath.empty() || isEditorTempProject() || isAnyScenePlaying()) {
+    if (!AppSettings::isAutosaveEnabled() || !impl->modelLoaded || impl->projectPath.empty() || isEditorTempProject() || isAnyScenePlaying()) {
         return false;
     }
     // the clock as the next frame's tick will see it
-    const float now = autosaveClock + std::chrono::duration<float>(std::chrono::steady_clock::now() - autosaveLastTick).count();
-    if (now < autosaveNextCheck) {
+    const float now = impl->autosaveClock + std::chrono::duration<float>(std::chrono::steady_clock::now() - impl->autosaveLastTick).count();
+    if (now < impl->autosaveNextCheck) {
         return false;
     }
     auto due = [&](uint32_t sceneId) {
-        auto it = autosaveScenes.find(sceneId);
+        auto it = impl->autosaveScenes.find(sceneId);
         // a change not seen yet starts its interval
-        if (it == autosaveScenes.end() || it->second.interval <= 0.0f) return true;
+        if (it == impl->autosaveScenes.end() || it->second.interval <= 0.0f) return true;
         if (now - it->second.lastWrite < it->second.interval) return false;
         // (a backup of it still being written is the next tick's)
         std::lock_guard<std::mutex> lock(it->second.written->mutex);
         return !it->second.written->writing;
     };
     // the same scenes autosaveDocument backs up
-    for (const SceneProject& sceneProject : scenes) {
+    for (const SceneProject& sceneProject : impl->scenes) {
         if (sceneProject.opened && sceneProject.scene && sceneProject.isModified &&
                 sceneProject.playState == ScenePlayState::STOPPED && sceneProject.loadReport.dropped() == 0 && due(sceneProject.id)) {
             return true;
         }
     }
-    if (!prefabAutoSave) {
-        for (const auto& stage : prefabStages) {
+    if (!impl->prefabAutoSave) {
+        for (const auto& stage : impl->prefabStages) {
             if (hasUnsavedPrefabStage(stage->sceneProject.id) && !isPrefabStageDegraded(stage->sceneProject.id) && due(stage->sceneProject.id)) {
                 return true;
             }
@@ -327,7 +328,7 @@ bool editor::Project::isAutosaveDue() const {
     return false;
 }
 
-void editor::Project::autosaveDocument(SceneProject& sceneProject, BackupKind kind, const fs::path& source, float interval) {
+void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupKind kind, const fs::path& source, float interval) {
     const bool prefab = kind == BackupKind::Prefab;
     if (!prefab && (!sceneProject.isModified || sceneProject.playState != ScenePlayState::STOPPED)) {
         return;
@@ -363,14 +364,14 @@ void editor::Project::autosaveDocument(SceneProject& sceneProject, BackupKind ki
     std::string baseSha1;
     try {
         if (prefab) {
-            PrefabStage* stage = getPrefabStage(sceneProject.id);
+            PrefabStage* stage = facade().getPrefabStage(sceneProject.id);
             if (!stage) return;
             root = encodePrefabStage(*stage);
             if (!root || !root.IsMap()) return;
             auto asset = prefabAssets.find(stage->assetPath);
             baseSha1 = asset != prefabAssets.end() ? asset->second.diskSha1 : std::string();
         } else {
-            root = Stream::encodeSceneProject(this, &sceneProject);
+            root = Stream::encodeSceneProject(&facade(), &sceneProject);
             baseSha1 = sceneProject.diskSha1;
         }
     } catch (const std::exception& e) {
@@ -387,7 +388,7 @@ void editor::Project::autosaveDocument(SceneProject& sceneProject, BackupKind ki
     // T6 R77: its dirty Voxel Volumes go beside it; encoded here, written with it
     std::vector<VoxelBackup> voxelBackups;
     if (!prefab) {
-        voxelBackups = collectVoxelBackups(*this, sceneProject, state.voxelVersions);
+        voxelBackups = collectVoxelBackups(facade(), sceneProject, state.voxelVersions);
     }
 
     const fs::path project = projectPath;
@@ -431,7 +432,7 @@ void editor::Project::autosaveDocument(SceneProject& sceneProject, BackupKind ki
     }, options);
 }
 
-void editor::Project::deleteSceneBackup(const SceneProject& sceneProject, const fs::path& previousPath) {
+void editor::Project::Impl::deleteSceneBackup(const SceneProject& sceneProject, const fs::path& previousPath) {
     if (projectPath.empty()) {
         return;
     }
@@ -469,14 +470,14 @@ bool editor::Project::warnPreservedNotInBuild(const SceneProject& sceneProject) 
 // ---- crash recovery (R16-R19) ----
 
 void editor::Project::setNextRecoveryChoice(RecoveryChoice choice) {
-    nextRecoveryChoice = choice;
+    impl->nextRecoveryChoice = choice;
 }
 
 const editor::RecoveryOutcome& editor::Project::getLastRecovery() const {
-    return lastRecovery;
+    return impl->lastRecovery;
 }
 
-bool editor::Project::resolveSceneRecovery(const fs::path& relativePath, std::string& restoredBytes) {
+bool editor::Project::Impl::resolveSceneRecovery(const fs::path& relativePath, std::string& restoredBytes) {
     lastRecovery = RecoveryOutcome();
     lastRecovery.checked = true;
     const std::optional<RecoveryChoice> forced = nextRecoveryChoice;
@@ -498,7 +499,7 @@ bool editor::Project::resolveSceneRecovery(const fs::path& relativePath, std::st
     }
     if (choice == RecoveryChoice::Restore && SceneBackups::readBackup(lastRecovery.backup, restoredBytes)) {
         // before the scene loads: its VoxelSystem finds these instead of reading the files
-        restoredVoxelAssets = restoreVoxelBackups(*this, restoredBytes);
+        restoredVoxelAssets = restoreVoxelBackups(facade(), restoredBytes);
         Out::info("Restored \"%s\" from its auto-saved copy (%s); save to keep it.",
                   relativePath.generic_string().c_str(), lastRecovery.backup.savedAt.c_str());
         return true;
@@ -507,7 +508,7 @@ bool editor::Project::resolveSceneRecovery(const fs::path& relativePath, std::st
 }
 
 std::vector<SceneBackupInfo> editor::Project::listSceneBackups() const {
-    return projectPath.empty() ? std::vector<SceneBackupInfo>() : SceneBackups::list(projectPath);
+    return impl->projectPath.empty() ? std::vector<SceneBackupInfo>() : SceneBackups::list(impl->projectPath);
 }
 
 bool editor::Project::discardSceneBackup(uint32_t sceneId) {
@@ -516,19 +517,19 @@ bool editor::Project::discardSceneBackup(uint32_t sceneId) {
         return false;
     }
     std::string backupText;
-    if (DocumentFiles::readBytes(SceneBackups::backupPath(projectPath, sceneProject->filepath.empty() ? BackupKind::Untitled : BackupKind::Scene,
+    if (DocumentFiles::readBytes(SceneBackups::backupPath(impl->projectPath, sceneProject->filepath.empty() ? BackupKind::Untitled : BackupKind::Scene,
                                                           sceneProject->filepath, sceneId), backupText)) {
-        discardVoxelBackups(projectPath, backupText);
+        discardVoxelBackups(impl->projectPath, backupText);
     }
     const bool removed = sceneProject->filepath.empty() ?
-            SceneBackups::discard(projectPath, BackupKind::Untitled, {}, sceneId) :
-            SceneBackups::discard(projectPath, BackupKind::Scene, sceneProject->filepath);
-    autosaveScenes.erase(sceneId);
+            SceneBackups::discard(impl->projectPath, BackupKind::Untitled, {}, sceneId) :
+            SceneBackups::discard(impl->projectPath, BackupKind::Scene, sceneProject->filepath);
+    impl->autosaveScenes.erase(sceneId);
     return removed;
 }
 
 bool editor::Project::discardSceneBackup(const fs::path& scenePath) {
-    return SceneBackups::discard(projectPath, BackupKind::Scene, normalizeToProjectRelative(scenePath));
+    return SceneBackups::discard(impl->projectPath, BackupKind::Scene, normalizeToProjectRelative(scenePath));
 }
 
 bool editor::Project::restoreSceneFromBackup(uint32_t sceneId) {
@@ -544,7 +545,7 @@ bool editor::Project::restoreSceneFromBackup(uint32_t sceneId) {
     closeScene(sceneId, true);
     setNextRecoveryChoice(RecoveryChoice::Restore);
     const bool loaded = loadScene(getProjectPath() / path, true, !inBuild, true);
-    nextRecoveryChoice.reset();
+    impl->nextRecoveryChoice.reset();
     if (SceneProject* reopened = loaded && !inBuild ? getScene(findSceneByPath(getProjectPath() / path)) : nullptr) {
         reopened->inBuild = false;
     }
@@ -553,16 +554,16 @@ bool editor::Project::restoreSceneFromBackup(uint32_t sceneId) {
         if (reopened != NULL_PROJECT_SCENE) setSelectedSceneId(reopened);
     }
     saveWorkspaceFile();
-    return loaded && lastRecovery.applied == RecoveryChoice::Restore;
+    return loaded && impl->lastRecovery.applied == RecoveryChoice::Restore;
 }
 
-void editor::Project::offerUntitledBackups() {
+void editor::Project::Impl::offerUntitledBackups() {
     for (const SceneBackupInfo& backup : SceneBackups::orphanedUntitled(projectPath)) {
         const RecoveryChoice choice = editor::getEditorHost().resolveSceneRecovery(backup);
         if (choice == RecoveryChoice::Discard) {
             SceneBackups::discard(backup.backup);
         } else if (choice == RecoveryChoice::Restore) {
-            restoreUntitledBackup(backup);
+            facade().restoreUntitledBackup(backup);
         }
     }
 }
@@ -583,7 +584,7 @@ bool editor::Project::restoreUntitledBackup(const SceneBackupInfo& backup) {
     return true;
 }
 
-void editor::Project::finishProjectSession(bool keepBackups, bool quick) {
+void editor::Project::Impl::finishProjectSession(bool keepBackups, bool quick) {
     // T1 R30: the maps waiting for their debounce reach their files now, under the lock and before
     // a quit returns from main. ~Project would write them too, but the editor's is a static App's,
     // destroyed at exit after statics the write path reads (the trusted roots safewrite pinned)
@@ -598,7 +599,7 @@ void editor::Project::finishProjectSession(bool keepBackups, bool quick) {
     if (assetDatabase.isOpen()) assetDatabase.writeMissingMetas();
     // nor does a file that arrived a moment ago stay without its GUID, unless it is still being written
     if (!quick) {
-        for (const std::string& file : settleAssetIdentities(std::chrono::seconds(3))) {
+        for (const std::string& file : facade().settleAssetIdentities(std::chrono::seconds(3))) {
             Out::warning("%s is still being written by another program: it gets its GUIDs when the project is opened again", file.c_str());
         }
     }
@@ -613,8 +614,8 @@ void editor::Project::finishProjectSession(bool keepBackups, bool quick) {
 }
 
 void editor::Project::endProjectSession(bool keepBackups, bool quick) {
-    finishProjectSession(keepBackups, quick);
+    impl->finishProjectSession(keepBackups, quick);
     // a clean end leaves no editor.lock behind (#594); a crash leaves one the next editor takes over
-    if (projectLock) projectLock->releaseAndRemove();
-    projectLock.reset();
+    if (impl->projectLock) impl->projectLock->releaseAndRemove();
+    impl->projectLock.reset();
 }

@@ -7,6 +7,7 @@
 // sections 12 to 14.
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "component/Transform.h"
 #include "component/PrefabComponent.h"
 #include "render/SceneRender.h"
@@ -831,7 +832,7 @@ bool editor::Project::capturePrefabInstanceState(uint32_t sceneId, Entity root, 
     Prefab* prefab = getPrefab(component->path);
     const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root) : nullptr;
     if (instance && instance->rootEntity == root) {
-        collectPrefabMemberIds(sceneId, *instance, memberIds);
+        impl->collectPrefabMemberIds(sceneId, *instance, memberIds);
     } else if (const MissingPrefabInstance* missing = getMissingPrefab(sceneId, root)) {
         memberIds = missing->memberIds;
     } else {
@@ -1007,7 +1008,7 @@ bool editor::Project::rebuildPrefabInstance(uint32_t sceneId, Entity root, const
     SelectionState keptSelection;
     keptSelection.entities = kept;
     setSelection(sceneProject->id, keptSelection, SelectionCause::Forced);
-    updateScenePrefabs(sceneProject);
+    impl->updateScenePrefabs(sceneProject);
     sceneProject->needUpdateRender = true;
     sceneProject->structureVersion++;
     return true;
@@ -1049,7 +1050,7 @@ Entity editor::Project::instantiatePrefabPreview(Scene* scene, const std::filesy
     } catch (const std::exception& e) {
         Out::error("Prefab preview of '%s' failed: %s", filepath.string().c_str(), e.what());
     }
-    for (auto& [path, prefab] : prefabAssets) {
+    for (auto& [path, prefab] : impl->prefabAssets) {
         prefab.instances.erase(preview.id);
     }
     if (!built) {
@@ -1231,11 +1232,11 @@ std::map<std::string, editor::PrefabUsage> editor::Project::collectPrefabUsage()
         }
     };
 
-    for (const SceneProject& sceneProject : scenes) {
+    for (const SceneProject& sceneProject : impl->scenes) {
         if (sceneProject.scene) {
             // Loaded: its instances as they are
             std::unordered_set<Entity> members;
-            for (const auto& [path, prefab] : prefabAssets) {
+            for (const auto& [path, prefab] : impl->prefabAssets) {
                 auto sceneIt = prefab.instances.find(sceneProject.id);
                 if (sceneIt == prefab.instances.end()) {
                     continue;
@@ -1246,7 +1247,7 @@ std::map<std::string, editor::PrefabUsage> editor::Project::collectPrefabUsage()
                     }
                 }
             }
-            for (const auto& [path, prefab] : prefabAssets) {
+            for (const auto& [path, prefab] : impl->prefabAssets) {
                 auto sceneIt = prefab.instances.find(sceneProject.id);
                 if (sceneIt == prefab.instances.end()) {
                     continue;
@@ -1340,7 +1341,7 @@ Entity editor::Project::findObjectByRayIgnoring(uint32_t sceneId, float x, float
         return NULL_ENTITY;
     }
     std::vector<Entity> pickable;
-    for (Entity entity : getPickableEntities(sceneProject)) {
+    for (Entity entity : impl->getPickableEntities(sceneProject)) {
         if (!ignored.count(entity)) {
             pickable.push_back(entity);
         }
@@ -1348,9 +1349,9 @@ Entity editor::Project::findObjectByRayIgnoring(uint32_t sceneId, float x, float
     Ray ray = sceneProject->sceneRender->screenToRay(x, y);
     float distance = FLT_MAX;
     size_t index = 0;
-    return findBestEntityByRay(pickable, sceneProject->scene, ray, sceneProject->scene, sceneProject->sceneType, distance, index);
+    return impl->findBestEntityByRay(pickable, sceneProject->scene, ray, sceneProject->scene, sceneProject->sceneType, distance, index);
 }
 
 void editor::Project::refreshScenePrefabList(uint32_t sceneId) {
-    updateScenePrefabs(getScene(sceneId));
+    impl->updateScenePrefabs(getScene(sceneId));
 }

@@ -13,6 +13,7 @@
 #include <gtest/gtest.h>
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "Scene.h"
 #include "asset/AssetRefEditor.h"
 #include "asset/AssetRefSchema.h"
@@ -43,13 +44,13 @@ namespace jasperengine::editor {
 
     struct ShaderKeyPreviewsTestAccess {
         static std::shared_ptr<Scene> kept(const Project& project, const std::filesystem::path& prefab) {
-            const auto found = project.shaderKeyPreviews.scenes.find(prefab);
-            return found != project.shaderKeyPreviews.scenes.end() ? found->second : nullptr;
+            const auto found = project.impl->shaderKeyPreviews.scenes.find(prefab);
+            return found != project.impl->shaderKeyPreviews.scenes.end() ? found->second : nullptr;
         }
-        static size_t count(const Project& project) { return project.shaderKeyPreviews.scenes.size(); }
-        static void drop(Project& project) { project.shaderKeyPreviews = {}; }
+        static size_t count(const Project& project) { return project.impl->shaderKeyPreviews.scenes.size(); }
+        static void drop(Project& project) { project.impl->shaderKeyPreviews = {}; }
         // as closing the last scene that uses it does
-        static void unload(Project& project, const std::filesystem::path& prefab) { project.prefabAssets.erase(prefab); }
+        static void unload(Project& project, const std::filesystem::path& prefab) { project.impl->prefabAssets.erase(prefab); }
     };
 
 }

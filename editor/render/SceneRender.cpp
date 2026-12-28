@@ -73,6 +73,7 @@
 #include "particles/ParticleCompiler.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "subsystem/VoxelSystem.h"
+#include "util/ScopedDefaultEntityPool.h"
 
 #include <algorithm>
 #include <array>

@@ -49,6 +49,7 @@
 #include "component/WheelColliderComponent.h"
 #include "Engine.h"
 #include "subsystem/WaterInteractionSystem.h"
+#include "util/ScopedDefaultEntityPool.h"
 #include <cmath>
 #include <cstdint>
 #include <functional>
