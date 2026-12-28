@@ -29,6 +29,7 @@
 #include "Project.h"
 #include "asset/AssetRef.h"
 #include "shader/ShaderBuildTypes.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <cstdint>
 #include <functional>

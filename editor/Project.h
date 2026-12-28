@@ -8,13 +8,13 @@
 #include "window/GameResolutions.h"
 #include "Scene.h"
 #include "render/SceneDisplaySettings.h"
-#include "Catalog.h"
 #include "sceneview/SceneViewState.h"
 #include "GeneratorTypes.h"
 #include "Configs.h"
 #include "util/ModifiedFlag.h"
 #include "LoadReport.h"
 #include "SceneBackup.h"
+#include "project/SceneProject.h"
 #include <optional>
 #include "organisation/AssetLabels.h"
 #include "organisation/Organisation.h"
@@ -27,13 +27,10 @@
 #include "titleart/TitleArtSettings.h"
 #include "pixelart/PixelArtSettings.h"
 #include "export/SizeBudgetRow.h"
-#include "vcs/VcsTypes.h"
 #include "util/PlatformRules.h"
 #include "util/PrefabInstance.h"
 #include "asset/ReadStamp.h"
 #include "shader/ShaderBuildTypes.h"
-#include "util/ApplePrivacy.h"
-#include "platform/WindowsCodeSigning.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -54,6 +51,7 @@
 #include <future>
 #include <mutex>
 #include "render/RenderUtil.h"
+#include "texture/MaterialPbr.h"
 #include "texture/TextureFilterMode.h"
 #include "input/InputManagerFormat.h"
 #include "ShippingTypes.h"
@@ -61,6 +59,7 @@
 
 namespace jasperengine{
     struct AnimationPlayerClip;
+    struct Material;
     struct ScriptEntry;
     struct PrefabComponent;
     struct DeviceSettings;
@@ -106,6 +105,7 @@ namespace jasperengine::editor{
     struct ShaderCreationProjectSettings;
     struct ThreadingProjectSettings;
     struct DebugSettings;       // editor/DebugSettings.h
+    enum class ComponentType : int;   // Catalog.h
     struct DefaultPreset;
     struct DepEdge;
     struct ModelProjectSettings;
@@ -117,6 +117,7 @@ namespace jasperengine::editor{
     struct VoxelProjectSettings;
     enum class DepEdgeKind : uint16_t;
     enum class ModelFamily : uint8_t;
+    namespace ApplePrivacy { struct Manifest; }
     namespace procmat { struct ProcMatQaSettings; }
     namespace vfxedit { struct VfxQaSettings; }
     struct BakedPrefab;
@@ -127,22 +128,6 @@ namespace jasperengine::editor{
         struct VcsSettings;
     }
 
-    // project.yaml versionControl (docs/specs/S29-version-control.md R7, R21, D2); MCP
-    // editor.vcs.provider, editor.vcs.lfs, editor.vcs.lock_scenes
-    struct VcsProjectSettings {
-        vcs::ProviderChoice provider = vcs::ProviderChoice::Auto;
-        // the generated .gitattributes stores the binaries in Git LFS, lockable
-        bool lfs = false;
-        // ... and scenes and prefabs lockable too (a lock on a file that is not an LFS object
-        // depends on the server)
-        bool lockScenes = false;
-
-        bool operator==(const VcsProjectSettings& other) const {
-            return provider == other.provider && lfs == other.lfs && lockScenes == other.lockScenes;
-        }
-        bool operator!=(const VcsProjectSettings& other) const { return !(*this == other); }
-    };
-
     namespace cook {
         class SceneCooker;
         struct CookedPrefabInfo;
@@ -150,11 +135,46 @@ namespace jasperengine::editor{
 
     struct LocalBuildSettings;
 
-    enum class SceneType{
-        SCENE_3D,
-        SCENE_2D,
-        SCENE_UI
-    };
+    // project/ProjectSettingsTypes.h and project/PrefabRecords.h
+    struct NodeRecoveryEntry;
+    struct AndroidProjectSettings;
+    struct ApplicationSettings;
+    struct AssetStrippingSettings;
+    struct DesktopExportSettings;
+    struct DialogueSettings;
+    struct IOSProjectSettings;
+    struct InputActionsMigration;
+    struct LinuxProjectSettings;
+    struct LocalizationSettings;
+    struct MacOSProjectSettings;
+    struct NestedInstanceLevel;
+    struct Physics2DNewSceneSettings;
+    struct Physics3DWorldSettings;
+    struct PhysicsQuerySettings;
+    struct PlayerCrashSettings;
+    struct PlayerLoggingSettings;
+    struct PrefabBranchRecovery;
+    struct PrefabHolderLink;
+    struct PrefabInstanceLevel;
+    struct PrefabNestedState;
+    struct PrefabObjectRef;
+    struct PrefabOverrideEntry;
+    struct PrefabRemovalApply;
+    struct PrefabRemovalInfo;
+    struct PrefabRemovalRevert;
+    struct PrefabReplaceReport;
+    struct PrefabReplaceSettings;
+    struct PrefabSourceValue;
+    struct PrefabUndoState;
+    struct PrefabUsage;
+    struct PresentationSettings;
+    struct ShaderOverrides;
+    struct SourceCodeExportSettings;
+    struct TerrainEditorSettings;
+    struct VcsProjectSettings;
+    struct WebProjectSettings;
+    struct WindowsProjectSettings;
+    using NodeRecovery = std::map<std::string, NodeRecoveryEntry>;
 
     // What closing a scene with unsaved changes does, the Unsaved Changes dialog's answer
     // given up front (Project's non-interactive APIs): Cancel fails and closes nothing
@@ -171,15 +191,6 @@ namespace jasperengine::editor{
         Cancel,
         Save,
         Discard
-    };
-
-    enum class ScenePlayState {
-        STOPPED,
-        SAVING,
-        LOADING,
-        PLAYING,
-        PAUSED,
-        CANCELLING
     };
 
     enum class InsertionType{
@@ -208,183 +219,6 @@ namespace jasperengine::editor{
         std::string filepath;
     };
 
-    // the 3D world capacity (project.yaml physics3DWorld; physics3D is the 3D physics switch); defaults = PhysicsSystem's
-    struct Physics3DWorldSettings {
-        unsigned int maxBodies = 8192;
-        unsigned int maxBodyPairs = 8192;
-        unsigned int maxContactConstraints = 8192;
-
-        bool operator==(const Physics3DWorldSettings& other) const {
-            return maxBodies == other.maxBodies && maxBodyPairs == other.maxBodyPairs && maxContactConstraints == other.maxContactConstraints;
-        }
-        bool operator!=(const Physics3DWorldSettings& other) const { return !(*this == other); }
-    };
-
-    // Project Settings > Physics / Physics 2D > Queries Hit Triggers (project.yaml physicsQueries,
-    // written only when one is off): what QueryTriggerInteraction.USE_GLOBAL means in each world
-    struct PhysicsQuerySettings {
-        bool hitTriggers3D = true;
-        bool hitTriggers2D = true;
-
-        bool operator==(const PhysicsQuerySettings& other) const {
-            return hitTriggers3D == other.hitTriggers3D && hitTriggers2D == other.hitTriggers2D;
-        }
-        bool operator!=(const PhysicsQuerySettings& other) const { return !(*this == other); }
-    };
-
-    // Project Settings > Physics 2D > New Scenes (project.yaml physics2DNewScenes, written only when one
-    // is on): the 2D world settings a scene created in this project starts with. A project without the
-    // key (every project before it) makes its new scenes as before: off, like its existing ones; a new
-    // project writes both on (docs/specs/physics2d-new-scene-defaults.md)
-    struct Physics2DNewSceneSettings {
-        bool continuousChains = false;
-        bool continuousPairs = false;
-
-        bool operator==(const Physics2DNewSceneSettings& other) const {
-            return continuousChains == other.continuousChains && continuousPairs == other.continuousPairs;
-        }
-        bool operator!=(const Physics2DNewSceneSettings& other) const { return !(*this == other); }
-    };
-
-    // project.yaml held an older editor's Project Settings > Input (Unity's Input Manager as a flat
-    // list, `input: {version: 1, actions: [...]}`): its actions as the Input Manager map of an
-    // .inputactions asset (InputManagerFormat), written into the assets directory when the
-    // project loads; project.yaml points to the asset once it is saved
-    struct InputActionsMigration {
-        bool pending = false;               // the asset is still to be written
-        std::filesystem::path asset;        // project-relative
-        std::string text;                   // the asset's text
-        size_t actions = 0;                 // how many actions it converted
-        bool reused = false;                // an earlier load wrote it already (kept as it is now)
-    };
-
-    struct ChildSceneRef {
-        uint32_t id = NULL_PROJECT_SCENE;
-        bool startActive = true;
-    };
-
-    // Local ids the GameObjects of prefab instances had, by instance root then registry
-    // entity: an instance made again (a Missing Prefab relinked) takes them back where free
-    using PrefabMemberIds = std::unordered_map<Entity, std::unordered_map<Entity, Entity>>;
-
-    // Unity's Missing Prefab: a prefab instance root whose asset cannot be found (deleted,
-    // or a GUID no file has). The root stays with its own components; everything the scene
-    // stored for the instance is kept as written and saved again unchanged, and the
-    // instance is rebuilt from it when the asset comes back. See editor/project/PREFABS.md.
-    struct MissingPrefabInstance {
-        std::string guid;      // of the PrefabComponent when it went missing
-        std::string path;      // last known path
-        // The instance's keys, relative to this root: `prefabInstance` (or the keys written
-        // before it: prefabOverrides, prefabLocalEntities, prefabRemovedGameObjects) and any
-        // other key a scene file holds next to a prefab root, everything but the root's own
-        // GameObject keys (type, entity, name, active, tag, layer, components, children)
-        YAML::Node data;
-        PrefabMemberIds memberIds;  // the ids its GameObjects had, when it went missing in this session
-        Entity mainCamera = NULL_ENTITY;  // the scene's main camera, when it was one of them
-    };
-
-    // What a scene's prefab instances are (Project::capturePlayPrefabState): Play mode puts
-    // it back at Stop with the scene's snapshot
-    struct PlayPrefabState {
-        bool valid = false;
-        std::map<std::filesystem::path, std::vector<PrefabInstance>> instances;
-        std::map<Entity, MissingPrefabInstance> missingPrefabs;
-    };
-
-    struct SceneProject{
-        uint32_t id = NULL_PROJECT_SCENE;
-        std::string name = "Unknown";
-        Scene* scene = nullptr;
-        SceneType sceneType;
-        std::vector<Entity> entities;
-        Entity mainCamera = NULL_ENTITY;
-        Entity defaultCamera = NULL_ENTITY;
-        SceneRender* sceneRender = nullptr;
-        std::vector<Entity> selectedEntities;
-        fs::path filepath;
-        bool needUpdateRender = true;
-        // when the editor last moved its clock while stopped (Always Refresh, updateSceneRender)
-        std::chrono::steady_clock::time_point editClockLast;
-        bool editClockValid = false;
-        // Extra frames to keep drawing after a change so late async uploads still show.
-        int renderSettleFrames = 0;
-        // Bumped on structural changes so the Hierarchy window can cache its tree.
-        uint64_t structureVersion = 0;
-        ModifiedFlag isModified;
-        // CommandHistory::stampSave of its last write (Project::markSceneSaved), 0 = none since it
-        // loaded: a capture that restores isModified compares it with the one it saw
-        uint64_t savedAt = 0;
-        // Voxel Volumes recovery brought back (T6 R77): dirty, and in nothing else yet
-        std::vector<std::shared_ptr<VoxelAsset>> restoredVoxelAssets;
-        // True while the id has never reached disk, so a scene replacing this one
-        // can take it over instead of drawing a new one
-        bool transientId = false;
-        bool isVisible = false;
-        bool opened = true;
-        // project.yaml lists it: the build's scenes (Build Settings). A file opened without being
-        // listed (S98 REQ-28) is false: open in a tab (the workspace remembers it), in no build,
-        // and closing it takes it out of the editor. A child scene of a listed one is listed.
-        bool inBuild = true;
-        bool expandedInline = false;
-        // a Play copy a game load put in place of the played scene: the editor camera's mirror in
-        // it, which the Scene view draws it through (render/ViewCameraMirror.h)
-        Entity sceneViewMirror = NULL_ENTITY;
-        SceneDisplaySettings displaySettings;
-        ScenePlayState playState = ScenePlayState::STOPPED;
-        YAML::Node playStateSnapshot;
-        std::set<Entity> playStateEntities;
-        // isModified when the snapshot was taken: Stop puts both back
-        bool playStateModified = false;
-        // The prefab instances' bookkeeping when the snapshot was taken (capturePlayPrefabState)
-        PlayPrefabState playPrefabState;
-        // the maxValues block of a scene saved by an editor that sized fixed arrays (capacities) and
-        // collider caps: nothing reads it, written back as it was so re-saving changes no line; a
-        // scene saved since has none (null)
-        YAML::Node legacyMaxValues;
-        std::set<ShaderKey> shaderKeys;
-        std::vector<ChildSceneRef> childScenes;
-        // Scene Settings > String Tables (content-bundles R48): the .stringtable assets the scene's
-        // texts come from, project-relative; a bundle carries its scenes' tables and no others
-        std::vector<AssetRef> stringTables;
-        std::vector<SceneScriptSource> cppScripts;
-        // While the scene is closed: the write time and size of the file cppScripts were read
-        // from (Project::collectClosedSceneCppScripts), so an unchanged file is not read again.
-        // Forgotten when the scene closes: what it had in memory is not its file's.
-        bool cppScriptsRead = false;
-        fs::file_time_type cppScriptsReadStamp{};
-        std::uintmax_t cppScriptsReadSize = 0;
-        std::vector<PrefabSceneInfo> prefabs;
-        // FBX model path -> the import its saved model parts were built from
-        std::map<std::string, std::string> imports;
-        YAML::Node editorCameraState;
-        // this user's Scene view of it: camera settings, layout, bookmarks, measures, filters
-        // (S26, workspace.yaml)
-        SceneViewState viewState;
-        // Missing Prefab instances by root entity (Project::getMissingPrefab validates them)
-        std::map<Entity, MissingPrefabInstance> missingPrefabs;
-        // Set while decoding when a prefab reference resolved to another path by its GUID:
-        // the loaded scene is then marked modified
-        bool prefabRefsChanged = false;
-        // While the scene file is decoded: every entity id it holds (GameObjects, prefab
-        // member ids, added GameObjects). A prefab member without a saved id never takes one
-        // of these, which a GameObject further down the file needs.
-        std::unordered_set<Entity> reservedEntityIds;
-        // Every id kept, since the scene opened, for a GameObject its prefab did not have
-        // (PrefabInstance::unused): the scene's references can name them, so no other GameObject gets one
-        std::unordered_set<Entity> keptEntityIds;
-        // A scene of Project::instantiatePrefabPreview (a thumbnail): its Missing Prefabs are
-        // not reported
-        bool prefabPreview = false;
-        // What its file's load could not read (docs/data-safety.md): with dropped issues
-        // outstanding, saves to its own file are gated and autosave is off
-        LoadReport loadReport;
-        // SHA-1 of the file's bytes as last loaded or saved by this session (a crash backup
-        // applies to exactly these bytes)
-        std::string diskSha1;
-        // the file as it was then, or when a save last found those bytes in it
-        assetio::ReadStamp diskStamp;
-    };
-
     // Unity's Prefab Mode, Context: how the scene an In Context prefab stage was opened from
     // shows behind it
     enum class PrefabContextVisibility {
@@ -393,306 +227,7 @@ namespace jasperengine::editor{
         Hidden
     };
 
-    class PrefabContextOverlay;  // editor/PrefabStage.h
-
-    // Unity's prefab stage (Prefab Mode): a prefab asset opened for editing in a scene of its
-    // own. Its GameObjects are the asset's (their ids are the asset's file ids), so every
-    // edit made in it is an edit of the asset; the instances nested in it are instances, and
-    // what they override is the asset's override of them. Stages stack (a nested prefab
-    // opened from inside one goes on top, Unity's breadcrumbs); the top one is shown. See
-    // editor/PrefabStage.cpp and editor/project/PREFABS.md, section 16.
-    struct PrefabStage {
-        SceneProject sceneProject;                     // the stage's scene (never in Project::scenes)
-        std::filesystem::path assetPath;               // project-relative .prefab
-        std::string guid;
-        Entity root = NULL_ENTITY;                     // the prefab's root GameObject
-        uint32_t returnSceneId = NULL_PROJECT_SCENE;   // the scene Prefab Mode was entered from
-        // In Context: the instance it was opened from, drawn behind the stage
-        uint32_t contextSceneId = NULL_PROJECT_SCENE;
-        Entity contextRoot = NULL_ENTITY;
-        Entity contextCamera = NULL_ENTITY;            // a system camera in the context scene
-        bool contextHidden = false;                    // the instance is hidden while drawn
-        bool contextWasActive = true;
-        std::shared_ptr<PrefabContextOverlay> overlay; // the Gray context's veil
-        std::vector<Entity> environment;               // system entities: light, sky (never saved)
-        bool frameOnOpen = true;                       // the Scene view frames the root once sized
-        int frameDelay = 3;                            // ... and drawn (bounds and camera settled)
-        bool changePending = false;                    // a change Auto Save has not written yet
-        bool autoSaveFailed = false;                   // retried after the next change only
-        std::chrono::steady_clock::time_point lastChange{};
-        std::chrono::steady_clock::time_point lastSyncCheck{};
-        std::string syncedAsset;                       // the asset as the stage last read or wrote it
-        bool outsideChangeWarned = false;
-
-        bool inContext() const { return contextSceneId != NULL_PROJECT_SCENE; }
-    };
-
-    struct NestedPrefabRecovery {
-        std::filesystem::path path;
-        Entity rootEntity = NULL_ENTITY;
-        std::vector<PrefabEntityMember> members;
-    };
-
-    struct NodeRecoveryEntry {
-        YAML::Node node;
-        size_t transformIndex = 0;
-        std::vector<PrefabEntityMember> members;
-        std::map<Entity, PrefabObjectOverrides> overrides;
-        std::vector<NestedPrefabRecovery> nestedPrefabs;
-        // Removed GameObject entries of the instance inside the branch the Prefab lost,
-        // dropped with it. An entry with no node is an instance that did not hold the branch.
-        std::unordered_map<Entity, std::vector<PrefabEntityMember>> removed;
-    };
-
-    using NodeRecovery = std::map<std::string, NodeRecoveryEntry>;
-
-    // A Prefab GameObject branch taken out of one prefab instance only: a removed GameObject
-    // override, or what a Prefab change left below one. Holds what puts it back exactly.
-    struct PrefabBranchRecovery {
-        std::filesystem::path path;           // prefab of the instance
-        Entity instanceRoot = NULL_ENTITY;
-        Entity registryEntity = NULL_ENTITY;  // the branch's top in the prefab registry
-        bool recorded = false;                // a removed GameObject entry was added for it
-        YAML::Node node;                      // the branch; nested instances as instance roots
-        Entity parent = NULL_ENTITY;
-        size_t index = 0;                     // Transform index, or tracked list index
-        bool hasTransform = false;
-        std::vector<PrefabEntityMember> members;  // the instance's members in the branch
-        std::map<Entity, PrefabObjectOverrides> overrides;
-        std::vector<NestedPrefabRecovery> nestedPrefabs;  // containing ones first
-
-        bool valid() const { return registryEntity != NULL_ENTITY && node.IsMap(); }
-    };
-
-    // One removed GameObject override of an instance, or of an instance nested in it
-    struct PrefabRemovalInfo {
-        std::filesystem::path path;           // prefab that holds the GameObject
-        Entity instanceRoot = NULL_ENTITY;    // instance that removed it
-        Entity registryEntity = NULL_ENTITY;
-        std::string name;                     // its name in the prefab
-        bool belowRemoved = false;            // a removed GameObject above it keeps it out too
-    };
-
-    // What Revert of a removed GameObject did, for its undo
-    struct PrefabRemovalRevert {
-        std::vector<PrefabEntityMember> entry;    // the entry's recorded members
-        std::vector<PrefabEntityMember> created;  // what the revert made, whose ids a redo takes
-        Entity local = NULL_ENTITY;                 // the GameObject brought back, if any
-    };
-
-    // What Apply of a removed GameObject did, for its undo
-    struct PrefabRemovalApply {
-        std::vector<PrefabEntityMember> entry;  // the applying instance's entry
-        Entity registryParent = NULL_ENTITY;
-        NodeRecovery recovery;                    // the GameObject in the Prefab and its instances
-    };
-
-    // An instance nested in an unpacked one as it was: unpacking makes what the prefab overrides
-    // of it its own overrides (Project::promoteNestedAssetData)
-    struct PrefabNestedState {
-        Entity root = NULL_ENTITY;
-        std::map<Entity, PrefabObjectOverrides> overrides;
-        std::unordered_map<Entity, std::vector<PrefabEntityMember>> removed;
-        std::filesystem::path path;   // the level at that root (a variant's base level)
-    };
-
     struct PrefabUnpackRecord;   // project/PrefabUnpackRecord.h
-
-    // ---- Prefab Variants (editor/project/ProjectPrefabVariant.cpp, PREFABS.md 19) ----
-
-    // One prefab level of the instances rooted at one GameObject. A Prefab Variant's root is
-    // an instance of its base, so the root of an instance of a variant roots the instance of
-    // that base too (and of the base's base, down the chain): one level each, the outermost
-    // (the prefab the GameObject's PrefabComponent names) first.
-    struct PrefabInstanceLevel {
-        std::filesystem::path path;
-        Prefab* prefab = nullptr;
-        PrefabInstance* instance = nullptr;
-    };
-
-    // An instance nested in another one, as the holding instance sees it: a member that is a
-    // nested root, or, for an instance of a variant, the instance of its base at the same root
-    struct NestedInstanceLevel {
-        Entity registryEntity = NULL_ENTITY;      // in the holder's prefab: a nested root, or its root (variant)
-        Entity localRoot = NULL_ENTITY;
-        std::filesystem::path path;               // the nested instance's prefab
-        PrefabInstance* instance = nullptr;     // nullptr: a Missing Prefab
-        bool variantBase = false;                 // the base level of a variant instance
-    };
-
-    // The instance holding another one (the next level outwards): the instance it is a member
-    // of, or the instance of the variant whose base it is (same root)
-    struct PrefabHolderLink {
-        std::filesystem::path path;
-        Prefab* prefab = nullptr;
-        PrefabInstance* instance = nullptr;
-        Entity registryEntity = NULL_ENTITY;      // the held instance's root in `prefab`
-        bool variant = false;
-    };
-
-    // A GameObject of a prefab instance, at the level that owns its overrides: the instance
-    // it is a member of (a nested instance root is a member of the instance holding it),
-    // else the instance it is the root of (a top-level instance root)
-    struct PrefabObjectRef {
-        std::filesystem::path path;               // prefab of that instance
-        Prefab* prefab = nullptr;
-        PrefabInstance* instance = nullptr;
-        Entity localEntity = NULL_ENTITY;
-        Entity registryEntity = NULL_ENTITY;      // in `prefab`
-        bool isRoot = false;                      // the instance's root
-    };
-
-    // The value a prefab GameObject property has in its prefab (the instance's own override
-    // left out): a copy of the component in a registry of its own, references already in the
-    // instance's local ids
-    struct PrefabSourceValue {
-        std::unique_ptr<EntityRegistry> registry;
-        Entity entity = NULL_ENTITY;
-        PropertyData property{};                  // property.ref points into `registry`
-        YAML::Node component;                     // the whole component as Stream encodes it
-        bool valid() const { return registry && property.ref; }
-    };
-
-    // One override of a prefab instance (or of one nested in it), for the Overrides dropdown
-    struct PrefabOverrideEntry {
-        enum class Kind { Property, State, AddedComponent, RemovedComponent, AddedGameObject, RemovedGameObject };
-        Kind kind = Kind::Property;
-        Entity entity = NULL_ENTITY;        // the GameObject (an added one itself; a removed one: NULL)
-        Entity parent = NULL_ENTITY;        // AddedGameObject: the prefab GameObject it hangs from
-        ComponentType type = ComponentType::Transform;
-        std::set<std::string> properties;   // Property: the overridden names ("*": the whole component)
-        uint8_t state = 0;                  // State: PrefabObjectOverrides::State bits
-        PrefabRemovalInfo removal;          // RemovedGameObject
-    };
-
-    // What putting prefab assets and the instances using them back takes: the undo of an
-    // override operation (Project::capturePrefabUndoState)
-    struct PrefabUndoState {
-        struct Asset {
-            std::filesystem::path path;
-            YAML::Node node;          // Project::encodePrefabNode
-            bool isModified = false;
-            bool needsUpgrade = false;
-            uint64_t savedAt = 0;        // Prefab::savedAt: a write since makes the restore modified
-        };
-        struct InstanceState {
-            uint32_t sceneId = NULL_PROJECT_SCENE;
-            Entity root = NULL_ENTITY;   // an outermost instance root
-            YAML::Node rootNode;         // the root as the scene file writes it
-            bool sceneModified = false;
-            uint64_t sceneSavedAt = 0;   // SceneProject::savedAt, as the asset's
-        };
-        std::vector<Asset> assets;
-        std::vector<InstanceState> instances;
-    };
-
-    // ---- Replace Prefab, previews, usage (editor/project/ProjectPrefabReplace.cpp) ----
-
-    // Unity's PrefabReplacingSettings: how Replace Prefab carries an instance's overrides over
-    // to the new asset (editor/project/PREFABS.md, section 13)
-    struct PrefabReplaceSettings {
-        enum class Match {
-            ByName,       // the same name path from the root (Unity's default)
-            ByHierarchy,  // the same sibling index path from the root
-            None          // only the root: every other override is dropped
-        };
-        Match match = Match::ByName;
-        bool keepOverrides = true;   // false: Unity's ClearAllNonDefaultOverrides
-        bool renameRoot = true;      // Unity's changeRootNameToAssetName
-    };
-
-    // What a replace kept and dropped, for the log
-    struct PrefabReplaceReport {
-        size_t kept = 0;
-        std::vector<std::string> dropped;
-    };
-
-    // Where a prefab is used: by scene (closed ones read from their file), and the prefabs
-    // nesting it. Instances counts the instances in the scene itself (added prefab instances
-    // included), nested the ones inside other prefab instances.
-    struct PrefabSceneUsage {
-        uint32_t sceneId = NULL_PROJECT_SCENE;
-        std::string sceneName;
-        bool loaded = false;
-        size_t instances = 0;
-        size_t nested = 0;
-        size_t missing = 0;      // Missing Prefab instances of it (its GUID resolves to no file)
-    };
-    struct PrefabUsage {
-        std::string guid;
-        std::filesystem::path path;               // the last path known for a missing one
-        std::vector<PrefabSceneUsage> scenes;
-        std::vector<std::filesystem::path> nestedIn;
-        // Prefab Variants (PREFABS.md 19): its base (a variant), and the variants of it
-        std::filesystem::path base;
-        bool baseMissing = false;
-        std::vector<std::filesystem::path> variants;
-        size_t totalInstances() const;
-        size_t totalMissing() const;
-    };
-
-    // T1 R67: a Paint by Rules row
-    struct TerrainPaintRule {
-        int layer = 0;                  // -1: the base
-        bool useSlope = false;
-        float slopeMin = 0.0f;          // degrees
-        float slopeMax = 90.0f;
-        bool useHeight = false;
-        float heightMin = 0.0f;         // 0-1 of Terrain Height
-        float heightMax = 1.0f;
-        bool invert = false;
-        float opacity = 1.0f;
-        float noise = 0.0f;
-    };
-
-    struct TerrainEditorSettings {
-        int brushMode = 0;           // TerrainBrushMode::Raise
-        int brushShape = 0;          // TerrainBrushShape::Circle
-        int brushFalloff = 0;        // TerrainBrushFalloff::Smooth
-        float brushSize = 4.0f;
-        float brushStrength = 0.3f;  // normalized flow per second at full falloff
-        float brushRotation = 0.0f;  // degrees, turns the brush mask
-        std::string brushMaskPath;   // grayscale falloff, and the Stamp brush's relief
-        float flattenHeight = 0.5f;
-        int terraceSteps = 8;
-        float noiseSize = 4.0f;      // width of one noise feature in world units
-        int heightMapResolution = 512;
-        int blendMapResolution = 512;
-        int densityMapResolution = 512;
-        bool normalizeBlendPaint = true;
-        bool heightMapStartAtMiddle = true;
-        bool flattenPickOnStroke = true;
-        std::string placeAssetPath;
-        bool placeInstanced = true;      // one draw per asset instead of one entity per object
-        bool placeAsTree = true;         // T5: Paint Trees' Place As; placeInstanced is what GameObject means
-        float placeSpacing = 2.0f;
-        float placeMinScale = 1.0f;      // 1.0 keeps the scale the model file authored
-        float placeMaxScale = 1.0f;
-        float placeRotationJitter = 1.0f;
-        float placeAlignToNormal = 0.0f;
-
-        bool paintUseMask = false;       // restrict texture paint to a slope and height range
-        bool filterAllTools = false;     // T1 R66: the Slope Filter reaches every map tool
-        std::vector<TerrainPaintRule> paintRules;   // T1 R67
-        int paintRulesSeed = 0;
-        bool slopeFilterInvert = false;  // T1 R66: the Slope Filter keeps slopes outside its range
-        bool heightFilterInvert = false; // and heights outside the height range
-        float paintMinSlope = 0.0f;      // degrees
-        float paintMaxSlope = 90.0f;
-        float paintMinHeight = 0.0f;     // normalized against the terrain maxHeight
-        float paintMaxHeight = 1.0f;
-        bool pressureStrength = true;    // T1 R37: a pen's pressure scales the brush's strength
-        bool pressureSize = false;       // and its size
-
-        std::string generateGraph;       // the Generate section's graph: "preset:<id>", an assets-relative path, or nothing yet (T2 R60)
-        uint32_t generateSeed = 1;
-    };
-
-    // Manual picks on top of the shaders every export mode collects from the scenes
-    struct ShaderOverrides {
-        std::set<ShaderKey> additions;
-        std::set<ShaderKey> exclusions;
-    };
 
     // A scene of the project whose file cannot be read: the shader list holds what it last knew of it
     struct UnreadableScene {
@@ -716,316 +251,12 @@ namespace jasperengine::editor{
         bool complete() const { return pendingScenes.empty(); }
     };
 
-    struct SourceCodeExportSettings {
-        std::set<ShaderBackend> graphicBackends;
-        bool graphicBackendsConfigured = false;
-    };
-
-    struct DesktopExportSettings {
-        ShaderBackend graphicBackend = ShaderBackend::GLCore;
-        bool graphicBackendConfigured = false;
-    };
-
-    struct ApplicationSettings {
-        std::string name;  // empty = project name
-        std::string identifier = "com.yourcompany.project";
-        std::string version = "1.0";
-        unsigned int build = 1;  // Apple build number and Android version code
-        // Plain http:// to hosts other than localhost (Http, every platform and the editor's
-        // Play); exports set Android cleartext and iOS/macOS ATS to match
-        bool allowInsecureHttp = false;
-        // Unity's Microphone Usage Description: set, the game may use the microphone on every platform
-        // (exports add RECORD_AUDIO, NSMicrophoneUsageDescription with this text, macOS's audio-input
-        // entitlement); empty, every Microphone call answers not_declared, the editor's Play too
-        std::string microphoneUsageDescription;
-    };
-
-    // Player > Resolution and Presentation, shared by every platform: Unity's Default
-    // Orientation and Allowed Orientations for Auto Rotation (Android's screenOrientation, the
-    // iOS Info.plist), the initial Screen.sleepTimeout and Engine.targetFrameRate. The project's
-    // VSync setting gives the initial Engine.vSyncCount.
-    struct PresentationSettings {
-        ScreenOrientation defaultOrientation = ScreenOrientation::AutoRotation;
-        // PlatformRules::orientationBit of each; a fixed default is always in it
-        uint8_t allowedOrientations = PlatformRules::DEFAULT_ALLOWED_ORIENTATIONS;
-        bool keepScreenOn = true;
-        // -1 = the platform's rate
-        int targetFrameRate = -1;
-        // Engine.onPauseRequested on a focus loss, an app pause or the gamepad's disconnect while no menu shows
-        bool pauseOnFocusLoss = false;
-
-        // the allowed set with a fixed default in it, never empty
-        uint8_t effectiveAllowedOrientations() const;
-
-        bool operator==(const PresentationSettings& other) const {
-            return defaultOrientation == other.defaultOrientation && allowedOrientations == other.allowedOrientations
-                && keepScreenOn == other.keepScreenOn && targetFrameRate == other.targetFrameRate
-                && pauseOnFocusLoss == other.pauseOnFocusLoss;
-        }
-        bool operator!=(const PresentationSettings& other) const { return !(*this == other); }
-    };
-
-    // Project Settings > Localization (docs/specs/S87-title-localisation-interchange.md R64, D3;
-    // game-ui-localization.md R6, R14, R30): the languages the game ships (empty: every language of
-    // every String Table and title) and the default one ("": the first of `languages`, else "en");
-    // whether the game remembers the player's choice, and fonts per language (HTML and Text fallbacks)
-    struct LocalizationSettings {
-        std::vector<std::string> languages;     // BCP 47, canonical case
-        std::string defaultLanguage;
-        bool rememberLanguage = true;
-        // the namespace a key without one reads (game-ui-localization.md R1, D-15); "": the only String Table
-        std::string defaultTable;
-        std::map<std::string, std::vector<std::string>> fonts;     // language -> font asset paths
-
-        // the default with its fallbacks applied ("" -> the first language, else "en")
-        std::string effectiveDefault() const { return !defaultLanguage.empty() ? defaultLanguage : !languages.empty() ? languages.front() : "en"; }
-        bool operator==(const LocalizationSettings& other) const {
-            return languages == other.languages && defaultLanguage == other.defaultLanguage && rememberLanguage == other.rememberLanguage &&
-                   defaultTable == other.defaultTable && fonts == other.fonts;
-        }
-        bool operator!=(const LocalizationSettings& other) const { return !(*this == other); }
-    };
-
-    // Project Settings > Dialogue (docs/specs/dialogue-graphs.md R23, R31): the handler prefixes, variables
-    // and speakers dialogues use, for the editor's completion and lint; the variables' defaults also
-    // reach Play and games (je-dialogue.json). All default empty: an older project writes nothing.
-    struct DialogueSettings {
-        struct Prefix {
-            std::string name;           // "quest"
-            std::string description;
-            std::string hint;           // the arguments ("quest id")
-            bool operator==(const Prefix& other) const { return name == other.name && description == other.description && hint == other.hint; }
-        };
-        struct Variable {
-            std::string name;           // without '$'
-            std::string type = "number";    // number | bool | string
-            std::string defaultValue;   // as typed: "10", "true", "Ana"
-            std::string description;
-            bool operator==(const Variable& other) const {
-                return name == other.name && type == other.type && defaultValue == other.defaultValue && description == other.description;
-            }
-        };
-        struct Speaker {
-            std::string id;             // as lines name it
-            std::string displayKey;     // the String Table key of its shown name ("" = speakers.<id>)
-            bool operator==(const Speaker& other) const { return id == other.id && displayKey == other.displayKey; }
-        };
-        std::vector<Prefix> actionPrefixes;
-        std::vector<Prefix> conditionPrefixes;
-        std::vector<Variable> variables;
-        std::vector<Speaker> speakers;
-
-        bool empty() const { return actionPrefixes.empty() && conditionPrefixes.empty() && variables.empty() && speakers.empty(); }
-        bool operator==(const DialogueSettings& other) const {
-            return actionPrefixes == other.actionPrefixes && conditionPrefixes == other.conditionPrefixes && variables == other.variables &&
-                   speakers == other.speakers;
-        }
-        bool operator!=(const DialogueSettings& other) const { return !(*this == other); }
-    };
-
-    // Name, identifier, version and build below are overrides: empty (or 0)
-    // means the ApplicationSettings value.
-
-    // An Info.plist value of the native plugin settings (ios.plist_entries, macos.plist_entries):
-    // a string, a boolean, a number or a list of strings
-    struct NativePlistValue {
-        enum class Kind { String, Bool, Integer, Real, StringArray };
-        Kind kind = Kind::String;
-        std::string text;                   // String
-        bool flag = false;                  // Bool
-        long long integer = 0;              // Integer
-        double real = 0.0;                  // Real
-        std::vector<std::string> items;     // StringArray
-        bool operator==(const NativePlistValue& other) const {
-            if (kind != other.kind) return false;
-            switch (kind) {
-                case Kind::String: return text == other.text;
-                case Kind::Bool: return flag == other.flag;
-                case Kind::Integer: return integer == other.integer;
-                case Kind::Real: return real == other.real;
-                case Kind::StringArray: return items == other.items;
-            }
-            return false;
-        }
-        bool operator!=(const NativePlistValue& other) const { return !(*this == other); }
-    };
-
-    // A CocoaPod of the iOS export's Podfile (ios.cocoapods)
-    struct NativeCocoaPod {
-        std::string name;       // "Google-Mobile-Ads-SDK"
-        std::string version;    // "~> 11.0"; "" = any
-        std::string source;     // a spec repository URL; "" = the CocoaPods trunk
-        bool operator==(const NativeCocoaPod& other) const { return name == other.name && version == other.version && source == other.source; }
-    };
-
-    // A Swift package of the iOS export (ios.swift_packages): up to the next major version
-    struct NativeSwiftPackage {
-        std::string url;                    // "https://github.com/RevenueCat/purchases-ios"
-        std::string version;                // minimum version, "4.0.0"
-        std::vector<std::string> products;  // linked into the iOS target, e.g. {"RevenueCat"}
-        bool operator==(const NativeSwiftPackage& other) const { return url == other.url && version == other.version && products == other.products; }
-    };
-
-    struct WebProjectSettings {
-        std::string applicationName;
-        std::filesystem::path favicon;
-        std::filesystem::path customHtmlShell;
-        std::string headInclude;
-        bool resizeCanvasToWindow = true;
-        bool hideEmscriptenUI = false;
-        // native plugins (web.script_urls): <script src> in <head>, before plugins/native/web/*.js
-        std::vector<std::string> scriptUrls;
-        // the page's viewport covers the whole screen (viewport-fit=cover): the canvas reaches
-        // under a phone's notch and env(safe-area-inset-*) reports it (Screen.safeArea)
-        bool viewportFitCover = true;
-    };
-
-    struct LinuxProjectSettings {
-        std::string applicationName;
-        std::string comment;
-        std::string categories = "Game;";
-    };
-
-    struct WindowsProjectSettings {
-        std::string productName;
-        std::string companyName;
-        std::string fileVersion;
-        std::string productVersion;
-        WindowsCodeSigning signing;
-    };
-
-    struct MacOSProjectSettings {
-        std::string applicationName;
-        std::string bundleIdentifier;
-        std::string versionName;
-        std::string buildNumber;
-        std::filesystem::path icon;
-        bool highDpi = true;
-        // native plugins (macos.plist_entries, macos.frameworks): merged into Info.plist, linked
-        std::map<std::string, NativePlistValue> plistEntries;
-        std::vector<std::string> frameworks;   // "StoreKit"; "Name?" = weak
-    };
-
-    struct IOSProjectSettings {
-        std::string applicationName;
-        std::string bundleIdentifier;
-        std::string versionName;
-        std::string buildNumber;
-        std::filesystem::path icon;
-        bool hideStatusBar = true;
-        bool hideHomeIndicator = true;
-        bool supportsHighRefreshRate = true;
-        // S30: the team that signs a device build, and the archive's export method
-        std::string teamId;
-        std::string exportMethod = "development";   // development, ad-hoc, app-store
-        // native plugins (ios.*): what SDKs need from the Xcode project
-        std::map<std::string, NativePlistValue> plistEntries;   // merged into Info.plist (replacing keys)
-        std::string plistXml;              // raw <key>..</key><value> pairs appended to the top dict
-        std::vector<std::string> frameworks;   // system frameworks linked: "StoreKit"; "Name?" = weak
-        std::vector<NativeCocoaPod> cocoapods;  // workspaces/xcode/Podfile
-        std::vector<NativeSwiftPackage> swiftPackages;
-        std::string entitlementsXml;       // the <dict> body of ios/JasperEngine.entitlements
-        std::string deploymentTarget = "15.0";   // IPHONEOS_DEPLOYMENT_TARGET, at least 15.0
-    };
-
-    // Android INTERNET permission: Auto adds it when the exported Lua or C++ uses HTTP or sockets (or the
-    // permission is ticked), Require always adds it (Unity's Internet Access)
-    enum class AndroidInternetAccess {
-        Auto,
-        Require
-    };
-
-    struct AndroidProjectSettings {
-        std::string applicationName;
-        std::string packageName;
-        unsigned int versionCode = 0;
-        std::string versionName;
-        std::filesystem::path launcherIcon;
-        std::filesystem::path adaptiveIconForeground;
-        std::filesystem::path adaptiveIconBackground;
-        // the lowest API level a build declares: the prebuilt engine libraries are built for it, and a 32-bit one links
-        // only at its level or higher (engine/cmake/JasperEngineLibrary.cmake). A project of an older editor that stores
-        // a lower minSdk loads unchanged and builds at this one (W-ANDROID-MIN-SDK)
-        static constexpr unsigned int MIN_SDK_FLOOR = 24;
-        unsigned int minSdk = MIN_SDK_FLOOR;
-        unsigned int targetSdk = 36;
-        // the orientation comes from PresentationSettings (Player > Resolution and Presentation)
-        bool abiArmeabiV7a = true;
-        bool abiArm64V8a = true;
-        bool abiX86_64 = true;
-        std::set<std::string> permissions;
-        AndroidInternetAccess internetAccess = AndroidInternetAccess::Auto;
-        bool allowBackup = true;
-        bool fullscreen = true;
-        // End Process On Quit: a game that quit (Engine.quit) ends its process once its engine run has
-        // ended, so the next launch starts in a new one (MainActivity, jasperengine.endProcessOnQuit)
-        bool endProcessOnQuit = true;
-        // S30: a prebuilt player's package (androidFormatName: aab, the default; apk-per-abi; or
-        // apk, the universal APK of every selected ABI), and the release keystore (its passwords
-        // are never saved: the build asks, or JASPER_ANDROID_KS_PASS / JASPER_ANDROID_KEY_PASS);
-        // no keystore: the debug one (~/.android/debug.keystore)
-        std::string packageFormat = "aab";
-        std::filesystem::path keystorePath;
-        std::string keystoreAlias;
-        // Debug Package Suffix (android.debugPackageSuffix): the debug package's applicationIdSuffix
-        // (".debug"), so it installs beside the release one; a prebuilt build signed with the
-        // debug key takes it too
-        std::string debugPackageSuffix;
-        // Debug Symbols (android.debugSymbols): the native debug metadata a release App Bundle carries for Google
-        // Play: full (function names, files and lines), symbol_table (function names) or none
-        // (export/AndroidNativeBuild.h). The build keeps the full symbols beside it whatever this says.
-        std::string debugSymbols = "full";
-        // native plugins (android.*): what SDKs need from the Gradle project
-        std::vector<std::string> gradleDependencies;   // "group:name:version" -> implementation; other text verbatim
-        std::vector<std::string> gradleRepositories;   // Maven repository URLs
-        std::vector<std::string> gradleProperties;     // "key=value" lines of gradle.properties
-        // Gradle plugins (android.gradle_plugins, S103 R7): "plugin.id:version", applied to the app module
-        std::vector<std::string> gradlePlugins;
-        std::vector<std::string> extraPermissions;     // full names: "com.google.android.gms.permission.AD_ID"
-        std::string manifestXml;               // raw XML inside <manifest>, before <application>
-        std::string manifestApplicationXml;    // raw XML inside <application>
-        // Allowed Signing Certificates (content-bundles R61): the SHA-256 digests (64 hex characters)
-        // of the certificates a protected build may be installed with
-        std::vector<std::string> allowedSigningCertificates;
-
-        bool operator==(const AndroidProjectSettings&) const = default;
-    };
-
     struct ComponentRecoveryEntry {
         Entity entity;
         YAML::Node node;
     };
 
     using ComponentRecovery = std::map<std::string, ComponentRecoveryEntry>;
-
-    // Project Settings > Player > Build > Asset Stripping (docs/specs/S98-editor-tooling-gaps.md
-    // REQ-8, project.yaml export.assetStripping, export.alwaysInclude, export.exclude). Ship All
-    // Assets is what a project without the keys did; new projects strip (D3). The lists hold
-    // project-relative globs (editor/export/AssetStripping.h); Exclude wins over Always Include.
-    enum class AssetStrippingMode { ShipAll, ReferencedOnly };
-
-    struct AssetStrippingSettings {
-        AssetStrippingMode mode = AssetStrippingMode::ShipAll;
-        std::vector<std::string> alwaysInclude;
-        std::vector<std::string> exclude;
-
-        bool operator==(const AssetStrippingSettings& other) const {
-            return mode == other.mode && alwaysInclude == other.alwaysInclude && exclude == other.exclude;
-        }
-        bool operator!=(const AssetStrippingSettings& other) const { return !(*this == other); }
-    };
-
-    // Project Settings > Player > Logging (project.yaml "playerLogging"). The defaults are what
-    // games did before: everything from Info on to the platform log, no file, no backtraces.
-    struct PlayerLoggingSettings {
-        std::string level = "info";      // trace, debug, info, warn, error, off
-        bool fileLog = false;            // desktop: <userdata>/logs/player.log, 1 MB x 2
-        bool backtrace = false;          // errors record their call stack
-
-        bool operator==(const PlayerLoggingSettings& other) const {
-            return level == other.level && fileLog == other.fileLog && backtrace == other.backtrace;
-        }
-    };
 
     // editor/tests/PlayStartupScenesTest.cpp: builds a play session around a scenes vector
     struct PlaySessionTestAccess;
@@ -1046,29 +277,6 @@ namespace jasperengine::editor{
         std::vector<std::string> saved;
         std::vector<Unsaved> notSaved;
     };
-    // Project Settings > Player > Crash Handling (project.yaml "playerCrash", docs/crash-diagnostics.md).
-    // The defaults are what a game does without the key.
-    struct PlayerCrashSettings {
-        static constexpr int minHangSeconds = 1;
-        static constexpr int maxHangSeconds = 60;
-
-        bool enabled = true;             // the crash handler writes <user data>/crash/reports/...
-        bool includeLogTail = true;      // log-tail.txt with the last log lines
-        bool dumpWithHeap = false;       // Windows Dump Type: Small (false) or With Heap
-        bool hangWatchdog = true;        // Development Builds: the main-thread hang watchdog
-        int hangSeconds = 5;             // its threshold
-        bool webCrashOverlay = true;     // Web: "The game stopped working. [Reload]"
-        static constexpr int maxJournalKiB = 256;
-        int journalKiB = 32;             // the Gameplay Journal's ring (0: off)
-        bool journalEngineEvents = true; // the engine's own engine.* journal entries
-
-        bool operator==(const PlayerCrashSettings& other) const {
-            return enabled == other.enabled && includeLogTail == other.includeLogTail && dumpWithHeap == other.dumpWithHeap &&
-                   hangWatchdog == other.hangWatchdog && hangSeconds == other.hangSeconds && webCrashOverlay == other.webCrashOverlay &&
-                   journalKiB == other.journalKiB && journalEngineEvents == other.journalEngineEvents;
-        }
-    };
-
     // What an asset-root change does or would do (Project::planAssetRootChange, changeAssetRoots);
     // absolute paths
     struct AssetRootChange {
@@ -3127,9 +2335,7 @@ namespace jasperengine::editor{
         // instance of a variant the outermost level, see findInstanceAt)
         PrefabInstance* findInstanceRootedAt(SceneProject* sceneProject, Entity root, std::filesystem::path* path = nullptr);
 
-        // ---- Prefab Variants (editor/project/ProjectPrefabVariant.cpp, PREFABS.md 19) ----
-
-        // The instance of `path` rooted at `root` (any level of a variant instance's root);
+            // The instance of `path` rooted at `root` (any level of a variant instance's root);
         // the outermost (findInstanceRootedAt) for an empty path
         PrefabInstance* findInstanceAt(SceneProject* sceneProject, Entity root, const std::filesystem::path& path,
             std::filesystem::path* resolved = nullptr);

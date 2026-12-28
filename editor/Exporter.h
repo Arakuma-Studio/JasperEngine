@@ -30,6 +30,7 @@
 
 #include "jobs/JobSystem.h"
 #include "io/ScopedFileLock.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <memory>
 

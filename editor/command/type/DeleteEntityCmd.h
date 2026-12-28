@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "yaml-cpp/yaml.h"
+#include "project/PrefabRecords.h"
 
 namespace jasperengine::editor{
 

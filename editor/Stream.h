@@ -30,6 +30,8 @@
 #include "util/SpriteFrameData.h"
 #include "util/TextEffects.h"
 #include "script/ScriptProperty.h"
+#include "project/ProjectSettingsTypes.h"
+#include "texture/Material.h"
 
 namespace jasperengine{
     enum class Collider2DType;

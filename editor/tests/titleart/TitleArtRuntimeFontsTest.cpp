@@ -20,6 +20,7 @@
 #include <iterator>
 #include "support/PosixCompat.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettingsTypes.h"
 
 namespace TitleArtRuntimeFontsTest_cpp {
 

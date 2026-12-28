@@ -68,6 +68,7 @@
 #include "window/InspectorWindow.h"
 #include "window/dialog/ComponentAddDialog.h"
 #include "util/AssetDatabase.h"
+#include "project/PrefabRecords.h"
 
 #include <optional>
 #include <algorithm>

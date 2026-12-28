@@ -7,6 +7,7 @@
 
 #include "Project.h"
 #include "command/CommandHandle.h"
+#include "project/ProjectSettingsTypes.h"
 
 namespace VersionControlMetadataTest_cpp {
 

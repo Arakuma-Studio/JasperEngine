@@ -15,6 +15,7 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "util/ApplePrivacy.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <filesystem>
 #include <map>

@@ -16,6 +16,7 @@
 #include "util/ProjectChecks.h"
 
 #include "json.hpp"
+#include "project/ProjectSettingsTypes.h"
 
 #include <map>
 #include <set>

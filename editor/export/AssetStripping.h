@@ -13,6 +13,7 @@
 
 #include "Project.h"
 #include "util/BuildGlob.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <memory>
 #include <optional>

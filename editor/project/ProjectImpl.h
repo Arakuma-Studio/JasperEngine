@@ -7,6 +7,8 @@
 #pragma once
 
 #include "Project.h"
+#include "project/PrefabRecords.h"
+#include "project/ProjectSettingsTypes.h"
 #include "command/CommandHistory.h"
 #include "util/Prefab.h"
 #include "util/AssetDatabase.h"

@@ -36,6 +36,7 @@
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/GrowArray.h"
+#include "project/PrefabRecords.h"
 
 #include <algorithm>
 #include <chrono>

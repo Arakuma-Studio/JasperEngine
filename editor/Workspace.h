@@ -11,6 +11,7 @@
 #include "yaml-cpp/yaml.h"
 #include "physics/PlacementSettings.h"
 #include "window/SpriteNormalsWindowSettings.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <filesystem>
 #include <map>

@@ -10,6 +10,7 @@
 #include "subsystem/RenderSystem.h"
 #include "util/ProjectUtils.h"
 #include "component/SkyboxComponent.h"
+#include "project/PrefabRecords.h"
 
 using namespace jasperengine;
 

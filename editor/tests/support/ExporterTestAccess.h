@@ -7,6 +7,7 @@
 // exporter's internals
 
 #include "Exporter.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <filesystem>
 #include <fstream>
