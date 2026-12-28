@@ -9,6 +9,7 @@
 #include "imgui.h"
 #include "util/EntityPayload.h"
 #include "window/HierarchyKeys.h"
+#include "project/PrefabRecords.h"
 #include <list>
 #include <string>
 #include <vector>

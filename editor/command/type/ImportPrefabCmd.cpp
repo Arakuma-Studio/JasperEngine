@@ -11,6 +11,7 @@
 #include "util/ProjectUtils.h"
 #include "util/WorldTransforms.h"
 #include "util/Prefab.h"
+#include "project/PrefabRecords.h"
 
 using namespace jasperengine;
 

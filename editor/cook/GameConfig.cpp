@@ -14,6 +14,7 @@
 #include "texture/TextureImportSettings.h"
 #include "SaveGameSettings.h"
 #include "Generator.h"
+#include "project/ProjectSettingsTypes.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;

@@ -30,6 +30,7 @@
 #include "window/EditorModal.h"
 
 #include "imgui.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <cmath>

@@ -4,7 +4,7 @@
 #pragma once
 
 // Prefab Mode (Unity's prefab stages): the logic is Project's (editor/PrefabStage.cpp, the
-// PrefabStage struct is in Project.h), this is what draws with it.
+// PrefabStage struct is in project/SceneProject.h), this is what draws with it.
 
 #include "Scene.h"
 #include "object/Camera.h"

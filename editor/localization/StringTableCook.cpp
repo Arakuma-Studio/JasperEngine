@@ -9,6 +9,7 @@
 #include "localization/StringTableRuntime.h"
 #include "titleart/localisation/TitleLanguageNames.h"
 #include "util/TitleArtLanguage.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <cctype>

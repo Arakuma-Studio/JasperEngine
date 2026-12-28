@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "util/YamlFootprint.h"
+#include "project/PrefabRecords.h"
 
 #include <cstddef>
 

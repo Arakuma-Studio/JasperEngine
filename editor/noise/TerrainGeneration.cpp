@@ -22,6 +22,7 @@
 #include "terrain/TerrainLayers.h"
 #include "util/Scheduler.h"
 #include "util/TestJobHold.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <atomic>

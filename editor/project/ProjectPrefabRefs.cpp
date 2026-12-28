@@ -14,6 +14,7 @@
 #include "util/CameraTextureLink.h"
 #include "util/ScriptOverrideNames.h"
 #include "texture/Texture.h"
+#include "project/PrefabRecords.h"
 
 #include <algorithm>
 #include <filesystem>

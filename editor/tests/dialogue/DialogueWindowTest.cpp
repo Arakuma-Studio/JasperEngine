@@ -18,6 +18,7 @@
 #include "dialogue/DialogueVariables.h"
 #include "dialogue/DialogueWindow.h"
 #include "graph/GraphDocument.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <filesystem>
 #include <fstream>

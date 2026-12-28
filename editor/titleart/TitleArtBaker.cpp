@@ -31,6 +31,7 @@
 #include "util/ProjectFileWrites.h"
 #include "util/Util.h"
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <cmath>

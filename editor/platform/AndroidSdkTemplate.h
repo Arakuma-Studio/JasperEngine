@@ -23,6 +23,7 @@
 #include "Project.h"
 
 #include "json.hpp"
+#include "project/ProjectSettingsTypes.h"
 
 #include <atomic>
 #include <filesystem>

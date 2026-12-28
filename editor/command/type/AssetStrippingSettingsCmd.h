@@ -5,6 +5,7 @@
 
 #include "command/Command.h"
 #include "Project.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <string>
 

@@ -38,6 +38,8 @@
 #include "asset/AssetIndex.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/PrefabRecords.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <atomic>

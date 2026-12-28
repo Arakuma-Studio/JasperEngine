@@ -19,6 +19,7 @@
 #include <fstream>
 #include <sstream>
 #include "support/PosixCompat.h"
+#include "project/ProjectSettingsTypes.h"
 
 namespace TitleLanguageShippingTest_cpp {
 

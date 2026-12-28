@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include "component/PrefabComponent.h"
+#include "project/PrefabRecords.h"
 
 namespace jasperengine::editor{
 

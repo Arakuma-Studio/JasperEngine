@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "imgui.h"
+#include "project/PrefabRecords.h"
 
 #include <string>
 #include <filesystem>

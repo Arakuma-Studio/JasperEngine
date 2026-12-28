@@ -6,6 +6,7 @@
 #include "pose/PoseEditSession.h"
 #include "util/ProjectUtils.h"
 #include "Stream.h"
+#include "project/PrefabRecords.h"
 
 using namespace jasperengine;
 

@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "component/PrefabComponent.h"
+#include "project/PrefabRecords.h"
 
 namespace jasperengine::editor{
 

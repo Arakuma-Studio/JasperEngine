@@ -16,6 +16,7 @@
 #include "Project.h"
 #include "ShippingTypes.h"
 #include "util/CommandRunner.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <array>
 #include <cstdint>

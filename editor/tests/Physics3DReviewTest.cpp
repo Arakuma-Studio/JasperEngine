@@ -21,6 +21,7 @@
 #include "Jolt/Physics/Constraints/SixDOFConstraint.h"
 #include "Jolt/Physics/Constraints/SliderConstraint.h"
 #include "Jolt/Physics/Constraints/SwingTwistConstraint.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <cmath>
 #include <functional>

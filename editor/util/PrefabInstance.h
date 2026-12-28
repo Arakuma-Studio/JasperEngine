@@ -103,13 +103,11 @@ struct PrefabInstanceData {
     bool empty() const;
 };
 
-// A GameObject of an instance: PrefabEntityMember
 struct PrefabEntityMember {
     Entity localEntity;     // Entity in the scene
     Entity registryEntity;  // Corresponding entity in the shared registry
 };
 
-// PrefabInstance
 struct PrefabInstance {
     uint32_t instanceId;
     Entity rootEntity = NULL_ENTITY;          // Root entity of this instance in the scene

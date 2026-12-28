@@ -21,6 +21,7 @@
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
 #include "util/Fnv.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <optional>

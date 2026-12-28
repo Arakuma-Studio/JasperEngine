@@ -18,6 +18,7 @@
 #include "support/TestTempDir.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <filesystem>
 #include <fstream>

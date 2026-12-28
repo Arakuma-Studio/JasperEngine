@@ -9,6 +9,7 @@
 #include "titleart/TitleArtDoc.h"
 #include "util/ProjectChecks.h"
 #include "util/TitleArtLanguage.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <algorithm>
 #include <cctype>

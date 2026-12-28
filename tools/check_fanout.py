@@ -39,6 +39,8 @@ HEADER_LIMITS = {
     "engine/core/texture/TexturePrepare.h": 185,
     "engine/core/terrain/TerrainMapStore.h": 150,
     "editor/project/ProjectImpl.h": 40,
+    "editor/project/ProjectSettingsTypes.h": 380,
+    "editor/project/PrefabRecords.h": 310,
     "editor/asset/AssetIndex.h": 70,
     "editor/asset/AssetRefSchema.h": 35,
     "editor/asset/DepEdge.h": 175,

@@ -19,6 +19,7 @@
 #include "Generator.h"
 #include "DebugSettings.h"
 #include "pixelart/ScreenTransition.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <string>
 #include <filesystem>

@@ -7,6 +7,7 @@
 #include "command/CommandNames.h"
 #include "command/CommandMemory.h"
 #include "Project.h"
+#include "project/PrefabRecords.h"
 #include <cstdint>
 #include <string>
 

@@ -15,6 +15,7 @@
 #include "reflect/Reflect.h"
 #include "util/YamlNumbers.h"
 #include "util/Prefab.h"
+#include "project/PrefabRecords.h"
 
 #include <algorithm>
 #include <unordered_set>

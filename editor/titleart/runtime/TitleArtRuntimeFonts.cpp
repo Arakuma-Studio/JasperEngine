@@ -11,6 +11,7 @@
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/runtime/TitleCharacters.h"
 #include "util/BuildGlob.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <cstdint>
 #include <fstream>

@@ -15,6 +15,7 @@
 #include "util/TitleArtLanguage.h"
 
 #include "TempDir.h"
+#include "project/ProjectSettingsTypes.h"
 
 #include <gtest/gtest.h>
 
