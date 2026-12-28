@@ -96,6 +96,7 @@
 #include "component/TerrainComponent.h"
 #include "particles/LegacyParticleConverter.h"
 #include "model/ModelImportSettings.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -1121,7 +1122,7 @@ bool editor::CreateEntityCmd::execute(){
         scene->addComponent<MeshComponent>(entity, {});
         // Project Settings > Mesh > Preserve Hierarchy for New Models (S94 F44)
         ModelComponent model;
-        model.preserveHierarchy = project->getModelSettings().preserveHierarchyForNewModels;
+        model.preserveHierarchy = project->models().getModelSettings().preserveHierarchyForNewModels;
         scene->addComponent<ModelComponent>(entity, model);
 
     }else if (type == EntityCreationType::PARTICLE_SYSTEM){

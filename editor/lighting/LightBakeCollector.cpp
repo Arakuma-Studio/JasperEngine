@@ -33,6 +33,7 @@
 #include "texture/TextureData.h"
 #include "tiny_gltf.h"
 #include "util/ContentHash.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <array>
@@ -352,7 +353,7 @@ namespace jasperengine::editor {
         for (ModelFamily family : {ModelFamily::Desktop, ModelFamily::Mobile, ModelFamily::Web}){
             ModelCookState state;
             if (ModelCookQueue::get().getState(path, family, state) && state.status == ModelCookStatus::Cooked)
-                return ModelCooker::coarsestSecondUvLevels(state.record, mesh, settings, project->getModelSettings());
+                return ModelCooker::coarsestSecondUvLevels(state.record, mesh, settings, project->models().getModelSettings());
         }
         return 0;
     }

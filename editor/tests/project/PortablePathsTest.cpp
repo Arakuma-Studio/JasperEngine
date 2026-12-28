@@ -13,6 +13,7 @@
 
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectModels.h"
 
 #include <gtest/gtest.h>
 
@@ -125,7 +126,7 @@ TEST(PortablePaths, MaterialFileStoresPicksWithSlashes) {
     Material material;
     material.baseColorTexture = Texture("textures\\wood.png");
     const fs::path file = fs::path("Wood.material");
-    ASSERT_EQ(project.writeMaterialFile(file, material), SaveResult::Saved);
+    ASSERT_EQ(project.models().writeMaterialFile(file, material), SaveResult::Saved);
 
     const std::string text = portablePathsReadText(project.getProjectPath() / file);
     EXPECT_NE(text.find("textures/wood.png"), std::string::npos) << text;

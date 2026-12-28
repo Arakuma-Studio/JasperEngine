@@ -13,6 +13,7 @@
 #include "util/StringUtils.h"
 
 #include "json.hpp"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -27,7 +28,7 @@ bool ModelExport::gather(Project& project, const std::vector<ModelFamily>& famil
     inputs = ModelExportInputs();
     ModelUsageIndex& usage = ModelUsageIndex::get();
     usage.refresh(project);
-    inputs.scripts = project.getModelSettings().scriptMeshData;
+    inputs.scripts = project.models().getModelSettings().scriptMeshData;
     inputs.scriptReaders = usage.scriptReaders();
     for (const std::string& assetPath : projectModelSources(project)){
         if (ships && !ships(assetPath)) continue;
@@ -41,7 +42,7 @@ bool ModelExport::gather(Project& project, const std::vector<ModelFamily>& famil
         }
         inputs.usage[assetPath] = usage.usageOf(assetPath);
         const fs::path absolute = project.getAssetsPath() / FileUtils::pathFromUtf8(assetPath);
-        const fs::path read = FbxImporter::isFbxFile(absolute) ? project.getImportedModelPath(absolute) : absolute;
+        const fs::path read = FbxImporter::isFbxFile(absolute) ? project.models().getImportedModelPath(absolute) : absolute;
         ModelHeader header;
         std::string headerError;
         inputs.skinned[assetPath] = readModelHeader(read, header, headerError) && header.skinned;
@@ -66,7 +67,7 @@ ModelExportResult ModelExport::cookForExport(Project& project, ModelExportInputs
     // the editor's cache when it is this project's (an export run by the CLI opens its own)
     ModelCookCache* useCache = queue.getProject() == &project ? &queue.getCache() : &cache;
     if (useCache == &cache)
-        cache.open(project.getProjectInternalPath() / "cache" / "models" / "v1", (uint64_t)std::max(project.getModelSettings().cacheSizeMB, 64) << 20);
+        cache.open(project.getProjectInternalPath() / "cache" / "models" / "v1", (uint64_t)std::max(project.models().getModelSettings().cacheSizeMB, 64) << 20);
     ModelBatchCook::run(*useCache, inputs.items, threads, progress, cancelled);
     if (cancelled && cancelled()){
         result.error = "cancelled";

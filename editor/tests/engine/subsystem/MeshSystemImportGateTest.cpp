@@ -29,6 +29,7 @@
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <atomic>
@@ -300,8 +301,8 @@ TEST_F(MeshSystemImportGate, AModelWhoseCookTheCacheDroppedLoadsAndCooksAgain) {
 }
 
 // #1138's follow-up: every second the editor checks the open scenes' FBX files for a change
-// (Project::refreshFbxImports). A check of a current import is no import: the model's reload is not
-// pending meanwhile, so get_model_info.loading (Project::isModelReloadPending) does not say true
+// (ProjectModels::refreshFbxImports). A check of a current import is no import: the model's reload is not
+// pending meanwhile, so get_model_info.loading (ProjectModels::isModelReloadPending) does not say true
 // for a frame each second; a request is pending at once.
 TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
     jasperengine::test::TestTempDir dir{"model-import-check"};
@@ -321,9 +322,9 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
     project->getAssetIndex().waitUntilReady();
     // The test host treats every thread as the main one, so importFbxModel would only queue the
     // file. Drain the initial import, including any request made when the project opened.
-    std::thread([&]() { project->importFbxModels(); }).join();
-    ASSERT_EQ(editor::FbxImporter::getState(fbx, project->getImportedModelPath(fbx), assets), editor::FbxImporter::State::UpToDate);
-    ASSERT_FALSE(project->getModelImportProgress().active);
+    std::thread([&]() { project->models().importFbxModels(); }).join();
+    ASSERT_EQ(editor::FbxImporter::getState(fbx, project->models().getImportedModelPath(fbx), assets), editor::FbxImporter::State::UpToDate);
+    ASSERT_FALSE(project->models().getModelImportProgress().active);
 
     editor::SceneProject* sceneProject = project->getScene(project->getSelectedSceneId());
     ASSERT_NE(sceneProject, nullptr);
@@ -334,23 +335,23 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
     sceneProject->entities.push_back(entity);
 
     // the import's reload applied (no copy loaded it) and the scenes' FBX files checked: the check is queued
-    project->refreshFbxImports();
-    ASSERT_TRUE(project->getModelImportProgress().active) << "the periodic check must be queued";
-    EXPECT_FALSE(project->isModelReloadPending("models/rig.fbx")) << "a check of a current import is no pending reload";
-    EXPECT_FALSE(project->isModelImportPending(fbx));
+    project->models().refreshFbxImports();
+    ASSERT_TRUE(project->models().getModelImportProgress().active) << "the periodic check must be queued";
+    EXPECT_FALSE(project->models().isModelReloadPending("models/rig.fbx")) << "a check of a current import is no pending reload";
+    EXPECT_FALSE(project->models().isModelImportPending(fbx));
     // A thumbnail requested after the reload can draw the current file while the check runs.
-    EXPECT_EQ(project->requestModelImport(fbx, editor::Project::ModelImportRequest::Preview), editor::Project::ModelImport::Ready);
-    EXPECT_FALSE(project->isModelImportPending(fbx));
-    EXPECT_FALSE(project->isModelReloadPending("models/rig.fbx"));
+    EXPECT_EQ(project->models().requestModelImport(fbx, editor::Project::ModelImportRequest::Preview), editor::Project::ModelImport::Ready);
+    EXPECT_FALSE(project->models().isModelImportPending(fbx));
+    EXPECT_FALSE(project->models().isModelReloadPending("models/rig.fbx"));
     // a request is pending at once, though a check holds the file
-    project->requestModelImport(fbx);
-    EXPECT_TRUE(project->isModelImportPending(fbx));
-    EXPECT_TRUE(project->isModelReloadPending("models/rig.fbx"));
+    project->models().requestModelImport(fbx);
+    EXPECT_TRUE(project->models().isModelImportPending(fbx));
+    EXPECT_TRUE(project->models().isModelReloadPending("models/rig.fbx"));
 
     const fs::path first = assets / "models" / "new.fbx";
     fs::copy_file(fbx, first);
-    EXPECT_EQ(project->requestModelImport(first, editor::Project::ModelImportRequest::Preview), editor::Project::ModelImport::Pending);
-    EXPECT_TRUE(project->isModelImportPending(first));
+    EXPECT_EQ(project->models().requestModelImport(first, editor::Project::ModelImportRequest::Preview), editor::Project::ModelImport::Pending);
+    EXPECT_TRUE(project->models().isModelImportPending(first));
 
     sceneProject->entities.erase(std::remove(sceneProject->entities.begin(), sceneProject->entities.end(), entity), sceneProject->entities.end());
     sceneProject->scene->destroyEntity(entity);

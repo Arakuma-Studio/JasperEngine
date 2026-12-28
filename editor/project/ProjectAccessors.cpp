@@ -128,5 +128,9 @@ namespace jasperengine::editor{
     void Project::cancelCppReload() { if (impl->cppReload.running) impl->generator.cancelBuild(); }
     size_t Project::getClosedSceneScriptReads() const { return impl->closedSceneScriptReads; }
     const PlaySaveReport& Project::getPlaySaveReport() const { return impl->playSaveReport; }
+    ProjectModels& Project::models() { return impl->models; }
+    const ProjectModels& Project::models() const { return impl->models; }
+    Project& ProjectModels::facade() { return impl->facade(); }
+    const Project& ProjectModels::facade() const { return impl->facade(); }
 
 }

@@ -27,6 +27,7 @@
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 #include "window/dialog/EditorSettingsWindow.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cmath>
@@ -198,7 +199,7 @@ void ModelImporterView::drawPreview(){
     const ModelAuditRow* row = rows.empty() ? nullptr : &rows[0];
     const bool cooked = showCooked && row && row->hasState && row->state.status == ModelCookStatus::Cooked;
     const fs::path absolute = project->getAssetsPath() / FileUtils::pathFromUtf8(assetPaths[0]);
-    const fs::path source = FbxImporter::isFbxFile(absolute) ? project->getImportedModelPath(absolute) : absolute;
+    const fs::path source = FbxImporter::isFbxFile(absolute) ? project->models().getImportedModelPath(absolute) : absolute;
     std::error_code ec;
     const auto written = fs::last_write_time(source, ec);
     const std::string gKey = cooked ? "cooked|" + row->state.record.key
@@ -390,7 +391,7 @@ void ModelImporterView::drawRestPose(const ModelImportSettings& settings){
         const fs::path absolute = (project->getAssetsPath() / FileUtils::pathFromUtf8(key)).lexically_normal();
         std::vector<anim::ModelClipInfo> clips;
         std::string error;
-        if (anim::listModelFileClips(FileUtils::pathToUtf8(project->getImportedModelPath(absolute)), clips, &error))
+        if (anim::listModelFileClips(FileUtils::pathToUtf8(project->models().getImportedModelPath(absolute)), clips, &error))
             for (const anim::ModelClipInfo& clip : clips) takes.push_back(clip.name);
     }
     std::vector<std::string> names = takes;
@@ -724,7 +725,7 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
         ImGui::EndTabBar();
     }
     const ModelImportSettings settings = workingSettings();
-    const ResolvedModelSettings resolved = settings.resolve(shownFamily(), project->getModelSettings());
+    const ResolvedModelSettings resolved = settings.resolve(shownFamily(), project->models().getModelSettings());
     auto section = [&](const char* title, auto&& body){
         if (Theme::foldoutHeader(title, ImGuiTreeNodeFlags_DefaultOpen)){
             if (inspectorrow::beginTable(title, ImGui::CalcTextSize("Material Creation Mode").x)){
@@ -753,7 +754,7 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
             ImGui::BeginDisabled(!fbx);
             // unset: the project's (Project Settings > Mesh)
             form.boolField("Collapse Single Root", "collapseSingleRoot",
-                           settings.collapseSingleRoot.value_or(project->getModelSettings().collapseSingleRoot),
+                           settings.collapseSingleRoot.value_or(project->models().getModelSettings().collapseSingleRoot),
                            fbx ? "Unity's Preserve Hierarchy off: a file with one top node imports it as the model's own GameObject, "
                            "so the model's Transform replaces that node's (a transform taken from a Unity scene places it). Off keeps "
                            "the node, and the file's root, as GameObjects under the model." : "Applies to FBX models.");
@@ -762,7 +763,7 @@ bool ModelImporterView::draw(const std::vector<fs::path>& selection, const std::
         section("Materials", [&]{
             ImGui::BeginDisabled(!fbx);
             // unset: the project's (Project Settings > Mesh)
-            const MaterialCreationMode mode = settings.materialCreationMode.value_or(project->getModelSettings().materialCreationMode);
+            const MaterialCreationMode mode = settings.materialCreationMode.value_or(project->models().getModelSettings().materialCreationMode);
             form.comboField("Material Creation Mode", "materialCreationMode", modelEnumValues("materialCreationMode"), {"Import", "None"},
                             materialCreationModeName(mode), fbx ? "Import makes the FBX's materials and looks for their textures. None makes no "
                             "material, so nothing is looked for or warned about: every submesh draws with the default material."

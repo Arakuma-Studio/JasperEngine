@@ -12,7 +12,7 @@
 // main thread (a detached thread that is cancelled, never waited for) when the project opens and re-scanned at most
 // every 5 s (a project without a generated map: only when invalidate() says one may have appeared,
 // or every 10 minutes), incrementally: an unchanged PNG (mtime and size) is not read again, an unchanged
-// source is not hashed again. Owned and ticked by the App (next to Project::refreshFbxImports);
+// source is not hashed again. Owned and ticked by the App (next to ProjectModels::refreshFbxImports);
 // paused while a scene plays.
 
 #include "spritenormals/SpriteNormalsSession.h"

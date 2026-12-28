@@ -23,4 +23,19 @@ namespace jasperengine::editor{
         const T* operator->() const { return part; }
     };
 
+    // The same private part, not owned: for the classes that hold Project's methods by topic
+    template<typename T>
+    class ImplRef{
+    private:
+        T& part;
+
+    public:
+        explicit ImplRef(T& part): part(part) {}
+        ImplRef(const ImplRef&) = delete;
+        ImplRef& operator=(const ImplRef&) = delete;
+
+        T* operator->() { return &part; }
+        const T* operator->() const { return &part; }
+    };
+
 }

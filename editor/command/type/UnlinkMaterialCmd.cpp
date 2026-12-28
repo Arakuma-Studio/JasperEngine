@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "UnlinkMaterialCmd.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine;
 
@@ -25,9 +26,9 @@ editor::UnlinkMaterialCmd::UnlinkMaterialCmd(Project* project, uint32_t sceneId,
             data.oldMaterial = *static_cast<Material*>(prop.ref);
         }
         // Save linked file path
-        data.linkedFilePath = project->getMaterialFilePath(sceneId, entity, submeshIndex);
+        data.linkedFilePath = project->models().getMaterialFilePath(sceneId, entity, submeshIndex);
         if (!data.linkedFilePath.empty())
-            data.linkedVersion = project->getMaterialFileVersion(sceneId, entity, submeshIndex, data.linkedFilePath);
+            data.linkedVersion = project->models().getMaterialFileVersion(sceneId, entity, submeshIndex, data.linkedFilePath);
         entities[entity] = data;
     }
 }
@@ -41,7 +42,7 @@ bool editor::UnlinkMaterialCmd::execute(){
     for (auto& [entity, data] : entities) {
         prefabUndo.capture(project, sceneId, entity);
         // Unlink the material file
-        project->unlinkMaterialFile(sceneId, entity, submeshIndex);
+        project->models().unlinkMaterialFile(sceneId, entity, submeshIndex);
 
         // Clear material.name
         PropertyData prop = Catalog::getProperty(sceneProject->scene, entity, componentType, propertyName);
@@ -92,7 +93,7 @@ void editor::UnlinkMaterialCmd::undo(){
 
         // Re-link the material file if it was linked
         if (!data.linkedFilePath.empty()) {
-            project->linkMaterialFile(sceneId, entity, submeshIndex, data.linkedFilePath, data.linkedVersion);
+            project->models().linkMaterialFile(sceneId, entity, submeshIndex, data.linkedFilePath, data.linkedVersion);
         }
     }
 

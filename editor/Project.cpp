@@ -480,7 +480,7 @@ editor::Project::Project(): impl(new Impl(*this)){
     // S98 D10: one queue converts the FBX models; the main thread only queues and asks
     FbxImportQueue::Hooks importHooks;
     importHooks.need = [this](const fs::path& fbxPath) {
-        switch (FbxImporter::getState(fbxPath, getImportedModelPath(fbxPath), getAssetsPath())) {
+        switch (FbxImporter::getState(fbxPath, models().getImportedModelPath(fbxPath), getAssetsPath())) {
             case FbxImporter::State::UpToDate: return FbxImportQueue::Need::None;
             case FbxImporter::State::Missing: return FbxImportQueue::Need::Create;
             default: return FbxImportQueue::Need::Update;
@@ -1106,10 +1106,10 @@ bool editor::Project::Impl::removeMissingChildSceneReferences(SceneProject& scen
     return changed;
 }
 
-void editor::Project::linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath,
+void editor::ProjectModels::linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath,
                                        const std::string& version) {
-    Impl::MaterialLinkKey key{sceneId, entity, submeshIndex};
-    Impl::MaterialLinkEntry entry;
+    Project::Impl::MaterialLinkKey key{sceneId, entity, submeshIndex};
+    Project::Impl::MaterialLinkEntry entry;
     entry.filePath = fs::path(filePath).lexically_normal().generic_string();
     entry.fileSha1 = version.empty() ? DocumentFiles::fileSha1(impl->projectPath / entry.filePath) : version;
     impl->materialFileLinks[key] = entry;
@@ -1121,7 +1121,7 @@ std::string editor::Project::Impl::shownMaterialVersion(EntityRegistry* registry
     const auto same = [&](Material other) {
         other.name = shown.name;
         MeshSystem::keepRendererTexture(registry, entity, shown, other);
-        return facade().sameLinkedMaterial(shown, other);
+        return facade().models().sameLinkedMaterial(shown, other);
     };
     for (const auto& [key, link] : materialFileLinks) {
         if (link.filePath != filePath) continue;
@@ -1158,27 +1158,27 @@ const editor::Project::Impl::MaterialLinkEntry* editor::Project::Impl::findMater
     return &(materialFileLinks[key] = std::move(made));
 }
 
-bool editor::Project::isMaterialFileLinked(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
+bool editor::ProjectModels::isMaterialFileLinked(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
     return impl->findMaterialLink(sceneId, entity, submeshIndex) != nullptr;
 }
 
-std::string editor::Project::getMaterialFilePath(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
-    const Impl::MaterialLinkEntry* link = impl->findMaterialLink(sceneId, entity, submeshIndex);
+std::string editor::ProjectModels::getMaterialFilePath(uint32_t sceneId, Entity entity, unsigned int submeshIndex) const {
+    const Project::Impl::MaterialLinkEntry* link = impl->findMaterialLink(sceneId, entity, submeshIndex);
     return link ? link->filePath : std::string();
 }
 
-std::string editor::Project::getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex,
+std::string editor::ProjectModels::getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex,
                                                     const std::string& filePath) const {
     const std::string file = fs::path(filePath).lexically_normal().generic_string();
-    const Impl::MaterialLinkEntry* link = impl->findMaterialLink(sceneId, entity, submeshIndex);
+    const Project::Impl::MaterialLinkEntry* link = impl->findMaterialLink(sceneId, entity, submeshIndex);
     return link && link->filePath == file ? link->fileSha1 : DocumentFiles::fileSha1(impl->projectPath / file);
 }
 
-void editor::Project::unlinkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex) {
-    impl->materialFileLinks.erase(Impl::MaterialLinkKey{sceneId, entity, submeshIndex});
+void editor::ProjectModels::unlinkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex) {
+    impl->materialFileLinks.erase(Project::Impl::MaterialLinkKey{sceneId, entity, submeshIndex});
 }
 
-void editor::Project::unlinkAllMaterialFiles(uint32_t sceneId, Entity entity) {
+void editor::ProjectModels::unlinkAllMaterialFiles(uint32_t sceneId, Entity entity) {
     for (auto it = impl->materialFileLinks.begin(); it != impl->materialFileLinks.end();) {
         if (std::get<0>(it->first) == sceneId && std::get<1>(it->first) == entity) {
             it = impl->materialFileLinks.erase(it);
@@ -1188,7 +1188,7 @@ void editor::Project::unlinkAllMaterialFiles(uint32_t sceneId, Entity entity) {
     }
 }
 
-void editor::Project::unlinkAllMaterialFiles(uint32_t sceneId) {
+void editor::ProjectModels::unlinkAllMaterialFiles(uint32_t sceneId) {
     for (auto it = impl->materialFileLinks.begin(); it != impl->materialFileLinks.end();) {
         if (std::get<0>(it->first) == sceneId) {
             it = impl->materialFileLinks.erase(it);
@@ -1391,7 +1391,7 @@ namespace {
 
 }
 
-std::vector<std::string> editor::Project::getLinkedMaterialFiles() const {
+std::vector<std::string> editor::ProjectModels::getLinkedMaterialFiles() const {
     std::set<std::string> files;
     for (const auto& [key, entry] : impl->materialFileLinks) {
         files.insert(entry.filePath);
@@ -1402,13 +1402,13 @@ std::vector<std::string> editor::Project::getLinkedMaterialFiles() const {
         if (prefab.followMaterialFiles) collectRegistryMaterialFiles(prefab.registry.get(), files);
     }
     for (const auto& stage : impl->prefabStages) {
-        const Prefab* asset = getPrefab(stage->assetPath);
+        const Prefab* asset = facade().getPrefab(stage->assetPath);
         if (!asset || asset->followMaterialFiles) collectRegistryMaterialFiles(stage->sceneProject.scene, files);
     }
     return std::vector<std::string>(files.begin(), files.end());
 }
 
-void editor::Project::reapplyLinkedMaterialFiles() {
+void editor::ProjectModels::reapplyLinkedMaterialFiles() {
     for (const std::string& linked : getLinkedMaterialFiles()) {
         try {
             applyLinkedMaterialFile(linked, Stream::decodeMaterial(DocumentFiles::read(impl->projectPath / linked, DocumentKind::Material).root));
@@ -1418,7 +1418,7 @@ void editor::Project::reapplyLinkedMaterialFiles() {
     }
 }
 
-bool editor::Project::sameLinkedMaterial(const Material& copy, const Material& fileMaterial) const {
+bool editor::ProjectModels::sameLinkedMaterial(const Material& copy, const Material& fileMaterial) const {
     // as a load compares them (applyLinkedMaterialFiles of a registry): a reference by path alone (what a
     // .material file holds) and one with the GUID its load resolved name the same asset, and the
     // copy's name keeps the GUID of the link
@@ -1430,7 +1430,7 @@ bool editor::Project::sameLinkedMaterial(const Material& copy, const Material& f
     return resolvedCopy == resolvedFile;
 }
 
-void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, const Material& fileMaterial, bool inFile) {
+void editor::ProjectModels::applyLinkedMaterialFile(const std::string& relativePath, const Material& fileMaterial, bool inFile) {
     const std::string filePath = fs::path(relativePath).lexically_normal().generic_string();
     const std::string version = inFile ? DocumentFiles::fileSha1(impl->projectPath / filePath) : std::string();
     Material updatedMaterial = fileMaterial;
@@ -1452,7 +1452,7 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
 
     for (auto it = impl->materialFileLinks.begin(); it != impl->materialFileLinks.end();) {
         const auto [keySceneId, keyEntity, keySubmeshIndex] = it->first;
-        SceneProject* sceneProject = getScene(keySceneId);
+        SceneProject* sceneProject = facade().getScene(keySceneId);
         MeshComponent* mesh = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<MeshComponent>(keyEntity) : nullptr;
         if (!mesh || keySubmeshIndex >= mesh->numSubmeshes) {
             it = impl->materialFileLinks.erase(it);
@@ -1505,7 +1505,7 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
             }
         }
         if (!stages.empty()) {
-            const std::string before = YAML::Dump(encodePrefabNode(prefabPath));
+            const std::string before = YAML::Dump(facade().encodePrefabNode(prefabPath));
             for (auto& [stage, synced] : stages) synced = stage->syncedAsset == before;
         }
         if (!applyMaterialFileToRegistry(prefab.registry.get(), filePath, fileMaterial, false)) {
@@ -1517,7 +1517,7 @@ void editor::Project::applyLinkedMaterialFile(const std::string& relativePath, c
                 stage->sceneProject.needUpdateRender = true;
             }
             if (synced) {
-                stage->syncedAsset = YAML::Dump(encodePrefabNode(prefabPath));
+                stage->syncedAsset = YAML::Dump(facade().encodePrefabNode(prefabPath));
             }
         }
     }
@@ -1566,7 +1566,7 @@ static bool importFbx(const fs::path& fbxPath, const fs::path& glbPath, const fs
     return true;
 }
 
-fs::path editor::Project::getImportedModelPath(const fs::path& fbxPath) const {
+fs::path editor::ProjectModels::getImportedModelPath(const fs::path& fbxPath) const {
     return FileUtils::pathFromUtf8(MeshSystem::getFbxImportPath(FileUtils::pathToUtf8(fbxPath)));
 }
 
@@ -1576,7 +1576,7 @@ bool editor::Project::Impl::convertFbxModel(const fs::path& fbxPath, bool force)
         std::lock_guard<std::mutex> lock(fbxImportMutex);
         exported = exportedImports.count(fbxPath.lexically_normal()) > 0;
     }
-    const fs::path glbPath = facade().getImportedModelPath(fbxPath);
+    const fs::path glbPath = facade().models().getImportedModelPath(fbxPath);
     bool written = false;
     importFbx(fbxPath, glbPath, facade().getAssetsPath(), force, !exported, written);
     if (written) {
@@ -1597,40 +1597,40 @@ bool editor::Project::Impl::convertFbxModel(const fs::path& fbxPath, bool force)
     return current;
 }
 
-editor::Project::ModelImport editor::Project::requestModelImport(const fs::path& fbxPath, ModelImportRequest request) {
-    const bool force = request == ModelImportRequest::Reimport;
+editor::Project::ModelImport editor::ProjectModels::requestModelImport(const fs::path& fbxPath, Project::ModelImportRequest request) {
+    const bool force = request == Project::ModelImportRequest::Reimport;
     // The import mirrors the assets directory
-    if (!isInsideAssetsPath(fbxPath)) {
+    if (!facade().isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
-        return ModelImport::Failed;
+        return Project::ModelImport::Failed;
     }
     std::error_code ec;
     if (!fs::is_regular_file(fbxPath, ec)) {
         Out::error("Cannot import %s: the file does not exist", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
-        return ModelImport::Failed;
+        return Project::ModelImport::Failed;
     }
     const bool imported = fs::exists(getImportedModelPath(fbxPath), ec);
     if (!force && !imported && impl->fbxImports->hasFailed(fbxPath)) {
-        return ModelImport::Failed;
+        return Project::ModelImport::Failed;
     }
     if (force || !impl->fbxImports->isPending(fbxPath)) {
         // A thumbnail can draw the existing import immediately. Its freshness check
         // must not turn a loaded scene model back into a pending one.
-        const bool check = imported && request == ModelImportRequest::Preview;
+        const bool check = imported && request == Project::ModelImportRequest::Preview;
         impl->fbxImports->request(fbxPath, force, check ? FbxImportQueue::Cause::Check : FbxImportQueue::Cause::Request);
     }
-    return imported && !force ? ModelImport::Ready : ModelImport::Pending;
+    return imported && !force ? Project::ModelImport::Ready : Project::ModelImport::Pending;
 }
 
-bool editor::Project::isModelImportPending(const fs::path& fbxPath) const {
+bool editor::ProjectModels::isModelImportPending(const fs::path& fbxPath) const {
     return impl->fbxImports->isPending(fbxPath);
 }
 
-bool editor::Project::isModelReloadPending(const std::string& filename) {
+bool editor::ProjectModels::isModelReloadPending(const std::string& filename) {
     if (!FbxImporter::isFbxFile(filename)) {
         return false;
     }
-    const fs::path fbxPath = resolveAssetPath(FileUtils::pathFromUtf8(filename)).lexically_normal();
+    const fs::path fbxPath = facade().resolveAssetPath(FileUtils::pathFromUtf8(filename)).lexically_normal();
     if (impl->fbxImports->isPending(fbxPath)) {
         return true;
     }
@@ -1638,13 +1638,13 @@ bool editor::Project::isModelReloadPending(const std::string& filename) {
     return impl->modelReloads.count(fbxPath) > 0;
 }
 
-bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force, bool* failed) {
+bool editor::ProjectModels::importFbxModel(const fs::path& fbxPath, bool force, bool* failed) {
     if (failed) *failed = false;
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
-        return requestModelImport(fbxPath, force ? ModelImportRequest::Reimport : ModelImportRequest::Load) != ModelImport::Failed;
+        return requestModelImport(fbxPath, force ? Project::ModelImportRequest::Reimport : Project::ModelImportRequest::Load) != Project::ModelImport::Failed;
     }
-    if (!isInsideAssetsPath(fbxPath)) {
+    if (!facade().isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
         return false;
     }
@@ -1655,31 +1655,31 @@ bool editor::Project::importFbxModel(const fs::path& fbxPath, bool force, bool* 
     return fs::exists(getImportedModelPath(fbxPath), ec);
 }
 
-editor::Project::ModelImport editor::Project::prepareModelFile(const std::string& modelPath) {
+editor::Project::ModelImport editor::ProjectModels::prepareModelFile(const std::string& modelPath) {
     if (!FbxImporter::isFbxFile(modelPath)) {
-        return ModelImport::Ready;
+        return Project::ModelImport::Ready;
     }
-    return requestModelImport(resolveAssetPath(FileUtils::pathFromUtf8(modelPath)));
+    return requestModelImport(facade().resolveAssetPath(FileUtils::pathFromUtf8(modelPath)));
 }
 
 bool editor::Project::Impl::isModelLoadWaiting(const std::string& filename) {
     const fs::path fbxPath = facade().resolveAssetPath(FileUtils::pathFromUtf8(filename)).lexically_normal();
     std::error_code ec;
     // an old import loads and reloads when the new one lands; a missing FBX fails as before
-    if (fs::exists(facade().getImportedModelPath(fbxPath), ec) || !facade().isInsideAssetsPath(fbxPath) || !fs::is_regular_file(fbxPath, ec)) {
+    if (fs::exists(facade().models().getImportedModelPath(fbxPath), ec) || !facade().isInsideAssetsPath(fbxPath) || !fs::is_regular_file(fbxPath, ec)) {
         return false;
     }
-    return facade().requestModelImport(fbxPath) == ModelImport::Pending;
+    return facade().models().requestModelImport(fbxPath) == ModelImport::Pending;
 }
 
-void editor::Project::whenModelImported(const fs::path& fbxPath, std::function<void()> then) {
+void editor::ProjectModels::whenModelImported(const fs::path& fbxPath, std::function<void()> then) {
     std::lock_guard<std::mutex> lock(impl->fbxImportMutex);
     impl->modelImportWaiters.emplace_back(fbxPath.lexically_normal(), std::move(then));
 }
 
-editor::Project::ModelImportProgress editor::Project::getModelImportProgress() const {
+editor::Project::ModelImportProgress editor::ProjectModels::getModelImportProgress() const {
     const FbxImportQueue::Progress progress = impl->fbxImports->progress();
-    ModelImportProgress result;
+    Project::ModelImportProgress result;
     result.batch = progress.batch;
     result.done = progress.done;
     result.total = progress.total;
@@ -1696,7 +1696,7 @@ void editor::Project::Impl::queueModelReload(const fs::path& fbxPath) {
 bool editor::Project::Impl::reloadModelFile(const fs::path& fbxPath, bool synchronous) {
     const std::string filename = FileUtils::pathToUtf8(fbxPath);
     const std::string key = MeshSystem::getModelFilenameKey(filename);
-    const fs::path glbPath = facade().getImportedModelPath(fbxPath);
+    const fs::path glbPath = facade().models().getImportedModelPath(fbxPath);
 
     // A model whose cook changes its geometry (Scale Factor) reloads from that cook, not from the new
     // import at another size (#1138): its placed copies keep the previous cook, and the reload is
@@ -1777,11 +1777,11 @@ bool editor::Project::Impl::reloadModelFile(const fs::path& fbxPath, bool synchr
     return true;
 }
 
-void editor::Project::noteModelReloadWarning(const std::string& line) {
+void editor::ProjectModels::noteModelReloadWarning(const std::string& line) {
     impl->modelReloadWarnings.push_back(line);
 }
 
-std::vector<std::string> editor::Project::takeModelReloadWarnings() {
+std::vector<std::string> editor::ProjectModels::takeModelReloadWarnings() {
     std::vector<std::string> lines;
     lines.swap(impl->modelReloadWarnings);
     return lines;
@@ -1803,29 +1803,29 @@ fs::path editor::Project::Impl::applyModelReloads(bool synchronous) {
     return waiting;
 }
 
-void editor::Project::importFbxModels() {
+void editor::ProjectModels::importFbxModels() {
     // S98 REQ-12: only the FBX files a build would ship (every one under Ship All Assets without
     // exclusions, which plans nothing); the plan reads the dependency index on the main thread
     std::shared_ptr<AssetStrippingPlan> plan;
-    const AssetStrippingSettings stripping = getAssetStripping();
+    const AssetStrippingSettings stripping = facade().getAssetStripping();
     if (stripping.mode == AssetStrippingMode::ReferencedOnly || !stripping.exclude.empty()) {
         auto planned = std::make_shared<std::promise<std::shared_ptr<AssetStrippingPlan>>>();
         std::future<std::shared_ptr<AssetStrippingPlan>> plannedFuture = planned->get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, planned]() {
-            planned->set_value(std::make_shared<AssetStrippingPlan>(AssetStrippingPlan::make(*this)));
+            planned->set_value(std::make_shared<AssetStrippingPlan>(AssetStrippingPlan::make(facade())));
         });
         plan = plannedFuture.get();
     }
     std::error_code ec;
-    for (watch::LinkedDirectoryIterator it(getAssetsPath(), fs::directory_options::skip_permission_denied, ec), end;
+    for (watch::LinkedDirectoryIterator it(facade().getAssetsPath(), fs::directory_options::skip_permission_denied, ec), end;
          !ec && it != end; it.increment(ec)) {
         // Hidden, build, Recordings and EditorSettings directories hold no assets (S27 R31)
-        if (it->is_directory(ec) && isNonAssetDir(it->path())) {
+        if (it->is_directory(ec) && facade().isNonAssetDir(it->path())) {
             it.disable_recursion_pending();
             continue;
         }
         if (FbxImporter::isFbxFile(it->path()) && it->is_regular_file(ec)) {
-            if (plan && !plan->leftOutReason(FileUtils::pathToGenericUtf8(normalizeToProjectRelative(it->path()))).empty()) continue;
+            if (plan && !plan->leftOutReason(FileUtils::pathToGenericUtf8(facade().normalizeToProjectRelative(it->path()))).empty()) continue;
             impl->fbxImports->request(it->path());
         }
     }
@@ -1833,7 +1833,7 @@ void editor::Project::importFbxModels() {
     impl->fbxImports->drain();
 }
 
-void editor::Project::setFbxImportsPaused(bool paused) {
+void editor::ProjectModels::setFbxImportsPaused(bool paused) {
     impl->fbxImportsPaused = paused;
     if (!paused) {
         std::lock_guard<std::mutex> lock(impl->fbxImportMutex);
@@ -1841,9 +1841,9 @@ void editor::Project::setFbxImportsPaused(bool paused) {
     }
 }
 
-int editor::Project::countModelReloadsWaitingForCook() {
+int editor::ProjectModels::countModelReloadsWaitingForCook() {
     ModelCookQueue& cooks = ModelCookQueue::get();
-    if (cooks.getProject() != this) {
+    if (cooks.getProject() != &facade()) {
         return 0;
     }
     std::set<fs::path> reloads;
@@ -1853,15 +1853,15 @@ int editor::Project::countModelReloadsWaitingForCook() {
     }
     int waiting = 0;
     for (const fs::path& fbxPath : reloads) {
-        if (isInsideAssetsPath(fbxPath) &&
-                cooks.isPending(normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), ModelFamily::Desktop)) {
+        if (facade().isInsideAssetsPath(fbxPath) &&
+                cooks.isPending(facade().normalizeToAssetsRelative(fbxPath.lexically_normal()).generic_string(), ModelFamily::Desktop)) {
             waiting++;
         }
     }
     return waiting;
 }
 
-bool editor::Project::flushFbxReloads(std::string& error) {
+bool editor::ProjectModels::flushFbxReloads(std::string& error) {
     // The export's thread imported every FBX before (importFbxModels), so none is left to wait for
     const fs::path waiting = impl->applyModelReloads(true);
     if (!waiting.empty()) {
@@ -1943,8 +1943,8 @@ void editor::Project::Impl::updateSceneImports(SceneProject* sceneProject) {
     sceneProject->imports = std::move(imports);
 }
 
-bool editor::Project::prepareFbxModelsForExport(std::string& error) {
-    const fs::path assetsRoot = getAssetsPath();
+bool editor::ProjectModels::prepareFbxModelsForExport(std::string& error) {
+    const fs::path assetsRoot = facade().getAssetsPath();
     const auto files = impl->collectSceneModelFiles();
     {
         std::lock_guard<std::mutex> lock(impl->fbxImportMutex);
@@ -1954,7 +1954,7 @@ bool editor::Project::prepareFbxModelsForExport(std::string& error) {
     }
 
     for (const auto& [fbxPath, unloadedScenes] : files) {
-        const std::string key = normalizeToAssetsRelative(fbxPath).generic_string();
+        const std::string key = facade().normalizeToAssetsRelative(fbxPath).generic_string();
         const std::string fbxName = FileUtils::pathToUtf8(fbxPath.filename());
         std::error_code ec;
         if (!fs::is_regular_file(fbxPath, ec)) {
@@ -1991,12 +1991,12 @@ bool editor::Project::prepareFbxModelsForExport(std::string& error) {
     return true;
 }
 
-void editor::Project::refreshFbxImports() {
+void editor::ProjectModels::refreshFbxImports() {
     // the requests of a frame (a scene's models) make one batch
     impl->fbxImports->start();
 
     // A playing scene would restore its snapshot over the reload on Stop
-    if (impl->fbxImportsPaused || isAnyScenePlaying()) {
+    if (impl->fbxImportsPaused || facade().isAnyScenePlaying()) {
         return;
     }
 
@@ -2029,7 +2029,7 @@ void editor::Project::refreshFbxImports() {
 
     const auto now = std::chrono::steady_clock::now();
     if (impl->fbxImports->progress().active || impl->projectPath.empty() ||
-        std::chrono::duration<double>(now - impl->lastFbxImportCheck).count() < Impl::fbxImportCheckIntervalSec) {
+        std::chrono::duration<double>(now - impl->lastFbxImportCheck).count() < Project::Impl::fbxImportCheckIntervalSec) {
         return;
     }
     impl->lastFbxImportCheck = now;
@@ -3381,7 +3381,7 @@ bool editor::Project::Impl::visitMaterialFiles(const std::function<bool(Material
         }
 
         // a material this editor could not read completely is left as it is (the gate)
-        if (facade().writeMaterialFile(facade().normalizeToProjectRelative(entry.path()), material) != SaveResult::Saved){
+        if (facade().models().writeMaterialFile(facade().normalizeToProjectRelative(entry.path()), material) != SaveResult::Saved){
             if (failedFiles) failedFiles->push_back(entry.path());
             continue;
         }
@@ -4795,11 +4795,11 @@ void editor::Project::setTextureSettings(const TextureProjectSettings& settings)
     }
 }
 
-const editor::ModelProjectSettings& editor::Project::getModelSettings() const{
+const editor::ModelProjectSettings& editor::ProjectModels::getModelSettings() const{
     return impl->modelSettings;
 }
 
-void editor::Project::setModelSettings(const ModelProjectSettings& settings){
+void editor::ProjectModels::setModelSettings(const ModelProjectSettings& settings){
     // the importer's process-wide value is the open project's, also when it equals the last one's
     // (a Build Profile's settings snapshot leaves them to the open project)
     if (!impl->settingsSnapshot){
@@ -4816,7 +4816,7 @@ void editor::Project::setModelSettings(const ModelProjectSettings& settings){
                             settings.materialCreationMode != impl->modelSettings.materialCreationMode ||
                             settings.collapseSingleRoot != impl->modelSettings.collapseSingleRoot;
     impl->modelSettings = settings;
-    if (cookInputs && ModelCookQueue::get().getProject() == this){
+    if (cookInputs && ModelCookQueue::get().getProject() == &facade()){
         ModelCookQueue::get().projectSettingsChanged();
     }
 }
@@ -5584,7 +5584,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
                 try {
                     fromFile.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root);
                     // the variants its linked .material files make, as the build reads it (S98 REQ-29)
-                    if (fromFile.followMaterialFiles) applyLinkedMaterialFiles(fromFile.registry.get());
+                    if (fromFile.followMaterialFiles) models().applyLinkedMaterialFiles(fromFile.registry.get());
                 } catch (const std::exception& e) {
                     Out::error("Failed to read prefab %s for its shaders: %s", info.prefabPath.string().c_str(), e.what());
                     continue;
@@ -6215,7 +6215,7 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
         if (opened){
             // Linked materials take their files' current values (S98 REQ-29 reads prefabs the same way)
             editor::getEditorHost().reportLoadingProgress();
-            if (applyLinkedMaterialFiles(targetScene->scene, true, "Scene '" + targetScene->name + "'")) {
+            if (models().applyLinkedMaterialFiles(targetScene->scene, true, "Scene '" + targetScene->name + "'")) {
                 targetScene->needUpdateRender = true;
             }
 
@@ -6344,7 +6344,7 @@ void editor::Project::Impl::discardHalfLoadedScene(SceneProject* sceneProject, b
     facade().deleteSceneProject(sceneProject);
 
     if (sceneId != NULL_PROJECT_SCENE) {
-        facade().unlinkAllMaterialFiles(sceneId);
+        facade().models().unlinkAllMaterialFiles(sceneId);
         facade().cleanupPrefabsForScene(sceneId);
     }
 
@@ -6583,7 +6583,7 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
         if (untitled) {
             impl->purgeReferencesToScene(it->id);
         }
-        unlinkAllMaterialFiles(it->id);
+        models().unlinkAllMaterialFiles(it->id);
         CommandHandle::remove(it->id);
 
         // setSelectedSceneId() early-outs on an unchanged id, so drop it here to let
@@ -7461,7 +7461,7 @@ void editor::Project::loadSceneProjectData(SceneProject* sceneProject, const YAM
             std::string normalizedPath = fs::path(material.name).lexically_normal().generic_string();
             auto [version, first] = materialVersions.try_emplace(normalizedPath);
             if (first) version->second = DocumentFiles::fileSha1(impl->projectPath / normalizedPath);
-            linkMaterialFile(sceneProject->id, entity, submeshIndex, normalizedPath, version->second);
+            models().linkMaterialFile(sceneProject->id, entity, submeshIndex, normalizedPath, version->second);
         }
     }
 
@@ -8643,7 +8643,7 @@ void editor::Project::Impl::finalizeStop(SceneProject* mainSceneProject, std::ve
 
         // Restore snapshot if present
         const bool restoredFromSnapshot = facade().restorePlaySnapshot(sceneProject);
-        facade().reapplyLinkedMaterialFiles();
+        facade().models().reapplyLinkedMaterialFiles();
         // the restored scene's own Canvas Scaler (a script may have changed it while playing)
         facade().applyEditCanvasScale(sceneProject->scene, sceneProject->sceneType, sceneProject->sceneRender);
         // the fluids too: back to the edit-mode start, not the game's last frame
@@ -13689,7 +13689,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
     try {
         // Scripts can load any FBX by path. Its reloads land before the scenes are captured for Play,
         // once the loads in flight end, since those would bring the old file back.
-        facade().importFbxModels();
+        facade().models().importFbxModels();
         const auto reloadDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         fs::path stillLoading;
         do {

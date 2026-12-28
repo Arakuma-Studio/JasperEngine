@@ -5,6 +5,7 @@
 
 #include "McpContext.h"
 #include "Project.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine::editor;
 
@@ -24,7 +25,7 @@ namespace {
 JobPtr syncModelImportJob(McpContext& ctx, bool ensure) {
     Project* project = ctx.project();
     if (!project) return nullptr;
-    const Project::ModelImportProgress progress = project->getModelImportProgress();
+    const Project::ModelImportProgress progress = project->models().getModelImportProgress();
     if (trackedImportJob && !trackedImportJob->finished() && (trackedImportBatch != progress.batch || !progress.active)) {
         std::string message = "Imported " + std::to_string(progress.done) + "/" + std::to_string(progress.total) + " model(s).";
         if (progress.failed > 0) message += " " + std::to_string(progress.failed) + " failed (read_console has why).";

@@ -26,6 +26,7 @@
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
 #include "Stream.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine;
 
@@ -177,7 +178,7 @@ bool editor::AddComponentCmd::execute() {
             // Models, as a created one does (S94 F44)
             if (componentType == ComponentType::ModelComponent){
                 if (ModelComponent* model = scene->findComponent<ModelComponent>(entity)){
-                    model->preserveHierarchy = project->getModelSettings().preserveHierarchyForNewModels;
+                    model->preserveHierarchy = project->models().getModelSettings().preserveHierarchyForNewModels;
                 }
             }
 

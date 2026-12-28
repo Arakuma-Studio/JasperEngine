@@ -171,6 +171,7 @@
 #include "stb_image_write.h"
 #include "stb_image_resize2.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectModels.h"
 
 using namespace jasperengine;
 
@@ -2966,7 +2967,7 @@ void editor::ProjectWindow::renderFileListing(bool showDirectories){
                 if (!file.isDirectory && FbxImporter::isFbxFile(file.name)){
                     if (ImGui::MenuItem(ICON_FA_ROTATE " Reimport")) {
                         // converted on the import queue's job: the editor keeps drawing (S98 REQ-32)
-                        project->requestModelImport(currentPath / file.name, Project::ModelImportRequest::Reimport);
+                        project->models().requestModelImport(currentPath / file.name, Project::ModelImportRequest::Reimport);
                         PoseRigProvider::adoptNameRules(project, currentPath / file.name);
                         if (ModelCookQueue::get().getProject() == project && project->isInsideAssetsPath(currentPath / file.name)) {
                             const std::string assetPath = project->normalizeToAssetsRelative(currentPath / file.name).generic_string();
@@ -4494,10 +4495,10 @@ void editor::ProjectWindow::thumbnailStep() {
                 // An FBX previews through its import, queued here on first sight: a step never
                 // waits, so the thumbnail is asked again once the import lands (S98 REQ-32)
                 const Project::ModelImport import = FbxImporter::isFbxFile(thumbFile.path)
-                    ? project->requestModelImport(thumbFile.path, Project::ModelImportRequest::Preview) : Project::ModelImport::Ready;
+                    ? project->models().requestModelImport(thumbFile.path, Project::ModelImportRequest::Preview) : Project::ModelImport::Ready;
                 if (import == Project::ModelImport::Pending) {
                     const fs::path path = thumbFile.path;
-                    project->whenModelImported(path, [this, path]() { requestThumbnailGeneration(path, true); });
+                    project->models().whenModelImported(path, [this, path]() { requestThumbnailGeneration(path, true); });
                     {
                         std::lock_guard<std::mutex> lock(thumbnailMutex);
                         pendingThumbnailRequests.erase(thumbnailRequestKey(thumbFile.path));

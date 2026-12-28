@@ -15,6 +15,7 @@
 #include "util/FileUtils.h"
 #include "vertexcolor/VertexColorProject.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -104,7 +105,7 @@ bool editor::gatherModelCookRequest(Project& project, const std::string& assetPa
         error = assetPath + ": its model import settings cannot be read: " + error;
         return false;
     }
-    out.settings = settings.resolve(family, project.getModelSettings());
+    out.settings = settings.resolve(family, project.models().getModelSettings());
     out.blended = ModelUsageIndex::get().usageOf(assetPath).blended();
     // V1 R9: the saved documents' paint, and the open scenes' not saved yet
     out.painted = ModelUsageIndex::get().usageOf(assetPath).painted();
@@ -114,7 +115,7 @@ bool editor::gatherModelCookRequest(Project& project, const std::string& assetPa
         // an FBX cooks from its import, made now if it is missing or old; the main thread only
         // queues it (S98 REQ-32)
         if (getEditorHost().isMainThread()){
-            const Project::ModelImport import = project.requestModelImport(absolute);
+            const Project::ModelImport import = project.models().requestModelImport(absolute);
             if (import == Project::ModelImport::Pending){
                 error = assetPath + " is still importing: try again once editor_status lists no model_import job";
                 return false;
@@ -123,11 +124,11 @@ bool editor::gatherModelCookRequest(Project& project, const std::string& assetPa
                 error = assetPath + " could not be imported (the FBX importer's error is in the Console)";
                 return false;
             }
-        }else if (!project.importFbxModel(absolute)){
+        }else if (!project.models().importFbxModel(absolute)){
             error = assetPath + " could not be imported (the FBX importer's error is in the Console)";
             return false;
         }
-        out.source = project.getImportedModelPath(absolute);
+        out.source = project.models().getImportedModelPath(absolute);
     }else{
         out.source = absolute;
     }
@@ -178,7 +179,7 @@ void ModelCookQueue::attach(Project* newProject){
     if (!project)
         return;
     cache.open(project->getProjectInternalPath() / "cache" / "models" / "v1",
-               (uint64_t)std::max(project->getModelSettings().cacheSizeMB, 64) << 20);
+               (uint64_t)std::max(project->models().getModelSettings().cacheSizeMB, 64) << 20);
     CookedModels::setProvider([this](const std::string& assetPath, CookedModelEntry& out){
         return cookedEntry(assetPath, out);
     });
@@ -264,7 +265,7 @@ bool ModelCookQueue::waitsForCook(const std::string& assetPath){
         ModelImportSettings settings;
         bool changes = false;
         if (modelSettingsOf(*project, assetPath, settings, nullptr)){
-            const ResolvedModelSettings resolved = settings.resolve(ModelFamily::Desktop, project->getModelSettings());
+            const ResolvedModelSettings resolved = settings.resolve(ModelFamily::Desktop, project->models().getModelSettings());
             changes = resolved.scaleFactor != 1.0f || resolved.meshCompression == MeshCompression::Low ||
                       resolved.meshCompression == MeshCompression::Medium || resolved.meshCompression == MeshCompression::High;
         }
@@ -400,7 +401,7 @@ void ModelCookQueue::settingsChanged(const std::string& assetPath){
 void ModelCookQueue::projectSettingsChanged(){
     if (!project)
         return;
-    cache.setCap((uint64_t)std::max(project->getModelSettings().cacheSizeMB, 64) << 20);
+    cache.setCap((uint64_t)std::max(project->models().getModelSettings().cacheSizeMB, 64) << 20);
     invalidateAll();
 }
 
@@ -552,7 +553,7 @@ void ModelCookQueue::startJobs(){
     for (const auto& key : candidates){
         // an FBX whose import runs stays queued: it cooks once the import lands
         const fs::path source = (project->getAssetsPath() / FileUtils::pathFromUtf8(key.first)).lexically_normal();
-        if (FbxImporter::isFbxFile(source) && project->requestModelImport(source) == Project::ModelImport::Pending)
+        if (FbxImporter::isFbxFile(source) && project->models().requestModelImport(source) == Project::ModelImport::Pending)
             continue;
         auto job = std::make_shared<Job>();
         job->assetPath = key.first;

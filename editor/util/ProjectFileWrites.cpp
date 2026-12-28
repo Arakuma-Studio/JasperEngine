@@ -23,6 +23,7 @@
 #include "util/Util.h"
 #include "vat/VatDocument.h"
 #include "window/ProjectWindow.h"
+#include "project/ProjectModels.h"
 
 #include <memory>
 #include <set>
@@ -231,12 +232,12 @@ editor::ProjectFileWrites::Refreshed editor::ProjectFileWrites::refresh(Project*
 
     if (anyMaterial || force) {
         // the linked .material files written (every one when forced) read again into their
-        // submeshes (oe-port's Project::applyLinkedMaterialFile; upstream's refreshLinkedMaterials)
-        for (const std::string& linked : project->getLinkedMaterialFiles()) {
+        // submeshes (oe-port's ProjectModels::applyLinkedMaterialFile; upstream's refreshLinkedMaterials)
+        for (const std::string& linked : project->models().getLinkedMaterialFiles()) {
             const fs::path path = (project->getProjectPath() / linked).lexically_normal();
             if (!force && changed.count(path) == 0) continue;
             try {
-                project->applyLinkedMaterialFile(linked, Stream::decodeMaterial(DocumentFiles::read(path, DocumentKind::Material).root));
+                project->models().applyLinkedMaterialFile(linked, Stream::decodeMaterial(DocumentFiles::read(path, DocumentKind::Material).root));
             } catch (const std::exception& e) {
                 Out::error("%s", e.what());
             }

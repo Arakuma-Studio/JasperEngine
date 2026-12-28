@@ -161,6 +161,7 @@
 
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
+#include "project/ProjectModels.h"
 
 
 namespace {
@@ -1498,10 +1499,10 @@ void editor::Exporter::runExport() {
     struct FbxImportPause {
         Project* project;
         explicit FbxImportPause(Project* project): project(project) {
-            if (project) project->setFbxImportsPaused(true);
+            if (project) project->models().setFbxImportsPaused(true);
         }
         ~FbxImportPause() {
-            if (project) project->setFbxImportsPaused(false);
+            if (project) project->models().setFbxImportsPaused(false);
         }
     } fbxImportPause(project);
 
@@ -1550,7 +1551,7 @@ void editor::Exporter::runExport() {
 
     // every FBX import lands on this thread, so the scenes' cook on the main thread waits for and
     // converts none (S98 REQ-32)
-    project->importFbxModels();
+    project->models().importFbxModels();
     if (isCancelled()) { setError("Build cancelled"); return; }
     // content-bundles R11: a Compile build and a source export ship base and the Include In Build
     // bundles as a prebuilt build does: each cooked alone for its manifest, in a cache folder of its
@@ -3070,7 +3071,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
 
-    waitForModelCooks([this]() { return project->countModelReloadsWaitingForCook(); });
+    waitForModelCooks([this]() { return project->models().countModelReloadsWaitingForCook(); });
     if (!waitForAssetIdentities()) return false;
 
     std::promise<bool> savePromise;
@@ -3086,8 +3087,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
 
             // Imports done before this export reload into the open scenes first; what the reloads
             // since the last export dropped of the scenes' values is in the build's report
-            bool imported = project->flushFbxReloads(importError);
-            for (const std::string& line : project->takeModelReloadWarnings()) {
+            bool imported = project->models().flushFbxReloads(importError);
+            for (const std::string& line : project->models().takeModelReloadWarnings()) {
                 warn("W-MODEL-PARTS-RESET", line);
             }
 
@@ -3115,7 +3116,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             }
 
             // Every FBX model needs its current import before the cook describes it
-            imported = imported && project->prepareFbxModelsForExport(importError);
+            imported = imported && project->models().prepareFbxModelsForExport(importError);
 
             // The build is what the editor shows (S98 D2): nothing is saved. A scene or a Prefab
             // Mode stage with unsaved changes ships as it is, and says so
@@ -5225,9 +5226,9 @@ bool editor::Exporter::copyAssets() {
             // The engine loads the import from that path, so no asset can have it
             if (!checkFbxImportPathFree(relPath)) return stop();
             const fs::path fbxPath = project->resolveAssetPath(relPath);
-            const fs::path glbPath = project->getImportedModelPath(fbxPath);
+            const fs::path glbPath = project->models().getImportedModelPath(fbxPath);
             // Scripts may load any of them, so none can be left out or outdated
-            if (!project->importFbxModel(fbxPath) ||
+            if (!project->models().importFbxModel(fbxPath) ||
                     FbxImporter::getState(fbxPath, glbPath, project->getAssetsPath()) != FbxImporter::State::UpToDate) {
                 setError("Cannot export: " + relPath.generic_string() + " could not be imported");
                 return stop();
@@ -5607,8 +5608,8 @@ bool editor::Exporter::planAssetStripping() {
         const fs::path fbxPath = projectPath / FileUtils::pathFromUtf8(path);
         std::error_code ec;
         if (!FbxImporter::isFbxFile(fbxPath) || !fs::is_regular_file(fbxPath, ec) || !strippingPlan.leftOutReason(path).empty()) continue;
-        const fs::path glbPath = project->getImportedModelPath(fbxPath);
-        if (!project->importFbxModel(fbxPath) || FbxImporter::getState(fbxPath, glbPath, project->getAssetsPath()) != FbxImporter::State::UpToDate) {
+        const fs::path glbPath = project->models().getImportedModelPath(fbxPath);
+        if (!project->models().importFbxModel(fbxPath) || FbxImporter::getState(fbxPath, glbPath, project->getAssetsPath()) != FbxImporter::State::UpToDate) {
             setError("Cannot export: " + path + " could not be imported");
             return false;
         }

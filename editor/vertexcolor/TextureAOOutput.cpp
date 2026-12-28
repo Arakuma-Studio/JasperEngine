@@ -21,6 +21,7 @@
 #include "util/SafeWrite.h"
 #include "yaml-cpp/yaml.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -133,7 +134,7 @@ std::shared_ptr<TextureAOOutput> prepareTextureAOOutput(Project* project, uint32
             error = "AO assignment requires built-in Lit. Use Lit or export without assignment.";
         } else if (!receiveLights) {
             error = "Enable Receive Lights on the target mesh to use the AO texture, or export without assignment.";
-        } else if (material->name.isSet() || project->isMaterialFileLinked(sceneId, target.meshEntity, target.submesh)) {
+        } else if (material->name.isSet() || project->models().isMaterialFileLinked(sceneId, target.meshEntity, target.submesh)) {
             error = "The material is linked. Unlink it or export without assignment.";
         } else if (!material->occlusionTexture.empty() || !material->occlusionTexture.getPath().empty() ||
                    !material->occlusionTexture.getPathGuid().isNull()) {

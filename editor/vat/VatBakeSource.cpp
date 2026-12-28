@@ -36,6 +36,7 @@
 
 #include "json.hpp"
 #include "tiny_gltf.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -363,7 +364,7 @@ namespace{
                 return false;
             }
             const std::string asset = vatModelFilePath(project, absolute);
-            const Project::ModelImport import = project->prepareModelFile(asset);
+            const Project::ModelImport import = project->models().prepareModelFile(asset);
             if (import == Project::ModelImport::Pending){
                 // the import runs on its job (S98 REQ-32): nothing waits for it here
                 issues.push_back(makeIssue("invalid_source", true, "the model '" + relative + "' is still importing",

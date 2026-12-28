@@ -102,6 +102,7 @@
 #include "util/YamlNumbers.h"
 #include "util/TerrainDetailRules.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectModels.h"
 
 #include <unordered_set>
 #include <algorithm>
@@ -3244,7 +3245,7 @@ Json McpValues::readProperty(ReadContext& ctx, const std::string& name, const Pr
             unsigned int submesh = 0;
             if (!readDefault && ctx.project && ctx.scene && ctx.component == ComponentType::MeshComponent &&
                 submeshMaterialIndex(name, submesh)) {
-                linked = ctx.project->getMaterialFilePath(ctx.scene->id, ctx.entity, submesh);
+                linked = ctx.project->models().getMaterialFilePath(ctx.scene->id, ctx.entity, submesh);
             }
             return materialToJson(ctx.project, ctx.scene, *static_cast<Material*>(ref), linked);
         }
@@ -3366,7 +3367,7 @@ Command* McpValues::buildPropertyCommand(Project* project, uint32_t sceneId, Ent
     // link table of this scene)
     SceneProject* sceneProject = project->getScene(sceneId);
     const MeshComponent* mesh = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<MeshComponent>(entity) : nullptr;
-    const bool linked = !project->getMaterialFilePath(sceneId, entity, submesh).empty() ||
+    const bool linked = !project->models().getMaterialFilePath(sceneId, entity, submesh).empty() ||
                         (mesh && submesh < mesh->numSubmeshes && Util::isMaterialFile(mesh->submeshes[submesh].material.name.path));
     if (!linked) {
         return command;
@@ -3678,7 +3679,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
             // a foliage layer's FBX mesh loads from its import, queued here the first time: the layer
             // draws once it lands (S98 REQ-32)
             if (component == ComponentType::TerrainComponent && endsWith(propertyName, "meshPath") &&
-                    FbxImporter::isFbxFile(text) && project->prepareModelFile(text) == Project::ModelImport::Failed) {
+                    FbxImporter::isFbxFile(text) && project->models().prepareModelFile(text) == Project::ModelImport::Failed) {
                 error = propertyName + ": " + text + " could not be imported (the console has details).";
                 return nullptr;
             }
@@ -4039,7 +4040,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
         case PropertyType::Material: {
             unsigned int submesh = 0;
             const bool linkable = component == ComponentType::MeshComponent && submeshMaterialIndex(propertyName, submesh);
-            const std::string linked = linkable ? project->getMaterialFilePath(sceneId, entity, submesh) : std::string();
+            const std::string linked = linkable ? project->models().getMaterialFilePath(sceneId, entity, submesh) : std::string();
             std::string file;
             bool unlinkOnly = false;
             if (value.is_string()) {
@@ -5475,7 +5476,7 @@ bool McpValues::isModelLoading(Project* project, uint32_t sceneId, Entity entity
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     const ModelComponent* model = sceneProject && sceneProject->scene && sceneProject->scene->isEntityCreated(entity)
         ? sceneProject->scene->findComponent<ModelComponent>(entity) : nullptr;
-    return model && !model->filename.empty() && project->isModelReloadPending(model->filename);
+    return model && !model->filename.empty() && project->models().isModelReloadPending(model->filename);
 }
 
 void McpStepsCmd::refresh() {

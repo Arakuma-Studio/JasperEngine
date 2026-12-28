@@ -97,6 +97,7 @@
 #include "texture/TextureImportSettings.h"
 #include "SaveGameSettings.h"
 #include "util/Prefab.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -3704,7 +3705,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
 
     {
         // Project Settings > Mesh and the render budgets (S53 R19, R25): only what differs
-        const YAML::Node meshNode = encodeModelProjectSettings(project->getModelSettings());
+        const YAML::Node meshNode = encodeModelProjectSettings(project->models().getModelSettings());
         if (meshNode.size() > 0) root["mesh"] = meshNode;
     }
 
@@ -5007,7 +5008,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->setTextureSettings(textureSettings);
         ModelProjectSettings modelSettings;
         decodeModelProjectSettings(node["mesh"], modelSettings);
-        project->setModelSettings(modelSettings);
+        project->models().setModelSettings(modelSettings);
         AudioSettings audio;
         if (node["audio"] && node["audio"].IsMap()) {
             const YAML::Node audioNode = node["audio"];

@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Project.h"
+#include "project/ProjectModels.h"
 #include "project/PrefabRecords.h"
 #include "project/ProjectSettingsTypes.h"
 #include "command/CommandHistory.h"
@@ -53,6 +54,8 @@ namespace jasperengine::editor{
 
         // first: a field below is made with it
         Project& project;
+
+        ProjectModels models{*this};
 
         Conector conector;
         Generator generator;

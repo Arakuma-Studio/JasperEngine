@@ -28,6 +28,7 @@
 #include "subsystem/MeshSystem.h"
 #include "io/FileData.h"
 #include "Backend.h"
+#include "project/ProjectModels.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -588,7 +589,7 @@ void editor::ModelLoadCmd::dropMaterialLinks(Scene* scene){
         const bool kept = ownMesh && link.submesh < ownMesh->numSubmeshes &&
             fs::path(ownMesh->submeshes[link.submesh].material.name.path).lexically_normal().generic_string() == link.file;
         if (!kept) {
-            project->unlinkMaterialFile(sceneId, link.entity, link.submesh);
+            project->models().unlinkMaterialFile(sceneId, link.entity, link.submesh);
             droppedLinks.push_back(link);
         }
     }
@@ -596,7 +597,7 @@ void editor::ModelLoadCmd::dropMaterialLinks(Scene* scene){
 
 void editor::ModelLoadCmd::restoreMaterialLinks(){
     for (const MaterialLink& link : droppedLinks) {
-        project->linkMaterialFile(sceneId, link.entity, link.submesh, link.file, link.version);
+        project->models().linkMaterialFile(sceneId, link.entity, link.submesh, link.file, link.version);
     }
     droppedLinks.clear();
 }
@@ -621,7 +622,7 @@ void editor::ModelLoadCmd::schedulePoll(){
     };
     // an import takes seconds to minutes: the poll runs once it ends, not every frame
     if (MeshSystem::isModelImportPending(modelPath)){
-        project->whenModelImported(project->resolveAssetPath(FileUtils::pathFromUtf8(modelPath)), poll);
+        project->models().whenModelImported(project->resolveAssetPath(FileUtils::pathFromUtf8(modelPath)), poll);
         return;
     }
     Backend::getApp().enqueueMainThreadTask(poll);
@@ -631,7 +632,7 @@ void editor::ModelLoadCmd::applyAutoAnimationEntities(ModelComponent& model){
     // Project Settings > Animation > Animation Entities: Auto (S77 R38): a model placed with many
     // clips, or one an Animator or Animation Player plays (on it or an ancestor, S94 F47), makes no
     // Animation entity per clip. Only a first load: a reload keeps the user's choice.
-    if (!isNewModel || !model.animationEntities || project->getModelSettings().animationEntities != AnimationEntitiesMode::Auto) {
+    if (!isNewModel || !model.animationEntities || project->models().getModelSettings().animationEntities != AnimationEntitiesMode::Auto) {
         return;
     }
     {
@@ -647,7 +648,7 @@ void editor::ModelLoadCmd::applyAutoAnimationEntities(ModelComponent& model){
     }
     if (autoClipCount < 0) {
         const fs::path absolute = project->resolveAssetPath(FileUtils::pathFromUtf8(modelPath));
-        const fs::path read = FbxImporter::isFbxFile(absolute) ? project->getImportedModelPath(absolute) : absolute;
+        const fs::path read = FbxImporter::isFbxFile(absolute) ? project->models().getImportedModelPath(absolute) : absolute;
         ModelHeader header;
         std::string headerError;
         if (readModelHeader(read, header, headerError)) {
@@ -1032,7 +1033,7 @@ void editor::ModelLoadCmd::reportReimport(Scene* scene, const ModelComponent& mo
         return;
     }
     Log::warn("%s", line.c_str());
-    project->noteModelReloadWarning(line);
+    project->models().noteModelReloadWarning(line);
 }
 
 void editor::ModelLoadCmd::finishPendingLoad(){
@@ -1184,7 +1185,7 @@ bool editor::ModelLoadCmd::execute(){
         }
     }
     // An FBX loads from its import, queued here the first time: the load waits for it (S98 REQ-33)
-    if (project->prepareModelFile(modelPath) == Project::ModelImport::Failed) {
+    if (project->models().prepareModelFile(modelPath) == Project::ModelImport::Failed) {
         return false;
     }
 
@@ -1298,8 +1299,8 @@ bool editor::ModelLoadCmd::execute(){
 
     linksBefore.clear();
     for (unsigned int i = 0; i < mesh.numSubmeshes; i++) {
-        const std::string linked = project->getMaterialFilePath(sceneId, entity, i);
-        if (!linked.empty()) linksBefore.push_back({entity, i, linked, project->getMaterialFileVersion(sceneId, entity, i, linked)});
+        const std::string linked = project->models().getMaterialFilePath(sceneId, entity, i);
+        if (!linked.empty()) linksBefore.push_back({entity, i, linked, project->models().getMaterialFileVersion(sceneId, entity, i, linked)});
     }
 
     // A different asset is a fresh import and its own materials win, but for a submesh linked to a

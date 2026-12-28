@@ -135,6 +135,7 @@
 
 #include "stb_image.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1205,7 +1206,7 @@ void editTerrainDetailsTool(const CallPtr& call) {
         // an FBX draws from its import, queued the first time (as the Terrain window does): its
         // layer draws once it lands (S98 REQ-32)
         for (const std::string& mesh : meshes) {
-            const Project::ModelImport state = project->prepareModelFile(mesh);
+            const Project::ModelImport state = project->models().prepareModelFile(mesh);
             if (state == Project::ModelImport::Failed) {
                 call->fail("Could not import " + mesh + " (see the console). Nothing was changed.");
                 return;

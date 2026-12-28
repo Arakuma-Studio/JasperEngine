@@ -1010,7 +1010,7 @@ void editor::Project::Impl::popPrefabStage() {
 
     releasePrefabStageContext(*stage);
     editor::getEditorHost().flushSceneMaterialWrites(sceneId);
-    facade().unlinkAllMaterialFiles(sceneId);
+    facade().models().unlinkAllMaterialFiles(sceneId);
     destroyPrefabStageContent(*stage);
     facade().deleteSceneProject(&sceneProject);
     CommandHandle::remove(sceneId);

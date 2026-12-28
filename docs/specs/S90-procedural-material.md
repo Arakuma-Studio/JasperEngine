@@ -72,7 +72,7 @@ imgui-node-editor; this spec keeps that.
 - **Texture asset path.** Texture Synthesis and Sprite Normals already write a PNG with a `jasper.*`
   recipe chunk as one undo step, with a session class, window, MCP tool and CLI. The chunks are
   stripped at export (`Exporter.cpp:2882-2885`). `SynthesisSession.h`, `VatBakeSession.h`,
-  `SpriteNormalsWatcher.h` and `Project::writeMaterialFile` are the patterns to follow.
+  `SpriteNormalsWatcher.h` and `ProjectModels::writeMaterialFile` are the patterns to follow.
 - **Offscreen passes.** There is no helper, but the parts exist: a vertexless fullscreen pass
   (`RenderSystem.cpp:2941-3060`) and a synchronous read back (`GraphicUtils`, RGBA8 or R8 only).
 - **Editor backends.** GL 4.1 core, Vulkan or Metal only (`CMakeLists.txt:88-98`). D3D11 and GLES3

@@ -44,6 +44,7 @@
 
 #include "json.hpp"
 #include "asset/AssetIndex.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <cstring>
@@ -471,10 +472,10 @@ void editor::Exporter::runBundleExport() {
     // as runPrebuilt: no FBX import changes while the bundles cook
     struct FbxImportPause {
         Project* project;
-        explicit FbxImportPause(Project* paused): project(paused) { project->setFbxImportsPaused(true); }
-        ~FbxImportPause() { project->setFbxImportsPaused(false); }
+        explicit FbxImportPause(Project* paused): project(paused) { project->models().setFbxImportsPaused(true); }
+        ~FbxImportPause() { project->models().setFbxImportsPaused(false); }
     } fbxImportPause(project);
-    project->importFbxModels();
+    project->models().importFbxModels();
     for (const std::string& name : names) {
         if (isCancelled()) {
             setError("Build cancelled");

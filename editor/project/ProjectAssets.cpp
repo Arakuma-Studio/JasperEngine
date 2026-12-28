@@ -262,11 +262,11 @@ bool editor::Project::resolveSceneAssetRefs(SceneProject& sceneProject, bool loa
     return hintChanged;
 }
 
-void editor::Project::bindMaterialAssetRefs(Material& material) {
+void editor::ProjectModels::bindMaterialAssetRefs(Material& material) {
     if (!impl->assetDatabase.isOpen()) {
         return;
     }
-    const AssetIndex::Roots roots = getAssetRoots();
+    const AssetIndex::Roots roots = facade().getAssetRoots();
     AssetRefSchema::forEachMaterialRef(material, std::string(), [&](AssetRef& ref, const AssetRefSite& site) {
         // name: in a .material file, the file itself (not a reference)
         if (!ref.guid.isNull() || site.kind == DepEdgeKind::MeshMaterialFile) {
@@ -276,7 +276,7 @@ void editor::Project::bindMaterialAssetRefs(Material& material) {
         const std::string hint = AssetIndex::toProjectRelative(roots, site.base, Stream::portablePath(ref.path));
         AssetDatabase::Resolution found = impl->assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
         // written a moment ago (a fork_shader, a tool's file) and not seen by a refresh yet
-        if (!found.found() && importUnseenAsset(hint)) found = impl->assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
+        if (!found.found() && facade().importUnseenAsset(hint)) found = impl->assetDatabase.resolve(ref.guid, hint, site.expected, true, true);
         if (found.found()) {
             // the GUID, and the path in the database's form, as the scene resolver writes it
             // (resolveAssetRefs): the file opens anywhere, not only where it was picked
@@ -404,13 +404,13 @@ Guid editor::Project::prepareDocumentIdentity(YAML::Node& root, const fs::path& 
     return guid;
 }
 
-std::string editor::Project::materialFileText(const fs::path& file, const Material& material) {
+std::string editor::ProjectModels::materialFileText(const fs::path& file, const Material& material) {
     Material bound = material;
     bindMaterialAssetRefs(bound);
     YAML::Node root = Stream::encodeMaterial(bound);
     // a file the database has not scanned yet (copied in from outside) keeps the GUID it came with
     AssetDatabase::AssetInfo known;
-    if (!impl->assetDatabase.getInfo(normalizeToProjectRelative(file), known)) {
+    if (!impl->assetDatabase.getInfo(facade().normalizeToProjectRelative(file), known)) {
         std::error_code ec;
         if (fs::exists(file, ec)) {
             try {
@@ -421,19 +421,19 @@ std::string editor::Project::materialFileText(const fs::path& file, const Materi
             }
         }
     }
-    prepareDocumentIdentity(root, file);
+    facade().prepareDocumentIdentity(root, file);
     return FileUtils::withLineEndings(file, DocumentFiles::materialText(root, file) + "\n");
 }
 
-editor::SaveResult editor::Project::writeMaterialFile(const fs::path& relativePath, const Material& material,
+editor::SaveResult editor::ProjectModels::writeMaterialFile(const fs::path& relativePath, const Material& material,
                                                     DegradedSavePolicy policy, std::string* error) {
     // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
     impl->assetDatabase.writeMissingMetas();
-    const fs::path relative = normalizeToProjectRelative(relativePath);
+    const fs::path relative = facade().normalizeToProjectRelative(relativePath);
     Material bound = material;
     bindMaterialAssetRefs(bound);
     YAML::Node root = Stream::encodeMaterial(bound);
-    const Guid guid = prepareDocumentIdentity(root, relative);
+    const Guid guid = facade().prepareDocumentIdentity(root, relative);
     const bool held = MadeDocuments::holds(impl->projectPath / relative);
     const SaveResult saved = DocumentFiles::saveMaterial(impl->projectPath / relative, root, policy, error);
     if (saved == SaveResult::Saved) {

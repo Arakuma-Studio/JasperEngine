@@ -40,6 +40,7 @@
 #include "subsystem/RenderSystem.h"
 #include "texture/MaterialPbr.h"
 #include "util/Util.h"
+#include "project/ProjectModels.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -102,7 +103,7 @@ namespace {
 
     // one project undo step, through what update_material writes
     bool writeMaterialStep(editor::Project* project, const std::filesystem::path& file, const Material& material) {
-        std::vector<editor::WriteFilesCmd::Item> items = {{file, project->materialFileText(file, material)}};
+        std::vector<editor::WriteFilesCmd::Item> items = {{file, project->models().materialFileText(file, material)}};
         auto failure = std::make_shared<std::string>();
         auto* command = new editor::WriteFilesCmd(std::move(items), [project](const std::vector<std::filesystem::path>& changed) {
             editor::ProjectFileWrites::filesWritten(project, changed);
@@ -182,7 +183,7 @@ void editor::InspectorWindow::writeMaterialAsset(){
     // version each one's link has is still the one it shows (the file may be another by now)
     auto keepFile = [this, &view, &edited]() {
         edited = view.inFile;
-        project->applyLinkedMaterialFile(view.inFile.name, view.inFile, false);
+        project->models().applyLinkedMaterialFile(view.inFile.name, view.inFile, false);
         view.inLinked = view.inFile;
     };
     // the file changed or went while this edit was held: what it has now wins, and the edit says so
@@ -275,7 +276,7 @@ void editor::InspectorWindow::drawMaterialAsset(const std::filesystem::path& ass
             view.scenesModified.clear();
             for (const SceneProject* scene : project->getScenesAndPrefabStages()) view.scenesModified[scene->id] = scene->isModified;
         }
-        project->applyLinkedMaterialFile(view.inFile.name, edited(), false);
+        project->models().applyLinkedMaterialFile(view.inFile.name, edited(), false);
         view.inLinked = edited();
         // back to what the file has (Esc, a drag back): nothing changed, so no scene did (docs/undo.md)
         if (view.inLinked == view.inFile) {
