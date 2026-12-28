@@ -29,6 +29,7 @@
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
+#include "project/ProjectPrefabs.h"
 
 #include <chrono>
 #include <map>
@@ -236,7 +237,7 @@ Entity AnimationWindowClip::findModelInstance(SceneProject* sceneProject, const 
                 project->resolveAssetPath(FileUtils::pathFromUtf8(component->filename.path)).lexically_normal() == target) return true;
         }
         PrefabObjectRef ref;
-        if (project->isPrefabInstanceRoot(sceneProject->id, entity) && project->findPrefabObject(sceneProject->id, entity, ref) &&
+        if (project->prefabs().isPrefabInstanceRoot(sceneProject->id, entity) && project->prefabs().findPrefabObject(sceneProject->id, entity, ref) &&
             !ref.path.empty()){
             const fs::path prefab = ref.path.is_absolute() ? ref.path : project->getProjectPath() / ref.path;
             if (prefab.lexically_normal() == target) return true;

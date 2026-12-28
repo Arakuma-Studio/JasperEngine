@@ -578,8 +578,8 @@ void editor::ModelLoadCmd::finalizeLoad(){
     sceneProject->isModified = true;
 
     // The model's file, node mappings and the mesh it built are the instance's now
-    project->recordPrefabEdit(sceneId, entity, ComponentType::ModelComponent, {});
-    project->recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {});
+    project->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::ModelComponent, {});
+    project->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {});
 }
 
 void editor::ModelLoadCmd::dropMaterialLinks(Scene* scene){
@@ -1096,7 +1096,7 @@ editor::Command* editor::ModelLoadCmd::setRemovedParts(Project* project, uint32_
     }
     // the parts of a prefab instance are the prefab's: the prefab leaves them out for every instance
     PrefabObjectRef ref;
-    if (!project->isEditingPrefabAsset(sceneId, entity) && project->findPrefabObject(sceneId, entity, ref) && ref.instance) {
+    if (!project->prefabs().isEditingPrefabAsset(sceneId, entity) && project->prefabs().findPrefabObject(sceneId, entity, ref) && ref.instance) {
         error = "removedParts: " + name + " is in an instance of the prefab " + ref.path.generic_string() +
                 ", whose parts are the prefab's: open the prefab (prefab_mode) and remove the part there, or hide it here "
                 "(set_entity_state active false).";

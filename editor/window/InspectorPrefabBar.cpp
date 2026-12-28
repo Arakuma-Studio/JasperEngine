@@ -30,6 +30,7 @@
 #include "Backend.h"
 #include "Theme.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -74,17 +75,17 @@ namespace {
     // Prefab (Variant)" (PREFABS.md 19)
     std::string applyTargetLabel(editor::Project* project, const std::vector<std::filesystem::path>& targets, size_t t, uint32_t sceneId) {
         const std::string name = "'" + targets[t].stem().string() + "'";
-        const bool variant = !project->getPrefabFileBase(targets[t]).empty();
+        const bool variant = !project->prefabs().getPrefabFileBase(targets[t]).empty();
         if (t > 0) {
             return (variant ? "Apply as Override in Prefab Variant " : "Apply as Override in Prefab ") + name;
         }
         // a base of a variant over it: a later target, or the variant edited in Prefab Mode
         std::vector<std::filesystem::path> over(targets.begin() + 1, targets.end());
-        if (const editor::PrefabStage* stage = project->getPrefabStage(sceneId)) {
+        if (const editor::PrefabStage* stage = project->prefabs().getPrefabStage(sceneId)) {
             over.push_back(stage->assetPath);
         }
         for (const std::filesystem::path& outer : over) {
-            const std::vector<std::filesystem::path> chain = project->getPrefabVariantChain(outer);
+            const std::vector<std::filesystem::path> chain = project->prefabs().getPrefabVariantChain(outer);
             if (chain.size() > 1 && std::find(chain.begin() + 1, chain.end(), targets[t]) != chain.end()) {
                 return (variant ? "Apply to Base Prefab Variant " : "Apply to Base Prefab ") + name;
             }
@@ -104,7 +105,7 @@ void editor::InspectorWindow::beginPrefabComponent(SceneProject* sceneProject, c
     prefabRow.readOnly = readOnly;
     for (Entity entity : entities){
         Prefab::ObjectOverrides overrides;
-        if (project->getPrefabEditOverrides(sceneProject->id, entity, overrides)){
+        if (project->prefabs().getPrefabEditOverrides(sceneProject->id, entity, overrides)){
             prefabRow.active = true;
             prefabRow.overrides[entity] = overrides;
         }
@@ -125,7 +126,7 @@ std::vector<std::string> editor::InspectorWindow::prefabOverridesOf(SceneProject
             names = found->second;
         }
     }else{
-        names = project->getOverriddenProperties(sceneProject->id, entity, type);
+        names = project->prefabs().getOverriddenProperties(sceneProject->id, entity, type);
     }
     if (type != ComponentType::ScriptComponent || !sceneProject->scene){
         return matchingPrefabOverrides(names, property);
@@ -207,7 +208,7 @@ void editor::InspectorWindow::drawPrefabApplyRevertItems(SceneProject* sceneProj
     std::vector<Item> items;
     std::string heading;
     for (Entity entity : entities){
-        const Prefab::ObjectOverrides overrides = project->getPrefabObjectOverrides(sceneId, entity);
+        const Prefab::ObjectOverrides overrides = project->prefabs().getPrefabObjectOverrides(sceneId, entity);
         if (stateBits){
             if (overrides.state & stateBits){
                 items.push_back({entity, Operation::ApplyState, Operation::RevertState, {}, static_cast<uint8_t>(overrides.state & stateBits)});
@@ -240,9 +241,9 @@ void editor::InspectorWindow::drawPrefabApplyRevertItems(SceneProject* sceneProj
 
     // Unity's entries: the outermost prefab first ("Apply as Override in Prefab 'Outer'"),
     // the prefab the GameObject comes from last ("Apply to Prefab 'Inner'")
-    const std::vector<std::filesystem::path> targets = project->getPrefabApplyTargets(sceneId, items.front().entity);
+    const std::vector<std::filesystem::path> targets = project->prefabs().getPrefabApplyTargets(sceneId, items.front().entity);
     std::string playReason;
-    const bool canApplyNow = project->canApplyPrefabOverrides(&playReason);
+    const bool canApplyNow = project->prefabs().canApplyPrefabOverrides(&playReason);
     auto addCommand = [&](std::vector<std::unique_ptr<Command>> steps){
         PoseEditSession::suspendActive();   // a posed character applies its rest bones
         if (!steps.empty()){
@@ -255,14 +256,14 @@ void editor::InspectorWindow::drawPrefabApplyRevertItems(SceneProject* sceneProj
         std::string reason = playReason;
         bool enabled = !readOnly && canApplyNow;
         if (enabled && items.front().apply == Operation::ApplyProperty){
-            enabled = project->canApplyPrefabOverride(sceneId, items.front().entity, type, items.front().properties, target, &reason);
+            enabled = project->prefabs().canApplyPrefabOverride(sceneId, items.front().entity, type, items.front().properties, target, &reason);
         }else if (enabled && items.front().apply == Operation::ApplyAddedComponent){
-            enabled = project->canApplyPrefabOverride(sceneId, items.front().entity, type, {}, target, &reason);
+            enabled = project->prefabs().canApplyPrefabOverride(sceneId, items.front().entity, type, {}, target, &reason);
         }
         if (ImGui::MenuItem(label.c_str(), nullptr, false, enabled)){
             std::vector<std::unique_ptr<Command>> steps;
             for (const Item& item : items){
-                const std::vector<std::filesystem::path> own = project->getPrefabApplyTargets(sceneId, item.entity);
+                const std::vector<std::filesystem::path> own = project->prefabs().getPrefabApplyTargets(sceneId, item.entity);
                 if (std::find(own.begin(), own.end(), target) == own.end()){
                     continue;
                 }
@@ -344,7 +345,7 @@ void editor::InspectorWindow::prefabStateContext(SceneProject* sceneProject, con
         float barTop, float barBottom){
     bool overridden = false;
     for (Entity entity : entities){
-        if (project->getPrefabObjectOverrides(sceneProject->id, entity).state & stateBit){
+        if (project->prefabs().getPrefabObjectOverrides(sceneProject->id, entity).state & stateBit){
             overridden = true;
             break;
         }
@@ -376,7 +377,7 @@ void editor::InspectorWindow::drawRemovedPrefabComponents(SceneProject* scenePro
     // with Apply / Revert on its context menu
     std::set<ComponentType> removed;
     for (Entity entity : entities){
-        const Prefab::ObjectOverrides overrides = project->getPrefabObjectOverrides(sceneProject->id, entity);
+        const Prefab::ObjectOverrides overrides = project->prefabs().getPrefabObjectOverrides(sceneProject->id, entity);
         removed.insert(overrides.removedComponents.begin(), overrides.removedComponents.end());
     }
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -427,9 +428,9 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
     // Unity's Missing Prefab bar: the asset of this instance is gone; the scene keeps what
     // it stored for the instance and rebuilds it when the asset comes back
     if (!entities.empty() && std::all_of(entities.begin(), entities.end(), [&](Entity entity) {
-            return project->isMissingPrefab(sceneProject->id, entity);
+            return project->prefabs().isMissingPrefab(sceneProject->id, entity);
         })) {
-        const MissingPrefabInstance* missing = project->getMissingPrefab(sceneProject->id, entities[0]);
+        const MissingPrefabInstance* missing = project->prefabs().getMissingPrefab(sceneProject->id, entities[0]);
         const ImVec4 missingColor(0.96f, 0.36f, 0.36f, 1.0f);
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Prefab");
@@ -447,7 +448,7 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
         return;
     }
 
-    const std::vector<Entity> prefabRoots = project->getOutermostPrefabRoots(sceneProject->id, entities);
+    const std::vector<Entity> prefabRoots = project->prefabs().getOutermostPrefabRoots(sceneProject->id, entities);
     if (std::any_of(prefabRoots.begin(), prefabRoots.end(), [](Entity root) { return root == NULL_ENTITY; })) {
         return;
     }
@@ -467,7 +468,7 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
 
     // Unity's row: "Prefab" (or "Prefab Variant", its base shown) then Open, Select and the
     // Overrides dropdown
-    const std::filesystem::path basePath = mixedAsset || assetPath.empty() ? std::filesystem::path() : project->getPrefabFileBase(assetPath);
+    const std::filesystem::path basePath = mixedAsset || assetPath.empty() ? std::filesystem::path() : project->prefabs().getPrefabFileBase(assetPath);
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(prefabBarTextColor, "%s", basePath.empty() ? ICON_FA_CUBE " Prefab" : ICON_FA_CUBE "  Prefab Variant");
     if (!basePath.empty()) {
@@ -560,7 +561,7 @@ void editor::InspectorWindow::drawPrefabBar(SceneProject* sceneProject, const st
         }
         ImGui::PopStyleColor();
         ImGui::SetItemTooltip("Base Prefab: %s\nClick to select it in the Project window", basePath.generic_string().c_str());
-        const std::filesystem::path deeper = project->getPrefabFileBase(basePath);
+        const std::filesystem::path deeper = project->prefabs().getPrefabFileBase(basePath);
         if (!deeper.empty()) {
             const std::string deeperText = "(a variant of " + deeper.stem().string() + ")";
             textfit::flowNext(ImGui::CalcTextSize(deeperText.c_str()).x, right);
@@ -661,20 +662,20 @@ void editor::InspectorWindow::drawPrefabComparison(SceneProject* sceneProject, c
         // the prefab of its parent GameObject (for an instance root its prefab, and that
         // prefab's bases for a variant: their root GameObject), then each prefab holding that
         // instance (a GameObject the outer prefab adds to its nested instance, PREFABS.md 17)
-        targets = project->getPrefabApplyTargets(sceneId, entry.parent);
+        targets = project->prefabs().getPrefabApplyTargets(sceneId, entry.parent);
         if (targets.empty()) {
-            targets.push_back(project->findPrefabPathFor(sceneId, entry.parent));
+            targets.push_back(project->prefabs().findPrefabPathFor(sceneId, entry.parent));
         }
     } else if (entry.kind == OverrideKind::RemovedGameObject) {
         // the prefab holding the GameObject, then the ones holding that instance (a variant
         // of it, a prefab it is nested in) as their override
-        targets = project->getPrefabApplyTargets(sceneId, entry.removal.instanceRoot);
+        targets = project->prefabs().getPrefabApplyTargets(sceneId, entry.removal.instanceRoot);
         targets.erase(targets.begin(), std::find(targets.begin(), targets.end(), entry.removal.path));
         if (targets.empty()) {
             targets.push_back(entry.removal.path);
         }
     } else {
-        targets = project->getPrefabApplyTargets(sceneId, entry.entity);
+        targets = project->prefabs().getPrefabApplyTargets(sceneId, entry.entity);
     }
     const std::vector<std::string> names(entry.properties.begin(), entry.properties.end());
     auto applyCommand = [&](const std::filesystem::path& target) -> Command* {
@@ -701,9 +702,9 @@ void editor::InspectorWindow::drawPrefabComparison(SceneProject* sceneProject, c
         return nullptr;
     };
     std::string reason;
-    bool canApply = !locked && project->canApplyPrefabOverrides(&reason);
+    bool canApply = !locked && project->prefabs().canApplyPrefabOverrides(&reason);
     if (canApply && (entry.kind == OverrideKind::Property || entry.kind == OverrideKind::AddedComponent)) {
-        canApply = project->canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, {}, &reason);
+        canApply = project->prefabs().canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, {}, &reason);
     }
 
     ImGui::SameLine();
@@ -741,7 +742,7 @@ void editor::InspectorWindow::drawPrefabComparison(SceneProject* sceneProject, c
             std::string targetReason;
             bool enabled = true;
             if (entry.kind == OverrideKind::Property || entry.kind == OverrideKind::AddedComponent) {
-                enabled = project->canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, targets[t], &targetReason);
+                enabled = project->prefabs().canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, targets[t], &targetReason);
             }
             if (ImGui::MenuItem(label.c_str(), nullptr, false, enabled)) {
                 addCommand(applyCommand(targets[t]));
@@ -785,7 +786,7 @@ void editor::InspectorWindow::drawPrefabComparison(SceneProject* sceneProject, c
             std::string name, tag;
             bool active = true;
             int layer = 0;
-            const bool known = project->getPrefabSourceState(sceneId, entry.entity, name, active, tag, layer);
+            const bool known = project->prefabs().getPrefabSourceState(sceneId, entry.entity, name, active, tag, layer);
             auto bit = [&](uint8_t b) { return (entry.state & b) != 0; };
             if (bit(PrefabObjectOverrides::StateName)) row("Name", known ? name : "-", scene->getEntityName(entry.entity), true);
             if (bit(PrefabObjectOverrides::StateActive)) row("Active", known ? (active ? "true" : "false") : "-", scene->isEntityActive(entry.entity) ? "true" : "false", true);
@@ -796,7 +797,7 @@ void editor::InspectorWindow::drawPrefabComparison(SceneProject* sceneProject, c
         case OverrideKind::Property:
         case OverrideKind::RemovedComponent: {
             PrefabSourceValue source;
-            const bool hasSource = project->getPrefabSourceValue(sceneId, entry.entity, entry.type, std::string(), source) && source.registry;
+            const bool hasSource = project->prefabs().getPrefabSourceValue(sceneId, entry.entity, entry.type, std::string(), source) && source.registry;
             std::vector<std::string> shown;
             if (entry.kind == OverrideKind::RemovedComponent || entry.properties.count(PrefabObjectOverrides::WHOLE_COMPONENT)) {
                 EntityRegistry* registry = hasSource ? source.registry.get() : scene;
@@ -839,7 +840,7 @@ void editor::InspectorWindow::drawPrefabOverridesPopup(SceneProject* sceneProjec
     const uint32_t sceneId = sceneProject->id;
     const bool locked = readOnly;
 
-    const std::vector<PrefabOverrideEntry> entries = project->getPrefabOverrideEntries(sceneId, root);
+    const std::vector<PrefabOverrideEntry> entries = project->prefabs().getPrefabOverrideEntries(sceneId, root);
     const PrefabComponent* rootComponent = scene->findComponent<PrefabComponent>(root);
     const std::filesystem::path rootPath = rootComponent ? std::filesystem::path(rootComponent->path) : std::filesystem::path();
 
@@ -925,7 +926,7 @@ void editor::InspectorWindow::drawPrefabOverridesPopup(SceneProject* sceneProjec
     // Revert All / Apply All (to the instance's Prefab, the outermost), one undo step each
     ImGui::Separator();
     std::string reason;
-    const bool canApply = !locked && project->canApplyPrefabOverrides(&reason);
+    const bool canApply = !locked && project->prefabs().canApplyPrefabOverrides(&reason);
     ImGui::BeginDisabled(locked);
     if (ImGui::Button("Revert All")) {
         CommandHandle::get(project->getSelectedSceneId())->addCommandNoMerge(PrefabOverridesCmd::revertAll(project, sceneId, root));

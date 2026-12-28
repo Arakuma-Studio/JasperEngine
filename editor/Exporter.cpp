@@ -162,6 +162,7 @@
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 
 namespace {
@@ -3148,9 +3149,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
             }
-            for (size_t i = 0; imported && i < project->getPrefabStageCount(); i++) {
-                PrefabStage* stage = project->getPrefabStageAt(i);
-                if (stage && project->hasUnsavedPrefabStage(stage->sceneProject.id)) {
+            for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
+                PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
+                if (stage && project->prefabs().hasUnsavedPrefabStage(stage->sceneProject.id)) {
                     warn("W-SCENE-UNSAVED", "Prefab " + stage->assetPath.generic_string() +
                                             " has unsaved changes in Prefab Mode; it ships as it is there, and its file stays as it was.");
                 }
@@ -3206,7 +3207,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             if (imported && unsavedNotOpen.empty()) {
                 std::string cookError;
                 bool cooked = false;
-                project->withUnsavedPrefabStages([&]() {
+                project->prefabs().withUnsavedPrefabStages([&]() {
                     cooked = cook::SceneCooker::cookProject(project, cookedFiles, cookedPrefabs, cookError, shippedScenes.empty() ? nullptr : &shippedScenes,
                                                             bundleCook ? &bundleCook->prefabGuids : nullptr);
                 });
@@ -3365,7 +3366,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         // a prefab's content is labelled "prefab <its path>" (ModuleUsageDetector::collect)
                         for (const ModuleContent& content : shipped.contents) {
                             if (content.label.rfind("prefab ", 0) != 0) continue;
-                            if (!bundleCook->prefabGuids.count(project->getPrefabGuid(FileUtils::pathFromUtf8(content.label.substr(7)))))
+                            if (!bundleCook->prefabGuids.count(project->prefabs().getPrefabGuid(FileUtils::pathFromUtf8(content.label.substr(7)))))
                                 leftOutScenes.insert(content.label);
                         }
                     }

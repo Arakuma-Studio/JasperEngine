@@ -150,7 +150,7 @@ using namespace jasperengine::editor::test;
         EXPECT_TRUE(scene->scene->getComponent<LayoutGroupComponent>(ENEMY).useAllWrapSpace);
 
         Prefab::ObjectOverrides overrides;
-        ASSERT_TRUE(project->getPrefabEditOverrides(sceneId, ENEMY, overrides));
+        ASSERT_TRUE(project->prefabs().getPrefabEditOverrides(sceneId, ENEMY, overrides));
         const auto it = overrides.properties.find(ComponentType::LayoutGroupComponent);
         ASSERT_NE(it, overrides.properties.end());
         EXPECT_TRUE(it->second.count("useAllWrapSpace"));
@@ -158,7 +158,7 @@ using namespace jasperengine::editor::test;
 
         ASSERT_TRUE(history()->undo());
         EXPECT_FALSE(scene->scene->getComponent<LayoutGroupComponent>(ENEMY).useAllWrapSpace);
-        ASSERT_TRUE(project->getPrefabEditOverrides(sceneId, ENEMY, overrides));
+        ASSERT_TRUE(project->prefabs().getPrefabEditOverrides(sceneId, ENEMY, overrides));
         const auto after = overrides.properties.find(ComponentType::LayoutGroupComponent);
         EXPECT_TRUE(after == overrides.properties.end() || !after->second.count("useAllWrapSpace"));
     }

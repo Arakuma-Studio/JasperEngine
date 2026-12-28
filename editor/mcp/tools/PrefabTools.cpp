@@ -41,6 +41,7 @@
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -252,7 +253,7 @@ bool prefabPathArg(Project* project, const std::string& text, bool mustExist, fs
         return false;
     }
     // an existing prefab is the asset, whichever path of its file was given
-    relative = mustExist ? project->getPrefabAssetPath(rel) : rel;
+    relative = mustExist ? project->prefabs().getPrefabAssetPath(rel) : rel;
     return true;
 }
 
@@ -277,19 +278,19 @@ fs::path uniquePrefabPath(Project* project, const fs::path& dir, const std::stri
 // The prefab path a GameObject's own PrefabComponent names (an instance root), else empty
 fs::path rootPrefabPath(Project* project, SceneProject* scene, Entity entity) {
     fs::path path;
-    if (project->findInstanceRootedAt(scene, entity, &path)) return path;
+    if (project->prefabs().findInstanceRootedAt(scene, entity, &path)) return path;
     return {};
 }
 
 // The Inspector's labels for apply targets (InspectorPrefabBar.cpp applyTargetLabel)
 std::string applyTargetLabel(Project* project, const std::vector<fs::path>& targets, size_t t, uint32_t sceneId) {
     const std::string name = "'" + FileUtils::pathToUtf8(targets[t].stem()) + "'";
-    const bool variant = !project->getPrefabFileBase(targets[t]).empty();
+    const bool variant = !project->prefabs().getPrefabFileBase(targets[t]).empty();
     if (t > 0) return (variant ? "Apply as Override in Prefab Variant " : "Apply as Override in Prefab ") + name;
     std::vector<fs::path> over(targets.begin() + 1, targets.end());
-    if (const PrefabStage* stage = project->getPrefabStage(sceneId)) over.push_back(stage->assetPath);
+    if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneId)) over.push_back(stage->assetPath);
     for (const fs::path& outer : over) {
-        const std::vector<fs::path> chain = project->getPrefabVariantChain(outer);
+        const std::vector<fs::path> chain = project->prefabs().getPrefabVariantChain(outer);
         if (chain.size() > 1 && std::find(chain.begin() + 1, chain.end(), targets[t]) != chain.end()) {
             return (variant ? "Apply to Base Prefab Variant " : "Apply to Base Prefab ") + name;
         }
@@ -305,7 +306,7 @@ Entity outermostRoot(Project* project, uint32_t sceneId, Entity entity, bool* ad
     SceneProject* scene = project->getScene(sceneId);
     Entity current = entity;
     while (current != NULL_ENTITY) {
-        const std::vector<Entity> roots = project->getOutermostPrefabRoots(sceneId, {current});
+        const std::vector<Entity> roots = project->prefabs().getOutermostPrefabRoots(sceneId, {current});
         if (!roots.empty() && roots.front() != NULL_ENTITY) {
             if (added) *added = current != entity;
             return roots.front();
@@ -322,30 +323,30 @@ Entity outermostRoot(Project* project, uint32_t sceneId, Entity entity, bool* ad
 std::vector<fs::path> entryTargets(Project* project, uint32_t sceneId, const PrefabOverrideEntry& entry) {
     std::vector<fs::path> targets;
     if (entry.kind == Kind::AddedGameObject) {
-        targets = project->getPrefabApplyTargets(sceneId, entry.parent);
+        targets = project->prefabs().getPrefabApplyTargets(sceneId, entry.parent);
         if (targets.empty()) {
-            const fs::path own = project->findPrefabPathFor(sceneId, entry.parent);
+            const fs::path own = project->prefabs().findPrefabPathFor(sceneId, entry.parent);
             if (!own.empty()) targets.push_back(own);
         }
     } else if (entry.kind == Kind::RemovedGameObject) {
-        targets = project->getPrefabApplyTargets(sceneId, entry.removal.instanceRoot);
+        targets = project->prefabs().getPrefabApplyTargets(sceneId, entry.removal.instanceRoot);
         targets.erase(targets.begin(), std::find(targets.begin(), targets.end(), entry.removal.path));
         if (targets.empty()) targets.push_back(entry.removal.path);
     } else {
-        targets = project->getPrefabApplyTargets(sceneId, entry.entity);
+        targets = project->prefabs().getPrefabApplyTargets(sceneId, entry.entity);
     }
     return targets;
 }
 
 bool entryCanApply(Project* project, uint32_t sceneId, const PrefabOverrideEntry& entry, const fs::path& target, std::string& reason) {
     reason.clear();
-    if (!project->canApplyPrefabOverrides(&reason)) return false;
+    if (!project->prefabs().canApplyPrefabOverrides(&reason)) return false;
     if (entry.kind == Kind::Property) {
         const std::vector<std::string> names(entry.properties.begin(), entry.properties.end());
-        return project->canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, target, &reason);
+        return project->prefabs().canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, target, &reason);
     }
     if (entry.kind == Kind::AddedComponent) {
-        return project->canApplyPrefabOverride(sceneId, entry.entity, entry.type, {}, target, &reason);
+        return project->prefabs().canApplyPrefabOverride(sceneId, entry.entity, entry.type, {}, target, &reason);
     }
     return true;
 }
@@ -391,7 +392,7 @@ Json entryJson(Project* project, SceneProject* scene, const PrefabOverrideEntry&
                     const std::string listed = ScriptOverrideNames::indexName(scene->scene, entry.entity, entry.type, name);
                     if (current.ref) item["value"] = McpValues::toJson(project, listed, current);
                     PrefabSourceValue source;
-                    if (project->getPrefabSourceValue(sceneId, entry.entity, entry.type, name, source) && source.valid()) {
+                    if (project->prefabs().getPrefabSourceValue(sceneId, entry.entity, entry.type, name, source) && source.valid()) {
                         item["source"] = McpValues::toJson(project, listed, source.property);
                     }
                     valueMap[name] = item;
@@ -411,7 +412,7 @@ Json entryJson(Project* project, SceneProject* scene, const PrefabOverrideEntry&
                     {"value", {{"name", scene->scene->getEntityName(entry.entity)}, {"active", scene->scene->isEntityActive(entry.entity)},
                                {"tag", scene->scene->getEntityTag(entry.entity)}, {"layer", scene->scene->getEntityLayer(entry.entity)}}}
                 };
-                if (project->getPrefabSourceState(sceneId, entry.entity, name, active, tag, layer)) {
+                if (project->prefabs().getPrefabSourceState(sceneId, entry.entity, name, active, tag, layer)) {
                     item["source"] = {{"name", name}, {"active", active}, {"tag", tag}, {"layer", layer}};
                 }
                 out["values"] = item;
@@ -456,12 +457,12 @@ Json stageJson(Project* project, const PrefabStage& stage) {
     SceneProject& sp = const_cast<PrefabStage&>(stage).sceneProject;
     Json out = {
         {"scene_id", sp.id},
-        {"depth", project->getPrefabStageDepth(sp.id)},
+        {"depth", project->prefabs().getPrefabStageDepth(sp.id)},
         {"prefab", generic(stage.assetPath)},
         {"guid", stage.guid},
         {"root", McpRefs::entityJson(&sp, stage.root)},
         {"in_context", stage.inContext()},
-        {"modified", project->hasUnsavedPrefabStage(sp.id)},
+        {"modified", project->prefabs().hasUnsavedPrefabStage(sp.id)},
         {"return_scene_id", stage.returnSceneId}
     };
     if (stage.inContext()) {
@@ -470,7 +471,7 @@ Json stageJson(Project* project, const PrefabStage& stage) {
             out["context_root"] = McpRefs::entityJson(context, stage.contextRoot);
         }
     }
-    const fs::path base = project->getPrefabFileBase(stage.assetPath);
+    const fs::path base = project->prefabs().getPrefabFileBase(stage.assetPath);
     if (!base.empty()) out["variant_of"] = generic(base);
     return out;
 }
@@ -486,17 +487,17 @@ const char* contextVisibilityName(PrefabContextVisibility visibility) {
 
 Json prefabModeJson(Project* project) {
     Json stages = Json::array();
-    for (size_t i = 0; i < project->getPrefabStageCount(); i++) {
-        if (PrefabStage* stage = project->getPrefabStageAt(i)) stages.push_back(stageJson(project, *stage));
+    for (size_t i = 0; i < project->prefabs().getPrefabStageCount(); i++) {
+        if (PrefabStage* stage = project->prefabs().getPrefabStageAt(i)) stages.push_back(stageJson(project, *stage));
     }
     Json out = {
-        {"active", project->getPrefabStageCount() > 0},
+        {"active", project->prefabs().getPrefabStageCount() > 0},
         {"stages", stages},
-        {"auto_save", project->isPrefabAutoSave()},
-        {"context", contextVisibilityName(project->getPrefabContextVisibility())},
+        {"auto_save", project->prefabs().isPrefabAutoSave()},
+        {"context", contextVisibilityName(project->prefabs().getPrefabContextVisibility())},
         {"selected_scene_id", project->getSelectedSceneId()}
     };
-    if (PrefabStage* top = project->getActivePrefabStage()) out["shown_stage_scene_id"] = top->sceneProject.id;
+    if (PrefabStage* top = project->prefabs().getActivePrefabStage()) out["shown_stage_scene_id"] = top->sceneProject.id;
     return out;
 }
 
@@ -529,13 +530,13 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
                const std::map<std::string, PrefabUsage>* usages) {
     std::error_code ec;
     const bool exists = fs::exists(project->getProjectPath() / relative, ec);
-    const std::string guid = exists ? project->getPrefabGuid(relative) : std::string();
+    const std::string guid = exists ? project->prefabs().getPrefabGuid(relative) : std::string();
     Json out = {{"path", generic(relative)}, {"guid", guid}, {"exists", exists}};
     if (!exists) return out;
 
     bool broken = false;
-    const std::vector<fs::path> chain = project->getPrefabVariantChain(relative, &broken);
-    const fs::path base = project->getPrefabFileBase(relative);
+    const std::vector<fs::path> chain = project->prefabs().getPrefabVariantChain(relative, &broken);
+    const fs::path base = project->prefabs().getPrefabFileBase(relative);
     out["is_variant"] = !base.empty();
     if (!base.empty()) {
         out["base"] = generic(base);
@@ -545,11 +546,11 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
         if (broken) out["variant_chain_broken"] = true;
     }
     Json variants = Json::array();
-    for (const fs::path& path : project->findPrefabVariantsOf(relative)) variants.push_back(generic(path));
+    for (const fs::path& path : project->prefabs().findPrefabVariantsOf(relative)) variants.push_back(generic(path));
     out["variants"] = variants;
-    out["standalone"] = project->isStandalonePrefab(relative);
+    out["standalone"] = project->prefabs().isStandalonePrefab(relative);
 
-    Prefab* prefab = project->loadPrefabAsset(relative);
+    Prefab* prefab = project->prefabs().loadPrefabAsset(relative);
     if (prefab && prefab->registry) {
         EntityRegistry* registry = prefab->registry.get();
         if (prefab->root != NULL_ENTITY && registry->isEntityCreated(prefab->root)) {
@@ -560,7 +561,7 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
         Json nested = Json::array();
         for (Entity entity : prefab->registryEntities) {
             if (entity != prefab->root && prefab->isNestedRoot(entity)) {
-                nested.push_back({{"id", entity}, {"name", registry->getEntityName(entity)}, {"prefab", generic(project->instancePathAt(*prefab, entity))}});
+                nested.push_back({{"id", entity}, {"name", registry->getEntityName(entity)}, {"prefab", generic(project->prefabs().instancePathAt(*prefab, entity))}});
             }
         }
         out["nested_prefabs"] = nested;
@@ -582,7 +583,7 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
                     components.push_back(componentName(type));
                 }
                 item["components"] = components;
-                if (prefab->isInstanceRoot(entity)) item["instance_of"] = generic(project->instancePathAt(*prefab, entity));
+                if (prefab->isInstanceRoot(entity)) item["instance_of"] = generic(project->prefabs().instancePathAt(*prefab, entity));
                 list.push_back(item);
             }
             out["contents"] = list;
@@ -591,8 +592,8 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
         out["readable"] = false;
     }
 
-    for (size_t i = 0; i < project->getPrefabStageCount(); i++) {
-        PrefabStage* stage = project->getPrefabStageAt(i);
+    for (size_t i = 0; i < project->prefabs().getPrefabStageCount(); i++) {
+        PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
         if (stage && stage->assetPath.lexically_normal() == relative.lexically_normal()) {
             out["open_in_prefab_mode"] = stageJson(project, *stage);
         }
@@ -611,12 +612,12 @@ Json assetJson(Project* project, const fs::path& relative, bool withUsage, bool 
 // contain itself (the GameObject holds no instance of it or of a prefab nesting it; an
 // instance of it as the root is unpacked first, so it does not count)
 bool overwriteAllowed(Project* project, SceneProject* scene, Entity root, const fs::path& target, std::string& why) {
-    if (!project->loadPrefabAsset(target)) {
+    if (!project->prefabs().loadPrefabAsset(target)) {
         why = "\"" + generic(target) + "\" does not read as a prefab: overwrite only replaces a prefab file (read_console says why).";
         return false;
     }
-    for (size_t i = 0; i < project->getPrefabStageCount(); i++) {
-        const PrefabStage* stage = project->getPrefabStageAt(i);
+    for (size_t i = 0; i < project->prefabs().getPrefabStageCount(); i++) {
+        const PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
         if (stage && stage->assetPath.lexically_normal() == target.lexically_normal()) {
             why = generic(target) + " is open in Prefab Mode: close it first (prefab_mode action=close), then overwrite.";
             return false;
@@ -633,9 +634,9 @@ bool overwriteAllowed(Project* project, SceneProject* scene, Entity root, const 
         }
         if (!inside) continue;
         const PrefabComponent& component = components->getComponentFromIndex(i);
-        const fs::path path = project->resolvePrefabPath(component.guid, FileUtils::pathFromUtf8(component.path));
+        const fs::path path = project->prefabs().resolvePrefabPath(component.guid, FileUtils::pathFromUtf8(component.path));
         if (path.empty() || (entity == root && path.lexically_normal() == target.lexically_normal())) continue;
-        const std::vector<fs::path> dependencies = project->getPrefabDependencies(path);
+        const std::vector<fs::path> dependencies = project->prefabs().getPrefabDependencies(path);
         if (std::any_of(dependencies.begin(), dependencies.end(), [&](const fs::path& p) { return p.lexically_normal() == target.lexically_normal(); })) {
             why = McpRefs::entityPath(scene, entity) + " is an instance of " + generic(path) + ", which " +
                   (path.lexically_normal() == target.lexically_normal() ? std::string("is") : std::string("nests")) + " " +
@@ -652,7 +653,7 @@ void createPrefabTool(const CallPtr& call) {
     if (!project) return;
     SceneProject* scene = sceneArg(call, project);
     if (!scene) return;
-    if (project->isPrefabStage(scene->id)) {
+    if (project->prefabs().isPrefabStage(scene->id)) {
         call->fail("create_prefab works on scene GameObjects. In Prefab Mode, close the stage first (prefab_mode action=close) "
                    "or instantiate other prefabs into the stage with instantiate_prefab.");
         return;
@@ -677,12 +678,12 @@ void createPrefabTool(const CallPtr& call) {
         if (!below) tops.push_back(entity);
     }
     for (Entity entity : tops) {
-        if (project->isMissingPrefab(sceneId, entity)) {
+        if (project->prefabs().isMissingPrefab(sceneId, entity)) {
             call->fail(McpRefs::entityPath(scene, entity) + " is a Missing Prefab instance: relink it with replace_prefab or unpack it first.");
             return;
         }
         PrefabObjectRef ref;
-        if (project->findPrefabObject(sceneId, entity, ref) && !ref.isRoot) {
+        if (project->prefabs().findPrefabObject(sceneId, entity, ref) && !ref.isRoot) {
             call->fail(McpRefs::entityPath(scene, entity) + " is a GameObject of an instance of " + generic(ref.path) +
                        ": a prefab member cannot become a prefab of its own. Unpack the instance first (unpack_prefab), "
                        "or edit the prefab in Prefab Mode.");
@@ -791,11 +792,11 @@ void createPrefabTool(const CallPtr& call) {
                 }
                 std::string why;
                 const Entity root = roots[i]["entity"] ? roots[i]["entity"].as<Entity>() : NULL_ENTITY;
-                if (!overwriteAllowed(project, scene, root, project->getPrefabAssetPath(relative), why)) {
+                if (!overwriteAllowed(project, scene, root, project->prefabs().getPrefabAssetPath(relative), why)) {
                     call->fail(why);
                     return;
                 }
-                relative = project->getPrefabAssetPath(relative);
+                relative = project->prefabs().getPrefabAssetPath(relative);
                 overwritten.insert(generic(relative));
             }
         } else {
@@ -826,7 +827,7 @@ void createPrefabTool(const CallPtr& call) {
     if (!overwritten.empty()) {
         Json& item = results[0];
         const fs::path relative = item["path"].get<std::string>();
-        item["guid"] = project->getPrefabGuid(relative);
+        item["guid"] = project->prefabs().getPrefabGuid(relative);
         const Entity root = item["root_id"].get<Entity>();
         item.erase("root_id");
         item["overwritten"] = true;
@@ -840,7 +841,7 @@ void createPrefabTool(const CallPtr& call) {
     std::string text = "Created " + std::to_string(results.size()) + " prefab(s):";
     for (Json& item : results) {
         const fs::path relative = item["path"].get<std::string>();
-        item["guid"] = project->getPrefabGuid(relative);
+        item["guid"] = project->prefabs().getPrefabGuid(relative);
         const Entity root = item["root_id"].get<Entity>();
         item.erase("root_id");
         if (root != NULL_ENTITY && registry->isEntityCreated(root)) item["instance"] = McpRefs::entityJson(scene, root);
@@ -895,7 +896,7 @@ void createPrefabVariantTool(const CallPtr& call) {
         refreshProjectWindow(call);
         call->ok("Created Prefab Variant " + generic(relative) + " of " + generic(base) +
                  " (undo with undo scope=project). Instantiate it with instantiate_prefab.",
-                 Json{{"path", generic(relative)}, {"guid", project->getPrefabGuid(relative)}, {"base", generic(base)}});
+                 Json{{"path", generic(relative)}, {"guid", project->prefabs().getPrefabGuid(relative)}, {"base", generic(base)}});
         return;
     }
 
@@ -904,7 +905,7 @@ void createPrefabVariantTool(const CallPtr& call) {
     const Entity root = entityArg(call, scene, "entity");
     if (root == NULL_ENTITY) return;
     std::string reason;
-    if (!project->canCreatePrefabVariant(scene->id, root, &reason)) {
+    if (!project->prefabs().canCreatePrefabVariant(scene->id, root, &reason)) {
         call->fail("Cannot make a variant of " + McpRefs::entityPath(scene, root) + ": " +
                    (reason.empty() ? std::string("it is not an outermost (or added) live prefab instance root.") : reason) +
                    " Pass the instance root (get_prefab_info shows it) or use base with a .prefab path.");
@@ -923,7 +924,7 @@ void createPrefabVariantTool(const CallPtr& call) {
     refreshProjectWindow(call);
     call->ok("Created Prefab Variant " + generic(relative) + " of " + generic(base) + "; " + McpRefs::entityPath(scene, root) +
              " is now an instance of it and its overrides became the variant's (one undo step).",
-             Json{{"path", generic(relative)}, {"guid", project->getPrefabGuid(relative)}, {"base", generic(base)},
+             Json{{"path", generic(relative)}, {"guid", project->prefabs().getPrefabGuid(relative)}, {"base", generic(base)},
                   {"scene_id", scene->id}, {"instance", McpRefs::entityJson(scene, root)}});
 }
 
@@ -950,7 +951,7 @@ void instantiatePrefabTool(const CallPtr& call) {
             return;
         }
     }
-    if (!project->canInstantiatePrefabIn(sceneId, relative)) {
+    if (!project->prefabs().canInstantiatePrefabIn(sceneId, relative)) {
         call->fail("An instance of " + generic(relative) + " cannot go into this prefab stage: the prefab would contain itself.");
         return;
     }
@@ -996,11 +997,11 @@ void instantiatePrefabTool(const CallPtr& call) {
     if (root != NULL_ENTITY) project->setSelectedEntity(sceneId, root);
 
     Json data = {
-        {"scene_id", sceneId}, {"prefab", generic(relative)}, {"guid", project->getPrefabGuid(relative)},
+        {"scene_id", sceneId}, {"prefab", generic(relative)}, {"guid", project->prefabs().getPrefabGuid(relative)},
         {"instance", McpRefs::entityJson(scene, root)}, {"gameobjects", members}
     };
     if (parent != NULL_ENTITY) data["parent"] = McpRefs::entityJson(scene, parent);
-    if (project->isEditingPrefabAsset(scene)) data["in_prefab_stage"] = true;
+    if (project->prefabs().isEditingPrefabAsset(scene)) data["in_prefab_stage"] = true;
     call->ok("Instantiated " + generic(relative) + " as " + McpRefs::entityPath(scene, root) + " (id " + std::to_string(root) +
              ") in scene " + std::to_string(sceneId) + ". Edits on it are instance overrides until applied.", data);
 }
@@ -1066,7 +1067,7 @@ void unpackPrefabTool(const CallPtr& call) {
     const bool completely = call->args().value("completely", false);
 
     std::vector<Entity> missing, live;
-    for (Entity entity : targets) (project->isMissingPrefab(sceneId, entity) ? missing : live).push_back(entity);
+    for (Entity entity : targets) (project->prefabs().isMissingPrefab(sceneId, entity) ? missing : live).push_back(entity);
     const uint64_t since = Out::lastLogId();
     CommandHistory* history = CommandHandle::get(sceneId);
     if (!missing.empty() && live.empty()) {
@@ -1090,7 +1091,7 @@ void unpackPrefabTool(const CallPtr& call) {
         return;
     }
     std::vector<Entity> roots;
-    for (Entity root : project->getOutermostPrefabRoots(sceneId, live)) {
+    for (Entity root : project->prefabs().getOutermostPrefabRoots(sceneId, live)) {
         if (root != NULL_ENTITY && std::find(roots.begin(), roots.end(), root) == roots.end()) roots.push_back(root);
     }
     if (!runCommand(history, new UnpackPrefabCmd(project, sceneId, live, completely))) {
@@ -1118,18 +1119,18 @@ class PrefabWriteScope {
 public:
     explicit PrefabWriteScope(const CallPtr& call): call(call), project(call->ctx().project()) {
         if (project) {
-            project->beginPrefabSaveScope(call->args().value("allow_data_loss", false) ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse);
+            project->prefabs().beginPrefabSaveScope(call->args().value("allow_data_loss", false) ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse);
         }
     }
     ~PrefabWriteScope() {
-        if (project && open) project->endPrefabSaveScope();
+        if (project && open) project->prefabs().endPrefabSaveScope();
     }
     bool refused() {
         if (!project || !open) return false;
         open = false;
-        const std::vector<fs::path> paths = project->endPrefabSaveScope();
+        const std::vector<fs::path> paths = project->prefabs().endPrefabSaveScope();
         if (paths.empty()) return false;
-        const Prefab* prefab = project->getPrefab(paths.front());
+        const Prefab* prefab = project->prefabs().getPrefab(paths.front());
         LoadReport report = prefab ? prefab->loadReport : LoadReport();
         Json data = degradedDocumentError(generic(paths.front()), report);
         call->fail("The change is made in the editor, but the prefab asset " + generic(paths.front()) + " was not written: it did not "
@@ -1159,13 +1160,13 @@ void addToPrefabTool(const CallPtr& call) {
     } else if (Transform* transform = scene->scene->findComponent<Transform>(entity)) {
         parent = transform->parent;
     }
-    if (parent == NULL_ENTITY || !(project->isEntityInPrefab(sceneId, parent) || project->isPrefabInstanceRoot(sceneId, parent))) {
+    if (parent == NULL_ENTITY || !(project->prefabs().isEntityInPrefab(sceneId, parent) || project->prefabs().isPrefabInstanceRoot(sceneId, parent))) {
         call->fail("parent must be a GameObject of a prefab instance (default: the GameObject's Transform parent). " +
                    McpRefs::entityPath(scene, entity) + "'s parent is not in a prefab instance.");
         return;
     }
     PrefabObjectRef ref;
-    if (project->findPrefabObject(sceneId, entity, ref) && !ref.isRoot) {
+    if (project->prefabs().findPrefabObject(sceneId, entity, ref) && !ref.isRoot) {
         call->fail(McpRefs::entityPath(scene, entity) + " is already a GameObject of " + generic(ref.path) + ".");
         return;
     }
@@ -1177,8 +1178,8 @@ void addToPrefabTool(const CallPtr& call) {
         return;
     }
     if (!target.empty()) {
-        std::vector<fs::path> targets = project->getPrefabApplyTargets(sceneId, parent);
-        if (targets.empty()) targets.push_back(project->findPrefabPathFor(sceneId, parent));
+        std::vector<fs::path> targets = project->prefabs().getPrefabApplyTargets(sceneId, parent);
+        if (targets.empty()) targets.push_back(project->prefabs().findPrefabPathFor(sceneId, parent));
         if (std::find(targets.begin(), targets.end(), target) == targets.end()) {
             std::string valid;
             for (const fs::path& path : targets) valid += " " + generic(path);
@@ -1192,7 +1193,7 @@ void addToPrefabTool(const CallPtr& call) {
         call->fail("Add to Prefab failed" + (why.empty() ? std::string(".") : ": " + why));
         return;
     }
-    const fs::path into = target.empty() ? project->findPrefabPathFor(sceneId, parent) : target;
+    const fs::path into = target.empty() ? project->prefabs().findPrefabPathFor(sceneId, parent) : target;
     if (prefabWrites.refused()) return;
     call->ok("Added " + McpRefs::entityPath(scene, entity) + " to prefab " + generic(into) + " below " + McpRefs::entityPath(scene, parent) +
              "; every instance gets it (one undo step; the prefab file is written when the scene is saved).",
@@ -1211,7 +1212,7 @@ void removeFromPrefabTool(const CallPtr& call) {
     if (entity == NULL_ENTITY) return;
     const uint32_t sceneId = scene->id;
     PrefabObjectRef ref;
-    if (!project->findPrefabObject(sceneId, entity, ref)) {
+    if (!project->prefabs().findPrefabObject(sceneId, entity, ref)) {
         call->fail(McpRefs::entityPath(scene, entity) + " is not a GameObject of a prefab instance.");
         return;
     }
@@ -1251,7 +1252,7 @@ void getPrefabInfoTool(const CallPtr& call) {
         return;
     }
     std::map<std::string, PrefabUsage> usages;
-    if (withUsage) usages = project->collectPrefabUsage();
+    if (withUsage) usages = project->prefabs().collectPrefabUsage();
 
     if (!hasEntity) {
         fs::path relative;
@@ -1275,21 +1276,21 @@ void getPrefabInfoTool(const CallPtr& call) {
     Scene* registry = scene->scene;
 
     Json data = {{"scene_id", sceneId}, {"entity", McpRefs::entityJson(scene, entity)}};
-    if (PrefabStage* stage = project->getPrefabStage(sceneId)) {
+    if (PrefabStage* stage = project->prefabs().getPrefabStage(sceneId)) {
         data["prefab_stage"] = {{"scene_id", sceneId}, {"prefab", generic(stage->assetPath)}};
-        data["is_prefab_asset_object"] = project->isEditingPrefabAsset(sceneId, entity);
+        data["is_prefab_asset_object"] = project->prefabs().isEditingPrefabAsset(sceneId, entity);
     }
-    if (const MissingPrefabInstance* missing = project->getMissingPrefab(sceneId, entity)) {
+    if (const MissingPrefabInstance* missing = project->prefabs().getMissingPrefab(sceneId, entity)) {
         data["missing_prefab"] = {{"guid", missing->guid}, {"last_path", missing->path}};
     }
 
     PrefabObjectRef ref;
-    const bool inInstance = project->findPrefabObject(sceneId, entity, ref);
+    const bool inInstance = project->prefabs().findPrefabObject(sceneId, entity, ref);
     bool added = false;
     const Entity root = outermostRoot(project, sceneId, entity, &added);
     data["in_prefab_instance"] = inInstance || (root != NULL_ENTITY && !added);
     if (added) data["added_gameobject_of"] = McpRefs::entityJson(scene, root);
-    data["is_instance_root"] = project->isPrefabInstanceRoot(sceneId, entity);
+    data["is_instance_root"] = project->prefabs().isPrefabInstanceRoot(sceneId, entity);
     if (inInstance) {
         data["owner"] = {{"prefab", generic(ref.path)}, {"registry_entity", ref.registryEntity}, {"is_root", ref.isRoot}};
     }
@@ -1300,14 +1301,14 @@ void getPrefabInfoTool(const CallPtr& call) {
         std::vector<Entity> chain;
         Entity current = entity;
         while (current != NULL_ENTITY) {
-            if (project->isPrefabInstanceRoot(sceneId, current)) chain.push_back(current);
+            if (project->prefabs().isPrefabInstanceRoot(sceneId, current)) chain.push_back(current);
             Transform* transform = registry->findComponent<Transform>(current);
             current = transform ? transform->parent : NULL_ENTITY;
         }
         for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
             Json item = {{"root", McpRefs::entityJson(scene, *it)}, {"prefab", generic(rootPrefabPath(project, scene, *it))}};
             Json levels = Json::array();
-            for (const fs::path& level : project->getInstanceRootLevels(sceneId, *it)) levels.push_back(generic(level));
+            for (const fs::path& level : project->prefabs().getInstanceRootLevels(sceneId, *it)) levels.push_back(generic(level));
             item["levels"] = levels;
             nesting.push_back(item);
         }
@@ -1320,20 +1321,20 @@ void getPrefabInfoTool(const CallPtr& call) {
         if (!rootPath.empty()) data["prefab"] = assetJson(project, rootPath, withUsage, contents, limit, &usages);
 
         // apply targets of the GameObject itself
-        const std::vector<fs::path> targets = project->getPrefabApplyTargets(sceneId, entity);
+        const std::vector<fs::path> targets = project->prefabs().getPrefabApplyTargets(sceneId, entity);
         Json targetList = Json::array();
         for (size_t t = 0; t < targets.size(); t++) {
             targetList.push_back({{"prefab", generic(targets[t])}, {"label", applyTargetLabel(project, targets, t, sceneId)}});
         }
         data["apply_targets"] = targetList;
         std::string reason;
-        data["can_apply"] = project->canApplyPrefabOverrides(&reason);
+        data["can_apply"] = project->prefabs().canApplyPrefabOverrides(&reason);
         if (!reason.empty()) data["cannot_apply_reason"] = reason;
 
         // Overrides of the whole outermost instance (Unity's Overrides dropdown); only_entity
         // keeps the ones of this GameObject
         const bool onlyEntity = args.value("only_entity", false);
-        const std::vector<PrefabOverrideEntry> entries = project->getPrefabOverrideEntries(sceneId, root);
+        const std::vector<PrefabOverrideEntry> entries = project->prefabs().getPrefabOverrideEntries(sceneId, root);
         Json list = Json::array();
         size_t shown = 0;
         size_t matched = 0;
@@ -1490,7 +1491,7 @@ void prefabOverridesTool(const CallPtr& call) {
             return;
         }
     }
-    if (apply && !project->canApplyPrefabOverrides(&error)) {
+    if (apply && !project->prefabs().canApplyPrefabOverrides(&error)) {
         call->fail("Cannot apply now: " + error);
         return;
     }
@@ -1541,7 +1542,7 @@ void prefabOverridesTool(const CallPtr& call) {
         const Entity root = outermostRoot(project, sceneId, entity);
         if (root == NULL_ENTITY) {
             call->fail(McpRefs::entityPath(scene, entity) + " is not part of a prefab instance" +
-                       (project->isEditingPrefabAsset(sceneId, entity) ? " (in Prefab Mode the prefab's own GameObjects are the asset: edits there have no overrides)." : "."));
+                       (project->prefabs().isEditingPrefabAsset(sceneId, entity) ? " (in Prefab Mode the prefab's own GameObjects are the asset: edits there have no overrides)." : "."));
             return false;
         }
         if (std::find(roots.begin(), roots.end(), root) == roots.end()) roots.push_back(root);
@@ -1560,7 +1561,7 @@ void prefabOverridesTool(const CallPtr& call) {
     if (apply && target.empty()) {
         for (Entity root : roots) {
             PrefabObjectRef ref;
-            if (!project->findPrefabObject(sceneId, root, ref) || ref.path.empty()) continue;
+            if (!project->prefabs().findPrefabObject(sceneId, root, ref) || ref.path.empty()) continue;
             const fs::path file = ref.path.is_absolute() ? ref.path : project->getProjectPath() / ref.path;
             if (const std::string escape = McpRefs::writeEscape(project, file); !escape.empty()) {
                 call->fail(escape);
@@ -1578,7 +1579,7 @@ void prefabOverridesTool(const CallPtr& call) {
         size_t count = 0;
         Json done = Json::array();
         for (Entity root : roots) {
-            const std::vector<PrefabOverrideEntry> entries = project->getPrefabOverrideEntries(sceneId, root);
+            const std::vector<PrefabOverrideEntry> entries = project->prefabs().getPrefabOverrideEntries(sceneId, root);
             count += entries.size();
             for (const PrefabOverrideEntry& entry : entries) done.push_back(entryJson(project, scene, entry, false, false));
             PrefabOverridesCmd* command = apply ? PrefabOverridesCmd::applyAll(project, sceneId, root) : PrefabOverridesCmd::revertAll(project, sceneId, root);
@@ -1594,7 +1595,7 @@ void prefabOverridesTool(const CallPtr& call) {
             return;
         }
         size_t remaining = 0;
-        for (Entity root : roots) remaining += project->getPrefabOverrideEntries(sceneId, root).size();
+        for (Entity root : roots) remaining += project->prefabs().getPrefabOverrideEntries(sceneId, root).size();
         Json rootList = Json::array();
         for (Entity root : roots) rootList.push_back(McpRefs::entityJson(scene, root));
         if (prefabWrites.refused()) return;
@@ -1615,7 +1616,7 @@ void prefabOverridesTool(const CallPtr& call) {
     std::vector<std::string> skipped;
     std::vector<PrefabOverrideEntry> everything;
     for (Entity root : roots) {
-        const std::vector<PrefabOverrideEntry> entries = project->getPrefabOverrideEntries(sceneId, root);
+        const std::vector<PrefabOverrideEntry> entries = project->prefabs().getPrefabOverrideEntries(sceneId, root);
         everything.insert(everything.end(), entries.begin(), entries.end());
     }
     std::vector<bool> used(selectors.size(), false);
@@ -1754,7 +1755,7 @@ void prefabOverridesTool(const CallPtr& call) {
     }
     size_t remaining = 0;
     for (Entity root : roots) {
-        if (scene->scene->isEntityCreated(root)) remaining += project->getPrefabOverrideEntries(sceneId, root).size();
+        if (scene->scene->isEntityCreated(root)) remaining += project->prefabs().getPrefabOverrideEntries(sceneId, root).size();
     }
     std::string text = std::string(apply ? "Applied " : "Reverted ") + std::to_string(picks.size()) + " override(s):";
     for (const Pick& pick : picks) text += "\n  " + entrySummary(scene, pick.entry) + (apply ? " -> " + generic(pick.target) : std::string());
@@ -1786,12 +1787,12 @@ void prefabModeTool(const CallPtr& call) {
         call->fail("unsaved must be save, discard or cancel.");
         return;
     }
-    if (args.contains("auto_save") && args["auto_save"].is_boolean()) project->setPrefabAutoSave(args["auto_save"].get<bool>());
+    if (args.contains("auto_save") && args["auto_save"].is_boolean()) project->prefabs().setPrefabAutoSave(args["auto_save"].get<bool>());
     if (args.contains("context") && args["context"].is_string()) {
         const std::string context = args["context"].get<std::string>();
-        if (context == "normal") project->setPrefabContextVisibility(PrefabContextVisibility::Normal);
-        else if (context == "gray") project->setPrefabContextVisibility(PrefabContextVisibility::Gray);
-        else if (context == "hidden") project->setPrefabContextVisibility(PrefabContextVisibility::Hidden);
+        if (context == "normal") project->prefabs().setPrefabContextVisibility(PrefabContextVisibility::Normal);
+        else if (context == "gray") project->prefabs().setPrefabContextVisibility(PrefabContextVisibility::Gray);
+        else if (context == "hidden") project->prefabs().setPrefabContextVisibility(PrefabContextVisibility::Hidden);
         else {
             call->fail("context must be normal, gray or hidden.");
             return;
@@ -1800,11 +1801,11 @@ void prefabModeTool(const CallPtr& call) {
 
     // Closes the stages above `keep` with the agent's choice; false (call failed) when cancelled
     auto closeAbove = [&](size_t keep) -> bool {
-        if (project->getPrefabStageCount() <= keep) return true;
+        if (project->prefabs().getPrefabStageCount() <= keep) return true;
         std::vector<std::string> modified;
-        for (size_t i = keep; i < project->getPrefabStageCount(); i++) {
-            PrefabStage* stage = project->getPrefabStageAt(i);
-            if (stage && project->hasUnsavedPrefabStage(stage->sceneProject.id)) modified.push_back(generic(stage->assetPath));
+        for (size_t i = keep; i < project->prefabs().getPrefabStageCount(); i++) {
+            PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
+            if (stage && project->prefabs().hasUnsavedPrefabStage(stage->sceneProject.id)) modified.push_back(generic(stage->assetPath));
         }
         if (!modified.empty() && choice == 3) {
             std::string list;
@@ -1815,7 +1816,7 @@ void prefabModeTool(const CallPtr& call) {
         bool closed = false;
         bool answered = false;
         const uint64_t since = Out::lastLogId();
-        project->closePrefabStages(keep, [&](bool ok) { closed = ok; answered = true; }, choice);
+        project->prefabs().closePrefabStages(keep, [&](bool ok) { closed = ok; answered = true; }, choice);
         if (!answered || !closed) {
             const std::string why = problemsSince(since);
             call->fail("Could not leave the prefab stage(s)" + (why.empty() ? std::string(".") : ": " + why));
@@ -1838,22 +1839,22 @@ void prefabModeTool(const CallPtr& call) {
             SceneProject* scene = McpRefs::resolveScene(project, args["scene"], error);
             if (!scene) { call->fail(error); return; }
             stageId = scene->id;
-        } else if (PrefabStage* top = project->getActivePrefabStage()) {
+        } else if (PrefabStage* top = project->prefabs().getActivePrefabStage()) {
             stageId = top->sceneProject.id;
         }
-        PrefabStage* stage = stageId ? project->getPrefabStage(stageId) : nullptr;
+        PrefabStage* stage = stageId ? project->prefabs().getPrefabStage(stageId) : nullptr;
         if (!stage) {
             call->fail("Not a prefab stage. Open one with prefab_mode action=open; scene must be a stage's scene id.");
             return;
         }
         const bool allowDataLoss = call->args().value("allow_data_loss", false);
-        if (!allowDataLoss && project->refuseDegradedPrefabStage(stageId)) {
-            const Prefab* prefab = project->getPrefab(stage->assetPath);
+        if (!allowDataLoss && project->prefabs().refuseDegradedPrefabStage(stageId)) {
+            const Prefab* prefab = project->prefabs().getPrefab(stage->assetPath);
             failDegraded(*call, generic(stage->assetPath), prefab ? prefab->loadReport : LoadReport());
             return;
         }
         const uint64_t since = Out::lastLogId();
-        if (!project->savePrefabStage(stageId, allowDataLoss ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse)) {
+        if (!project->prefabs().savePrefabStage(stageId, allowDataLoss ? DegradedSavePolicy::SaveAnyway : DegradedSavePolicy::Refuse)) {
             const std::string why = problemsSince(since);
             call->fail("Saving the prefab failed" + (why.empty() ? std::string(".") : ": " + why));
             return;
@@ -1865,7 +1866,7 @@ void prefabModeTool(const CallPtr& call) {
 
     if (action == "close") {
         const size_t keep = static_cast<size_t>(std::max(0, args.value("depth", 0)));
-        if (project->getPrefabStageCount() == 0) {
+        if (project->prefabs().getPrefabStageCount() == 0) {
             call->ok("Not in Prefab Mode.", prefabModeJson(project));
             return;
         }
@@ -1895,12 +1896,12 @@ void prefabModeTool(const CallPtr& call) {
         // An instance root opens its own prefab, a member the prefab it belongs to, around its instance
         fs::path path;
         Entity root = NULL_ENTITY;
-        if (project->isPrefabInstanceRoot(scene->id, entity)) {
+        if (project->prefabs().isPrefabInstanceRoot(scene->id, entity)) {
             path = rootPrefabPath(project, scene, entity);
             root = entity;
         } else {
-            path = project->findPrefabPathFor(scene->id, entity);
-            const Prefab* prefab = path.empty() ? nullptr : project->getPrefab(path);
+            path = project->prefabs().findPrefabPathFor(scene->id, entity);
+            const Prefab* prefab = path.empty() ? nullptr : project->prefabs().getPrefab(path);
             root = prefab ? prefab->getRootEntity(scene->id, entity) : NULL_ENTITY;
         }
         if (path.empty() || root == NULL_ENTITY) {
@@ -1922,17 +1923,17 @@ void prefabModeTool(const CallPtr& call) {
             return;
         }
     }
-    if (!project->loadPrefabAsset(relative)) {
+    if (!project->prefabs().loadPrefabAsset(relative)) {
         call->fail("The prefab \"" + generic(relative) + "\" could not be read.");
         return;
     }
     // From an instance in a stage the new stage goes on top of that one, else the stack is replaced
-    const size_t keep = contextSceneId != NULL_PROJECT_SCENE ? project->getPrefabStageDepth(contextSceneId) : 0;
-    // (Project::openPrefabStage's own test: the shown stage opened the same way is only shown;
+    const size_t keep = contextSceneId != NULL_PROJECT_SCENE ? project->prefabs().getPrefabStageDepth(contextSceneId) : 0;
+    // (ProjectPrefabs::openPrefabStage's own test: the shown stage opened the same way is only shown;
     // anything else closes the stages above `keep` first, which must not ask)
     bool alreadyShown = false;
-    if (project->getPrefabStageCount() == keep + 1) {
-        PrefabStage* top = project->getActivePrefabStage();
+    if (project->prefabs().getPrefabStageCount() == keep + 1) {
+        PrefabStage* top = project->prefabs().getActivePrefabStage();
         const Entity wantedRoot = inContext ? contextRoot : NULL_ENTITY;
         const uint32_t wantedScene = wantedRoot != NULL_ENTITY ? contextSceneId : NULL_PROJECT_SCENE;
         alreadyShown = top && top->assetPath.lexically_normal() == relative.lexically_normal() &&
@@ -1941,21 +1942,21 @@ void prefabModeTool(const CallPtr& call) {
     if (!alreadyShown && !closeAbove(keep)) return;
 
     const uint64_t since = Out::lastLogId();
-    project->openPrefabStage(relative, contextSceneId, contextRoot, inContext);
-    PrefabStage* stage = project->getActivePrefabStage();
+    project->prefabs().openPrefabStage(relative, contextSceneId, contextRoot, inContext);
+    PrefabStage* stage = project->prefabs().getActivePrefabStage();
     if (!stage || stage->assetPath.lexically_normal() != relative.lexically_normal()) {
         const std::string why = problemsSince(since);
         call->fail("Prefab Mode did not open " + generic(relative) + (why.empty() ? std::string(".") : ": " + why));
         return;
     }
     Json data = stageJson(project, *stage);
-    data["auto_save"] = project->isPrefabAutoSave();
+    data["auto_save"] = project->prefabs().isPrefabAutoSave();
     const uint32_t stageId = stage->sceneProject.id;
     call->ok("Prefab Mode: " + generic(relative) + " is open as scene " + std::to_string(stageId) +
              (stage->inContext() ? " (in context)" : " (in isolation)") + ". Edit it with any scene/GameObject tool passing scene=" +
              std::to_string(stageId) + " (paths start at the prefab root \"" + McpRefs::entityPath(&stage->sceneProject, stage->root) +
              "\"); those edits change the asset, not overrides. " +
-             (project->isPrefabAutoSave() ? "Auto Save writes the asset ~0.35 s after each edit; " : "Auto Save is off: save with action=save; ") +
+             (project->prefabs().isPrefabAutoSave() ? "Auto Save writes the asset ~0.35 s after each edit; " : "Auto Save is off: save with action=save; ") +
              "undo with undo scene=" + std::to_string(stageId) + ". Leave with action=close.", data);
 }
 
@@ -1967,9 +1968,9 @@ void listPrefabsTool(const CallPtr& call) {
     const std::string filter = lower(args.value("filter", std::string()));
     const bool withUsage = args.value("usage", true);
     std::map<std::string, PrefabUsage> usages;
-    if (withUsage) usages = project->collectPrefabUsage();
+    if (withUsage) usages = project->prefabs().collectPrefabUsage();
 
-    std::vector<fs::path> files = project->findPrefabFiles();
+    std::vector<fs::path> files = project->prefabs().findPrefabFiles();
     std::vector<fs::path> relatives;
     for (const fs::path& file : files) {
         fs::path relative = file.is_absolute() ? project->normalizeToProjectRelative(file) : file;
@@ -1980,11 +1981,11 @@ void listPrefabsTool(const CallPtr& call) {
     std::string text;
     for (const fs::path& relative : relatives) {
         if (!filter.empty() && lower(generic(relative)).find(filter) == std::string::npos) continue;
-        const std::string guid = project->getPrefabGuid(relative);
+        const std::string guid = project->prefabs().getPrefabGuid(relative);
         Json item = {{"path", generic(relative)}, {"guid", guid}};
-        const fs::path base = project->getPrefabFileBase(relative);
+        const fs::path base = project->prefabs().getPrefabFileBase(relative);
         if (!base.empty()) item["base"] = generic(base);
-        if (project->isStandalonePrefab(relative)) item["standalone"] = true;
+        if (project->prefabs().isStandalonePrefab(relative)) item["standalone"] = true;
         if (withUsage) {
             if (const PrefabUsage* usage = findUsage(usages, guid, relative)) {
                 item["instances"] = usage->totalInstances();
@@ -2026,7 +2027,7 @@ void setStandalonePrefabTool(const CallPtr& call) {
         return;
     }
     const bool standalone = args.value("standalone", true);
-    std::vector<fs::path> paths = project->getStandalonePrefabs();
+    std::vector<fs::path> paths = project->prefabs().getStandalonePrefabs();
     auto it = std::find_if(paths.begin(), paths.end(), [&](const fs::path& p) { return p.lexically_normal() == relative; });
     const bool listed = it != paths.end();
     if (standalone == listed) {
@@ -2035,7 +2036,7 @@ void setStandalonePrefabTool(const CallPtr& call) {
     }
     if (standalone) paths.push_back(relative);
     else paths.erase(it);
-    project->setStandalonePrefabs(std::move(paths));
+    project->prefabs().setStandalonePrefabs(std::move(paths));
     project->saveProjectFile();
     call->ok(standalone ? "Listed " + generic(relative) + " as standalone: it is built (and loadable by path from scripts) without a scene instance."
                         : "Removed " + generic(relative) + " from the standalone prefabs.",

@@ -296,7 +296,7 @@ namespace jasperengine::editor{
                 Catalog::markChanged(sceneProject->scene, entity, type);
                 Catalog::updateEntity(sceneProject->scene, entity, prop.updateFlags);
 
-                project->recordPrefabEdit(sceneId, entity, type, {propertyName});
+                project->prefabs().recordPrefabEdit(sceneId, entity, type, {propertyName});
                 changed = true;
             }
 

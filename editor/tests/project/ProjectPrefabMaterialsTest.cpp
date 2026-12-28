@@ -153,7 +153,7 @@ TEST(ProjectPrefabMaterials, LinkedMaterialWinsOverEmbeddedCopy) {
         scene->addComponent<MeshComponent>(box, mesh);
         CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, PREFAB,
             Stream::encodeEntity(box, scene, project.get(), sceneProject)));
-        ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, box));
+        ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, box));
         // and a GameObject of the scene's own linking it
         const Entity loose = scene->createEntity();
         scene->setEntityName(loose, "Loose");
@@ -191,25 +191,25 @@ TEST(ProjectPrefabMaterials, LinkedMaterialWinsOverEmbeddedCopy) {
     // the instance in the scene
     EXPECT_EQ(meshColor(sceneProject->scene, sceneProject->entities), BLUE) << "the scene's instance";
     // the asset every instance, Play and the build read
-    const Prefab* asset = project->getPrefab(fs::path(PREFAB));
+    const Prefab* asset = project->prefabs().getPrefab(fs::path(PREFAB));
     ASSERT_NE(asset, nullptr);
     EXPECT_EQ(meshColor(asset->registry.get(), asset->registryEntities), BLUE) << "the prefab asset";
 
     // Prefab Mode
-    ASSERT_TRUE(project->openPrefabStage(PREFAB));
-    PrefabStage* stage = project->getActivePrefabStage();
+    ASSERT_TRUE(project->prefabs().openPrefabStage(PREFAB));
+    PrefabStage* stage = project->prefabs().getActivePrefabStage();
     ASSERT_NE(stage, nullptr);
     EXPECT_EQ(meshColor(stage->sceneProject.scene, stage->sceneProject.entities), BLUE) << "Prefab Mode";
-    project->closePrefabStages(0, nullptr, 2);
+    project->prefabs().closePrefabStages(0, nullptr, 2);
 
     // Play's template
     EXPECT_EQ(PrefabMaterialsTestAccess::templateColor(*project, PREFAB), BLUE) << "Play's template";
 
     // the cooked prefab a prebuilt player reads
-    const auto baked = project->bakePrefabsForExport();
+    const auto baked = project->prefabs().bakePrefabsForExport();
     const auto found = baked.find(fs::path(PREFAB));
     ASSERT_NE(found, baked.end());
-    const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project->getPrefabGuid(PREFAB));
+    const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project->prefabs().getPrefabGuid(PREFAB));
     Scene player;
     const Entity playerRoot = player.createEntity();
     std::vector<Entity> members;
@@ -257,25 +257,25 @@ TEST(ProjectPrefabMaterials, AnOlderPrefabKeepsItsEmbeddedCopies) {
     writeMaterial(root, BLUE);
 
     auto check = [&](Project& project, const char* when) {
-        const Prefab* asset = project.loadPrefabAsset(PREFAB);
+        const Prefab* asset = project.prefabs().loadPrefabAsset(PREFAB);
         ASSERT_NE(asset, nullptr) << when;
         EXPECT_FALSE(asset->followMaterialFiles) << when;
         EXPECT_EQ(meshColor(asset->registry.get(), asset->registryEntities), RED) << when << ": the prefab asset";
-        ASSERT_TRUE(project.openPrefabStage(PREFAB)) << when;
-        PrefabStage* stage = project.getActivePrefabStage();
+        ASSERT_TRUE(project.prefabs().openPrefabStage(PREFAB)) << when;
+        PrefabStage* stage = project.prefabs().getActivePrefabStage();
         ASSERT_NE(stage, nullptr) << when;
         EXPECT_EQ(meshColor(stage->sceneProject.scene, stage->sceneProject.entities), RED) << when << ": Prefab Mode";
-        project.closePrefabStages(0, nullptr, 2);
+        project.prefabs().closePrefabStages(0, nullptr, 2);
         // (closing the stage dropped the asset no scene uses: read again)
-        asset = project.loadPrefabAsset(PREFAB);
+        asset = project.prefabs().loadPrefabAsset(PREFAB);
         ASSERT_NE(asset, nullptr) << when;
         // a change of the .material reaches no copy of it
         project.models().reapplyLinkedMaterialFiles();
         EXPECT_EQ(meshColor(asset->registry.get(), asset->registryEntities), RED) << when << ": after the files are read again";
-        const auto baked = project.bakePrefabsForExport();
+        const auto baked = project.prefabs().bakePrefabsForExport();
         const auto found = baked.find(fs::path(PREFAB));
         ASSERT_NE(found, baked.end()) << when;
-        const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project.getPrefabGuid(PREFAB));
+        const std::vector<uint8_t> cooked = jasperengine::editor::cook::SceneCooker::cookPrefab(PREFAB, *found->second, project.prefabs().getPrefabGuid(PREFAB));
         Scene player;
         const Entity playerRoot = player.createEntity();
         std::vector<Entity> members;
@@ -290,7 +290,7 @@ TEST(ProjectPrefabMaterials, AnOlderPrefabKeepsItsEmbeddedCopies) {
         std::unique_ptr<Project> project = openProject(root);
         check(*project, "migrated");
         // a save writes the current version and keeps the key
-        ASSERT_EQ(project->savePrefabToDisk(PREFAB, DegradedSavePolicy::Refuse), SaveResult::Saved);
+        ASSERT_EQ(project->prefabs().savePrefabToDisk(PREFAB, DegradedSavePolicy::Refuse), SaveResult::Saved);
         jasperengine::editor::test::closeProject(*project);
     }
     const YAML::Node saved = YAML::Load(readBytes(root / PREFAB));
@@ -338,7 +338,7 @@ TEST(ProjectPrefabMaterials, InstanceMeshOverrideLeavesOutScannedFlags) {
         scene->addEntityChild(room, wall, false);
         CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, "prefabs/Room.prefab",
             Stream::encodeEntity(room, scene, project.get(), sceneProject)));
-        ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, room));
+        ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, room));
 
         // the instance's Wall turns green (an override), with flags a load of its mesh scanned
         MeshComponent& instanceMesh = scene->getComponent<MeshComponent>(wall);
@@ -346,7 +346,7 @@ TEST(ProjectPrefabMaterials, InstanceMeshOverrideLeavesOutScannedFlags) {
         instanceMesh.submeshes[0].hasTexCoord1 = true;
         instanceMesh.submeshes[0].hasNormalMap = true;
         instanceMesh.submeshes[0].hasVertexColor4 = true;
-        ASSERT_TRUE(project->recordPrefabEdit(sceneId, wall, ComponentType::MeshComponent, {"submeshes[0].material.baseColorFactor"}));
+        ASSERT_TRUE(project->prefabs().recordPrefabEdit(sceneId, wall, ComponentType::MeshComponent, {"submeshes[0].material.baseColorFactor"}));
         ASSERT_TRUE(project->saveSceneNow(sceneId, "scenes/Rooms.scene", &error)) << error;
         jasperengine::editor::test::closeProject(*project);
     }
@@ -585,7 +585,7 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
         // a prefab of the Body: its asset (what instances, Play and the build read) keeps the Body's texture
         CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, SPRITE_PREFAB,
             Stream::encodeEntity(body, scene, project.get(), sceneProject)));
-        ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, body));
+        ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, body));
         ASSERT_TRUE(project->saveSceneNow(sceneId, "scenes/Hero.scene", &error)) << error;
         jasperengine::editor::test::closeProject(*project);
     }
@@ -629,7 +629,7 @@ TEST(ProjectPrefabMaterials, ASharedMaterialKeepsEachSpritesTexture) {
         EXPECT_EQ(materialOf(scene, body).baseColorFactor, color) << when;
         EXPECT_EQ(materialOf(scene, arm).baseColorFactor, color) << when;
         EXPECT_EQ(materialOf(scene, cube).baseColorFactor, color) << when;
-        const Prefab* asset = project->getPrefab(fs::path(SPRITE_PREFAB));
+        const Prefab* asset = project->prefabs().getPrefab(fs::path(SPRITE_PREFAB));
         ASSERT_NE(asset, nullptr) << when;
         const Entity assetBody = named(asset->registry.get(), asset->registryEntities, "Body");
         ASSERT_NE(assetBody, NULL_ENTITY) << when;

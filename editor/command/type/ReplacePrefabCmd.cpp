@@ -4,6 +4,7 @@
 #include "ReplacePrefabCmd.h"
 
 #include "Out.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 
@@ -24,7 +25,7 @@ editor::ReplacePrefabCmd::ReplacePrefabCmd(Project* project, uint32_t sceneId, s
 std::vector<Entity> editor::ReplacePrefabCmd::replaceableRoots(const Project* project, uint32_t sceneId, const std::vector<Entity>& targets){
     std::vector<Entity> result;
     for (Entity entity : targets) {
-        if (project->canReplacePrefab(sceneId, entity) && std::find(result.begin(), result.end(), entity) == result.end()) {
+        if (project->prefabs().canReplacePrefab(sceneId, entity) && std::find(result.begin(), result.end(), entity) == result.end()) {
             result.push_back(entity);
         }
     }
@@ -40,16 +41,16 @@ bool editor::ReplacePrefabCmd::execute(){
     if (!prepared) {
         // The instances as they are and what they become, worked out once: a redo replays it
         for (Entity root : roots) {
-            if (!project->canReplacePrefab(sceneId, root)) {
+            if (!project->prefabs().canReplacePrefab(sceneId, root)) {
                 continue;
             }
             Entry entry;
             entry.root = root;
-            if (!project->capturePrefabInstanceState(sceneId, root, entry.oldNode, entry.oldMemberIds)) {
+            if (!project->prefabs().capturePrefabInstanceState(sceneId, root, entry.oldNode, entry.oldMemberIds)) {
                 continue;
             }
             PrefabReplaceReport report;
-            if (!project->buildReplacedPrefabNode(sceneId, root, entry.oldNode, entry.oldMemberIds, newPath, settings,
+            if (!project->prefabs().buildReplacedPrefabNode(sceneId, root, entry.oldNode, entry.oldMemberIds, newPath, settings,
                     entry.newNode, entry.newMemberIds, &report)) {
                 continue;
             }
@@ -68,7 +69,7 @@ bool editor::ReplacePrefabCmd::execute(){
     }
 
     for (const Entry& entry : entries) {
-        project->rebuildPrefabInstance(sceneId, entry.root, entry.newNode, entry.newMemberIds);
+        project->prefabs().rebuildPrefabInstance(sceneId, entry.root, entry.newNode, entry.newMemberIds);
     }
     sceneProject->isModified = true;
     return true;
@@ -80,7 +81,7 @@ void editor::ReplacePrefabCmd::undo(){
         return;
     }
     for (auto it = entries.rbegin(); it != entries.rend(); ++it) {
-        project->rebuildPrefabInstance(sceneId, it->root, it->oldNode, it->oldMemberIds);
+        project->prefabs().rebuildPrefabInstance(sceneId, it->root, it->oldNode, it->oldMemberIds);
     }
     sceneProject->isModified = wasModified;
 }
@@ -106,7 +107,7 @@ bool editor::UnpackMissingPrefabCmd::execute(){
 
     entries.clear();
     for (Entity root : roots) {
-        const MissingPrefabInstance* missing = project->getMissingPrefab(sceneId, root);
+        const MissingPrefabInstance* missing = project->prefabs().getMissingPrefab(sceneId, root);
         const PrefabComponent* component = scene->findComponent<PrefabComponent>(root);
         if (!missing || !component) {
             continue;
@@ -118,7 +119,7 @@ bool editor::UnpackMissingPrefabCmd::execute(){
         entry.memberIds = missing->memberIds;
         entries.push_back(std::move(entry));
 
-        project->clearMissingPrefab(sceneId, root);
+        project->prefabs().clearMissingPrefab(sceneId, root);
         scene->removeComponent<PrefabComponent>(root);
         Out::info("Unpacked Missing Prefab '%s' (%s): it is a plain GameObject now", scene->getEntityName(root).c_str(),
             entries.back().component.path.c_str());
@@ -126,7 +127,7 @@ bool editor::UnpackMissingPrefabCmd::execute(){
     if (entries.empty()) {
         return false;
     }
-    project->refreshScenePrefabList(sceneId);
+    project->prefabs().refreshScenePrefabList(sceneId);
     sceneProject->structureVersion++;
     sceneProject->needUpdateRender = true;
     sceneProject->isModified = true;
@@ -146,9 +147,9 @@ void editor::UnpackMissingPrefabCmd::undo(){
         if (!scene->findComponent<PrefabComponent>(it->root)) {
             scene->addComponent<PrefabComponent>(it->root, it->component);
         }
-        project->setMissingPrefab(sceneProject, it->root, it->data, &it->memberIds);
+        project->prefabs().setMissingPrefab(sceneProject, it->root, it->data, &it->memberIds);
     }
-    project->refreshScenePrefabList(sceneId);
+    project->prefabs().refreshScenePrefabList(sceneId);
     sceneProject->structureVersion++;
     sceneProject->needUpdateRender = true;
     sceneProject->isModified = wasModified;

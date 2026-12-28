@@ -15,6 +15,7 @@
 #include "util/ScriptOverrideNames.h"
 #include "texture/Texture.h"
 #include "project/PrefabRecords.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -222,9 +223,9 @@ void editor::Project::remapEntityPropertiesInComponent(EntityRegistry* registry,
 
 // ---- References into nested prefabs: stripped objects (PREFABS.md 17) ----
 
-std::unordered_set<Entity> editor::Project::collectInstanceTreeObjects(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& level) {
+std::unordered_set<Entity> editor::ProjectPrefabs::collectInstanceTreeObjects(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& level) {
     std::unordered_set<Entity> objects;
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     std::filesystem::path path;
     const Prefab::Instance* top = findInstanceAt(sceneProject, instanceRoot, level, &path);
     if (!top) {
@@ -283,7 +284,7 @@ namespace {
         if (depth > 64) {
             return false;
         }
-        for (const editor::NestedInstanceLevel& nested : project->getNestedInstanceLevels(sceneProject, path, instance)) {
+        for (const editor::NestedInstanceLevel& nested : project->prefabs().getNestedInstanceLevels(sceneProject, path, instance)) {
             if (!nested.instance) {
                 continue;
             }
@@ -324,8 +325,8 @@ namespace {
 
 }
 
-Entity editor::Project::makePrefabReference(uint32_t sceneId, Entity instanceRoot, Entity localTarget, const std::filesystem::path& level) {
-    SceneProject* sceneProject = getScene(sceneId);
+Entity editor::ProjectPrefabs::makePrefabReference(uint32_t sceneId, Entity instanceRoot, Entity localTarget, const std::filesystem::path& level) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     std::filesystem::path path;
     const Prefab::Instance* instance = findInstanceAt(sceneProject, instanceRoot, level, &path);
     Prefab* prefab = instance ? getPrefab(path) : nullptr;
@@ -333,7 +334,7 @@ Entity editor::Project::makePrefabReference(uint32_t sceneId, Entity instanceRoo
         return NULL_ENTITY;
     }
     std::vector<Entity> way;
-    if (!findWayDown(this, sceneProject, path, *instance, localTarget, way, 0)) {
+    if (!findWayDown(&facade(), sceneProject, path, *instance, localTarget, way, 0)) {
         return NULL_ENTITY;
     }
     if (way.size() == 1) {
@@ -347,7 +348,7 @@ Entity editor::Project::makePrefabReference(uint32_t sceneId, Entity instanceRoo
     return id;
 }
 
-bool editor::Project::remapReferencesToPrefab(uint32_t sceneId, Entity instanceRoot, EntityRegistry* registry, Entity entity, ComponentType type,
+bool editor::ProjectPrefabs::remapReferencesToPrefab(uint32_t sceneId, Entity instanceRoot, EntityRegistry* registry, Entity entity, ComponentType type,
         const std::vector<std::string>& properties, const std::filesystem::path& level) {
     if (!registry || !registry->isEntityCreated(entity)) {
         return true;
@@ -374,13 +375,13 @@ bool editor::Project::remapReferencesToPrefab(uint32_t sceneId, Entity instanceR
             inside = false;
         }
     }
-    remapEntityPropertiesInComponent(registry, entity, type, properties, map);
+    Project::remapEntityPropertiesInComponent(registry, entity, type, properties, map);
     return inside;
 }
 
-YAML::Node editor::Project::encodeComponentForPrefab(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type, bool* outside,
+YAML::Node editor::ProjectPrefabs::encodeComponentForPrefab(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type, bool* outside,
         const std::filesystem::path& level) {
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     if (outside) {
         *outside = false;
     }
@@ -396,9 +397,9 @@ YAML::Node editor::Project::encodeComponentForPrefab(uint32_t sceneId, Entity in
     return prefabinternal::encodeComponent(scratch.registry.get(), scratch.entity, type);
 }
 
-bool editor::Project::componentReferencesOutside(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type,
+bool editor::ProjectPrefabs::componentReferencesOutside(uint32_t sceneId, Entity instanceRoot, Entity entity, ComponentType type,
         const std::filesystem::path& level, const std::vector<std::string>& properties) {
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject || !sceneProject->scene) {
         return false;
     }
@@ -406,9 +407,9 @@ bool editor::Project::componentReferencesOutside(uint32_t sceneId, Entity instan
         collectInstanceTreeObjects(sceneId, instanceRoot, level));
 }
 
-Entity editor::Project::findHolderInstanceRoot(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& target,
+Entity editor::ProjectPrefabs::findHolderInstanceRoot(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& target,
         const std::filesystem::path& level) {
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     Entity current = instanceRoot;
     std::filesystem::path path;
     if (!findInstanceAt(sceneProject, current, level, &path)) {
@@ -428,7 +429,7 @@ Entity editor::Project::findHolderInstanceRoot(uint32_t sceneId, Entity instance
     return NULL_ENTITY;
 }
 
-void editor::Project::overrideExternalRefComponents(EntityRegistry* scene, Prefab::Instance& instance) {
+void editor::ProjectPrefabs::overrideExternalRefComponents(EntityRegistry* scene, Prefab::Instance& instance) {
     std::unordered_set<Entity> memberLocals;
     std::vector<Entity> objects;
     if (instance.rootEntity != NULL_ENTITY) {
@@ -479,7 +480,7 @@ namespace {
 
 }
 
-void editor::Project::prefabNodeToStage(const Prefab& prefab, YAML::Node entities) {
+void editor::ProjectPrefabs::prefabNodeToStage(const Prefab& prefab, YAML::Node entities) {
     const std::string prefabKey = Catalog::getComponentName(ComponentType::PrefabComponent, true);
     std::function<void(YAML::Node, size_t)> walk = [&](YAML::Node node, size_t depth) {
         if (!node.IsMap() || depth > 256) {
@@ -535,7 +536,7 @@ void editor::Project::prefabNodeToStage(const Prefab& prefab, YAML::Node entitie
     }
 }
 
-void editor::Project::resolveStageStrippedReferences(SceneProject* stage, const Prefab& prefab) {
+void editor::ProjectPrefabs::resolveStageStrippedReferences(SceneProject* stage, const Prefab& prefab) {
     if (!stage || !stage->scene || prefab.stripped.empty()) {
         return;
     }
@@ -552,11 +553,11 @@ void editor::Project::resolveStageStrippedReferences(SceneProject* stage, const 
         }
     }
     // ids above nextEntity for the nested GameObjects: only stripped ids change
-    remapEntityProperties(stage->scene, stage->entities, strippedToLocal, false);
+    Project::remapEntityProperties(stage->scene, stage->entities, strippedToLocal, false);
     CameraTextureLink::resolve(stage->scene);
 }
 
-void editor::Project::stageToPrefabAsset(SceneProject* stage, Prefab& prefab, const std::map<Entity, std::vector<Entity>>& previousStripped) {
+void editor::ProjectPrefabs::stageToPrefabAsset(SceneProject* stage, Prefab& prefab, const std::map<Entity, std::vector<Entity>>& previousStripped) {
     if (!stage || !stage->scene || !prefab.registry) {
         return;
     }
@@ -660,7 +661,7 @@ void editor::Project::stageToPrefabAsset(SceneProject* stage, Prefab& prefab, co
             std::filesystem::path nestedPath;
             const Prefab::Instance* nested = prefab.isInstanceRoot(entity) ? findInstanceRootedAt(stage, entity, &nestedPath) : nullptr;
             std::vector<Entity> way;
-            if (nested && findWayDown(this, stage, nestedPath, *nested, target, way, 0)) {
+            if (nested && findWayDown(&facade(), stage, nestedPath, *nested, target, way, 0)) {
                 way.insert(way.begin(), entity);
                 id = prefab.addStripped(way);
                 break;
@@ -681,7 +682,7 @@ void editor::Project::stageToPrefabAsset(SceneProject* stage, Prefab& prefab, co
                 }
             }
         }
-        remapEntityPropertiesInComponent(values, entity, type, {}, map);
+        Project::remapEntityPropertiesInComponent(values, entity, type, {}, map);
     };
     for (Entity entity : std::vector<Entity>(prefab.registryEntities)) {
         for (ComponentType type : Catalog::findComponents(registry, entity)) {

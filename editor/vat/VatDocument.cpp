@@ -15,6 +15,7 @@
 #include "vat/VatAssetFiles.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -140,7 +141,7 @@ namespace {
         for (SceneProject* sceneProject : project->getScenesAndPrefabStages()){
             if (sceneProject->scene) visitRegistry(sceneProject->scene);
         }
-        project->forEachPrefabAsset([&](const fs::path&, Prefab& prefab){
+        project->prefabs().forEachPrefabAsset([&](const fs::path&, Prefab& prefab){
             visitRegistry(prefab.registry.get());
         });
     }
@@ -166,7 +167,7 @@ namespace {
         for (const fs::path& path : changed){
             std::error_code ec;
             if (fs::is_regular_file(path, ec)){
-                project->importPrefabFiles(path);
+                project->prefabs().importPrefabFiles(path);
             }
         }
         VatDocument::filesChanged(changed, project);

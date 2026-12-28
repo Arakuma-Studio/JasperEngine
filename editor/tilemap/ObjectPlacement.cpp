@@ -106,7 +106,7 @@ namespace placementdetail {
 
     // the scripts of a prefab asset's root GameObject (null when it has none)
     const ScriptComponent* prefabScripts(Project* project, const fs::path& prefab) {
-        Prefab* asset = project->loadPrefabAsset(prefab);
+        Prefab* asset = project->prefabs().loadPrefabAsset(prefab);
         if (!asset || !asset->registry || asset->root == NULL_ENTITY) return nullptr;
         return asset->registry->findComponent<ScriptComponent>(asset->root);
     }
@@ -185,7 +185,7 @@ namespace placementdetail {
     fs::path instancePrefab(Project* project, Scene* scene, Entity entity) {
         const PrefabComponent* component = scene->findComponent<PrefabComponent>(entity);
         if (!component) return {};
-        const fs::path resolved = project->resolvePrefabPath(component->guid, component->path);
+        const fs::path resolved = project->prefabs().resolvePrefabPath(component->guid, component->path);
         return relativeOf(project, resolved.empty() ? fs::path(component->path) : resolved);
     }
 
@@ -212,7 +212,7 @@ std::optional<PrefabPlacement> placementOf(Project* project, const fs::path& pre
     // R49: a variant without a block uses its base's, the nearest one that has one
     while (!current.empty() && seen.insert(current).second) {
         if (std::optional<PrefabPlacement> own = ownPlacementOf(project, current)) return own;
-        current = placementdetail::relativeOf(project, project->getPrefabFileBase(current));
+        current = placementdetail::relativeOf(project, project->prefabs().getPrefabFileBase(current));
     }
     return std::nullopt;
 }
@@ -220,7 +220,7 @@ std::optional<PrefabPlacement> placementOf(Project* project, const fs::path& pre
 bool setPlacement(Project* project, const fs::path& prefab, std::optional<PrefabPlacement> placement,
                   const std::string& stepName, std::string& error) {
     const fs::path relative = project ? placementdetail::relativeOf(project, prefab) : fs::path();
-    if (relative.empty() || !project->loadPrefabAsset(relative)) {
+    if (relative.empty() || !project->prefabs().loadPrefabAsset(relative)) {
         error = "the prefab " + relative.generic_string() + " could not be read";
         return false;
     }
@@ -257,7 +257,7 @@ PrefabPlacement defaultPlacement(const fs::path& prefab) {
 std::vector<fs::path> placeablePrefabs(Project* project) {
     std::vector<fs::path> out;
     if (!project) return out;
-    for (const fs::path& file : project->findPrefabFiles()) {
+    for (const fs::path& file : project->prefabs().findPrefabFiles()) {
         const fs::path relative = placementdetail::relativeOf(project, file);
         if (placementOf(project, relative)) out.push_back(relative);
     }
@@ -388,7 +388,7 @@ std::vector<ObjectValue> differingValues(Project* project, SceneProject* scenePr
     const ScriptComponent* own = scene->findComponent<ScriptComponent>(object);
     const fs::path prefab = placementdetail::instancePrefab(project, scene, object);
     if (!own || prefab.empty()) return out;
-    Prefab* asset = project->loadPrefabAsset(prefab);
+    Prefab* asset = project->prefabs().loadPrefabAsset(prefab);
     const ScriptComponent* source = asset && asset->registry && asset->root != NULL_ENTITY ? asset->registry->findComponent<ScriptComponent>(asset->root) : nullptr;
     const uint32_t instanceId = asset ? asset->getInstanceId(sceneProject->id, object) : 0;
     // a reference the prefab holds to one of its own GameObjects is that GameObject of the instance
@@ -443,7 +443,7 @@ std::vector<Entity> limitScope(Project* project, SceneProject* sceneProject, Ent
     if (!project || !sceneProject || !sceneProject->scene) return out;
     Scene* scene = sceneProject->scene;
     const fs::path relative = placementdetail::relativeOf(project, prefab);
-    const std::string guid = project->getPrefabGuid(relative);
+    const std::string guid = project->prefabs().getPrefabGuid(relative);
     // R51 (R66): the Level holding the layer, or none: the scene's objects outside every Level
     const Entity level = levels::levelOf(scene, layerOrGrid);
     for (Entity entity : sceneProject->entities) {
@@ -517,7 +517,7 @@ PlaceResult planPlace(Project* project, uint32_t sceneId, const PlaceRequest& re
                                    "give a project-relative .prefab path (list_prefabs lists them)");
             return result;
         }
-        if (!project->loadPrefabAsset(relative)) {
+        if (!project->prefabs().loadPrefabAsset(relative)) {
             result.error = placementdetail::problem("unknown_prefab", where + ".prefab", "the prefab \"" + relative.generic_string() + "\" could not be read",
                                    "fix the prefab file (get_load_report says what it lacks), or place another prefab");
             return result;
@@ -647,7 +647,7 @@ PlaceResult applyPlace(Project* project, uint32_t sceneId, const PlaceRequest& r
                 history->addCommandNoMerge(new EntityNameCmd(project, sceneId, entity, item.name));
             }
         } else {
-            Prefab* asset = project->loadPrefabAsset(relative);
+            Prefab* asset = project->prefabs().loadPrefabAsset(relative);
             const Vector3 keep = asset && asset->registry ? levels::localPositionOf(asset->registry.get(), asset->root) : Vector3(0.0f, 0.0f, 0.0f);
             auto* create = new ImportPrefabCmd(project, sceneId, relative, item.layer, true);
             create->setQuiet(true);

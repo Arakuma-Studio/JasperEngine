@@ -200,7 +200,7 @@ namespace jasperengine::editor {
             std::vector<Entity>* entities, Project* project, SceneProject* sceneProject,
             std::unordered_map<Entity, Entity>* entityRemap, std::vector<Entity>& allEntities);
         // A Missing Prefab root encoded as a plain GameObject gets back the instance keys it
-        // was loaded with (Project::getMissingPrefab), nothing otherwise
+        // was loaded with (ProjectPrefabs::getMissingPrefab), nothing otherwise
         static void encodeMissingPrefab(YAML::Node& entityNode, Entity entity, const Project* project, const SceneProject* sceneProject);
 
         static YAML::Node encodeScriptProperty(const ScriptProperty& prop);

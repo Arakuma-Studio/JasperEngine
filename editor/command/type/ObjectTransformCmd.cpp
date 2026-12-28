@@ -131,7 +131,7 @@ bool editor::ObjectTransformCmd::execute(){
             if (property.newRotation != property.oldRotation) changed.push_back("rotation");
             if (property.newScale != property.oldScale) changed.push_back("scale");
             if (!changed.empty()){
-                project->recordPrefabEdit(sceneId, entity, ComponentType::Transform, changed);
+                project->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::Transform, changed);
                 anyChanged = true;
             }
         }

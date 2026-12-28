@@ -23,6 +23,7 @@
 #include "subsystem/TransformPropagation.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectPrefabs.h"
 
 #include <gtest/gtest.h>
 
@@ -271,7 +272,7 @@ TEST_F(LevelEditTest, ALevelMadeAPrefabKeepsItsRectangleAndNeighbours) {
     fs::create_directories(dir.path() / "levels");
     ASSERT_TRUE(history->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, fs::path("levels") / "Room.prefab",
                                                                Stream::encodeEntity(b, scene, project.get(), sceneProject))));
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, b));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, b));
     updateWorldTransforms(*scene);
     EXPECT_EQ(levels::worldBox(scene, b), boxBefore);
     std::vector<levels::LevelNeighbourOf> neighbours = levels::neighboursOf(scene, a);
@@ -280,7 +281,7 @@ TEST_F(LevelEditTest, ALevelMadeAPrefabKeepsItsRectangleAndNeighbours) {
     EXPECT_EQ(neighbours[0].side, levels::LevelSide::East);
 
     // imported again from its file (what an Apply does to every instance)
-    ASSERT_TRUE(project->reimportPrefabInstance(sceneProject, b, YAML::Node()));
+    ASSERT_TRUE(project->prefabs().reimportPrefabInstance(sceneProject, b, YAML::Node()));
     updateWorldTransforms(*scene);
     EXPECT_EQ(levels::worldBox(scene, b), boxBefore);
     neighbours = levels::neighboursOf(scene, a);

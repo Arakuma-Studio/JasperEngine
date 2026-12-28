@@ -1227,12 +1227,12 @@ void editor::InspectorWindow::drawGameObjectHeader(SceneProject* sceneProject, c
             activeMixed = true;
         }
     }
-    const bool isPrefab = !project->findPrefabPathFor(sceneProject->id, entities[0]).empty();
+    const bool isPrefab = !project->prefabs().findPrefabPathFor(sceneProject->id, entities[0]).empty();
 
     // Unity: an overridden name, active state, tag or layer shows bold, with the blue bar
     auto stateOverridden = [&](uint8_t bit){
         for (Entity entity : entities){
-            if (project->getPrefabObjectOverrides(sceneProject->id, entity).state & bit){
+            if (project->prefabs().getPrefabObjectOverrides(sceneProject->id, entity).state & bit){
                 return true;
             }
         }
@@ -1519,7 +1519,7 @@ bool editor::InspectorWindow::drawComponentHeader(SceneProject* sceneProject, co
     bool prefabAdded = false;
     if (isPrefab){
         for (Entity entity : entities){
-            const Prefab::ObjectOverrides overrides = project->getPrefabObjectOverrides(sceneProject->id, entity);
+            const Prefab::ObjectOverrides overrides = project->prefabs().getPrefabObjectOverrides(sceneProject->id, entity);
             prefabOverridden = prefabOverridden || overrides.hasComponent(cpType);
             prefabAdded = prefabAdded || overrides.addedComponents.count(cpType) != 0;
         }
@@ -1683,7 +1683,7 @@ void editor::InspectorWindow::drawAudioSourceSlots(SceneProject* sceneProject, E
     for (Entity slot : AudioSourceSlots::getSlots(scene, owner)) {
         const std::vector<Entity> slotEntities = {slot};
         PrefabObjectRef ref;
-        const bool isPrefab = project->findPrefabObject(sceneProject->id, slot, ref);
+        const bool isPrefab = project->prefabs().findPrefabObject(sceneProject->id, slot, ref);
         ImGui::PushID("audio_source_slot");
         ImGui::PushID(static_cast<int>(slot));
         // (its rows are not in the Inspector layout: that names one component of a type)
@@ -6975,7 +6975,7 @@ void editor::InspectorWindow::show(){
     bool documentLocked = false;
     {
         std::filesystem::path document = sceneProject->filepath;
-        if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) document = stage->assetPath;
+        if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id)) document = stage->assetPath;
         if (!document.empty()) {
             if (document.is_relative()) document = project->getProjectPath() / document;
             documentLocked = drawVcsLockBanner({document});
@@ -7059,7 +7059,7 @@ void editor::InspectorWindow::show(){
         bool isPrefab = false;
         for (Entity entity : entities) {
             PrefabObjectRef ref;
-            if (project->findPrefabObject(sceneProject->id, entity, ref)) {
+            if (project->prefabs().findPrefabObject(sceneProject->id, entity, ref)) {
                 isPrefab = true;
                 break;
             }

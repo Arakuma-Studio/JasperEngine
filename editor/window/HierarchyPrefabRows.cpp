@@ -26,6 +26,7 @@
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -64,7 +65,7 @@ void editor::HierarchyWindow::markPrefabRows(TreeNode& root) {
             return it->second;
         }
         SceneInstanceSets& result = sets[sceneId];
-        for (const auto& [path, prefab] : project->getPrefabs(sceneId)) {
+        for (const auto& [path, prefab] : project->prefabs().getPrefabs(sceneId)) {
             auto sceneIt = prefab->instances.find(sceneId);
             if (sceneIt == prefab->instances.end()) {
                 continue;
@@ -135,7 +136,7 @@ void editor::HierarchyWindow::drawPrefabRowOverlay(const TreeNode& node, const I
             const SceneProject* sceneProject = project->getScene(getNodeSceneId(node));
             const PrefabComponent* component = sceneProject && sceneProject->scene ?
                 sceneProject->scene->findComponent<PrefabComponent>(node.id) : nullptr;
-            const std::filesystem::path base = component ? project->getPrefabFileBase(component->path) : std::filesystem::path();
+            const std::filesystem::path base = component ? project->prefabs().getPrefabFileBase(component->path) : std::filesystem::path();
             ImGui::SetTooltip("Prefab Variant instance%s%s", base.empty() ? "" : " (base: ", base.empty() ? "" : (base.stem().string() + ")").c_str());
         }
     }
@@ -202,7 +203,7 @@ void editor::HierarchyWindow::showPrefabRowArrow(const TreeNode& node) {
 bool editor::HierarchyWindow::isPrefabVariantAsset(const std::filesystem::path& path) const {
     // A Prefab Variant: its root is an instance of its base (PREFABS.md 19), read from the
     // loaded asset or, cached, from its file
-    return !path.empty() && !project->getPrefabFileBase(path).empty();
+    return !path.empty() && !project->prefabs().getPrefabFileBase(path).empty();
 }
 
 void editor::HierarchyWindow::requestCreateVariant(uint32_t sceneId, Entity root) {
@@ -210,7 +211,7 @@ void editor::HierarchyWindow::requestCreateVariant(uint32_t sceneId, Entity root
     // named after it; the instance becomes an instance of it
     SceneProject* sceneProject = project->getScene(sceneId);
     std::filesystem::path base;
-    if (!sceneProject || !sceneProject->scene || !project->findInstanceRootedAt(sceneProject, root, &base)) {
+    if (!sceneProject || !sceneProject->scene || !project->prefabs().findInstanceRootedAt(sceneProject, root, &base)) {
         return;
     }
     const std::filesystem::path path = CreatePrefabVariantAssetCmd::defaultPath(project, base);
@@ -225,7 +226,7 @@ void editor::HierarchyWindow::requestCreateVariant(uint32_t sceneId, Entity root
 
 void editor::HierarchyWindow::showMissingPrefabMenu(const TreeNode& node) {
     const uint32_t sceneId = getNodeSceneId(node);
-    const MissingPrefabInstance* missing = project->getMissingPrefab(sceneId, node.id);
+    const MissingPrefabInstance* missing = project->prefabs().getMissingPrefab(sceneId, node.id);
     const std::string path = missing ? missing->path : node.nestedPrefabFilepath.generic_string();
     const std::string guid = missing ? missing->guid : std::string();
 
@@ -247,7 +248,7 @@ void editor::HierarchyWindow::showMissingPrefabMenu(const TreeNode& node) {
     ImGui::SetItemTooltip("Shows the folder the prefab was in; a .prefab with this GUID put back anywhere relinks the instance");
 
     ImGui::Separator();
-    const bool canReplace = project->canReplacePrefab(sceneId, node.id);
+    const bool canReplace = project->prefabs().canReplacePrefab(sceneId, node.id);
     if (ImGui::MenuItem(ICON_FA_RIGHT_LEFT "  Replace...", nullptr, false, canReplace)) {
         requestReplacePrefab(sceneId, {node.id});
     }
@@ -259,7 +260,7 @@ void editor::HierarchyWindow::showMissingPrefabMenu(const TreeNode& node) {
     }
     std::vector<Entity> missingRoots;
     for (Entity entity : targets) {
-        if (project->canReplacePrefab(sceneId, entity) && project->isMissingPrefab(sceneId, entity)) {
+        if (project->prefabs().canReplacePrefab(sceneId, entity) && project->prefabs().isMissingPrefab(sceneId, entity)) {
             missingRoots.push_back(entity);
         }
     }
@@ -286,7 +287,7 @@ void editor::HierarchyWindow::showReplacePrefabPopup() {
         replaceRequest = ReplacePrefabRequest();
         replaceFilter[0] = '\0';
         replaceChoice.clear();
-        replaceCandidates = project->findPrefabFiles();
+        replaceCandidates = project->prefabs().findPrefabFiles();
         std::sort(replaceCandidates.begin(), replaceCandidates.end());
         ImGui::OpenPopup(POPUP);
     }
@@ -315,7 +316,7 @@ void editor::HierarchyWindow::showReplacePrefabPopup() {
         ImGui::Text("Replace the prefab of '%s'", sceneProject->scene->getEntityName(roots.front()).c_str());
         EditorModal::message("Replace the prefab of '" + sceneProject->scene->getEntityName(roots.front()) + "' (now " + current +
                              "): pick the new prefab in the list");
-        ImGui::TextDisabled("Now: %s%s", current.c_str(), project->isMissingPrefab(sceneProject->id, roots.front()) ? " (missing)" : "");
+        ImGui::TextDisabled("Now: %s%s", current.c_str(), project->prefabs().isMissingPrefab(sceneProject->id, roots.front()) ? " (missing)" : "");
     } else {
         ImGui::Text("Replace the prefab of %zu instances", roots.size());
         EditorModal::message("Replace the prefab of " + std::to_string(roots.size()) + " instances: pick the new prefab in the list");
@@ -421,7 +422,7 @@ bool editor::HierarchyWindow::handlePrefabReplaceDrop(const TreeNode& node) {
         return false;
     }
     const uint32_t sceneId = project->getSelectedSceneId();
-    if (getNodeSceneId(node) != sceneId || !project->canReplacePrefab(sceneId, node.id)) {
+    if (getNodeSceneId(node) != sceneId || !project->prefabs().canReplacePrefab(sceneId, node.id)) {
         return false;
     }
     const ImGuiPayload* payload = ImGui::GetDragDropPayload();

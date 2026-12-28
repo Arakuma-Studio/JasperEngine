@@ -200,7 +200,7 @@ std::string editor::Project::Impl::shaderListContext() const {
 
 void editor::Project::Impl::forgetPrefabsLoadedSince(const std::set<fs::path>& loadedBefore) {
     for (auto it = prefabAssets.begin(); it != prefabAssets.end();) {
-        if (!loadedBefore.count(it->first) && it->second.instances.empty() && !facade().isStandalonePrefab(it->first)) {
+        if (!loadedBefore.count(it->first) && it->second.instances.empty() && !facade().prefabs().isStandalonePrefab(it->first)) {
             it = prefabAssets.erase(it);
         } else {
             ++it;
@@ -213,7 +213,7 @@ void editor::Project::Impl::setClosedScenePrefabs(SceneProject& sceneProject, co
     for (const std::string& path : prefabs) {
         PrefabSceneInfo info;
         info.prefabPath = FileUtils::pathFromUtf8(path);
-        info.guid = facade().getPrefabGuid(info.prefabPath);
+        info.guid = facade().prefabs().getPrefabGuid(info.prefabPath);
         sceneProject.prefabs.push_back(std::move(info));
     }
 }

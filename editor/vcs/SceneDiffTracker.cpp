@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectPrefabs.h"
 
 #include <fstream>
 #include <sstream>
@@ -45,7 +46,7 @@ namespace {
 
     fs::path fileOf(Project& project, const SceneProject& sceneProject) {
         if (sceneProject.filepath.empty()) return {};
-        if (const PrefabStage* stage = project.getPrefabStage(sceneProject.id)) return project.getProjectPath() / stage->assetPath;
+        if (const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject.id)) return project.getProjectPath() / stage->assetPath;
         return sceneProject.filepath.is_relative() ? project.getProjectPath() / sceneProject.filepath : sceneProject.filepath;
     }
 

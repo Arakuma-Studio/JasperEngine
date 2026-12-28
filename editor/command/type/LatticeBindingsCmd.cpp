@@ -52,9 +52,9 @@ bool editor::LatticeBindingsCmd::execute(){
     modifier->warnedOverflow = false;
 
     if (addedComponent){
-        project->recordPrefabComponentAdded(sceneId, entity, ComponentType::LatticeModifierComponent);
+        project->prefabs().recordPrefabComponentAdded(sceneId, entity, ComponentType::LatticeModifierComponent);
     }else{
-        project->recordPrefabComponentEdit(sceneId, entity, ComponentType::LatticeModifierComponent, before);
+        project->prefabs().recordPrefabComponentEdit(sceneId, entity, ComponentType::LatticeModifierComponent, before);
     }
 
     sceneProject->isModified = true;

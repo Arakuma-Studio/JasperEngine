@@ -57,7 +57,7 @@ Out of scope:
   calls `Util::isPrefabFile`). The contract is in `editor/project/PREFABS.md` §3–5.
 - Prefab references are `{name, path, guid}` (`PrefabComponent::guid`, the scene `prefabs:`
   list, `project.yaml standalonePrefabs`), resolved by
-  `Project::resolvePrefabPath(guid, pathHint)` (`editor/project/ProjectPrefabPaths.cpp:32`).
+  `ProjectPrefabs::resolvePrefabPath(guid, pathHint)` (`editor/project/ProjectPrefabPaths.cpp:32`).
   An unknown GUID is Missing even when a file sits at the hint (Unity semantics). The refresh
   runs every 2 s from `App.cpp:2526` → `ProjectPrefabPaths.cpp:135`, and changes are applied
   in `applyAssetChanges` (`:159`).

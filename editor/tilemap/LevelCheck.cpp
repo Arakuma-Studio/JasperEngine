@@ -708,7 +708,7 @@ namespace levelcheckdetail {
         for (Entity entity : c.order) {
             const PrefabComponent* component = c.scene->findComponent<PrefabComponent>(entity);
             if (!component) continue;
-            fs::path prefab = c.project->resolvePrefabPath(component->guid, component->path);
+            fs::path prefab = c.project->prefabs().resolvePrefabPath(component->guid, component->path);
             if (prefab.empty()) prefab = component->path;
             if (prefab.is_absolute()) prefab = c.project->normalizeToProjectRelative(prefab);
             prefab = prefab.lexically_normal();
@@ -992,7 +992,7 @@ namespace levelcheckdetail {
                               " on the same spot (same components, values and children)";
             PrefabObjectRef prefab;
             const auto [target, referrer] = referrerOfSubtree(copy);
-            if (c.project->findPrefabObject(c.sceneProject->id, copy, prefab) && !prefab.isRoot) {
+            if (c.project->prefabs().findPrefabObject(c.sceneProject->id, copy, prefab) && !prefab.isRoot) {
                 finding.fix = "it is part of the prefab " + FileUtils::pathToGenericUtf8(prefab.path) +
                               ": open it (prefab_mode) and delete the copy there, once for every instance";
             } else if (referrer != NULL_ENTITY) {
@@ -1060,7 +1060,7 @@ namespace levelcheckdetail {
             finding.id = finding.rule + "/" + finding.kind + "/" + c.path(entity);
             finding.message = c.name(entity) + " has only a Transform, no children, and nothing references it";
             PrefabObjectRef prefab;
-            if (c.project->findPrefabObject(c.sceneProject->id, entity, prefab)) {
+            if (c.project->prefabs().findPrefabObject(c.sceneProject->id, entity, prefab)) {
                 finding.fix = "it is part of the prefab " + FileUtils::pathToGenericUtf8(prefab.path) + ": delete it there (prefab_mode), or keep it";
             } else {
                 finding.fix = "delete it, or keep it as a marker";

@@ -13,6 +13,7 @@
 #include "util/AssetDatabase.h"
 #include "asset/AssetIndex.h"
 #include "asset/DepEdge.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -158,7 +159,7 @@ postprofiles::PostProfileUsers jasperengine::editor::postprofiles::profileUsers(
         Scene* scene = sceneProject->scene;
         if (!scene) continue;
         if (!sceneProject->filepath.empty()) openFiles.insert(project.normalizeToProjectRelative(sceneProject->filepath).generic_string());
-        if (const PrefabStage* stage = project.getPrefabStage(sceneProject->id))
+        if (const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject->id))
             openFiles.insert(project.normalizeToProjectRelative(stage->assetPath).generic_string());
         if (!scene->isComponentRegistered<PostProcessingVolumeComponent>()) continue;
         auto volumes = scene->getComponentArray<PostProcessingVolumeComponent>();

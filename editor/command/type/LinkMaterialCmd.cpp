@@ -60,7 +60,7 @@ bool editor::LinkMaterialCmd::execute(){
         }
 
         // Unity: a prefab instance's material changed is an override of it
-        project->recordPrefabEdit(sceneId, entity, componentType, {propertyName});
+        project->prefabs().recordPrefabEdit(sceneId, entity, componentType, {propertyName});
     }
 
     // Link the new material file

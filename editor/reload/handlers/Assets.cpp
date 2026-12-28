@@ -14,6 +14,7 @@
 #include "Project.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -61,7 +62,7 @@ void reload::noteOpenDocuments(Context& ctx, const std::vector<fs::path>& files,
         }
         for (SceneProject* sceneProject : ctx.project.getScenesAndPrefabStages()) {
             // (a stage has no scene file: its asset's)
-            PrefabStage* stage = ctx.project.getPrefabStage(sceneProject->id);
+            PrefabStage* stage = ctx.project.prefabs().getPrefabStage(sceneProject->id);
             const fs::path& file = stage ? stage->assetPath : sceneProject->filepath;
             if (!sceneProject->scene || file.empty() || rel(ctx.project, file) != relative) continue;
             if (!stage && ctx.project.isSceneFileAsRead(*sceneProject)) {

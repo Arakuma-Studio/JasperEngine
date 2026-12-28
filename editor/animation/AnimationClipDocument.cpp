@@ -23,6 +23,7 @@
 #include "util/Util.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <cctype>
 #include <cstdlib>
@@ -196,7 +197,7 @@ namespace {
             site.sceneId = sceneProject->id;
             visitRegistry(sceneProject->scene, site);
         }
-        project->forEachPrefabAsset([&](const fs::path& path, Prefab& prefab){
+        project->prefabs().forEachPrefabAsset([&](const fs::path& path, Prefab& prefab){
             PlayerSite site;
             site.prefabAsset = true;
             site.prefabPath = path.generic_string();
@@ -319,7 +320,7 @@ namespace {
         for (const fs::path& path : changed){
             std::error_code ec;
             if (fs::is_regular_file(path, ec)){
-                project->importPrefabFiles(path);
+                project->prefabs().importPrefabFiles(path);
             }else{
                 // gone (an undone creation): the database forgets it, its references stay Missing
                 project->onAssetFilesChanged(project->getAssetDatabase().removeAssets(path));

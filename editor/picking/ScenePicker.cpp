@@ -115,7 +115,7 @@ Entity ScenePicker::pickRoot(uint32_t sceneId, Entity exact, const ScenePickRequ
     }
     Scene* scene = sceneProject->scene;
     // in Prefab Mode the prefab being edited is the whole stage, never a pick root
-    const PrefabStage* stage = project->getPrefabStage(sceneId);
+    const PrefabStage* stage = project->prefabs().getPrefabStage(sceneId);
     const Entity stageRoot = stage ? stage->root : NULL_ENTITY;
 
     // O(depth): every prefab instance root (nested ones outward) and model root above it,
@@ -123,7 +123,7 @@ Entity ScenePicker::pickRoot(uint32_t sceneId, Entity exact, const ScenePickRequ
     Entity root = exact;
     Entity entity = exact;
     for (size_t depth = 0; entity != NULL_ENTITY && depth < 4096; depth++){
-        if (entity != stageRoot && (project->isPrefabInstanceRoot(sceneId, entity) || scene->findComponent<ModelComponent>(entity))){
+        if (entity != stageRoot && (project->prefabs().isPrefabInstanceRoot(sceneId, entity) || scene->findComponent<ModelComponent>(entity))){
             root = entity;
         }
         const Transform* transform = scene->findComponent<Transform>(entity);
@@ -150,7 +150,7 @@ std::vector<Entity> ScenePicker::intermediateRoots(uint32_t sceneId, Entity root
     const Transform* transform = scene->findComponent<Transform>(exact);
     Entity entity = transform ? transform->parent : NULL_ENTITY;
     for (size_t depth = 0; entity != NULL_ENTITY && entity != root && depth < 4096; depth++){
-        if (project->isPrefabInstanceRoot(sceneId, entity)){
+        if (project->prefabs().isPrefabInstanceRoot(sceneId, entity)){
             roots.push_back(entity);
         }
         const Transform* parent = scene->findComponent<Transform>(entity);

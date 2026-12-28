@@ -19,6 +19,7 @@
 
 #include "LogCapture.h"
 #include "TempDir.h"
+#include "project/ProjectPrefabs.h"
 
 #include <gtest/gtest.h>
 #include <yaml-cpp/yaml.h>
@@ -502,7 +503,7 @@ TEST(StreamScene, PlainObjectsEncodedLaterGiveTheSameFilesOfEveryProject){
             // a plain GameObject with a child, below each prefab instance: its instance's block adds to its node
             std::vector<Entity> roots;
             for (const Entity entity : scene->entities){
-                if (project.isPrefabInstanceRoot(scene->id, entity)) roots.push_back(entity);
+                if (project.prefabs().isPrefabInstanceRoot(scene->id, entity)) roots.push_back(entity);
             }
             for (const Entity root : roots){
                 Entity parent = root;

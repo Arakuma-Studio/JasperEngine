@@ -74,6 +74,7 @@
 #include "render/RenderUtil.h"
 #include "window/EditorModal.h"
 #include "pixelart/ScreenTransition.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -1951,7 +1952,7 @@ void editor::GameWindow::drawContent(uint32_t sceneId) {
             // (a scene with a main camera that draws nothing, disabled or into a texture, needs no second one;
             // a prefab's stage would save it into the prefab)
             const bool offer = !running && sceneProject->playState == ScenePlayState::STOPPED && sceneProject->mainCamera == NULL_ENTITY &&
-                               !project->isPrefabStage(sceneId) && avail.x > button.x + pad.x * 2.0f &&
+                               !project->prefabs().isPrefabStage(sceneId) && avail.x > button.x + pad.x * 2.0f &&
                                avail.y > size.y + pad.y * 2.0f + (gap + button.y) * 2.0f;
             drawList->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + size.x + pad.x, at.y + size.y + pad.y),
                                     IM_COL32(20, 20, 20, 200), Theme::dpi(3.0f));

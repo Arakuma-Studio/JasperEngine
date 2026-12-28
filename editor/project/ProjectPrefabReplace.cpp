@@ -139,7 +139,7 @@ namespace {
     };
 
     std::filesystem::path resolvedPath(editor::Project* project, const PrefabComponent& component) {
-        return project->resolvePrefabPath(component.guid, component.path);
+        return project->prefabs().resolvePrefabPath(component.guid, component.path);
     }
 
     bool sameAsset(editor::Project* project, const PrefabComponent& a, const PrefabComponent& b) {
@@ -193,8 +193,8 @@ namespace {
             if (!base) {
                 break;
             }
-            path = project->resolvePrefabPath(base->guid, base->path);
-            level = path.empty() ? nullptr : project->loadPrefabAsset(path);
+            path = project->prefabs().resolvePrefabPath(base->guid, base->path);
+            level = path.empty() ? nullptr : project->prefabs().loadPrefabAsset(path);
         }
         return chain;
     }
@@ -502,7 +502,7 @@ namespace {
                 auto local = data->memberIds.find(nested.nestedRoot);
                 Entity nestedLocal = local != data->memberIds.end() ? local->second : NULL_ENTITY;
                 if (nestedLocal == NULL_ENTITY && ctx.memberIds) {
-                    auto ids = ctx.memberIds->find(editor::Project::prefabLevelKey(localRoot, k));
+                    auto ids = ctx.memberIds->find(editor::ProjectPrefabs::prefabLevelKey(localRoot, k));
                     if (ids != ctx.memberIds->end()) {
                         auto found = ids->second.find(nested.nestedRoot);
                         nestedLocal = found != ids->second.end() ? found->second : NULL_ENTITY;
@@ -512,8 +512,8 @@ namespace {
                 if (oldComponent && sameAsset(ctx.project, *oldComponent, newComponent)) {
                     carried = nested;
                 } else {
-                    const Prefab* oldNested = oldComponent ? ctx.project->loadPrefabAsset(resolvedPath(ctx.project, *oldComponent)) : nullptr;
-                    const Prefab* newNested = ctx.project->loadPrefabAsset(resolvedPath(ctx.project, newComponent));
+                    const Prefab* oldNested = oldComponent ? ctx.project->prefabs().loadPrefabAsset(resolvedPath(ctx.project, *oldComponent)) : nullptr;
+                    const Prefab* newNested = ctx.project->prefabs().loadPrefabAsset(resolvedPath(ctx.project, newComponent));
                     if (!newNested) {
                         ctx.drop("data of the nested prefab '" + oldName({k, nested.nestedRoot}) + "'" + where + ": its prefab cannot be read");
                         continue;
@@ -536,7 +536,7 @@ namespace {
                 }
             }
             if (ctx.memberIds && localRoot != NULL_ENTITY) {
-                auto it = ctx.memberIds->find(editor::Project::prefabLevelKey(localRoot, k));
+                auto it = ctx.memberIds->find(editor::ProjectPrefabs::prefabLevelKey(localRoot, k));
                 if (it != ctx.memberIds->end()) {
                     for (const auto& [registryEntity, local] : it->second) {
                         const ChainNode target = map({k, registryEntity});
@@ -549,10 +549,10 @@ namespace {
         }
         if (ctx.memberIds && localRoot != NULL_ENTITY) {
             for (size_t k = 0; k < std::max(oldChain.levels.size(), newCount); k++) {
-                ctx.memberIds->erase(editor::Project::prefabLevelKey(localRoot, k));
+                ctx.memberIds->erase(editor::ProjectPrefabs::prefabLevelKey(localRoot, k));
             }
             for (auto& [level, ids] : newMemberIds) {
-                (*ctx.memberIds)[editor::Project::prefabLevelKey(localRoot, level)] = std::move(ids);
+                (*ctx.memberIds)[editor::ProjectPrefabs::prefabLevelKey(localRoot, level)] = std::move(ids);
             }
         }
 
@@ -732,8 +732,8 @@ namespace {
             if (oldComponent && sameAsset(ctx.project, *oldComponent, newComponent)) {
                 carried = nested;
             } else {
-                const Prefab* oldNested = oldComponent ? ctx.project->loadPrefabAsset(resolvedPath(ctx.project, *oldComponent)) : nullptr;
-                const Prefab* newNested = ctx.project->loadPrefabAsset(resolvedPath(ctx.project, newComponent));
+                const Prefab* oldNested = oldComponent ? ctx.project->prefabs().loadPrefabAsset(resolvedPath(ctx.project, *oldComponent)) : nullptr;
+                const Prefab* newNested = ctx.project->prefabs().loadPrefabAsset(resolvedPath(ctx.project, newComponent));
                 if (!newNested) {
                     ctx.drop("data of the nested prefab '" + oldName(nested.nestedRoot) + "'" + where + ": its prefab cannot be read");
                     continue;
@@ -802,11 +802,11 @@ namespace {
 
 // ---- Replace Prefab ----
 
-bool editor::Project::canReplacePrefab(uint32_t sceneId, Entity entity) const {
-    if (isAnyScenePlaying() || entity == NULL_ENTITY) {
+bool editor::ProjectPrefabs::canReplacePrefab(uint32_t sceneId, Entity entity) const {
+    if (facade().isAnyScenePlaying() || entity == NULL_ENTITY) {
         return false;
     }
-    const SceneProject* sceneProject = getScene(sceneId);
+    const SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject || !sceneProject->scene || !sceneProject->scene->isEntityCreated(entity) ||
             !sceneProject->scene->findComponent<PrefabComponent>(entity)) {
         return false;
@@ -818,8 +818,8 @@ bool editor::Project::canReplacePrefab(uint32_t sceneId, Entity entity) const {
     return isMissingPrefab(sceneId, entity);
 }
 
-bool editor::Project::capturePrefabInstanceState(uint32_t sceneId, Entity root, YAML::Node& node, PrefabMemberIds& memberIds) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::capturePrefabInstanceState(uint32_t sceneId, Entity root, YAML::Node& node, PrefabMemberIds& memberIds) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject || !sceneProject->scene || !sceneProject->scene->isEntityCreated(root)) {
         return false;
     }
@@ -838,14 +838,14 @@ bool editor::Project::capturePrefabInstanceState(uint32_t sceneId, Entity root, 
     } else {
         return false;
     }
-    node = Stream::encodeEntity(root, scene, this, sceneProject);
+    node = Stream::encodeEntity(root, scene, &facade(), sceneProject);
     return node && node.IsMap();
 }
 
-bool editor::Project::buildReplacedPrefabNode(uint32_t sceneId, Entity root, const YAML::Node& node, const PrefabMemberIds& memberIds,
+bool editor::ProjectPrefabs::buildReplacedPrefabNode(uint32_t sceneId, Entity root, const YAML::Node& node, const PrefabMemberIds& memberIds,
         const std::filesystem::path& newPath, const PrefabReplaceSettings& settings,
         YAML::Node& outNode, PrefabMemberIds& outMemberIds, PrefabReplaceReport* report) {
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject || !sceneProject->scene || !node || !node.IsMap()) {
         return false;
     }
@@ -864,7 +864,7 @@ bool editor::Project::buildReplacedPrefabNode(uint32_t sceneId, Entity root, con
     const Prefab* oldPrefab = oldPath.empty() ? nullptr : loadPrefabAsset(oldPath);
 
     ReplaceContext ctx;
-    ctx.project = this;
+    ctx.project = &facade();
     ctx.settings = settings;
     ctx.report = report;
     outMemberIds = memberIds;
@@ -915,8 +915,8 @@ bool editor::Project::buildReplacedPrefabNode(uint32_t sceneId, Entity root, con
     return true;
 }
 
-bool editor::Project::rebuildPrefabInstance(uint32_t sceneId, Entity root, const YAML::Node& node, const PrefabMemberIds& memberIds) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::rebuildPrefabInstance(uint32_t sceneId, Entity root, const YAML::Node& node, const PrefabMemberIds& memberIds) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject || !sceneProject->scene || !node || !node.IsMap() || !sceneProject->scene->isEntityCreated(root)) {
         return false;
     }
@@ -986,12 +986,12 @@ bool editor::Project::rebuildPrefabInstance(uint32_t sceneId, Entity root, const
                 if (child["entity"] && scene->isEntityCreated(child["entity"].as<Entity>())) {
                     continue;
                 }
-                Stream::decodeEntity(child, scene, &sceneProject->entities, this, sceneProject, root, true, false, &entityRemap);
+                Stream::decodeEntity(child, scene, &sceneProject->entities, &facade(), sceneProject, root, true, false, &entityRemap);
             }
         }
     }
     if (!entityRemap.empty()) {
-        remapEntityProperties(scene, sceneProject->entities, entityRemap, false);
+        Project::remapEntityProperties(scene, sceneProject->entities, entityRemap, false);
     }
 
     ProjectUtils::sortEntitiesByTransformOrder(scene, sceneProject->entities);
@@ -1007,7 +1007,7 @@ bool editor::Project::rebuildPrefabInstance(uint32_t sceneId, Entity root, const
     }
     SelectionState keptSelection;
     keptSelection.entities = kept;
-    setSelection(sceneProject->id, keptSelection, SelectionCause::Forced);
+    facade().setSelection(sceneProject->id, keptSelection, SelectionCause::Forced);
     impl->updateScenePrefabs(sceneProject);
     sceneProject->needUpdateRender = true;
     sceneProject->structureVersion++;
@@ -1016,14 +1016,14 @@ bool editor::Project::rebuildPrefabInstance(uint32_t sceneId, Entity root, const
 
 // ---- Previews ----
 
-Entity editor::Project::instantiatePrefabPreview(Scene* scene, const std::filesystem::path& filepath) {
+Entity editor::ProjectPrefabs::instantiatePrefabPreview(Scene* scene, const std::filesystem::path& filepath) {
     if (!scene || filepath.empty()) {
         return NULL_ENTITY;
     }
     // A scene of the import's own: an id no loaded scene has, forgotten right after, so no
     // instance list, selection or Hierarchy ever sees it
     SceneProject preview;
-    preview.id = allocateSceneId();
+    preview.id = facade().allocateSceneId();
     preview.name = "Prefab preview";
     preview.scene = scene;
     preview.sceneType = SceneType::SCENE_3D;
@@ -1064,7 +1064,7 @@ Entity editor::Project::instantiatePrefabPreview(Scene* scene, const std::filesy
     return root;
 }
 
-std::vector<std::filesystem::path> editor::Project::getPrefabDependencies(const std::filesystem::path& filepath) {
+std::vector<std::filesystem::path> editor::ProjectPrefabs::getPrefabDependencies(const std::filesystem::path& filepath) {
     std::vector<std::filesystem::path> result;
     std::vector<std::filesystem::path> pending = {filepath};
     while (!pending.empty() && result.size() < 256) {
@@ -1108,7 +1108,7 @@ size_t editor::PrefabUsage::totalMissing() const {
     return total;
 }
 
-std::map<std::string, editor::PrefabUsage> editor::Project::collectPrefabUsage() {
+std::map<std::string, editor::PrefabUsage> editor::ProjectPrefabs::collectPrefabUsage() {
     std::map<std::string, PrefabUsage> usage;
 
     auto keyFor = [](const std::string& guid, const std::filesystem::path& path) {
@@ -1279,7 +1279,7 @@ std::map<std::string, editor::PrefabUsage> editor::Project::collectPrefabUsage()
             continue;
         }
         if (file.is_relative()) {
-            file = getProjectPath() / file;
+            file = facade().getProjectPath() / file;
         }
         std::error_code ec;
         if (!std::filesystem::is_regular_file(file, ec)) {
@@ -1352,6 +1352,6 @@ Entity editor::Project::findObjectByRayIgnoring(uint32_t sceneId, float x, float
     return impl->findBestEntityByRay(pickable, sceneProject->scene, ray, sceneProject->scene, sceneProject->sceneType, distance, index);
 }
 
-void editor::Project::refreshScenePrefabList(uint32_t sceneId) {
-    impl->updateScenePrefabs(getScene(sceneId));
+void editor::ProjectPrefabs::refreshScenePrefabList(uint32_t sceneId) {
+    impl->updateScenePrefabs(facade().getScene(sceneId));
 }

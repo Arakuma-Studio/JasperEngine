@@ -461,7 +461,7 @@ bool editor::cook::SceneCooker::cookPrefabs(Project* project, std::vector<editor
     // names a prefab as the base game does
     bool defaultSky = false;
     project->impl->loadBuildPrefabs();
-    std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked = project->bakePrefabsForExport();
+    std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked = project->prefabs().bakePrefabsForExport();
     const std::vector<PrefabSceneInfo> all = project->impl->collectAllPrefabs();
     for (size_t i = 0; i < all.size(); i++) {
         if (prefabGuids && !prefabGuids->count(all[i].guid)) continue;

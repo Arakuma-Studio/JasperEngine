@@ -203,19 +203,19 @@ namespace {
         }
 
         std::set<std::string> overridden(Entity entity) {
-            return project->getOverriddenProperties(sceneId, entity, SCRIPT);
+            return project->prefabs().getOverriddenProperties(sceneId, entity, SCRIPT);
         }
 
         // a prefab edit (what a Prefab Mode save does): the asset's root changed, its instances refreshed
         void editPrefab(const fs::path& path, const std::function<void(ScriptComponent&)>& edit) {
-            Prefab* asset = project->getPrefab(path);
+            Prefab* asset = project->prefabs().getPrefab(path);
             ASSERT_NE(asset, nullptr);
             edit(asset->registry->getComponent<ScriptComponent>(asset->root));
-            project->refreshPrefabInstances(path);
+            project->prefabs().refreshPrefabInstances(path);
         }
 
         ScriptComponent& prefabScripts(const fs::path& path) {
-            Prefab* asset = project->getPrefab(path);
+            Prefab* asset = project->prefabs().getPrefab(path);
             EXPECT_NE(asset, nullptr);
             return asset->registry->getComponent<ScriptComponent>(asset->root);
         }
@@ -256,7 +256,7 @@ namespace {
 TEST_F(PrefabScriptOverride, OnePropertyOverrideLeavesTheOthersFollowingThePrefab) {
     Entity hero = addScripted("Hero", {"mover.lua"});
     createPrefab(hero, MOVER);
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, hero));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, hero));
 
     setFloat(hero, "scripts[0].speed", 5.0f);
     EXPECT_EQ(overridden(hero), (std::set<std::string>{"scripts[mover].speed"}));
@@ -354,12 +354,12 @@ TEST_F(PrefabScriptOverride, RevertAndApplyOnePropertyAtATime) {
     EXPECT_EQ(overridden(hero), (std::set<std::string>{"scripts[mover].jump", "scripts[mover].speed"}));
 
     // the index name (an older row, an agent's selector) reverts the class-named override
-    ASSERT_TRUE(project->revertPropertyOverride(sceneId, hero, SCRIPT, {"scripts[0].speed"}));
+    ASSERT_TRUE(project->prefabs().revertPropertyOverride(sceneId, hero, SCRIPT, {"scripts[0].speed"}));
     EXPECT_FLOAT_EQ(floatOf(hero, "mover", "speed"), 1.0f) << "the prefab's value back";
     EXPECT_EQ(overridden(hero), (std::set<std::string>{"scripts[mover].jump"})) << "the other override stays";
     EXPECT_FLOAT_EQ(floatOf(hero, "mover", "jump"), 7.0f);
 
-    ASSERT_TRUE(project->applyPropertyOverride(sceneId, hero, SCRIPT, {"scripts[mover].jump"}));
+    ASSERT_TRUE(project->prefabs().applyPropertyOverride(sceneId, hero, SCRIPT, {"scripts[mover].jump"}));
     EXPECT_FLOAT_EQ(findProp(prefabScripts(MOVER), "mover", "jump")->valueRef<float>(), 7.0f) << "the value went into the prefab";
     EXPECT_FLOAT_EQ(findProp(prefabScripts(MOVER), "mover", "speed")->valueRef<float>(), 1.0f) << "and nothing else";
     EXPECT_TRUE(overridden(hero).empty());
@@ -396,7 +396,7 @@ TEST_F(PrefabScriptOverride, AReferenceOutsideTheInstanceOverridesThatPropertyOn
     const Entity hero = addScripted("Hero", {"mover.lua"});
     findProp(scene()->getComponent<ScriptComponent>(hero), "mover", "target")->valueRef<EntityReference>() = EntityReference{outside, 0};
     createPrefab(hero, MOVER);
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, hero));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, hero));
     EXPECT_EQ(overridden(hero), (std::set<std::string>{"scripts[mover].target"}));
     EXPECT_EQ(findProp(prefabScripts(MOVER), "mover", "target")->valueRef<EntityReference>().entity, NULL_ENTITY) << "the asset cannot hold it";
 
@@ -408,9 +408,9 @@ TEST_F(PrefabScriptOverride, AReferenceOutsideTheInstanceOverridesThatPropertyOn
 
     setFloat(hero, "scripts[0].speed", 5.0f);
     std::string reason;
-    EXPECT_TRUE(project->canApplyPrefabOverride(sceneId, hero, SCRIPT, {"scripts[mover].speed"}, {}, &reason)) << reason;
-    EXPECT_FALSE(project->canApplyPrefabOverride(sceneId, hero, SCRIPT, {"scripts[mover].target"}, {}, &reason));
-    ASSERT_TRUE(project->applyPropertyOverride(sceneId, hero, SCRIPT, {"scripts[mover].speed"}));
+    EXPECT_TRUE(project->prefabs().canApplyPrefabOverride(sceneId, hero, SCRIPT, {"scripts[mover].speed"}, {}, &reason)) << reason;
+    EXPECT_FALSE(project->prefabs().canApplyPrefabOverride(sceneId, hero, SCRIPT, {"scripts[mover].target"}, {}, &reason));
+    ASSERT_TRUE(project->prefabs().applyPropertyOverride(sceneId, hero, SCRIPT, {"scripts[mover].speed"}));
     EXPECT_FLOAT_EQ(findProp(prefabScripts(MOVER), "mover", "speed")->valueRef<float>(), 5.0f);
     EXPECT_EQ(overridden(hero), (std::set<std::string>{"scripts[mover].target"}));
 }
@@ -424,8 +424,8 @@ TEST_F(PrefabScriptOverride, NestedInstanceOverridesOneProperty) {
     const Entity inner = addScripted("Wheel", {"mover.lua"}, holder);
     createPrefab(inner, INNER);
     createPrefab(holder, OUTER);
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, holder));
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, inner));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, holder));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, inner));
 
     setFloat(inner, "scripts[0].speed", 5.0f);
     EXPECT_EQ(overridden(inner), (std::set<std::string>{"scripts[mover].speed"}));
@@ -433,7 +433,7 @@ TEST_F(PrefabScriptOverride, NestedInstanceOverridesOneProperty) {
     EXPECT_FLOAT_EQ(floatOf(inner, "mover", "jump"), 9.0f);
     EXPECT_FLOAT_EQ(floatOf(inner, "mover", "speed"), 5.0f);
 
-    ASSERT_TRUE(project->applyPropertyOverride(sceneId, inner, SCRIPT, {"scripts[mover].speed"}, OUTER));
+    ASSERT_TRUE(project->prefabs().applyPropertyOverride(sceneId, inner, SCRIPT, {"scripts[mover].speed"}, OUTER));
     EXPECT_TRUE(overridden(inner).empty());
     const Entity second = instantiate(OUTER);
     const Entity secondWheel = scriptedChildOf(second);
@@ -453,11 +453,11 @@ TEST_F(PrefabScriptOverride, AVariantOverridesOneScriptPropertyOfItsBase) {
     const char* VARIANT = "prefabs/Mover Variant.prefab";
     const Entity hero = addScripted("Hero", {"mover.lua"});
     createPrefab(hero, MOVER);
-    ASSERT_TRUE(project->createPrefabVariantAsset(MOVER, VARIANT));
+    ASSERT_TRUE(project->prefabs().createPrefabVariantAsset(MOVER, VARIANT));
     const Entity fast = instantiate(VARIANT);
     ASSERT_NE(fast, NULL_ENTITY);
     setFloat(fast, "scripts[0].speed", 7.0f);
-    ASSERT_TRUE(project->applyPropertyOverride(sceneId, fast, SCRIPT, {"scripts[mover].speed"}, VARIANT));
+    ASSERT_TRUE(project->prefabs().applyPropertyOverride(sceneId, fast, SCRIPT, {"scripts[mover].speed"}, VARIANT));
     EXPECT_TRUE(overridden(fast).empty());
 
     editPrefab(MOVER, [](ScriptComponent& sc) {
@@ -470,15 +470,15 @@ TEST_F(PrefabScriptOverride, AVariantOverridesOneScriptPropertyOfItsBase) {
 
     // Prefab Mode of the variant: its root is an instance of the base, an edit there is the
     // variant's override, saved in the class form
-    ASSERT_TRUE(project->openPrefabStage(VARIANT));
-    PrefabStage* stage = project->getActivePrefabStage();
+    ASSERT_TRUE(project->prefabs().openPrefabStage(VARIANT));
+    PrefabStage* stage = project->prefabs().getActivePrefabStage();
     ASSERT_NE(stage, nullptr);
     const uint32_t stageId = stage->sceneProject.id;
     ASSERT_TRUE(CommandHandle::get(stageId)->addCommandNoMerge(new PropertyCmd<float>(project.get(), stageId, stage->root, SCRIPT,
         "scripts[0].jump", 3.0f)));
-    EXPECT_EQ(project->getOverriddenProperties(stageId, stage->root, SCRIPT), (std::set<std::string>{"scripts[mover].jump", "scripts[mover].speed"}));
-    ASSERT_TRUE(project->savePrefabStage(stageId));
-    project->closePrefabStages(0, nullptr, 2);
+    EXPECT_EQ(project->prefabs().getOverriddenProperties(stageId, stage->root, SCRIPT), (std::set<std::string>{"scripts[mover].jump", "scripts[mover].speed"}));
+    ASSERT_TRUE(project->prefabs().savePrefabStage(stageId));
+    project->prefabs().closePrefabStages(0, nullptr, 2);
     const std::string text = readBytes(root / VARIANT);
     EXPECT_NE(text.find("scripts[mover].jump"), std::string::npos) << text;
     EXPECT_FLOAT_EQ(floatOf(fast, "mover", "jump"), 3.0f) << "the variant's instance follows its saved stage";
@@ -501,9 +501,9 @@ TEST_F(PrefabScriptOverride, OlderOverridesLoadBehaveAndSaveUnchanged) {
     for (Entity entity : {whole, list, index}) {
         findProp(scene()->getComponent<ScriptComponent>(entity), "mover", "speed")->valueRef<float>() = 5.0f;
     }
-    ASSERT_TRUE(project->recordPropertyOverride(sceneId, whole, SCRIPT, {PrefabObjectOverrides::WHOLE_COMPONENT}));
-    ASSERT_TRUE(project->recordPropertyOverride(sceneId, list, SCRIPT, {"scripts"}));
-    ASSERT_TRUE(project->recordPropertyOverride(sceneId, index, SCRIPT, {"scripts[0].speed"}));
+    ASSERT_TRUE(project->prefabs().recordPropertyOverride(sceneId, whole, SCRIPT, {PrefabObjectOverrides::WHOLE_COMPONENT}));
+    ASSERT_TRUE(project->prefabs().recordPropertyOverride(sceneId, list, SCRIPT, {"scripts"}));
+    ASSERT_TRUE(project->prefabs().recordPropertyOverride(sceneId, index, SCRIPT, {"scripts[0].speed"}));
     std::string error;
     ASSERT_TRUE(project->saveSceneNow(sceneId, "scenes/Old.scene", &error)) << error;
     const std::string written = readBytes(root / "scenes/Old.scene");

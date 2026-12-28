@@ -58,7 +58,7 @@ bool editor::UnlinkMaterialCmd::execute(){
                 *overrideMask |= propertyFields;
             }
 
-            project->recordPrefabEdit(sceneId, entity, componentType, {propertyName});
+            project->prefabs().recordPrefabEdit(sceneId, entity, componentType, {propertyName});
         }
     }
 

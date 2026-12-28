@@ -3,6 +3,7 @@
 
 #include "PrefabOverrideCmd.h"
 #include "pose/PoseEditSession.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -29,7 +30,7 @@ bool editor::PrefabOverrideCmd::execute(){
     // pose; a revert's value is not written back over by the preview's stop (clips 9.R7)
     PoseEditSession::suspendActiveFor(sceneId, {entity});
     if (isApply()){
-        if (!project->canApplyPrefabOverrides()){
+        if (!project->prefabs().canApplyPrefabOverrides()){
             return false;
         }
         if (!target.empty()){
@@ -37,7 +38,7 @@ bool editor::PrefabOverrideCmd::execute(){
         }else{
             // the owning prefab (what an empty target means to the primitives)
             PrefabObjectRef ref;
-            if (!project->findPrefabObject(sceneId, entity, ref)){
+            if (!project->prefabs().findPrefabObject(sceneId, entity, ref)){
                 return false;
             }
             targets.push_back(ref.path);
@@ -47,28 +48,28 @@ bool editor::PrefabOverrideCmd::execute(){
         return false;
     }
     writtenTargets = targets;
-    before = project->capturePrefabUndoState(sceneId, entity, targets);
+    before = project->prefabs().capturePrefabUndoState(sceneId, entity, targets);
 
     switch (operation){
-        case Operation::RecordProperty: return project->recordPropertyOverride(sceneId, entity, componentType, properties);
-        case Operation::RevertProperty: return project->revertPropertyOverride(sceneId, entity, componentType, properties);
-        case Operation::ApplyProperty: return project->applyPropertyOverride(sceneId, entity, componentType, properties, target);
-        case Operation::RecordState: return project->recordStateOverride(sceneId, entity, stateBits);
-        case Operation::RevertState: return project->revertStateOverride(sceneId, entity, stateBits);
-        case Operation::ApplyState: return project->applyStateOverride(sceneId, entity, stateBits, target);
-        case Operation::RecordAddedComponent: return project->recordAddedComponent(sceneId, entity, componentType);
-        case Operation::RevertAddedComponent: return project->revertAddedComponent(sceneId, entity, componentType);
-        case Operation::ApplyAddedComponent: return project->applyAddedComponent(sceneId, entity, componentType, target);
-        case Operation::RecordRemovedComponent: return project->recordRemovedComponent(sceneId, entity, componentType);
-        case Operation::RevertRemovedComponent: return project->revertRemovedComponent(sceneId, entity, componentType);
-        case Operation::ApplyRemovedComponent: return project->applyRemovedComponent(sceneId, entity, componentType, target);
+        case Operation::RecordProperty: return project->prefabs().recordPropertyOverride(sceneId, entity, componentType, properties);
+        case Operation::RevertProperty: return project->prefabs().revertPropertyOverride(sceneId, entity, componentType, properties);
+        case Operation::ApplyProperty: return project->prefabs().applyPropertyOverride(sceneId, entity, componentType, properties, target);
+        case Operation::RecordState: return project->prefabs().recordStateOverride(sceneId, entity, stateBits);
+        case Operation::RevertState: return project->prefabs().revertStateOverride(sceneId, entity, stateBits);
+        case Operation::ApplyState: return project->prefabs().applyStateOverride(sceneId, entity, stateBits, target);
+        case Operation::RecordAddedComponent: return project->prefabs().recordAddedComponent(sceneId, entity, componentType);
+        case Operation::RevertAddedComponent: return project->prefabs().revertAddedComponent(sceneId, entity, componentType);
+        case Operation::ApplyAddedComponent: return project->prefabs().applyAddedComponent(sceneId, entity, componentType, target);
+        case Operation::RecordRemovedComponent: return project->prefabs().recordRemovedComponent(sceneId, entity, componentType);
+        case Operation::RevertRemovedComponent: return project->prefabs().revertRemovedComponent(sceneId, entity, componentType);
+        case Operation::ApplyRemovedComponent: return project->prefabs().applyRemovedComponent(sceneId, entity, componentType, target);
     }
     return false;
 }
 
 void editor::PrefabOverrideCmd::undo(){
     PoseEditSession::suspendActiveFor(sceneId, {entity});
-    project->restorePrefabUndoState(before);
+    project->prefabs().restorePrefabUndoState(before);
 }
 
 std::string editor::PrefabOverrideCmd::describe() const{

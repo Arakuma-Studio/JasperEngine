@@ -260,7 +260,7 @@ std::vector<size_t> editor::DeleteEntityCmd::prepareDeleteSet(){
             if (const PrefabComponent* component = scene->findComponent<PrefabComponent>(entity);
                 component && !component->path.empty()) {
                 // every level rooted here (an instance of a variant roots its bases' too)
-                for (const PrefabInstanceLevel& level : project->getInstanceLevels(project->getScene(sceneId), entity)) {
+                for (const PrefabInstanceLevel& level : project->prefabs().getInstanceLevels(project->getScene(sceneId), entity)) {
                     for (const Prefab::EntityMember& member : level.instance->members) {
                         addEntity(member.localEntity, root);
                     }
@@ -396,7 +396,7 @@ std::vector<size_t> editor::DeleteEntityCmd::prepareDeleteSet(){
             }) != prefabInstanceSnapshots.end()) {
             return;
         }
-        const Prefab* prefab = project->getPrefab(path);
+        const Prefab* prefab = project->prefabs().getPrefab(path);
         const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root) : nullptr;
         if (instance && instance->rootEntity == root) {
             prefabInstanceSnapshots.push_back({path, root, instance->members});
@@ -405,7 +405,7 @@ std::vector<size_t> editor::DeleteEntityCmd::prepareDeleteSet(){
 
     for (Entity entity : coverage.allEntities) {
         if (scene->findComponent<PrefabComponent>(entity)) {
-            for (const PrefabInstanceLevel& level : project->getInstanceLevels(project->getScene(sceneId), entity)) {
+            for (const PrefabInstanceLevel& level : project->prefabs().getInstanceLevels(project->getScene(sceneId), entity)) {
                 rememberPrefabInstance(level.path, entity);
             }
         }
@@ -482,12 +482,12 @@ void editor::DeleteEntityCmd::snapshotEntities(){
             continue;
         }
 
-        if (const PrefabInstanceLevel level = project->findUnusedParentLevel(sceneProject, entityData.entity); level.instance) {
+        if (const PrefabInstanceLevel level = project->prefabs().findUnusedParentLevel(sceneProject, entityData.entity); level.instance) {
             entityData.unusedParent = level.instance->unusedParents.at(entityData.entity);
             entityData.unusedParentPrefab = level.path;
         }
-        entityData.prefabPath = project->findPrefabPathFor(sceneId, entityData.entity);
-        Prefab* prefab = project->getPrefab(entityData.prefabPath);
+        entityData.prefabPath = project->prefabs().findPrefabPathFor(sceneId, entityData.entity);
+        Prefab* prefab = project->prefabs().getPrefab(entityData.prefabPath);
 
         if (prefab) {
             entityData.isPrefabRoot = entityData.entity == prefab->getRootEntity(sceneId, entityData.entity);
@@ -574,7 +574,7 @@ bool editor::DeleteEntityCmd::execute(){
 
     // Prefab Mode: a prefab has its root (Unity refuses to delete it there)
     for (Entity requested : requestedEntities) {
-        if (project->isPrefabStageRoot(sceneId, requested)) {
+        if (project->prefabs().isPrefabStageRoot(sceneId, requested)) {
             Out::warning("The root GameObject of a prefab cannot be deleted in Prefab Mode");
             return false;
         }
@@ -770,7 +770,7 @@ bool editor::DeleteEntityCmd::execute(){
             continue;
         }
 
-        Prefab* prefab = project->getPrefab(entityData.prefabPath);
+        Prefab* prefab = project->prefabs().getPrefab(entityData.prefabPath);
 
         if (prefab) {
             if (entityData.isPrefabRoot) {
@@ -781,18 +781,18 @@ bool editor::DeleteEntityCmd::execute(){
                         memberEntities.push_back(member.localEntity);
                     }
                 }
-                project->unimportPrefab(sceneId, entityData.prefabPath, entityData.entity, memberEntities, false);
+                project->prefabs().unimportPrefab(sceneId, entityData.prefabPath, entityData.entity, memberEntities, false);
                 reconcilePending = true;
             } else if (prefabMemberDelete == PrefabMemberDelete::RemoveFromInstance) {
                 // Unity's removed GameObject: this instance only, the Prefab keeps it
                 reconcile();
-                entityData.removedFromInstance = project->removePrefabBranch(sceneId, entityData.entity, true);
+                entityData.removedFromInstance = project->prefabs().removePrefabBranch(sceneId, entityData.entity, true);
             } else {
                 reconcile();
                 if (!entityData.hasTransform) {
                     entityData.parent = prefab->getRootEntity(sceneId, entityData.entity);
                 }
-                entityData.recoveryPrefabData = project->removeEntityFromPrefab(sceneId, entityData.entity, true);
+                entityData.recoveryPrefabData = project->prefabs().removeEntityFromPrefab(sceneId, entityData.entity, true);
             }
         } else {
             std::vector<Entity> allEntities;
@@ -807,7 +807,7 @@ bool editor::DeleteEntityCmd::execute(){
                     continue;
                 }
                 fs::path nestedPath = component->path;
-                Prefab* nestedPrefab = project->getPrefab(nestedPath);
+                Prefab* nestedPrefab = project->prefabs().getPrefab(nestedPath);
                 const Prefab::Instance* instance = nestedPrefab ? nestedPrefab->getInstance(sceneId, nestedRoot) : nullptr;
                 if (!instance || instance->rootEntity != nestedRoot) {
                     continue;
@@ -817,7 +817,7 @@ bool editor::DeleteEntityCmd::execute(){
                 for (const Prefab::EntityMember& member : instance->members) {
                     members.push_back(member.localEntity);
                 }
-                project->unimportPrefab(sceneId, nestedPath, nestedRoot, members, false);
+                project->prefabs().unimportPrefab(sceneId, nestedPath, nestedRoot, members, false);
                 reconcilePending = true;
             }
 
@@ -972,7 +972,7 @@ void editor::DeleteEntityCmd::undo(){
 
         if (entityData.removedFromInstance.valid()) {
             sortTracked();
-            if (!project->restorePrefabBranch(sceneId, entityData.removedFromInstance, &entityRemap, &restoredEntities)) {
+            if (!project->prefabs().restorePrefabBranch(sceneId, entityData.removedFromInstance, &entityRemap, &restoredEntities)) {
                 Out::error("Could not restore removed prefab GameObject %u in scene %u", entityData.entity, sceneId);
             }
         } else if (entityData.recoveryPrefabData.size() == 0){
@@ -1026,7 +1026,7 @@ void editor::DeleteEntityCmd::undo(){
                 }
                 // the instance can have been made again since, without it
                 if (entityData.unusedParent) {
-                    for (const PrefabInstanceLevel& level : project->getInstanceLevels(sceneProject, restoredParent)) {
+                    for (const PrefabInstanceLevel& level : project->prefabs().getInstanceLevels(sceneProject, restoredParent)) {
                         if (level.path == entityData.unusedParentPrefab && level.prefab->registry &&
                             !level.prefab->registry->isEntityCreated(entityData.unusedParent->parentRegistryEntity)) {
                             level.instance->unusedParents[entityData.entity] = *entityData.unusedParent;
@@ -1044,7 +1044,7 @@ void editor::DeleteEntityCmd::undo(){
         }else{
 
             sortTracked();
-            if (!project->addEntityToPrefab(sceneId, entityData.recoveryPrefabData, restoredParent,
+            if (!project->prefabs().addEntityToPrefab(sceneId, entityData.recoveryPrefabData, restoredParent,
                 true, &entityRemap, &restoredEntities)) {
                 Out::error("Could not restore deleted prefab entity %u in scene %u; undo stopped before remapping",
                     entityData.entity, sceneId);
@@ -1069,7 +1069,7 @@ void editor::DeleteEntityCmd::undo(){
             root = rootRemap->second;
         }
 
-        const Prefab* prefab = project->getPrefab(saved.path);
+        const Prefab* prefab = project->prefabs().getPrefab(saved.path);
         const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root) : nullptr;
         if (!instance || instance->rootEntity != root) {
             continue;

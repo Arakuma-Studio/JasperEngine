@@ -224,12 +224,12 @@ namespace {
 
         // Part's Shape as it is in memory
         Material& shape() {
-            Prefab* part = project->loadPrefabAsset(PART);
+            Prefab* part = project->prefabs().loadPrefabAsset(PART);
             return part->registry->getComponent<MeshComponent>(1002).submeshes[0].material;
         }
         void alphaTest() {
             shape().alphaMode = MaterialAlphaMode::MASK;
-            project->loadPrefabAsset(PART)->isModified = true;
+            project->prefabs().loadPrefabAsset(PART)->isModified = true;
         }
     };
 
@@ -265,18 +265,18 @@ TEST_F(ShaderKeyPreviews, EachChangeOfWhatTheyAreMadeFromGivesTheListAFreshSaveD
              beforeEdit = PrefabUndoState();
              PrefabUndoState::Asset part;
              part.path = PART;
-             part.node = project->encodePrefabNode(PART);
-             part.savedAt = project->getPrefab(PART)->savedAt;
+             part.node = project->prefabs().encodePrefabNode(PART);
+             part.savedAt = project->prefabs().getPrefab(PART)->savedAt;
              beforeEdit.assets.push_back(part);
              alphaTest();
          },
-         [&]() { project->restorePrefabUndoState(beforeEdit); }, true},
+         [&]() { project->prefabs().restorePrefabUndoState(beforeEdit); }, true},
         // (a texture's: whether a mesh has one decides none of these variants)
         {"memory: a cleared reference of a nested prefab undone",
          [&]() {
              (void)shape();
              std::vector<AssetRefTarget> targets;
-             AssetRefSchema::forEachAssetRef(*project->getPrefab(PART)->registry, [&](AssetRef& ref, const AssetRefSite& site) {
+             AssetRefSchema::forEachAssetRef(*project->prefabs().getPrefab(PART)->registry, [&](AssetRef& ref, const AssetRefSite& site) {
                  if (ref.path == "paint.png") targets.push_back({PART, site.locator(""), site.ordinal});
              });
              ASSERT_EQ(targets.size(), 1u);
@@ -350,7 +350,7 @@ TEST_F(ShaderKeyPreviews, WhatTheyAreNotMadeFromLeavesThem) {
     settle();
     (void)savedKeys();
     EXPECT_TRUE(kit() == made) << "a C++ source";
-    ASSERT_NE(project->loadPrefabAsset(PART), nullptr);
+    ASSERT_NE(project->prefabs().loadPrefabAsset(PART), nullptr);
     settle();
     (void)savedKeys();
     EXPECT_TRUE(kit() == made) << "a nested prefab loaded as its file has it";

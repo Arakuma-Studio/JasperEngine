@@ -17,6 +17,7 @@
 
 #include "imgui.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -270,7 +271,7 @@ void VcsCommitWindow::drawMessage(size_t checkedCount) {
         const fs::path file = service.toAbsolute(row.key);
         for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
             fs::path document = sceneProject->filepath;
-            if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) document = stage->assetPath;
+            if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id)) document = stage->assetPath;
             if (document.empty()) continue;
             if (document.is_relative()) document = project->getProjectPath() / document;
             if (sceneProject->isModified && document.lexically_normal() == file.lexically_normal()) dirtyDocuments.push_back(sceneProject->id);
@@ -334,13 +335,13 @@ void VcsCommitWindow::commit(bool saveFirst) {
             const fs::path file = service.toAbsolute(row.key);
             for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
                 fs::path document = sceneProject->filepath;
-                const bool stage = project->getPrefabStage(sceneProject->id) != nullptr;
-                if (stage) document = project->getPrefabStage(sceneProject->id)->assetPath;
+                const bool stage = project->prefabs().getPrefabStage(sceneProject->id) != nullptr;
+                if (stage) document = project->prefabs().getPrefabStage(sceneProject->id)->assetPath;
                 if (document.empty() || !sceneProject->isModified) continue;
                 if (document.is_relative()) document = project->getProjectPath() / document;
                 if (document.lexically_normal() != file.lexically_normal()) continue;
                 std::string error;
-                const bool saved = stage ? project->savePrefabStage(sceneProject->id) : project->saveSceneNow(sceneProject->id, {}, &error);
+                const bool saved = stage ? project->prefabs().savePrefabStage(sceneProject->id) : project->saveSceneNow(sceneProject->id, {}, &error);
                 if (!saved) {
                     output = "Not committed: " + sceneProject->name + " could not be saved" + (error.empty() ? std::string() : ": " + error);
                     outputError = true;

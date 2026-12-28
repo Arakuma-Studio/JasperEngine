@@ -24,6 +24,7 @@
 #include "imgui_internal.h"
 #include "window/EditorModal.h"
 #include "asset/AssetRefSchema.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 
@@ -46,7 +47,7 @@ namespace {
     SceneProject* loadedDocument(Project* project, const std::string& owner) {
         for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
             if (!sceneProject->scene) continue;
-            const PrefabStage* stage = project->getPrefabStage(sceneProject->id);
+            const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id);
             const fs::path path = stage ? stage->assetPath : sceneProject->filepath;
             if (!path.empty() && project->normalizeToProjectRelative(path).generic_string() == owner) {
                 return sceneProject;
@@ -332,7 +333,7 @@ void MissingAssetsWindow::drawGroup(const MissingAssetTracker::Group& group, siz
         const std::vector<AssetRefTarget> targets = panelGroupTargets(group);
         openPicker(group.expected, [this, targets](const AssetDatabase::AssetInfo& info) {
             panelRunProjectCommand(project, new RetargetAssetRefsCmd(project, targets, AssetRef(info.path, info.guid)), "Retarget");
-            project->relinkMissingPrefabs();
+            project->prefabs().relinkMissingPrefabs();
         });
     }
     ImGui::SetItemTooltip(prefab ? "The instances use the chosen prefab; their overrides stay" : "The referencing fields are rewritten to the chosen asset");

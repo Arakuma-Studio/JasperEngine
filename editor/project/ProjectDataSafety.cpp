@@ -286,7 +286,7 @@ void editor::Project::tickAutosave(float deltaSeconds, bool userInteracting) {
     // Prefab Mode writes the asset itself while Auto Save is on
     if (!impl->prefabAutoSave) {
         for (const auto& stage : impl->prefabStages) {
-            if (hasUnsavedPrefabStage(stage->sceneProject.id) && !isPrefabStageDegraded(stage->sceneProject.id)) {
+            if (prefabs().hasUnsavedPrefabStage(stage->sceneProject.id) && !prefabs().isPrefabStageDegraded(stage->sceneProject.id)) {
                 impl->autosaveDocument(stage->sceneProject, BackupKind::Prefab, stage->assetPath, interval);
             }
         }
@@ -320,7 +320,7 @@ bool editor::Project::isAutosaveDue() const {
     }
     if (!impl->prefabAutoSave) {
         for (const auto& stage : impl->prefabStages) {
-            if (hasUnsavedPrefabStage(stage->sceneProject.id) && !isPrefabStageDegraded(stage->sceneProject.id) && due(stage->sceneProject.id)) {
+            if (prefabs().hasUnsavedPrefabStage(stage->sceneProject.id) && !prefabs().isPrefabStageDegraded(stage->sceneProject.id) && due(stage->sceneProject.id)) {
                 return true;
             }
         }
@@ -364,7 +364,7 @@ void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupK
     std::string baseSha1;
     try {
         if (prefab) {
-            PrefabStage* stage = facade().getPrefabStage(sceneProject.id);
+            PrefabStage* stage = facade().prefabs().getPrefabStage(sceneProject.id);
             if (!stage) return;
             root = encodePrefabStage(*stage);
             if (!root || !root.IsMap()) return;

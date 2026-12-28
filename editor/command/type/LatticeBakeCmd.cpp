@@ -105,7 +105,7 @@ bool editor::LatticeBakeCmd::execute(){
             }
             return false;
         }
-        project->recordPrefabEdit(sceneId, state.entity, ComponentType::ModelComponent, {"filename"});
+        project->prefabs().recordPrefabEdit(sceneId, state.entity, ComponentType::ModelComponent, {"filename"});
     }
 
     sceneProject->isModified = true;

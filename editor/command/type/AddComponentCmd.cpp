@@ -67,7 +67,7 @@ bool editor::AddComponentCmd::execute() {
                 for (ComponentType need : needs){
                     if (std::find(has.begin(), has.end(), need) == has.end()){
                         ProjectUtils::addEntityComponent(scene, entity, need, sceneProject->entities);
-                        project->recordPrefabComponentAdded(sceneId, entity, need);
+                        project->prefabs().recordPrefabComponentAdded(sceneId, entity, need);
                         required.emplace_back(entity, need);
                     }
                 }
@@ -80,7 +80,7 @@ bool editor::AddComponentCmd::execute() {
                 if (std::find(has.begin(), has.end(), ComponentType::Rigidbody2DComponent) == has.end() &&
                         Catalog::getComponentConflict(scene, entity, ComponentType::Rigidbody2DComponent).empty()){
                     ProjectUtils::addEntityComponent(scene, entity, ComponentType::Rigidbody2DComponent, sceneProject->entities);
-                    project->recordPrefabComponentAdded(sceneId, entity, ComponentType::Rigidbody2DComponent);
+                    project->prefabs().recordPrefabComponentAdded(sceneId, entity, ComponentType::Rigidbody2DComponent);
                     required.emplace_back(entity, ComponentType::Rigidbody2DComponent);
                 }
             }
@@ -100,7 +100,7 @@ bool editor::AddComponentCmd::execute() {
                 for (ComponentType need : needs){
                     if (std::find(has.begin(), has.end(), need) != has.end()) continue;
                     ProjectUtils::addEntityComponent(scene, entity, need, sceneProject->entities);
-                    project->recordPrefabComponentAdded(sceneId, entity, need);
+                    project->prefabs().recordPrefabComponentAdded(sceneId, entity, need);
                     required.emplace_back(entity, need);
                 }
             }
@@ -108,7 +108,7 @@ bool editor::AddComponentCmd::execute() {
             // comes in the same undo step
             if (componentType == ComponentType::DecalProjectorComponent && !scene->findComponent<MeshComponent>(entity)){
                 ProjectUtils::addEntityComponent(scene, entity, ComponentType::MeshComponent, sceneProject->entities);
-                project->recordPrefabComponentAdded(sceneId, entity, ComponentType::MeshComponent);
+                project->prefabs().recordPrefabComponentAdded(sceneId, entity, ComponentType::MeshComponent);
                 required.emplace_back(entity, ComponentType::MeshComponent);
                 MeshComponent& decalMesh = scene->getComponent<MeshComponent>(entity);
                 decalMesh.submeshes[0].material = DecalProjector::defaultMaterial();
@@ -121,7 +121,7 @@ bool editor::AddComponentCmd::execute() {
                     const std::vector<ComponentType> has = Catalog::findComponents(scene, entity);
                     if (std::find(has.begin(), has.end(), need) != has.end()) continue;
                     ProjectUtils::addEntityComponent(scene, entity, need, sceneProject->entities);
-                    project->recordPrefabComponentAdded(sceneId, entity, need);
+                    project->prefabs().recordPrefabComponentAdded(sceneId, entity, need);
                     required.emplace_back(entity, need);
                 }
             }
@@ -222,7 +222,7 @@ bool editor::AddComponentCmd::execute() {
                     scene->getEntityName(entity).c_str());
             }
 
-            project->recordPrefabComponentAdded(sceneId, entity, componentType);
+            project->prefabs().recordPrefabComponentAdded(sceneId, entity, componentType);
         }
 
         // textures that name this fluid or player ("fluid|<entity>", "video|<entity>") show its output now

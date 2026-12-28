@@ -27,6 +27,7 @@
 #include "asset/ExcludedFolders.h"
 #include "util/AssetDatabase.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -137,7 +138,7 @@ namespace jasperengine::editor::sprite {
             Loaded loaded;
             for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
                 if (!sceneProject->scene) continue;
-                const PrefabStage* stage = project.getPrefabStage(sceneProject->id);
+                const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject->id);
                 const fs::path path = stage ? stage->assetPath : sceneProject->filepath;
                 if (!path.empty() && project.normalizeToProjectRelative(path).generic_string() == owner) {
                     loaded.scene = sceneProject;
@@ -150,7 +151,7 @@ namespace jasperengine::editor::sprite {
         }
 
         std::string ownerOf(Project& project, SceneProject* sceneProject) {
-            const PrefabStage* stage = project.getPrefabStage(sceneProject->id);
+            const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject->id);
             const fs::path path = stage ? stage->assetPath : sceneProject->filepath;
             return path.empty() ? std::string() : project.normalizeToProjectRelative(path).generic_string();
         }
@@ -633,7 +634,7 @@ namespace jasperengine::editor::sprite {
             report->filesWritten.push_back(owner);
             project->getAssetDatabase().importAssets(full);
             project->getAssetIndex().updateReferrer(owner);
-            if (Util::isPrefabFile(owner) && project->getPrefab(fs::path(owner))) project->refreshPrefabInstances(fs::path(owner), true);
+            if (Util::isPrefabFile(owner) && project->prefabs().getPrefab(fs::path(owner))) project->prefabs().refreshPrefabInstances(fs::path(owner), true);
             undoData.push_back(std::move(entry));
         }
         for (const std::string& w : plan.warnings) Out::warning("Convert to Sprite Sheet: %s", w.c_str());
@@ -705,7 +706,7 @@ namespace jasperengine::editor::sprite {
             const fs::path full = project->getProjectPath() / entry.owner;
             project->getAssetDatabase().importAssets(full);
             project->getAssetIndex().updateReferrer(entry.owner);
-            if (Util::isPrefabFile(entry.owner) && project->getPrefab(fs::path(entry.owner))) project->refreshPrefabInstances(fs::path(entry.owner), true);
+            if (Util::isPrefabFile(entry.owner) && project->prefabs().getPrefab(fs::path(entry.owner))) project->prefabs().refreshPrefabInstances(fs::path(entry.owner), true);
         }
         undoData.clear();
         if (meta) {

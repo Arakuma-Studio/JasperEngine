@@ -12,6 +12,7 @@
 #include "util/ProjectUtils.h"
 #include "util/BackgroundRelease.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -147,7 +148,7 @@ void editor::PasteEntitiesCmd::destroyCreated(SceneProject* sceneProject){
         if (!component || component->path.empty()) {
             continue;
         }
-        const Prefab* prefab = project->getPrefab(component->path);
+        const Prefab* prefab = project->prefabs().getPrefab(component->path);
         const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, entity) : nullptr;
         if (!instance || instance->rootEntity != entity) {
             continue;
@@ -162,7 +163,7 @@ void editor::PasteEntitiesCmd::destroyCreated(SceneProject* sceneProject){
         if (nestedRoots.count(root) || !scene->isEntityCreated(root)) {
             continue;
         }
-        const Prefab* prefab = project->getPrefab(path);
+        const Prefab* prefab = project->prefabs().getPrefab(path);
         const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root) : nullptr;
         std::vector<Entity> members;
         if (instance) {
@@ -171,7 +172,7 @@ void editor::PasteEntitiesCmd::destroyCreated(SceneProject* sceneProject){
                 members.push_back(member.localEntity);
             }
         }
-        project->unimportPrefab(sceneId, path, root, members, false);
+        project->prefabs().unimportPrefab(sceneId, path, root, members, false);
     }
 
     std::vector<Entity> remaining;
@@ -293,7 +294,7 @@ bool editor::PasteEntitiesCmd::execute(){
         if (root == idMap.end()) {
             continue;
         }
-        const Prefab* prefab = project->getPrefab(copiedInstance.path);
+        const Prefab* prefab = project->prefabs().getPrefab(copiedInstance.path);
         const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root->second) : nullptr;
         if (!instance || instance->rootEntity != root->second) {
             continue;
@@ -319,7 +320,7 @@ bool editor::PasteEntitiesCmd::execute(){
             continue;
         }
         // every level rooted there (an instance of a Prefab Variant roots its bases' too)
-        for (const PrefabInstanceLevel& level : project->getInstanceLevels(project->getScene(sceneId), entity)) {
+        for (const PrefabInstanceLevel& level : project->prefabs().getInstanceLevels(project->getScene(sceneId), entity)) {
             const Prefab::Instance* instance = level.instance;
             for (const Prefab::EntityMember& member : instance->members) {
                 auto overrides = instance->overrides.find(member.localEntity);

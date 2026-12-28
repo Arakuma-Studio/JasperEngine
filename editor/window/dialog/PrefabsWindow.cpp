@@ -12,6 +12,7 @@
 #include "window/ProjectWindow.h"
 #include "external/IconsFontAwesome6.h"
 #include "util/StringUtils.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -52,13 +53,13 @@ void PrefabsWindow::open(Project* project) {
     m_missing.clear();
     m_filter[0] = '\0';
 
-    std::map<std::string, PrefabUsage> usage = project->collectPrefabUsage();
+    std::map<std::string, PrefabUsage> usage = project->prefabs().collectPrefabUsage();
     std::set<std::string> listed;
 
-    for (const fs::path& prefabPath : project->findPrefabFiles()) {
+    for (const fs::path& prefabPath : project->prefabs().findPrefabFiles()) {
         PrefabEntry entry;
         entry.path = prefabPath;
-        entry.guid = project->getPrefabGuid(prefabPath);
+        entry.guid = project->prefabs().getPrefabGuid(prefabPath);
         const std::string key = entry.guid.empty() ? "path:" + prefabPath.generic_string() : entry.guid;
         auto found = usage.find(key);
         if (found != usage.end()) {
@@ -76,7 +77,7 @@ void PrefabsWindow::open(Project* project) {
             }
         }
 
-        entry.included = !entry.usedBy.empty() || project->isStandalonePrefab(prefabPath);
+        entry.included = !entry.usedBy.empty() || project->prefabs().isStandalonePrefab(prefabPath);
         m_entries.push_back(std::move(entry));
     }
 
@@ -321,7 +322,7 @@ void PrefabsWindow::applyPrefabs() {
         }
     }
 
-    m_project->setStandalonePrefabs(std::move(prefabPaths));
+    m_project->prefabs().setStandalonePrefabs(std::move(prefabPaths));
     m_project->saveProject();
 }
 

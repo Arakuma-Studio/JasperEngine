@@ -30,17 +30,17 @@ bool editor::ComponentToPrefabSharedCmd::execute() {
     bool changed = false;
     for (ComponentToPrefabSharedData& entityData : entities){
         entityData.reverted = false;
-        if (!project->isComponentOverridden(sceneId, entityData.entity, componentType)) {
+        if (!project->prefabs().isComponentOverridden(sceneId, entityData.entity, componentType)) {
             continue; // already following the prefab
         }
         prefabUndo.capture(project, sceneId, entityData.entity);
         Signature signature = Catalog::componentTypeToSignature(sceneProject->scene, componentType);
         entityData.recovery = Stream::encodeComponents(entityData.entity, sceneProject->scene, signature);
-        entityData.properties = project->getOverriddenProperties(sceneId, entityData.entity, componentType);
+        entityData.properties = project->prefabs().getOverriddenProperties(sceneId, entityData.entity, componentType);
 
         // The prefab's values back (with what the prefabs holding the instance override),
         // the override gone
-        entityData.reverted = project->revertPropertyOverride(sceneId, entityData.entity, componentType, {});
+        entityData.reverted = project->prefabs().revertPropertyOverride(sceneId, entityData.entity, componentType, {});
         changed = changed || entityData.reverted;
     }
 
@@ -63,7 +63,7 @@ void editor::ComponentToPrefabSharedCmd::undo() {
             parent = transform->parent;
         }
         Stream::decodeComponents(entityData.entity, parent, sceneProject->scene, entityData.recovery);
-        project->recordPropertyOverride(sceneId, entityData.entity, componentType,
+        project->prefabs().recordPropertyOverride(sceneId, entityData.entity, componentType,
             std::vector<std::string>(entityData.properties.begin(), entityData.properties.end()));
     }
 

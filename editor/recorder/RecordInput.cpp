@@ -21,6 +21,7 @@
 
 #include "stb_image_write.h"
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -495,7 +496,7 @@ bool RecordInput::startSession(std::shared_ptr<input::ParsedScript> script, cons
         return false;
     }
     // a recording's scene, else the one Play would run
-    uint32_t sceneId = p->getSceneBehindPrefabStage(p->getSelectedSceneId());
+    uint32_t sceneId = p->prefabs().getSceneBehindPrefabStage(p->getSelectedSceneId());
     if (script->header.kind == input::ScriptKind::Recording && !script->header.scene.empty()) {
         const fs::path wanted = (p->getProjectPath() / FileUtils::pathFromUtf8(script->header.scene)).lexically_normal();
         uint32_t found = NULL_PROJECT_SCENE;

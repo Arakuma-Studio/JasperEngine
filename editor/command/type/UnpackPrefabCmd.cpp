@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "UnpackPrefabCmd.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <unordered_set>
@@ -23,7 +24,7 @@ bool editor::UnpackPrefabCmd::canUnpack(const Project* project, uint32_t sceneId
     if (project->isAnyScenePlaying()) {
         return false;
     }
-    std::vector<Entity> roots = project->getOutermostPrefabRoots(sceneId, targets);
+    std::vector<Entity> roots = project->prefabs().getOutermostPrefabRoots(sceneId, targets);
     return std::any_of(roots.begin(), roots.end(), [](Entity root) { return root != NULL_ENTITY; });
 }
 
@@ -35,13 +36,13 @@ bool editor::UnpackPrefabCmd::execute(){
 
     std::vector<Entity> roots;
     std::unordered_set<Entity> seen;
-    for (Entity root : project->getOutermostPrefabRoots(sceneId, targets)) {
+    for (Entity root : project->prefabs().getOutermostPrefabRoots(sceneId, targets)) {
         if (root != NULL_ENTITY && seen.insert(root).second) {
             roots.push_back(root);
         }
     }
 
-    records = project->unpackPrefabInstances(sceneId, roots, completely);
+    records = project->prefabs().unpackPrefabInstances(sceneId, roots, completely);
     if (records.empty()) {
         return false;
     }
@@ -52,7 +53,7 @@ bool editor::UnpackPrefabCmd::execute(){
 }
 
 void editor::UnpackPrefabCmd::undo(){
-    project->repackPrefabInstances(sceneId, std::move(records));
+    project->prefabs().repackPrefabInstances(sceneId, std::move(records));
     records.clear();
 
     if (SceneProject* sceneProject = project->getScene(sceneId)) {

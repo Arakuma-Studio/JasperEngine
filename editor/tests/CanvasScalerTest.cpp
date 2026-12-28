@@ -589,7 +589,7 @@ TEST_F(EditCanvasProjectTest, SavedScaledLayoutIsTheProjectCanvasWhateverTheGame
 
     // Play this UI scene in place. Stop restores a project-sized snapshot over the portrait layout.
     hud->playStateSnapshot = Stream::encodePlaySnapshot(nullptr, hud);
-    hud->playPrefabState = project->capturePlayPrefabState(hud);
+    hud->playPrefabState = project->prefabs().capturePlayPrefabState(hud);
     const auto alive = scene->getEntityList();
     hud->playStateEntities.insert(alive.begin(), alive.end());
     ASSERT_TRUE(project->restorePlaySnapshot(hud));
@@ -641,7 +641,7 @@ TEST_F(EditCanvasProjectTest, SceneViewDragRecordsCanvasIndependentValues) {
     ui->update(0);
     CommandHandle::get(hud->id)->addCommandNoMerge(new CreatePrefabCmd(project.get(), hud->id, "prefabs/Hud.prefab",
         Stream::encodeEntity(panel, scene, project.get(), hud)));
-    ASSERT_TRUE(project->isPrefabInstanceRoot(hud->id, panel));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(hud->id, panel));
     ui->update(0);
 
     // the Game view of a 1280x590 device; the bar's top edge dragged 20 px up there

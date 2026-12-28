@@ -27,6 +27,7 @@
 
 #include "imgui.h"
 #include "window/EditorModal.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -344,7 +345,7 @@ void VcsUi::run(VcsAction action, const std::vector<fs::path>& files, uint32_t s
                 if (document == 0) {
                     for (SceneProject* candidate : project->getScenesAndPrefabStages()) {
                         fs::path file = candidate->filepath;
-                        if (const PrefabStage* stage = project->getPrefabStage(candidate->id)) file = stage->assetPath;
+                        if (const PrefabStage* stage = project->prefabs().getPrefabStage(candidate->id)) file = stage->assetPath;
                         if (!file.empty() && (file.is_relative() ? project->getProjectPath() / file : file).lexically_normal() == files[0].lexically_normal() &&
                             candidate->scene) {
                             document = candidate->id;
@@ -755,7 +756,7 @@ std::vector<VcsUi::LockEdit> VcsUi::collectEdits() {
         bool& before = wasModified[sceneProject->id];
         if (modified && !before && !sceneProject->filepath.empty()) {
             fs::path file = sceneProject->filepath;
-            if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) file = stage->assetPath;
+            if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id)) file = stage->assetPath;
             if (file.is_relative()) file = project->getProjectPath() / file;
             const CommandHistory* history = UndoTimeline::sceneHistory(sceneProject->id);
             const UndoEntry* top = history ? history->top() : nullptr;

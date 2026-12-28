@@ -16,6 +16,7 @@
 #include "util/YamlNumbers.h"
 #include "util/Prefab.h"
 #include "project/PrefabRecords.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <unordered_set>
@@ -353,7 +354,7 @@ namespace {
             return;
         }
         // the instances nested in it, and for a variant its base's at its root
-        for (const editor::NestedInstanceLevel& nested : project->getNestedInstanceLevels(sceneProject, path, instance)) {
+        for (const editor::NestedInstanceLevel& nested : project->prefabs().getNestedInstanceLevels(sceneProject, path, instance)) {
             if (nested.instance) {
                 collectTreeObjects(project, sceneProject, registry, nested.path, *nested.instance, objects, depth + 1);
             }
@@ -473,7 +474,7 @@ namespace {
         // added ones; GameObjects added below a nested root belong to the nested instance's
         // block, the ones below a variant instance's root to the variant's (outermost) level.
         const std::unordered_set<Entity>& memberSet = treeObjects;
-        const std::vector<editor::NestedInstanceLevel> nestedLevels = project->getNestedInstanceLevels(sceneProject, path, instance);
+        const std::vector<editor::NestedInstanceLevel> nestedLevels = project->prefabs().getNestedInstanceLevels(sceneProject, path, instance);
         std::unordered_set<Entity> nestedRootLocals;
         for (const editor::NestedInstanceLevel& nested : nestedLevels) {
             if (!nested.variantBase) {
@@ -507,7 +508,7 @@ namespace {
                     continue; // a nesting cycle, which importPrefab refuses anyway
                 }
                 nestedBlock = encodeLiveInstance(project, sceneProject, registry, level.path, *nested, false, depth + 1, treeObjects, level.variantBase);
-            } else if (const editor::MissingPrefabInstance* missing = level.variantBase ? nullptr : project->getMissingPrefab(sceneProject->id, member->localEntity)) {
+            } else if (const editor::MissingPrefabInstance* missing = level.variantBase ? nullptr : project->prefabs().getMissingPrefab(sceneProject->id, member->localEntity)) {
                 // A Missing Prefab nested here keeps what it was loaded with; GameObjects added
                 // below its root since go after the ones it kept there
                 PrefabInstanceData kept = editor::Stream::decodePrefabInstanceData(missing->data);
@@ -662,7 +663,7 @@ void editor::Stream::encodePrefabInstance(YAML::Node& entityNode, const Entity e
         block["version"] = Prefab::FILE_VERSION;
         std::unordered_set<Entity> treeObjects;
         std::filesystem::path path;
-        for (const auto& [candidate, loaded] : project->getPrefabs(sceneProject->id)) {
+        for (const auto& [candidate, loaded] : project->prefabs().getPrefabs(sceneProject->id)) {
             if (loaded == prefab) {
                 path = candidate;
                 break;
@@ -722,17 +723,17 @@ void editor::Stream::decodePrefabInstance(const YAML::Node& entityNode, Entity e
                 }
             }
             const PrefabInstanceData data = decodePrefabInstanceData(entityNode);
-            std::vector<Entity> prefabEntities = project->importPrefab(
+            std::vector<Entity> prefabEntities = project->prefabs().importPrefab(
                 sceneProject, entities, path, entity, false, &data, entityRemap);
             allEntities.insert(allEntities.end(), prefabEntities.begin(), prefabEntities.end());
 
             // Missing Prefab: every key the file holds for the instance is kept as written,
             // the ones this version does not know too
             const PrefabComponent* component = registry->findComponent<PrefabComponent>(entity);
-            const Prefab* prefab = component ? project->getPrefab(component->path) : nullptr;
+            const Prefab* prefab = component ? project->prefabs().getPrefab(component->path) : nullptr;
             const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneProject->id, entity) : nullptr;
             if (!instance || instance->rootEntity != entity) {
-                project->setMissingPrefab(sceneProject, entity, entityNode);
+                project->prefabs().setMissingPrefab(sceneProject, entity, entityNode);
             }
         }
     }
@@ -762,7 +763,7 @@ void editor::Stream::encodeMissingPrefab(YAML::Node& entityNode, Entity entity, 
     if (!readNode["type"]) {
         return;
     }
-    const MissingPrefabInstance* missing = project->getMissingPrefab(sceneProject->id, entity);
+    const MissingPrefabInstance* missing = project->prefabs().getMissingPrefab(sceneProject->id, entity);
     if (!missing || !missing->data.IsMap()) {
         return;
     }

@@ -155,7 +155,7 @@ namespace jasperengine::editor {
         void noteExternalChange(uint32_t sceneId) { externallyChangedScenes.insert(sceneId); }
         // the stage and its file are the same again: nothing to choose
         void clearExternalChange(uint32_t sceneId) { externallyChangedScenes.erase(sceneId); }
-        // The same choice for a prefab with unsaved changes (Project::getReplacedPrefabs): one open in
+        // The same choice for a prefab with unsaved changes (ProjectPrefabs::getReplacedPrefabs): one open in
         // Prefab Mode is answered with its stage
         void reloadPrefabFromDisk(const std::filesystem::path& prefab);
         void keepMinePrefab(const std::filesystem::path& prefab);

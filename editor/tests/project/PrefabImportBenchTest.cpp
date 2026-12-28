@@ -17,6 +17,7 @@
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/ImportPrefabCmd.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -129,7 +130,7 @@ namespace {
                 const uint32_t front = newScene("Front");
                 ASSERT_TRUE(project->saveSceneNow(front, "Front.scene", &error)) << error;
                 ASSERT_TRUE(project->closeSceneNow(base, UnsavedChoice::Discard, &error)) << error;
-                ASSERT_EQ(project->getPrefab(prefab), nullptr);
+                ASSERT_EQ(project->prefabs().getPrefab(prefab), nullptr);
             }
 
             std::vector<double> decodes;

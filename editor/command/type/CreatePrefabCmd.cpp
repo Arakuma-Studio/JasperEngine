@@ -12,6 +12,7 @@
 #include "component/PrefabComponent.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -111,11 +112,11 @@ bool editor::CreatePrefabCmd::execute(){
             editor::Out::error("Prefab filepath must be relative: %s", item.filepath.string().c_str());
             continue;
         }
-        if (!item.overwrite && project->getPrefab(item.filepath)) {
+        if (!item.overwrite && project->prefabs().getPrefab(item.filepath)) {
             editor::Out::error("Prefab already exists at %s", item.filepath.string().c_str());
             continue;
         }
-        if (item.overwrite && !project->loadPrefabAsset(item.filepath)) {
+        if (item.overwrite && !project->prefabs().loadPrefabAsset(item.filepath)) {
             editor::Out::error("No prefab to overwrite at %s", item.filepath.string().c_str());
             continue;
         }
@@ -135,8 +136,8 @@ bool editor::CreatePrefabCmd::execute(){
         if (item.variant) {
             item.variantRoot = root;
             item.variantRootNode.reset(Stream::encodeEntity(root, scene, project, sceneProject));
-            if (project->createPrefabVariant(sceneId, item.filepath, root, item.guid)) {
-                item.guid = project->getPrefabGuid(item.filepath);
+            if (project->prefabs().createPrefabVariant(sceneId, item.filepath, root, item.guid)) {
+                item.guid = project->prefabs().getPrefabGuid(item.filepath);
                 item.created = true;
                 any = true;
             }
@@ -147,7 +148,7 @@ bool editor::CreatePrefabCmd::execute(){
         // their names (taken before the unpack drops them)
         std::unordered_map<Entity, Entity> knownIds;
         if (item.overwrite) {
-            if (Prefab* target = project->getPrefab(item.filepath)) {
+            if (Prefab* target = project->prefabs().getPrefab(item.filepath)) {
                 if (const Prefab::Instance* instance = target->getInstanceByRoot(sceneId, root)) {
                     knownIds[root] = instance->rootRegistryEntity;
                     for (const Prefab::EntityMember& member : instance->members) {
@@ -160,13 +161,13 @@ bool editor::CreatePrefabCmd::execute(){
         // A prefab instance root becomes the root of an original prefab: unpacked first, its
         // GameObjects read again with its nested instances as instances
         PrefabObjectRef ref;
-        if (project->findPrefabObject(sceneId, root, ref)) {
+        if (project->prefabs().findPrefabObject(sceneId, root, ref)) {
             if (!ref.isRoot) {
                 editor::Out::error("'%s' is a GameObject of a prefab instance: unpack the instance to make a prefab of it",
                     scene->getEntityName(root).c_str());
                 continue;
             }
-            item.unpacked = project->unpackPrefabInstances(sceneId, {root}, false);
+            item.unpacked = project->prefabs().unpackPrefabInstances(sceneId, {root}, false);
             YAML::Node unpackedNode = Stream::encodeEntity(root, scene, project, sceneProject);
             if (node["members"] && node["members"].IsSequence()) {
                 YAML::Node members(YAML::NodeType::Sequence);
@@ -183,24 +184,24 @@ bool editor::CreatePrefabCmd::execute(){
         std::vector<Entity> nestedRoots;
         collectInstanceRoots(node, nestedRoots);
         for (Entity nested : nestedRoots) {
-            if (nested != root && project->isPrefabInstanceRoot(sceneId, nested)) {
+            if (nested != root && project->prefabs().isPrefabInstanceRoot(sceneId, nested)) {
                 item.nestedRoots.emplace_back(nested, Stream::encodeEntity(nested, scene, project, sceneProject));
             }
         }
 
         if (item.overwrite) {
             // after the unpack: the selected instance root is no instance of it any more
-            item.overwritten = project->capturePrefabUndoState(sceneId, NULL_ENTITY, {item.filepath});
+            item.overwritten = project->prefabs().capturePrefabUndoState(sceneId, NULL_ENTITY, {item.filepath});
             item.overwriteRoot = root;
         }
-        if (item.overwrite ? project->overwritePrefab(sceneId, item.filepath, node, knownIds)
-                           : project->createPrefab(sceneId, item.filepath, node, item.guid)) {
-            item.guid = project->getPrefabGuid(item.filepath);
+        if (item.overwrite ? project->prefabs().overwritePrefab(sceneId, item.filepath, node, knownIds)
+                           : project->prefabs().createPrefab(sceneId, item.filepath, node, item.guid)) {
+            item.guid = project->prefabs().getPrefabGuid(item.filepath);
             item.created = true;
             any = true;
             editor::Out::info(item.overwrite ? "Overwrote Prefab at '%s'" : "Created Prefab at '%s'", item.filepath.string().c_str());
         } else if (!item.unpacked.empty()) {
-            project->repackPrefabInstances(sceneId, std::move(item.unpacked));
+            project->prefabs().repackPrefabInstances(sceneId, std::move(item.unpacked));
             item.unpacked.clear();
         }
     }
@@ -234,7 +235,7 @@ void editor::CreatePrefabCmd::undo(){
 
         // The file it made, wherever it was moved since
         if (!item.guid.empty()) {
-            fs::path current = project->resolvePrefabPath(item.guid, item.filepath);
+            fs::path current = project->prefabs().resolvePrefabPath(item.guid, item.filepath);
             if (!current.empty()) {
                 item.filepath = current;
             }
@@ -260,20 +261,20 @@ void editor::CreatePrefabCmd::undo(){
 
         if (item.variant) {
             // the instance is one of the base again, as it was
-            project->removePrefabVariantInstance(sceneId, item.filepath, item.variantRoot, item.variantRootNode);
+            project->prefabs().removePrefabVariantInstance(sceneId, item.filepath, item.variantRoot, item.variantRootNode);
             item.created = false;
             continue;
         }
 
         // The prefab and its link on the root go
-        project->removePrefab(item.filepath);
+        project->prefabs().removePrefab(item.filepath);
 
         // The nested instances take back their overrides, the unpacked one its link
         for (const auto& [nested, node] : item.nestedRoots) {
-            project->reimportPrefabInstance(sceneProject, nested, node);
+            project->prefabs().reimportPrefabInstance(sceneProject, nested, node);
         }
         if (!item.unpacked.empty()) {
-            project->repackPrefabInstances(sceneId, std::move(item.unpacked));
+            project->prefabs().repackPrefabInstances(sceneId, std::move(item.unpacked));
             item.unpacked.clear();
         }
         item.created = false;
@@ -290,14 +291,14 @@ void editor::CreatePrefabCmd::undo(){
 
 void editor::CreatePrefabCmd::undoOverwrite(SceneProject* sceneProject, Item& item){
     if (!item.guid.empty()) {
-        const fs::path current = project->resolvePrefabPath(item.guid, item.filepath);
+        const fs::path current = project->prefabs().resolvePrefabPath(item.guid, item.filepath);
         if (!current.empty()) {
             item.filepath = current;
         }
     }
     // The GameObject is no instance of the prefab any more: its link goes, as removePrefab
     // takes it from a created one
-    if (Prefab* prefab = project->getPrefab(item.filepath)) {
+    if (Prefab* prefab = project->prefabs().getPrefab(item.filepath)) {
         auto sceneIt = prefab->instances.find(sceneId);
         if (sceneIt != prefab->instances.end()) {
             std::vector<Prefab::Instance>& instances = sceneIt->second;
@@ -318,32 +319,32 @@ void editor::CreatePrefabCmd::undoOverwrite(SceneProject* sceneProject, Item& it
     // The old content and every instance as it was, on disk too (the overwrite wrote it). Skip This
     // Step: the content of the file as it is
     if (leavingFiles()) {
-        project->readPrefabIfChanged(item.filepath);
+        project->prefabs().readPrefabIfChanged(item.filepath);
     } else {
         // another program's version there now is one the user was asked about
-        project->keepPrefabFile(item.filepath);
-        project->restorePrefabUndoState(item.overwritten);
+        project->prefabs().keepPrefabFile(item.filepath);
+        project->prefabs().restorePrefabUndoState(item.overwritten);
     }
-    if (!leavingFiles() && project->savePrefabToDisk(item.filepath) != SaveResult::Saved) {
+    if (!leavingFiles() && project->prefabs().savePrefabToDisk(item.filepath) != SaveResult::Saved) {
         undoProblem += (undoProblem.empty() ? "" : "; ") + std::string("could not write ") + item.filepath.generic_string() + " back";
     }
 
     // The nested instances take back their overrides, the unpacked one its link
     for (const auto& [nested, node] : item.nestedRoots) {
-        project->reimportPrefabInstance(sceneProject, nested, node);
+        project->prefabs().reimportPrefabInstance(sceneProject, nested, node);
     }
     if (!item.unpacked.empty()) {
-        project->repackPrefabInstances(sceneId, std::move(item.unpacked));
+        project->prefabs().repackPrefabInstances(sceneId, std::move(item.unpacked));
         item.unpacked.clear();
     }
-    project->refreshScenePrefabList(sceneId);
+    project->prefabs().refreshScenePrefabList(sceneId);
 }
 
 fs::path editor::CreatePrefabCmd::currentFile(const Item& item) const{
     // where the prefab is now (moved since: its GUID knows), as the undo will find it
     fs::path current = item.filepath;
     if (!item.guid.empty()){
-        const fs::path moved = project->resolvePrefabPath(item.guid, item.filepath);
+        const fs::path moved = project->prefabs().resolvePrefabPath(item.guid, item.filepath);
         if (!moved.empty()) current = moved;
     }
     return current.is_absolute() ? current : project->getProjectPath() / current;

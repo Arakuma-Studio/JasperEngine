@@ -190,24 +190,24 @@ TEST_F(RevertToBaselineTest, PrefabMemberPropertyMatchesAManualRevert) {
     Entity body = NULL_ENTITY;
     for (Entity entity : project->getScene(sceneId)->entities) {
         PrefabObjectRef ref;
-        if (sceneOf()->getEntityName(entity) == "Body" && project->findPrefabObject(sceneId, entity, ref)) body = entity;
+        if (sceneOf()->getEntityName(entity) == "Body" && project->prefabs().findPrefabObject(sceneId, entity, ref)) body = entity;
     }
     ASSERT_NE(body, NULL_ENTITY);
-    const Prefab::ObjectOverrides untouched = project->getPrefabObjectOverrides(sceneId, body);
+    const Prefab::ObjectOverrides untouched = project->prefabs().getPrefabObjectOverrides(sceneId, body);
     ASSERT_TRUE(run(new ReflectedValueCmd(project.get(), sceneId, {body}, ComponentType::Transform, "position", vector3(4, 4, 4))));
-    ASSERT_TRUE(project->getPrefabObjectOverrides(sceneId, body).hasProperty(ComponentType::Transform, "position"));
+    ASSERT_TRUE(project->prefabs().getPrefabObjectOverrides(sceneId, body).hasProperty(ComponentType::Transform, "position"));
     const scene::SceneDiffResult result = diff();
     const scene::ObjectDiff* member = result.find(body);
     ASSERT_NE(member, nullptr);
     EXPECT_TRUE(member->prefabMember);
     revertAndCheckUndo(body, "transform", "position");
-    const std::string viaBaseline = overridesText(project->getPrefabObjectOverrides(sceneId, body));
+    const std::string viaBaseline = overridesText(project->prefabs().getPrefabObjectOverrides(sceneId, body));
     const Vector3 positionViaBaseline = sceneOf()->getComponent<Transform>(body).position;
     // the same edit reverted by hand
     ASSERT_TRUE(CommandHandle::get(sceneId)->undo());
     ASSERT_TRUE(run(new PrefabOverrideCmd(project.get(), sceneId, body, PrefabOverrideCmd::Operation::RevertProperty, ComponentType::Transform,
                                           {"position"})));
-    EXPECT_EQ(overridesText(project->getPrefabObjectOverrides(sceneId, body)), viaBaseline);
+    EXPECT_EQ(overridesText(project->prefabs().getPrefabObjectOverrides(sceneId, body)), viaBaseline);
     EXPECT_EQ(sceneOf()->getComponent<Transform>(body).position, positionViaBaseline);
     EXPECT_EQ(viaBaseline, overridesText(untouched));
 }

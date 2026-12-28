@@ -490,7 +490,7 @@ void editor::Project::collectMemoryEdges(std::unordered_map<Guid, std::vector<De
         // a prefab stage edits its prefab asset; a scene its file (a never-saved one has no edges)
         Guid referrer;
         DepEdgeKind kind = DepEdgeKind::SceneComponent;
-        if (PrefabStage* stage = getPrefabStage(sceneProject->id)) {
+        if (PrefabStage* stage = prefabs().getPrefabStage(sceneProject->id)) {
             referrer = impl->assetDatabase.getAssetGuid(stage->assetPath);
             kind = DepEdgeKind::PrefabComponent;
         } else if (!sceneProject->filepath.empty()) {

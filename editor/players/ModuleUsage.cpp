@@ -813,7 +813,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     // instance as the editor makes it)
     for (const PrefabSceneInfo& info : project->impl->collectAllPrefabs()) {
         const std::string label = "prefab " + info.prefabPath.generic_string();
-        const Prefab* loadedPrefab = project->getPrefab(info.prefabPath);
+        const Prefab* loadedPrefab = project->prefabs().getPrefab(info.prefabPath);
         bool layered = false;
         if (loadedPrefab && loadedPrefab->registry) {
             for (Entity entity : loadedPrefab->registryEntities)
@@ -821,7 +821,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
         }
         if (layered) {
             auto preview = std::make_shared<Scene>();
-            if (project->instantiatePrefabPreview(preview.get(), info.prefabPath) != NULL_ENTITY) {
+            if (project->prefabs().instantiatePrefabPreview(preview.get(), info.prefabPath) != NULL_ENTITY) {
                 scan.contents.push_back({label, preview.get(), preview->getEntityList()});
                 scan.owned.push_back(preview);
                 continue;

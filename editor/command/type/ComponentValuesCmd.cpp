@@ -349,7 +349,7 @@ bool editor::ComponentValuesCmd::execute(){
 
         YAML::Node before(YAML::NodeType::Map);
         before[Catalog::getComponentName(type, true)] = target.before;
-        project->recordPrefabComponentEdit(sceneId, target.entity, type, before);
+        project->prefabs().recordPrefabComponentEdit(sceneId, target.entity, type, before);
         changed = true;
         // the same values again are no edit (the history then drops the command)
         if (!differs) {

@@ -277,13 +277,13 @@ void getEntityTool(const CallPtr& call) {
     bool hasOverrides = false;
     {
         PrefabObjectRef ref;
-        if (project->findPrefabObject(scene->id, entity, ref) && ref.instance) {
+        if (project->prefabs().findPrefabObject(scene->id, entity, ref) && ref.instance) {
             Json prefab = {
                 {"path", FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(ref.path))},
                 {"instance_root", McpRefs::entityJson(scene, ref.instance->rootEntity)},
                 {"is_root", ref.isRoot}
             };
-            hasOverrides = project->getPrefabEditOverrides(scene->id, entity, overrides);
+            hasOverrides = project->prefabs().getPrefabEditOverrides(scene->id, entity, overrides);
             if (hasOverrides && !overrides.empty()) {
                 Json props = Json::object();
                 for (const auto& [type, names] : overrides.properties) {
@@ -301,7 +301,7 @@ void getEntityTool(const CallPtr& call) {
                 prefab["overrides"] = {{"properties", props}, {"state", state}, {"added_components", added}, {"removed_components", removed}};
             }
             data["prefab"] = prefab;
-        } else if (project->isEditingPrefabAsset(scene->id, entity)) {
+        } else if (project->prefabs().isEditingPrefabAsset(scene->id, entity)) {
             data["prefab"] = {{"editing_asset", true}};
         }
     }

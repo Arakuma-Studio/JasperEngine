@@ -399,7 +399,7 @@ namespace {
 
         // instance records of `prefab` under no project scene's id (a probe's, a scratch import's)
         size_t probeRecords(const char* prefab) const {
-            const Prefab* asset = project->getPrefab(prefab);
+            const Prefab* asset = project->prefabs().getPrefab(prefab);
             size_t records = 0;
             if (!asset) return records;
             for (const auto& [sceneId, instances] : asset->instances) {
@@ -417,14 +417,14 @@ namespace {
         // Spare kept loaded when a probe drops its instances, as a prefab something keeps changing is
         // (a standalone prefab: loaded with the project, built without a scene instance)
         void keepSpareLoaded() {
-            project->setStandalonePrefabs({"prefabs/Spare.prefab"});
-            ASSERT_NE(project->getPrefab("prefabs/Spare.prefab"), nullptr);
+            project->prefabs().setStandalonePrefabs({"prefabs/Spare.prefab"});
+            ASSERT_NE(project->prefabs().getPrefab("prefabs/Spare.prefab"), nullptr);
         }
 
         // Spare's Hub moved in the asset itself, as a script or an animated preview would (the
         // prefab marked modified, not saved)
         void changeSpare(int value) {
-            Prefab* spare = project->getPrefab("prefabs/Spare.prefab");
+            Prefab* spare = project->prefabs().getPrefab("prefabs/Spare.prefab");
             ASSERT_NE(spare, nullptr);
             ASSERT_TRUE(spare->registry && spare->registry->isEntityCreated(1002));
             spare->registry->getComponent<Transform>(1002).position = Vector3(static_cast<float>(value), 0, 0.5f);
@@ -472,11 +472,11 @@ TEST_F(ProjectCookSliceTest, APrefabChangedBetweenStepsStartsTheDecodeAgain) {
     runPass(decodes, [&]() {
         if (edited || !halfWay(decodes)) return;
         edited = true;
-        const PrefabUndoState undo = project->capturePrefabUndoState(1, body, {"prefabs/Enemy.prefab"});
+        const PrefabUndoState undo = project->prefabs().capturePrefabUndoState(1, body, {"prefabs/Enemy.prefab"});
         ASSERT_TRUE(CommandHandle::get(1)->addCommandNoMerge(
             new PropertyCmd<Vector3>(project.get(), 1, body, ComponentType::Transform, "position", Vector3(4, 5, 6))));
-        ASSERT_TRUE(project->applyPropertyOverride(1, body, ComponentType::Transform, {"position"}));
-        project->restorePrefabUndoState(undo);
+        ASSERT_TRUE(project->prefabs().applyPropertyOverride(1, body, ComponentType::Transform, {"position"}));
+        project->prefabs().restorePrefabUndoState(undo);
         CommandHandle::get(1)->undo();
     });
     ASSERT_TRUE(edited) << "the pass ran Level2 a node a step";
@@ -499,7 +499,7 @@ TEST_F(ProjectCookSliceTest, APrefabReloadedBetweenStepsStartsTheDecodeAgain) {
     runPass(decodes, [&]() {
         if (reloaded || !halfWay(decodes)) return;
         reloaded = true;
-        project->refreshPrefabInstances("prefabs/Enemy.prefab", true);
+        project->prefabs().refreshPrefabInstances("prefabs/Enemy.prefab", true);
     });
     ASSERT_TRUE(reloaded);
     EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy was reloaded";
@@ -511,7 +511,7 @@ TEST_F(ProjectCookSliceTest, APrefabReloadedBetweenStepsStartsTheDecodeAgain) {
 // also when its file changes after the scene that uses it and before the prefab's own bake
 TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
     ASSERT_GT(jobs::system().getWorkerCount(), 0) << "the read runs on a worker";
-    ASSERT_EQ(project->getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
+    ASSERT_EQ(project->prefabs().getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
     // an older particle system, whose migration logs a line on the thread that reads the file
@@ -581,7 +581,7 @@ TEST_F(ProjectCookSliceTest, EachPrefabIsWrittenInAStepOfItsOwn) {
 
 // #1602: the prefabs only a cooked scene used are unloaded with it, and freed in the steps after it
 TEST_F(ProjectCookSliceTest, ThePrefabsOfACookedSceneAreFreedInTheStepsAfterIt) {
-    ASSERT_EQ(project->getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
+    ASSERT_EQ(project->prefabs().getPrefab("prefabs/Spare.prefab"), nullptr) << "only the closed Level2 uses it";
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
     const OneNodeAStep budget;
@@ -590,7 +590,7 @@ TEST_F(ProjectCookSliceTest, ThePrefabsOfACookedSceneAreFreedInTheStepsAfterIt) 
     bool loaded = false;
     runPass(decodes, [&]() {
         if (!fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) return;
-        if (left.empty()) loaded = project->getPrefab("prefabs/Spare.prefab") != nullptr;
+        if (left.empty()) loaded = project->prefabs().getPrefab("prefabs/Spare.prefab") != nullptr;
         left.push_back(project->getCookProgress().prefabsToFree);
     });
     ASSERT_GT(left.size(), 1u);
@@ -879,7 +879,7 @@ TEST_F(ScriptBuildCookTest, AChangeOfWhatTheCookReadsCooksTheOpenSceneAgain) {
     const std::vector<std::pair<const char*, std::function<void()>>> changes = {
         {"the scene's file", [&]() { dir.write("Main Scene.scene", dir.read("Main Scene.scene") + "# edited\n"); }},
         {"a prefab's file", [&]() { dir.write("prefabs/Wheel.prefab", dir.read("prefabs/Wheel.prefab") + "# edited\n"); }},
-        {"a prefab's unsaved edit", [&]() { project->loadPrefabAsset("prefabs/Enemy.prefab")->isModified = true; }},
+        {"a prefab's unsaved edit", [&]() { project->prefabs().loadPrefabAsset("prefabs/Enemy.prefab")->isModified = true; }},
         {"a script's header", [&]() { dir.write("cpp/CppBullet.h", dir.read("cpp/CppBullet.h") + "// edited\n"); }},
         {"a Lua script", [&]() { dir.write("scripts/Enemy.lua", dir.read("scripts/Enemy.lua") + "-- edited\n"); }},
         {"a new asset", [&]() { dir.write("assets/new.material", "alphaMode: ALPHA_OPAQUE\n"); }},
@@ -1018,7 +1018,7 @@ TEST_F(CookedPrefabNamesTest, ACookedPrefabIsNamedAfterItsGuidWhateverElseTheBui
     EXPECT_EQ(read.prefabs[1].name, "prefabs/Enemy");
 
     // a prefab that sorts first joins the build: the others keep their files, byte for byte
-    project->setStandalonePrefabs({"prefabs/Apple.prefab"});
+    project->prefabs().setStandalonePrefabs({"prefabs/Apple.prefab"});
     std::vector<editor::cook::CookedPrefabInfo> added;
     const std::map<std::string, std::vector<uint8_t>> withApple = cooked(added);
     ASSERT_EQ(added.size(), 4u);
@@ -1030,7 +1030,7 @@ TEST_F(CookedPrefabNamesTest, ACookedPrefabIsNamedAfterItsGuidWhateverElseTheBui
     }
 
     // ...and leaves it: the build is what it was
-    project->setStandalonePrefabs({});
+    project->prefabs().setStandalonePrefabs({});
     std::vector<editor::cook::CookedPrefabInfo> removed;
     EXPECT_EQ(cooked(removed), first);
 }
@@ -1138,7 +1138,7 @@ namespace {
         }
 
         size_t enemyRecords(uint32_t sceneId) const {
-            const Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+            const Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
             if (!enemy) return 0;
             const auto records = enemy->instances.find(sceneId);
             return records != enemy->instances.end() ? records->second.size() : 0;
@@ -1172,7 +1172,7 @@ TEST_F(SceneSaveWhileEditingTest, ASceneWithPrefabInstancesSavesWhileAnotherScen
     const uint32_t mainId = withPrefabs->id;
     const uint32_t other = project->createSceneNow("Other", SceneType::SCENE_3D, "Other.scene");
     ASSERT_NE(other, NULL_PROJECT_SCENE);
-    ASSERT_NE(project->getPrefab("prefabs/Enemy.prefab"), nullptr) << "the saved scene holds an Enemy";
+    ASSERT_NE(project->prefabs().getPrefab("prefabs/Enemy.prefab"), nullptr) << "the saved scene holds an Enemy";
     EXPECT_GT(saveWhileInstantiating(mainId, other), 0);
     // (its cook is the pass's, #1431)
     runCookPass();
@@ -1201,7 +1201,7 @@ TEST_F(SceneSaveWhileEditingTest, TheScenesPrefabLookupAnswersAsEachGameObjectsD
     ASSERT_NE(saved, nullptr);
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
-    ASSERT_TRUE(project->createPrefabVariantAsset("prefabs/Enemy.prefab", "prefabs/Raider.prefab"));
+    ASSERT_TRUE(project->prefabs().createPrefabVariantAsset("prefabs/Enemy.prefab", "prefabs/Raider.prefab"));
     std::vector<Entity> roots;
     for (const char* prefab : {"prefabs/Enemy.prefab", "prefabs/Raider.prefab", "prefabs/Wheel.prefab"}) {
         ImportPrefabCmd instantiate(project.get(), id, prefab, NULL_ENTITY, false);
@@ -1209,7 +1209,7 @@ TEST_F(SceneSaveWhileEditingTest, TheScenesPrefabLookupAnswersAsEachGameObjectsD
         ASSERT_TRUE(instantiate.execute()) << prefab;
     }
     for (Entity entity : saved->entities) {
-        if (project->findPrefabPathFor(id, entity) == "prefabs/Raider.prefab") roots.push_back(entity);
+        if (project->prefabs().findPrefabPathFor(id, entity) == "prefabs/Raider.prefab") roots.push_back(entity);
     }
     ASSERT_FALSE(roots.empty()) << "the variant's instance";
     for (Entity parent : {roots.front(), Entity(NULL_ENTITY)}) {
@@ -1217,10 +1217,10 @@ TEST_F(SceneSaveWhileEditingTest, TheScenesPrefabLookupAnswersAsEachGameObjectsD
         ASSERT_TRUE(create.execute());
     }
 
-    const std::unordered_map<Entity, fs::path> paths = project->getPrefabPathsForScene(id);
+    const std::unordered_map<Entity, fs::path> paths = project->prefabs().getPrefabPathsForScene(id);
     size_t inPrefabs = 0;
     for (Entity entity : saved->entities) {
-        const fs::path each = project->findPrefabPathFor(id, entity);
+        const fs::path each = project->prefabs().findPrefabPathFor(id, entity);
         const auto found = paths.find(entity);
         EXPECT_EQ(found != paths.end() ? found->second : fs::path(), each) << saved->scene->getEntityName(entity);
         inPrefabs += each.empty() ? 0 : 1;
@@ -1462,7 +1462,7 @@ TEST_F(SceneSaveWhileEditingTest, AThrowWhileTheSaveMakesTheFileLeavesTheSceneTo
     ASSERT_NE(saved->scene, nullptr);
     const uint32_t id = saved->id;
     const std::string before = text("Main Scene.scene");
-    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
     ASSERT_NE(enemy, nullptr);
     enemy->isModified = true;
     saved->isModified = true;
@@ -1642,7 +1642,7 @@ TEST_F(SceneSaveWhileEditingTest, AnotherProjectOpeningCooksWhatTheOldOneIsOwed)
     uint32_t id = 0;
     std::string expected;
     ASSERT_NO_FATAL_FAILURE(saveNamed("Saved name", id, expected));
-    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
     ASSERT_NE(enemy, nullptr);
     ASSERT_NE(enemy->registry, nullptr);
     enemy->registry->getComponent<Transform>(enemy->root).scale = Vector3(7, 7, 7);
@@ -1818,7 +1818,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedPrefabChangeAsSav
     const std::map<std::string, std::string> expected = cooked();
     ASSERT_TRUE(expected.count("scenes/" + std::to_string(id) + ".jscn"));
     // an override applied to the prefab, its file not saved
-    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
     ASSERT_NE(enemy, nullptr);
     ASSERT_NE(enemy->registry, nullptr);
     ASSERT_NE(enemy->root, NULL_ENTITY);
@@ -1858,7 +1858,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedNestedPrefabChang
         std::this_thread::yield();
         if (!changed && fs::exists(abs(cookedScene(id)))) {
             changed = true;
-            Prefab* asset = project->getPrefab("prefabs/Wheel.prefab");
+            Prefab* asset = project->prefabs().getPrefab("prefabs/Wheel.prefab");
             ASSERT_NE(asset, nullptr);
             ASSERT_NE(asset->registry, nullptr);
             ASSERT_NE(asset->root, NULL_ENTITY);
@@ -1891,15 +1891,15 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksAnUndonePrefabChangeAsSaved
     const std::map<std::string, std::string> expected = cooked();
     const Entity body = 1004;   // Enemy's Body
     ASSERT_TRUE(saved->scene->isEntityCreated(body));
-    const PrefabUndoState undo = project->capturePrefabUndoState(id, body, {"prefabs/Enemy.prefab"});
+    const PrefabUndoState undo = project->prefabs().capturePrefabUndoState(id, body, {"prefabs/Enemy.prefab"});
     ASSERT_TRUE(CommandHandle::get(id)->addCommandNoMerge(
         new PropertyCmd<Vector3>(project.get(), id, body, ComponentType::Transform, "position", Vector3(4, 5, 6))));
-    ASSERT_TRUE(project->applyPropertyOverride(id, body, ComponentType::Transform, {"position"}));
+    ASSERT_TRUE(project->prefabs().applyPropertyOverride(id, body, ComponentType::Transform, {"position"}));
     project->prepareScriptBuild();
     ASSERT_FALSE(cooked() == expected) << "the change is in the script build's cook";
-    project->restorePrefabUndoState(undo);
+    project->prefabs().restorePrefabUndoState(undo);
     CommandHandle::get(id)->undo();
-    ASSERT_FALSE(project->getPrefab("prefabs/Enemy.prefab")->isModified);
+    ASSERT_FALSE(project->prefabs().getPrefab("prefabs/Enemy.prefab")->isModified);
     project->endProjectSession();
     const std::map<std::string, std::string> after = cooked();
     ASSERT_EQ(after.size(), expected.size());
@@ -1918,7 +1918,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksWhatASaveLeftWithThePrefabs
     project->prepareScriptBuild();
     const std::map<std::string, std::string> expected = cooked();
     ASSERT_TRUE(saveInTheBackground(id));
-    Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+    Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
     ASSERT_NE(enemy, nullptr);
     ASSERT_NE(enemy->registry, nullptr);
     enemy->registry->getComponent<Transform>(enemy->root).scale = Vector3(7, 7, 7);

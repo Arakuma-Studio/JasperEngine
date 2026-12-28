@@ -1648,10 +1648,10 @@ TEST_F(AnimationClipControllerTest, PrefabRevertAndItsUndoDuringThePreviewKeepTh
     fs::remove(assets() / "prefabs" / "ArmHero.prefab", ec);
     history->addCommandNoMerge(new CreatePrefabCmd(project(), s.id, fs::path("assets") / "prefabs" / "ArmHero.prefab",
                                                    Stream::encodeEntity(s.hero, s.scene, project(), s.sceneProject)));
-    ASSERT_TRUE(project()->isPrefabInstanceRoot(s.id, s.hero));
+    ASSERT_TRUE(project()->prefabs().isPrefabInstanceRoot(s.id, s.hero));
     // an override of the Arm's position (6, 6, 6) over the prefab's (5, 5, 5)
     ASSERT_TRUE(history->addCommand(new PropertyCmd<Vector3>(project(), s.id, s.arm, ComponentType::Transform, "position", Vector3(6, 6, 6))));
-    ASSERT_TRUE(project()->getOverriddenProperties(s.id, s.arm, ComponentType::Transform).count("position"));
+    ASSERT_TRUE(project()->prefabs().getOverriddenProperties(s.id, s.arm, ComponentType::Transform).count("position"));
 
     AnimationClipController& c = controller();
     std::string error;
@@ -1662,7 +1662,7 @@ TEST_F(AnimationClipControllerTest, PrefabRevertAndItsUndoDuringThePreviewKeepTh
                                                           ComponentType::Transform, {"position"})));
     EXPECT_FALSE(c.isPreviewing()) << "the revert stopped the preview first";
     expectNear(s.transform(s.arm).position, Vector3(5, 5, 5), "reverted to the prefab's value");
-    EXPECT_FALSE(project()->getOverriddenProperties(s.id, s.arm, ComponentType::Transform).count("position"));
+    EXPECT_FALSE(project()->prefabs().getOverriddenProperties(s.id, s.arm, ComponentType::Transform).count("position"));
     c.stopPreview();
     expectNear(s.transform(s.arm).position, Vector3(5, 5, 5), "a stop writes nothing back");
 
@@ -1672,7 +1672,7 @@ TEST_F(AnimationClipControllerTest, PrefabRevertAndItsUndoDuringThePreviewKeepTh
     ASSERT_TRUE(history->undo());
     EXPECT_FALSE(c.isPreviewing()) << "the undo stopped the preview first";
     expectNear(s.transform(s.arm).position, Vector3(6, 6, 6), "the override is back");
-    EXPECT_TRUE(project()->getOverriddenProperties(s.id, s.arm, ComponentType::Transform).count("position"));
+    EXPECT_TRUE(project()->prefabs().getOverriddenProperties(s.id, s.arm, ComponentType::Transform).count("position"));
     c.stopPreview();
     expectNear(s.transform(s.arm).position, Vector3(6, 6, 6), "and stays");
 }

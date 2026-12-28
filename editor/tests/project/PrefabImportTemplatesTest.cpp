@@ -366,7 +366,7 @@ namespace {
                 const Project::CookProgress progress = project->getCookProgress();
                 if (changed || !progress.active || progress.done < progress.total) return;
                 changed = true;
-                Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+                Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
                 ASSERT_NE(enemy, nullptr);
                 change(*enemy);
             });
@@ -395,7 +395,7 @@ namespace {
             instantiate(prefab);
             ASSERT_TRUE(project->saveSceneNow(sceneId, name + ".scene", &error)) << error;
             ASSERT_TRUE(project->closeSceneNow(sceneId, UnsavedChoice::Discard, &error)) << error;
-            ASSERT_EQ(project->getPrefab(prefab), nullptr);
+            ASSERT_EQ(project->prefabs().getPrefab(prefab), nullptr);
         }
 
         // what the editor makes of Varied.scene, in one session of its own
@@ -417,12 +417,12 @@ namespace {
             history()->undo();
             addScene("delete undone", parts);
             // the asset edited: every instance of it, and of what nests it, made again
-            Prefab* enemy = project->getPrefab("prefabs/Enemy.prefab");
+            Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
             EXPECT_NE(enemy, nullptr);
             if (!enemy) return parts;
             enemy->registry->getComponent<Transform>(1002).scale = Vector3(4, 4, 4);
             enemy->isModified = true;
-            project->refreshPrefabInstances("prefabs/Enemy.prefab");
+            project->prefabs().refreshPrefabInstances("prefabs/Enemy.prefab");
             addScene("refreshed", parts);
 
             runPass();
@@ -491,7 +491,7 @@ TEST_F(PrefabImportTemplatesSlow, WhatACopyCouldNotMakeIsDecodedForEachInstance)
         roots = {instantiate(UNKNOWN_PREFAB), instantiate(UNKNOWN_PREFAB)};
         instantiate("prefabs/Kinds.prefab");
     }
-    const Prefab* unknown = project->getPrefab(UNKNOWN_PREFAB);
+    const Prefab* unknown = project->prefabs().getPrefab(UNKNOWN_PREFAB);
     ASSERT_NE(unknown, nullptr);
     const auto asset = templates.forAsset(UNKNOWN_PREFAB, *unknown, project->getAssetDatabase().getVersion());
     ASSERT_NE(asset, nullptr);
@@ -510,7 +510,7 @@ TEST_F(PrefabImportTemplatesSlow, WhatACopyCouldNotMakeIsDecodedForEachInstance)
         EXPECT_EQ(body->fieldGroups.size(), 1u);
     }
 
-    const Prefab* kinds = project->getPrefab("prefabs/Kinds.prefab");
+    const Prefab* kinds = project->prefabs().getPrefab("prefabs/Kinds.prefab");
     ASSERT_NE(kinds, nullptr);
     const auto kindsAsset = templates.forAsset("prefabs/Kinds.prefab", *kinds, project->getAssetDatabase().getVersion());
     ASSERT_NE(kindsAsset, nullptr);
@@ -606,7 +606,7 @@ TEST_F(PrefabImportTemplatesTest, APrefabChangedBetweenStepsIsNotBakedFromOldTem
 
 // A decoded value has the path its GUID led to: a file moved after the templates were made
 TEST_F(PrefabImportTemplatesTest, AFileMovedBetweenStepsIsBakedByItsNewPath) {
-    Prefab* prefab = project->getPrefab("prefabs/Enemy.prefab");
+    Prefab* prefab = project->prefabs().getPrefab("prefabs/Enemy.prefab");
     ASSERT_NE(prefab, nullptr);
     RigidbodyComponent body;
     body.material = "physics/Ice.physicsmaterial";
@@ -624,7 +624,7 @@ TEST_F(PrefabImportTemplatesTest, AHolderAtAnUnloadedOnesAddressKeepsItsOwnValue
     sceneId = project->createSceneNow("Holders", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
     ASSERT_NE(sceneProject(), nullptr) << error;
     instantiate(RIGHT_PREFAB);
-    const Prefab* right = project->getPrefab(RIGHT_PREFAB);
+    const Prefab* right = project->prefabs().getPrefab(RIGHT_PREFAB);
     ASSERT_NE(right, nullptr);
     PrefabImportTemplates templates;
     const PrefabImportTemplates::Use use(templates);
@@ -642,7 +642,7 @@ TEST_F(PrefabImportTemplatesTest, ClosedScenesWithAHolderEachCookAsTheScriptBuil
     runPass([&]() {
         const Project::CookProgress progress = project->getCookProgress();
         if (!progress.active || progress.done >= progress.total) return;   // (the bakes load both)
-        together = together || (project->getPrefab(LEFT_PREFAB) && project->getPrefab(RIGHT_PREFAB));
+        together = together || (project->prefabs().getPrefab(LEFT_PREFAB) && project->prefabs().getPrefab(RIGHT_PREFAB));
     });
     EXPECT_FALSE(together) << "one is unloaded before the other loads";
     Parts passed;
@@ -701,7 +701,7 @@ TEST_F(PrefabImportTemplatesTest, APrefabUnloadedBetweenScenesIsMadeReadyInTheLa
         const Project::CookProgress progress = project->getCookProgress();
         if (!progress.active) return;
         scenes = progress.total;
-        if (steps[progress.done]++ == 0) unloaded += project->getPrefab("prefabs/Big.prefab") == nullptr;
+        if (steps[progress.done]++ == 0) unloaded += project->prefabs().getPrefab("prefabs/Big.prefab") == nullptr;
         while (project->getCookProgress().reading) std::this_thread::yield();
     });
     ASSERT_GE(scenes, SCENES);

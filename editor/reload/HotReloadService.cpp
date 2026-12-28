@@ -30,6 +30,7 @@
 #include "tilemap/import/TilemapImportApply.h"
 #include "log/Logger.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1003,8 +1004,8 @@ bool HotReloadService::hasExternalChange(uint32_t sceneId) const {
 void HotReloadService::keepMine(uint32_t sceneId) {
     // the editor's copy is written over the file on the next save
     externallyChangedScenes.erase(sceneId);
-    if (const PrefabStage* stage = project ? project->getPrefabStage(sceneId) : nullptr) {
-        project->keepPrefabFile(stage->assetPath);
+    if (const PrefabStage* stage = project ? project->prefabs().getPrefabStage(sceneId) : nullptr) {
+        project->prefabs().keepPrefabFile(stage->assetPath);
     } else if (project) {
         project->keepSceneFile(sceneId);
     }
@@ -1012,8 +1013,8 @@ void HotReloadService::keepMine(uint32_t sceneId) {
 
 namespace {
     uint32_t prefabStageOf(Project& project, const fs::path& prefab) {
-        for (size_t i = 0; i < project.getPrefabStageCount(); i++) {
-            const PrefabStage* stage = project.getPrefabStageAt(i);
+        for (size_t i = 0; i < project.prefabs().getPrefabStageCount(); i++) {
+            const PrefabStage* stage = project.prefabs().getPrefabStageAt(i);
             if (stage && stage->assetPath.lexically_normal() == prefab.lexically_normal()) return stage->sceneProject.id;
         }
         return NULL_PROJECT_SCENE;
@@ -1029,7 +1030,7 @@ void HotReloadService::reloadPrefabFromDisk(const fs::path& prefab) {
     const std::string name = FileUtils::pathToGenericUtf8(prefab.filename());
     getEditorHost().registerConfirmAlert("Reload " + name, "\"" + name + "\" has unsaved changes. Reload it from disk and lose them?",
         [this, prefab]() {
-            if (project) project->reloadPrefabFile(prefab);
+            if (project) project->prefabs().reloadPrefabFile(prefab);
         });
 }
 
@@ -1043,7 +1044,7 @@ void HotReloadService::reloadAssetFileFromDisk(const fs::path& file) {
 }
 
 std::string HotReloadService::prefabFileCalls(const Project& project, const PrefabStage& stage) {
-    const Prefab* prefab = project.getPrefab(stage.assetPath);
+    const Prefab* prefab = project.prefabs().getPrefab(stage.assetPath);
     return std::string("prefab_mode {action: \"close\", unsaved: \"discard\"}") +
            // (with changes made from a scene too, the asset keeps those)
            (prefab && prefab->isModified ? ", then open_scene with a scene that uses it and unsaved: \"discard\"," : "") + " takes the file";
@@ -1052,7 +1053,7 @@ std::string HotReloadService::prefabFileCalls(const Project& project, const Pref
 void HotReloadService::keepMinePrefab(const fs::path& prefab) {
     if (!project) return;
     if (const uint32_t stage = prefabStageOf(*project, prefab); stage != NULL_PROJECT_SCENE) keepMine(stage);
-    else project->keepPrefabFile(prefab);
+    else project->prefabs().keepPrefabFile(prefab);
 }
 
 void HotReloadService::reloadFromDisk(uint32_t sceneId) {
@@ -1067,9 +1068,9 @@ void HotReloadService::reloadFromDisk(uint32_t sceneId) {
         if (!reloadFromDiskNow(sceneId, error)) JE_LOG_ERROR(logCategoryAsset(), "[Hot Reload] %s", error.c_str());
     };
     // (the changes of its prefabs that the reload takes from their files go too)
-    const PrefabStage* stage = project->getPrefabStage(sceneId);
-    const Prefab* asset = stage ? project->getPrefab(stage->assetPath) : nullptr;
-    if (scene->isModified || (asset && asset->isModified) || (!stage && !project->getReplacedPrefabs(sceneId).empty())) {
+    const PrefabStage* stage = project->prefabs().getPrefabStage(sceneId);
+    const Prefab* asset = stage ? project->prefabs().getPrefab(stage->assetPath) : nullptr;
+    if (scene->isModified || (asset && asset->isModified) || (!stage && !project->prefabs().getReplacedPrefabs(sceneId).empty())) {
         getEditorHost().registerConfirmAlert("Reload " + scene->name,
             "\"" + scene->name + "\" has unsaved changes. Reload it from disk and lose them?", reloadNow);
         return;

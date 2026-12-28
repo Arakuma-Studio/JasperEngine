@@ -8,6 +8,7 @@
 #include "command/type/AddEntityToPrefabCmd.h"
 #include "command/type/DeleteEntityCmd.h"
 #include "command/type/PrefabOverrideCmd.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -25,11 +26,11 @@ bool editor::RevertPrefabRemovalCmd::execute(){
         return false;
     }
     wasModified = sceneProject->isModified;
-    return project->revertPrefabRemoval(sceneId, path, instanceRoot, registryEntity, revert);
+    return project->prefabs().revertPrefabRemoval(sceneId, path, instanceRoot, registryEntity, revert);
 }
 
 void editor::RevertPrefabRemovalCmd::undo(){
-    project->undoRevertPrefabRemoval(sceneId, path, instanceRoot, registryEntity, revert);
+    project->prefabs().undoRevertPrefabRemoval(sceneId, path, instanceRoot, registryEntity, revert);
     if (SceneProject* sceneProject = project->getScene(sceneId)) {
         sceneProject->isModified = wasModified;
     }
@@ -47,22 +48,22 @@ editor::ApplyPrefabRemovalCmd::ApplyPrefabRemovalCmd(Project* project, uint32_t 
 
 bool editor::ApplyPrefabRemovalCmd::execute(){
     SceneProject* sceneProject = project->getScene(sceneId);
-    if (!sceneProject || !project->canApplyPrefabOverrides()) {
+    if (!sceneProject || !project->prefabs().canApplyPrefabOverrides()) {
         return false;
     }
     wasModified = sceneProject->isModified;
     if (toOuter()) {
-        before = project->capturePrefabUndoState(sceneId, instanceRoot, {target});
-        return project->applyPrefabRemovalTo(sceneId, path, instanceRoot, registryEntity, target);
+        before = project->prefabs().capturePrefabUndoState(sceneId, instanceRoot, {target});
+        return project->prefabs().applyPrefabRemovalTo(sceneId, path, instanceRoot, registryEntity, target);
     }
-    return project->applyPrefabRemoval(sceneId, path, instanceRoot, registryEntity, apply);
+    return project->prefabs().applyPrefabRemoval(sceneId, path, instanceRoot, registryEntity, apply);
 }
 
 void editor::ApplyPrefabRemovalCmd::undo(){
     if (toOuter()) {
-        project->restorePrefabUndoState(before);
+        project->prefabs().restorePrefabUndoState(before);
     } else {
-        project->undoApplyPrefabRemoval(sceneId, path, instanceRoot, registryEntity, apply);
+        project->prefabs().undoApplyPrefabRemoval(sceneId, path, instanceRoot, registryEntity, apply);
     }
     if (SceneProject* sceneProject = project->getScene(sceneId)) {
         sceneProject->isModified = wasModified;
@@ -115,7 +116,7 @@ editor::PrefabOverridesCmd* editor::PrefabOverridesCmd::revertAll(Project* proje
     using Operation = PrefabOverrideCmd::Operation;
     // a posed character's bones are no overrides: back to rest before they are listed and reverted
     PoseEditSession::suspendActiveFor(sceneId, {root});
-    const std::vector<PrefabOverrideEntry> entries = project->getPrefabOverrideEntries(sceneId, root);
+    const std::vector<PrefabOverrideEntry> entries = project->prefabs().getPrefabOverrideEntries(sceneId, root);
     // Added GameObjects first (their delete reads the scene as it is), removed GameObjects
     // before components (a reverted component pointing at one finds it back)
     std::vector<std::unique_ptr<Command>> steps;
@@ -149,7 +150,7 @@ editor::PrefabOverridesCmd* editor::PrefabOverridesCmd::applyAll(Project* projec
     using Kind = PrefabOverrideEntry::Kind;
     using Operation = PrefabOverrideCmd::Operation;
     SceneProject* sceneProject = project->getScene(sceneId);
-    if (!sceneProject || !sceneProject->scene || !project->canApplyPrefabOverrides()) {
+    if (!sceneProject || !sceneProject->scene || !project->prefabs().canApplyPrefabOverrides()) {
         return nullptr;
     }
     const PrefabComponent* component = sceneProject->scene->findComponent<PrefabComponent>(root);
@@ -159,13 +160,13 @@ editor::PrefabOverridesCmd* editor::PrefabOverridesCmd::applyAll(Project* projec
     const std::filesystem::path rootPath = component->path;
     // a posed character's bones are no overrides: back to rest before they are listed
     PoseEditSession::suspendActiveFor(sceneId, {root});
-    const std::vector<PrefabOverrideEntry> entries = project->getPrefabOverrideEntries(sceneId, root);
+    const std::vector<PrefabOverrideEntry> entries = project->prefabs().getPrefabOverrideEntries(sceneId, root);
     // Added GameObjects first: each reads where it is when made
     std::vector<std::unique_ptr<Command>> steps;
     for (const PrefabOverrideEntry& entry : entries) {
         // into the instance's own prefab, also below its nested instances (PREFABS.md 17); not one
         // holding an instance of that prefab, which would make it contain itself: it stays an override
-        if (entry.kind == Kind::AddedGameObject && project->canAddToPrefab(sceneId, entry.entity, rootPath)) {
+        if (entry.kind == Kind::AddedGameObject && project->prefabs().canAddToPrefab(sceneId, entry.entity, rootPath)) {
             steps.emplace_back(new AddEntityToPrefabCmd(project, sceneId, entry.entity, entry.parent, rootPath));
         }
     }
@@ -176,12 +177,12 @@ editor::PrefabOverridesCmd* editor::PrefabOverridesCmd::applyAll(Project* projec
                 steps.emplace_back(new PrefabOverrideCmd(project, sceneId, entry.entity, Operation::ApplyState, ComponentType::PrefabComponent, {}, entry.state, rootPath));
                 break;
             case Kind::Property:
-                if (project->canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, rootPath)) {
+                if (project->prefabs().canApplyPrefabOverride(sceneId, entry.entity, entry.type, names, rootPath)) {
                     steps.emplace_back(new PrefabOverrideCmd(project, sceneId, entry.entity, Operation::ApplyProperty, entry.type, names, 0, rootPath));
                 }
                 break;
             case Kind::AddedComponent:
-                if (project->canApplyPrefabOverride(sceneId, entry.entity, entry.type, {}, rootPath)) {
+                if (project->prefabs().canApplyPrefabOverride(sceneId, entry.entity, entry.type, {}, rootPath)) {
                     steps.emplace_back(new PrefabOverrideCmd(project, sceneId, entry.entity, Operation::ApplyAddedComponent, entry.type, {}, 0, rootPath));
                 }
                 break;

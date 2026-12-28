@@ -12,6 +12,7 @@
 #include "util/WorldTransforms.h"
 #include "util/Prefab.h"
 #include "project/PrefabRecords.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -41,24 +42,24 @@ bool editor::ImportPrefabCmd::execute(){
 
     // The prefab is the asset with this GUID: a redo after it was renamed finds it
     if (guid.empty()) {
-        guid = project->getPrefabGuid(filepath);
+        guid = project->prefabs().getPrefabGuid(filepath);
         // ... at the path it has: one in-memory prefab per asset, whatever path named it
-        filepath = project->getPrefabAssetPath(filepath);
+        filepath = project->prefabs().getPrefabAssetPath(filepath);
     } else {
-        std::filesystem::path current = project->resolvePrefabPath(guid, filepath);
+        std::filesystem::path current = project->prefabs().resolvePrefabPath(guid, filepath);
         if (!current.empty()) {
             filepath = current;
         }
     }
 
     // Prefab Mode: a prefab cannot hold itself, nor one that holds it
-    if (!project->canInstantiatePrefabIn(sceneId, filepath)) {
+    if (!project->prefabs().canInstantiatePrefabIn(sceneId, filepath)) {
         Out::error("Prefab %s cannot go into this prefab: it would contain itself", filepath.string().c_str());
         return false;
     }
 
     // The prefab, read now: the instance's root takes its root GameObject's name
-    Prefab* prefab = project->loadPrefabAsset(filepath);
+    Prefab* prefab = project->prefabs().loadPrefabAsset(filepath);
     if (!prefab) {
         Out::error("Failed to read prefab %s", filepath.string().c_str());
         return false;
@@ -93,13 +94,13 @@ bool editor::ImportPrefabCmd::execute(){
     sceneProject->entities.push_back(rootEntity);
 
     // Import prefab contents
-    importedEntities = project->importPrefab(sceneProject, &sceneProject->entities, filepath, rootEntity, needSaveScene);
+    importedEntities = project->prefabs().importPrefab(sceneProject, &sceneProject->entities, filepath, rootEntity, needSaveScene);
 
-    prefab = project->getPrefab(filepath);
+    prefab = project->prefabs().getPrefab(filepath);
     const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, rootEntity) : nullptr;
     if (!instance || instance->rootEntity != rootEntity){
         // Clean up root if import failed
-        project->clearMissingPrefab(sceneId, rootEntity);
+        project->prefabs().clearMissingPrefab(sceneId, rootEntity);
         scene->destroyEntity(rootEntity);
         scene->compactComponents();
         auto it = std::find(sceneProject->entities.begin(), sceneProject->entities.end(), rootEntity);
@@ -164,9 +165,9 @@ bool editor::ImportPrefabCmd::execute(){
     // Prefab Mode nests the imported prefab in the edited asset. Scene and brush
     // placements remain instance edits.
     addedToParentPrefab = false;
-    if ((addToParentPrefab || project->isEditingPrefabAsset(sceneId, parent)) && parent != NULL_ENTITY && !hasPlacement &&
-            project->isEntityInPrefab(sceneId, parent)) {
-        addedToParentPrefab = project->addEntityToPrefab(sceneId, rootEntity, parent, false);
+    if ((addToParentPrefab || project->prefabs().isEditingPrefabAsset(sceneId, parent)) && parent != NULL_ENTITY && !hasPlacement &&
+            project->prefabs().isEntityInPrefab(sceneId, parent)) {
+        addedToParentPrefab = project->prefabs().addEntityToPrefab(sceneId, rootEntity, parent, false);
     }
 
     if (!quiet){
@@ -191,7 +192,7 @@ void editor::ImportPrefabCmd::undo(){
 
     // Remove from parent prefab first if it was added
     if (addedToParentPrefab) {
-        project->removeEntityFromPrefab(sceneId, rootEntity, false);
+        project->prefabs().removeEntityFromPrefab(sceneId, rootEntity, false);
         addedToParentPrefab = false;
     }
 
@@ -203,7 +204,7 @@ void editor::ImportPrefabCmd::undo(){
             }
         }
     }
-    project->unimportPrefab(sceneId, filepath, rootEntity, importedEntities);
+    project->prefabs().unimportPrefab(sceneId, filepath, rootEntity, importedEntities);
 
     // Restore previous selection
     if (!quiet && !lastSelected.empty()) {

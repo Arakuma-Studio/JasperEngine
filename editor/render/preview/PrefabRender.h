@@ -14,7 +14,7 @@ namespace jasperengine::editor{
     class Project;
 
     // Offscreen render of a prefab for its Project window thumbnail: an instance of it
-    // (nested prefabs and their overrides included, Project::instantiatePrefabPreview) in a
+    // (nested prefabs and their overrides included, ProjectPrefabs::instantiatePrefabPreview) in a
     // scene of its own, framed by a perspective camera, or an orthographic one for a 2D or
     // UI prefab. Main thread only: the instance is built with the project's prefab data.
     class PrefabRender{

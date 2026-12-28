@@ -71,7 +71,7 @@ void editor::TerrainTextureEditCmd::apply(const PackedSnapshot& snapshot, bool r
         if (!container.empty()){
             properties.push_back(container);
         }
-        project->recordPrefabEdit(sceneId, entity, ComponentType::TerrainComponent, properties);
+        project->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::TerrainComponent, properties);
     }
     // the content of the file is an asset's: the other terrains using it follow
     TerrainMapUtils::refreshSharing(project, sceneId, entity, ref);

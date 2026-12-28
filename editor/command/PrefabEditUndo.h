@@ -4,6 +4,7 @@
 #pragma once
 
 #include "Project.h"
+#include "project/ProjectPrefabs.h"
 
 #include <map>
 #include <optional>
@@ -11,7 +12,7 @@
 namespace jasperengine::editor{
 
     // The prefab overrides of the GameObjects an edit command touches, as they were before
-    // its first run: Unity's instance edits record overrides (Project::recordPrefabEdit and
+    // its first run: Unity's instance edits record overrides (ProjectPrefabs::recordPrefabEdit and
     // friends), and their undo puts the overrides back with the values. Merged commands keep
     // the oldest state (mergeOlder), like their old values.
     class PrefabEditUndo{
@@ -26,7 +27,7 @@ namespace jasperengine::editor{
                 return;
             }
             PrefabObjectOverrides overrides;
-            if (project->getPrefabEditOverrides(sceneId, entity, overrides)){
+            if (project->prefabs().getPrefabEditOverrides(sceneId, entity, overrides)){
                 saved[entity] = overrides;
             }else{
                 saved[entity] = std::nullopt;
@@ -37,7 +38,7 @@ namespace jasperengine::editor{
         void restore(Project* project, uint32_t sceneId) const{
             for (const auto& [entity, overrides] : saved){
                 if (overrides){
-                    project->setPrefabEditOverrides(sceneId, entity, *overrides);
+                    project->prefabs().setPrefabEditOverrides(sceneId, entity, *overrides);
                 }
             }
         }
@@ -45,7 +46,7 @@ namespace jasperengine::editor{
         void restore(Project* project, uint32_t sceneId, Entity entity) const{
             auto it = saved.find(entity);
             if (it != saved.end() && it->second){
-                project->setPrefabEditOverrides(sceneId, entity, *it->second);
+                project->prefabs().setPrefabEditOverrides(sceneId, entity, *it->second);
             }
         }
 

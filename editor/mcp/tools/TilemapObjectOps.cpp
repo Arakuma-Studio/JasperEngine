@@ -18,6 +18,7 @@
 #include "mcp/tools/LevelCheckTools.h"
 #include "util/Prefab.h"
 #include "util/Util.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -145,8 +146,8 @@ bool PlaceOps::add(const Json& opJson, const std::string& where, Problem& error)
             error = makeProblem("unknown_prefab", field + ".prefab", "no prefab at \"" + text + "\"", "give a project-relative .prefab path (list_prefabs lists them)");
             return false;
         }
-        const fs::path relative = project->getPrefabAssetPath(project->normalizeToProjectRelative(absolute).lexically_normal());
-        Prefab* asset = project->loadPrefabAsset(relative);
+        const fs::path relative = project->prefabs().getPrefabAssetPath(project->normalizeToProjectRelative(absolute).lexically_normal());
+        Prefab* asset = project->prefabs().loadPrefabAsset(relative);
         if (!asset || !asset->registry) {
             error = makeProblem("unknown_prefab", field + ".prefab", "the prefab \"" + text + "\" could not be read", "fix the prefab file, or place another prefab");
             return false;

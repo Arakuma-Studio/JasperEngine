@@ -1122,7 +1122,7 @@ void editor::HierarchyWindow::showSceneMenu(SceneProject* sceneProject){
     if (!sceneProject) {
         return;
     }
-    if (project->isPrefabStage(sceneProject->id)) {
+    if (project->prefabs().isPrefabStage(sceneProject->id)) {
         showPrefabStageMenu(sceneProject);
         return;
     }
@@ -1181,7 +1181,7 @@ void editor::HierarchyWindow::showPrefabMenu(const TreeNode& node){
             ImGui::SetItemTooltip("Saves to %s", directory == "." ? "the project root" : directory.string().c_str());
         }
 
-        const auto& scenePrefabs = project->getPrefabs(sceneId);
+        const auto& scenePrefabs = project->prefabs().getPrefabs(sceneId);
         if (ImGui::BeginMenu(ICON_FA_BOXES_STACKED "  Add to Prefab", !scenePrefabs.empty())) {
             for (const auto& [path, prefabPtr] : scenePrefabs) {
                 auto sceneIt = prefabPtr->instances.find(sceneId);
@@ -1236,7 +1236,7 @@ void editor::HierarchyWindow::showPrefabMenu(const TreeNode& node){
         }
         // ---- Prefab Variants (PREFABS.md 19) ----
         {
-            const std::filesystem::path basePath = assetPath.empty() ? std::filesystem::path() : project->getPrefabFileBase(assetPath);
+            const std::filesystem::path basePath = assetPath.empty() ? std::filesystem::path() : project->prefabs().getPrefabFileBase(assetPath);
             if (!basePath.empty()) {
                 if (ImGui::MenuItem(ICON_FA_MAGNIFYING_GLASS "  Select Base", nullptr, false, true)) {
                     revealInProject(basePath);
@@ -1244,7 +1244,7 @@ void editor::HierarchyWindow::showPrefabMenu(const TreeNode& node){
                 ImGui::SetItemTooltip("This Prefab is a Variant of '%s': selects it in the Project window", basePath.stem().string().c_str());
             }
             std::string variantReason;
-            const bool canVariant = node.isPrefabRoot && project->canCreatePrefabVariant(sceneId, node.id, &variantReason);
+            const bool canVariant = node.isPrefabRoot && project->prefabs().canCreatePrefabVariant(sceneId, node.id, &variantReason);
             if (ImGui::MenuItem(ICON_FA_CLONE "  Create Variant", nullptr, false, canVariant)) {
                 requestCreateVariant(sceneId, node.id);
             }
@@ -1254,7 +1254,7 @@ void editor::HierarchyWindow::showPrefabMenu(const TreeNode& node){
         // ---- Replace Prefab (HierarchyPrefabRows.cpp) ----
         {
             std::vector<Entity> replaceRoots = ReplacePrefabCmd::replaceableRoots(project, sceneId, targets);
-            const bool canReplace = project->canReplacePrefab(sceneId, node.id);
+            const bool canReplace = project->prefabs().canReplacePrefab(sceneId, node.id);
             if (!canReplace) {
                 replaceRoots.clear();
             }
@@ -1270,7 +1270,7 @@ void editor::HierarchyWindow::showPrefabMenu(const TreeNode& node){
         }
         {
             // Unity: an instance of a Prefab Variant unpacks to an instance of its base
-            const std::filesystem::path unpackBase = assetPath.empty() || !node.isPrefabRoot ? std::filesystem::path() : project->getPrefabFileBase(assetPath);
+            const std::filesystem::path unpackBase = assetPath.empty() || !node.isPrefabRoot ? std::filesystem::path() : project->prefabs().getPrefabFileBase(assetPath);
             const std::string unpackTip = !unpackBase.empty() ? "Makes it an instance of the base Prefab '" + unpackBase.stem().string() + "', the variant's overrides kept as its own"
                 : std::string("Turns the Prefab instance into regular GameObjects; nested Prefab instances stay");
             ImGui::SetItemTooltip("%s", project->isAnyScenePlaying() ? "Stop the scene to unpack" : unpackTip.c_str());
@@ -2155,7 +2155,7 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
     if (renamingNode){
         // no tooltip over the rename field
     }else if (node.isScene){
-        if (const PrefabStage* stage = project->getPrefabStage(node.id)) {
+        if (const PrefabStage* stage = project->prefabs().getPrefabStage(node.id)) {
             ImGui::SetItemTooltip("Prefab Mode: %s%s", stage->assetPath.generic_string().c_str(), stage->inContext() ? "\nIn Context" : "");
         } else if (const SceneProject* loaded = project->getReplacingMainScene(node.id)) {
             // the Scene view and the Game view show the scene the game loaded
@@ -2187,14 +2187,14 @@ void editor::HierarchyWindow::showTreeNode(editor::TreeNode& node) {
         }
     }else{
         if (node.isMissingPrefab) {
-            const MissingPrefabInstance* missing = project->getMissingPrefab(getNodeSceneId(node), node.id);
+            const MissingPrefabInstance* missing = project->prefabs().getMissingPrefab(getNodeSceneId(node), node.id);
             ImGui::SetItemTooltip("%s\nGameObject: %u\nMissing Prefab: %s\nGUID: %s", nodeLabel.c_str(), node.id,
                 missing ? missing->path.c_str() : node.nestedPrefabFilepath.string().c_str(),
                 missing && !missing->guid.empty() ? missing->guid.c_str() : "none");
         } else if (node.isPrefab) {
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) {
                 std::filesystem::path tooltipPath = node.isPrefabRoot ? node.nestedPrefabFilepath : node.prefabFilepath;
-                Prefab* prefab = project->getPrefab(tooltipPath);
+                Prefab* prefab = project->prefabs().getPrefab(tooltipPath);
                 uint32_t instanceId = prefab ? prefab->getInstanceId(project->getSelectedSceneId(), node.id) : 0;
                 Entity registryEntity = prefab ? prefab->getRegistryEntity(project->getSelectedSceneId(), node.id) : NULL_ENTITY;
 
@@ -3396,7 +3396,7 @@ namespace {
             // a row without a Transform is a prefab root only as a member of an instance
             row.isPrefabRoot = prefabRoot && (hasTransform || row.isPrefab);
             row.nestedPrefabFilepath = row.isPrefabRoot ? std::filesystem::path(scene->getComponent<PrefabComponent>(entity).path) : std::filesystem::path();
-            row.isMissingPrefab = prefabRoot && project->isMissingPrefab(sceneProject->id, entity);
+            row.isMissingPrefab = prefabRoot && project->prefabs().isMissingPrefab(sceneProject->id, entity);
             // (markPrefabScripts and markPrefabRows set these again)
             row.hasChildScript = false;
             row.isAddedGameObject = false;
@@ -3422,7 +3422,7 @@ namespace {
                 }
             }
             if (prefabIt != prefabPaths.end()){
-                editor::Prefab* prefab = project->getPrefab(prefabIt->second);
+                editor::Prefab* prefab = project->prefabs().getPrefab(prefabIt->second);
                 const Entity prefabRoot = prefab ? prefab->getRootEntity(sceneProject->id, entity) : NULL_ENTITY;
                 if (prefabRoot != NULL_ENTITY && prefabRoot != entity){
                     return prefabRoot;
@@ -3454,7 +3454,7 @@ bool editor::HierarchyWindow::refreshEntityRows(SceneProject* sceneProject, Tree
     if (!rowRecordsValid || rowRecordsSceneId != sceneProject->id || !project->getPlayCreatedEntities(sceneProject).empty()){
         return false;
     }
-    const std::unordered_map<Entity, std::filesystem::path> prefabEntityPaths = project->getPrefabPathsForScene(sceneProject->id);
+    const std::unordered_map<Entity, std::filesystem::path> prefabEntityPaths = project->prefabs().getPrefabPathsForScene(sceneProject->id);
     const LockedParentIndex sceneLocks(sceneProject->scene);
     HierarchyIconCache icons;
     const HierarchyRowFacts facts{project, sceneProject, sceneLocks, prefabEntityPaths, icons};
@@ -3521,7 +3521,7 @@ void editor::HierarchyWindow::rebuildEntityTree(SceneProject* sceneProject, Tree
     size_t order = 0;
     std::unordered_map<Entity, TreeNode*> entityNodeMap;
     const std::unordered_map<Entity, std::filesystem::path> prefabEntityPaths =
-        project->getPrefabPathsForScene(sceneProject->id);
+        project->prefabs().getPrefabPathsForScene(sceneProject->id);
     std::unordered_map<Entity, std::list<TreeNode>> virtualPrefabChildren;
     std::unordered_map<Entity, std::list<TreeNode>> virtualActionChildren;
     const LockedParentIndex sceneLocks(sceneProject->scene);
@@ -3547,7 +3547,7 @@ void editor::HierarchyWindow::rebuildEntityTree(SceneProject* sceneProject, Tree
     root.isScene = true;
     root.order = order++;
     root.name = sceneProject->name;
-    if (project->isPrefabStage(sceneProject->id)) {
+    if (project->prefabs().isPrefabStage(sceneProject->id)) {
         // Prefab Mode: the header is the prefab's (Unity's Hierarchy header in a stage)
         root.icon = ICON_FA_CUBE;
     }
@@ -3578,7 +3578,7 @@ void editor::HierarchyWindow::rebuildEntityTree(SceneProject* sceneProject, Tree
                 enode.hasScript = hasScripts(contentRegistry, entity);
                 enode.isBone = signature.test(contentRegistry->getComponentId<BoneComponent>());
                 enode.isPrefabRoot = signature.test(contentRegistry->getComponentId<PrefabComponent>());
-                enode.isMissingPrefab = enode.isPrefabRoot && project->isMissingPrefab(contentSceneId, entity);
+                enode.isMissingPrefab = enode.isPrefabRoot && project->prefabs().isMissingPrefab(contentSceneId, entity);
                 enode.isPlayCreated = contentPlayCreatedSet.count(entity) > 0;
                 enode.order = order++;
                 enode.name = contentRegistry->getEntityName(entity);
@@ -3604,7 +3604,7 @@ void editor::HierarchyWindow::rebuildEntityTree(SceneProject* sceneProject, Tree
                 enode.hasScript = hasScripts(contentRegistry, entity);
                 enode.isBone = signature.test(contentRegistry->getComponentId<BoneComponent>());
                 enode.isPrefabRoot = signature.test(contentRegistry->getComponentId<PrefabComponent>());
-                enode.isMissingPrefab = enode.isPrefabRoot && project->isMissingPrefab(contentSceneId, entity);
+                enode.isMissingPrefab = enode.isPrefabRoot && project->prefabs().isMissingPrefab(contentSceneId, entity);
                 enode.hasTransform = true;
                 enode.isPlayCreated = contentPlayCreatedSet.count(entity) > 0;
                 enode.isLocked = enode.isPlayCreated || contentLocks.get(entity) != NULL_ENTITY;

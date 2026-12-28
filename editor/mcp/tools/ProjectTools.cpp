@@ -54,6 +54,7 @@
 #include "window/ConsoleWindow.h"
 #include "window/ProjectWindow.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -185,7 +186,7 @@ Json projectSummary(McpContext& ctx) {
     for (const fs::path& dir : project->getScriptDirs()) data["script_dirs"].push_back(FileUtils::pathToGenericUtf8(dir));
     data["cxx_standard"] = project->getCxxStandard();
     data["standalone_prefabs"] = Json::array();
-    for (const fs::path& prefab : project->getStandalonePrefabs()) data["standalone_prefabs"].push_back(FileUtils::pathToGenericUtf8(prefab));
+    for (const fs::path& prefab : project->prefabs().getStandalonePrefabs()) data["standalone_prefabs"].push_back(FileUtils::pathToGenericUtf8(prefab));
     std::error_code ec;
     data["has_project_build_file"] = fs::exists(project->getProjectPath() / "ProjectBuild.cmake", ec);
     data["physics"] = {{"enabled_2d", project->isPhysics2DEnabled()}, {"enabled_3d", project->isPhysics3DEnabled()}};
@@ -257,15 +258,15 @@ bool saveEverything(McpContext& ctx, const fs::path& untitledDir, bool saveUntit
         saved["scripts"] = true;
     }
 
-    for (size_t i = 0; i < project->getPrefabStageCount(); i++) {
-        PrefabStage* stage = project->getPrefabStageAt(i);
-        if (!stage || !project->hasUnsavedPrefabStage(stage->sceneProject.id)) continue;
+    for (size_t i = 0; i < project->prefabs().getPrefabStageCount(); i++) {
+        PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
+        if (!stage || !project->prefabs().hasUnsavedPrefabStage(stage->sceneProject.id)) continue;
         std::string message;
         SaveResult result = SaveResult::Failed;
         if (!project->saveSceneNow(stage->sceneProject.id, {}, &message, policy, &result)) {
             error = "Could not save the prefab open in Prefab Mode: " + message;
             if (result == SaveResult::RefusedDegraded && refused) {
-                const Prefab* prefab = project->getPrefab(stage->assetPath);
+                const Prefab* prefab = project->prefabs().getPrefab(stage->assetPath);
                 if (prefab) *refused = degradedDocumentError(stage->assetPath.generic_string(), prefab->loadReport);
             }
             return false;
@@ -356,9 +357,9 @@ Json unsavedState(McpContext& ctx) {
         }
     }
     Json stages = Json::array();
-    for (size_t i = 0; i < project->getPrefabStageCount(); i++) {
-        PrefabStage* stage = project->getPrefabStageAt(i);
-        if (stage && project->hasUnsavedPrefabStage(stage->sceneProject.id)) stages.push_back(stage->sceneProject.id);
+    for (size_t i = 0; i < project->prefabs().getPrefabStageCount(); i++) {
+        PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
+        if (stage && project->prefabs().hasUnsavedPrefabStage(stage->sceneProject.id)) stages.push_back(stage->sceneProject.id);
     }
     return {
         {"scenes", scenes},
@@ -1336,7 +1337,7 @@ void editBuildScenesTool(const CallPtr& call) {
             call->fail(error);
             return;
         }
-        if (project->isPrefabStage(scene->id)) {
+        if (project->prefabs().isPrefabStage(scene->id)) {
             call->fail("That is a Prefab Mode stage, not a scene.");
             return;
         }
