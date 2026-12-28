@@ -17,6 +17,7 @@
 #include "subsystem/ParticleSystemState.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -73,7 +74,7 @@ void ParticleEffectOverlay::drawPixelGrid(Project* project, SceneProject* sceneP
     if (!camera) return;
     const CameraComponent& view = camera->getComponent<CameraComponent>();
     if (view.type == CameraType::CAMERA_PERSPECTIVE) return;
-    const float ppu = (float)std::max(project->getPixelsPerUnit(), 1);
+    const float ppu = (float)std::max(project->settings().getPixelsPerUnit(), 1);
     const float unitsHigh = std::fabs(view.topClip - view.bottomClip);
     if (unitsHigh <= 0.0f) return;
     const float zoom = canvasSize.y / unitsHigh / ppu;   // screen pixels per base pixel

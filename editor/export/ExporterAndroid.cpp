@@ -25,6 +25,7 @@
 #include "toolchains/Toolchains.h"
 #include "util/FileUtils.h"
 #include "util/ZipArchive.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -126,7 +127,7 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
     }
     // the managed tools (S103 R1, D4): the pinned NDK and CMake, never another from PATH
     toolchains::ProbeContext context;
-    context.androidTargetSdk = settings->getAndroidProjectSettings().targetSdk;
+    context.androidTargetSdk = settings->settings().getAndroidProjectSettings().targetSdk;
     // (the template route builds its template with the pinned Gradle too)
     const toolchains::AndroidToolset toolset = toolchains::android(context, choice.androidRoute == AndroidRoute::Template);
     if (!toolset.ok()) {
@@ -155,7 +156,7 @@ void editor::Exporter::runAndroidCompile(const BuildMethodChoice& choice) {
                  "(or `jasperengine-editor players download " + id + "`)");
         return;
     }
-    androidAbis = config.androidRunAbi.empty() ? platform::selectedAndroidAbis(settings->getAndroidProjectSettings())
+    androidAbis = config.androidRunAbi.empty() ? platform::selectedAndroidAbis(settings->settings().getAndroidProjectSettings())
                                                : std::vector<std::string>{config.androidRunAbi};
     if (androidAbis.empty()) {
         setError("no Android architecture is selected (Project Settings > Android > Architectures)");
@@ -228,7 +229,7 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
     const androidnative::NativeTools& tools = *androidTools;
     androidnative::Configure configure;
     configure.abi = abi;
-    configure.minSdk = settings->getAndroidProjectSettings().minSdk;
+    configure.minSdk = settings->settings().getAndroidProjectSettings().minSdk;
     configure.sourceDir = config.targetDir;
     configure.buildDir = config.targetDir / ("build-android-" + abi + (engineLibrary.empty() ? "" : "-prebuilt"));
     configure.development = config.developmentBuild;
@@ -317,7 +318,7 @@ bool editor::Exporter::buildAndroidAbi(const std::string& abi, const fs::path& e
     }
     // a release App Bundle carries the debug metadata Google Play symbolicates with, at Project Settings > Android >
     // Debug Symbols' level (the full symbols are kept above whatever it is)
-    const std::string level = settings->getAndroidProjectSettings().debugSymbols;
+    const std::string level = settings->settings().getAndroidProjectSettings().debugSymbols;
     if (androidnative::bundlesDebugMetadata(level, config.developmentBuild, config.androidFormat == AndroidFormat::Aab, !config.androidRunAbi.empty())) {
         const fs::path metadata = configure.buildDir / androidnative::debugMetadataFile(androidnative::LIBRARY, level);
         if (!commandRunner.run(androidnative::debugMetadataArguments(tools, library, metadata, level), configure.buildDir)) {

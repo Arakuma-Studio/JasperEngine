@@ -28,6 +28,7 @@
 #include "mcp/McpRefs.h"
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -555,7 +556,7 @@ Json mcp::titletools::flipbookReportJson(const TitleFlipbookResult& result, Proj
     // R38: against the budgets (Project Settings > Title Art > Animation)
     TitleFlipbookBudget budget;
     if (project){
-        const TitleArtProjectSettings& settings = project->getTitleArtSettings();
+        const TitleArtProjectSettings& settings = project->settings().getTitleArtSettings();
         budget.desktop = settings.flipbookBudgetMiB.desktop;
         budget.mobile = settings.flipbookBudgetMiB.mobile;
         budget.androidEtc2 = settings.flipbookBudgetAndroidEtc2MiB;

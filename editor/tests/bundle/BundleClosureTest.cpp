@@ -14,6 +14,7 @@
 
 #include "TempDir.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -232,7 +233,7 @@ namespace {
             project = std::make_unique<Project>();
             project->setSkipProjectLock(true);
             ASSERT_TRUE(project->loadProject(dir.path(), false));
-            project->setInputActionsAsset("assets/input/game.inputactions");
+            project->settings().setInputActionsAsset("assets/input/game.inputactions");
             project->getAssetIndex().waitUntilReady();
         }
         void TearDown() override {
@@ -445,7 +446,7 @@ TEST_F(BundleClosureTest, UnreachedFilesFollowAssetStripping) {
 TEST_F(BundleMusicTest, ReferencedOnlyCopiesTheMusicEachBundleReachesWithoutReplanningTheProject) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     BundleClosureInput in = input();
     in.luaPaths = &bundles::luaPathsOf;
     in.bundles.front().extraPaths = {"assets/Audio/Music/Bonus.ogg"};
@@ -635,7 +636,7 @@ TEST_F(BundleClosureBrokenTest, MissingReferenceOfABundleSceneIsAnError) {
 TEST_F(BundleDocumentLuaTest, WhatADocumentsLuaNamesShipsWithIt) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const BundleClosure closure = computeBundleClosure(*project, input());
     const BundleContents& a = *closure.find("minigame-a");
     for (const char* file : {"assets/ui/a_lua.html", "assets/textures/a_lua.png", "scripts/games/a/hud.lua"}) EXPECT_EQ(fileOf(a, file).path, file);
@@ -644,7 +645,7 @@ TEST_F(BundleDocumentLuaTest, WhatADocumentsLuaNamesShipsWithIt) {
 TEST_F(BundleVideoTest, AVideoPlayersClipShipsWithItsSceneAndAMissingOneOnlyWarns) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const BundleClosure closure = computeBundleClosure(*project, input());
     const BundleContents& a = *closure.find("minigame-a");
     EXPECT_EQ(fileOf(a, "assets/video/intro.webm").path, "assets/video/intro.webm");
@@ -676,7 +677,7 @@ TEST_F(BundlePhysicsShakeTest, BaseKeepsThePhysicsMaterialsAndShakesABundleUses)
 TEST_F(BundleNamedInsideTest, ADialoguesVoiceAndAnObjsTextureShipWithTheSceneThatReachesThem) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const BundleClosure closure = computeBundleClosure(*project, input());
     const BundleContents& a = *closure.find("minigame-a");
     for (const char* file : {"assets/talk/a.dialogue", "assets/voices/line.wav", "assets/models/crate.obj", "assets/models/tex/wood.png"}) EXPECT_EQ(fileOf(a, file).path, file);

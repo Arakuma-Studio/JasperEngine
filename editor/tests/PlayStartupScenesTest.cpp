@@ -1054,11 +1054,11 @@ TEST(GameWindowTest, InputSchemeMenu) {
     {
         Project project;
         PlaySessionTestAccess::setProjectPath(project, dir);
-        EXPECT_EQ(project.getInputSchemeOverride(), "auto");
+        EXPECT_EQ(project.settings().getInputSchemeOverride(), "auto");
         ASSERT_TRUE(GameWindow::chooseInputScheme(&project, "gamepad"));
         EXPECT_FALSE(GameWindow::chooseInputScheme(&project, "joystick"));
-        EXPECT_EQ(project.getInputSchemeOverride(), "gamepad");
-        EXPECT_FALSE(project.isSimulateTouch());
+        EXPECT_EQ(project.settings().getInputSchemeOverride(), "gamepad");
+        EXPECT_FALSE(project.settings().isSimulateTouch());
         // edit mode: nothing forced until Play starts
         EXPECT_FALSE(InputSchemeTracker::getOverride().has_value());
 
@@ -1071,7 +1071,7 @@ TEST(GameWindowTest, InputSchemeMenu) {
         }
 
         // Play start (Project::start: applyInputSchemeOverride, then the input reset)
-        project.applyInputSchemeOverride();
+        project.settings().applyInputSchemeOverride();
         InputSchemeTracker::reset(false);
         EXPECT_EQ(InputSchemeTracker::getOverride().value_or(InputScheme::KeyboardMouse), InputScheme::Gamepad);
         EXPECT_EQ(InputSchemeTracker::getCurrent(), InputScheme::Gamepad);

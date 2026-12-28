@@ -12,6 +12,7 @@
 #include "titleart/runtime/TitleCharacters.h"
 #include "util/BuildGlob.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdint>
 #include <fstream>
@@ -47,7 +48,7 @@ namespace {
     // nor does Always Include, and every shipped document that does names its subset (one only a script or a Visual
     // Effect loads is in no plan, so it keeps the font's own path)
     bool onlyRelinkedTitlesRead(const Project* project, const ShippedFont& font, const std::string& path, const std::string& assetsPrefix, const fs::path& assetsDst){
-        if (buildglob::firstMatch(project->getAssetStripping().alwaysInclude, assetsPrefix + path)) return false;
+        if (buildglob::firstMatch(project->settings().getAssetStripping().alwaysInclude, assetsPrefix + path)) return false;
         const AssetIndex& index = project->getAssetIndex();
         if (!index.isOpen() || !index.isReady() || index.anyRuntimePathTo(assetsPrefix + path)) return false;
         const std::vector<DepEdge> edges = index.referencesTo(Guid::parse(font.asset.guid), assetsPrefix + path, false, SIZE_MAX);

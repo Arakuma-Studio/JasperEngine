@@ -20,6 +20,7 @@
 #include "support/TestTempDir.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -127,8 +128,8 @@ namespace {
 
 TEST_F(ProjectInputTest, DefaultsWriteNoNode) {
     Project project;
-    EXPECT_TRUE(project.getInputActionsAsset().empty());
-    EXPECT_EQ(InputManagerFormat::actionsToJson(project.getInputManagerActions()),
+    EXPECT_TRUE(project.settings().getInputActionsAsset().empty());
+    EXPECT_EQ(InputManagerFormat::actionsToJson(project.settings().getInputManagerActions()),
               InputManagerFormat::actionsToJson(InputManagerFormat::defaults()));
     const YAML::Node node = Stream::encodeProject(&project);
     EXPECT_FALSE(node["input"]) << YAML::Dump(node["input"]);
@@ -141,11 +142,11 @@ TEST_F(ProjectInputTest, AnOlderEditorsInputNodeBecomesTheInputManagerMap) {
     const InputActionsMigration& migration = loaded.getInputActionsMigration();
     ASSERT_TRUE(migration.pending) << yaml;
     EXPECT_EQ(migration.asset.filename().generic_string(), "InputManager.inputactions");
-    EXPECT_EQ(loaded.getInputActionsAsset(), migration.asset);
+    EXPECT_EQ(loaded.settings().getInputActionsAsset(), migration.asset);
     EXPECT_EQ(migration.actions, customActions().size());
     // the same actions, every value kept
     EXPECT_EQ(InputManagerFormat::actionsToJson(managerActionsOf(migration.text)), InputManagerFormat::actionsToJson(customActions())) << yaml;
-    EXPECT_EQ(InputManagerFormat::actionsToJson(loaded.getInputManagerActions()), InputManagerFormat::actionsToJson(customActions()));
+    EXPECT_EQ(InputManagerFormat::actionsToJson(loaded.settings().getInputManagerActions()), InputManagerFormat::actionsToJson(customActions()));
 
     // project.yaml then points to the asset (S22's node)
     const YAML::Node saved = Stream::encodeProject(&loaded);
@@ -162,11 +163,11 @@ TEST_F(ProjectInputTest, AnOlderEditorsInputNodeBecomesTheInputManagerMap) {
 
 TEST_F(ProjectInputTest, AnOldProjectWithoutTheNodeHasTheDefaults) {
     Project loaded;
-    loaded.setInputActionsAsset("assets/old.inputactions");
+    loaded.settings().setInputActionsAsset("assets/old.inputactions");
     Stream::decodeProject(&loaded, YAML::Load("name: old\n"), Workspace());
-    EXPECT_TRUE(loaded.getInputActionsAsset().empty());
+    EXPECT_TRUE(loaded.settings().getInputActionsAsset().empty());
     EXPECT_FALSE(loaded.getInputActionsMigration().pending);
-    EXPECT_EQ(loaded.getInputManagerActions().size(), 11u);
+    EXPECT_EQ(loaded.settings().getInputManagerActions().size(), 11u);
     InputActions::loadDefaults();
     EXPECT_EQ(InputActions::getActionNames().size(), 11u);
 }
@@ -187,14 +188,14 @@ TEST_F(ProjectInputTest, AnUnreadableNodeIsKeptAsItWas) {
     testing::internal::GetCapturedStderr();
     testing::internal::GetCapturedStdout();
     // the defaults run, the node is written back untouched
-    EXPECT_TRUE(loaded.getInputActionsAsset().empty());
+    EXPECT_TRUE(loaded.settings().getInputActionsAsset().empty());
     EXPECT_FALSE(loaded.getInputActionsMigration().pending);
-    EXPECT_EQ(loaded.getInputManagerActions().size(), 11u);
+    EXPECT_EQ(loaded.settings().getInputManagerActions().size(), 11u);
     const YAML::Node saved = Stream::encodeProject(&loaded);
     ASSERT_TRUE(saved["input"]);
     EXPECT_EQ(saved["input"]["actions"][0]["bindings"][0]["positive"][0].as<std::string>(), "lft_shift");
     // until an actions asset is set
-    loaded.setInputActionsAsset("assets/game.inputactions");
+    loaded.settings().setInputActionsAsset("assets/game.inputactions");
     EXPECT_EQ(Stream::encodeProject(&loaded)["input"]["actions"].as<std::string>(), "assets/game.inputactions");
 }
 
@@ -209,7 +210,7 @@ TEST_F(ProjectInputTest, TheConvertedAssetIsWrittenOnceAndFoundAgain) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(root, false));
-        EXPECT_EQ(project.getInputActionsAsset().generic_string(), "assets/InputManager.inputactions");
+        EXPECT_EQ(project.settings().getInputActionsAsset().generic_string(), "assets/InputManager.inputactions");
         EXPECT_FALSE(project.getInputActionsMigration().pending) << "written when the project loads";
         first = projectInputReadText(root / "assets" / "InputManager.inputactions");
         EXPECT_EQ(InputManagerFormat::actionsToJson(managerActionsOf(first)), InputManagerFormat::actionsToJson(customActions()));
@@ -227,8 +228,8 @@ TEST_F(ProjectInputTest, TheConvertedAssetIsWrittenOnceAndFoundAgain) {
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(root, false));
         EXPECT_TRUE(project.getInputActionsMigration().reused);
-        EXPECT_EQ(project.getInputActionsAsset().generic_string(), "assets/InputManager.inputactions");
-        EXPECT_EQ(project.getInputManagerActions()[0].name, "Sideways");
+        EXPECT_EQ(project.settings().getInputActionsAsset().generic_string(), "assets/InputManager.inputactions");
+        EXPECT_EQ(project.settings().getInputManagerActions()[0].name, "Sideways");
         EXPECT_FALSE(std::filesystem::exists(root / "assets" / "InputManager 2.inputactions"));
         // saved: project.yaml points to the asset, the next load reads it as S22's
         ASSERT_TRUE(project.saveProjectFile());
@@ -242,7 +243,7 @@ TEST_F(ProjectInputTest, TheConvertedAssetIsWrittenOnceAndFoundAgain) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(root, false));
-        EXPECT_EQ(project.getInputActionsAsset().generic_string(), "assets/InputManager 2.inputactions");
+        EXPECT_EQ(project.settings().getInputActionsAsset().generic_string(), "assets/InputManager 2.inputactions");
         EXPECT_EQ(projectInputReadText(root / "assets" / "InputManager.inputactions"), "{\"version\":1,\"maps\":[]}\n");
         EXPECT_TRUE(std::filesystem::exists(root / "assets" / "InputManager 2.inputactions"));
     }

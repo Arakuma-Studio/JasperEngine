@@ -11,6 +11,7 @@
 #include "settings/SettingsRegistry.h"
 #include "Project.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -122,10 +123,10 @@ TEST(DebugReflect, ConsoleCommandsKeyRoundTrips){
     EXPECT_EQ(row->values, (std::vector<std::string>{"development", "always", "never"}));
     std::string error;
     ASSERT_TRUE(row->set(settings, mcp::Json("never"), true, error)) << error;
-    EXPECT_EQ(project.getDebugSettings().consoleCommands, DebugSettings::AllowLua::Never);
+    EXPECT_EQ(project.settings().getDebugSettings().consoleCommands, DebugSettings::AllowLua::Never);
     EXPECT_EQ(row->get(settings), mcp::Json("never"));
     project.getProjectCommandHistory()->undo();
-    EXPECT_EQ(project.getDebugSettings().consoleCommands, DebugSettings::AllowLua::Development);
+    EXPECT_EQ(project.settings().getDebugSettings().consoleCommands, DebugSettings::AllowLua::Development);
 }
 
 // set_project_settings' path: each debug.* row applied is one undoable step of the project history
@@ -138,14 +139,14 @@ TEST(DebugReflect, EachRowIsOneUndoStep){
     ASSERT_TRUE(registry.find("debug.log_buffer_size")->set(ctx, mcp::Json(200), true, error)) << error;
     ASSERT_TRUE(registry.find("debug.overlay")->set(ctx, mcp::Json("always"), true, error)) << error;
     ASSERT_TRUE(registry.find("debug.overlay_allow_lua")->set(ctx, mcp::Json("always"), true, error)) << error;
-    EXPECT_EQ(project.getDebugSettings().overlay, DebugSettings::Mode::AllBuilds);
-    EXPECT_EQ(project.getDebugSettings().logBufferSize, 200u);
+    EXPECT_EQ(project.settings().getDebugSettings().overlay, DebugSettings::Mode::AllBuilds);
+    EXPECT_EQ(project.settings().getDebugSettings().logBufferSize, 200u);
     project.getProjectCommandHistory()->undo();
-    EXPECT_EQ(project.getDebugSettings().allowLua, DebugSettings::AllowLua::Development);
-    EXPECT_EQ(project.getDebugSettings().overlay, DebugSettings::Mode::AllBuilds) << "one step undone";
-    EXPECT_EQ(project.getDebugSettings().logBufferSize, 200u);
+    EXPECT_EQ(project.settings().getDebugSettings().allowLua, DebugSettings::AllowLua::Development);
+    EXPECT_EQ(project.settings().getDebugSettings().overlay, DebugSettings::Mode::AllBuilds) << "one step undone";
+    EXPECT_EQ(project.settings().getDebugSettings().logBufferSize, 200u);
     project.getProjectCommandHistory()->redo();
-    EXPECT_EQ(project.getDebugSettings().allowLua, DebugSettings::AllowLua::AllBuilds);
+    EXPECT_EQ(project.settings().getDebugSettings().allowLua, DebugSettings::AllowLua::AllBuilds);
 }
 
 // script-debugging R16, R35, R45 (AC6): debug.draw and debug.log_events, omitted at their defaults,
@@ -187,12 +188,12 @@ TEST(DebugReflect, DebugDrawAndLogEventsRoundTrip){
     std::string error;
     ASSERT_TRUE(draw->set(settings, mcp::Json("never"), true, error)) << error;
     ASSERT_TRUE(events->set(settings, mcp::Json(true), true, error)) << error;
-    EXPECT_EQ(project.getDebugSettings().draw, DebugSettings::Mode::Never);
-    EXPECT_TRUE(project.getDebugSettings().logEvents);
+    EXPECT_EQ(project.settings().getDebugSettings().draw, DebugSettings::Mode::Never);
+    EXPECT_TRUE(project.settings().getDebugSettings().logEvents);
     project.getProjectCommandHistory()->undo();
-    EXPECT_FALSE(project.getDebugSettings().logEvents);
+    EXPECT_FALSE(project.settings().getDebugSettings().logEvents);
     project.getProjectCommandHistory()->undo();
-    EXPECT_EQ(project.getDebugSettings().draw, DebugSettings::Mode::Development);
+    EXPECT_EQ(project.settings().getDebugSettings().draw, DebugSettings::Mode::Development);
 }
 
 }  // namespace DebugReflectTest_cpp

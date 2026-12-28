@@ -64,6 +64,7 @@
 #include "window/Widgets.h"
 #include "util/FileUtils.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2923,8 +2924,8 @@ void editor::TerrainEditWindow::show(){
     ImGui::End();
 
     // only over the settings this window read: never constructor defaults or another project's
-    if (loadedSettingsGeneration == project->getTerrainEditorSettingsGeneration()){
-        TerrainEditorSettings& ts = project->getTerrainEditorSettings();
+    if (loadedSettingsGeneration == project->settings().getTerrainEditorSettingsGeneration()){
+        TerrainEditorSettings& ts = project->settings().getTerrainEditorSettings();
         ts.brushMode = static_cast<int>(brushMode);
         ts.brushShape = static_cast<int>(brushShape);
         ts.brushFalloff = static_cast<int>(brushFalloff);
@@ -2997,11 +2998,11 @@ void editor::TerrainEditWindow::openForEntity(Entity entity, uint32_t sceneId){
 }
 
 void editor::TerrainEditWindow::loadSettings(){
-    if (!project || loadedSettingsGeneration == project->getTerrainEditorSettingsGeneration()){
+    if (!project || loadedSettingsGeneration == project->settings().getTerrainEditorSettingsGeneration()){
         return;
     }
-    loadedSettingsGeneration = project->getTerrainEditorSettingsGeneration();
-    const TerrainEditorSettings& ts = project->getTerrainEditorSettings();
+    loadedSettingsGeneration = project->settings().getTerrainEditorSettingsGeneration();
+    const TerrainEditorSettings& ts = project->settings().getTerrainEditorSettings();
     brushMode     = static_cast<TerrainBrushMode>(ts.brushMode);
     toolCategory  = toolCategoryFor(brushMode);
     brushShape    = static_cast<TerrainBrushShape>(ts.brushShape);

@@ -25,6 +25,7 @@
 #include "subsystem/RenderSystem.h"
 #include "texture/MaterialPbr.h"
 #include "util/LightPhotometry.h"
+#include "project/ProjectSettings.h"
 
 #include <set>
 
@@ -90,7 +91,7 @@ void getMaterialVariantTool(const CallPtr& call){
     Json maps = Json::array();
     for (PbrMap map : asked.maps) maps.push_back(MaterialPbr::getMapName(map));
     const int budget = MaterialPbr::MAX_EXTENSION_MAPS - (((sub.shaderProperties & (1u << 23)) != 0) ? 1 : 0);
-    const PbrVariant mobile = terrain ? PbrVariant() : RenderSystem::getLoadedPbrVariant(sub, MaterialPbr::resolveTier(true, project->getMobilePbrTier()));
+    const PbrVariant mobile = terrain ? PbrVariant() : RenderSystem::getLoadedPbrVariant(sub, MaterialPbr::resolveTier(true, project->settings().getMobilePbrTier()));
 
     Json data = {
         {"reference", reference},

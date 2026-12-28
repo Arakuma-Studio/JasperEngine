@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/runtime/TitleArtScheduler.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -17,7 +18,7 @@ using namespace jasperengine::editor;
 namespace {
 
     titleart::TitleArtRuntimeSettings runtimeSettings(Project* project){
-        const TitleArtProjectSettings& p = project->getTitleArtSettings();
+        const TitleArtProjectSettings& p = project->settings().getTitleArtSettings();
         titleart::TitleArtRuntimeSettings s;
         s.frameBudgetMs[(size_t)DevicePlatformGroup::Desktop] = p.frameBudgetMs.desktop;
         s.frameBudgetMs[(size_t)DevicePlatformGroup::Mobile] = p.frameBudgetMs.mobile;

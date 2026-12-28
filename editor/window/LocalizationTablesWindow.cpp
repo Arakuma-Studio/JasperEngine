@@ -24,6 +24,7 @@
 #include "util/TitleArtLanguage.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -151,7 +152,7 @@ void LocalizationTablesWindow::createTable() {
     std::string error;
     std::string ns = l10n::namespaceFromStem(owner.stem().string());
     for (int n = 2; !l10n::namespaceOwner(project->getProjectPath(), ns).empty(); n++) ns = l10n::namespaceFromStem(owner.stem().string()) + "_" + std::to_string(n);
-    if (!l10n::createTable(project->getProjectPath(), owner, ns, project->getLocalizationSettings().effectiveDefault(), set, error) ||
+    if (!l10n::createTable(project->getProjectPath(), owner, ns, project->settings().getLocalizationSettings().effectiveDefault(), set, error) ||
         !l10n::commitSet(project, nullptr, set, "Create String Table " + set.table.ns, &error)) {
         report("Create String Table", {error});
         return;

@@ -20,6 +20,7 @@
 
 #include "imgui.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -177,7 +178,7 @@ void ContactSheetWindow::capture() {
     settings.times = pixelart::fx::sheetTimes(std::clamp(frames, 1, 64), settings.duration, loop);
     settings.lints = lints;
     settings.project = project;
-    settings.pixelsPerUnit = std::max(1, project->getPixelsPerUnit());
+    settings.pixelsPerUnit = std::max(1, project->settings().getPixelsPerUnit());
     if (useSceneMode && project->getPlaySessionSceneId() != NULL_PROJECT_SCENE) {
         notice = "Scene mode captures a stopped scene here; in Play, use capture_contact_sheet (it steps the paused game).";
         noticeIsError = true;

@@ -8,6 +8,7 @@
 #include "input/InputActions.h"
 #include "io/AtomicFile.h"
 #include "io/FileData.h"
+#include "project/ProjectSettings.h"
 
 #include <fstream>
 #include <iterator>
@@ -34,10 +35,10 @@ namespace {
 
 editor::InputActionsCmd::InputActionsCmd(Project* project, const std::vector<InputManagerAction>& actions)
     : project(project), after(actions) {
-    beforeAsset = project->getInputActionsAsset();
+    beforeAsset = project->settings().getInputActionsAsset();
     InputActionAssetDesc asset;
     std::string error;
-    if (!beforeAsset.empty() && project->readInputActionsAsset(beforeText) && InputActionAssetDesc::parse(beforeText, asset, error)){
+    if (!beforeAsset.empty() && project->settings().readInputActionsAsset(beforeText) && InputActionAssetDesc::parse(beforeText, asset, error)){
         afterAsset = beforeAsset;
     }else{
         // no asset (or one that cannot be read, which stays as it is): a new one
@@ -70,7 +71,7 @@ bool editor::InputActionsCmd::apply(bool undoing){
             }
         }
     }
-    project->setInputActionsAsset(asset);
+    project->settings().setInputActionsAsset(asset);
     // the standalone build's main.cpp loads the asset
     project->markGeneratedSourcesDirty();
 

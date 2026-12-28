@@ -67,6 +67,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1851,13 +1852,13 @@ void editor::InspectorWindow::drawAudioMixerAsset(const fs::path& asset){
         ImGui::TextWrapped("Does not read: %s", error.c_str());
         return;
     }
-    const bool projectMixer = project->getAudioMixerFile() == asset.lexically_normal();
+    const bool projectMixer = project->settings().getAudioMixerFile() == asset.lexically_normal();
     if (projectMixer){
         textfit::wrappedDisabled("The project's mixer (Project Settings > Audio)");
     } else if (ImGui::Button("Use as Project Mixer")){
-        AudioSettings after = project->getAudioSettings();
+        AudioSettings after = project->settings().getAudioSettings();
         after.mixer = project->normalizeToAssetsRelative(asset).generic_string();
-        auto* command = new AudioSettingsCmd(project, project->getAudioSettings(), after);
+        auto* command = new AudioSettingsCmd(project, project->settings().getAudioSettings(), after);
         command->setNoMerge();
         project->getProjectCommandHistory()->addCommand(command);
     }

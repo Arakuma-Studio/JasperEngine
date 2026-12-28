@@ -20,6 +20,7 @@
 
 #include "imgui.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -231,7 +232,7 @@ namespace {
         GenerationRequest request;
         request.graph = loaded;
         request.displayName = loadedName;
-        request.seed = project->getTerrainEditorSettings().generateSeed;
+        request.seed = project->settings().getTerrainEditorSettings().generateSeed;
         request.variables = variables;
         if (rectangle) request.region = region;
         request.feather = rectangle ? feather : 0.0f;
@@ -273,7 +274,7 @@ namespace {
         const TerrainComponent* terrain = scene && scene->scene ? scene->scene->findComponent<TerrainComponent>(entity) : nullptr;
         if (!terrain) return;
         if (presets.empty()) presets = TerrainPresets::list();
-        TerrainEditorSettings& settings = project->getTerrainEditorSettings();
+        TerrainEditorSettings& settings = project->settings().getTerrainEditorSettings();
 
         const std::string key = !settings.generateGraph.empty() ? settings.generateGraph
                               : !presets.empty() ? kPresetPrefix + presets.front().id : std::string();

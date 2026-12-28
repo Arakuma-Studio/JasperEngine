@@ -23,6 +23,7 @@
 #include "util/ProjectChecks.h"
 #include "util/TitleArtLanguage.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -186,7 +187,7 @@ void editStringTable(CallPtr call) {
     if (creating) {
         const Json& create = args["create"];
         if (!l10n::createTable(project->getProjectPath(), owner, create.value("namespace", std::string()),
-                               create.value("source_language", project->getLocalizationSettings().effectiveDefault()), set, error)) {
+                               create.value("source_language", project->settings().getLocalizationSettings().effectiveDefault()), set, error)) {
             call->fail("create: " + error + ".");
             return;
         }

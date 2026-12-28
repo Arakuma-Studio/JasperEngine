@@ -29,6 +29,7 @@
 #include "util/Util.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -110,7 +111,7 @@ void finishEdit(const CallPtr& call, Project* project, const fs::path& file, con
     job->def = def;
     job->input = SoundEventRender::prepare(*project, def);
     job->key = guid.empty() ? project->normalizeToAssetsRelative(file).generic_string() : guid;
-    job->seed = (uint64_t)project->getAudioSettings().seed;
+    job->seed = (uint64_t)project->settings().getAudioSettings().seed;
     job->audition = audition;
     std::vector<std::string> problems = SoundEventDocument::problems(project, def);
     problems.insert(problems.end(), sliceProblems.begin(), sliceProblems.end());

@@ -53,6 +53,7 @@
 #include "window/AssetPanels.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -584,10 +585,10 @@ void getJobSystemStatsTool(const CallPtr& call) {
 void setJobSystemConfigTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
-    ThreadingProjectSettings settings = project->getThreadingSettings();
+    ThreadingProjectSettings settings = project->settings().getThreadingSettings();
     if (args.contains("reserved_frame_workers")) settings.reservedFrameWorkers = args["reserved_frame_workers"].get<int>();
     if (args.contains("web_pump_budget_ms")) settings.webPumpBudgetMs = args["web_pump_budget_ms"].get<float>();
-    if (settings == project->getThreadingSettings()) {
+    if (settings == project->settings().getThreadingSettings()) {
         call->ok("Nothing changed.", jobSystemStatsJson(1));
         return;
     }

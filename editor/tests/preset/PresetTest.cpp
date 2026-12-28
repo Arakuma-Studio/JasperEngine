@@ -33,6 +33,7 @@
 #include "preset/PresetManagerCmd.h"
 #include "util/EntityClipboard.h"
 #include "util/Util.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -279,7 +280,7 @@ TEST_F(PresetTest, DefaultAppliesOnAddWithFilter) {
     ASSERT_TRUE(presets::managerFromJson(project.get(), mcp::Json::array({
         {{"component", "light"}, {"preset", "Presets/Torch.preset"}, {"filter", "torch*"}},
         {{"component", "Light"}, {"preset", "Presets/Lamp.preset"}}}), rows, error)) << error;
-    project->setPresetManager(rows);
+    project->settings().setPresetManager(rows);
 
     const Entity torch = make("Torch 2");
     const Entity lamp = make("Desk");
@@ -309,14 +310,14 @@ TEST_F(PresetTest, DefaultAppliesOnAddWithFilter) {
     ASSERT_TRUE(project->saveProjectFile());
     const YAML::Node written = YAML::LoadFile((root / "project.yaml").string());
     ASSERT_TRUE(written["presetManager"].IsSequence());
-    EXPECT_EQ(presets::decodeManager(written["presetManager"]), project->getPresetManager());
+    EXPECT_EQ(presets::decodeManager(written["presetManager"]), project->settings().getPresetManager());
 }
 
 TEST_F(PresetTest, MissingDefaultWarnsAndAddsPlain) {
     DefaultPreset row;
     row.component = "light";
     row.path = "assets/Presets/Gone.preset";
-    project->setPresetManager({row});
+    project->settings().setPresetManager({row});
     const Entity entity = make("Any");
     auto* add = new AddComponentCmd(project.get(), sceneId, entity, ComponentType::LightComponent);
     add->setApplyDefaultPresets(true);
@@ -331,7 +332,7 @@ TEST_F(PresetTest, MissingDefaultWarnsAndAddsPlain) {
 
 // R32: an old project.yaml has no presetManager and none is written
 TEST_F(PresetTest, ProjectWithoutPresetManagerLoads) {
-    EXPECT_TRUE(project->getPresetManager().empty());
+    EXPECT_TRUE(project->settings().getPresetManager().empty());
     ASSERT_TRUE(project->saveProjectFile());
     std::ifstream in(root / "project.yaml");
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -381,11 +382,11 @@ TEST_F(PresetTest, PresetManagerRowEditIsUndoable) {
                                          error)) << error;
     CommandHistory* projectHistory = project->getProjectCommandHistory();
     ASSERT_TRUE(projectHistory->addCommand(new PresetManagerCmd(project.get(), rows, "Add Default Preset")));
-    ASSERT_EQ(project->getPresetManager().size(), 1u);
-    EXPECT_EQ(project->getPresetManager()[0].filter, "Sun*");
-    EXPECT_FALSE(project->getPresetManager()[0].guid.empty()) << "the row keeps the preset's GUID";
+    ASSERT_EQ(project->settings().getPresetManager().size(), 1u);
+    EXPECT_EQ(project->settings().getPresetManager()[0].filter, "Sun*");
+    EXPECT_FALSE(project->settings().getPresetManager()[0].guid.empty()) << "the row keeps the preset's GUID";
     ASSERT_TRUE(projectHistory->undo());
-    EXPECT_TRUE(project->getPresetManager().empty());
+    EXPECT_TRUE(project->settings().getPresetManager().empty());
 }
 
 // Review fix (R25): undo and redo put the rows back after the preset file they name was deleted
@@ -397,20 +398,20 @@ TEST_F(PresetTest, PresetManagerUndoSurvivesADeletedPreset) {
     ASSERT_TRUE(presets::managerFromJson(project.get(), mcp::Json::array({mcp::Json{{"component", "light"}, {"preset", "Presets/Sun.preset"}}}), rows, error)) << error;
     CommandHistory* projectHistory = project->getProjectCommandHistory();
     ASSERT_TRUE(projectHistory->addCommand(new PresetManagerCmd(project.get(), rows, "Add Default Preset")));
-    const std::vector<DefaultPreset> added = project->getPresetManager();
+    const std::vector<DefaultPreset> added = project->settings().getPresetManager();
     ASSERT_TRUE(projectHistory->addCommand(new PresetManagerCmd(project.get(), {}, "Remove Default Preset")));
     std::filesystem::remove(root / "assets" / "Presets" / "Sun.preset");
     Preset gone;
     ASSERT_FALSE(presets::read(project.get(), "Presets/Sun.preset", gone, error)) << "the file is gone";
 
     ASSERT_TRUE(projectHistory->undo());
-    EXPECT_EQ(project->getPresetManager(), added) << "the removed row is back, GUID included";
+    EXPECT_EQ(project->settings().getPresetManager(), added) << "the removed row is back, GUID included";
     ASSERT_TRUE(projectHistory->undo());
-    EXPECT_TRUE(project->getPresetManager().empty());
+    EXPECT_TRUE(project->settings().getPresetManager().empty());
     ASSERT_TRUE(projectHistory->redo());
-    EXPECT_EQ(project->getPresetManager(), added) << "redo needs no file either";
+    EXPECT_EQ(project->settings().getPresetManager(), added) << "redo needs no file either";
     ASSERT_TRUE(projectHistory->redo());
-    EXPECT_TRUE(project->getPresetManager().empty());
+    EXPECT_TRUE(project->settings().getPresetManager().empty());
 }
 
 // Review fix (R7): GameObject references inside lists are dropped too: a particle system's collision
@@ -490,7 +491,7 @@ TEST_F(PresetTest, DefaultAppliesOnCreate) {
     std::string error;
     ASSERT_TRUE(presets::managerFromJson(project.get(), mcp::Json::array({{{"component", "light"}, {"preset", "Presets/Bright.preset"}}}), rows, error))
         << error;
-    project->setPresetManager(rows);
+    project->settings().setPresetManager(rows);
     auto* create = new CreateEntityCmd(project.get(), sceneId, "Lamp", EntityCreationType::POINT_LIGHT);
     create->setApplyDefaultPresets(true);
     const size_t position = history()->position();

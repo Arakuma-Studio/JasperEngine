@@ -22,6 +22,7 @@
 #include "TempDir.h"
 #include "support/AsyncReceipts.h"
 #include "support/JobsTestUtil.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -138,14 +139,14 @@ TEST(SavedDataWindow, UndoRefusedWhenTheSlotChangedSince) {
 TEST(SavedDataWindow, SettingsRoundTripAndOmitDefaults) {
     Project project;
     Stream::decodeProject(&project, YAML::Load("vsync: true\n"), Workspace());
-    EXPECT_TRUE(project.getSaveGameSettings() == SaveGameSettings());
+    EXPECT_TRUE(project.settings().getSaveGameSettings() == SaveGameSettings());
     YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_FALSE(encoded["saveGame"]) << "the defaults write no key";
     EXPECT_FALSE(player::PlayerConfig().toJson().contains("saveGame"));
 
     SaveGameSettings changed;
     changed.backups = 5;
-    project.setSaveGameSettings(changed);
+    project.settings().setSaveGameSettings(changed);
     EXPECT_EQ(savegame::settings().backups, 5) << "Play's store takes it at its next write";
     encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     ASSERT_TRUE(encoded["saveGame"]);
@@ -154,8 +155,8 @@ TEST(SavedDataWindow, SettingsRoundTripAndOmitDefaults) {
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load("saveGame:\n  backups: 5\n  maxSlotMiB: 200\n"), Workspace());
-    EXPECT_EQ(loaded.getSaveGameSettings().backups, 5);
-    EXPECT_EQ(loaded.getSaveGameSettings().maxSlotMiB, 64) << "a hand-edited value is clamped";
+    EXPECT_EQ(loaded.settings().getSaveGameSettings().backups, 5);
+    EXPECT_EQ(loaded.settings().getSaveGameSettings().maxSlotMiB, 64) << "a hand-edited value is clamped";
 
     player::PlayerConfig config;
     config.saveGame = changed.engineSettings();
@@ -169,10 +170,10 @@ TEST(SavedDataWindow, SettingsRoundTripAndOmitDefaults) {
     SaveGameSettings bigger = changed;
     bigger.maxSlotMiB = 16;
     ASSERT_TRUE(history.addCommand(new SaveGameSettingsCmd(&project, bigger)));
-    EXPECT_EQ(project.getSaveGameSettings().maxSlotMiB, 16);
+    EXPECT_EQ(project.settings().getSaveGameSettings().maxSlotMiB, 16);
     ASSERT_TRUE(history.undo());
-    EXPECT_EQ(project.getSaveGameSettings().maxSlotMiB, 8);
-    project.setSaveGameSettings(SaveGameSettings());
+    EXPECT_EQ(project.settings().getSaveGameSettings().maxSlotMiB, 8);
+    project.settings().setSaveGameSettings(SaveGameSettings());
 }
 
 // Showing a slot reads it, never repairs it: a damaged newest generation stays where it is (the

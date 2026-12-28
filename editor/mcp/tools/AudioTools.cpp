@@ -16,6 +16,7 @@
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerDocument.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <string>
 #include <vector>
@@ -34,7 +35,7 @@ bool mixerFile(McpContext& ctx, const Json& args, bool create, fs::path& file, b
         error = "No project is open.";
         return false;
     }
-    const fs::path projectFile = project->getAudioMixerFile();
+    const fs::path projectFile = project->settings().getAudioMixerFile();
     if (args.contains("mixer") && args["mixer"].is_string() && !args["mixer"].get<std::string>().empty()) {
         const std::string text = args["mixer"].get<std::string>();
         fs::path path = project->getProjectPath() / FileUtils::pathFromUtf8(text);
@@ -121,7 +122,7 @@ void audioMixerTool(const CallPtr& call) {
     if (action == "get") {
         if (file.empty()) {
             // no mixer yet: the implicit Master
-            Json data = AudioMixerDocument::describe(AudioMixer::getDef(), playing, project ? project->getAudioSettings().loudnessTargetLufs : -18.0f);
+            Json data = AudioMixerDocument::describe(AudioMixer::getDef(), playing, project ? project->settings().getAudioSettings().loudnessTargetLufs : -18.0f);
             data["mixer"] = nullptr;
             data["project_mixer"] = true;
             call->ok("The project has no Audio Mixer yet: sounds play through an implicit Master at 0 dB. "
@@ -135,7 +136,7 @@ void audioMixerTool(const CallPtr& call) {
             return;
         }
         const bool live = playing && projectMixer;
-        Json data = AudioMixerDocument::describe(def, live, project ? project->getAudioSettings().loudnessTargetLufs : -18.0f);
+        Json data = AudioMixerDocument::describe(def, live, project ? project->settings().getAudioSettings().loudnessTargetLufs : -18.0f);
         data["mixer"] = w4::projectRelative(project, file);
         data["project_mixer"] = projectMixer;
         if (!warnings.empty()) data["warnings"] = warnings;

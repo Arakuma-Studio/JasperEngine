@@ -24,6 +24,7 @@
 #include "tilemap/Tileset.h"
 #include "tilemap/TilesetPool.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -361,9 +362,9 @@ TEST_F(TilemapConvertTest, ConvertedLayerDrawsTheLegacyPixels) {
     // the Pixels Per Unit is the engine's too: back to the default however the test ends
     struct DefaultPixelsPerUnit {
         Project* project;
-        ~DefaultPixelsPerUnit() { project->setPixelsPerUnit(Project::defaultPixelsPerUnit); }
+        ~DefaultPixelsPerUnit() { project->settings().setPixelsPerUnit(ProjectSettings::defaultPixelsPerUnit); }
     } restore{project};
-    project->setPixelsPerUnit(16);
+    project->settings().setPixelsPerUnit(16);
     addRect("grass", 0.0f, 0.0f, 16.0f, 16.0f);
     addRect("stone", 16.0f, 0.0f, 16.0f, 16.0f);
     addTile(1, 0.0f, 0.0f);

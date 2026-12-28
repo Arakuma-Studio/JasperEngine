@@ -4,6 +4,7 @@
 #include "Project.h"
 #include "Stream.h"
 #include "Workspace.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -16,10 +17,10 @@ TEST(StreamProjectCrash, MissingKeyGivesTheDefaults) {
     Project project;
     PlayerCrashSettings changed;
     changed.enabled = false;
-    project.setPlayerCrash(changed);
+    project.settings().setPlayerCrash(changed);
     YAML::Node node = YAML::Load("vsync: true\n");
     Stream::decodeProject(&project, node, Workspace());
-    EXPECT_TRUE(project.getPlayerCrash() == PlayerCrashSettings()) << "an old project loads with the defaults";
+    EXPECT_TRUE(project.settings().getPlayerCrash() == PlayerCrashSettings()) << "an old project loads with the defaults";
     EXPECT_FALSE(Stream::encodeProject(&project)["playerCrash"].IsDefined()) << "the defaults are not written";
 }
 
@@ -32,20 +33,20 @@ TEST(StreamProjectCrash, RoundTrips) {
     crash.hangWatchdog = false;
     crash.hangSeconds = 12;
     crash.webCrashOverlay = false;
-    project.setPlayerCrash(crash);
+    project.settings().setPlayerCrash(crash);
     YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_EQ(encoded["playerCrash"]["dumpType"].as<std::string>(), "with_heap");
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_TRUE(loaded.getPlayerCrash() == crash);
+    EXPECT_TRUE(loaded.settings().getPlayerCrash() == crash);
 }
 
 TEST(StreamProjectCrash, HangSecondsAreClamped) {
     Project project;
     YAML::Node node = YAML::Load("playerCrash:\n  hangSeconds: 900\n  dumpType: huge\n");
     Stream::decodeProject(&project, node, Workspace());
-    EXPECT_EQ(project.getPlayerCrash().hangSeconds, PlayerCrashSettings::maxHangSeconds);
-    EXPECT_FALSE(project.getPlayerCrash().dumpWithHeap) << "an unknown dump type is Small";
+    EXPECT_EQ(project.settings().getPlayerCrash().hangSeconds, PlayerCrashSettings::maxHangSeconds);
+    EXPECT_FALSE(project.settings().getPlayerCrash().dumpWithHeap) << "an unknown dump type is Small";
 }
 
 // the Gameplay Journal's rows (docs/specs/shipped-game-diagnostics.md R41, AC22)
@@ -53,8 +54,8 @@ TEST(StreamProjectCrash, JournalSettingsDefaultsAreNotWritten) {
     Project project;
     YAML::Node node = YAML::Load("playerCrash:\n  enabled: true\n  hangSeconds: 5\n");
     Stream::decodeProject(&project, node, Workspace());
-    EXPECT_EQ(project.getPlayerCrash().journalKiB, 32) << "an old project without the keys: a 32 KiB journal";
-    EXPECT_TRUE(project.getPlayerCrash().journalEngineEvents);
+    EXPECT_EQ(project.settings().getPlayerCrash().journalKiB, 32) << "an old project without the keys: a 32 KiB journal";
+    EXPECT_TRUE(project.settings().getPlayerCrash().journalEngineEvents);
     EXPECT_FALSE(Stream::encodeProject(&project)["playerCrash"].IsDefined()) << "the defaults are not written";
 }
 
@@ -63,17 +64,17 @@ TEST(StreamProjectCrash, JournalSettingsRoundTrip) {
     PlayerCrashSettings crash;
     crash.journalKiB = 0;
     crash.journalEngineEvents = false;
-    project.setPlayerCrash(crash);
+    project.settings().setPlayerCrash(crash);
     YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_EQ(encoded["playerCrash"]["journalKiB"].as<int>(), 0);
     EXPECT_FALSE(encoded["playerCrash"]["journalEngineEvents"].as<bool>());
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_TRUE(loaded.getPlayerCrash() == crash);
+    EXPECT_TRUE(loaded.settings().getPlayerCrash() == crash);
 
     YAML::Node big = YAML::Load("playerCrash:\n  journalKiB: 100000\n");
     Stream::decodeProject(&loaded, big, Workspace());
-    EXPECT_EQ(loaded.getPlayerCrash().journalKiB, PlayerCrashSettings::maxJournalKiB);
+    EXPECT_EQ(loaded.settings().getPlayerCrash().journalKiB, PlayerCrashSettings::maxJournalKiB);
 }
 
 }  // namespace StreamProjectCrashTest_cpp

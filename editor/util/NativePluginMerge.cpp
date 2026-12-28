@@ -12,6 +12,7 @@
 
 #include "tinyxml2.h"
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1075,12 +1076,12 @@ std::vector<NPM::Plugin> NPM::scanPlugins(const fs::path& projectPath, std::vect
 
 NPM::Effective NPM::compute(const Project& project) {
     ProjectInput input;
-    input.android = project.getAndroidProjectSettings();
-    input.ios = project.getIOSProjectSettings();
-    input.macos = project.getMacOSProjectSettings();
-    input.web = project.getWebProjectSettings();
-    input.privacy = project.getApplePrivacy();
-    input.values = project.getNativePluginValues();
+    input.android = project.settings().getAndroidProjectSettings();
+    input.ios = project.settings().getIOSProjectSettings();
+    input.macos = project.settings().getMacOSProjectSettings();
+    input.web = project.settings().getWebProjectSettings();
+    input.privacy = project.settings().getApplePrivacy();
+    input.values = project.settings().getNativePluginValues();
     return compute(project.getProjectPath(), std::move(input));
 }
 

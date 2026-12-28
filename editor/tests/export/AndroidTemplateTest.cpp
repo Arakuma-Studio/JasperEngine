@@ -17,6 +17,7 @@
 #include "command/type/AndroidSettingsCmd.h"
 #include "platform/AndroidPackager.h"
 #include "settings/SettingsRegistry.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -101,7 +102,7 @@ TEST(AndroidTemplate, IgnoreAssetsPatternKeepsUnderscoreDirs) {
 TEST(AndroidTemplate, DebugTypeBuildsOptimisedNative) {
     TestTempDir dir("android-template-debug");
     auto project = androidTemplateProjectIn(dir / "game");
-    project->getAndroidProjectSettings().debugPackageSuffix = ".debug";
+    project->settings().getAndroidProjectSettings().debugPackageSuffix = ".debug";
     std::string error;
     const std::string gradle = exportGradle(*project, dir / "export", error);
     ASSERT_FALSE(gradle.empty()) << error;
@@ -123,7 +124,7 @@ TEST(AndroidTemplate, ReleaseSigningFromKeystore) {
     TestTempDir dir("android-template-signing");
     auto project = androidTemplateProjectIn(dir / "game");
     TestTempDir::write(dir / "game" / "keys" / "upload.jks", "not a real keystore");
-    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
     android.keystorePath = "keys/upload.jks";
     android.keystoreAlias = "upload";
     std::string error;
@@ -151,7 +152,7 @@ TEST(AndroidTemplate, ReleaseSigningFromKeystore) {
 TEST(AndroidTemplate, ExportWarnsWhatGooglePlayRefuses) {
     TestTempDir dir("android-template-play");
     auto project = androidTemplateProjectIn(dir / "game");
-    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
     android.targetSdk = platform::kGooglePlayMinTargetSdk - 1;
     android.abiArm64V8a = false;
     const fs::path target = dir / "export";
@@ -255,7 +256,7 @@ TEST(AndroidTemplate, BundlesCarryTheInstallTimeAssetPack) {
 TEST(AndroidTemplate, DebugPackageSuffixSetting) {
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getAndroidProjectSettings().debugPackageSuffix, "");
+    EXPECT_EQ(old.settings().getAndroidProjectSettings().debugPackageSuffix, "");
     EXPECT_FALSE(Stream::encodeProject(&old)["android"]) << "the default writes nothing";
 
     TestTempDir dir("android-suffix-setting");
@@ -273,15 +274,15 @@ TEST(AndroidTemplate, DebugPackageSuffixSetting) {
     EXPECT_NE(yaml.find("debugPackageSuffix: .dbg"), std::string::npos) << yaml;
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getAndroidProjectSettings().debugPackageSuffix, ".dbg");
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().debugPackageSuffix, ".dbg");
 
-    AndroidProjectSettings changed = project->getAndroidProjectSettings();
+    AndroidProjectSettings changed = project->settings().getAndroidProjectSettings();
     changed.debugPackageSuffix = ".debug";
     AndroidSettingsCmd command(project.get(), changed);
     ASSERT_TRUE(command.execute());
-    EXPECT_EQ(project->getAndroidProjectSettings().debugPackageSuffix, ".debug");
+    EXPECT_EQ(project->settings().getAndroidProjectSettings().debugPackageSuffix, ".debug");
     command.undo();
-    EXPECT_EQ(project->getAndroidProjectSettings().debugPackageSuffix, ".dbg");
+    EXPECT_EQ(project->settings().getAndroidProjectSettings().debugPackageSuffix, ".dbg");
 }
 
 // Player > Android > End Process On Quit (android.endProcessOnQuit): on in old projects and by default
@@ -291,7 +292,7 @@ TEST(AndroidTemplate, DebugPackageSuffixSetting) {
 TEST(AndroidTemplate, EndProcessOnQuitSetting) {
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_TRUE(old.getAndroidProjectSettings().endProcessOnQuit);
+    EXPECT_TRUE(old.settings().getAndroidProjectSettings().endProcessOnQuit);
     EXPECT_FALSE(Stream::encodeProject(&old)["android"]) << "the default writes nothing";
 
     TestTempDir dir("android-end-process-setting");
@@ -306,15 +307,15 @@ TEST(AndroidTemplate, EndProcessOnQuitSetting) {
     EXPECT_NE(yaml.find("endProcessOnQuit: false"), std::string::npos) << yaml;
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_FALSE(loaded.getAndroidProjectSettings().endProcessOnQuit);
+    EXPECT_FALSE(loaded.settings().getAndroidProjectSettings().endProcessOnQuit);
 
-    AndroidProjectSettings changed = project->getAndroidProjectSettings();
+    AndroidProjectSettings changed = project->settings().getAndroidProjectSettings();
     changed.endProcessOnQuit = true;
     AndroidSettingsCmd command(project.get(), changed);
     ASSERT_TRUE(command.execute());
-    EXPECT_TRUE(project->getAndroidProjectSettings().endProcessOnQuit);
+    EXPECT_TRUE(project->settings().getAndroidProjectSettings().endProcessOnQuit);
     command.undo();
-    EXPECT_FALSE(project->getAndroidProjectSettings().endProcessOnQuit);
+    EXPECT_FALSE(project->settings().getAndroidProjectSettings().endProcessOnQuit);
 
     // the source export (and Compile): its manifest says it
     const std::string meta = "<meta-data android:name=\"jasperengine.endProcessOnQuit\" android:value=\"";
@@ -355,13 +356,13 @@ TEST(AndroidTemplate, EndProcessOnQuitSetting) {
 TEST(AndroidTemplate, DebugSymbolsSetting) {
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getAndroidProjectSettings().debugSymbols, "full");
+    EXPECT_EQ(old.settings().getAndroidProjectSettings().debugSymbols, "full");
     EXPECT_FALSE(Stream::encodeProject(&old)["android"]) << "the default writes nothing";
     {
         jasperengine::test::LogCapture log;
         Project unknown;
         Stream::decodeProject(&unknown, YAML::Load("name: Odd\nandroid:\n  debugSymbols: public\n"), Workspace());
-        EXPECT_EQ(unknown.getAndroidProjectSettings().debugSymbols, "full");
+        EXPECT_EQ(unknown.settings().getAndroidProjectSettings().debugSymbols, "full");
         EXPECT_EQ(log.count(D_LOG_WARN, "android.debugSymbols 'public' is not full, symbol_table or none: full is used"), 1u);
     }
 
@@ -381,20 +382,20 @@ TEST(AndroidTemplate, DebugSymbolsSetting) {
     EXPECT_NE(yaml.find("debugSymbols: symbol_table"), std::string::npos) << yaml;
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getAndroidProjectSettings().debugSymbols, "symbol_table");
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().debugSymbols, "symbol_table");
 
     const std::string gradle = exportGradle(*project, dir / "export", error);
     ASSERT_FALSE(gradle.empty()) << error;
     EXPECT_NE(block(gradle, "        release {").find("debugSymbolLevel = 'SYMBOL_TABLE'"), std::string::npos) << gradle;
     EXPECT_EQ(gradle.find("debugSymbolLevel = 'FULL'"), std::string::npos) << gradle;
 
-    AndroidProjectSettings changed = project->getAndroidProjectSettings();
+    AndroidProjectSettings changed = project->settings().getAndroidProjectSettings();
     changed.debugSymbols = "none";
     AndroidSettingsCmd command(project.get(), changed);
     ASSERT_TRUE(command.execute());
-    EXPECT_EQ(project->getAndroidProjectSettings().debugSymbols, "none");
+    EXPECT_EQ(project->settings().getAndroidProjectSettings().debugSymbols, "none");
     command.undo();
-    EXPECT_EQ(project->getAndroidProjectSettings().debugSymbols, "symbol_table");
+    EXPECT_EQ(project->settings().getAndroidProjectSettings().debugSymbols, "symbol_table");
 }
 
 }  // namespace android_template_test

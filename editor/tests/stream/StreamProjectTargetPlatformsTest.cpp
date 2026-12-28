@@ -10,6 +10,7 @@
 #include "Project.h"
 #include "Stream.h"
 #include "Workspace.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -52,39 +53,39 @@ namespace {
 TEST(StreamProjectTargetPlatforms, MissingKeyTargetsAll) {
     streamProjectTargetPlatformsEnsureLogging();
     Project project;
-    project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Android));
+    project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Android));
     // a project.yaml from before Target Platforms
     uint64_t cursor = Out::lastLogId();
     Stream::decodeProject(&project, YAML::Load("vsync: true\nexport:\n  method: prebuilt\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms);
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms);
     EXPECT_EQ(warningsSince(cursor, "Target Platforms"), 0u) << "a missing key is no mistake";
     for (BuildPlatform platform : {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::Android,
                                    BuildPlatform::IOS, BuildPlatform::Web}) {
-        EXPECT_TRUE(project.isTargetPlatform(platform)) << buildPlatformName(platform);
+        EXPECT_TRUE(project.settings().isTargetPlatform(platform)) << buildPlatformName(platform);
     }
     EXPECT_TRUE(encodedTargets(project).empty()) << "all six are not written";
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_FALSE(encoded["export"] && encoded["export"]["targetPlatforms"]);
 
     // without an export map at all, too (every project.yaml that never set an export option)
-    project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS));
+    project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS));
     cursor = Out::lastLogId();
     Stream::decodeProject(&project, YAML::Load("vsync: true\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms);
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms);
     EXPECT_EQ(warningsSince(cursor, "Target Platforms"), 0u) << "no export map is no mistake either";
 }
 
 TEST(StreamProjectTargetPlatforms, RoundTripsCanonical) {
     Project project;
     Stream::decodeProject(&project, YAML::Load("export:\n  targetPlatforms: [ios, android]\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), streamProjectTargetPlatformsTargetBit(BuildPlatform::Android) | streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS));
-    EXPECT_TRUE(project.isTargetPlatform(BuildPlatform::Android));
-    EXPECT_FALSE(project.isTargetPlatform(BuildPlatform::Linux));
+    EXPECT_EQ(project.settings().getTargetPlatforms(), streamProjectTargetPlatformsTargetBit(BuildPlatform::Android) | streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS));
+    EXPECT_TRUE(project.settings().isTargetPlatform(BuildPlatform::Android));
+    EXPECT_FALSE(project.settings().isTargetPlatform(BuildPlatform::Linux));
     EXPECT_EQ(encodedTargets(project), (std::vector<std::string>{"android", "ios"})) << "BuildPlatform order";
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(Stream::encodeProject(&project))), Workspace());
-    EXPECT_EQ(loaded.getTargetPlatforms(), project.getTargetPlatforms());
+    EXPECT_EQ(loaded.settings().getTargetPlatforms(), project.settings().getTargetPlatforms());
 
     // parseBuildPlatform's other names of macOS
     Stream::decodeProject(&loaded, YAML::Load("export:\n  targetPlatforms: [osx, web]\n"), Workspace());
@@ -96,46 +97,46 @@ TEST(StreamProjectTargetPlatforms, UnknownAndEmptyFallBack) {
     Project project;
     uint64_t cursor = Out::lastLogId();
     Stream::decodeProject(&project, YAML::Load("export:\n  targetPlatforms: [android, playstation]\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), streamProjectTargetPlatformsTargetBit(BuildPlatform::Android)) << "the unknown name is dropped";
+    EXPECT_EQ(project.settings().getTargetPlatforms(), streamProjectTargetPlatformsTargetBit(BuildPlatform::Android)) << "the unknown name is dropped";
     EXPECT_EQ(warningsSince(cursor, "playstation"), 1u) << "a load warning names it";
 
     cursor = Out::lastLogId();
     Stream::decodeProject(&project, YAML::Load("export:\n  targetPlatforms: []\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms) << "an empty list targets all six";
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms) << "an empty list targets all six";
     EXPECT_EQ(warningsSince(cursor, "targetPlatforms"), 1u);
 
     cursor = Out::lastLogId();
     Stream::decodeProject(&project, YAML::Load("export:\n  targetPlatforms: [playstation]\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms) << "empty once the unknown name is dropped";
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms) << "empty once the unknown name is dropped";
     EXPECT_EQ(warningsSince(cursor, "playstation"), 1u);
     EXPECT_EQ(warningsSince(cursor, "all six"), 1u);
 
     cursor = Out::lastLogId();
     Stream::decodeProject(&project, YAML::Load("export:\n  targetPlatforms: android\n"), Workspace());
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms) << "not a sequence";
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms) << "not a sequence";
     EXPECT_EQ(warningsSince(cursor, "targetPlatforms"), 1u);
 }
 
 TEST(ProjectTargetPlatforms, DefaultBuildPlatformIsTheHostOrTheFirstTargetInTheListOrder) {
     Project project;
-    EXPECT_EQ(project.defaultBuildPlatform(), hostBuildPlatform()) << "every platform is a target";
-    project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS) | streamProjectTargetPlatformsTargetBit(BuildPlatform::Android));
-    EXPECT_EQ(project.defaultBuildPlatform(), BuildPlatform::Android);
-    project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Web) | streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS));
-    EXPECT_EQ(project.defaultBuildPlatform(), BuildPlatform::IOS);
+    EXPECT_EQ(project.settings().defaultBuildPlatform(), hostBuildPlatform()) << "every platform is a target";
+    project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS) | streamProjectTargetPlatformsTargetBit(BuildPlatform::Android));
+    EXPECT_EQ(project.settings().defaultBuildPlatform(), BuildPlatform::Android);
+    project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Web) | streamProjectTargetPlatformsTargetBit(BuildPlatform::IOS));
+    EXPECT_EQ(project.settings().defaultBuildPlatform(), BuildPlatform::IOS);
     // Build Settings lists macOS before Linux
     if (hostBuildPlatform() == BuildPlatform::Windows) {
-        project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Linux) | streamProjectTargetPlatformsTargetBit(BuildPlatform::MacOS));
-        EXPECT_EQ(project.defaultBuildPlatform(), BuildPlatform::MacOS);
+        project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Linux) | streamProjectTargetPlatformsTargetBit(BuildPlatform::MacOS));
+        EXPECT_EQ(project.settings().defaultBuildPlatform(), BuildPlatform::MacOS);
     } else {
-        project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Linux) | streamProjectTargetPlatformsTargetBit(BuildPlatform::MacOS) | streamProjectTargetPlatformsTargetBit(BuildPlatform::Windows));
-        EXPECT_EQ(project.defaultBuildPlatform(), hostBuildPlatform());
-        project.setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Linux) | streamProjectTargetPlatformsTargetBit(BuildPlatform::MacOS) | streamProjectTargetPlatformsTargetBit(BuildPlatform::Web));
-        project.setTargetPlatforms(project.getTargetPlatforms() & ~streamProjectTargetPlatformsTargetBit(hostBuildPlatform()));
-        EXPECT_EQ(project.defaultBuildPlatform(), hostBuildPlatform() == BuildPlatform::Linux ? BuildPlatform::MacOS : BuildPlatform::Linux);
+        project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Linux) | streamProjectTargetPlatformsTargetBit(BuildPlatform::MacOS) | streamProjectTargetPlatformsTargetBit(BuildPlatform::Windows));
+        EXPECT_EQ(project.settings().defaultBuildPlatform(), hostBuildPlatform());
+        project.settings().setTargetPlatforms(streamProjectTargetPlatformsTargetBit(BuildPlatform::Linux) | streamProjectTargetPlatformsTargetBit(BuildPlatform::MacOS) | streamProjectTargetPlatformsTargetBit(BuildPlatform::Web));
+        project.settings().setTargetPlatforms(project.settings().getTargetPlatforms() & ~streamProjectTargetPlatformsTargetBit(hostBuildPlatform()));
+        EXPECT_EQ(project.settings().defaultBuildPlatform(), hostBuildPlatform() == BuildPlatform::Linux ? BuildPlatform::MacOS : BuildPlatform::Linux);
     }
-    project.setTargetPlatforms(0);
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms) << "a project always has a target";
+    project.settings().setTargetPlatforms(0);
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms) << "a project always has a target";
 }
 
 }  // namespace StreamProjectTargetPlatformsTest_cpp

@@ -20,6 +20,7 @@
 #include "external/IconsFontAwesome6.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -41,14 +42,14 @@ namespace {
         };
         static Cache cache;
         std::error_code ec;
-        const std::filesystem::path asset = project->getInputActionsAsset();
+        const std::filesystem::path asset = project->settings().getInputActionsAsset();
         const std::filesystem::file_time_type written = asset.empty() ? std::filesystem::file_time_type()
             : std::filesystem::last_write_time(project->getProjectPath() / asset, ec);
         if (cache.valid && cache.asset == asset && cache.written == written && cache.axesFirst == axesFirst)
             return cache.names;
 
         std::vector<std::string> names;
-        const std::vector<InputManagerAction> manager = project->getInputManagerActions();
+        const std::vector<InputManagerAction> manager = project->settings().getInputManagerActions();
         for (int pass = 0; pass < 2; pass++){
             for (const InputManagerAction& action : manager){
                 const bool axis = action.type != InputManagerActionType::Button;
@@ -59,7 +60,7 @@ namespace {
         std::string text;
         InputActionAssetDesc desc;
         std::string error;
-        if (project->readInputActionsAsset(text) && InputActionAssetDesc::parse(text, desc, error)){
+        if (project->settings().readInputActionsAsset(text) && InputActionAssetDesc::parse(text, desc, error)){
             for (const InputActionMapDesc& map : desc.maps){
                 if (map.name == InputManagerFormat::MAP_NAME)
                     continue;

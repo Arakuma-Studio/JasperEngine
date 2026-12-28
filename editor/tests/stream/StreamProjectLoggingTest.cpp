@@ -4,6 +4,7 @@
 #include "Project.h"
 #include "Stream.h"
 #include "Workspace.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -16,10 +17,10 @@ TEST(StreamProjectLogging, MissingKeyGivesTheDefaults) {
     Project project;
     PlayerLoggingSettings changed;
     changed.level = "warn";
-    project.setPlayerLogging(changed);
+    project.settings().setPlayerLogging(changed);
     YAML::Node node = YAML::Load("vsync: true\n");
     Stream::decodeProject(&project, node, Workspace());
-    EXPECT_TRUE(project.getPlayerLogging() == PlayerLoggingSettings());
+    EXPECT_TRUE(project.settings().getPlayerLogging() == PlayerLoggingSettings());
     EXPECT_FALSE(Stream::encodeProject(&project)["playerLogging"].IsDefined()) << "the defaults are not written";
 }
 
@@ -29,15 +30,15 @@ TEST(StreamProjectLogging, RoundTrips) {
     logging.level = "error";
     logging.fileLog = true;
     logging.backtrace = true;
-    project.setPlayerLogging(logging);
+    project.settings().setPlayerLogging(logging);
     YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_TRUE(loaded.getPlayerLogging() == logging);
+    EXPECT_TRUE(loaded.settings().getPlayerLogging() == logging);
 
     YAML::Node odd = YAML::Load("playerLogging:\n  level: loud\n");
     Stream::decodeProject(&loaded, odd, Workspace());
-    EXPECT_EQ(loaded.getPlayerLogging().level, "info") << "an unknown level falls back to the default";
+    EXPECT_EQ(loaded.settings().getPlayerLogging().level, "info") << "an unknown level falls back to the default";
 }
 
 }  // namespace StreamProjectLoggingTest_cpp

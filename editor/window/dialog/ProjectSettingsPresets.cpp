@@ -19,6 +19,7 @@
 
 #include "imgui.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdio>
 #include <string>
@@ -53,7 +54,7 @@ void ProjectSettingsWindow::drawPresetManagerSettings() {
     ImGui::TextWrapped("Default presets: Add Component (the Inspector and add_component) applies the first row of the component's type "
                        "whose filter matches the GameObject's name. Save presets from a component's Presets button.");
     ImGui::Spacing();
-    std::vector<DefaultPreset> rows = project->getPresetManager();
+    std::vector<DefaultPreset> rows = project->settings().getPresetManager();
     const std::vector<std::pair<std::string, ComponentType>> all = presets::listAll(project);
     const bool playing = project->isAnyScenePlaying();
     ImGui::BeginDisabled(playing);

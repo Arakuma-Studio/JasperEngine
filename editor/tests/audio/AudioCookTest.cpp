@@ -26,6 +26,7 @@
 #include "soloud_wavstream.h"
 #include "yaml-cpp/yaml.h"
 #include "Generator.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -671,7 +672,7 @@ TEST(AudioCookSettings, ResolvesPlatformBlockThenClipThenProjectThenBuiltIn) {
 TEST(AudioCookSettings, ProjectDefaultsRoundTripAndAnOldProjectWritesNone) {
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    for (const AudioCookValues& values : old.getAudioSettings().importDefaults) EXPECT_TRUE(values.empty());
+    for (const AudioCookValues& values : old.settings().getAudioSettings().importDefaults) EXPECT_TRUE(values.empty());
     const YAML::Node oldNode = Stream::encodeProject(&old);
     EXPECT_FALSE(oldNode["audio"] && oldNode["audio"]["importDefaults"]) << "defaults write no importDefaults key";
 
@@ -694,7 +695,7 @@ TEST(AudioCookSettings, ProjectDefaultsRoundTripAndAnOldProjectWritesNone) {
     EXPECT_FALSE(node["audio"]["importDefaults"]["desktop"]);
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(node)), Workspace());
-    EXPECT_EQ(loaded.getAudioSettings().importDefaults, project.getAudioSettings().importDefaults);
+    EXPECT_EQ(loaded.settings().getAudioSettings().importDefaults, project.settings().getAudioSettings().importDefaults);
 }
 
 

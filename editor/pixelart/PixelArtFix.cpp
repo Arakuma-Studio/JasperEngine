@@ -32,6 +32,7 @@
 #include "component/MeshComponent.h"
 #include "component/UIComponent.h"
 #include "device/DeviceSettings.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -390,7 +391,7 @@ std::vector<std::string> staleChanges(Project& project, const Scope& scope, cons
         {"graphics.default_filter_mode", textureFilterModeName(p.defaultFilterMode)},
         {"player.window_width", p.windowWidth}, {"player.window_height", p.windowHeight}};
     // a Device Tier's Render Scale cell (render_scale's fix compares only that cell)
-    const DeviceSettings& devices = project.getDeviceSettings();
+    const DeviceSettings& devices = project.settings().getDeviceSettings();
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         for (int t = 0; t < DEVICE_TIER_COUNT; t++){
             const std::optional<float>& cell = devices.tier((DevicePlatformGroup)g, (DeviceTier)t).get(DeviceOverride::RenderScale);

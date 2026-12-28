@@ -18,6 +18,7 @@
 #include "util/Sha256.h"
 #include "util/ZipArchive.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -629,15 +630,15 @@ TEST(EngineLibrary, TheProjectSettingIsOptionalAndUndoable) {
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(root, false));
-    EXPECT_EQ(project.getEngineLibrary(), "auto");
+    EXPECT_EQ(project.settings().getEngineLibrary(), "auto");
 
     auto* command = new ProjectSettingsValuesCmd(&project, {{"player.engine_library", "local"}}, "Set Engine Library");
     command->setNoMerge();
     ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(command));
-    EXPECT_EQ(project.getEngineLibrary(), "local");
+    EXPECT_EQ(project.settings().getEngineLibrary(), "local");
     EXPECT_NE(engineLibraryReadText(root / "project.yaml").find("engineLibrary: local"), std::string::npos);
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_EQ(project.getEngineLibrary(), "auto");
+    EXPECT_EQ(project.settings().getEngineLibrary(), "auto");
     // auto, the default, is not written: an old project.yaml stays as it was
     EXPECT_EQ(engineLibraryReadText(root / "project.yaml").find("engineLibrary"), std::string::npos);
     ProjectSettingsValuesCmd wrong(&project, {{"player.engine_library", "fast"}}, "Set Engine Library");
@@ -648,7 +649,7 @@ TEST(EngineLibrary, TheProjectSettingIsOptionalAndUndoable) {
     Project reloaded;
     reloaded.setSkipProjectLock(true);
     ASSERT_TRUE(reloaded.loadProject(root, false));
-    EXPECT_EQ(reloaded.getEngineLibrary(), "prebuilt");
+    EXPECT_EQ(reloaded.settings().getEngineLibrary(), "prebuilt");
 }
 
 TEST(EngineLibrary, TheSharedTreeKeyHoldsTheModules) {

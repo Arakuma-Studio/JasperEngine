@@ -39,6 +39,7 @@
 #include "util/EntityClipboard.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <map>
@@ -292,7 +293,7 @@ TEST_F(PathOnlyGuids, AControllersModelIsTheOneItsPathNames) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
     settings.alwaysInclude = {"assets/anim/edited.controller"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     EXPECT_EQ(AssetStrippingPlan::make(*project).leftOutReason("assets/models/villain.gltf"), "");
     save();
     closeEditor();
@@ -464,7 +465,7 @@ TEST_F(PathOnlyGuids, ABuildFollowsAFileRenamedWhileItsSceneIsClosed) {
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     EXPECT_EQ(plan.leftOutReason("assets/anim/Quick.anim"), "");
     MissingAssetTracker& tracker = project->getMissingAssets();
@@ -746,7 +747,7 @@ TEST_F(ComponentPathGuids, ReferencedOnlyKeepsWhatAScriptNames) {
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     for (const char* ships : {"assets/movies/intro.webm", "assets/movies/byname.webm", "assets/movies/part1.webm", "assets/physics/Ice.physicsmaterial",
                               "assets/physics/Unused.physicsmaterial", "assets/shakes/hit.shake", "assets/shakes/unused.shake"}) {

@@ -23,6 +23,7 @@
 #include "util/Scheduler.h"
 #include "util/TestJobHold.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -626,7 +627,7 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
     request.terrainSize = component->terrainSize;
     request.layerCount = static_cast<int>(component->surfaceLayers.size());
     if (component->heightMap.empty() && request.resolution <= 0) {
-        request.resolution = project->getTerrainEditorSettings().heightMapResolution;
+        request.resolution = project->settings().getTerrainEditorSettings().heightMapResolution;
     }
 
     TerrainComponentStore store(sceneProject->scene, entity, *component);
@@ -724,7 +725,7 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                 };
                 std::vector<TerrainMadeMap> made;
                 std::vector<MapId> madeIds;
-                for (const auto& [map, format] : mapsToMake(*prepared, storeNow, project->getTerrainEditorSettings().densityMapResolution)) {
+                for (const auto& [map, format] : mapsToMake(*prepared, storeNow, project->settings().getTerrainEditorSettings().densityMapResolution)) {
                     made.emplace_back();
                     if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back())) {
                         made.pop_back();

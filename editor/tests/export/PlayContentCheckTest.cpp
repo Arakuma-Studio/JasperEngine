@@ -14,6 +14,7 @@
 #include "export/PlayContentCheck.h"
 #include "io/StrippedAssets.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -54,7 +55,7 @@ namespace {
             AssetStrippingSettings settings;
             settings.mode = mode;
             settings.exclude = std::move(exclude);
-            project->setAssetStripping(settings);
+            project->settings().setAssetStripping(settings);
         }
 
         // a Play start with its preparation run to the end, as the editor's frames do
@@ -101,9 +102,9 @@ TEST_F(PlayContentCheckTest, KeyChangesWithSettingsAndIndex) {
     ASSERT_TRUE(start(check));
     const uint64_t first = check.plansMade();
     // a setting
-    AssetStrippingSettings settings = project->getAssetStripping();
+    AssetStrippingSettings settings = project->settings().getAssetStripping();
     settings.alwaysInclude = {"assets/textures/computed_1.png"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     ASSERT_TRUE(start(check));
     EXPECT_EQ(check.plansMade(), first + 1);
     gameLoads("textures/computed_1.png");
@@ -204,11 +205,11 @@ TEST_F(PlayContentCheckTest, AddToAlwaysIncludeIsOneUndoStep) {
     const size_t position = history().position();
     ASSERT_TRUE(PlayContentCheck::addToAlwaysInclude(*project, "assets/textures/computed_1.png"));
     EXPECT_EQ(history().position(), position + 1);
-    EXPECT_EQ(project->getAssetStripping().alwaysInclude, std::vector<std::string>{"assets/textures/computed_1.png"});
+    EXPECT_EQ(project->settings().getAssetStripping().alwaysInclude, std::vector<std::string>{"assets/textures/computed_1.png"});
     EXPECT_NE(text("project.yaml").find("assets/textures/computed_1.png"), std::string::npos);
     EXPECT_FALSE(PlayContentCheck::addToAlwaysInclude(*project, "assets/textures/computed_1.png")) << "in already: no step";
     ASSERT_TRUE(history().undo());
-    EXPECT_TRUE(project->getAssetStripping().alwaysInclude.empty());
+    EXPECT_TRUE(project->settings().getAssetStripping().alwaysInclude.empty());
 }
 
 TEST_F(PlayContentCheckTest, ListCapsAt500) {
@@ -304,7 +305,7 @@ TEST_F(PlayContentCheckBench, DISABLED_LargeProjectStarts) {
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     PlayContentCheck& check = PlayContentCheck::get();
     const uint64_t plans = check.plansMade();
     struct Start {

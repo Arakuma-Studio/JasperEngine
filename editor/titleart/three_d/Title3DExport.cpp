@@ -13,6 +13,7 @@
 #include "titleart/three_d/TitleCooked3D.h"
 #include "titleart/three_d/TitleEnvironment.h"
 #include "titleart/three_d/TitleTierFeatures.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -74,7 +75,7 @@ namespace {
 
 int editor::titleArt3DTierFor(Project* project, const std::string& qualityTier, const std::string& platform) {
     titleart::TitleTier projectTier = titleart::TitleTier::High;
-    if (project) titleart::titleTierFromName(project->getTitleArtSettings().realtime3DQuality.of(platform), projectTier);
+    if (project) titleart::titleTierFromName(project->settings().getTitleArtSettings().realtime3DQuality.of(platform), projectTier);
     if (projectTier == titleart::TitleTier::Bake) projectTier = titleart::TitleTier::High;
     return (int)titleart::resolveTitleTier(qualityTier, projectTier, false, DeviceTier::High, platform == "web");
 }
@@ -166,7 +167,7 @@ Title3DCookPending editor::beginTitleArt3DCook(Project* project, const TitleArtE
 
     Json index = Json{{"version", titleart::TITLE_COOKED_INDEX_VERSION}, {"titles", Json::object()}, {"environments", Json::object()}};
     Json quality = Json::object();
-    for (const char* platform : PLATFORMS) quality[platform] = project->getTitleArtSettings().realtime3DQuality.of(platform);
+    for (const char* platform : PLATFORMS) quality[platform] = project->settings().getTitleArtSettings().realtime3DQuality.of(platform);
     index["realtime_3d_quality"] = quality;
     const titleart::AssetResolver* assets = TitleArtRenderHost::editor().resolver(project);
     bool any = false;

@@ -45,6 +45,7 @@
 
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -490,7 +491,7 @@ TEST_F(ScriptingEditor, FollowedDefaultsAreLogged) {
         scene->scene->addComponent<ScriptComponent>(entity, component);
     }
     // this project's project.yaml has no changedPropertyDefaults: an older project, which follows
-    ASSERT_TRUE(scriptingProject()->followsPropertyDefaults());
+    ASSERT_TRUE(scriptingProject()->settings().followsPropertyDefaults());
     scriptingProject()->updateAllScriptsProperties(scene->id);
     auto accel = [&](size_t i) -> ScriptProperty& { return scene->scene->getComponent<ScriptComponent>(entities[i]).scripts[0].properties[0]; };
     accel(2).value = 7.0f;
@@ -516,9 +517,9 @@ TEST_F(ScriptingEditor, FollowedDefaultsAreLogged) {
 
 TEST_F(ScriptingEditor, KeptStoredValuesIgnoreChangedDefaults) {
     struct Restore {
-        ~Restore() { scriptingProject()->setChangedPropertyDefaults(ChangedPropertyDefaults::Follow); }
+        ~Restore() { scriptingProject()->settings().setChangedPropertyDefaults(ChangedPropertyDefaults::Follow); }
     } restore;
-    scriptingProject()->setChangedPropertyDefaults(ChangedPropertyDefaults::Keep);
+    scriptingProject()->settings().setChangedPropertyDefaults(ChangedPropertyDefaults::Keep);
     const auto kept = [](const char* accel) {
         return std::string("return { properties = { { name = 'accel', type = 'float', default = ") + accel + " } } }\n";
     };

@@ -235,7 +235,7 @@ std::vector<ScriptCandidate> ScriptAttach::findProjectScripts(Project* project) 
     }
     for (const fs::path& rel : project->impl->findProjectFiles([](const std::string& p) { return Util::isHeaderFile(p); })) {
         const fs::path header = (projectPath / rel).lexically_normal();
-        const bool inScriptDir = std::any_of(project->getScriptDirs().begin(), project->getScriptDirs().end(), [&](const fs::path& dir) {
+        const bool inScriptDir = std::any_of(project->settings().getScriptDirs().begin(), project->settings().getScriptDirs().end(), [&](const fs::path& dir) {
             return Util::isInsidePath(header, dir.is_absolute() ? dir : projectPath / dir);
         });
         if (!inScriptDir) continue;

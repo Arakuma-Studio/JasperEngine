@@ -27,6 +27,7 @@
 #include "lua.hpp"
 #include "imgui.h"
 #include "font_awesome_names.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -754,7 +755,7 @@ bool EditorScripts::writeCppProject(Project* project, const std::vector<fs::path
     cmake += "cmake_minimum_required(VERSION 3.20)\n";
     cmake += "project(" + libName + ")\n";
     cmake += "set(JASPERENGINE_PARALLEL_BUILD_JOBS \"\" CACHE STRING \"\")\n";
-    cmake += "set(CMAKE_CXX_STANDARD " + std::to_string(project->getCxxStandard()) + ")\n";
+    cmake += "set(CMAKE_CXX_STANDARD " + std::to_string(project->settings().getCxxStandard()) + ")\n";
     cmake += "set(CMAKE_CXX_STANDARD_REQUIRED ON)\n";
     cmake += "option(JASPERENGINE_EDITOR_PLUGIN \"\" ON)\n";
     cmake += Generator::getToolchainFloorCheck();

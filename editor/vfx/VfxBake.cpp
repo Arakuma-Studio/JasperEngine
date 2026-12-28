@@ -14,6 +14,7 @@
 #include "vcs/ProcessExec.h"
 #include "vfx/VfxBaked.h"
 #include "vfx/VfxEffectAsset.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -276,7 +277,7 @@ bool vfxBakeFiles(const VfxBakePlan& plan, const VfxCapture& capture, const Titl
 TitleFlipbookBudget vfxBakeBudget(Project* project) {
     TitleFlipbookBudget budget;
     if (!project) return budget;
-    const VfxQaSettings& qa = project->getVfxQaSettings();
+    const VfxQaSettings& qa = project->settings().getVfxQaSettings();
     budget.desktop = qa.bakeMibDesktop;
     budget.mobile = qa.bakeMibMobile;
     budget.androidEtc2 = qa.bakeMibMobile;

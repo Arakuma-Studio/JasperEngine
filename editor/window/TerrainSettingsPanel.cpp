@@ -36,6 +36,7 @@
 #include "window/EditorModal.h"
 #include "window/HeightImportFields.h"
 #include "window/SceneWindow.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -693,7 +694,7 @@ void editor::TerrainEditWindow::drawInfoPanel(SceneProject* sceneProject, Terrai
 
 void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, TerrainComponent& terrain){
     if (!Theme::foldoutHeader("Paint by Rules")) return;
-    TerrainEditorSettings& ts = project->getTerrainEditorSettings();
+    TerrainEditorSettings& ts = project->settings().getTerrainEditorSettings();
     std::vector<TerrainPaintRule>& rules = ts.paintRules;
     const std::vector<TerrainPaintRule> rulesBefore = rules;
     const int seedBefore = ts.paintRulesSeed;

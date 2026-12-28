@@ -14,6 +14,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -41,10 +42,10 @@ namespace {
 
 TEST(PortablePaths, ProjectYamlStoresForwardSlashes) {
     Project project;
-    project.setWindowIcon(fs::path("icons\\app.png"));
-    project.setLuaDir(fs::path("scripts\\lua"));
-    project.setAssetsDir(fs::path("content\\assets"));
-    AndroidProjectSettings& android = project.getAndroidProjectSettings();
+    project.settings().setWindowIcon(fs::path("icons\\app.png"));
+    project.settings().setLuaDir(fs::path("scripts\\lua"));
+    project.settings().setAssetsDir(fs::path("content\\assets"));
+    AndroidProjectSettings& android = project.settings().getAndroidProjectSettings();
     android.applicationName = "Game";
     android.launcherIcon = fs::path("icons\\launcher.png");
     android.adaptiveIconForeground = fs::path("icons\\front.png");
@@ -74,10 +75,10 @@ TEST(PortablePaths, BackslashPathsLoad) {
         "    alias: release\n");
     Project project;
     Stream::decodeProject(&project, yaml, Workspace());
-    EXPECT_EQ(project.getWindowIcon().generic_string(), "icons/app.png");
-    EXPECT_EQ(project.getLuaDir().generic_string(), "scripts/lua");
-    EXPECT_EQ(project.getAndroidProjectSettings().launcherIcon.generic_string(), "icons/launcher.png");
-    EXPECT_EQ(project.getAndroidProjectSettings().keystorePath.generic_string(), "keys/release.jks");
+    EXPECT_EQ(project.settings().getWindowIcon().generic_string(), "icons/app.png");
+    EXPECT_EQ(project.settings().getLuaDir().generic_string(), "scripts/lua");
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().launcherIcon.generic_string(), "icons/launcher.png");
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().keystorePath.generic_string(), "keys/release.jks");
 
     // a texture, a cube map's faces and asset references in a scene or material
     const Texture texture = Stream::decodeTexture(YAML::Load(

@@ -40,6 +40,7 @@
 #include "util/QaChecks.h"
 #include "util/SafeWrite.h"
 #include "util/Util.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -525,7 +526,7 @@ void previewTool(const CallPtr& call) {
             data = graphCheckReport(project, source->scope, source->graph, evaluated, only);
         } else {
             CheckRequest checks;
-            checks.qa = project->getProcMatQaSettings();
+            checks.qa = project->settings().getProcMatQaSettings();
             checks.only = only;
             checks.rounds = checkRounds().previous(source->scope);
             data = ProceduralChecks::report(images, checks);
@@ -604,7 +605,7 @@ void bakeTool(const CallPtr& call) {
         return;
     }
     if (!project->isInsideAssetsPath(folderPath)) {
-        refuse(call, "output must be a folder inside the assets directory (" + FileUtils::pathToGenericUtf8(project->getAssetsDir()) + ").");
+        refuse(call, "output must be a folder inside the assets directory (" + FileUtils::pathToGenericUtf8(project->settings().getAssetsDir()) + ").");
         return;
     }
     BakeOptions options;
@@ -634,7 +635,7 @@ void bakeTool(const CallPtr& call) {
             MaterialImages images;
             for (const OutputImage& image : run.getOutputs()) images.outputs[image.name] = image;
             CheckRequest checks;
-            checks.qa = project->getProcMatQaSettings();
+            checks.qa = project->settings().getProcMatQaSettings();
             const Json report = ProceduralChecks::report(images, checks);
             data["verdict"] = report["verdict"];
             data["checks"] = report["checks"];

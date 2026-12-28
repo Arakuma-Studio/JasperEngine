@@ -12,6 +12,7 @@
 #include "render/LightingTiers.h"
 
 #include "TempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -34,10 +35,10 @@ namespace {
 TEST(StreamProjectLightMode, MissingKeyIsAutomatic) {
     LightModeRestore restore;
     Project project;
-    project.setLightMode(LightMode::TILED);
+    project.settings().setLightMode(LightMode::TILED);
     // a project.yaml from before S57
     Stream::decodeProject(&project, YAML::Load("vsync: true\n"), Workspace());
-    EXPECT_EQ(project.getLightMode(), LightMode::AUTOMATIC);
+    EXPECT_EQ(project.settings().getLightMode(), LightMode::AUTOMATIC);
     EXPECT_EQ(LightingTiers::getLightMode(), LightMode::AUTOMATIC);
     EXPECT_FALSE(Stream::encodeProject(&project)["graphics"]);
 }
@@ -45,20 +46,20 @@ TEST(StreamProjectLightMode, MissingKeyIsAutomatic) {
 TEST(StreamProjectLightMode, RoundTripsAndAppliesAtOnce) {
     LightModeRestore restore;
     Project project;
-    project.setLightMode(LightMode::PER_OBJECT);
+    project.settings().setLightMode(LightMode::PER_OBJECT);
     EXPECT_EQ(LightingTiers::getLightMode(), LightMode::PER_OBJECT);
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_EQ(encoded["graphics"]["lightMode"].as<std::string>(), "per_object");
 
     Project loaded;
-    loaded.setLightMode(LightMode::TILED);
+    loaded.settings().setLightMode(LightMode::TILED);
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_EQ(loaded.getLightMode(), LightMode::PER_OBJECT);
+    EXPECT_EQ(loaded.settings().getLightMode(), LightMode::PER_OBJECT);
     EXPECT_EQ(LightingTiers::getLightMode(), LightMode::PER_OBJECT);
 
     // an unknown name loads as Automatic
     Stream::decodeProject(&loaded, YAML::Load("graphics:\n  lightMode: clustered\n"), Workspace());
-    EXPECT_EQ(loaded.getLightMode(), LightMode::AUTOMATIC);
+    EXPECT_EQ(loaded.settings().getLightMode(), LightMode::AUTOMATIC);
 }
 
 }  // namespace StreamProjectLightModeTest_cpp

@@ -49,6 +49,7 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "component/TerrainWorldComponent.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -523,8 +524,8 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         project.setSkipProjectLock(true);
         std::string error;
         ASSERT_TRUE(project.createProjectAt(dir.path() / "Default", "Default", &error)) << error;
-        project.setAssetsDir(".");
-        project.setLuaDir(".");
+        project.settings().setAssetsDir(".");
+        project.settings().setLuaDir(".");
         const ModuleScan scan = ModuleUsageDetector::collect(&project);
         const std::set<std::string> paths = scanned(scan);
         EXPECT_TRUE(paths.count("plugins/native/Wortise/mocks/Wortise.lua")) << "the flat layout's Lua root ships it";
@@ -553,11 +554,11 @@ TEST(ModuleUsage, TheScanReadsWhatTheExportShips) {
         project.setSkipProjectLock(true);
         std::string error;
         ASSERT_TRUE(project.createProjectAt(dir.path() / "Port", "Port", &error)) << error;
-        project.setAssetsDir("assets");
-        project.setLuaDir("scripts");
+        project.settings().setAssetsDir("assets");
+        project.settings().setLuaDir("scripts");
         AssetStrippingSettings stripping;
         stripping.exclude = {"scripts/dev/**"};
-        project.setAssetStripping(stripping);
+        project.settings().setAssetStripping(stripping);
         const ModuleScan scan = ModuleUsageDetector::collect(&project);
         const std::set<std::string> paths = scanned(scan);
         EXPECT_TRUE(paths.count("scripts/hud.lua"));
@@ -590,8 +591,8 @@ TEST(ModuleUsage, AlwaysIncludedModulesAreKept) {
 // not kept and each says why (the build warns W-ALWAYS-INCLUDE-MODULE)
 TEST(ModuleUsage, AlwaysIncludeSaysWhatItCannotKeep) {
     Project project;
-    project.setPhysics3DEnabled(false);
-    project.setAlwaysIncludeModules({"video", "warp", "physics3d", "video"});
+    project.settings().setPhysics3DEnabled(false);
+    project.settings().setAlwaysIncludeModules({"video", "warp", "physics3d", "video"});
     ModuleScan scan;
     ModuleUsageDetector::alwaysIncluded(scan, project, project);
     EXPECT_EQ(scan.alwaysIncludeModules, std::vector<std::string>({"video"}));
@@ -613,7 +614,7 @@ TEST(ModuleUsage, AlwaysIncludeModulesSettingAndFile) {
     {
         Project old;
         Stream::decodeProject(&old, YAML::Load(before), Workspace());
-        EXPECT_TRUE(old.getAlwaysIncludeModules().empty()) << "a project.yaml without the key lists none";
+        EXPECT_TRUE(old.settings().getAlwaysIncludeModules().empty()) << "a project.yaml without the key lists none";
     }
     // the file with an unknown id (a newer editor's module, a typo): kept, said by the build
     YAML::Node withUnknown = YAML::Load(before);
@@ -621,7 +622,7 @@ TEST(ModuleUsage, AlwaysIncludeModulesSettingAndFile) {
     {
         Project loaded;
         Stream::decodeProject(&loaded, withUnknown, Workspace());
-        EXPECT_EQ(loaded.getAlwaysIncludeModules(), std::vector<std::string>({"video", "warp"}));
+        EXPECT_EQ(loaded.settings().getAlwaysIncludeModules(), std::vector<std::string>({"video", "warp"}));
         EXPECT_NE(YAML::Dump(Stream::encodeProject(&loaded)).find("warp"), std::string::npos) << "written back as read";
     }
 
@@ -631,9 +632,9 @@ TEST(ModuleUsage, AlwaysIncludeModulesSettingAndFile) {
     ASSERT_NE(row, nullptr);
     EXPECT_FALSE(row->set(ctx, mcp::Json::array({"video", "warp"}), true, error));
     EXPECT_NE(error.find("\"warp\" is no engine module; the ids: htmlui, video,"), std::string::npos) << error;
-    EXPECT_TRUE(project.getAlwaysIncludeModules().empty()) << "nothing applied";
+    EXPECT_TRUE(project.settings().getAlwaysIncludeModules().empty()) << "nothing applied";
     ASSERT_TRUE(row->set(ctx, mcp::Json::array({"video", "video", "physics2d"}), true, error)) << error;
-    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d"}));
+    EXPECT_EQ(project.settings().getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d"}));
     EXPECT_EQ(row->get(ctx), mcp::Json::array({"video", "physics2d"}));
     EXPECT_NE(YAML::Dump(Stream::encodeProject(&project)).find("alwaysIncludeModules"), std::string::npos);
 
@@ -642,11 +643,11 @@ TEST(ModuleUsage, AlwaysIncludeModulesSettingAndFile) {
                                                  "Always Include HTML UI");
     command->setNoMerge();
     ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(command));
-    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d", "htmlui"}));
+    EXPECT_EQ(project.settings().getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d", "htmlui"}));
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d"}));
+    EXPECT_EQ(project.settings().getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d"}));
     ASSERT_TRUE(project.getProjectCommandHistory()->redo());
-    EXPECT_EQ(project.getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d", "htmlui"}));
+    EXPECT_EQ(project.settings().getAlwaysIncludeModules(), std::vector<std::string>({"video", "physics2d", "htmlui"}));
 
     // emptied, the file is byte for byte what it was
     ASSERT_TRUE(row->set(ctx, mcp::Json::array(), true, error)) << error;

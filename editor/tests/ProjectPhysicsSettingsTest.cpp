@@ -20,6 +20,7 @@
 #include "support/TestTempDir.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -32,12 +33,12 @@ using namespace jasperengine::editor;
 
 TEST(ProjectPhysicsSettings, SwitchAndWorldCapacityRoundTripTogether) {
     Project project;
-    project.setPhysics3DEnabled(!Project::defaultPhysics3DEnabled);
+    project.settings().setPhysics3DEnabled(!ProjectSettings::defaultPhysics3DEnabled);
     Physics3DWorldSettings world;
     world.maxBodies = 1234;
     world.maxBodyPairs = 2345;
     world.maxContactConstraints = 3456;
-    project.setPhysics3DWorldSettings(world);
+    project.settings().setPhysics3DWorldSettings(world);
 
     const YAML::Node node = Stream::encodeProject(&project);
     ASSERT_TRUE(node["physics3D"]);
@@ -48,10 +49,10 @@ TEST(ProjectPhysicsSettings, SwitchAndWorldCapacityRoundTripTogether) {
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.isPhysics3DEnabled(), !Project::defaultPhysics3DEnabled) << yaml;
-    EXPECT_EQ(loaded.getPhysics3DWorldSettings().maxBodies, 1234u) << yaml;
-    EXPECT_EQ(loaded.getPhysics3DWorldSettings().maxBodyPairs, 2345u);
-    EXPECT_EQ(loaded.getPhysics3DWorldSettings().maxContactConstraints, 3456u);
+    EXPECT_EQ(loaded.settings().isPhysics3DEnabled(), !ProjectSettings::defaultPhysics3DEnabled) << yaml;
+    EXPECT_EQ(loaded.settings().getPhysics3DWorldSettings().maxBodies, 1234u) << yaml;
+    EXPECT_EQ(loaded.settings().getPhysics3DWorldSettings().maxBodyPairs, 2345u);
+    EXPECT_EQ(loaded.settings().getPhysics3DWorldSettings().maxContactConstraints, 3456u);
 }
 
 TEST(ProjectPhysicsSettings, DefaultsWriteNeitherKey) {
@@ -78,7 +79,7 @@ TEST(ProjectPhysicsSettings, QueriesHitTriggersRoundTrip) {
     ASSERT_FALSE(history->canUndo());
 
     ASSERT_TRUE(row3D->set(ctx, mcp::Json(false), true, error)) << error;
-    EXPECT_FALSE(project.getPhysicsQuerySettings().hitTriggers3D);
+    EXPECT_FALSE(project.settings().getPhysicsQuerySettings().hitTriggers3D);
     EXPECT_FALSE(Physics::getQueriesHitTriggers()) << "the engine follows the project";
     EXPECT_TRUE(Physics2D::getQueriesHitTriggers());
     ASSERT_TRUE(row2D->set(ctx, mcp::Json(false), true, error)) << error;
@@ -93,28 +94,28 @@ TEST(ProjectPhysicsSettings, QueriesHitTriggersRoundTrip) {
 
     // one undo step each
     ASSERT_TRUE(history->undo());
-    EXPECT_TRUE(project.getPhysicsQuerySettings().hitTriggers2D);
-    EXPECT_FALSE(project.getPhysicsQuerySettings().hitTriggers3D);
+    EXPECT_TRUE(project.settings().getPhysicsQuerySettings().hitTriggers2D);
+    EXPECT_FALSE(project.settings().getPhysicsQuerySettings().hitTriggers3D);
     EXPECT_TRUE(Physics2D::getQueriesHitTriggers());
     ASSERT_TRUE(history->undo());
-    EXPECT_TRUE(project.getPhysicsQuerySettings().hitTriggers3D);
+    EXPECT_TRUE(project.settings().getPhysicsQuerySettings().hitTriggers3D);
     EXPECT_TRUE(Physics::getQueriesHitTriggers());
     EXPECT_FALSE(history->canUndo());
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_FALSE(loaded.getPhysicsQuerySettings().hitTriggers3D) << yaml;
-    EXPECT_FALSE(loaded.getPhysicsQuerySettings().hitTriggers2D);
+    EXPECT_FALSE(loaded.settings().getPhysicsQuerySettings().hitTriggers3D) << yaml;
+    EXPECT_FALSE(loaded.settings().getPhysicsQuerySettings().hitTriggers2D);
 
     // a script turned it on in Play: Stop (and the next Play start) puts the project's back
     Physics::setQueriesHitTriggers(true);
-    loaded.applyPhysicsQuerySettings();
+    loaded.settings().applyPhysicsQuerySettings();
     EXPECT_FALSE(Physics::getQueriesHitTriggers());
 
     // an older project.yaml without the key: on
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getPhysicsQuerySettings(), PhysicsQuerySettings());
+    EXPECT_EQ(old.settings().getPhysicsQuerySettings(), PhysicsQuerySettings());
     EXPECT_TRUE(Physics::getQueriesHitTriggers());
     EXPECT_TRUE(Physics2D::getQueriesHitTriggers());
 }
@@ -170,8 +171,8 @@ TEST(ProjectPhysicsSettings, NewProjectScenesStartWithBothSweeps) {
     project.setSkipProjectLock(true);
     std::string error;
     ASSERT_TRUE(project.createProjectAt(root, "Game", &error)) << error;
-    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousChains);
-    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    EXPECT_TRUE(project.settings().getPhysics2DNewSceneSettings().continuousChains);
+    EXPECT_TRUE(project.settings().getPhysics2DNewSceneSettings().continuousPairs);
     const YAML::Node file = YAML::LoadFile((project.getProjectPath() / "project.yaml").string());
     ASSERT_TRUE(file["physics2DNewScenes"]) << "project.yaml";
     EXPECT_TRUE(file["physics2DNewScenes"]["continuousChains"].as<bool>());
@@ -214,7 +215,7 @@ TEST(ProjectPhysicsSettings, NewProjectScenesStartWithBothSweeps) {
 TEST(ProjectPhysicsSettings, OldProjectScenesStayOff) {
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getPhysics2DNewSceneSettings(), Physics2DNewSceneSettings());
+    EXPECT_EQ(old.settings().getPhysics2DNewSceneSettings(), Physics2DNewSceneSettings());
     EXPECT_FALSE(Stream::encodeProject(&old)["physics2DNewScenes"]) << "off writes nothing";
 
     jasperengine::test::TestTempDir dir("physics2d-old-project");
@@ -240,8 +241,8 @@ TEST(ProjectPhysicsSettings, OldProjectScenesStayOff) {
     ASSERT_NE(row, nullptr);
     ASSERT_NE(SettingsRegistry::get().find("physics2d.new_scene_continuous_pairs"), nullptr);
     ASSERT_TRUE(row->set(ctx, mcp::Json(true), true, error)) << error;
-    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousChains);
-    EXPECT_FALSE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    EXPECT_TRUE(project.settings().getPhysics2DNewSceneSettings().continuousChains);
+    EXPECT_FALSE(project.settings().getPhysics2DNewSceneSettings().continuousPairs);
     EXPECT_EQ(row->get(ctx), mcp::Json(true));
     const uint32_t next = project.createSceneNow("Next Level", SceneType::SCENE_2D);
     ASSERT_TRUE(sweepsOn(project.getScene(next), chains, pairs));
@@ -255,15 +256,15 @@ TEST(ProjectPhysicsSettings, OldProjectScenesStayOff) {
                                                  "Change New Scene Continuous Pairs");
     command->setNoMerge();
     ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(command));
-    EXPECT_TRUE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    EXPECT_TRUE(project.settings().getPhysics2DNewSceneSettings().continuousPairs);
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_FALSE(project.getPhysics2DNewSceneSettings().continuousPairs);
+    EXPECT_FALSE(project.settings().getPhysics2DNewSceneSettings().continuousPairs);
 
     const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_TRUE(loaded.getPhysics2DNewSceneSettings().continuousChains) << yaml;
-    EXPECT_FALSE(loaded.getPhysics2DNewSceneSettings().continuousPairs);
+    EXPECT_TRUE(loaded.settings().getPhysics2DNewSceneSettings().continuousChains) << yaml;
+    EXPECT_FALSE(loaded.settings().getPhysics2DNewSceneSettings().continuousPairs);
     for (SceneProject& scene : project.getScenes()) CommandHandle::remove(scene.id);
     project.releaseScenes();
 }

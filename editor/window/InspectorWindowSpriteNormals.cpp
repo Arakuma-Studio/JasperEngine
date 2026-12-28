@@ -38,6 +38,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -375,9 +376,9 @@ bool editor::InspectorWindow::drawSpriteNormalsAsset(const fs::path& asset) {
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", playing ? "Stop the scene first" : "Set it as the Normal Texture of the selected sprites");
     }
 
-    bool autoRegenerate = project->getSpriteNormalsSettings().autoRegenerate;
+    bool autoRegenerate = project->settings().getSpriteNormalsSettings().autoRegenerate;
     if (ImGui::Checkbox("Auto-regenerate when sources change##snAssetAuto", &autoRegenerate)) {
-        project->getSpriteNormalsSettings().autoRegenerate = autoRegenerate;
+        project->settings().getSpriteNormalsSettings().autoRegenerate = autoRegenerate;
     }
     UIProbe::item("snAsset.autoRegenerate");
     ImGui::SetItemTooltip("Regenerate this project's normal maps when their source images change (not undoable, logged in the Console)");

@@ -55,6 +55,7 @@
 #include "window/ProjectWindow.h"
 #include "util/Prefab.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -180,16 +181,16 @@ Json projectSummary(McpContext& ctx) {
     const uint32_t start = effectiveStartScene(project);
     data["start_scene_id"] = start == NULL_PROJECT_SCENE ? Json(nullptr) : Json(start);
     data["selected_scene_id"] = project->getSelectedSceneId();
-    data["assets_dir"] = FileUtils::pathToGenericUtf8(project->getAssetsDir());
-    data["lua_dir"] = FileUtils::pathToGenericUtf8(project->getLuaDir());
+    data["assets_dir"] = FileUtils::pathToGenericUtf8(project->settings().getAssetsDir());
+    data["lua_dir"] = FileUtils::pathToGenericUtf8(project->settings().getLuaDir());
     data["script_dirs"] = Json::array();
-    for (const fs::path& dir : project->getScriptDirs()) data["script_dirs"].push_back(FileUtils::pathToGenericUtf8(dir));
-    data["cxx_standard"] = project->getCxxStandard();
+    for (const fs::path& dir : project->settings().getScriptDirs()) data["script_dirs"].push_back(FileUtils::pathToGenericUtf8(dir));
+    data["cxx_standard"] = project->settings().getCxxStandard();
     data["standalone_prefabs"] = Json::array();
     for (const fs::path& prefab : project->prefabs().getStandalonePrefabs()) data["standalone_prefabs"].push_back(FileUtils::pathToGenericUtf8(prefab));
     std::error_code ec;
     data["has_project_build_file"] = fs::exists(project->getProjectPath() / "ProjectBuild.cmake", ec);
-    data["physics"] = {{"enabled_2d", project->isPhysics2DEnabled()}, {"enabled_3d", project->isPhysics3DEnabled()}};
+    data["physics"] = {{"enabled_2d", project->settings().isPhysics2DEnabled()}, {"enabled_3d", project->settings().isPhysics3DEnabled()}};
     data["engine_version"] = JASPERENGINE_EDITOR_VERSION;
     data["platform"] = hostPlatformName();
     data["playing"] = ctx.isPlaying();
@@ -914,7 +915,7 @@ Setting nativePluginValueSetting(const std::string& plugin, const std::string& v
     s.description = "The value " + value + " of the native plugin folder " + plugin + " (plugin.yaml values), used as ${" + value +
                     "} in its entries; null removes it. Project data, committed: not for secrets.";
     s.get = [plugin, value](SettingsContext& ctx) {
-        const auto& values = ctx.project()->getNativePluginValues();
+        const auto& values = ctx.project()->settings().getNativePluginValues();
         auto p = values.find(plugin);
         if (p == values.end() || !p->second.count(value)) return Json();
         return Json(p->second.at(value));
@@ -933,7 +934,7 @@ Setting nativePluginValueSetting(const std::string& plugin, const std::string& v
             }
             text = json.get<std::string>();
         }
-        NativePluginValuesCmd::Values values = ctx.project()->getNativePluginValues();
+        NativePluginValuesCmd::Values values = ctx.project()->settings().getNativePluginValues();
         if (text.empty()) {
             auto p = values.find(plugin);
             if (p != values.end()) {
@@ -943,7 +944,7 @@ Setting nativePluginValueSetting(const std::string& plugin, const std::string& v
         } else {
             values[plugin][value] = text;
         }
-        if (!apply || values == ctx.project()->getNativePluginValues()) return true;
+        if (!apply || values == ctx.project()->settings().getNativePluginValues()) return true;
         auto* command = new NativePluginValuesCmd(ctx.project(), values);
         if (UndoOriginScope::current().kind != UndoOriginKind::Agent) command->setNoMerge();
         if (!ctx.project()->getProjectCommandHistory()->addCommand(command)) {
@@ -1520,9 +1521,9 @@ void nativePluginsTool(const CallPtr& call) {
         }
         for (const NativePluginMerge::Plugin& plugin : merged.plugins) {
             Json values = Json::array();
-            const auto stored = project->getNativePluginValues().find(plugin.name);
+            const auto stored = project->settings().getNativePluginValues().find(plugin.name);
             for (const NativePluginMerge::ValueSpec& spec : plugin.manifest.values) {
-                const bool set = stored != project->getNativePluginValues().end() && stored->second.count(spec.name) &&
+                const bool set = stored != project->settings().getNativePluginValues().end() && stored->second.count(spec.name) &&
                                  !stored->second.at(spec.name).empty();
                 values.push_back({{"name", spec.name}, {"required", spec.required}, {"set", set}});
             }
@@ -1586,9 +1587,9 @@ void nativePluginsTool(const CallPtr& call) {
             return;
         }
         std::vector<std::string> plistKeys;
-        for (const auto& [key, value] : project->getIOSProjectSettings().plistEntries) plistKeys.push_back(key);
-        const bool trackingUsage = ApplePrivacy::declaresTrackingUsage(plistKeys, project->getIOSProjectSettings().plistXml);
-        const ApplePrivacy::Composed composed = ApplePrivacy::compose(projectPath, project->getApplePrivacy(), platform, trackingUsage);
+        for (const auto& [key, value] : project->settings().getIOSProjectSettings().plistEntries) plistKeys.push_back(key);
+        const bool trackingUsage = ApplePrivacy::declaresTrackingUsage(plistKeys, project->settings().getIOSProjectSettings().plistXml);
+        const ApplePrivacy::Composed composed = ApplePrivacy::compose(projectPath, project->settings().getApplePrivacy(), platform, trackingUsage);
         const ApplePrivacy::Manifest& m = composed.manifest;
         Json data;
         data["platform"] = platform;

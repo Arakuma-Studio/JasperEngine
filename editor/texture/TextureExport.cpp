@@ -18,6 +18,7 @@
 #include "util/ProjectChecks.h"
 
 #include "json.hpp"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <optional>
@@ -53,7 +54,7 @@ namespace {
     bool isExrUsed(Project& project, const std::string& projectRelative, std::optional<std::set<std::string>>& named){
         size_t runtimePaths = 0;
         if (!TextureTypeInference::referenceEdges(project, projectRelative).empty() ||
-            buildglob::firstMatch(project.getAssetStripping().alwaysInclude, projectRelative) ||
+            buildglob::firstMatch(project.settings().getAssetStripping().alwaysInclude, projectRelative) ||
             !project.getAssetIndex().runtimePathsTo(projectRelative, 1, runtimePaths).empty())
             return true;
         if (!named)
@@ -107,7 +108,7 @@ bool TextureExport::gather(Project& project, std::map<std::string, TextureCookIn
         // A float image no reference shows the use of (a script's, a bundle's, Always Include's) ships in both
         // versions, when some shader could read the second
         if (TextureData::isFloatImagePath(path) &&
-            (in.inference.uses.empty() || buildglob::firstMatch(project.getAssetStripping().alwaysInclude, in.projectRelative))){
+            (in.inference.uses.empty() || buildglob::firstMatch(project.settings().getAssetStripping().alwaysInclude, in.projectRelative))){
             if (!readsFileValues)
                 readsFileValues = projectReadsFileValues(project);
             in.inference.needsEncoded = true;

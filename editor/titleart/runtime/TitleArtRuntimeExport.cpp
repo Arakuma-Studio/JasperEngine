@@ -19,6 +19,7 @@
 #include "titleart/runtime/TitleGlyphAtlas.h"
 #include "titleart/runtime/TitleGlyphAtlasPlan.h"
 #include "titleart/three_d/Title3DExport.h"
+#include "project/ProjectSettings.h"
 
 #include <fstream>
 #include <iterator>
@@ -62,7 +63,7 @@ bool editor::writeTitleArtRuntimeSettings(Project* project, const TitleArtExport
     const fs::path target = assetsDst / titleart::TITLE_ART_RUNTIME_SETTINGS_PATH;
     std::error_code ec;
     fs::create_directories(target.parent_path(), ec);
-    return assetio::writeFile(target, titleArtRuntimeSettingsText(project->getTitleArtSettings()), assetio::Durability::Cache, &error);
+    return assetio::writeFile(target, titleArtRuntimeSettingsText(project->settings().getTitleArtSettings()), assetio::Durability::Cache, &error);
 }
 
 TitleArtExportPlan editor::planTitleArtExport(Project* project){
@@ -99,8 +100,8 @@ TitleArtExportPlan editor::planTitleArtExport(Project* project){
             const bool ui = TitleArtSystem::spaceOf(registry, entity) == titleart::TitleArtSpace::UI;
             const RectTransformComponent* rect = ui ? registry->findComponent<RectTransformComponent>(entity) : nullptr;
             // R11: as the game computes it, from the project's Reference Height and canvas
-            const int referenceHeight = project->getTitleArtSettings().referenceHeight;
-            const float referenceScale = referenceHeight > 0 && project->getCanvasHeight() > 0 ? (float)referenceHeight / (float)project->getCanvasHeight() : 1.0f;
+            const int referenceHeight = project->settings().getTitleArtSettings().referenceHeight;
+            const float referenceScale = referenceHeight > 0 && project->settings().getCanvasHeight() > 0 ? (float)referenceHeight / (float)project->settings().getCanvasHeight() : 1.0f;
             instance.resolution = TitleArtSystem::resolutionFor(bake, ui, rect ? rect->width : 0u, title->uiScale, title->resolutionScale, referenceScale);
             if (title->renderMode != TitleArtRenderMode::BAKED) runtime.insert(title->title.path);
             plan.instances.push_back(std::move(instance));

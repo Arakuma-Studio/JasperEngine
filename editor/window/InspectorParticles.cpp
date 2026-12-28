@@ -68,6 +68,7 @@
 
 #include "imgui.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -319,7 +320,7 @@ namespace {
                           (edited.colorOverLifetime.present && edited.colorOverLifetime.enabled && edited.colorOverLifetime.color.mode == particles::GradientValueMode::Ramp);
         if (edited.pixelArt.secondary == particles::SecondaryColorMode::RampOffset && !ramp)
             noteRow("Ramp Offset: neither Start Color nor Color over Lifetime is a Palette Ramp, so the Secondary colour is drawn", false);
-        const int ppu = ui.project ? std::max(ui.project->getPixelsPerUnit(), 1) : 1;
+        const int ppu = ui.project ? std::max(ui.project->settings().getPixelsPerUnit(), 1) : 1;
         if (edited.designPixelsPerUnit > 0.0f && (int)edited.designPixelsPerUnit != ppu) {
             editor::inspectorrow::noteRow();
             const std::string rescale = "Rescale to Pixels Per Unit " + std::to_string(ppu);
@@ -560,7 +561,7 @@ namespace {
 
     // Unity's layer mask dropdown: Nothing, Everything, then a checkbox per layer
     void drawMask(FieldUi& ui, uint32_t& mask) {
-        const std::vector<std::string>& names = ui.project->getLayerNames();
+        const std::vector<std::string>& names = ui.project->settings().getLayerNames();
         std::string summary;
         if (mask == 0) summary = "Nothing";
         else if (mask == 0xffffffffu) summary = "Everything";
@@ -1122,7 +1123,7 @@ namespace {
 
 // R30: the grid a pixel particle of this scene draws on
 static std::string particleGridStatus(editor::Project* project, Scene* scene) {
-    const int ppu = project ? std::max(project->getPixelsPerUnit(), 1) : 1;
+    const int ppu = project ? std::max(project->settings().getPixelsPerUnit(), 1) : 1;
     if (RenderSystem* render = scene ? scene->getSystem<RenderSystem>().get() : nullptr) {
         if (const jasperengine::pixelart::PixelPerfectLayout* layout = render->getPixelPerfectLayout())
             return "Pixel Perfect Camera, " + std::to_string(layout->targetWidth) + "x" + std::to_string(layout->targetHeight) + ", PPU " + std::to_string(ppu);

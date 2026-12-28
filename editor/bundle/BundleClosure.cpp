@@ -22,6 +22,7 @@
 #include "util/FileUtils.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -230,7 +231,7 @@ namespace {
             : project(project), input(input), database(project.getAssetDatabase()), index(project.getAssetIndex()) {
             roots = project.getAssetRoots();
             projectPath = project.getProjectPath();
-            stripping = input.stripping ? *input.stripping : project.getAssetStripping();
+            stripping = input.stripping ? *input.stripping : project.settings().getAssetStripping();
             luaPaths = input.luaPaths ? input.luaPaths : LuaPathProvider(defaultLuaPaths);
             database.forEachAsset([&](const AssetDatabase::AssetInfo& info) {
                 if (info.path.find('#') != std::string::npos) return;
@@ -695,7 +696,7 @@ namespace {
             return at == projectOrder.end() ? projectOrder.size() : static_cast<size_t>(at - projectOrder.begin());
         };
         const uint32_t startScene = input.startScene ? *input.startScene : project.getStartSceneId();
-        const uint32_t loadingScene = input.loadingScene ? *input.loadingScene : project.getLoadingSettings().sceneId;
+        const uint32_t loadingScene = input.loadingScene ? *input.loadingScene : project.settings().getLoadingSettings().sceneId;
 
         // the bundles by name; a reserved, malformed or repeated name names no bundle
         std::vector<const BundleSpec*> specs;
@@ -785,10 +786,10 @@ namespace {
 
         // the files project settings name by path: every bundle carries the settings (R9)
         std::vector<std::pair<std::string, std::string>> settingFiles;
-        if (!project.getInputActionsAsset().empty()) {
-            settingFiles.emplace_back(FileUtils::pathToGenericUtf8(project.getInputActionsAsset().lexically_normal()), "input_actions");
+        if (!project.settings().getInputActionsAsset().empty()) {
+            settingFiles.emplace_back(FileUtils::pathToGenericUtf8(project.settings().getInputActionsAsset().lexically_normal()), "input_actions");
         }
-        const fs::path mixer = project.getAudioMixerFile();
+        const fs::path mixer = project.settings().getAudioMixerFile();
         if (!mixer.empty()) settingFiles.emplace_back(FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(mixer)), "audio_mixer");
 
         const editor::l10n::ProjectTables tables = editor::l10n::loadProjectTables(projectPath);
@@ -797,7 +798,7 @@ namespace {
             namespaces.insert(set.table.ns);
             for (const editor::l10n::TableEntry& entry : set.table.entries) knownKeys.insert(set.table.ns + "." + entry.key);
         }
-        const std::string defaultTable = editor::l10n::defaultTableOf(project.getLocalizationSettings(), tables);
+        const std::string defaultTable = editor::l10n::defaultTableOf(project.settings().getLocalizationSettings(), tables);
 
         std::vector<Walk> walks(closure.bundles.size());
         for (size_t b = 0; b < closure.bundles.size(); b++) {

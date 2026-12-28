@@ -18,6 +18,7 @@
 #include "platform/WindowsSigning.h"
 #include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -110,7 +111,7 @@ TEST(WindowsSigning, SettingsRoundTripAndOldProjectsLoadUnsigned) {
     Project project;
     EXPECT_FALSE(Stream::encodeProject(&project)["windows"]) << "the defaults write nothing: an old project's file stays as it was";
 
-    WindowsCodeSigning& signing = project.getWindowsProjectSettings().signing;
+    WindowsCodeSigning& signing = project.settings().getWindowsProjectSettings().signing;
     signing.enabled = true;
     signing.method = "artifact_signing";
     signing.certificate = "/keys/studio.pfx";
@@ -125,14 +126,14 @@ TEST(WindowsSigning, SettingsRoundTripAndOldProjectsLoadUnsigned) {
     EXPECT_EQ(yaml.find("password:"), std::string::npos) << "no password key at all:\n" << yaml;
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getWindowsProjectSettings().signing, signing) << yaml;
+    EXPECT_EQ(loaded.settings().getWindowsProjectSettings().signing, signing) << yaml;
 
     // a project from before Code Signing (no windows.signing, or no windows at all) builds unsigned
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\nwindows:\n  productName: Old Game\n"), Workspace());
-    EXPECT_EQ(old.getWindowsProjectSettings().signing, WindowsCodeSigning());
-    EXPECT_FALSE(old.getWindowsProjectSettings().signing.enabled);
-    EXPECT_EQ(old.getWindowsProjectSettings().signing.passwordEnv, "JASPER_SIGN_PFX_PASSWORD");
+    EXPECT_EQ(old.settings().getWindowsProjectSettings().signing, WindowsCodeSigning());
+    EXPECT_FALSE(old.settings().getWindowsProjectSettings().signing.enabled);
+    EXPECT_EQ(old.settings().getWindowsProjectSettings().signing.passwordEnv, "JASPER_SIGN_PFX_PASSWORD");
 }
 
 TEST(WindowsSigning, RowsValidateAndNeverTakeTheProjectFolder) {
@@ -146,7 +147,7 @@ TEST(WindowsSigning, RowsValidateAndNeverTakeTheProjectFolder) {
         std::string error;
         return row && row->set(ctx, value, true, error) ? std::string() : error.empty() ? std::string("refused") : error;
     };
-    const WindowsCodeSigning& signing = project.getWindowsProjectSettings().signing;
+    const WindowsCodeSigning& signing = project.settings().getWindowsProjectSettings().signing;
     EXPECT_EQ(set("windows.signing.enabled", true), "");
     EXPECT_TRUE(signing.enabled);
     EXPECT_EQ(set("windows.signing.method", "artifact_signing"), "");

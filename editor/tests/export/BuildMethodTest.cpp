@@ -22,6 +22,7 @@
 #include "settings/SettingsRegistry.h"
 #include "util/Sha256.h"
 #include "util/ZipArchive.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -102,7 +103,7 @@ TEST(BuildMethod, CppScriptsCompile) {
     TestTempDir::write(dir / "scripts/Player.h", "#pragma once\n");
     Project project;
     addScene(project, 1);
-    project.setScriptDirs({dir / "scripts"});
+    project.settings().setScriptDirs({dir / "scripts"});
     const BuildMethodChoice choice = Exporter::chooseBuildMethod(&project, linuxConfig(), nullptr);
     EXPECT_EQ(choice.method, BuildMethod::Compile);
     EXPECT_TRUE(hasReason(choice, "C++ scripts (")) << (choice.reasons.empty() ? "" : choice.reasons.front());
@@ -190,7 +191,7 @@ TEST(BuildMethod, AndroidCodePluginsCompile) {
     EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), linuxConfig(), nullptr).method, BuildMethod::Prebuilt);
 
     fs::remove_all(dir / "plugins");
-    project->getAndroidProjectSettings().gradleDependencies = {"com.example:sdk:1.0"};
+    project->settings().getAndroidProjectSettings().gradleDependencies = {"com.example:sdk:1.0"};
     choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), nullptr);
     EXPECT_EQ(choice.method, BuildMethod::Compile);
     EXPECT_TRUE(hasReason(choice, "Gradle dependencies (android.gradle_dependencies) (com.example:sdk:1.0)"));
@@ -217,7 +218,7 @@ TEST(BuildMethod, AndroidNotesCompileNothing) {
 TEST(BuildMethod, AndroidManifestSettingsAreCarried) {
     TestTempDir dir("build-method-native");
     auto project = projectIn(dir.path());
-    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
     android.extraPermissions = {"com.google.android.gms.permission.AD_ID"};
     android.manifestApplicationXml = "<meta-data android:name=\"k\" android:value=\"v\"/>";
     BuildMethodChoice choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Android), nullptr);
@@ -247,7 +248,7 @@ TEST(BuildMethod, IosPluginsAreCarried) {
     TestTempDir dir("build-method-native");
     TestTempDir::write(dir / "plugins/native/ios/Device.m", "@implementation Device\n@end\n");
     auto project = projectIn(dir.path());
-    project->getIOSProjectSettings().swiftPackages.push_back({"https://github.com/example/sdk", "1.0.0", {"Sdk"}});
+    project->settings().getIOSProjectSettings().swiftPackages.push_back({"https://github.com/example/sdk", "1.0.0", {"Sdk"}});
     BuildMethodChoice choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::IOS), nullptr);
     EXPECT_EQ(choice.method, BuildMethod::Prebuilt) << (choice.reasons.empty() ? "" : choice.reasons.front());
     EXPECT_TRUE(hasCarried(choice, "iOS plugins (plugins/native/ios/Device.m)"));
@@ -263,7 +264,7 @@ TEST(BuildMethod, IosPluginsAreCarried) {
     EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::IOS), &old).method, BuildMethod::Prebuilt);
 
     // CocoaPods need pod install and the workspace of the source export
-    project->getIOSProjectSettings().cocoapods.push_back({"Google-Mobile-Ads-SDK", "", ""});
+    project->settings().getIOSProjectSettings().cocoapods.push_back({"Google-Mobile-Ads-SDK", "", ""});
     choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::IOS), nullptr);
     EXPECT_EQ(choice.method, BuildMethod::Compile);
     EXPECT_TRUE(hasReason(choice, "CocoaPods (ios.cocoapods)"));
@@ -293,7 +294,7 @@ TEST(BuildMethod, WebPluginsAreCarried) {
     TestTempDir dir("build-method-native");
     TestTempDir::write(dir / "plugins/native/web/poki.js", "JasperNative.register('Poki', {});\n");
     auto project = projectIn(dir.path());
-    project->getWebProjectSettings().scriptUrls = {"https://game-cdn.poki.com/scripts/v2/poki-sdk.js"};
+    project->settings().getWebProjectSettings().scriptUrls = {"https://game-cdn.poki.com/scripts/v2/poki-sdk.js"};
     const BuildMethodChoice choice = Exporter::chooseBuildMethod(project.get(), configFor(BuildPlatform::Web), nullptr);
     EXPECT_EQ(choice.method, BuildMethod::Prebuilt);
     EXPECT_TRUE(hasCarried(choice, "Web plugins (plugins/native/web/poki.js)"));
@@ -330,7 +331,7 @@ TEST(BuildMethod, PlayerIds) {
 // serves each device one ABI; per-ABI APKs and the universal APK are explicit choices
 TEST(AndroidPackage, AppBundleByDefaultAndTheFormatNames) {
     Project project;
-    EXPECT_EQ(project.getAndroidProjectSettings().packageFormat, "aab");
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().packageFormat, "aab");
     EXPECT_EQ(ExportConfig().androidFormat, AndroidFormat::Aab);
     for (AndroidFormat format : {AndroidFormat::Aab, AndroidFormat::ApkPerAbi, AndroidFormat::Apk}) {
         AndroidFormat parsed = AndroidFormat::Aab;
@@ -808,7 +809,7 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "old", false));
-    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "loaded as stored";
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 21u) << "loaded as stored";
     const YAML::Node saved = Stream::encodeProject(&project);
     const YAML::Node savedAndroid = saved["android"];
     EXPECT_EQ(savedAndroid && savedAndroid["minSdk"] ? savedAndroid["minSdk"].as<unsigned int>() : 0u, 21u) << "saved as stored";
@@ -830,8 +831,8 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     onlyMinSdkWarning(warnings);
     prepared(ExportMode::Player, BuildPlatform::Linux, warnings);
     EXPECT_TRUE(warnings.empty()) << "a desktop build declares no Android level";
-    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "a build never writes the project's own value";
-    EXPECT_EQ(project.getAndroidProjectSettings().targetSdk, 30u);
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 21u) << "a build never writes the project's own value";
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().targetSdk, 30u);
 
     const SettingRow* row = SettingsRegistry::get().find("android.min_sdk");
     ASSERT_NE(row, nullptr);
@@ -840,7 +841,7 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     std::string error;
     EXPECT_FALSE(row->set(ctx, mcp::Json(21), true, error));
     EXPECT_EQ(error, "must be between 24 and 100");
-    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 21u) << "a refused value changes nothing";
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 21u) << "a refused value changes nothing";
     ASSERT_TRUE(row->set(ctx, mcp::Json(26), true, error)) << error;
     EXPECT_EQ(prepared(ExportMode::Player, BuildPlatform::Android, warnings), 26u);
     EXPECT_TRUE(warnings.empty());
@@ -853,8 +854,8 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     std::vector<BuildWarning> profileWarnings;
     const std::shared_ptr<Project> snapshot = resolveBuildSettings(project, &profile, profileWarnings, error);
     ASSERT_TRUE(snapshot) << error;
-    EXPECT_EQ(snapshot->getAndroidProjectSettings().minSdk, 21u);
-    EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 26u);
+    EXPECT_EQ(snapshot->settings().getAndroidProjectSettings().minSdk, 21u);
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 26u);
 }
 
 // what Google Play refuses, said by a release build (red before: both built without a word): a target
@@ -1159,7 +1160,7 @@ TEST(BuildMethod, AndroidReasonsTakeTheirRoute) {
     EXPECT_EQ(choice.androidRoute, AndroidRoute::Repack);
     EXPECT_TRUE(choice.androidTemplateReasons.empty());
     TestTempDir::write(dir / "scripts/Player.cpp", "int player;\n");
-    project->setScriptDirs({dir / "scripts"});
+    project->settings().setScriptDirs({dir / "scripts"});
     EXPECT_EQ(androidChoice(*project).androidRoute, AndroidRoute::Repack);
     // the other platforms have no route
     EXPECT_EQ(Exporter::chooseBuildMethod(project.get(), linuxConfig(), nullptr).androidRoute, AndroidRoute::None);
@@ -1185,7 +1186,7 @@ TEST(BuildMethod, AndroidReasonsTakeTheirRoute) {
         EXPECT_NE(choice.androidTemplateReasons.front().find(file), std::string::npos) << choice.androidTemplateReasons.front();
         fs::remove(dir / file);
     }
-    AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
     auto settingRoute = [&](const char* expected) {
         choice = androidChoice(*project);
         EXPECT_EQ(choice.androidRoute, AndroidRoute::Template) << expected;

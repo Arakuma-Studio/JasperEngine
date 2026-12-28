@@ -31,6 +31,7 @@
 
 #include "imgui.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -299,7 +300,7 @@ Entity editor::CreateTerrainDialog::create(Project* project, uint32_t sceneId, E
         }
     }
 
-    TerrainEditorSettings& ts = project->getTerrainEditorSettings();
+    TerrainEditorSettings& ts = project->settings().getTerrainEditorSettings();
     ts.heightMapResolution = s.heightmap;
     ts.blendMapResolution = s.control;
     ts.densityMapResolution = s.detail;

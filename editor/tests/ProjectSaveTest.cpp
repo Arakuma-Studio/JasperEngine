@@ -21,6 +21,7 @@
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
 #include "TempDir.h"
+#include "project/ProjectSettings.h"
 #ifdef __linux__
 #include <csignal>
 #include <sys/resource.h>
@@ -345,8 +346,8 @@ TEST(ProjectSaveTest, SizeBudgetKeysOptional) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(root, false));
-        EXPECT_TRUE(project.getSizeBudgets().empty());
-        EXPECT_FALSE(project.isSizeBudgetFail());
+        EXPECT_TRUE(project.settings().getSizeBudgets().empty());
+        EXPECT_FALSE(project.settings().isSizeBudgetFail());
         ASSERT_TRUE(project.saveProjectFile());
         {
             // closed before the next save: Windows cannot replace a file a reader holds open
@@ -354,16 +355,16 @@ TEST(ProjectSaveTest, SizeBudgetKeysOptional) {
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             EXPECT_EQ(text.find("sizeBudget"), std::string::npos) << text;
         }
-        project.setSizeBudgets({{"web", "textures", 1.5}, {"all", "total", 200.0}});
-        project.setSizeBudgetFail(true);
+        project.settings().setSizeBudgets({{"web", "textures", 1.5}, {"all", "total", 200.0}});
+        project.settings().setSizeBudgetFail(true);
         ASSERT_TRUE(project.saveProjectFile());
     }
     Project reloaded;
     reloaded.setSkipProjectLock(true);
     ASSERT_TRUE(reloaded.loadProject(root, false));
     const std::vector<SizeBudgetRow> expected = {{"web", "textures", 1.5}, {"all", "total", 200.0}};
-    EXPECT_EQ(reloaded.getSizeBudgets(), expected);
-    EXPECT_TRUE(reloaded.isSizeBudgetFail());
+    EXPECT_EQ(reloaded.settings().getSizeBudgets(), expected);
+    EXPECT_TRUE(reloaded.settings().isSizeBudgetFail());
 }
 
 // Another program writes project.yaml (it truncates the file, then writes it: a git checkout, a

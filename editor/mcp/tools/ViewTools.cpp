@@ -97,6 +97,7 @@
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
     #if defined(_WIN32)
@@ -624,8 +625,8 @@ void readGameView(const CaptureJobPtr& job, uint32_t sceneId, bool running) {
                           job->req.maxWidth);
         } else {
             int canvasWidth = 0, canvasHeight = 0;
-            Engine::computeViewLayout(fbWidth, fbHeight, (int)project->getCanvasWidth(), (int)project->getCanvasHeight(),
-                                      project->getScalingMode(), canvasWidth, canvasHeight, canvasRect);
+            Engine::computeViewLayout(fbWidth, fbHeight, (int)project->settings().getCanvasWidth(), (int)project->settings().getCanvasHeight(),
+                                      project->settings().getScalingMode(), canvasWidth, canvasHeight, canvasRect);
             addCanvasInfo(info, canvasWidth, canvasHeight, canvasRect, fbWidth, job->req.maxWidth);
         }
         hasCanvasRect = canvasRect.getWidth() > 0.0f && canvasRect.getHeight() > 0.0f;
@@ -2670,12 +2671,12 @@ void configureGameViewTool(const CallPtr& call) {
     }
     if (args.contains("simulate_touch")) {
         const bool touch = args.value("simulate_touch", false);
-        if (touch != project->isSimulateTouch()) {
+        if (touch != project->settings().isSimulateTouch()) {
             if (project->isAnyScenePlaying()) {
                 call->fail("simulate_touch can't change while playing; stop play first.");
                 return;
             }
-            project->setSimulateTouch(touch);
+            project->settings().setSimulateTouch(touch);
             project->saveWorkspaceFile();
         }
         changed.push_back("simulate_touch");
@@ -2910,7 +2911,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
     Json resolutions = Json::array();
     for (const GameResolution& r : builtInGameResolutions()) resolutions.push_back(r.name);
     Json customResolutions = Json::array();
-    for (const GameResolution& r : project->getCustomResolutions())
+    for (const GameResolution& r : project->settings().getCustomResolutions())
         customResolutions.push_back({{"name", r.name}, {"width", r.width}, {"height", r.height}, {"dpi", r.dpi}});
     int fixedWidth = 0, fixedHeight = 0;
     float fixedDpi = 0.0f;
@@ -2936,8 +2937,8 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"maximize_on_play", settings.maximizeOnPlay},
         {"maximized", gw->isMaximizedNow()},
         {"show_stats", settings.showStats},
-        {"simulate_touch", project->isSimulateTouch()},
-        {"input_scheme", project->getInputSchemeOverride()},
+        {"simulate_touch", project->settings().isSimulateTouch()},
+        {"input_scheme", project->settings().getInputSchemeOverride()},
         {"simulate_textures", textureFamilyName(TextureCookQueue::get().getViewFamily())},
         {"atmosphere_quality", std::vector<std::string>{"project", "off", "low", "medium", "high"}[(size_t)std::clamp(settings.atmosphereQuality + 1, 0, 4)]},
         {"physics_debug", Physics::isDebugDraw()},
@@ -2954,7 +2955,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"visible", gw->isVisible()},
         {"view_size", {gw->getWidth(), gw->getHeight()}},
         {"render_size", {gw->getRenderWidth(), gw->getRenderHeight()}},
-        {"canvas", {project->getCanvasWidth(), project->getCanvasHeight()}},
+        {"canvas", {project->settings().getCanvasWidth(), project->settings().getCanvasHeight()}},
         {"device", simulation.device ? Json(simulation.device->id) : Json("none")},
         {"orientation", PlatformRules::orientationName(simulation.orientation)},
         {"language", settings.language.empty() ? std::string("system") : settings.language},

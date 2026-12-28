@@ -77,7 +77,7 @@ namespace jasperengine::editor {
         static std::string uniqueGroupName(const AudioMixerDef& def, const std::string& base);
 
         // A new Audio Source as the editor makes it (Add Component, GameObject > Audio): it plays
-        // through Project Settings > Audio's Default Output Group (Project::setAudioSettings sets it)
+        // through Project Settings > Audio's Default Output Group (ProjectSettings::setAudioSettings sets it)
         static AudioSourceComponent newAudioSource();
         static void setDefaultOutputGroup(const std::string& group);
     };

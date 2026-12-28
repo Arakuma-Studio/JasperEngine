@@ -75,6 +75,7 @@
 #include "window/EditorModal.h"
 #include "pixelart/ScreenTransition.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -264,7 +265,7 @@ bool editor::GameWindow::setResolution(const std::string& name, std::string* err
     } else {
         GameResolution resolution;
         std::string why;
-        if (!findGameResolution(name, project->getCustomResolutions(), resolution, why)) {
+        if (!findGameResolution(name, project->settings().getCustomResolutions(), resolution, why)) {
             if (error) *error = why;
             return false;
         }
@@ -289,18 +290,18 @@ bool editor::GameWindow::addCustomResolution(const GameResolution& resolution, s
             return false;
         }
     }
-    std::vector<GameResolution> custom = project->getCustomResolutions();
+    std::vector<GameResolution> custom = project->settings().getCustomResolutions();
     custom.erase(std::remove_if(custom.begin(), custom.end(), [&](const GameResolution& r) { return r.name == resolution.name; }), custom.end());
     custom.push_back(resolution);
-    project->setCustomResolutions(custom);
+    project->settings().setCustomResolutions(custom);
     project->saveWorkspaceFile();
     return true;
 }
 
 void editor::GameWindow::removeCustomResolution(const std::string& name) {
-    std::vector<GameResolution> custom = project->getCustomResolutions();
+    std::vector<GameResolution> custom = project->settings().getCustomResolutions();
     custom.erase(std::remove_if(custom.begin(), custom.end(), [&](const GameResolution& r) { return r.name == name; }), custom.end());
-    project->setCustomResolutions(custom);
+    project->settings().setCustomResolutions(custom);
     project->saveWorkspaceFile();
     if (settings.resolution == name) setResolution("");
 }
@@ -354,8 +355,8 @@ void editor::GameWindow::syncSafeArea() {
 
     // edit mode: the editor scenes lay UI out for the canvas a Play at this size has
     if (project->getPlaySessionSceneId() == NULL_PROJECT_SCENE) {
-        Screen::setEditorReference((int)project->getCanvasWidth(), (int)project->getCanvasHeight(), renderWidth, renderHeight,
-                                   project->getScalingMode());
+        Screen::setEditorReference((int)project->settings().getCanvasWidth(), (int)project->settings().getCanvasHeight(), renderWidth, renderHeight,
+                                   project->settings().getScalingMode());
         const uint64_t revision = Screen::getSafeAreaRevision();
         if (revision != editSafeAreaRevision) {
             editSafeAreaRevision = revision;
@@ -567,7 +568,7 @@ int editor::GameWindow::getRenderWidth() const {
     if (getFixedResolution(fixedWidth, fixedHeight, dpi)) {
         return fixedWidth;
     }
-    return std::max(1, (int)project->getCanvasWidth());
+    return std::max(1, (int)project->settings().getCanvasWidth());
 }
 
 int editor::GameWindow::getRenderHeight() const {
@@ -582,7 +583,7 @@ int editor::GameWindow::getRenderHeight() const {
     if (getFixedResolution(fixedWidth, fixedHeight, dpi)) {
         return fixedHeight;
     }
-    return std::max(1, (int)project->getCanvasHeight());
+    return std::max(1, (int)project->settings().getCanvasHeight());
 }
 
 bool editor::GameWindow::isGameCursorInView() const {
@@ -652,8 +653,8 @@ bool editor::GameWindow::computeAspect(float& aspect) const {
         return true;
     }
     if (settings.aspect == ASPECT_PROJECT) {
-        const float w = (float)project->getCanvasWidth();
-        const float h = (float)project->getCanvasHeight();
+        const float w = (float)project->settings().getCanvasWidth();
+        const float h = (float)project->settings().getCanvasHeight();
         if (w > 0.0f && h > 0.0f) {
             aspect = w / h;
             return true;
@@ -899,7 +900,7 @@ void editor::GameWindow::drawDeviceTierItems() {
 
 std::string editor::GameWindow::aspectName(int index) const {
     if (index != ASPECT_PROJECT) return ASPECT_PRESETS[index].label;
-    return std::to_string(project->getCanvasWidth()) + "x" + std::to_string(project->getCanvasHeight()) + " (Project)";
+    return std::to_string(project->settings().getCanvasWidth()) + "x" + std::to_string(project->settings().getCanvasHeight()) + " (Project)";
 }
 
 void editor::GameWindow::drawAspectItems() {
@@ -920,7 +921,7 @@ void editor::GameWindow::drawAspectItems() {
         }
     }
     std::string removeName;
-    for (const GameResolution& resolution : project->getCustomResolutions()) {
+    for (const GameResolution& resolution : project->settings().getCustomResolutions()) {
         ImGui::PushID(resolution.name.c_str());
         if (ImGui::Selectable(gameResolutionLabel(resolution).c_str(), settings.resolution == resolution.name)) {
             setResolution(resolution.name);
@@ -1349,7 +1350,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
             viewFamily != TextureFamily::Desktop ? 77 : 33, cooks.getProject() == project, [this] {
         TextureCookQueue& queue = TextureCookQueue::get();
         for (TextureFamily family : {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}) {
-            if (family == TextureFamily::AndroidEtc2 && !project->getTextureSettings().androidEtc2Fallback) continue;
+            if (family == TextureFamily::AndroidEtc2 && !project->settings().getTextureSettings().androidEtc2Fallback) continue;
             if (ImGui::MenuItem(textureFamilyLabel(family), nullptr, family == queue.getViewFamily())) queue.setViewFamily(family);
         }
     });
@@ -1406,18 +1407,18 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         }
     });
 
-    const bool simulateTouch = project->isSimulateTouch();
+    const bool simulateTouch = project->settings().isSimulateTouch();
     addToggle(ICON_FA_MOBILE_SCREEN "##GameTouch", "Simulate Touch", simulateTouch,
               "Simulate touch: play as a touch device (the mouse acts as one finger). Release the left button with Alt held to keep that finger down: "
               "the next drag is a second finger (release Alt to lift the first). Picked before Play", simulateTouch ? 86 : 49, stopped, [this, simulateTouch] {
-        project->setSimulateTouch(!simulateTouch);
+        project->settings().setSimulateTouch(!simulateTouch);
         project->saveWorkspaceFile();
     });
 
     // Input Scheme: Auto follows the last device used; a forced one applies at Play start and at
     // once during Play (Simulate Touch stays the device's capability). Its icon: the scheme the game
     // treats as the device in use (during Play), else the forced one
-    const std::string forcedScheme = project->getInputSchemeOverride();
+    const std::string forcedScheme = project->settings().getInputSchemeOverride();
     InputScheme shownScheme = InputScheme::KeyboardMouse;
     if (!stopped) shownScheme = InputSchemeTracker::getCurrent();
     else if (forcedScheme != "auto") InputSchemeTracker::parseScheme(forcedScheme, shownScheme);
@@ -1495,7 +1496,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
 }
 
 bool editor::GameWindow::chooseInputScheme(Project* project, const std::string& scheme) {
-    if (!project->setInputSchemeOverride(scheme))
+    if (!project->settings().setInputSchemeOverride(scheme))
         return false;
     project->saveWorkspaceFile();
     return true;
@@ -1538,7 +1539,7 @@ void editor::GameWindow::drawSnapshotPopup() {
 void editor::GameWindow::drawCustomResolutionPopup() {
     if (customPopupRequested) {
         customPopupRequested = false;
-        std::snprintf(customName, sizeof(customName), "Custom %zu", project->getCustomResolutions().size() + 1);
+        std::snprintf(customName, sizeof(customName), "Custom %zu", project->settings().getCustomResolutions().size() + 1);
         ImGui::OpenPopup("Add Game View Resolution");
     }
     if (!EditorModal::begin("Add Game View Resolution", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;

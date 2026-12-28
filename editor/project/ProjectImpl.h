@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Project.h"
+#include "project/ProjectSettings.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectModels.h"
 #include "project/PrefabRecords.h"
@@ -58,6 +59,7 @@ namespace jasperengine::editor{
 
         ProjectModels models{*this};
         ProjectPrefabs prefabs{*this};
+        ProjectSettings settings{*this};
 
         Conector conector;
         Generator generator;
@@ -99,7 +101,7 @@ namespace jasperengine::editor{
         // the field an old project is High and uncapped everywhere, so it looks the same (F12).
         std::array<FoliageQuality, 3> foliageQuality;
         bool foliageQualityDeclared = false;
-        std::array<float, 3> foliageDistanceScale = defaultFoliageDistanceScale;
+        std::array<float, 3> foliageDistanceScale = ProjectSettings::defaultFoliageDistanceScale;
         PlayerLoggingSettings playerLogging;
         // Input: the actions asset Play and the game start with (project-relative, empty for
         // none) and the deadzone of AXIS and VECTOR2 actions without their own
@@ -137,7 +139,7 @@ namespace jasperengine::editor{
         // graphics.shadowTier.<platform>: the shadow quality tier a scene of Quality Auto uses
         ShadowTier shadowTiers[ShadowTiers::PLATFORM_COUNT];
         // graphics.light_mode: how lit meshes find their pixel lights (S57 R1)
-        LightMode lightMode = defaultLightMode;
+        LightMode lightMode = ProjectSettings::defaultLightMode;
         // graphics.terrainQuality.<platform> (T3 R51): absent means High on every platform, so an old
         // project keeps its look; new projects write the recommended tiers
         terraincore::TerrainQuality terrainQualityTiers[terraincore::TerrainQualitySettings::PLATFORM_COUNT] = {
@@ -225,7 +227,7 @@ namespace jasperengine::editor{
         std::vector<DefaultPreset> presetManager;
         // Project Settings > Player > Publishing Settings > Target Platforms: a bit per BuildPlatform
         // (export: targetPlatforms, written when not all six), never empty
-        uint8_t targetPlatforms = allTargetPlatforms;
+        uint8_t targetPlatforms = ProjectSettings::allTargetPlatforms;
         // Project Settings > Player > Publishing Settings > Download Budget (MB) (S99 R11), per
         // ModelFamily: a build over its family's warns W-BUILD-OVER-BUDGET; 0 is off
         // (export: downloadBudgetMB, only the families set)
@@ -255,7 +257,7 @@ namespace jasperengine::editor{
         LoadingSettings loadingSettings;
         ThreadingProjectSettings threadingSettings;
         uint32_t particleWorldBudget = 0;
-        uint32_t maxDecals = defaultMaxDecals;
+        uint32_t maxDecals = ProjectSettings::defaultMaxDecals;
         ParticleQaSettings particleQa;
         procmat::ProcMatQaSettings procMatQa;
         vfxedit::VfxQaSettings vfxQa;

@@ -534,9 +534,9 @@ std::shared_ptr<editor::Project> editor::Project::makeSettingsSnapshot(Project& 
     snapshot->impl->layerNames = source.impl->layerNames;
     // the Sorting Layers as the engine resolved them, and the Transparency Sort a profile's
     // graphics.transparency_sort_* may override
-    snapshot->impl->snapshotSortingLayers = source.getSortingLayers();
-    snapshot->impl->snapshotSortMode = source.getTransparencySortMode();
-    snapshot->impl->snapshotSortAxis = source.getTransparencySortAxis();
+    snapshot->impl->snapshotSortingLayers = source.settings().getSortingLayers();
+    snapshot->impl->snapshotSortMode = source.settings().getTransparencySortMode();
+    snapshot->impl->snapshotSortAxis = source.settings().getTransparencySortAxis();
     snapshot->impl->physics3DWorld = source.impl->physics3DWorld;
     return snapshot;
 }
@@ -1807,7 +1807,7 @@ void editor::ProjectModels::importFbxModels() {
     // S98 REQ-12: only the FBX files a build would ship (every one under Ship All Assets without
     // exclusions, which plans nothing); the plan reads the dependency index on the main thread
     std::shared_ptr<AssetStrippingPlan> plan;
-    const AssetStrippingSettings stripping = facade().getAssetStripping();
+    const AssetStrippingSettings stripping = facade().settings().getAssetStripping();
     if (stripping.mode == AssetStrippingMode::ReferencedOnly || !stripping.exclude.empty()) {
         auto planned = std::make_shared<std::promise<std::shared_ptr<AssetStrippingPlan>>>();
         std::future<std::shared_ptr<AssetStrippingPlan>> plannedFuture = planned->get_future();
@@ -2138,18 +2138,18 @@ void editor::Project::setName(std::string name){
     if (!impl->settingsSnapshot) editor::getEditorHost().updateWindowTitle(name);
 }
 
-void editor::Project::setCanvasSize(unsigned int width, unsigned int height){
+void editor::ProjectSettings::setCanvasSize(unsigned int width, unsigned int height){
     this->impl->canvasWidth = width;
     this->impl->canvasHeight = height;
 
-    for (SceneProject* sceneProjectPtr : getScenesAndPrefabStages()) {
+    for (SceneProject* sceneProjectPtr : facade().getScenesAndPrefabStages()) {
         SceneProject& sceneProject = *sceneProjectPtr;
         if (!sceneProject.scene) {
             continue;
         }
 
         if (sceneProject.playState == ScenePlayState::STOPPED) {
-            applyEditCanvasScale(sceneProject.scene, sceneProject.sceneType, sceneProject.sceneRender);
+            facade().applyEditCanvasScale(sceneProject.scene, sceneProject.sceneType, sceneProject.sceneRender);
         } else if (sceneProject.sceneRender && sceneProject.sceneType != SceneType::SCENE_3D) {
             static_cast<SceneRender2D*>(sceneProject.sceneRender)->setCanvasFrameSize(width, height);
         }
@@ -2158,31 +2158,31 @@ void editor::Project::setCanvasSize(unsigned int width, unsigned int height){
     }
 }
 
-unsigned int editor::Project::getCanvasWidth() const{
+unsigned int editor::ProjectSettings::getCanvasWidth() const{
     return impl->canvasWidth;
 }
 
-unsigned int editor::Project::getCanvasHeight() const{
+unsigned int editor::ProjectSettings::getCanvasHeight() const{
     return impl->canvasHeight;
 }
 
-void editor::Project::setScalingMode(Scaling scalingMode){
+void editor::ProjectSettings::setScalingMode(Scaling scalingMode){
     this->impl->scalingMode = scalingMode;
 }
 
-Scaling editor::Project::getScalingMode() const{
+Scaling editor::ProjectSettings::getScalingMode() const{
     return impl->scalingMode;
 }
 
-void editor::Project::setUIScale(const CanvasScalerSettings& uiScale){
+void editor::ProjectSettings::setUIScale(const CanvasScalerSettings& uiScale){
     this->impl->uiScale = uiScale;
     if (impl->settingsSnapshot) return;
     // the Engine's default is what edit-mode scenes on the project default resolve to as well
     Engine::setDefaultCanvasScaler(uiScale);
-    applyEditCanvasScaleToAll();
+    facade().applyEditCanvasScaleToAll();
 }
 
-const CanvasScalerSettings& editor::Project::getUIScale() const{
+const CanvasScalerSettings& editor::ProjectSettings::getUIScale() const{
     return impl->uiScale;
 }
 
@@ -2264,136 +2264,136 @@ void editor::Project::applyEditCanvasScaleToAll(){
     }
 }
 
-void editor::Project::setTextureStrategy(TextureStrategy textureStrategy){
+void editor::ProjectSettings::setTextureStrategy(TextureStrategy textureStrategy){
     const bool changed = this->impl->textureStrategy != textureStrategy;
     this->impl->textureStrategy = textureStrategy;
     // FIT / RESIZE apply at cook time (S14 R31): a key input
-    if (changed && TextureCookQueue::get().getProject() == this){
+    if (changed && TextureCookQueue::get().getProject() == &facade()){
         TextureCookQueue::get().projectSettingsChanged();
     }
 }
 
-TextureStrategy editor::Project::getTextureStrategy() const{
+TextureStrategy editor::ProjectSettings::getTextureStrategy() const{
     return impl->textureStrategy;
 }
 
-void editor::Project::setVSyncEnabled(bool enabled){
+void editor::ProjectSettings::setVSyncEnabled(bool enabled){
     this->impl->vsyncEnabled = enabled;
 }
 
-bool editor::Project::isVSyncEnabled() const{
+bool editor::ProjectSettings::isVSyncEnabled() const{
     return impl->vsyncEnabled;
 }
 
-void editor::Project::setDynamicBatching(bool enabled){
+void editor::ProjectSettings::setDynamicBatching(bool enabled){
     impl->dynamicBatching = enabled;
     if (!impl->settingsSnapshot) Engine::setDynamicBatchingDefault(enabled);
 }
 
-bool editor::Project::isDynamicBatching() const{
+bool editor::ProjectSettings::isDynamicBatching() const{
     return impl->dynamicBatching;
 }
 
-void editor::Project::setAtmosphereQuality(const std::array<AtmosphereQuality, 3>& quality){
+void editor::ProjectSettings::setAtmosphereQuality(const std::array<AtmosphereQuality, 3>& quality){
     impl->atmosphereQuality = quality;
     if (!impl->settingsSnapshot) Engine::setAtmosphereQualityDefaults(quality[0], quality[1], quality[2]);
 }
 
-const std::array<AtmosphereQuality, 3>& editor::Project::getAtmosphereQuality() const{
+const std::array<AtmosphereQuality, 3>& editor::ProjectSettings::getAtmosphereQuality() const{
     return impl->atmosphereQuality;
 }
 
-void editor::Project::setFoliageQuality(const std::array<FoliageQuality, 3>& quality, bool declared){
+void editor::ProjectSettings::setFoliageQuality(const std::array<FoliageQuality, 3>& quality, bool declared){
     impl->foliageQuality = quality;
     impl->foliageQualityDeclared = declared;
     if (!impl->settingsSnapshot) Engine::setFoliageQualityDefaults(quality[0], quality[1], quality[2], !declared);
 }
 
-const std::array<FoliageQuality, 3>& editor::Project::getFoliageQuality() const{
+const std::array<FoliageQuality, 3>& editor::ProjectSettings::getFoliageQuality() const{
     return impl->foliageQuality;
 }
 
-bool editor::Project::isFoliageQualityDeclared() const{
+bool editor::ProjectSettings::isFoliageQualityDeclared() const{
     return impl->foliageQualityDeclared;
 }
 
-void editor::Project::setFoliageDistanceScale(const std::array<float, 3>& scale){
+void editor::ProjectSettings::setFoliageDistanceScale(const std::array<float, 3>& scale){
     for (size_t i = 0; i < scale.size(); i++)
         impl->foliageDistanceScale[i] = std::isfinite(scale[i]) ? std::clamp(scale[i], 0.0f, 10.0f) : defaultFoliageDistanceScale[i];
     if (!impl->settingsSnapshot) Engine::setFoliageDistanceScaleDefaults(impl->foliageDistanceScale[0], impl->foliageDistanceScale[1], impl->foliageDistanceScale[2]);
 }
 
-const std::array<float, 3>& editor::Project::getFoliageDistanceScale() const{
+const std::array<float, 3>& editor::ProjectSettings::getFoliageDistanceScale() const{
     return impl->foliageDistanceScale;
 }
 
-void editor::Project::setPlayerLogging(const PlayerLoggingSettings& settings){
+void editor::ProjectSettings::setPlayerLogging(const PlayerLoggingSettings& settings){
     impl->playerLogging = settings;
 }
 
-const editor::PlayerLoggingSettings& editor::Project::getPlayerLogging() const{
+const editor::PlayerLoggingSettings& editor::ProjectSettings::getPlayerLogging() const{
     return impl->playerLogging;
 }
 
-void editor::Project::setInputActionsAsset(const std::filesystem::path& asset){
+void editor::ProjectSettings::setInputActionsAsset(const std::filesystem::path& asset){
     impl->inputActionsAsset = asset;
 }
 
-std::filesystem::path& editor::Project::getInputActionsAsset(){
+std::filesystem::path& editor::ProjectSettings::getInputActionsAsset(){
     return impl->inputActionsAsset;
 }
 
-const std::filesystem::path& editor::Project::getInputActionsAsset() const{
+const std::filesystem::path& editor::ProjectSettings::getInputActionsAsset() const{
     return impl->inputActionsAsset;
 }
 
-std::string editor::Project::getInputActionsEnginePath() const{
+std::string editor::ProjectSettings::getInputActionsEnginePath() const{
     if (impl->inputActionsAsset.empty())
         return std::string();
-    const std::filesystem::path absolute = (getProjectPath() / impl->inputActionsAsset).lexically_normal();
-    const std::filesystem::path relative = absolute.lexically_relative(getAssetsPath().lexically_normal());
+    const std::filesystem::path absolute = (facade().getProjectPath() / impl->inputActionsAsset).lexically_normal();
+    const std::filesystem::path relative = absolute.lexically_relative(facade().getAssetsPath().lexically_normal());
     if (relative.empty() || *relative.begin() == "..")
         return std::string();
     return relative.generic_string();
 }
 
-void editor::Project::setInputDeadzone(float deadzone){
+void editor::ProjectSettings::setInputDeadzone(float deadzone){
     impl->inputDeadzone = std::clamp(deadzone, 0.0f, 0.95f);
     if (!impl->settingsSnapshot) InputActions::setDefaultDeadzone(impl->inputDeadzone);
 }
 
-float editor::Project::getInputDeadzone() const{
+float editor::ProjectSettings::getInputDeadzone() const{
     return impl->inputDeadzone;
 }
 
-void editor::Project::setVfxReduceFlashing(float scale){
+void editor::ProjectSettings::setVfxReduceFlashing(float scale){
     impl->vfxReduceFlashing = std::isfinite(scale) ? std::clamp(scale, 0.0f, 1.0f) : defaultVfxReduceFlashing;
 }
 
-void editor::Project::setGamepadCursorSettings(const GamepadCursorSettings& settings){
+void editor::ProjectSettings::setGamepadCursorSettings(const GamepadCursorSettings& settings){
     GamepadCursor::setDefaults(settings);
     // as the engine keeps them (finite, within their ranges)
     impl->gamepadCursorSettings = GamepadCursor::getDefaults();
 }
 
-const GamepadCursorSettings& editor::Project::getGamepadCursorSettings() const{
+const GamepadCursorSettings& editor::ProjectSettings::getGamepadCursorSettings() const{
     return impl->gamepadCursorSettings;
 }
 
-void editor::Project::setPlayerCrash(const PlayerCrashSettings& settings){
+void editor::ProjectSettings::setPlayerCrash(const PlayerCrashSettings& settings){
     impl->playerCrash = settings;
     impl->playerCrash.hangSeconds = std::clamp(settings.hangSeconds, PlayerCrashSettings::minHangSeconds, PlayerCrashSettings::maxHangSeconds);
 }
 
-const editor::PlayerCrashSettings& editor::Project::getPlayerCrash() const{
+const editor::PlayerCrashSettings& editor::ProjectSettings::getPlayerCrash() const{
     return impl->playerCrash;
 }
 
-bool editor::Project::isValidHtmlUiMsaaSamples(int samples){
+bool editor::ProjectSettings::isValidHtmlUiMsaaSamples(int samples){
     return samples == 0 || samples == 1 || samples == 2 || samples == 4 || samples == 8;
 }
 
-void editor::Project::setHtmlUiMsaaSamples(int samples){
+void editor::ProjectSettings::setHtmlUiMsaaSamples(int samples){
     // 0 (Auto) stays; a count rounds down to 1, 2, 4 or 8
     int valid = samples <= 0 ? 0 : 1;
     while (valid > 0 && valid * 2 <= samples && valid < 8){
@@ -2404,61 +2404,61 @@ void editor::Project::setHtmlUiMsaaSamples(int samples){
     if (!impl->settingsSnapshot) UIDocumentSystem::setPreferredSampleCount(valid);
 }
 
-void editor::Project::setSpriteAtlasMode(const std::string& mode){
+void editor::ProjectSettings::setSpriteAtlasMode(const std::string& mode){
     if (impl->spriteAtlasMode == mode) return;
     impl->spriteAtlasMode = mode;
-    if (sprite::SpriteAtlasBuilder::get().getProject() == this) sprite::SpriteAtlasBuilder::get().modeChanged();
+    if (sprite::SpriteAtlasBuilder::get().getProject() == &facade()) sprite::SpriteAtlasBuilder::get().modeChanged();
 }
 
-int editor::Project::getHtmlUiMsaaSamples() const{
+int editor::ProjectSettings::getHtmlUiMsaaSamples() const{
     return impl->htmlUiMsaaSamples;
 }
 
-void editor::Project::setPixelsPerUnit(int pixelsPerUnit){
+void editor::ProjectSettings::setPixelsPerUnit(int pixelsPerUnit){
     const int previous = this->impl->pixelsPerUnit;
     this->impl->pixelsPerUnit = std::clamp(pixelsPerUnit, minPixelsPerUnit, maxPixelsPerUnit);
     if (impl->settingsSnapshot) return;
     // the edited scenes' sprites and tilemaps of PPU 0 build again (MeshSystem)
     Engine::setPixelsPerUnit(this->impl->pixelsPerUnit);
     // .aseprite sheets of pixelsPerUnit "project" bake it: their imports' keys change with it
-    if (previous != this->impl->pixelsPerUnit && pixelart::aseprite::AsepriteImporter::get().getProject() == this){
+    if (previous != this->impl->pixelsPerUnit && pixelart::aseprite::AsepriteImporter::get().getProject() == &facade()){
         pixelart::aseprite::AsepriteImporter::get().requestAll();
     }
 }
 
-int editor::Project::getPixelsPerUnit() const{
+int editor::ProjectSettings::getPixelsPerUnit() const{
     return impl->pixelsPerUnit;
 }
 
-void editor::Project::setPixelArtSettings(const pixelart::PixelArtSettings& settings){
+void editor::ProjectSettings::setPixelArtSettings(const pixelart::PixelArtSettings& settings){
     impl->pixelArtSettings = settings;
-    if (!impl->settingsSnapshot) pixelart::PixelArtMode::get().projectSettingsChanged(this);
+    if (!impl->settingsSnapshot) pixelart::PixelArtMode::get().projectSettingsChanged(&facade());
 }
 
-void editor::Project::setDefaultFilterMode(TextureFilterMode mode){
+void editor::ProjectSettings::setDefaultFilterMode(TextureFilterMode mode){
     impl->defaultFilterMode = mode == TextureFilterMode::Point ? TextureFilterMode::Point : TextureFilterMode::Bilinear;
 }
 
-void editor::Project::setBitmapTextCacheMiB(int mib){
+void editor::ProjectSettings::setBitmapTextCacheMiB(int mib){
     impl->bitmapTextCacheMiB = std::clamp(mib, 0, maxBitmapTextCacheMiB);
     if (!impl->settingsSnapshot) ::jasperengine::pixelart::BitmapTextCache::get().setBudgetMiB(impl->bitmapTextCacheMiB);
 }
 
-int editor::Project::getBitmapTextCacheMiB() const{
+int editor::ProjectSettings::getBitmapTextCacheMiB() const{
     return impl->bitmapTextCacheMiB;
 }
 
-void editor::Project::setUIDefaultFont(const std::string& path){
+void editor::ProjectSettings::setUIDefaultFont(const std::string& path){
     impl->uiDefaultFont = path;
     if (!impl->settingsSnapshot) UISystem::setDefaultFont(impl->uiDefaultFont);
 }
 
-bool editor::Project::normalizeUIDefaultFont(const std::string& input, std::string& out, std::string& error) const{
+bool editor::ProjectSettings::normalizeUIDefaultFont(const std::string& input, std::string& out, std::string& error) const{
     out.clear();
     if (input.empty()) {
         return true;
     }
-    const fs::path assets = getAssetsPath().lexically_normal();
+    const fs::path assets = facade().getAssetsPath().lexically_normal();
     const fs::path given = FileUtils::pathFromUtf8(input);
     std::error_code ec;
     fs::path file;
@@ -2502,16 +2502,16 @@ bool editor::Project::moveUIDefaultFontHint(const std::filesystem::path& oldPath
     if (current.empty() || !Impl::remapRelativePath(oldRelative, newRelative, current, moved)) {
         return false;
     }
-    setUIDefaultFont(FileUtils::pathToGenericUtf8((impl->projectPath / moved).lexically_normal().lexically_relative(getAssetsPath().lexically_normal())));
+    settings().setUIDefaultFont(FileUtils::pathToGenericUtf8((impl->projectPath / moved).lexically_normal().lexically_relative(getAssetsPath().lexically_normal())));
     saveProject();
     return true;
 }
 
-bool editor::Project::isValidHtmlUiGlyphAtlasMiB(int mib){
+bool editor::ProjectSettings::isValidHtmlUiGlyphAtlasMiB(int mib){
     return mib == 0 || (mib >= minHtmlUiGlyphAtlasMiB && mib <= maxHtmlUiGlyphAtlasMiB);
 }
 
-void editor::Project::setHtmlUiRenderSettings(const HtmlUiRenderSettings& settings){
+void editor::ProjectSettings::setHtmlUiRenderSettings(const HtmlUiRenderSettings& settings){
     impl->htmlUiRender = settings;
     if (!isValidHtmlUiGlyphAtlasMiB(impl->htmlUiRender.glyphAtlasMiB))
         impl->htmlUiRender.glyphAtlasMiB = std::clamp(impl->htmlUiRender.glyphAtlasMiB, minHtmlUiGlyphAtlasMiB, maxHtmlUiGlyphAtlasMiB);
@@ -2523,21 +2523,21 @@ void editor::Project::setHtmlUiRenderSettings(const HtmlUiRenderSettings& settin
     }
 }
 
-const editor::HtmlUiRenderSettings& editor::Project::getHtmlUiRenderSettings() const{
+const editor::HtmlUiRenderSettings& editor::ProjectSettings::getHtmlUiRenderSettings() const{
     return impl->htmlUiRender;
 }
 
-void editor::Project::setDrawSubmissionSettings(const DrawSubmissionSettings& settings){
+void editor::ProjectSettings::setDrawSubmissionSettings(const DrawSubmissionSettings& settings){
     impl->drawSubmission = settings;
     // the editor's scenes draw with it at once (RenderSystem reads it every update)
     if (!impl->settingsSnapshot) Engine::setGpuInstancingEnabled(impl->drawSubmission.gpuInstancing);
 }
 
-const editor::DrawSubmissionSettings& editor::Project::getDrawSubmissionSettings() const{
+const editor::DrawSubmissionSettings& editor::ProjectSettings::getDrawSubmissionSettings() const{
     return impl->drawSubmission;
 }
 
-void editor::Project::setTransitionDefaults(const jasperengine::pixelart::TransitionDefaults& defaults){
+void editor::ProjectSettings::setTransitionDefaults(const jasperengine::pixelart::TransitionDefaults& defaults){
     if (impl->settingsSnapshot){
         impl->transitionDefaults = defaults;
         return;
@@ -2546,20 +2546,20 @@ void editor::Project::setTransitionDefaults(const jasperengine::pixelart::Transi
     impl->transitionDefaults = jasperengine::pixelart::ScreenTransition::getDefaults();
 }
 
-const jasperengine::pixelart::TransitionDefaults& editor::Project::getTransitionDefaults() const{
+const jasperengine::pixelart::TransitionDefaults& editor::ProjectSettings::getTransitionDefaults() const{
     return impl->transitionDefaults;
 }
 
-void editor::Project::setDeviceSettings(const DeviceSettings& settings){
+void editor::ProjectSettings::setDeviceSettings(const DeviceSettings& settings){
     impl->deviceSettings = settings;
     if (!impl->settingsSnapshot) Device::setProjectSettings(impl->deviceSettings);
 }
 
-const DeviceSettings& editor::Project::getDeviceSettings() const{
+const DeviceSettings& editor::ProjectSettings::getDeviceSettings() const{
     return impl->deviceSettings;
 }
 
-void editor::Project::setShadowTier(int platform, ShadowTier tier){
+void editor::ProjectSettings::setShadowTier(int platform, ShadowTier tier){
     if (platform < 0 || platform >= ShadowTiers::PLATFORM_COUNT)
         return;
     impl->shadowTiers[platform] = tier;
@@ -2567,23 +2567,23 @@ void editor::Project::setShadowTier(int platform, ShadowTier tier){
     if (!impl->settingsSnapshot) ShadowTiers::setPlatformTier(platform, tier);
 }
 
-ShadowTier editor::Project::getShadowTier(int platform) const{
+ShadowTier editor::ProjectSettings::getShadowTier(int platform) const{
     if (platform < 0 || platform >= ShadowTiers::PLATFORM_COUNT)
         return ShadowTier::HIGH;
     return impl->shadowTiers[platform];
 }
 
-void editor::Project::setLightMode(LightMode mode){
+void editor::ProjectSettings::setLightMode(LightMode mode){
     impl->lightMode = mode;
     // the editor's renderer reads it every frame (LightingTiers::usesTiledLights)
     if (!impl->settingsSnapshot) LightingTiers::setLightMode(mode);
 }
 
-LightMode editor::Project::getLightMode() const{
+LightMode editor::ProjectSettings::getLightMode() const{
     return impl->lightMode;
 }
 
-void editor::Project::setTerrainQualityTier(int platform, terraincore::TerrainQuality tier){
+void editor::ProjectSettings::setTerrainQualityTier(int platform, terraincore::TerrainQuality tier){
     if (platform < 0 || platform >= terraincore::TerrainQualitySettings::PLATFORM_COUNT)
         return;
     impl->terrainQualityTiers[platform] = tier;
@@ -2591,13 +2591,13 @@ void editor::Project::setTerrainQualityTier(int platform, terraincore::TerrainQu
     if (!impl->settingsSnapshot) terraincore::TerrainQualitySettings::setPlatformTier(platform, tier);
 }
 
-terraincore::TerrainQuality editor::Project::getTerrainQualityTier(int platform) const{
+terraincore::TerrainQuality editor::ProjectSettings::getTerrainQualityTier(int platform) const{
     if (platform < 0 || platform >= terraincore::TerrainQualitySettings::PLATFORM_COUNT)
         return terraincore::TerrainQuality::HIGH;
     return impl->terrainQualityTiers[platform];
 }
 
-void editor::Project::applyNewProjectTerrainDefaults(){
+void editor::ProjectSettings::applyNewProjectTerrainDefaults(){
     // Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows
     static constexpr terraincore::TerrainQuality recommended[terraincore::TerrainQualitySettings::PLATFORM_COUNT] = {
         terraincore::TerrainQuality::HIGH, terraincore::TerrainQuality::LOW, terraincore::TerrainQuality::MEDIUM,
@@ -2643,7 +2643,7 @@ uint32_t editor::Project::getShippedTerrainTiers() const{
         }
     }else{
         for (int platform : platforms){
-            mask |= terraincore::terrainQualityBit(getTerrainQualityTier(platform));
+            mask |= terraincore::terrainQualityBit(settings().getTerrainQualityTier(platform));
         }
     }
     for (const SceneProject& sceneProject : impl->scenes){
@@ -2663,13 +2663,13 @@ uint32_t editor::Project::getShippedTerrainTiers() const{
     return mask;
 }
 
-const char* editor::Project::getShadowTierPlatformName(int platform){
+const char* editor::ProjectSettings::getShadowTierPlatformName(int platform){
     // Engine::Platform order
     static const char* const names[ShadowTiers::PLATFORM_COUNT] = {"macos", "ios", "web", "android", "linux", "windows"};
     return (platform >= 0 && platform < ShadowTiers::PLATFORM_COUNT) ? names[platform] : "";
 }
 
-int editor::Project::findShadowTierPlatform(const std::string& name){
+int editor::ProjectSettings::findShadowTierPlatform(const std::string& name){
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
         if (name == getShadowTierPlatformName(platform))
             return platform;
@@ -2677,52 +2677,52 @@ int editor::Project::findShadowTierPlatform(const std::string& name){
     return -1;
 }
 
-void editor::Project::setWindowMode(WindowMode windowMode){
+void editor::ProjectSettings::setWindowMode(WindowMode windowMode){
     this->impl->windowMode = windowMode;
 }
 
-editor::WindowMode editor::Project::getWindowMode() const{
+editor::WindowMode editor::ProjectSettings::getWindowMode() const{
     return impl->windowMode;
 }
 
-void editor::Project::setWindowSize(unsigned int width, unsigned int height){
+void editor::ProjectSettings::setWindowSize(unsigned int width, unsigned int height){
     this->impl->windowWidth = width;
     this->impl->windowHeight = height;
 }
 
-unsigned int editor::Project::getWindowWidth() const{
+unsigned int editor::ProjectSettings::getWindowWidth() const{
     return impl->windowWidth;
 }
 
-unsigned int editor::Project::getWindowHeight() const{
+unsigned int editor::ProjectSettings::getWindowHeight() const{
     return impl->windowHeight;
 }
 
-void editor::Project::setWindowResizable(bool resizable){
+void editor::ProjectSettings::setWindowResizable(bool resizable){
     this->impl->windowResizable = resizable;
 }
 
-bool editor::Project::isWindowResizable() const{
+bool editor::ProjectSettings::isWindowResizable() const{
     return impl->windowResizable;
 }
 
-void editor::Project::setWindowTitle(const std::string& title){
+void editor::ProjectSettings::setWindowTitle(const std::string& title){
     this->impl->windowTitle = title;
 }
 
-std::string editor::Project::getWindowTitle() const{
+std::string editor::ProjectSettings::getWindowTitle() const{
     return impl->windowTitle;
 }
 
-void editor::Project::setWindowIcon(const std::filesystem::path& iconPath){
+void editor::ProjectSettings::setWindowIcon(const std::filesystem::path& iconPath){
     this->impl->windowIcon = iconPath;
 }
 
-std::filesystem::path editor::Project::getWindowIcon() const{
+std::filesystem::path editor::ProjectSettings::getWindowIcon() const{
     return impl->windowIcon;
 }
 
-editor::WindowSettings editor::Project::getWindowSettings() const{
+editor::WindowSettings editor::ProjectSettings::getWindowSettings() const{
     WindowSettings settings;
     settings.mode = impl->windowMode;
     settings.width = impl->windowWidth;
@@ -2744,7 +2744,7 @@ editor::WindowSettings editor::Project::getWindowSettings() const{
     return settings;
 }
 
-void editor::Project::setExcludedFolders(const std::vector<std::string>& globs) {
+void editor::ProjectSettings::setExcludedFolders(const std::vector<std::string>& globs) {
     std::vector<std::string> normal;
     for (const std::string& glob : globs) {
         if (std::find(normal.begin(), normal.end(), glob) == normal.end()) normal.push_back(glob);
@@ -2775,9 +2775,9 @@ void editor::Project::Impl::applyExcludedFolders(bool rescan) {
     editor::getEditorHost().enqueueMainThreadTask([]() {});
 }
 
-void editor::Project::setAssetsDir(const std::filesystem::path& assetsDir){
+void editor::ProjectSettings::setAssetsDir(const std::filesystem::path& assetsDir){
     this->impl->assetsDir = assetsDir;
-    refreshTrustedRoots();   // resolved now, when the setting is applied
+    facade().refreshTrustedRoots();   // resolved now, when the setting is applied
 }
 
 std::vector<std::filesystem::path> editor::Project::getTrustedRoots() const{
@@ -2802,24 +2802,24 @@ void editor::Project::refreshTrustedRoots(){
     std::atomic_store(&impl->trustedRoots, std::shared_ptr<const std::vector<std::filesystem::path>>(std::move(resolvedRoots)));
 }
 
-std::filesystem::path editor::Project::getAssetsDir() const{
+std::filesystem::path editor::ProjectSettings::getAssetsDir() const{
     return impl->assetsDir;
 }
 
-void editor::Project::setLuaDir(const std::filesystem::path& luaDir){
+void editor::ProjectSettings::setLuaDir(const std::filesystem::path& luaDir){
     this->impl->luaDir = luaDir;
-    refreshTrustedRoots();   // resolved now, when the setting is applied
+    facade().refreshTrustedRoots();   // resolved now, when the setting is applied
 }
 
-std::filesystem::path editor::Project::getLuaDir() const{
+std::filesystem::path editor::ProjectSettings::getLuaDir() const{
     return impl->luaDir;
 }
 
-void editor::Project::setScriptDirs(std::vector<std::filesystem::path> scriptDirs){
+void editor::ProjectSettings::setScriptDirs(std::vector<std::filesystem::path> scriptDirs){
     this->impl->scriptDirs = std::move(scriptDirs);
 }
 
-const std::vector<std::filesystem::path>& editor::Project::getScriptDirs() const{
+const std::vector<std::filesystem::path>& editor::ProjectSettings::getScriptDirs() const{
     return impl->scriptDirs;
 }
 
@@ -2858,27 +2858,27 @@ bool editor::Project::hasNativeCppPlugins() const{
     return !NativePlugins::scan(getProjectPath()).allFiles("cpp", {".cpp", ".cc", ".cxx", ".c"}).empty();
 }
 
-void editor::Project::setCxxStandard(int standard){
+void editor::ProjectSettings::setCxxStandard(int standard){
     this->impl->cxxStandard = sanitizeCxxStandard(standard);
 }
 
-int editor::Project::getCxxStandard() const{
+int editor::ProjectSettings::getCxxStandard() const{
     return impl->cxxStandard;
 }
 
-void editor::Project::setPhysics2DEnabled(bool enabled){
+void editor::ProjectSettings::setPhysics2DEnabled(bool enabled){
     this->impl->physics2DEnabled = enabled;
 }
 
-bool editor::Project::isPhysics2DEnabled() const{
+bool editor::ProjectSettings::isPhysics2DEnabled() const{
     return impl->physics2DEnabled;
 }
 
-void editor::Project::setPhysics3DEnabled(bool enabled){
+void editor::ProjectSettings::setPhysics3DEnabled(bool enabled){
     this->impl->physics3DEnabled = enabled;
 }
 
-bool editor::Project::isPhysics3DEnabled() const{
+bool editor::ProjectSettings::isPhysics3DEnabled() const{
     return impl->physics3DEnabled;
 }
 
@@ -2890,15 +2890,15 @@ bool editor::Project::isRuntimeShadersEnabled() const{
     return impl->runtimeShadersEnabled;
 }
 
-void editor::Project::setMobilePbrTier(PbrTier tier){
+void editor::ProjectSettings::setMobilePbrTier(PbrTier tier){
     this->impl->mobilePbrTier = tier;
 }
 
-PbrTier editor::Project::getMobilePbrTier() const{
+PbrTier editor::ProjectSettings::getMobilePbrTier() const{
     return impl->mobilePbrTier;
 }
 
-void editor::Project::setTagsAndLayers(const std::vector<std::string>& tags, const std::vector<std::string>& layerNames){
+void editor::ProjectSettings::setTagsAndLayers(const std::vector<std::string>& tags, const std::vector<std::string>& layerNames){
     // (a snapshot takes its source's, makeSettingsSnapshot)
     if (impl->settingsSnapshot) return;
     TagManager::setTags(tags);
@@ -2913,7 +2913,7 @@ void editor::Project::setTagsAndLayers(const std::vector<std::string>& tags, con
     }
 }
 
-void editor::Project::setSortingLayers(const std::vector<SortingLayerInfo>& layers){
+void editor::ProjectSettings::setSortingLayers(const std::vector<SortingLayerInfo>& layers){
     if (impl->settingsSnapshot){
         impl->snapshotSortingLayers = layers;
         return;
@@ -2921,11 +2921,11 @@ void editor::Project::setSortingLayers(const std::vector<SortingLayerInfo>& laye
     SortingLayers::setLayers(layers);
 }
 
-const std::vector<SortingLayerInfo>& editor::Project::getSortingLayers() const{
+const std::vector<SortingLayerInfo>& editor::ProjectSettings::getSortingLayers() const{
     return impl->settingsSnapshot ? impl->snapshotSortingLayers : SortingLayers::getLayers();
 }
 
-void editor::Project::setTransparencySort(TransparencySortMode mode, const Vector3& axis){
+void editor::ProjectSettings::setTransparencySort(TransparencySortMode mode, const Vector3& axis){
     if (impl->settingsSnapshot){
         impl->snapshotSortMode = mode;
         impl->snapshotSortAxis = axis;
@@ -2935,21 +2935,21 @@ void editor::Project::setTransparencySort(TransparencySortMode mode, const Vecto
     SortingLayers::setTransparencySortAxis(axis);
 }
 
-TransparencySortMode editor::Project::getTransparencySortMode() const{
+TransparencySortMode editor::ProjectSettings::getTransparencySortMode() const{
     if (impl->settingsSnapshot) return impl->snapshotSortMode;
     return SortingLayers::getTransparencySortMode();
 }
 
-Vector3 editor::Project::getTransparencySortAxis() const{
+Vector3 editor::ProjectSettings::getTransparencySortAxis() const{
     if (impl->settingsSnapshot) return impl->snapshotSortAxis;
     return SortingLayers::getTransparencySortAxis();
 }
 
-const std::vector<std::string>& editor::Project::getTags() const{
+const std::vector<std::string>& editor::ProjectSettings::getTags() const{
     return impl->tags;
 }
 
-const std::vector<std::string>& editor::Project::getLayerNames() const{
+const std::vector<std::string>& editor::ProjectSettings::getLayerNames() const{
     return impl->layerNames;
 }
 
@@ -2967,26 +2967,26 @@ static editor::LayerCollisionRows symmetricLayerCollisions(const editor::LayerCo
     return result;
 }
 
-void editor::Project::setLayerCollisionMatrices(const LayerCollisionRows& matrix3D, const LayerCollisionRows& matrix2D){
+void editor::ProjectSettings::setLayerCollisionMatrices(const LayerCollisionRows& matrix3D, const LayerCollisionRows& matrix2D){
     impl->layerCollisionMatrix3D = symmetricLayerCollisions(matrix3D);
     impl->layerCollisionMatrix2D = symmetricLayerCollisions(matrix2D);
     if (!impl->settingsSnapshot) applyLayerCollisionMatrices();
 }
 
-const editor::LayerCollisionRows& editor::Project::getLayerCollisionMatrix3D() const{
+const editor::LayerCollisionRows& editor::ProjectSettings::getLayerCollisionMatrix3D() const{
     return impl->layerCollisionMatrix3D;
 }
 
-const editor::LayerCollisionRows& editor::Project::getLayerCollisionMatrix2D() const{
+const editor::LayerCollisionRows& editor::ProjectSettings::getLayerCollisionMatrix2D() const{
     return impl->layerCollisionMatrix2D;
 }
 
-void editor::Project::applyLayerCollisionMatrices() const{
+void editor::ProjectSettings::applyLayerCollisionMatrices() const{
     Physics::getLayerCollisionMatrix().setRows(impl->layerCollisionMatrix3D.data());
     Physics2D::getLayerCollisionMatrix().setRows(impl->layerCollisionMatrix2D.data());
 }
 
-void editor::Project::setPhysics3DWorldSettings(const Physics3DWorldSettings& settings){
+void editor::ProjectSettings::setPhysics3DWorldSettings(const Physics3DWorldSettings& settings){
     impl->physics3DWorld = settings;
     if (impl->settingsSnapshot) return;
     PhysicsSystem::setWorldCapacity3D(settings.maxBodies, settings.maxBodyPairs, settings.maxContactConstraints);
@@ -2996,33 +2996,33 @@ void editor::Project::setPhysics3DWorldSettings(const Physics3DWorldSettings& se
     impl->physics3DWorld.maxContactConstraints = PhysicsSystem::getDefaultMaxContactConstraints3D();
 }
 
-void editor::Project::setPhysicsQuerySettings(const PhysicsQuerySettings& settings){
+void editor::ProjectSettings::setPhysicsQuerySettings(const PhysicsQuerySettings& settings){
     impl->physicsQueries = settings;
     applyPhysicsQuerySettings();
 }
 
-const editor::PhysicsQuerySettings& editor::Project::getPhysicsQuerySettings() const{
+const editor::PhysicsQuerySettings& editor::ProjectSettings::getPhysicsQuerySettings() const{
     return impl->physicsQueries;
 }
 
-void editor::Project::setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings){
+void editor::ProjectSettings::setPhysics2DNewSceneSettings(const Physics2DNewSceneSettings& settings){
     impl->physics2DNewScenes = settings;
     // a Build Profile's settings snapshot leaves the engine to the open project
     if (!impl->settingsSnapshot) Physics2D::setNewSceneSweeps(settings.continuousChains, settings.continuousPairs);
 }
 
-void editor::Project::applyPhysicsQuerySettings() const{
+void editor::ProjectSettings::applyPhysicsQuerySettings() const{
     // a Build Profile's settings snapshot leaves the engine to the open project
     if (impl->settingsSnapshot) return;
     Physics::setQueriesHitTriggers(impl->physicsQueries.hitTriggers3D);
     Physics2D::setQueriesHitTriggers(impl->physicsQueries.hitTriggers2D);
 }
 
-const editor::Physics3DWorldSettings& editor::Project::getPhysics3DWorldSettings() const{
+const editor::Physics3DWorldSettings& editor::ProjectSettings::getPhysics3DWorldSettings() const{
     return impl->physics3DWorld;
 }
 
-std::vector<jasperengine::InputManagerAction> editor::Project::getInputManagerActions() const{
+std::vector<jasperengine::InputManagerAction> editor::ProjectSettings::getInputManagerActions() const{
     if (impl->inputActionsAsset.empty())
         return InputManagerFormat::defaults();
     std::string text;
@@ -3034,7 +3034,7 @@ std::vector<jasperengine::InputManagerAction> editor::Project::getInputManagerAc
     return map ? InputManagerFormat::fromMap(*map) : std::vector<InputManagerAction>();
 }
 
-bool editor::Project::readInputActionsAsset(std::string& text) const{
+bool editor::ProjectSettings::readInputActionsAsset(std::string& text) const{
     text.clear();
     if (impl->inputActionsAsset.empty())
         return false;
@@ -3042,7 +3042,7 @@ bool editor::Project::readInputActionsAsset(std::string& text) const{
         text = impl->inputMigration.text;
         return true;
     }
-    std::ifstream file(getProjectPath() / impl->inputActionsAsset, std::ios::binary);
+    std::ifstream file(facade().getProjectPath() / impl->inputActionsAsset, std::ios::binary);
     if (!file)
         return false;
     text.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
@@ -4061,11 +4061,11 @@ editor::AssetRootChange editor::Project::Impl::runAssetRootChange(const fs::path
     return result;
 }
 
-void editor::Project::setPackNativeResources(bool enabled){
+void editor::ProjectSettings::setPackNativeResources(bool enabled){
     impl->packNativeResources = enabled;
 }
 
-void editor::Project::setVcsProjectSettings(const VcsProjectSettings& settings, bool apply){
+void editor::ProjectSettings::setVcsProjectSettings(const VcsProjectSettings& settings, bool apply){
     if (settings == impl->vcsProjectSettings) return;
     if (!apply || impl->settingsSnapshot) {
         impl->vcsProjectSettings = settings;
@@ -4074,8 +4074,8 @@ void editor::Project::setVcsProjectSettings(const VcsProjectSettings& settings, 
     const bool providerChanged = settings.provider != impl->vcsProjectSettings.provider;
     const bool attributesChanged = settings.lfs != impl->vcsProjectSettings.lfs || settings.lockScenes != impl->vcsProjectSettings.lockScenes;
     impl->vcsProjectSettings = settings;
-    if (attributesChanged && impl->versionControlMetadata && !impl->projectPath.empty()) writeVersionControlMetadata();
-    if (providerChanged && impl->vcsService->state() != vcs::VcsState::Off) startVersionControl();
+    if (attributesChanged && impl->versionControlMetadata && !impl->projectPath.empty()) facade().writeVersionControlMetadata();
+    if (providerChanged && impl->vcsService->state() != vcs::VcsState::Off) facade().startVersionControl();
 }
 
 editor::vcs::VcsService& editor::Project::getVcs(){
@@ -4127,15 +4127,15 @@ void editor::Project::removeVcsBackups(){
     std::filesystem::remove_all(getVcsBackupDir(), ec);
 }
 
-void editor::Project::setVersionControlMetadata(bool enabled){
+void editor::ProjectSettings::setVersionControlMetadata(bool enabled){
     impl->versionControlMetadata = enabled;
 }
 
-bool editor::Project::hasVersionControlMetadata() const{
+bool editor::ProjectSettings::hasVersionControlMetadata() const{
     return impl->versionControlMetadata;
 }
 
-bool editor::Project::shouldPackNativeResources() const{
+bool editor::ProjectSettings::shouldPackNativeResources() const{
     return impl->packNativeResources;
 }
 
@@ -4147,20 +4147,20 @@ const editor::ShaderOverrides& editor::Project::getShaderOverrides() const{
     return impl->shaderOverrides;
 }
 
-editor::SourceCodeExportSettings& editor::Project::getSourceCodeExportSettings(){
+editor::SourceCodeExportSettings& editor::ProjectSettings::getSourceCodeExportSettings(){
     return impl->sourceCodeExportSettings;
 }
 
-const editor::SourceCodeExportSettings& editor::Project::getSourceCodeExportSettings() const{
+const editor::SourceCodeExportSettings& editor::ProjectSettings::getSourceCodeExportSettings() const{
     return impl->sourceCodeExportSettings;
 }
 
-void editor::Project::setTargetPlatforms(uint8_t platforms){
+void editor::ProjectSettings::setTargetPlatforms(uint8_t platforms){
     platforms &= allTargetPlatforms;
     impl->targetPlatforms = platforms ? platforms : allTargetPlatforms;
 }
 
-editor::BuildPlatform editor::Project::defaultBuildPlatform() const{
+editor::BuildPlatform editor::ProjectSettings::defaultBuildPlatform() const{
     if (isTargetPlatform(hostBuildPlatform())) return hostBuildPlatform();
     for (BuildPlatform platform : {BuildPlatform::Windows, BuildPlatform::MacOS, BuildPlatform::Linux, BuildPlatform::Android,
                                    BuildPlatform::IOS, BuildPlatform::Web}){
@@ -4169,11 +4169,11 @@ editor::BuildPlatform editor::Project::defaultBuildPlatform() const{
     return hostBuildPlatform();
 }
 
-editor::DesktopExportSettings& editor::Project::getDesktopExportSettings(){
+editor::DesktopExportSettings& editor::ProjectSettings::getDesktopExportSettings(){
     return impl->desktopExportSettings;
 }
 
-const editor::DesktopExportSettings& editor::Project::getDesktopExportSettings() const{
+const editor::DesktopExportSettings& editor::ProjectSettings::getDesktopExportSettings() const{
     return impl->desktopExportSettings;
 }
 
@@ -4202,7 +4202,7 @@ static std::vector<unsigned int> versionParts(const std::string& source, size_t 
     return parts;
 }
 
-editor::ApplicationSettings& editor::Project::getApplicationSettings(){
+editor::ApplicationSettings& editor::ProjectSettings::getApplicationSettings(){
     return impl->applicationSettings;
 }
 
@@ -4214,15 +4214,15 @@ uint8_t editor::PresentationSettings::effectiveAllowedOrientations() const{
     return mask ? mask : PlatformRules::DEFAULT_ALLOWED_ORIENTATIONS;
 }
 
-editor::PresentationSettings& editor::Project::getPresentationSettings(){
+editor::PresentationSettings& editor::ProjectSettings::getPresentationSettings(){
     return impl->presentationSettings;
 }
 
-const editor::PresentationSettings& editor::Project::getPresentationSettings() const{
+const editor::PresentationSettings& editor::ProjectSettings::getPresentationSettings() const{
     return impl->presentationSettings;
 }
 
-editor::PlayerSettings editor::Project::getPlayerSettings() const{
+editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
     PlayerSettings settings;
     settings.defaultOrientation = impl->presentationSettings.defaultOrientation;
     settings.allowedOrientations = impl->presentationSettings.effectiveAllowedOrientations();
@@ -4231,7 +4231,7 @@ editor::PlayerSettings editor::Project::getPlayerSettings() const{
     settings.pauseOnFocusLoss = impl->presentationSettings.pauseOnFocusLoss;
     settings.dynamicBatching = impl->dynamicBatching;
     settings.defaultLanguage = impl->localizationSettings.effectiveDefault();
-    settings.localization = !l10n::findOwners(getProjectPath()).empty();
+    settings.localization = !l10n::findOwners(facade().getProjectPath()).empty();
     auto app = [this](const std::string& name, const std::string& identifier, const std::string& version, const std::string& build) {
         ApplicationInfo info;
         info.name = getApplicationName(name);
@@ -4272,10 +4272,10 @@ void editor::Project::applyPresentationSettings(){
         Screen::setSleepTimeout(SleepTimeout::NeverSleep);
     }
     ApplicationInfo info;
-    info.name = getApplicationName();
-    info.identifier = getApplicationIdentifier();
-    info.version = getApplicationVersion();
-    info.build = getApplicationVersionCode();
+    info.name = settings().getApplicationName();
+    info.identifier = settings().getApplicationIdentifier();
+    info.version = settings().getApplicationVersion();
+    info.build = settings().getApplicationVersionCode();
     // Build Profiles R9: Play takes the active profile's identity, defines and Scene List (its
     // other overrides apply to builds only)
     buildprofiles::PlayProfile profile;
@@ -4293,44 +4293,44 @@ void editor::Project::applyPresentationSettings(){
     SceneManager::setBuildProfileScenes(profile.hasScenes ? profile.name : std::string(), profileScenes);
 }
 
-const editor::ApplicationSettings& editor::Project::getApplicationSettings() const{
+const editor::ApplicationSettings& editor::ProjectSettings::getApplicationSettings() const{
     return impl->applicationSettings;
 }
 
-std::string editor::Project::getApplicationName(const std::string& platformOverride) const{
+std::string editor::ProjectSettings::getApplicationName(const std::string& platformOverride) const{
     if (!platformOverride.empty()) return platformOverride;
     if (!impl->applicationSettings.name.empty()) return impl->applicationSettings.name;
     if (!impl->name.empty()) return impl->name;
     return "JasperEngine";
 }
 
-std::string editor::Project::getApplicationIdentifier(const std::string& platformOverride) const{
+std::string editor::ProjectSettings::getApplicationIdentifier(const std::string& platformOverride) const{
     if (!platformOverride.empty()) return platformOverride;
     if (!impl->applicationSettings.identifier.empty()) return impl->applicationSettings.identifier;
     return ApplicationSettings{}.identifier;
 }
 
-std::string editor::Project::getApplicationVersion(const std::string& platformOverride) const{
+std::string editor::ProjectSettings::getApplicationVersion(const std::string& platformOverride) const{
     if (!platformOverride.empty()) return platformOverride;
     if (!impl->applicationSettings.version.empty()) return impl->applicationSettings.version;
     return ApplicationSettings{}.version;
 }
 
-std::string editor::Project::getApplicationBuild(const std::string& platformOverride) const{
+std::string editor::ProjectSettings::getApplicationBuild(const std::string& platformOverride) const{
     if (!platformOverride.empty()) return platformOverride;
     return std::to_string(std::max(1u, impl->applicationSettings.build));
 }
 
-unsigned int editor::Project::getApplicationVersionCode(unsigned int platformOverride) const{
+unsigned int editor::ProjectSettings::getApplicationVersionCode(unsigned int platformOverride) const{
     if (platformOverride > 0) return platformOverride;
     return std::max(1u, impl->applicationSettings.build);
 }
 
-std::string editor::Project::getApplicationFileVersion(const std::string& platformOverride) const{
+std::string editor::ProjectSettings::getApplicationFileVersion(const std::string& platformOverride) const{
     return toFourPartVersion(platformOverride.empty() ? getApplicationVersion() : platformOverride);
 }
 
-std::string editor::Project::toAppleVersion(const std::string& source){
+std::string editor::ProjectSettings::toAppleVersion(const std::string& source){
     const std::vector<unsigned int> parts = versionParts(source, 3);
     if (parts.empty()) return "1";
 
@@ -4341,7 +4341,7 @@ std::string editor::Project::toAppleVersion(const std::string& source){
     return result;
 }
 
-std::string editor::Project::toFourPartVersion(const std::string& source){
+std::string editor::ProjectSettings::toFourPartVersion(const std::string& source){
     const std::vector<unsigned int> parts = versionParts(source, 4);
 
     std::string result;
@@ -4352,67 +4352,67 @@ std::string editor::Project::toFourPartVersion(const std::string& source){
     return result;
 }
 
-const editor::ApplePrivacy::Manifest& editor::Project::getApplePrivacy() const{
+const editor::ApplePrivacy::Manifest& editor::ProjectSettings::getApplePrivacy() const{
     return impl->applePrivacy;
 }
 
-void editor::Project::setApplePrivacy(const ApplePrivacy::Manifest& privacy){
+void editor::ProjectSettings::setApplePrivacy(const ApplePrivacy::Manifest& privacy){
     impl->applePrivacy = ApplePrivacy::normalized(privacy);
 }
 
-const std::map<std::string, std::map<std::string, std::string>>& editor::Project::getNativePluginValues() const{
+const std::map<std::string, std::map<std::string, std::string>>& editor::ProjectSettings::getNativePluginValues() const{
     return impl->nativePluginValues;
 }
 
-void editor::Project::setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values){
+void editor::ProjectSettings::setNativePluginValues(const std::map<std::string, std::map<std::string, std::string>>& values){
     impl->nativePluginValues = values;
 }
 
-editor::WebProjectSettings& editor::Project::getWebProjectSettings(){
+editor::WebProjectSettings& editor::ProjectSettings::getWebProjectSettings(){
     return impl->webProjectSettings;
 }
 
-const editor::WebProjectSettings& editor::Project::getWebProjectSettings() const{
+const editor::WebProjectSettings& editor::ProjectSettings::getWebProjectSettings() const{
     return impl->webProjectSettings;
 }
 
-editor::LinuxProjectSettings& editor::Project::getLinuxProjectSettings(){
+editor::LinuxProjectSettings& editor::ProjectSettings::getLinuxProjectSettings(){
     return impl->linuxProjectSettings;
 }
 
-const editor::LinuxProjectSettings& editor::Project::getLinuxProjectSettings() const{
+const editor::LinuxProjectSettings& editor::ProjectSettings::getLinuxProjectSettings() const{
     return impl->linuxProjectSettings;
 }
 
-editor::WindowsProjectSettings& editor::Project::getWindowsProjectSettings(){
+editor::WindowsProjectSettings& editor::ProjectSettings::getWindowsProjectSettings(){
     return impl->windowsProjectSettings;
 }
 
-const editor::WindowsProjectSettings& editor::Project::getWindowsProjectSettings() const{
+const editor::WindowsProjectSettings& editor::ProjectSettings::getWindowsProjectSettings() const{
     return impl->windowsProjectSettings;
 }
 
-editor::MacOSProjectSettings& editor::Project::getMacOSProjectSettings(){
+editor::MacOSProjectSettings& editor::ProjectSettings::getMacOSProjectSettings(){
     return impl->macOSProjectSettings;
 }
 
-const editor::MacOSProjectSettings& editor::Project::getMacOSProjectSettings() const{
+const editor::MacOSProjectSettings& editor::ProjectSettings::getMacOSProjectSettings() const{
     return impl->macOSProjectSettings;
 }
 
-editor::IOSProjectSettings& editor::Project::getIOSProjectSettings(){
+editor::IOSProjectSettings& editor::ProjectSettings::getIOSProjectSettings(){
     return impl->iosProjectSettings;
 }
 
-const editor::IOSProjectSettings& editor::Project::getIOSProjectSettings() const{
+const editor::IOSProjectSettings& editor::ProjectSettings::getIOSProjectSettings() const{
     return impl->iosProjectSettings;
 }
 
-editor::AndroidProjectSettings& editor::Project::getAndroidProjectSettings(){
+editor::AndroidProjectSettings& editor::ProjectSettings::getAndroidProjectSettings(){
     return impl->androidProjectSettings;
 }
 
-const editor::AndroidProjectSettings& editor::Project::getAndroidProjectSettings() const{
+const editor::AndroidProjectSettings& editor::ProjectSettings::getAndroidProjectSettings() const{
     return impl->androidProjectSettings;
 }
 
@@ -4424,15 +4424,15 @@ void editor::Project::setStartSceneId(uint32_t sceneId){
     impl->startSceneId = sceneId;
 }
 
-editor::LoadingSettings& editor::Project::getLoadingSettings(){
+editor::LoadingSettings& editor::ProjectSettings::getLoadingSettings(){
     return impl->loadingSettings;
 }
 
-const editor::AudioSettings& editor::Project::getAudioSettings() const{
+const editor::AudioSettings& editor::ProjectSettings::getAudioSettings() const{
     return impl->audioSettings;
 }
 
-void editor::Project::setAudioSettings(const AudioSettings& settings){
+void editor::ProjectSettings::setAudioSettings(const AudioSettings& settings){
     const bool mixerChanged = settings.mixer != impl->audioSettings.mixer;
     impl->audioSettings = settings;
     impl->audioSettings.maxRealVoices = std::clamp(impl->audioSettings.maxRealVoices, 1, 255);
@@ -4448,13 +4448,13 @@ void editor::Project::setAudioSettings(const AudioSettings& settings){
                             impl->audioSettings.musicGroup});
     AudioMixerDocument::setDefaultOutputGroup(impl->audioSettings.defaultOutputGroup);
     if (mixerChanged || AudioMixer::getPath() != impl->audioSettings.mixer) {
-        applyAudioMixer();
+        facade().applyAudioMixer();
     }
 }
 
-std::filesystem::path editor::Project::getAudioMixerFile() const{
+std::filesystem::path editor::ProjectSettings::getAudioMixerFile() const{
     if (impl->audioSettings.mixer.empty()) return {};
-    return resolveAssetPath(FileUtils::pathFromUtf8(impl->audioSettings.mixer)).lexically_normal();
+    return facade().resolveAssetPath(FileUtils::pathFromUtf8(impl->audioSettings.mixer)).lexically_normal();
 }
 
 bool editor::Project::applyAudioMixer(std::string* error){
@@ -4462,7 +4462,7 @@ bool editor::Project::applyAudioMixer(std::string* error){
         if (AudioMixer::hasAsset()) AudioMixer::unload();
         return true;
     }
-    const fs::path file = getAudioMixerFile();
+    const fs::path file = settings().getAudioMixerFile();
     std::string text;
     std::error_code ec;
     auto readText = [](const fs::path& path, std::string& out) {
@@ -4504,7 +4504,7 @@ void editor::Project::audioFilesChanged(const std::vector<std::filesystem::path>
         }
     }
     if (isAnyScenePlaying()) AudioImportRegistry::filesChanged(*this, changed);
-    const fs::path mixer = getAudioMixerFile();
+    const fs::path mixer = settings().getAudioMixerFile();
     if (mixer.empty()) return;
     for (const fs::path& path : changed) {
         std::error_code ec;
@@ -4611,33 +4611,33 @@ void editor::Project::resetPlayAudio(bool starting) const{
     Microphone::setDeclared(starting && !impl->applicationSettings.microphoneUsageDescription.empty());
 }
 
-const editor::LoadingSettings& editor::Project::getLoadingSettings() const{
+const editor::LoadingSettings& editor::ProjectSettings::getLoadingSettings() const{
     return impl->loadingSettings;
 }
 
-uint32_t editor::Project::getParticleWorldBudget() const{
+uint32_t editor::ProjectSettings::getParticleWorldBudget() const{
     return impl->particleWorldBudget;
 }
 
-void editor::Project::setParticleWorldBudget(uint32_t budget){
+void editor::ProjectSettings::setParticleWorldBudget(uint32_t budget){
     impl->particleWorldBudget = budget;
     if (!impl->settingsSnapshot) particles::ParticleWorld::setProjectBudget(budget);
 }
 
-uint32_t editor::Project::getMaxDecals() const{
+uint32_t editor::ProjectSettings::getMaxDecals() const{
     return impl->maxDecals;
 }
 
-void editor::Project::setMaxDecals(uint32_t max){
+void editor::ProjectSettings::setMaxDecals(uint32_t max){
     impl->maxDecals = std::clamp(max, (uint32_t)minMaxDecals, (uint32_t)maxMaxDecals);
     if (!impl->settingsSnapshot) RuntimeDecals::setProjectMaxDecals(impl->maxDecals);
 }
 
-const editor::ThreadingProjectSettings& editor::Project::getThreadingSettings() const{
+const editor::ThreadingProjectSettings& editor::ProjectSettings::getThreadingSettings() const{
     return impl->threadingSettings;
 }
 
-ThreadingSettings editor::Project::toEngineThreading(const ThreadingProjectSettings& settings){
+ThreadingSettings editor::ProjectSettings::toEngineThreading(const ThreadingProjectSettings& settings){
     ThreadingSettings engine;
     engine.workers = settings.workers;
     engine.reservedFrameWorkers = settings.reservedFrameWorkers;
@@ -4646,28 +4646,28 @@ ThreadingSettings editor::Project::toEngineThreading(const ThreadingProjectSetti
     return engine;
 }
 
-void editor::Project::setThreadingSettings(const ThreadingProjectSettings& settings){
+void editor::ProjectSettings::setThreadingSettings(const ThreadingProjectSettings& settings){
     impl->threadingSettings = settings;
     if (impl->settingsSnapshot) return;
     Engine::setThreadingSettings(toEngineThreading(settings));
     // the standalone build's main.cpp bakes them in; loading them (project.yaml, the defaults a
     // load starts from) is not a change: opening a project writes nothing
     if (impl->modelLoaded){
-        markGeneratedSourcesDirty();
+        facade().markGeneratedSourcesDirty();
     }
 }
 
-const editor::SaveGameSettings& editor::Project::getSaveGameSettings() const{
+const editor::SaveGameSettings& editor::ProjectSettings::getSaveGameSettings() const{
     return impl->saveGameSettings;
 }
 
-void editor::Project::setSaveGameSettings(const SaveGameSettings& settings){
+void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settings){
     const bool changed = settings != impl->saveGameSettings;
     impl->saveGameSettings = settings;
     // a Build Profile's settings snapshot leaves the editor's store to the open project
     if (!impl->settingsSnapshot) savegame::configure(settings.engineSettings());
     if (changed && impl->modelLoaded){
-        markGeneratedSourcesDirty();
+        facade().markGeneratedSourcesDirty();
     }
 }
 
@@ -4716,11 +4716,11 @@ bool editor::Project::clearShaderWarmup(){
     return true;
 }
 
-const editor::DebugSettings& editor::Project::getDebugSettings() const{
+const editor::DebugSettings& editor::ProjectSettings::getDebugSettings() const{
     return impl->debugSettings;
 }
 
-void editor::Project::setDebugSettings(const DebugSettings& settings){
+void editor::ProjectSettings::setDebugSettings(const DebugSettings& settings){
     const DebugSettings before = impl->debugSettings;
     impl->debugSettings = settings;
     // a running Play takes what changed at once (what the game set itself, Log.bufferSize, the
@@ -4764,34 +4764,34 @@ void editor::Project::applyDebugSettingsForPlay() const{
     impl->debugSettingsInPlay = true;
 }
 
-editor::TerrainEditorSettings& editor::Project::getTerrainEditorSettings(){
+editor::TerrainEditorSettings& editor::ProjectSettings::getTerrainEditorSettings(){
     return impl->terrainEditorSettings;
 }
 
-const editor::TerrainEditorSettings& editor::Project::getTerrainEditorSettings() const{
+const editor::TerrainEditorSettings& editor::ProjectSettings::getTerrainEditorSettings() const{
     return impl->terrainEditorSettings;
 }
 
-void editor::Project::setTerrainEditorSettings(const TerrainEditorSettings& settings){
+void editor::ProjectSettings::setTerrainEditorSettings(const TerrainEditorSettings& settings){
     impl->terrainEditorSettings = settings;
     impl->terrainEditorSettingsGeneration++;
 }
 
-const editor::TextureProjectSettings& editor::Project::getTextureSettings() const{
+const editor::TextureProjectSettings& editor::ProjectSettings::getTextureSettings() const{
     return impl->textureSettings;
 }
 
-void editor::Project::setTextureSettings(const TextureProjectSettings& settings){
+void editor::ProjectSettings::setTextureSettings(const TextureProjectSettings& settings){
     if (settings == impl->textureSettings){
         return;
     }
     impl->textureSettings = settings;
-    if (TextureCookQueue::get().getProject() == this){
+    if (TextureCookQueue::get().getProject() == &facade()){
         TextureCookQueue::get().projectSettingsChanged();
     }
     // the standalone build's main.cpp bakes the runtime quality and budgets in
     if (impl->modelLoaded){
-        markGeneratedSourcesDirty();
+        facade().markGeneratedSourcesDirty();
     }
 }
 
@@ -4821,30 +4821,30 @@ void editor::ProjectModels::setModelSettings(const ModelProjectSettings& setting
     }
 }
 
-editor::PhysicsPlacementSettings& editor::Project::getPhysicsPlacementSettings(){
+editor::PhysicsPlacementSettings& editor::ProjectSettings::getPhysicsPlacementSettings(){
     return impl->physicsPlacementSettings;
 }
 
-const editor::PhysicsPlacementSettings& editor::Project::getPhysicsPlacementSettings() const{
+const editor::PhysicsPlacementSettings& editor::ProjectSettings::getPhysicsPlacementSettings() const{
     return impl->physicsPlacementSettings;
 }
 
-const editor::NavigationProjectSettings& editor::Project::getNavigationSettings() const{
+const editor::NavigationProjectSettings& editor::ProjectSettings::getNavigationSettings() const{
     return impl->navigationSettings;
 }
 
-void editor::Project::setVoxelSettings(const VoxelProjectSettings& settings){
+void editor::ProjectSettings::setVoxelSettings(const VoxelProjectSettings& settings){
     const bool changed = settings != impl->voxelSettings;
     impl->voxelSettings = settings;
     if (impl->settingsSnapshot) return;
     applyVoxelProjectSettings(impl->voxelSettings);
     // the standalone build's main.cpp carries them
     if (impl->modelLoaded && changed){
-        markGeneratedSourcesDirty();
+        facade().markGeneratedSourcesDirty();
     }
 }
 
-void editor::Project::setNavigationSettings(const NavigationProjectSettings& settings){
+void editor::ProjectSettings::setNavigationSettings(const NavigationProjectSettings& settings){
     const bool changed = settings != impl->navigationSettings;
     impl->navigationSettings = settings;
     impl->navigationSettings.settings.sanitize();
@@ -4852,39 +4852,39 @@ void editor::Project::setNavigationSettings(const NavigationProjectSettings& set
     nav::setSettings(impl->navigationSettings.settings);
     // the standalone build's main.cpp and CMake settings carry them
     if (impl->modelLoaded && changed){
-        markGeneratedSourcesDirty();
+        facade().markGeneratedSourcesDirty();
     }
 }
 
-editor::SpriteNormalsWindowSettings& editor::Project::getSpriteNormalsSettings(){
+editor::SpriteNormalsWindowSettings& editor::ProjectSettings::getSpriteNormalsSettings(){
     return impl->spriteNormalsSettings;
 }
 
-const editor::SpriteNormalsWindowSettings& editor::Project::getSpriteNormalsSettings() const{
+const editor::SpriteNormalsWindowSettings& editor::ProjectSettings::getSpriteNormalsSettings() const{
     return impl->spriteNormalsSettings;
 }
 
-bool editor::Project::isSimulateTouch() const{
+bool editor::ProjectSettings::isSimulateTouch() const{
     return impl->simulateTouch;
 }
 
-const std::vector<editor::GameResolution>& editor::Project::getCustomResolutions() const{
+const std::vector<editor::GameResolution>& editor::ProjectSettings::getCustomResolutions() const{
     return impl->customResolutions;
 }
 
-void editor::Project::setCustomResolutions(const std::vector<GameResolution>& resolutions){
+void editor::ProjectSettings::setCustomResolutions(const std::vector<GameResolution>& resolutions){
     impl->customResolutions = resolutions;
 }
 
-void editor::Project::setSimulateTouch(bool simulateTouch){
+void editor::ProjectSettings::setSimulateTouch(bool simulateTouch){
     this->impl->simulateTouch = simulateTouch;
 }
 
-const std::string& editor::Project::getInputSchemeOverride() const{
+const std::string& editor::ProjectSettings::getInputSchemeOverride() const{
     return impl->inputSchemeOverride;
 }
 
-bool editor::Project::setInputSchemeOverride(const std::string& scheme){
+bool editor::ProjectSettings::setInputSchemeOverride(const std::string& scheme){
     InputScheme parsed = InputScheme::KeyboardMouse;
     if (scheme == "auto"){
         impl->inputSchemeOverride = scheme;
@@ -4894,12 +4894,12 @@ bool editor::Project::setInputSchemeOverride(const std::string& scheme){
         return false;
     }
     // during Play at once; in edit mode at the next Play start
-    if (isPlaySessionActive())
+    if (facade().isPlaySessionActive())
         applyInputSchemeOverride();
     return true;
 }
 
-void editor::Project::applyInputSchemeOverride() const{
+void editor::ProjectSettings::applyInputSchemeOverride() const{
     InputScheme parsed = InputScheme::KeyboardMouse;
     if (impl->inputSchemeOverride != "auto" && InputSchemeTracker::parseScheme(impl->inputSchemeOverride, parsed))
         InputSchemeTracker::setOverride(parsed);
@@ -5720,7 +5720,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     const bool scriptsPost = scriptsSetPostProcessing();
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
-                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), getMobilePbrTier(), getShippedTerrainTiers(),
+                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), settings().getMobilePbrTier(), getShippedTerrainTiers(),
                                          scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
@@ -7803,12 +7803,12 @@ void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     Engine::resetFoliageDistanceScale();
     Engine::setFixedDeltatime(0.0);
     // Project Settings > Time and Input applied at Play start (and what a game's script changed)
-    Engine::setProjectUpdateTime(defaultFixedTimestep);
-    Engine::setMaxDeltatime(static_cast<float>(defaultMaximumDeltaTime));
+    Engine::setProjectUpdateTime(ProjectSettings::defaultFixedTimestep);
+    Engine::setMaxDeltatime(static_cast<float>(ProjectSettings::defaultMaximumDeltaTime));
     Engine::setSmoothStartFrames(0);
     Engine::setCallTouchInMouseEvent(false);
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
-    VisualEffect::setReduceFlashing(defaultVfxReduceFlashing);
+    VisualEffect::setReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
     // a game may have turned it off
     Engine::setAsyncLoading(true);
@@ -7863,7 +7863,7 @@ void editor::Project::Impl::resetConfigs() {
     }
     // an old project has no terrain tiers: High everywhere (T3 R51), set again as it loads
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        facade().setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
+        facade().settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
     }
     terrainQualityWritten = false;
     shipAllTerrainTiers = false;
@@ -7923,25 +7923,25 @@ void editor::Project::Impl::resetConfigs() {
 
     // Reset state
     name = "";
-    canvasWidth = defaultCanvasWidth;
-    canvasHeight = defaultCanvasHeight;
-    scalingMode = defaultScalingMode;
+    canvasWidth = ProjectSettings::defaultCanvasWidth;
+    canvasHeight = ProjectSettings::defaultCanvasHeight;
+    scalingMode = ProjectSettings::defaultScalingMode;
     uiScale = CanvasScalerSettings();
     if (!settingsSnapshot) Engine::setDefaultCanvasScaler(uiScale);
-    textureStrategy = defaultTextureStrategy;
-    vsyncEnabled = defaultVSyncEnabled;
-    facade().setDynamicBatching(defaultDynamicBatching);
-    facade().setAtmosphereQuality(defaultAtmosphereQuality);
-    facade().setFoliageQuality(defaultFoliageQuality, false);
-    facade().setFoliageDistanceScale(defaultFoliageDistanceScale);
+    textureStrategy = ProjectSettings::defaultTextureStrategy;
+    vsyncEnabled = ProjectSettings::defaultVSyncEnabled;
+    facade().settings().setDynamicBatching(ProjectSettings::defaultDynamicBatching);
+    facade().settings().setAtmosphereQuality(ProjectSettings::defaultAtmosphereQuality);
+    facade().settings().setFoliageQuality(ProjectSettings::defaultFoliageQuality, false);
+    facade().settings().setFoliageDistanceScale(ProjectSettings::defaultFoliageDistanceScale);
     playerLogging = PlayerLoggingSettings();
     inputActionsAsset.clear();
-    facade().setInputDeadzone(defaultInputDeadzone);
+    facade().settings().setInputDeadzone(ProjectSettings::defaultInputDeadzone);
     simulateTouchFromMouse = false;
-    fixedTimestep = defaultFixedTimestep;
-    maximumDeltaTime = defaultMaximumDeltaTime;
+    fixedTimestep = ProjectSettings::defaultFixedTimestep;
+    maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
-    facade().setGamepadCursorSettings(GamepadCursorSettings());
+    facade().settings().setGamepadCursorSettings(GamepadCursorSettings());
     playerCrash = PlayerCrashSettings();
     buildMethod = "auto";
     engineLibrary = "auto";
@@ -7950,58 +7950,58 @@ void editor::Project::Impl::resetConfigs() {
     stripEngineCode = true;
     alwaysIncludeModules.clear();
     assetStripping = AssetStrippingSettings();
-    targetPlatforms = allTargetPlatforms;
+    targetPlatforms = ProjectSettings::allTargetPlatforms;
     downloadBudgetMB = {};
     spriteAtlasMode = "enabled";
-    facade().setHtmlUiMsaaSamples(defaultHtmlUiMsaaSamples);
-    facade().setPixelsPerUnit(defaultPixelsPerUnit);
-    facade().setBitmapTextCacheMiB(0);
-    facade().setUIDefaultFont("");
-    facade().setHtmlUiRenderSettings(HtmlUiRenderSettings());
-    facade().setDrawSubmissionSettings(DrawSubmissionSettings());
-    facade().setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
-    facade().setDeviceSettings(DeviceSettings());
+    facade().settings().setHtmlUiMsaaSamples(ProjectSettings::defaultHtmlUiMsaaSamples);
+    facade().settings().setPixelsPerUnit(ProjectSettings::defaultPixelsPerUnit);
+    facade().settings().setBitmapTextCacheMiB(0);
+    facade().settings().setUIDefaultFont("");
+    facade().settings().setHtmlUiRenderSettings(HtmlUiRenderSettings());
+    facade().settings().setDrawSubmissionSettings(DrawSubmissionSettings());
+    facade().settings().setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
+    facade().settings().setDeviceSettings(DeviceSettings());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
-        facade().setShadowTier(platform, ShadowTiers::defaultTier(platform));
+        facade().settings().setShadowTier(platform, ShadowTiers::defaultTier(platform));
     }
-    facade().setLightMode(defaultLightMode);
-    facade().setThreadingSettings(ThreadingProjectSettings());
-    facade().setParticleWorldBudget(0);
-    facade().setMaxDecals(defaultMaxDecals);
-    facade().setParticleQaSettings(ParticleQaSettings());
-    facade().setProcMatQaSettings(procmat::ProcMatQaSettings());
-    facade().setVfxQaSettings(vfxedit::VfxQaSettings());
-    facade().setVfxReduceFlashing(defaultVfxReduceFlashing);
+    facade().settings().setLightMode(ProjectSettings::defaultLightMode);
+    facade().settings().setThreadingSettings(ThreadingProjectSettings());
+    facade().settings().setParticleWorldBudget(0);
+    facade().settings().setMaxDecals(ProjectSettings::defaultMaxDecals);
+    facade().settings().setParticleQaSettings(ParticleQaSettings());
+    facade().settings().setProcMatQaSettings(procmat::ProcMatQaSettings());
+    facade().settings().setVfxQaSettings(vfxedit::VfxQaSettings());
+    facade().settings().setVfxReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     facade().setShaderCreationSettings(ShaderCreationProjectSettings());
-    facade().setSaveGameSettings(SaveGameSettings());
-    windowMode = defaultWindowMode;
-    windowWidth = defaultWindowWidth;
-    windowHeight = defaultWindowHeight;
-    windowResizable = defaultWindowResizable;
-    windowTitle = defaultWindowTitle;
+    facade().settings().setSaveGameSettings(SaveGameSettings());
+    windowMode = ProjectSettings::defaultWindowMode;
+    windowWidth = ProjectSettings::defaultWindowWidth;
+    windowHeight = ProjectSettings::defaultWindowHeight;
+    windowResizable = ProjectSettings::defaultWindowResizable;
+    windowTitle = ProjectSettings::defaultWindowTitle;
     windowIcon.clear();
-    assetsDir = defaultAssetsDir;
-    luaDir = defaultLuaDir;
+    assetsDir = ProjectSettings::defaultAssetsDir;
+    luaDir = ProjectSettings::defaultLuaDir;
     facade().refreshTrustedRoots();
     scriptDirs.clear();
-    cxxStandard = defaultCxxStandard;
-    changedPropertyDefaults = defaultChangedPropertyDefaults;
+    cxxStandard = ProjectSettings::defaultCxxStandard;
+    changedPropertyDefaults = ProjectSettings::defaultChangedPropertyDefaults;
     sharedScriptModules = false;
-    physics2DEnabled = defaultPhysics2DEnabled;
-    physics3DEnabled = defaultPhysics3DEnabled;
+    physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
+    physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
     runtimeShadersEnabled = defaultRuntimeShadersEnabled;
-    mobilePbrTier = defaultMobilePbrTier;
-    facade().setTagsAndLayers({}, {});
+    mobilePbrTier = ProjectSettings::defaultMobilePbrTier;
+    facade().settings().setTagsAndLayers({}, {});
     if (!settingsSnapshot) SortingLayers::reset();
-    facade().setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());
-    facade().setPhysics3DWorldSettings(Physics3DWorldSettings());
-    facade().setPhysicsQuerySettings(PhysicsQuerySettings());
-    facade().setPhysics2DNewSceneSettings(Physics2DNewSceneSettings());
+    facade().settings().setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());
+    facade().settings().setPhysics3DWorldSettings(Physics3DWorldSettings());
+    facade().settings().setPhysicsQuerySettings(PhysicsQuerySettings());
+    facade().settings().setPhysics2DNewSceneSettings(Physics2DNewSceneSettings());
     unreadableInputNode.clear();
     inputMigration = InputActionsMigration();
     facade().setShaderGlobals({});
-    packNativeResources = defaultPackNativeResources;
-    versionControlMetadata = defaultVersionControlMetadata;
+    packNativeResources = ProjectSettings::defaultPackNativeResources;
+    versionControlMetadata = ProjectSettings::defaultVersionControlMetadata;
     // the project's version control ends with it (R11: its revert backups too)
     if (vcsService && !settingsSnapshot) {
         vcsService->close();
@@ -8028,10 +8028,10 @@ void editor::Project::Impl::resetConfigs() {
     startSceneId = NULL_PROJECT_SCENE;
     loadingSettings = {};
     debugSettings = {};
-    facade().setTerrainEditorSettings({});
+    facade().settings().setTerrainEditorSettings({});
     physicsPlacementSettings = {};
-    facade().setNavigationSettings(NavigationProjectSettings());
-    facade().setVoxelSettings(VoxelProjectSettings());
+    facade().settings().setNavigationSettings(NavigationProjectSettings());
+    facade().settings().setVoxelSettings(VoxelProjectSettings());
     spriteNormalsSettings = {};
     simulateTouch = false;
     inputSchemeOverride = "auto";
@@ -8221,7 +8221,7 @@ void editor::Project::Impl::copyEngineApiToProject() {
     // Written even when the engine folder is missing or the copy fails: the stubs are built
     // into the editor.
     auto writeTooling = [this]() {
-        Generator::writeEditorTooling(facade().getProjectPath(), facade().getProjectInternalPath(), facade().getCxxStandard(), facade().getBuildScriptDirs());
+        Generator::writeEditorTooling(facade().getProjectPath(), facade().getProjectInternalPath(), facade().settings().getCxxStandard(), facade().getBuildScriptDirs());
         Generator::writeLuaScriptStubs(facade().getProjectPath(), facade().getProjectInternalPath());
     };
     try {
@@ -8783,9 +8783,9 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
 
         resetConfigs();
         // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
-        facade().setFoliageQuality(newProjectFoliageQuality);
+        facade().settings().setFoliageQuality(ProjectSettings::newProjectFoliageQuality);
         // and keeps its scenes' script property values when a default changes (old files follow)
-        changedPropertyDefaults = newProjectChangedPropertyDefaults;
+        changedPropertyDefaults = ProjectSettings::newProjectChangedPropertyDefaults;
         // Clear the last project path in settings when creating a new temp project (a
         // project elsewhere becomes it when saved below); a tool's process leaves the user's alone
         if (editor::getEditorHost().recordsRecentProjects()) {
@@ -8795,7 +8795,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         projectPath = path;
         facade().refreshTrustedRoots();
         // T3 R51: a new project starts on the recommended tiers
-        facade().applyNewProjectTerrainDefaults();
+        facade().settings().applyNewProjectTerrainDefaults();
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder
@@ -8826,8 +8826,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
             // keeps the flat layout its tests are written against (JASPER_TEST_FLAT_NEW_PROJECT)
             const char* flat = std::getenv("JASPER_TEST_FLAT_NEW_PROJECT");
             if (!flat || std::strcmp(flat, "1") != 0) {
-                assetsDir = newProjectAssetsDir;
-                luaDir = newProjectLuaDir;
+                assetsDir = ProjectSettings::newProjectAssetsDir;
+                luaDir = ProjectSettings::newProjectLuaDir;
                 std::error_code dirError;
                 FileUtils::createDirectories(projectPath / assetsDir, dirError);
                 FileUtils::createDirectories(projectPath / luaDir, dirError);
@@ -8868,7 +8868,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
             vcsProjectSettings.lfs = true;
             // and its scenes sweep fast bodies against chains and against each other (owner decision
             // 2026-12-05): every scene it makes, the first one below included
-            facade().setPhysics2DNewSceneSettings({true, true});
+            facade().settings().setPhysics2DNewSceneSettings({true, true});
             // ... and places a model of many clips without an Animation entity per clip (S77 R38)
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
@@ -8882,7 +8882,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
             {
                 std::string audioError;
                 if (AudioMixerDocument::writeNewProjectMixer(facade().getAssetsPath(), &audioError)) {
-                    facade().setAudioSettings(AudioMixerDocument::newProjectAudioSettings());
+                    facade().settings().setAudioSettings(AudioMixerDocument::newProjectAudioSettings());
                 } else {
                     Out::warning("%s", audioError.c_str());
                 }
@@ -9421,12 +9421,12 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         editor::getEditorHost().reportLoadingProgress("Scanning assets...");
         // the assets directory decides which data files are assets
         if (projectNode["assetsDir"]) {
-            setAssetsDir(projectNode["assetsDir"].as<std::string>());
+            settings().setAssetsDir(projectNode["assetsDir"].as<std::string>());
         }
         // the Lua directory is the base of the Lua-relative references the dependency index reads
         // (a scene's Lua script entries): applied before the index opens, as the assets directory
         if (projectNode["luaDir"]) {
-            setLuaDir(projectNode["luaDir"].as<std::string>());
+            settings().setLuaDir(projectNode["luaDir"].as<std::string>());
         }
         // and Excluded Folders which folders it never enters (before its first walk)
         // (said once, by decodeProject below)
@@ -11111,7 +11111,7 @@ void editor::Project::Impl::configureGenerator() {
     generator.setMacOSFrameworks(NativePlugins::scan(facade().getProjectPath()).folders.empty() ? macOSProjectSettings.frameworks
                                                                                        : NativePluginMerge::compute(facade()).macos.frameworks);
     generator.configure(libName, collectAllSceneCppScripts(), facade().getProjectPath(), facade().getProjectInternalPath(), facade().getAssetsPath(), facade().getLuaPath(),
-                        facade().getBuildScriptDirs(), facade().getCxxStandard(), vsyncEnabled, facade().getWindowSettings());
+                        facade().getBuildScriptDirs(), facade().settings().getCxxStandard(), vsyncEnabled, facade().settings().getWindowSettings());
 }
 
 uint64_t editor::Project::Impl::projectInputs(const std::function<bool(const std::string&)>& leftOut, uint64_t database) const {
@@ -12396,7 +12396,7 @@ void editor::Project::Impl::applyCppReload() {
                     property.ownedInstance = nullptr;
                 }
                 auto parsed = cppReload.properties.find(entry.className);
-                if (parsed != cppReload.properties.end()) mergeScriptProperties(entry.properties, parsed->second, facade().followsPropertyDefaults());
+                if (parsed != cppReload.properties.end()) mergeScriptProperties(entry.properties, parsed->second, facade().settings().followsPropertyDefaults());
             }
         }
 
@@ -13170,7 +13170,7 @@ bool editor::Project::Impl::refreshScriptEntries(const std::string& owner, std::
                 if (!ProjectChecks::readFile(fullPath, code)) continue;
                 parsedProperties = ScriptParser::parseScriptPropertiesFromString(code, fullPath.string());
             }
-            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedProperties, facade().followsPropertyDefaults(), &followed);
+            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedProperties, facade().settings().followsPropertyDefaults(), &followed);
         } else if (scriptEntry.type == ScriptType::LUA) {
             ScriptEntry parsedEntry = scriptEntry;
             if (edited) {
@@ -13180,7 +13180,7 @@ bool editor::Project::Impl::refreshScriptEntries(const std::string& owner, std::
             } else {
                 ProjectUtils::loadLuaScriptProperties(parsedEntry, fullPath.string());
             }
-            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedEntry.properties, facade().followsPropertyDefaults(), &followed);
+            hasChanges |= mergeScriptProperties(scriptEntry.properties, parsedEntry.properties, facade().settings().followsPropertyDefaults(), &followed);
         }
         const std::string script = scriptEntry.type == ScriptType::CPP && !scriptEntry.headerPath.empty() ? scriptEntry.headerPath.str()
                                                                                                 : scriptEntry.path.str();
@@ -14417,7 +14417,7 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     InputActions::unload();
     InputActions::setDefaultDeadzone(impl->inputDeadzone);
     GamepadCursor::setDefaults(impl->gamepadCursorSettings);
-    if (const std::string actions = getInputActionsEnginePath(); !actions.empty()) {
+    if (const std::string actions = settings().getInputActionsEnginePath(); !actions.empty()) {
         // an older editor's Input Manager actions not written yet: from memory
         if (impl->inputMigration.pending && impl->inputMigration.asset == impl->inputActionsAsset)
             InputActions::loadFromText(actions, impl->inputMigration.text);
@@ -14438,12 +14438,12 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     sceneProject->playState = ScenePlayState::LOADING;
     // Play starts from the project's layer collision matrices, whatever an earlier Play's
     // scripts did to them
-    applyLayerCollisionMatrices();
-    applyPhysicsQuerySettings();
+    settings().applyLayerCollisionMatrices();
+    settings().applyPhysicsQuerySettings();
     // a review left from the last Play of this scene goes with the new one
     PlayChangeReview::get().discard(sceneId);
     // and from clean input (Project Settings > Input, no runtime rebinding), in the Game view's Input Scheme
-    applyInputSchemeOverride();
+    settings().applyInputSchemeOverride();
     resetPlayInput();
     // and audio: no music of edit mode (eval_lua) in it, the driver this Play mixes on, the mixer's
     // start snapshot and remembered values, the listener unpaused
@@ -14776,8 +14776,8 @@ void editor::Project::stop(uint32_t sceneId) {
 
             // matrix and queriesHitTriggers changes made by scripts last only for the Play, never
             // reaching project.yaml
-            applyLayerCollisionMatrices();
-            applyPhysicsQuerySettings();
+            settings().applyLayerCollisionMatrices();
+            settings().applyPhysicsQuerySettings();
             // so do held input, rebinding overrides, simulated input sources and a forced input scheme
             InputSchemeTracker::setOverride(std::nullopt);
             resetPlayInput();

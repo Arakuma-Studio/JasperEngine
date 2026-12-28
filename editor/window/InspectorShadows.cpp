@@ -25,6 +25,7 @@
 #include "render/shadow/ShadowTiers.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -398,7 +399,7 @@ void editor::InspectorWindow::drawSceneShadows(SceneProject* sceneProject){
 
     inspectorrow::row("Effective Tier", inspectorrow::need(inspectorrow::Field::Text));
     const ShadowTier tier = scene->getEffectiveShadowTier();
-    std::string tierText = tierLabel(tier) + " on " + std::string(Project::getShadowTierPlatformName(static_cast<int>(Engine::getPlatform())));
+    std::string tierText = tierLabel(tier) + " on " + std::string(ProjectSettings::getShadowTierPlatformName(static_cast<int>(Engine::getPlatform())));
     if (scene->getShadowQuality() == ShadowQuality::NONE)
         tierText += ", hard only";
     inspectornotes::dim("%s", tierText.c_str());

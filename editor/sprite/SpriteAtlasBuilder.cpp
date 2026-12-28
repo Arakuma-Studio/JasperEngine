@@ -24,6 +24,7 @@
 #include "util/Sha256.h"
 #include "util/TestJobHold.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -367,7 +368,7 @@ namespace jasperengine::editor::sprite {
         SpriteSheetBuilder::get().attach(project);
         PsdLayerImporter::get().attach(project);
         if (!project) return;
-        currentMode = atlasModeFromName(project->getSpriteAtlasMode());
+        currentMode = atlasModeFromName(project->settings().getSpriteAtlasMode());
         ImportedAssets::setSheetProvider([this](const std::string& ref, std::string& out) { return resolve(ref, out); });
         // a texture's Sprite Mode or import settings (and their undo): its sheet and the atlases packing it
         SetAssetMetaCmd::addWriteListener(this, [this](Project* writer, const fs::path& asset, const std::string& key) {
@@ -451,7 +452,7 @@ namespace jasperengine::editor::sprite {
 
     void SpriteAtlasBuilder::modeChanged() {
         if (!project) return;
-        currentMode = atlasModeFromName(project->getSpriteAtlasMode());
+        currentMode = atlasModeFromName(project->settings().getSpriteAtlasMode());
         if (currentMode == AtlasMode::Disabled) {
             cancelAll();
             refreshRemaps();
@@ -601,7 +602,7 @@ namespace jasperengine::editor::sprite {
             out.members.push_back(std::move(member));
         }
         // R16: Auto is lossless in Pixel Art Mode (S42) too
-        bool pixelArt = project.getPixelArtSettings().enabled;
+        bool pixelArt = project.settings().getPixelArtSettings().enabled;
         for (const AtlasMemberInput& m : out.members) pixelArt = pixelArt || m.pixelArt;
         const std::string& compression = doc.settings.compression;
         out.compression = compression == "lossless" || (compression == "auto" && pixelArt) ? "lossless" : "platform_default";

@@ -16,6 +16,7 @@
 #include "imgui.h"
 #include "window/EditorModal.h"
 #include "Generator.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -101,12 +102,12 @@ void AudioMixerWindow::resetForProjectSwitch() {
 }
 
 bool AudioMixerWindow::isProjectMixer() const {
-    const fs::path projectFile = project ? project->getAudioMixerFile() : fs::path();
+    const fs::path projectFile = project ? project->settings().getAudioMixerFile() : fs::path();
     return !file.empty() && !projectFile.empty() && file.lexically_normal() == projectFile;
 }
 
 void AudioMixerWindow::resolveFile() {
-    const fs::path wanted = chosenFile.empty() ? (project ? project->getAudioMixerFile() : fs::path()) : chosenFile;
+    const fs::path wanted = chosenFile.empty() ? (project ? project->settings().getAudioMixerFile() : fs::path()) : chosenFile;
     if (wanted != file) {
         file = wanted;
         loaded = false;
@@ -598,7 +599,7 @@ void AudioMixerWindow::drawLoudness(const AudioMixerGroupDef& master) {
     const bool playing = project && project->isAnyScenePlaying();
     if (playing) LoudnessMonitor::get().markVisible();
     const LoudnessMonitor::Reading reading = playing ? LoudnessMonitor::get().reading() : LoudnessMonitor::Reading();
-    const float target = project ? project->getAudioSettings().loudnessTargetLufs : -18.0f;
+    const float target = project ? project->settings().getAudioSettings().loudnessTargetLufs : -18.0f;
     const auto row = [](const char* label, const std::optional<double>& value) {
         if (value) ImGui::Text("%s %.1f", label, *value);
         else ImGui::Text("%s -", label);
@@ -626,7 +627,7 @@ void AudioMixerWindow::drawLoudness(const AudioMixerGroupDef& master) {
         snprintf(text, sizeof(text), "GR %.1f dB", reading.gainReductionDb);
         ImGui::ProgressBar(std::min(reading.gainReductionDb / 24.0f, 1.0f), ImVec2(-1.0f, 0), text);
     }
-    if (!hasLimiter && playing && project && project->getAudioSettings().outputStage == "linear" &&
+    if (!hasLimiter && playing && project && project->settings().getAudioSettings().outputStage == "linear" &&
         AudioMixer::getMeterDb(master.id) >= 0.0f) {
         textfit::wrappedColored(ImVec4(0.95f, 0.45f, 0.2f, 1.0f), "Master clips: no limiter with the linear output stage");
     }
@@ -996,7 +997,7 @@ void AudioMixerWindow::show() {
                     reload(true);
                 }
             }
-            textfit::wrappedDisabled((std::string("assets/") + Project::defaultAudioMixerPath + ", set as the project's (Project Settings > Audio)").c_str());
+            textfit::wrappedDisabled((std::string("assets/") + ProjectSettings::defaultAudioMixerPath + ", set as the project's (Project Settings > Audio)").c_str());
         } else {
             textfit::wrappedDisabled((FileUtils::pathToGenericUtf8(file) + " does not exist.").c_str());
         }

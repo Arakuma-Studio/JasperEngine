@@ -163,6 +163,7 @@
 #include "asset/MissingAssetTracker.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 
 namespace {
@@ -1016,7 +1017,7 @@ bool editor::Exporter::isEarlierExport(const fs::directory_entry& entry) {
 }
 
 bool editor::Exporter::writeWebFavicon(const fs::path& target) {
-    const WebProjectSettings& web = settings->getWebProjectSettings();
+    const WebProjectSettings& web = settings->settings().getWebProjectSettings();
     if (!web.favicon.empty()) {
         const fs::path favicon = web.favicon.is_absolute() ? web.favicon : project->getProjectPath() / web.favicon;
         std::string error;
@@ -1025,7 +1026,7 @@ bool editor::Exporter::writeWebFavicon(const fs::path& target) {
         return false;
     }
     std::error_code ec;
-    fs::path icon = settings->getWindowIcon();
+    fs::path icon = settings->settings().getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     std::string extension = FileUtils::pathToUtf8(icon.extension());
     std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -1229,7 +1230,7 @@ bool editor::Exporter::prepareBuildProfile() {
 
 void editor::Exporter::prepareAndroidMinSdk() {
     if (!project || !settings) return;
-    const unsigned int stored = settings->getAndroidProjectSettings().minSdk;
+    const unsigned int stored = settings->settings().getAndroidProjectSettings().minSdk;
     constexpr unsigned int lowest = AndroidProjectSettings::MIN_SDK_FLOOR;
     if (stored >= lowest) return;
     // a project of an older editor keeps its stored level; the build reads the floor through `settings`
@@ -1237,7 +1238,7 @@ void editor::Exporter::prepareAndroidMinSdk() {
         settingsHolder = Project::makeSettingsSnapshot(*project);
         settings = settingsHolder.get();
     }
-    AndroidProjectSettings& android = settings->getAndroidProjectSettings();
+    AndroidProjectSettings& android = settings->settings().getAndroidProjectSettings();
     android.minSdk = lowest;
     android.targetSdk = std::max(android.targetSdk, lowest);
     const BuildWarning warning{"W-ANDROID-MIN-SDK", "Project Settings > Android > Min SDK is " + std::to_string(stored) +
@@ -1282,18 +1283,18 @@ bool editor::Exporter::prepareNativePlugins() {
             settingsHolder = Project::makeSettingsSnapshot(*project);
             settings = settingsHolder.get();
         }
-        settings->getAndroidProjectSettings() = effective->android;
-        settings->getIOSProjectSettings() = effective->ios;
-        settings->getMacOSProjectSettings() = effective->macos;
-        settings->getWebProjectSettings() = effective->web;
-        settings->setApplePrivacy(effective->privacy);
+        settings->settings().getAndroidProjectSettings() = effective->android;
+        settings->settings().getIOSProjectSettings() = effective->ios;
+        settings->settings().getMacOSProjectSettings() = effective->macos;
+        settings->settings().getWebProjectSettings() = effective->web;
+        settings->settings().setApplePrivacy(effective->privacy);
     }
     nativePlugins = effective;
     return true;
 }
 
 std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
-    const std::string identifier = settings.getApplicationIdentifier();
+    const std::string identifier = settings.settings().getApplicationIdentifier();
     return toStorageId(identifier != ApplicationSettings{}.identifier ? identifier : projectName);
 }
 
@@ -1466,7 +1467,7 @@ void editor::Exporter::runExport() {
     if (project && config.engineLibrary == EngineLibraryMode::Auto) {
         const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
         if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
-            parseEngineLibraryMode(project->getEngineLibrary(), config.engineLibrary);
+            parseEngineLibraryMode(project->settings().getEngineLibrary(), config.engineLibrary);
     }
 
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1); an Android
@@ -1474,22 +1475,22 @@ void editor::Exporter::runExport() {
     if (project && config.mode == ExportMode::Player && !androidCompile) {
         if (config.method == BuildMethod::Auto) {
             BuildMethod saved = BuildMethod::Auto;
-            if (parseBuildMethod(project->getBuildMethod(), saved)) config.method = saved;
+            if (parseBuildMethod(project->settings().getBuildMethod(), saved)) config.method = saved;
         }
-        config.packNativeResources = config.packNativeResources || settings->isPackContent();
+        config.packNativeResources = config.packNativeResources || settings->settings().isPackContent();
         runPlayerBuild();
         return;
     }
     const bool shaderGenerationOnly = (project == nullptr);
     if (project && config.mode == ExportMode::Web)
-        config.webMultithreaded = config.webMultithreaded || settings->getThreadingSettings().webMultithreaded;
+        config.webMultithreaded = config.webMultithreaded || settings->settings().getThreadingSettings().webMultithreaded;
     // Build Settings > Development Build, whichever front end exports
     if (project)
-        config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
+        config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     // content-bundles R50: protection is a player build's (Build Settings > Build, build_project mode
     // player); this export would ship the content readable, so it is refused rather than made
     if (project && !holdFinish && (config.mode == ExportMode::Desktop || config.mode == ExportMode::Web) &&
-        protectionLevel(settings->isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
+        protectionLevel(settings->settings().isProtectContent(), config.developmentBuild || config.buildType == "Debug", BuildMethod::Compile) != ProtectionLevel::None) {
         setError("This project has Protect Content, which a player build applies: build it from Build Settings > Build (build_project mode "
                  "player), make a Development Build, or turn Protect Content off (Project Settings > Player > Build)");
         return;
@@ -1743,7 +1744,7 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     else if (config.mode == ExportMode::Player) {
         const std::string name = buildPlatformName(config.platform);
         for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-            if (name == Project::getShadowTierPlatformName(platform)) platforms.push_back(platform);
+            if (name == ProjectSettings::getShadowTierPlatformName(platform)) platforms.push_back(platform);
         }
     }
     return platforms;
@@ -1990,9 +1991,9 @@ std::vector<std::string> editor::Exporter::settingsModules(const Project& settin
     // switch of their own)
     std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
     if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
-    if (project.isPhysics3DEnabled()) modules.push_back("physics3d");
-    if (project.isPhysics2DEnabled()) modules.push_back("physics2d");
-    if (settings.getNavigationSettings().includeInBuilds) modules.push_back("navigation");
+    if (project.settings().isPhysics3DEnabled()) modules.push_back("physics3d");
+    if (project.settings().isPhysics2DEnabled()) modules.push_back("physics2d");
+    if (settings.settings().getNavigationSettings().includeInBuilds) modules.push_back("navigation");
     modules.push_back("noise");
     return modules;
 }
@@ -2008,19 +2009,19 @@ fs::path editor::Exporter::getSharedBuildCacheDir() const {
     // an Android tree (S103 R3) is the NDK's: one source tree whose build-android-<abi> folders
     // are the trees of each ABI, so its key names the NDK revision and minSdk, not a kit
     const std::string treeKind = androidCompile
-        ? "android\nndk " + androidNdkRevision() + "\nminSdk " + std::to_string(settings->getAndroidProjectSettings().minSdk)
+        ? "android\nndk " + androidNdkRevision() + "\nminSdk " + std::to_string(settings->settings().getAndroidProjectSettings().minSdk)
         : std::string(config.mode == ExportMode::Desktop ? "desktop" : "web");
     std::string key = treeKind
         + "\n" + getEffectiveGenerator() + "\n" + config.cmakeCCompiler + "\n" + config.cmakeCxxCompiler
         + "\n" + config.emsdkPath + "\n" + config.buildType + "\n" + config.graphicBackend
         + "\n" + (config.developmentBuild ? "development" : "release") + "\n" + extraCMakeArgs
-        + "\ncxx" + std::to_string(project->getCxxStandard())
-        + "\nphysics2d " + (project->isPhysics2DEnabled() ? "1" : "0")
-        + "\nphysics3d " + (project->isPhysics3DEnabled() ? "1" : "0")
-        + "\nnavigation " + (settings->getNavigationSettings().includeInBuilds ? "1" : "0")
+        + "\ncxx" + std::to_string(project->settings().getCxxStandard())
+        + "\nphysics2d " + (project->settings().isPhysics2DEnabled() ? "1" : "0")
+        + "\nphysics3d " + (project->settings().isPhysics3DEnabled() ? "1" : "0")
+        + "\nnavigation " + (settings->settings().getNavigationSettings().includeInBuilds ? "1" : "0")
         + "\nruntime shaders " + (settings->isRuntimeShadersEnabled() ? "1" : "0")
-        + "\ncrash handler " + (settings->getPlayerCrash().enabled ? "1" : "0")
-        + "\nhang watchdog " + (settings->getPlayerCrash().hangWatchdog ? "1" : "0");
+        + "\ncrash handler " + (settings->settings().getPlayerCrash().enabled ? "1" : "0")
+        + "\nhang watchdog " + (settings->settings().getPlayerCrash().hangWatchdog ? "1" : "0");
     // S102 D7: the modules change the engine's sources and definitions, so projects of different
     // module sets do not share (and recompile) one tree; the Linux toolchain, all of its objects
     {
@@ -2116,7 +2117,7 @@ bool editor::Exporter::luaTreeTakes(const fs::path& absolute, const fs::path& re
 
 bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& projectRelative) {
     const fs::path projectRoot = project.getProjectPath();
-    if (AssetStrippingPlan::excludedBy(project.getAssetStripping(), FileUtils::pathToGenericUtf8(projectRelative))) return false;
+    if (AssetStrippingPlan::excludedBy(project.settings().getAssetStripping(), FileUtils::pathToGenericUtf8(projectRelative))) return false;
     // compared as paths below the project (a linked folder's files are at the paths the walks reach
     // them by); the roots as the walks compare them
     const fs::path absolute = (projectRoot / projectRelative).lexically_normal();
@@ -3290,14 +3291,14 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     Out::warning("%s Physics is off, so its Rigidbodies and joints are left out of the build. Scenes using them: %s", backend, names.c_str());
                 }
             };
-            if (!project->isPhysics2DEnabled()) {
+            if (!project->settings().isPhysics2DEnabled()) {
                 warnDroppedPhysics("2D", [](Scene* scene) {
                     return scene->getComponentArray<Rigidbody2DComponent>()->size() > 0 || scene->getComponentArray<Joint2DComponent>()->size() > 0;
                 });
             }
             // S19 R42, S75 R36: the build's navigation warnings and errors (never blocking)
             logNavigationPreflight(project);
-            if (!project->isPhysics3DEnabled()) {
+            if (!project->settings().isPhysics3DEnabled()) {
                 warnDroppedPhysics("3D", [](Scene* scene) {
                     return scene->getComponentArray<RigidbodyComponent>()->size() > 0 || scene->getComponentArray<Joint3DComponent>()->size() > 0;
                 });
@@ -3805,7 +3806,7 @@ bool editor::Exporter::prepareTitleArt() {
         std::promise<bool> done;
         auto doneFuture = done.get_future();
         editor::getEditorHost().enqueueMainThreadTask([this, &prepared, &done, first]() {
-            if (first) prepared = TitleArtExport::prepare(project, project->getTitleArtSettings().staleBakesOnExport);
+            if (first) prepared = TitleArtExport::prepare(project, project->settings().getTitleArtSettings().staleBakesOnExport);
             if (!TitleArtExport::stepRebakes(prepared, 25.0)) {
                 done.set_value(false);
                 return;
@@ -3860,7 +3861,7 @@ bool editor::Exporter::writeTitleArtRuntime() {
     bool settingsFailed = false;
     const fs::path assetsDst = getExportProjectRoot() / "assets";
     const std::vector<std::string> platforms = exportPlatformNames();
-    const std::vector<TextureFamily> families = TextureCookQueue::familiesForExport(platforms, settings->getTextureSettings().androidEtc2Fallback);
+    const std::vector<TextureFamily> families = TextureCookQueue::familiesForExport(platforms, settings->settings().getTextureSettings().androidEtc2Fallback);
     TitleArtExportPlan plan;
     // on the main thread, asked again on later frames while a prebake meets a program the frames
     // are still building (S80 Deviation 61); the deadline only guards against a hang
@@ -4118,7 +4119,7 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
     editor::getEditorHost().enqueueMainThreadTask([this, &gathered, &asked, family]() {
         sprite::SpriteAtlasBuilder& builder = sprite::SpriteAtlasBuilder::get();
         if (builder.getProject() != project) builder.attach(project);
-        gathered.disabled = project->getSpriteAtlasMode() == "disabled";
+        gathered.disabled = project->settings().getSpriteAtlasMode() == "disabled";
         // textures with a Sprite Mode (or a name@WxH grid): their records ship
         project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
             if (info.type != AssetType::Texture) return;
@@ -4226,7 +4227,7 @@ bool editor::Exporter::cookTextures() {
     // a source export builds for every platform, so it carries every family (R9)
     const std::vector<std::string> platforms = exportPlatformNames();
     const std::vector<TextureFamily> families =
-        TextureCookQueue::familiesForExport(platforms, settings->getTextureSettings().androidEtc2Fallback);
+        TextureCookQueue::familiesForExport(platforms, settings->settings().getTextureSettings().androidEtc2Fallback);
 
     // the settings and references of every texture source come from the main thread
     std::map<std::string, TextureCookInputs> inputs;
@@ -4334,7 +4335,7 @@ bool editor::Exporter::cookTextures() {
 
 bool editor::Exporter::writeLocalization() {
     // content-bundles R48: a bundle carries its own String Tables and no others
-    const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->getLocalizationSettings(), getExportProjectRoot() / "assets",
+    const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->settings().getLocalizationSettings(), getExportProjectRoot() / "assets",
                                                            0, bundleCook ? &bundleCook->stringTables : nullptr);
     for (const std::string& line : cooked.warnings) {
         const size_t colon = line.find(": ");
@@ -4350,7 +4351,7 @@ bool editor::Exporter::writeLocalization() {
 }
 
 bool editor::Exporter::writeDialogueSettings() {
-    const std::string text = dialogues::settingsFileText(project->getDialogueSettings());
+    const std::string text = dialogues::settingsFileText(project->settings().getDialogueSettings());
     if (text.empty() || (moduleUsageKnown && !moduleUsage.needs("dialogue"))) return true;
     const fs::path target = getExportProjectRoot() / "assets" / dialogue::Variables::SETTINGS_FILE;
     const io::WriteResult written = io::writeFileAtomic(target, text);
@@ -4438,7 +4439,7 @@ bool editor::Exporter::cookAudio(std::map<std::string, ClipImportSettings>& clip
     } else {
         platforms = {AudioPlatform::Desktop, AudioPlatform::Mobile, AudioPlatform::Web};
     }
-    const AudioSettings& audio = settings->getAudioSettings();
+    const AudioSettings& audio = settings->settings().getAudioSettings();
     const fs::path assetsOut = getExportProjectRoot() / "assets";
     const fs::path assetsSource = project->getAssetsPath();
     std::vector<AudioCookItem> items;
@@ -4590,7 +4591,7 @@ bool editor::Exporter::writeAudioCredits() {
     if (!licence.empty()) warn("W-AUDIO-LICENCE", licence);
     const std::string placeholder = AudioCredits::placeholderWarning(report);
     if (!placeholder.empty()) warn("W-AUDIO-PLACEHOLDER", placeholder);
-    if (report.empty() || !settings->getAudioSettings().creditsFile) return true;
+    if (report.empty() || !settings->settings().getAudioSettings().creditsFile) return true;
     const io::WriteResult written = io::writeFileAtomic(file, AudioCredits::render(report, project->getName()));
     if (!written.ok()) {
         setError("The audio credits: " + written.message);
@@ -4797,14 +4798,14 @@ bool editor::Exporter::checkSizeBudgets(bool content, const fs::path& outputDir,
     buildReport.platform = buildReportPlatform();
     buildReport.method = method;
     std::string failure;
-    for (const BuildReportBudget& budget : sizebudget::evaluate(settings->getSizeBudgets(), buildReport, content)) {
+    for (const BuildReportBudget& budget : sizebudget::evaluate(settings->settings().getSizeBudgets(), buildReport, content)) {
         buildReport.budgets.push_back(budget);
         if (!budget.overBytes()) continue;
         const std::string text = sizebudget::overText(budget, buildReport);
         warn("W-SIZE-BUDGET", text);
         if (failure.empty()) failure = text;
     }
-    if (failure.empty() || !settings->isSizeBudgetFail()) return true;
+    if (failure.empty() || !settings->settings().isSizeBudgetFail()) return true;
     // the report first, so the failure can be read in the Build Report window (D6)
     std::error_code ec;
     fs::create_directories(outputDir, ec);
@@ -4825,12 +4826,12 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     bool overFail = false;
     if (engineMeasured && method != "source") {
         const size_t first = buildReport.budgets.size();
-        for (const BuildReportBudget& budget : sizebudget::evaluate(settings->getSizeBudgets(), buildReport, false)) buildReport.budgets.push_back(budget);
+        for (const BuildReportBudget& budget : sizebudget::evaluate(settings->settings().getSizeBudgets(), buildReport, false)) buildReport.budgets.push_back(budget);
         for (size_t i = first; i < buildReport.budgets.size(); i++) {
             if (!buildReport.budgets[i].overBytes()) continue;
             const std::string text = sizebudget::overText(buildReport.budgets[i], buildReport);
             warn("W-SIZE-BUDGET", text);
-            if (!overFail && settings->isSizeBudgetFail()) {
+            if (!overFail && settings->settings().isSizeBudgetFail()) {
                 overFail = true;
                 setError("Size budget: " + text);
             }
@@ -4839,7 +4840,7 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     if (buildReport.platform == "web") buildReport.downloadBytesGzip = BuildReport::webDownloadGzipBytes(outputDir);
     // S99 R11: the family's Download Budget; a build over it succeeds with the warning
     ModelFamily family;
-    const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family)) : 0;
+    const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->settings().getDownloadBudgetMB(family)) : 0;
     // content-bundles R50: a protected build's report (every shipped path) stays in the build cache,
     // out of the folder that ships
     const fs::path file = (protection ? config.targetDir : outputDir) / BuildReport::kFileName;
@@ -5269,7 +5270,7 @@ bool editor::Exporter::copyAssets() {
             voxelOptions.keepGenerator = voxelKeptGenerators.count(relPath.generic_string()) > 0;
             const auto terrainBase = voxelTerrainBases.find(relPath.generic_string());
             if (terrainBase != voxelTerrainBases.end()) voxelOptions.terrainBase = terrainBase->second;
-            voxelOptions.settings = settings->getVoxelSettings();
+            voxelOptions.settings = settings->settings().getVoxelSettings();
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
             voxelOptions.target = config.mode == ExportMode::Player ? config.platform
                                 : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
@@ -5585,7 +5586,7 @@ bool editor::Exporter::planAssetStripping() {
         try {
             // BundleClosure already applied stripping and followed Lua patterns and Extra Paths.
             // A second, project-wide walk per cook can discard files only the bundle reaches.
-            strippingPlan = bundleCook ? AssetStrippingPlan::forBundles(project->getAssetStripping(), bundleCook->label(), bundleCook->files)
+            strippingPlan = bundleCook ? AssetStrippingPlan::forBundles(project->settings().getAssetStripping(), bundleCook->label(), bundleCook->files)
                                        : AssetStrippingPlan::make(*project);
             planned.set_value();
         } catch (...) {
@@ -6346,7 +6347,7 @@ bool editor::Exporter::copyEngine() {
     // so JASPERENGINE_WINDOW_ICON is only switched on when the files exist. A bad
     // icon degrades to an iconless export (warned), never a failed one.
     bool iconGenerated = false;
-    if (!settings->getWindowIcon().empty()) {
+    if (!settings->settings().getWindowIcon().empty()) {
         iconGenerated = writeAppIcon();
     }
     if (!iconGenerated) {
@@ -6362,18 +6363,18 @@ bool editor::Exporter::copyEngine() {
     const std::string projectSettingsMarker = "# @JASPERENGINE_PROJECT_SETTINGS@";
     const size_t projectSettingsPos = cmakeContent.find(projectSettingsMarker);
     if (projectSettingsPos != std::string::npos) {
-        const WindowSettings window = settings->getWindowSettings();
+        const WindowSettings window = settings->settings().getWindowSettings();
 
         // The title becomes a C string literal through the engine's compile definitions: carried
         // as escaped bytes (util/CMakeText.h), so any character in any language builds.
-        // Control characters are sanitized upstream in Project::getWindowSettings().
+        // Control characters are sanitized upstream in ProjectSettings::getWindowSettings().
         const std::string cmakeTitle = cmaketext::cStringDefinitionValue(window.title);
 
         // First line reuses the marker's existing indentation; subsequent lines
         // match the surrounding standalone setup block (4 spaces).
         const std::string indent = "\n    ";
         std::string projectSettings = std::string("set(JASPERENGINE_VSYNC_ENABLED ")
-            + (settings->isVSyncEnabled() ? "ON" : "OFF") + ")";
+            + (settings->settings().isVSyncEnabled() ? "ON" : "OFF") + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_WIDTH " + std::to_string(window.width) + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_HEIGHT " + std::to_string(window.height) + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_MODE " + std::to_string(static_cast<int>(window.mode)) + ")";
@@ -6387,7 +6388,7 @@ bool editor::Exporter::copyEngine() {
         if (iconGenerated) {
             projectSettings += indent + "set(JASPERENGINE_WINDOW_ICON ON)";
         }
-        projectSettings += indent + "set(JASPERENGINE_CXX_STANDARD " + std::to_string(project->getCxxStandard()) + ")";
+        projectSettings += indent + "set(JASPERENGINE_CXX_STANDARD " + std::to_string(project->settings().getCxxStandard()) + ")";
         // the optional modules (S34 R6): those Project Settings allow, of the ones the project needs
         const std::vector<std::string> modules = compiledModules();
         auto moduleSwitch = [&](const char* option, const char* module) {
@@ -6425,12 +6426,12 @@ bool editor::Exporter::copyEngine() {
             projectSettings += indent + "set(JASPERENGINE_DEVELOPMENT_BUILD ON)";
         }
         // Player > Logging
-        const PlayerLoggingSettings& logging = settings->getPlayerLogging();
+        const PlayerLoggingSettings& logging = settings->settings().getPlayerLogging();
         projectSettings += indent + "set(JASPERENGINE_LOG_LEVEL \"" + logging.level + "\")";
         projectSettings += indent + std::string("set(JASPERENGINE_LOG_FILE ") + (logging.fileLog ? "ON" : "OFF") + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_LOG_BACKTRACE ") + (logging.backtrace ? "ON" : "OFF") + ")";
         // Player > Crash Handling
-        const PlayerCrashSettings& crash = settings->getPlayerCrash();
+        const PlayerCrashSettings& crash = settings->settings().getPlayerCrash();
         projectSettings += indent + std::string("set(JASPERENGINE_CRASH_HANDLER ") + (crash.enabled ? "ON" : "OFF") + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_CRASH_LOG_TAIL ") + (crash.includeLogTail ? "ON" : "OFF") + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_CRASH_DUMP_WITH_HEAP ") + (crash.dumpWithHeap ? "ON" : "OFF") + ")";
@@ -6441,7 +6442,7 @@ bool editor::Exporter::copyEngine() {
         projectSettings += indent + std::string("set(JASPERENGINE_CRASH_JOURNAL_ENGINE_EVENTS ") + (crash.journalEngineEvents ? "ON" : "OFF") + ")";
         // App Transport Security of a bare macOS executable (Ninja/Makefile builds have no bundle)
         projectSettings += indent + std::string("set(JASPERENGINE_ALLOW_INSECURE_HTTP ") +
-                           (settings->getApplicationSettings().allowInsecureHttp ? "ON" : "OFF") + ")";
+                           (settings->settings().getApplicationSettings().allowInsecureHttp ? "ON" : "OFF") + ")";
         cmakeContent.replace(projectSettingsPos, projectSettingsMarker.size(), projectSettings);
     } else {
         Out::warning("Exported CMakeLists.txt is missing the project settings marker; using platform defaults");
@@ -6506,8 +6507,8 @@ bool editor::Exporter::writeExportSettingsScript(std::string& cmakeContent) {
         while (value.find("]" + equals + "]") != std::string::npos) equals += "=";
         return "[" + equals + "[" + value + "]" + equals + "]";
     };
-    const WebProjectSettings& web = settings->getWebProjectSettings();
-    const LinuxProjectSettings& linuxSettings = settings->getLinuxProjectSettings();
+    const WebProjectSettings& web = settings->settings().getWebProjectSettings();
+    const LinuxProjectSettings& linuxSettings = settings->settings().getLinuxProjectSettings();
     const fs::path settingsDir = getExportProjectRoot() / "export-settings";
     std::error_code ec;
     fs::create_directories(settingsDir, ec);
@@ -6525,12 +6526,12 @@ bool editor::Exporter::writeExportSettingsScript(std::string& cmakeContent) {
     auto value = [&](const char* name, const std::string& text) {
         script += "set(" + std::string(name) + " " + literal(text) + ")\n";
     };
-    value("title", escapeXmlAttribute(settings->getApplicationName(web.applicationName)));
+    value("title", escapeXmlAttribute(settings->settings().getApplicationName(web.applicationName)));
     value("head", web.headInclude);
     value("resize", web.resizeCanvasToWindow ? "ON" : "OFF");
     value("hide_ui", web.hideEmscriptenUI ? "ON" : "OFF");
     value("viewport_cover", web.viewportFitCover ? "ON" : "OFF");
-    value("name", stripDesktopEntryControlChars(settings->getApplicationName(linuxSettings.applicationName)));
+    value("name", stripDesktopEntryControlChars(settings->settings().getApplicationName(linuxSettings.applicationName)));
     value("comment", stripDesktopEntryControlChars(linuxSettings.comment));
     value("categories", stripDesktopEntryControlChars(linuxSettings.categories));
     // native plugins (web): the JasperNative stub first (plugin scripts register before the
@@ -6666,9 +6667,9 @@ endif()
     // CMake and the hand-maintained Xcode project must use the same IDs.
     replaceAll(cmakeContent, "set(APP_BUNDLE_IDENTIFIER \"com.jaspergameengine.jasperengine\")",
         "if(CMAKE_SYSTEM_NAME STREQUAL \"iOS\")\nset(APP_BUNDLE_IDENTIFIER "
-        + literal(settings->getApplicationIdentifier(settings->getIOSProjectSettings().bundleIdentifier))
+        + literal(settings->settings().getApplicationIdentifier(settings->settings().getIOSProjectSettings().bundleIdentifier))
         + ")\nelse()\nset(APP_BUNDLE_IDENTIFIER "
-        + literal(settings->getApplicationIdentifier(settings->getMacOSProjectSettings().bundleIdentifier)) + ")\nendif()");
+        + literal(settings->settings().getApplicationIdentifier(settings->settings().getMacOSProjectSettings().bundleIdentifier)) + ")\nendif()");
     replaceAll(cmakeContent, "MACOSX_BUNDLE_INFO_PLIST \"${JASPERENGINE_ROOT}/workspaces/xcode/macos/Info.plist\"",
         "MACOSX_BUNDLE_INFO_PLIST \"${JASPERENGINE_ROOT}/workspaces/xcode/macos/Info.plist\"\n"
         "                XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${APP_BUNDLE_IDENTIFIER}");
@@ -6708,7 +6709,7 @@ std::string editor::Exporter::buildScriptDirIncludes() const {
 
     // macOS CMake builds: the Objective-C native plugins
     std::string nativePlugins = NativePlugins::macosCMake(NativePlugins::scan(getExportProjectRoot()), "${APP_NAME}", "${PROJECT_ROOT}/plugins/native",
-                                                          settings->getMacOSProjectSettings().frameworks, "${JASPERENGINE_ROOT}/platform/apple");
+                                                          settings->settings().getMacOSProjectSettings().frameworks, "${JASPERENGINE_ROOT}/platform/apple");
     if (dirs.empty()) {
         return nativePlugins;
     }
@@ -6869,7 +6870,7 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
     // what the scripts' platform services need, on top of the chosen permissions; RECORD_AUDIO only for a
     // game that declares microphone use (Player > Microphone Usage Description)
     std::set<std::string> permissions = androidPermissionsWithMicrophone(android.permissions,
-                                                                         !project.getApplicationSettings().microphoneUsageDescription.empty());
+                                                                         !project.settings().getApplicationSettings().microphoneUsageDescription.empty());
     const ScriptServiceUse serviceUse = scanScriptServiceUse(webSourceRoots(&project));
     if (serviceUse.vibrate && permissions.insert("vibrate").second && report) {
         Out::info("Android: added the VIBRATE permission (System.vibrate in %s)", serviceUse.vibrateFile.filename().string().c_str());
@@ -6894,7 +6895,7 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
 }
 
 bool editor::Exporter::writeAndroidProjectSettings() {
-    const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
+    const AndroidProjectSettings& android = settings->settings().getAndroidProjectSettings();
     if (!android.abiArmeabiV7a && !android.abiArm64V8a && !android.abiX86_64) {
         setError("Android export needs at least one selected architecture");
         return false;
@@ -6920,7 +6921,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     const fs::path stylesPath = androidAppDir / "src" / "main" / "res" / "values" / "styles.xml";
     const fs::path mainActivityPath = config.targetDir / "platform" / "android" / "java" / "com" / "jaspergameengine" / "jasperengine" / "MainActivity.java";
 
-    const std::string appName = settings->getApplicationName(android.applicationName);
+    const std::string appName = settings->settings().getApplicationName(android.applicationName);
 
     std::string gradle;
     if (!readText(buildGradlePath, gradle)) return false;
@@ -6938,14 +6939,14 @@ bool editor::Exporter::writeAndroidProjectSettings() {
 
     replaceAll(gradle, "compileSdk 36", "compileSdk " + std::to_string(android.targetSdk));
     replaceAll(gradle, "applicationId \"com.yourcompany.project\"",
-        "applicationId \"" + escapeGradleString(settings->getApplicationIdentifier(android.packageName)) + "\"");
+        "applicationId \"" + escapeGradleString(settings->settings().getApplicationIdentifier(android.packageName)) + "\"");
     replaceAll(gradle, "minSdkVersion 24", "minSdkVersion " + std::to_string(android.minSdk));
     replaceAll(gradle, "targetSdkVersion 36", "targetSdkVersion " + std::to_string(android.targetSdk));
     // Project Settings > Android > Debug Symbols: what the release bundle carries for Google Play
     replaceAll(gradle, androidnative::GRADLE_DEBUG_SYMBOL_LEVEL_LINE, androidnative::gradleDebugSymbolLevelLine(android.debugSymbols));
-    replaceAll(gradle, "versionCode 1", "versionCode " + std::to_string(settings->getApplicationVersionCode(android.versionCode)));
+    replaceAll(gradle, "versionCode 1", "versionCode " + std::to_string(settings->settings().getApplicationVersionCode(android.versionCode)));
     replaceAll(gradle, "versionName \"1.0\"",
-        "versionName \"" + escapeGradleString(settings->getApplicationVersion(android.versionName)) + "\"");
+        "versionName \"" + escapeGradleString(settings->settings().getApplicationVersion(android.versionName)) + "\"");
 
     std::vector<std::string> abis;
     if (android.abiArm64V8a) abis.push_back("\"arm64-v8a\"");
@@ -7069,7 +7070,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // Player > Resolution and Presentation: the default orientation, or auto-rotation within the
     // allowed ones (the user's rotation lock kept); scripts change it with Screen.orientation
     {
-        const PresentationSettings& presentation = settings->getPresentationSettings();
+        const PresentationSettings& presentation = settings->settings().getPresentationSettings();
         bool unsupported = false;
         const int requested = PlatformRules::androidRequestedOrientation(presentation.defaultOrientation,
             presentation.effectiveAllowedOrientations(), &unsupported);
@@ -7094,7 +7095,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     manifest += "    <uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\" />\n";
     // the mobile family's ASTC (S14 R11); with the ETC2 fallback devices without it load
     // android_etc2 instead, so the store filters none out
-    if (!settings->getTextureSettings().androidEtc2Fallback) {
+    if (!settings->settings().getTextureSettings().androidEtc2Fallback) {
         manifest += "    <supports-gl-texture android:name=\"GL_KHR_texture_compression_astc_ldr\" />\n";
     }
     manifest += "\n";
@@ -7104,7 +7105,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // The cleartext policy Http enforces itself (player.allow_insecure_http), declared to Android
     // too: localhost / 127.0.0.1 always, other hosts only when insecure HTTP is allowed
     {
-        const std::string config = androidNetworkSecurityConfig(settings->getApplicationSettings().allowInsecureHttp);
+        const std::string config = androidNetworkSecurityConfig(settings->settings().getApplicationSettings().allowInsecureHttp);
         const fs::path xmlDir = androidAppDir / "src" / "main" / "res" / "xml";
         std::error_code xmlError;
         fs::create_directories(xmlDir, xmlError);
@@ -7344,29 +7345,29 @@ bool editor::Exporter::writeAppleProjectSettings() {
         return true;
     };
 
-    const MacOSProjectSettings& macOS = settings->getMacOSProjectSettings();
+    const MacOSProjectSettings& macOS = settings->settings().getMacOSProjectSettings();
     std::string macOSPlist;
     if (!readText(macOSPlistPath, macOSPlist)) {
         return false;
     }
     if (!macOSPlist.empty()) {
-        const std::string appName = settings->getApplicationName(macOS.applicationName);
+        const std::string appName = settings->settings().getApplicationName(macOS.applicationName);
         replacePlistStringValue(macOSPlist, "CFBundleName", appName);
         replacePlistStringValue(macOSPlist, "CFBundleDisplayName", appName);
-        replacePlistStringValue(macOSPlist, "CFBundleIdentifier", settings->getApplicationIdentifier(macOS.bundleIdentifier));
+        replacePlistStringValue(macOSPlist, "CFBundleIdentifier", settings->settings().getApplicationIdentifier(macOS.bundleIdentifier));
         replacePlistStringValue(macOSPlist, "CFBundleShortVersionString",
-            Project::toAppleVersion(settings->getApplicationVersion(macOS.versionName)));
+            ProjectSettings::toAppleVersion(settings->settings().getApplicationVersion(macOS.versionName)));
         replacePlistStringValue(macOSPlist, "CFBundleVersion",
-            Project::toAppleVersion(settings->getApplicationBuild(macOS.buildNumber)));
+            ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(macOS.buildNumber)));
         replacePlistBoolValue(macOSPlist, "NSHighResolutionCapable", macOS.highDpi);
         applyMicrophoneUsage(macOSPlist, microphoneUsage());
         // Project Settings > Native Plugins > macOS (macos.plist_entries)
         writeNativePlistEntries(macOSPlist, macOS.plistEntries, std::string());
-        writeAppTransportSecurity(macOSPlist, settings->getApplicationSettings().allowInsecureHttp);
+        writeAppTransportSecurity(macOSPlist, settings->settings().getApplicationSettings().allowInsecureHttp);
         if (!writeOrFail(macOSPlistPath, macOSPlist)) return false;
     }
 
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     // Keep signing/build settings consistent with the generated Info.plist.
     const fs::path projectFile = xcodeDir / "JasperEngine.xcodeproj" / "project.pbxproj";
     std::string xcodeProject;
@@ -7484,14 +7485,14 @@ bool editor::Exporter::writeAppleProjectSettings() {
     };
 
     std::vector<std::string> excludedPhysicsSources;
-    if (!project->isPhysics2DEnabled()) {
+    if (!project->settings().isPhysics2DEnabled()) {
         removeProjectLinesContaining("JASPERENGINE_PHYSICS_2D,");
         excludedPhysicsSources.insert(excludedPhysicsSources.end(), {
             "Rigidbody2D.cpp", "Contact2D.cpp", "Joint2D.cpp", "Manifold2D.cpp"
         });
         if (!unlinkBackend("box2d")) return false;
     }
-    if (!project->isPhysics3DEnabled()) {
+    if (!project->settings().isPhysics3DEnabled()) {
         removeProjectLinesContaining("JASPERENGINE_PHYSICS_3D,");
         excludedPhysicsSources.insert(excludedPhysicsSources.end(), {
             "Rigidbody.cpp", "CollideShapeResult3D.cpp", "Contact3D.cpp", "Joint3D.cpp"
@@ -7544,7 +7545,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
 
     // Navigation off (Project Settings > Navigation > Include in Builds): Recast/Detour and the
     // engine's Detour glue stay out, and the engine compiles its navmesh stubs (S19 R42)
-    if (!settings->getNavigationSettings().includeInBuilds) {
+    if (!settings->settings().getNavigationSettings().includeInBuilds) {
         replaceAll(xcodeProject, "\t\t\t\t\tRMLUI_STATIC_LIB,\n", "\t\t\t\t\t\"JASPERENGINE_NAVIGATION=0\",\n\t\t\t\t\tRMLUI_STATIC_LIB,\n");
         excludedPhysicsSources.insert(excludedPhysicsSources.end(), {
             "NavDetourSupport.cpp",
@@ -7608,14 +7609,14 @@ bool editor::Exporter::writeAppleProjectSettings() {
                 return false;
             }
             block.replace(start + key.size(), end - start - key.size(),
-                "\"" + settings->getApplicationIdentifier(isIOS ? ios.bundleIdentifier : macOS.bundleIdentifier) + "\"");
+                "\"" + settings->settings().getApplicationIdentifier(isIOS ? ios.bundleIdentifier : macOS.bundleIdentifier) + "\"");
             xcodeProject.replace(blockStart, blockEnd - blockStart, block);
         }
         blockStart += block.size() + 2;
     }
     // The workspace compiles the engine and the project's scripts itself, so it needs the
     // project's C++ standard too (CMake builds get it from JASPERENGINE_CXX_STANDARD)
-    if (!xcodeProject.empty() && !applyXcodeCxxStandard(xcodeProject, project->getCxxStandard())) {
+    if (!xcodeProject.empty() && !applyXcodeCxxStandard(xcodeProject, project->settings().getCxxStandard())) {
         setError("Apple export template has no CLANG_CXX_LANGUAGE_STANDARD setting");
         return false;
     }
@@ -7667,7 +7668,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
     if (!writeNativeAppleFiles()) return false;
     // the privacy manifests (the template's resources): the engine's, the project's and the plugins'
     for (const char* platform : {"ios", "macos"}) {
-        const ApplePrivacy::Composed composed = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), platform,
+        const ApplePrivacy::Composed composed = ApplePrivacy::compose(project->getProjectPath(), settings->settings().getApplePrivacy(), platform,
                                                                       iosDeclaresTrackingUsage());
         warnPrivacy(std::string(platform) == "ios" ? "iOS" : "macOS", composed.warnings);
         const fs::path manifest = config.targetDir / "workspaces" / "xcode" / platform / "PrivacyInfo.xcprivacy";
@@ -7688,21 +7689,21 @@ bool editor::Exporter::writeAppleProjectSettings() {
         return false;
     }
     if (!iosPlist.empty()) {
-        const std::string appName = settings->getApplicationName(ios.applicationName);
+        const std::string appName = settings->settings().getApplicationName(ios.applicationName);
         replacePlistStringValue(iosPlist, "CFBundleName", appName);
         replacePlistStringValue(iosPlist, "CFBundleDisplayName", appName);
-        replacePlistStringValue(iosPlist, "CFBundleIdentifier", settings->getApplicationIdentifier(ios.bundleIdentifier));
+        replacePlistStringValue(iosPlist, "CFBundleIdentifier", settings->settings().getApplicationIdentifier(ios.bundleIdentifier));
         replacePlistStringValue(iosPlist, "CFBundleShortVersionString",
-            Project::toAppleVersion(settings->getApplicationVersion(ios.versionName)));
+            ProjectSettings::toAppleVersion(settings->settings().getApplicationVersion(ios.versionName)));
         replacePlistStringValue(iosPlist, "CFBundleVersion",
-            Project::toAppleVersion(settings->getApplicationBuild(ios.buildNumber)));
+            ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(ios.buildNumber)));
         replacePlistBoolValue(iosPlist, "UIStatusBarHidden", ios.hideStatusBar);
-        if (applyIosOrientations(iosPlist, settings->getPresentationSettings())) {
+        if (applyIosOrientations(iosPlist, settings->settings().getPresentationSettings())) {
             Out::info("iOS: UIRequiresFullScreen is on (iPad Split View would ignore the orientations of Player settings "
                       "unless all four are allowed)");
         }
         replacePlistBoolValue(iosPlist, "CADisableMinimumFrameDurationOnPhone", ios.supportsHighRefreshRate);
-        writeAppTransportSecurity(iosPlist, settings->getApplicationSettings().allowInsecureHttp);
+        writeAppTransportSecurity(iosPlist, settings->settings().getApplicationSettings().allowInsecureHttp);
         // Project Settings > Native Plugins > iOS (ios.plist_entries, ios.plist_xml)
         const std::string plistError = NativePlugins::xmlFragmentError(ios.plistXml);
         if (!plistError.empty()) {
@@ -7754,8 +7755,8 @@ void editor::Exporter::flattenAppIcon(std::vector<unsigned char>& rgba) {
 // the project's iOS and macOS icons replace their own slots, so a project setting one keeps the
 // default on the other platform
 bool editor::Exporter::writeAppleAppIcon(const fs::path& appIconSetDir) {
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
-    const MacOSProjectSettings& macOS = settings->getMacOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
+    const MacOSProjectSettings& macOS = settings->settings().getMacOSProjectSettings();
     auto writeAppleIconPng = [&](const fs::path& sourcePath, const fs::path& outputPath, int size, bool opaque) -> bool {
         fs::path source = resolveProjectFile(project, sourcePath);
         int srcWidth = 0, srcHeight = 0, srcChannels = 0;
@@ -8122,8 +8123,8 @@ const std::vector<std::string>& editor::Exporter::appleEngineFrameworks(bool ios
 }
 
 bool editor::Exporter::addNativePluginsToXcode(std::string& xcodeProject, const XcodeNativeLayout& layout) {
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
-    const MacOSProjectSettings& macOS = settings->getMacOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
+    const MacOSProjectSettings& macOS = settings->settings().getMacOSProjectSettings();
     const fs::path& nativeRoot = layout.nativeRoot;
     std::error_code ec;
 
@@ -8578,7 +8579,7 @@ bool editor::Exporter::addNativePluginsToXcode(std::string& xcodeProject, const 
 }
 
 bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     // the plugins next to the project, as the source export has them next to its workspace
     const fs::path nativeRoot = projectDir / NativePlugins::relativeRoot();
     if (!copyNativePluginFolders(nativeRoot, {"apple", "ios"})) return false;
@@ -8651,7 +8652,7 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
     if (!plist.empty()) {
         applyMicrophoneUsage(plist, microphoneUsage());
         // App Transport Security (Player > Allow Insecure HTTP), then the entries, as the source export writes them
-        writeAppTransportSecurity(plist, settings->getApplicationSettings().allowInsecureHttp);
+        writeAppTransportSecurity(plist, settings->settings().getApplicationSettings().allowInsecureHttp);
         writeNativePlistEntries(plist, ios.plistEntries, ios.plistXml);
         if (FileUtils::writeFile(plistFile, plist) == FileUtils::WriteResult::Failed) {
             setError("Cannot write " + plistFile.string());
@@ -8660,7 +8661,7 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
     }
 
     // the privacy manifest: the engine's, the project's and the plugins'
-    const ApplePrivacy::Composed composed = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "ios",
+    const ApplePrivacy::Composed composed = ApplePrivacy::compose(project->getProjectPath(), settings->settings().getApplePrivacy(), "ios",
                                                                   iosDeclaresTrackingUsage());
     warnPrivacy("iOS", composed.warnings);
     if (FileUtils::writeFile(projectDir / "PrivacyInfo.xcprivacy", ApplePrivacy::toXml(composed.manifest)) == FileUtils::WriteResult::Failed) {
@@ -8671,7 +8672,7 @@ bool editor::Exporter::addNativeToIosPlayer(const fs::path& projectDir) {
 }
 
 bool editor::Exporter::writeEntitlements(const fs::path& entitlementsPath) {
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     std::error_code ec;
     const std::string entitlementsError = NativePlugins::xmlFragmentError(ios.entitlementsXml);
     if (!entitlementsError.empty()) {
@@ -8693,7 +8694,7 @@ bool editor::Exporter::writeEntitlements(const fs::path& entitlementsPath) {
 }
 
 bool editor::Exporter::writeNativeAppleFiles() {
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     const fs::path xcodeDir = config.targetDir / "workspaces" / "xcode";
     std::error_code ec;
     if (!writeEntitlements(xcodeDir / "ios" / "JasperEngine.entitlements")) return false;
@@ -8770,11 +8771,11 @@ bool editor::Exporter::writeXcodeBuildSettings(std::string& xcodeProject) {
 }
 
 bool editor::Exporter::writeWindowsResourceFile(bool includeIcon) {
-    const WindowsProjectSettings& windows = settings->getWindowsProjectSettings();
-    const std::string productName = settings->getApplicationName(windows.productName);
+    const WindowsProjectSettings& windows = settings->settings().getWindowsProjectSettings();
+    const std::string productName = settings->settings().getApplicationName(windows.productName);
     const std::string companyName = windows.companyName;
-    const std::string fileVersionText = settings->getApplicationFileVersion(windows.fileVersion);
-    const std::string productVersionText = settings->getApplicationFileVersion(windows.productVersion);
+    const std::string fileVersionText = settings->settings().getApplicationFileVersion(windows.fileVersion);
+    const std::string productVersionText = settings->settings().getApplicationFileVersion(windows.productVersion);
     const std::array<int, 4> fileVersion = parseWindowsVersion(fileVersionText);
     const std::array<int, 4> productVersion = parseWindowsVersion(productVersionText);
 
@@ -8828,7 +8829,7 @@ bool editor::Exporter::writeWindowsResourceFile(bool includeIcon) {
 }
 
 bool editor::Exporter::writeAppIcon() {
-    fs::path iconPath = settings->getWindowIcon();
+    fs::path iconPath = settings->settings().getWindowIcon();
     if (iconPath.is_relative()) {
         iconPath = project->getProjectPath() / iconPath;
     }
@@ -9488,7 +9489,7 @@ std::string editor::Exporter::microphoneSessionSource() {
 }
 
 const std::string& editor::Exporter::microphoneUsage() const {
-    return settings->getApplicationSettings().microphoneUsageDescription;
+    return settings->settings().getApplicationSettings().microphoneUsageDescription;
 }
 
 bool editor::Exporter::writeMicrophoneSession(const fs::path& nativeRoot) {
@@ -9504,7 +9505,7 @@ bool editor::Exporter::writeMicrophoneSession(const fs::path& nativeRoot) {
 }
 
 void editor::Exporter::warnUndeclaredRecordAudio() {
-    if (!microphoneUsage().empty() || !settings->getAndroidProjectSettings().permissions.count("record_audio")) return;
+    if (!microphoneUsage().empty() || !settings->settings().getAndroidProjectSettings().permissions.count("record_audio")) return;
     warn("W-MICROPHONE-UNDECLARED", "Project Settings > Android lists RECORD_AUDIO but Player > Microphone Usage Description is "
                                     "empty: the package asks for the permission, and Microphone answers not_declared. Set the "
                                     "description to use the microphone, or remove record_audio");

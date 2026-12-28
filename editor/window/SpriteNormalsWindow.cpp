@@ -50,6 +50,7 @@
 #include <mutex>
 #include <thread>
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -363,7 +364,7 @@ void SpriteNormalsWindow::loadStored() {
     if (path.empty() || (storedLoaded && storedProject == path)) return;
     storedLoaded = true;
     storedProject = path;
-    const SpriteNormalsWindowSettings& s = project->getSpriteNormalsSettings();
+    const SpriteNormalsWindowSettings& s = project->settings().getSpriteNormalsSettings();
     settings = s.settings;
     view = static_cast<View>(std::clamp(s.view, 0, 3));
     light.colour = s.lightColour;
@@ -378,7 +379,7 @@ void SpriteNormalsWindow::storeSettings() {
     // never over a project's stored settings not read yet
     loadStored();
     if (!storedLoaded) return;
-    SpriteNormalsWindowSettings& s = project->getSpriteNormalsSettings();
+    SpriteNormalsWindowSettings& s = project->settings().getSpriteNormalsSettings();
     s.settings = settings;
     // regions without colours yet are the window's, not settings (validateSettings refuses them)
     auto& regions = s.settings.regions;
@@ -694,7 +695,7 @@ bool SpriteNormalsWindow::openForEntity(uint32_t sceneId, Entity entity, unsigne
     spec.sceneId = sceneId;
     spec.entity = entity;
     spec.submesh = submesh;
-    spec.settings = project->getSpriteNormalsSettings().settings;
+    spec.settings = project->settings().getSpriteNormalsSettings().settings;
 
     // the current Normal Texture's recipe: its settings and outputs come back (Edit / regenerate)
     std::vector<std::string> recipeOutputs;
@@ -1650,7 +1651,7 @@ void SpriteNormalsWindow::defaultLight() {
     const float larger = static_cast<float>(std::max(w, h));
     light.x = w * 0.5f - 0.5f * larger;
     light.y = h * 0.5f - 0.5f * larger;
-    const float stored = project->getSpriteNormalsSettings().lightHeight;
+    const float stored = project->settings().getSpriteNormalsSettings().lightHeight;
     light.userHeight = stored > 0.0f;
     light.height = stored > 0.0f ? stored : std::clamp(0.6f * larger, 4.0f, 512.0f);
     light.range = 3.0f * larger;
@@ -3817,7 +3818,7 @@ void SpriteNormalsWindow::drawToolbar() {
         tooltip("Light in flat bands, as the scene's Light Steps draw it: each light's brightness rounded up to N steps (Scene: the scene's own setting; Off: smooth)");
         next(buttonWidth("Reset light"));
         if (ImGui::SmallButton("Reset light")) {
-            project->getSpriteNormalsSettings().lightHeight = 0.0f;
+            project->settings().getSpriteNormalsSettings().lightHeight = 0.0f;
             light.placed = false;
             orbit = false;
             defaultLight();

@@ -11,6 +11,7 @@
 #include "render/SceneRender2D.h"
 #include "render/SceneRender3D.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #include <fstream>
 
@@ -352,14 +353,14 @@ bool Workspace::save(const Project* project) {
     }
     root["tabs"] = tabsNode;
 
-    root["terrainEditor"] = Stream::encodeTerrainEditorSettings(project->getTerrainEditorSettings());
-    root["physicsPlacement"] = Stream::encodePhysicsPlacementSettings(project->getPhysicsPlacementSettings());
-    root["spriteNormals"] = Stream::encodeSpriteNormalsSettings(project->getSpriteNormalsSettings());
-    root["simulateTouch"] = project->isSimulateTouch();
-    root["inputScheme"] = project->getInputSchemeOverride();
-    if (!project->getCustomResolutions().empty()) {
+    root["terrainEditor"] = Stream::encodeTerrainEditorSettings(project->settings().getTerrainEditorSettings());
+    root["physicsPlacement"] = Stream::encodePhysicsPlacementSettings(project->settings().getPhysicsPlacementSettings());
+    root["spriteNormals"] = Stream::encodeSpriteNormalsSettings(project->settings().getSpriteNormalsSettings());
+    root["simulateTouch"] = project->settings().isSimulateTouch();
+    root["inputScheme"] = project->settings().getInputSchemeOverride();
+    if (!project->settings().getCustomResolutions().empty()) {
         YAML::Node resolutions(YAML::NodeType::Sequence);
-        for (const GameResolution& resolution : project->getCustomResolutions()) {
+        for (const GameResolution& resolution : project->settings().getCustomResolutions()) {
             YAML::Node entry;
             entry["name"] = resolution.name;
             entry["width"] = resolution.width;

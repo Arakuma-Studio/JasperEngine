@@ -41,6 +41,7 @@
 #include <regex>
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -1030,7 +1031,7 @@ void checkTitleTool(const CallPtr& call) {
                     return true;
                 }
             }
-            if (project) context.options.projectLanguages = project->getLocalizationSettings().languages;
+            if (project) context.options.projectLanguages = project->settings().getLocalizationSettings().languages;
             context.options.renderScale = std::clamp(a.value("render_scale", 1.0f), 0.05f, 1.0f);
             const std::string baseline = a.value("baseline", std::string());
             if (baseline.rfind("rev:", 0) == 0) {

@@ -13,6 +13,7 @@
 #include "subsystem/ParticleSubsystem.h"
 #include "util/EntityPath.h"
 #include "util/ParticleEffectEdit.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 
@@ -182,10 +183,10 @@ bool ParticlePreviewSource::applyArgs(const nlohmann::json& args, ParticlePrevie
 bool ParticlePreviewSource::complete(Project* project, const nlohmann::json& args, const std::string& scope, ParticlePreviewRequest& request,
                                      std::string& error){
     if (!applyArgs(args, request, error)) return false;
-    if (project) request.pixelsPerUnit = std::max(project->getPixelsPerUnit(), 1);
+    if (project) request.pixelsPerUnit = std::max(project->settings().getPixelsPerUnit(), 1);
     error = ParticleEffectPreview::validate(request);
     if (!error.empty()) return false;
-    if (project) request.qa = project->getParticleQaSettings();
+    if (project) request.qa = project->settings().getParticleQaSettings();
     request.rounds = rounds().previous(scope);
     return true;
 }

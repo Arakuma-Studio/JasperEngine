@@ -22,6 +22,7 @@
 #include "util/Angle.h"
 #include "util/Sha256.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -403,7 +404,7 @@ namespace jasperengine::editor {
             memos.clear();
             assetsRoot = project ? project->getAssetsPath() : fs::path();
             cacheRoot = project ? project->getProjectInternalPath() / "cache" / "imported" / "v1" / kCacheDir : fs::path();
-            projectPixelsPerUnit = project ? project->getPixelsPerUnit() : 1;
+            projectPixelsPerUnit = project ? project->settings().getPixelsPerUnit() : 1;
         }
         if (!newProject) {
             SetAssetMetaCmd::removeWriteListener(this);

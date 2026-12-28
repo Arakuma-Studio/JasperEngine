@@ -9,6 +9,7 @@
 #include "util/BuildGlob.h"
 #include "util/FileUtils.h"
 #include "Generator.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -351,7 +352,7 @@ void BundleRegistry::readProject() {
         return std::string();
     };
     startGuid = project.getStartSceneId() != 0 ? guidOf(project.getStartSceneId()) : std::string();
-    loadingGuid = project.getLoadingSettings().sceneId != 0 ? guidOf(project.getLoadingSettings().sceneId) : std::string();
+    loadingGuid = project.settings().getLoadingSettings().sceneId != 0 ? guidOf(project.settings().getLoadingSettings().sceneId) : std::string();
     for (const SceneProject& scene : project.getScenes()) {
         if (!scene.inBuild || scene.filepath.empty()) continue;
         const Guid guid = database.getAssetGuid(scene.filepath);

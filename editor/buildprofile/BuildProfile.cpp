@@ -14,6 +14,7 @@
 #include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -127,7 +128,7 @@ namespace {
         // the floor, with W-ANDROID-MIN-SDK (Exporter::prepareAndroidMinSdk)
         if (key == "android.min_sdk" && value.is_number_integer() && value.get<long long>() >= 1 &&
             value.get<long long>() < static_cast<long long>(AndroidProjectSettings::MIN_SDK_FLOOR)) {
-            if (apply) project.getAndroidProjectSettings().minSdk = static_cast<unsigned int>(value.get<long long>());
+            if (apply) project.settings().getAndroidProjectSettings().minSdk = static_cast<unsigned int>(value.get<long long>());
             return true;
         }
         SettingsContext ctx;
@@ -576,7 +577,7 @@ const std::vector<std::string>& buildprofiles::storeNames() {
 std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdentity(const Project& project, const BuildProfile& profile) {
     std::map<std::string, ResolvedValue> resolved;
     const std::string projectName = project.getName();
-    const ApplicationSettings& app = project.getApplicationSettings();
+    const ApplicationSettings& app = project.settings().getApplicationSettings();
     auto chain = [](std::initializer_list<std::pair<std::string, std::string>> values) {
         for (const auto& [value, source] : values)
             if (!value.empty()) return ResolvedValue{value, source};
@@ -589,7 +590,7 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
     std::string platformName, platformId, platformVersion, platformIcon;
     switch (profile.platform) {
         case BuildPlatform::Android: {
-            const AndroidProjectSettings& s = project.getAndroidProjectSettings();
+            const AndroidProjectSettings& s = project.settings().getAndroidProjectSettings();
             platformName = s.applicationName;
             platformId = s.packageName;
             platformVersion = s.versionName;
@@ -597,7 +598,7 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
             break;
         }
         case BuildPlatform::IOS: {
-            const IOSProjectSettings& s = project.getIOSProjectSettings();
+            const IOSProjectSettings& s = project.settings().getIOSProjectSettings();
             platformName = s.applicationName;
             platformId = s.bundleIdentifier;
             platformVersion = s.versionName;
@@ -605,18 +606,18 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
             break;
         }
         case BuildPlatform::MacOS: {
-            const MacOSProjectSettings& s = project.getMacOSProjectSettings();
+            const MacOSProjectSettings& s = project.settings().getMacOSProjectSettings();
             platformName = s.applicationName;
             platformId = s.bundleIdentifier;
             platformVersion = s.versionName;
             platformIcon = FileUtils::pathToGenericUtf8(s.icon);
             break;
         }
-        case BuildPlatform::Windows: platformName = project.getWindowsProjectSettings().productName; break;
-        case BuildPlatform::Linux: platformName = project.getLinuxProjectSettings().applicationName; break;
+        case BuildPlatform::Windows: platformName = project.settings().getWindowsProjectSettings().productName; break;
+        case BuildPlatform::Linux: platformName = project.settings().getLinuxProjectSettings().applicationName; break;
         case BuildPlatform::Web:
-            platformName = project.getWebProjectSettings().applicationName;
-            platformIcon = FileUtils::pathToGenericUtf8(project.getWebProjectSettings().favicon);
+            platformName = project.settings().getWebProjectSettings().applicationName;
+            platformIcon = FileUtils::pathToGenericUtf8(project.settings().getWebProjectSettings().favicon);
             break;
     }
     // the chains the platform's build follows (section 3: macOS, iOS and Windows skip the shared Player values)
@@ -632,17 +633,17 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
                                         {ApplicationSettings{}.identifier, "default"}});
     else
         resolved["identifier"] = chain({{profile.identifier, "profile"}, {app.identifier, "player.identifier"}, {ApplicationSettings{}.identifier, "default"}});
-    const std::string androidVersion = project.getApplicationVersion(project.getAndroidProjectSettings().versionName);
+    const std::string androidVersion = project.settings().getApplicationVersion(project.settings().getAndroidProjectSettings().versionName);
     ResolvedValue version = profile.platform == BuildPlatform::MacOS || profile.platform == BuildPlatform::IOS
         ? chain({{platformVersion, std::string(buildPlatformName(profile.platform)) + ".version_name"}, {"1.0", "default"}})
-        : chain({{project.getAndroidProjectSettings().versionName, "android.version_name"}, {app.version, "player.version"}, {androidVersion, "default"}});
+        : chain({{project.settings().getAndroidProjectSettings().versionName, "android.version_name"}, {app.version, "player.version"}, {androidVersion, "default"}});
     if (!profile.versionSuffix.empty() && profile.platform != BuildPlatform::MacOS && profile.platform != BuildPlatform::IOS &&
         profile.platform != BuildPlatform::Windows) {
         version.value += profile.versionSuffix;
         version.source += " + profile";
     }
     resolved["version"] = version;
-    resolved["icon"] = chain({{profile.icon, "profile"}, {platformIcon, iconKey}, {FileUtils::pathToGenericUtf8(project.getWindowIcon()), "player.window_icon"}});
+    resolved["icon"] = chain({{profile.icon, "profile"}, {platformIcon, iconKey}, {FileUtils::pathToGenericUtf8(project.settings().getWindowIcon()), "player.window_icon"}});
     return resolved;
 }
 
@@ -665,9 +666,9 @@ bool buildprofiles::playProfile(const Project& project, PlayProfile& out) {
     if (!profile) return false;
     out = PlayProfile();
     out.name = profile->name;
-    out.appName = profile->productName.empty() ? project.getApplicationName() : profile->productName;
-    out.identifier = profile->identifier.empty() ? project.getApplicationIdentifier() : profile->identifier;
-    out.version = project.getApplicationVersion() + profile->versionSuffix;
+    out.appName = profile->productName.empty() ? project.settings().getApplicationName() : profile->productName;
+    out.identifier = profile->identifier.empty() ? project.settings().getApplicationIdentifier() : profile->identifier;
+    out.version = project.settings().getApplicationVersion() + profile->versionSuffix;
     out.defines = profile->defines;
     if (profile->scenes) {
         out.hasScenes = true;
@@ -826,7 +827,7 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
         for (const std::string& key : buildprofiles::productNameKeys(profile->platform))
             if (!apply(key, profile->productName)) return nullptr;
         // a desktop window shows the profile's name unless the project titles it itself
-        if (project.getWindowTitle().empty() && !profile->overrides.count("player.window_title") && !apply("player.window_title", profile->productName))
+        if (project.settings().getWindowTitle().empty() && !profile->overrides.count("player.window_title") && !apply("player.window_title", profile->productName))
             return nullptr;
     }
     if (!profile->identifier.empty())
@@ -842,7 +843,7 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
     }
     if (!profile->versionSuffix.empty()) {
         // the text version game.json and the Android package carry
-        const std::string version = snapshot->getApplicationVersion(snapshot->getAndroidProjectSettings().versionName) + profile->versionSuffix;
+        const std::string version = snapshot->settings().getApplicationVersion(snapshot->settings().getAndroidProjectSettings().versionName) + profile->versionSuffix;
         if (!apply("android.version_name", version)) return nullptr;
         if (profile->platform == BuildPlatform::MacOS || profile->platform == BuildPlatform::IOS || profile->platform == BuildPlatform::Windows)
             warnings.push_back({"W-PROFILE-SUFFIX-NUMERIC", "Version Suffix \"" + profile->versionSuffix + "\" is not applied to the " +
@@ -850,7 +851,7 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
                                                                 (profile->platform == BuildPlatform::Windows ? "file version" : "bundle version") +
                                                                 " (numbers only); game.json's version carries it"});
     }
-    if (profile->development) snapshot->setDevelopmentBuild(*profile->development);
+    if (profile->development) snapshot->settings().setDevelopmentBuild(*profile->development);
     for (const auto& [key, value] : profile->overrides)
         if (!apply(key, value)) return nullptr;
     for (const BuildWarning& finding : buildprofiles::storeFindings(*snapshot, *profile)) warnings.push_back(finding);

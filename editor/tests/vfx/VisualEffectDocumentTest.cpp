@@ -41,6 +41,7 @@
 #include "vfx/VisualEffectDocument.h"
 
 #include "support/PosixCompat.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -622,21 +623,21 @@ TEST_F(VisualEffectDocumentTest, RenameRewritesThePathsItHolds) {
 // older project reads as 1 (flashes as authored)
 TEST(VfxReduceFlashingSetting, RoundTripsInProjectYaml) {
     Project project;
-    project.setVfxReduceFlashing(0.25f);
+    project.settings().setVfxReduceFlashing(0.25f);
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     ASSERT_TRUE(encoded["visualEffects"]["reduceFlashing"].IsDefined());
     EXPECT_FLOAT_EQ(encoded["visualEffects"]["reduceFlashing"].as<float>(), 0.25f);
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_FLOAT_EQ(loaded.getVfxReduceFlashing(), 0.25f);
+    EXPECT_FLOAT_EQ(loaded.settings().getVfxReduceFlashing(), 0.25f);
 
     Project older;
-    older.setVfxReduceFlashing(0.5f);
+    older.settings().setVfxReduceFlashing(0.5f);
     Stream::decodeProject(&older, YAML::Load("vsync: true\n"), Workspace());
-    EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f);
+    EXPECT_FLOAT_EQ(older.settings().getVfxReduceFlashing(), 1.0f);
     EXPECT_FALSE(Stream::encodeProject(&older)["visualEffects"].IsDefined()) << "the default is not written";
-    older.setVfxReduceFlashing(7.0f);
-    EXPECT_FLOAT_EQ(older.getVfxReduceFlashing(), 1.0f) << "clamped to 0..1";
+    older.settings().setVfxReduceFlashing(7.0f);
+    EXPECT_FLOAT_EQ(older.settings().getVfxReduceFlashing(), 1.0f) << "clamped to 0..1";
 }
 
 // R38, AC52: the checks of an effect in a project read the project's module selection

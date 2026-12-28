@@ -23,6 +23,7 @@
 
 #include "external/IconsFontAwesome6.h"
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -318,7 +319,7 @@ void DialogueWindow::collectProblems(std::vector<Problem>& problems) const{
     static const std::set<std::string> projectCodes = {"unknown-action-prefix", "unknown-condition-prefix", "unknown-variable",
                                                         "unknown-argument", "jump-target", "unreachable"};
     if (project && (projectIssuesRevision != getDocument()->revision() || !projectIssuesSettings ||
-                    *projectIssuesSettings != project->getDialogueSettings())) {
+                    *projectIssuesSettings != project->settings().getDialogueSettings())) {
         projectIssues.clear();
         std::vector<graph::Issue> fresh;
         dlg::lint(getDocument()->graph(), fresh);
@@ -326,7 +327,7 @@ void DialogueWindow::collectProblems(std::vector<Problem>& problems) const{
             if (projectCodes.count(issue.code)) projectIssues.push_back(std::move(issue));
         }
         projectIssuesRevision = getDocument()->revision();
-        projectIssuesSettings = std::make_shared<const DialogueSettings>(project->getDialogueSettings());
+        projectIssuesSettings = std::make_shared<const DialogueSettings>(project->settings().getDialogueSettings());
     }
     if (project) {
         problems.erase(std::remove_if(problems.begin(), problems.end(), [](const Problem& p) { return projectCodes.count(p.code) > 0; }), problems.end());
@@ -360,9 +361,9 @@ void DialogueWindow::collectProblems(std::vector<Problem>& problems) const{
             problem.fixLabel = "Declare " + std::string(action ? "Action" : "Condition") + " Prefix " + prefix;
             const std::string label = problem.fixLabel;
             problem.fixAction = [owner, prefix, action, label]() {
-                DialogueSettings after = owner->getDialogueSettings();
+                DialogueSettings after = owner->settings().getDialogueSettings();
                 (action ? after.actionPrefixes : after.conditionPrefixes).push_back({prefix, "", ""});
-                return owner->getProjectCommandHistory()->addCommand(new DialogueSettingsCmd(owner, owner->getDialogueSettings(), after, label));
+                return owner->getProjectCommandHistory()->addCommand(new DialogueSettingsCmd(owner, owner->settings().getDialogueSettings(), after, label));
             };
         }
     }
@@ -404,7 +405,7 @@ void DialogueWindow::replay(){
     if (!language_.empty()) options.language = language_;
     if (project) {
         // the project's declared defaults, as Play has them
-        dlg::Variables::setProjectDefaults(dialogues::projectDefaults(project->getDialogueSettings()));
+        dlg::Variables::setProjectDefaults(dialogues::projectDefaults(project->settings().getDialogueSettings()));
     }
     preview = dialogues::walk(program, options);
     walked = std::set<std::string>(preview.nodes.begin(), preview.nodes.end());
@@ -537,7 +538,7 @@ void DialogueWindow::drawPreviewPane(){
         std::set<std::string> names;
         for (const graph::Variable& variable : getDocument()->graph().variables) names.insert(variable.name);
         if (project) {
-            for (const DialogueSettings::Variable& variable : project->getDialogueSettings().variables) names.insert(variable.name);
+            for (const DialogueSettings::Variable& variable : project->settings().getDialogueSettings().variables) names.insert(variable.name);
         }
         for (const auto& [name, value] : now) names.insert(name);
         if (ImGui::BeginTable("##dialogue_variables", 3, ImGuiTableFlags_SizingStretchProp)) {
@@ -772,7 +773,7 @@ void DialogueWindow::expressionField(const graph::Node& node, const char* param,
     std::vector<std::string> names = {"visited(\"\")", "visits(\"\")", "random()", "chance(0.5)", "not", "and", "or"};
     for (const graph::Variable& variable : getDocument()->graph().variables) names.push_back("$" + variable.name);
     if (project) {
-        const DialogueSettings& settings = project->getDialogueSettings();
+        const DialogueSettings& settings = project->settings().getDialogueSettings();
         for (const DialogueSettings::Variable& variable : settings.variables) names.push_back("$" + variable.name);
         for (const DialogueSettings::Prefix& prefix : statements ? settings.actionPrefixes : settings.conditionPrefixes) names.push_back(prefix.name + ".");
     }
@@ -871,9 +872,9 @@ void DialogueWindow::drawLineInspector(const graph::Node& node){
     std::string typed;
     ImGui::TextUnformatted("Speaker");
     if (textField(node.id + ".speaker", "##speaker", stringOf(node, "speaker"), typed)) setParam(node.id, "speaker", typed);
-    if (project && !project->getDialogueSettings().speakers.empty()) {
+    if (project && !project->settings().getDialogueSettings().speakers.empty()) {
         if (ImGui::BeginCombo("##speakers", "Speakers")) {
-            for (const DialogueSettings::Speaker& speaker : project->getDialogueSettings().speakers) {
+            for (const DialogueSettings::Speaker& speaker : project->settings().getDialogueSettings().speakers) {
                 if (ImGui::Selectable(speaker.id.c_str())) setParam(node.id, "speaker", speaker.id);
             }
             ImGui::EndCombo();

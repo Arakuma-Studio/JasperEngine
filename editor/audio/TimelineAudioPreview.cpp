@@ -17,6 +17,7 @@
 
 #include "soloud.h"
 #include "Generator.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -342,7 +343,7 @@ bool TimelineAudioPreview::play(Project* project, const std::string& assetPath, 
     if (Util::isSoundEventFile(assetPath)) {
         const SoundEventAsset* event = SoundEventLibrary::find(assetPath);
         if (!event || !event->def || event->def->clips.empty()) return false;
-        const uint64_t seed = project ? (uint64_t)project->getAudioSettings().seed : 1;
+        const uint64_t seed = project ? (uint64_t)project->settings().getAudioSettings().seed : 1;
         const int index = (int)(picks++ % 64);
         const std::vector<SoundEventPick> drawn = SoundEventLibrary::preview(*event->def, event->key, seed, index + 1);
         if (drawn.empty()) return false;

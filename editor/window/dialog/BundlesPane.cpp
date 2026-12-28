@@ -27,6 +27,7 @@
 
 #include "imgui.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -91,7 +92,7 @@ namespace {
         mix(project->getAssetDatabase().getVersion());
         mix(project->getAssetIndex().getVersion());
         mix(project->getStartSceneId());
-        mix(project->getLoadingSettings().sceneId);
+        mix(project->settings().getLoadingSettings().sceneId);
         mix(static_cast<uint64_t>(platform));
         for (const SceneProject& scene : project->getScenes()) {
             mix(scene.id);
@@ -424,7 +425,7 @@ void BundlesPane::drawDefinition(Project* project) {
         // the scenes of the build it can take; one in another bundle, the start or the loading scene says why not
         std::vector<std::string> addable, addableGuids;
         const uint32_t start = project->getStartSceneId();
-        const uint32_t loading = project->getLoadingSettings().sceneId;
+        const uint32_t loading = project->settings().getLoadingSettings().sceneId;
         std::string added;
         ImGui::SetNextItemWidth(-FLT_MIN);
         const bool open = ImGui::BeginCombo("##bundle_add_scene_combo", "Add Scene...");

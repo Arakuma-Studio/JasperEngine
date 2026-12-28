@@ -8,6 +8,7 @@
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 namespace VersionControlMetadataTest_cpp {
 
@@ -46,7 +47,7 @@ TEST(VersionControlMetadata, NewProjectGetsLfsAndLockable) {
         project.setSkipProjectLock(true);
         std::string error;
         ASSERT_TRUE(project.createProjectAt(dir, "NewGame", &error)) << error;
-        EXPECT_TRUE(project.getVcsProjectSettings().lfs);
+        EXPECT_TRUE(project.settings().getVcsProjectSettings().lfs);
         ASSERT_TRUE(project.saveProject());
         release(project);
     }
@@ -86,7 +87,7 @@ TEST(VersionControlMetadata, ExistingProjectKeepsBinariesOutOfLfs) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir, false));
-        EXPECT_FALSE(project.getVcsProjectSettings().lfs);
+        EXPECT_FALSE(project.settings().getVcsProjectSettings().lfs);
         ASSERT_TRUE(project.saveProject());
         release(project);
     }
@@ -105,9 +106,9 @@ TEST(VersionControlMetadata, ExistingProjectKeepsBinariesOutOfLfs) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir, false));
-        VcsProjectSettings settings = project.getVcsProjectSettings();
+        VcsProjectSettings settings = project.settings().getVcsProjectSettings();
         settings.lockScenes = true;
-        project.setVcsProjectSettings(settings);
+        project.settings().setVcsProjectSettings(settings);
         release(project);
     }
     EXPECT_NE(readFile(dir / ".gitattributes").find("merge=jasperengine-scene lockable"), std::string::npos);
@@ -123,9 +124,9 @@ TEST(VersionControlMetadata, UserAuthoredFileIsUntouched) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir, false));
-        VcsProjectSettings settings = project.getVcsProjectSettings();
+        VcsProjectSettings settings = project.settings().getVcsProjectSettings();
         settings.lfs = true;
-        project.setVcsProjectSettings(settings);
+        project.settings().setVcsProjectSettings(settings);
         ASSERT_TRUE(project.saveProject());
         release(project);
     }
@@ -160,9 +161,9 @@ TEST(VersionControlMetadata, UserLinesSurviveRefreshes) {
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir, false));
         ASSERT_TRUE(project.saveProject());
-        VcsProjectSettings settings = project.getVcsProjectSettings();
+        VcsProjectSettings settings = project.settings().getVcsProjectSettings();
         settings.lfs = false;
-        project.setVcsProjectSettings(settings);
+        project.settings().setVcsProjectSettings(settings);
         ASSERT_TRUE(project.saveProject());
         release(project);
     }
@@ -223,7 +224,7 @@ TEST(VersionControlMetadata, OlderEditorsFileKeepsOnlyTheUsersLines) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir, false));
-        EXPECT_FALSE(project.getVcsProjectSettings().lfs);
+        EXPECT_FALSE(project.settings().getVcsProjectSettings().lfs);
         ASSERT_TRUE(project.saveProject());
         release(project);
     }

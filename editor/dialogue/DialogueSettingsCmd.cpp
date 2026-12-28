@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "DialogueSettingsCmd.h"
+#include "project/ProjectSettings.h"
 
 #include <utility>
 
@@ -12,7 +13,7 @@ editor::DialogueSettingsCmd::DialogueSettingsCmd(Project* project, DialogueSetti
 }
 
 bool editor::DialogueSettingsCmd::apply(const DialogueSettings& settings){
-    project->getDialogueSettings() = settings;
+    project->settings().getDialogueSettings() = settings;
     if (project->getProjectPath().empty())
         return true;
     return project->saveProjectFile();

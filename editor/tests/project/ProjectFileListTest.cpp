@@ -23,6 +23,7 @@
 #include "util/ProjectChecks.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <chrono>
 #include <cstdio>
@@ -269,7 +270,7 @@ TEST_F(ProjectFileListTest, FoldersNamedTrashAnswerAsAColdWalkDoes) {
 
     // the old behaviour, for whoever wants it: the folder in Excluded Folders
     // (the watcher registers again without them; the list takes the new rules through findProjectFiles)
-    project->setExcludedFolders({"docs", "**/Trash", "trash"});
+    project->settings().setExcludedFolders({"docs", "**/Trash", "trash"});
     ASSERT_TRUE(FileWatchService::get().isAttached());
     ASSERT_TRUE(FileWatchService::get().flush(std::chrono::milliseconds(5000)));
     FileWatchService::get().pump(0.0);

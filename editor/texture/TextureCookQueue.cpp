@@ -23,6 +23,7 @@
 
 #include "stb_image.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -158,9 +159,9 @@ bool editor::isTextureSource(const std::string& path){
 }
 
 TextureProjectSettings editor::textureProjectSettingsOf(const Project& project){
-    TextureProjectSettings settings = project.getTextureSettings();
-    settings.strategy = project.getTextureStrategy() == TextureStrategy::FIT ? TextureSizeStrategy::Fit
-                      : project.getTextureStrategy() == TextureStrategy::RESIZE ? TextureSizeStrategy::Resize
+    TextureProjectSettings settings = project.settings().getTextureSettings();
+    settings.strategy = project.settings().getTextureStrategy() == TextureStrategy::FIT ? TextureSizeStrategy::Fit
+                      : project.settings().getTextureStrategy() == TextureStrategy::RESIZE ? TextureSizeStrategy::Resize
                                                                                : TextureSizeStrategy::None;
     return settings;
 }
@@ -263,7 +264,7 @@ bool editor::writeImportSettingsNow(Project& project, const std::string& assetPa
         return false;
     // Pixel Art Mode (S42 R1), written once with the type: turning the mode off later changes no file
     const TextureInference& inference = inputs.inference;
-    if (project.getPixelArtSettings().enabled && inference.shape == TextureShape::Tex2D){
+    if (project.settings().getPixelArtSettings().enabled && inference.shape == TextureShape::Tex2D){
         const bool unreferenced = inference.type == TextureImportType::Default && inference.uses.empty() && !inference.linear;
         if (inference.type == TextureImportType::Sprite || inference.type == TextureImportType::UI){
             inputs.settings.pixelArt = true;

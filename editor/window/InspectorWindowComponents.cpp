@@ -80,6 +80,7 @@
 #include "component/LightComponent.h"
 #include "component/PoseAnimatorComponent.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -408,7 +409,7 @@ void editor::InspectorWindow::drawFontSlot(ComponentType cpType, const std::stri
     }
     if (fontName.empty()) {
         // the main slot's default: Project Settings > UI > Default Font (#984), else the engine font
-        const std::string& projectDefault = project->getUIDefaultFont();
+        const std::string& projectDefault = project->settings().getUIDefaultFont();
         fontName = (slot != 0) ? "< Not set >"
                  : projectDefault.empty() ? "< Default >"
                  : "Default (" + FileUtils::pathToUtf8(FileUtils::pathFromUtf8(projectDefault).filename()) + ")";

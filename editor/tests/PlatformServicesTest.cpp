@@ -28,6 +28,7 @@
 #include "window/DeviceProfiles.h"
 #include "support/EditorTestSupport.h"
 #include "support/SystemTestAccess.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -1011,12 +1012,12 @@ TEST(PresentationSettings, ProjectYamlRoundTripAndMigration) {
         Project project;
         YAML::Node node = YAML::Load("android:\n  orientation: sensorLandscape\n  keepScreenOn: false\n  minSdk: 26\n");
         Stream::decodeProject(&project, node, workspace);
-        const PresentationSettings& presentation = project.getPresentationSettings();
+        const PresentationSettings& presentation = project.settings().getPresentationSettings();
         EXPECT_EQ(presentation.defaultOrientation, AUTO);
         EXPECT_EQ(presentation.allowedOrientations, platformServicesBits({LL, LR}));
         // dropped: builds always kept the screen on
         EXPECT_TRUE(presentation.keepScreenOn);
-        EXPECT_EQ(project.getAndroidProjectSettings().minSdk, 26u);
+        EXPECT_EQ(project.settings().getAndroidProjectSettings().minSdk, 26u);
 
         const YAML::Node saved = Stream::encodeProject(&project);
         ASSERT_TRUE(saved["presentation"]);
@@ -1034,7 +1035,7 @@ TEST(PresentationSettings, ProjectYamlRoundTripAndMigration) {
             "presentation:\n  defaultOrientation: landscape_right\n  keepScreenOn: false\n  targetFrameRate: 30\n"
             "android:\n  orientation: portrait\n");
         Stream::decodeProject(&project, node, workspace);
-        const PresentationSettings& presentation = project.getPresentationSettings();
+        const PresentationSettings& presentation = project.settings().getPresentationSettings();
         EXPECT_EQ(presentation.defaultOrientation, LR);
         EXPECT_EQ(presentation.allowedOrientations, PlatformRules::DEFAULT_ALLOWED_ORIENTATIONS);
         EXPECT_FALSE(presentation.keepScreenOn);
@@ -1063,8 +1064,8 @@ TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
     {
         Project project;
         Stream::decodeProject(&project, YAML::Load("canvasWidth: 1280\ncanvasHeight: 720\n"), workspace);
-        EXPECT_FALSE(project.getPresentationSettings().pauseOnFocusLoss);
-        EXPECT_EQ(project.getGamepadCursorSettings(), GamepadCursorSettings());
+        EXPECT_FALSE(project.settings().getPresentationSettings().pauseOnFocusLoss);
+        EXPECT_EQ(project.settings().getGamepadCursorSettings(), GamepadCursorSettings());
         const YAML::Node saved = Stream::encodeProject(&project);
         EXPECT_FALSE(saved["presentation"]);
         EXPECT_FALSE(saved["input"]);
@@ -1075,8 +1076,8 @@ TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
             "presentation:\n  pauseOnFocusLoss: true\n"
             "input:\n  gamepadCursor:\n    speed: 500\n    scrollSpeed: 10\n    graphic: ui/cursor.png\n    size: 48\n    hotSpot: [24, 24]\n"),
             workspace);
-        EXPECT_TRUE(project.getPresentationSettings().pauseOnFocusLoss);
-        const GamepadCursorSettings& cursor = project.getGamepadCursorSettings();
+        EXPECT_TRUE(project.settings().getPresentationSettings().pauseOnFocusLoss);
+        const GamepadCursorSettings& cursor = project.settings().getGamepadCursorSettings();
         EXPECT_EQ(cursor.speed, 500.0f);
         EXPECT_EQ(cursor.scrollSpeed, 10.0f);
         EXPECT_EQ(cursor.graphic, "ui/cursor.png");
@@ -1090,7 +1091,7 @@ TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
         EXPECT_EQ(saved["input"]["gamepadCursor"]["speed"].as<float>(), 500.0f);
         EXPECT_FALSE(saved["input"]["gamepadCursor"]["deadzone"]);
         EXPECT_EQ(saved["input"]["gamepadCursor"]["hotSpot"][1].as<float>(), 24.0f);
-        project.setGamepadCursorSettings(GamepadCursorSettings());
+        project.settings().setGamepadCursorSettings(GamepadCursorSettings());
     }
 }
 

@@ -24,6 +24,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <chrono>
 #include <filesystem>
@@ -218,27 +219,27 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
     };
     terraincore::TerrainQuality original[terraincore::TerrainQualitySettings::PLATFORM_COUNT];
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        original[platform] = project.getTerrainQualityTier(platform);
-        project.setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
+        original[platform] = project.settings().getTerrainQualityTier(platform);
+        project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
     }
 
     ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
     EXPECT_EQ(tiers(), (std::set<std::string>{"high"})) << "every platform at High";
 
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        project.setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
+        project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
     }
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
     EXPECT_EQ(tiers(), (std::set<std::string>{"low"})) << "every platform at Low";
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
 
-    project.setShipAllTerrainTiers(true);
+    project.settings().setShipAllTerrainTiers(true);
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
     EXPECT_EQ(tiers(), (std::set<std::string>{"high", "medium", "low"}));
 
-    project.setShipAllTerrainTiers(false);
+    project.settings().setShipAllTerrainTiers(false);
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        project.setTerrainQualityTier(platform, original[platform]);
+        project.settings().setTerrainQualityTier(platform, original[platform]);
     }
     EXPECT_EQ(closedScene()->scene, nullptr);
 }
@@ -305,13 +306,13 @@ TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
     EXPECT_TRUE(closed->shaderKeys.count(publish));
     EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::REDUCE)));
 
-    const DeviceSettings original = project.getDeviceSettings();
+    const DeviceSettings original = project.settings().getDeviceSettings();
     DeviceSettings capped = original;
     capped.tier(DevicePlatformGroup::Web, DeviceTier::High).set(DeviceOverride::SSAOQuality, 0.0f);
-    project.setDeviceSettings(capped);
+    project.settings().setDeviceSettings(capped);
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
     EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
-    project.setDeviceSettings(original);
+    project.settings().setDeviceSettings(original);
     EXPECT_EQ(closed->scene, nullptr);
     Exporter exporter;
     EXPECT_TRUE(ExporterTestAccess::resolveShaderKeys(exporter, &project).count(publish));
@@ -367,7 +368,7 @@ TEST_F(ProjectShaderList, LuaAndCppCanSwitchEveryCortaoProgramWithRuntimeCompila
 
 TEST_F(ProjectShaderList, ExternalLuaSwitchesOnlyTheNamedCortaoOptions) {
     jasperengine::test::TestTempDir scripts("external-ao");
-    project.setLuaDir(scripts.path());
+    project.settings().setLuaDir(scripts.path());
     projectShaderListWriteText(scripts / "game.lua", "scene.ssaoMethod = SSAOMethod.CORTAO\nscene.ssaoBentNormals = true\n");
     ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
     const SceneProject* closed = closedScene();
@@ -381,7 +382,7 @@ TEST_F(ProjectShaderList, ExternalLuaSwitchesOnlyTheNamedCortaoOptions) {
         EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(1, true, bent))));
     }
     EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::TEMPORAL)));
-    project.setLuaDir("scripts");
+    project.settings().setLuaDir("scripts");
 }
 
 TEST_F(ProjectShaderList, ALimitLeavesTheRestPending) {

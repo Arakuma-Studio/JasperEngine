@@ -40,6 +40,7 @@
 #include "organisation/AssetLabels.h"
 #include "organisation/OrganisationCommands.h"
 #include "window/ProjectWindow.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1259,7 +1260,7 @@ void setAudioImportSettingsTool(const CallPtr& call) {
     }
     auto work = std::make_shared<ImportWork>();
     work->cacheDirectory = AudioAnalysis::cacheDirectory(project->getProjectPath());
-    work->importDefaults = project->getAudioSettings().importDefaults;
+    work->importDefaults = project->settings().getAudioSettings().importDefaults;
     for (const Json& value : args["paths"]) {
         ClipEdit clip;
         clip.rel = value.get<std::string>();

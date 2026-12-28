@@ -61,6 +61,7 @@
 #include "util/FileUtils.h"
 #include "support/EditorTestSupport.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 namespace SpriteNormalsSessionTest_cpp {
 
@@ -392,7 +393,7 @@ TEST(SpriteNormalsSession, TrustedRootsAreAPublishedSnapshot) {
     const fs::path projectReal = sw::resolvedPath(project->getProjectPath());
     const fs::path assetsReal = sw::resolvedPath(project->getProjectPath() / "assets");
     // Each reader must observe both roots before the writer starts switching.
-    project->setAssetsDir("assets");
+    project->settings().setAssetsDir("assets");
     jobs::Semaphore ready;
     std::atomic<bool> stop{false};
     std::atomic<int> bad{0};
@@ -413,11 +414,11 @@ TEST(SpriteNormalsSession, TrustedRootsAreAPublishedSnapshot) {
     }
     for (size_t i = 0; i < readers.size(); i++) ready.acquire();
     for (int i = 0; i < 200; i++) {
-        project->setAssetsDir(i % 2 ? "." : "assets");
+        project->settings().setAssetsDir(i % 2 ? "." : "assets");
     }
     stop = true;
     for (std::thread& t : readers) t.join();
-    project->setAssetsDir(".");
+    project->settings().setAssetsDir(".");
     EXPECT_EQ(bad.load(), 0) << "a reader saw a partial list";
     EXPECT_EQ(project->getTrustedRoots(), std::vector<fs::path>{projectReal});
 }
@@ -426,13 +427,13 @@ TEST(SpriteNormalsSession, OutputsMustBeInsideTheAssetsDirectory) {
     const std::string dir = spriteNormalsSessionFolder("assetsdir");
     spriteNormalsSessionWritePng(dir + "/hero.png", spriteNormalsSessionBalls(16, 16, 16, 6));
     // the project's assets directory is "assets" for this test (the Platform's asset path follows it)
-    spriteNormalsSessionProject()->setAssetsDir("assets");
+    spriteNormalsSessionProject()->settings().setAssetsDir("assets");
     sn::Spec spec = stillSpec(dir + "/hero.png");
     EXPECT_TRUE(sn::checkSpec(spriteNormalsSessionRoot(), spec).empty()) << "the default output is beside the source, in assets/";
     spec.output.normal = "elsewhere/hero_normal.png";
     const std::vector<sn::Problem> problems = sn::checkSpec(spriteNormalsSessionRoot(), spec);
     std::optional<sn::Problem> p = spriteNormalsSessionFindKind(problems, "output_invalid");
-    spriteNormalsSessionProject()->setAssetsDir(".");
+    spriteNormalsSessionProject()->settings().setAssetsDir(".");
     ASSERT_TRUE(p);
     EXPECT_EQ(p->field, "output.normal");
     EXPECT_EQ(p->message, "elsewhere/hero_normal.png is outside the project's assets directory (assets).");
@@ -452,7 +453,7 @@ TEST(SpriteNormalsSession, OutputsThroughALinkOutOfTheAssetsAreRefused) {
     fs::create_directories(outside);
     const fs::path abs = spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir);
     fs::create_directory_symlink(outside, abs / "out");
-    spriteNormalsSessionProject()->setAssetsDir("assets");
+    spriteNormalsSessionProject()->settings().setAssetsDir("assets");
     auto refusal = [&](const sn::Spec& spec, const std::string& field) {
         for (const sn::Problem& p : sn::checkSpec(spriteNormalsSessionRoot(), spec)) {
             if (p.kind == "output_invalid" && p.field == field) return p.message;
@@ -489,7 +490,7 @@ TEST(SpriteNormalsSession, OutputsThroughALinkOutOfTheAssetsAreRefused) {
     inside.output.normal = dir + "/inside/hero_normal.png";
     EXPECT_TRUE(sn::checkSpec(spriteNormalsSessionRoot(), inside).empty());
     // a link into a hidden directory of the project, with the whole project as assets
-    spriteNormalsSessionProject()->setAssetsDir(".");
+    spriteNormalsSessionProject()->settings().setAssetsDir(".");
     fs::create_directories(spriteNormalsSessionRoot() / ".jasperengine" / "links");
     fs::create_directory_symlink(spriteNormalsSessionRoot() / ".jasperengine" / "links", abs / "hidden");
     sn::Spec hidden = stillSpec(dir + "/hero.png");
@@ -555,7 +556,7 @@ TEST(SpriteNormalsSession, OutputsThroughADanglingLinkAreRefused) {
         fs::create_symlink(outside / name, abs / name);
     }
     fs::create_directory_symlink(outside / "folder", abs / "gone");
-    spriteNormalsSessionProject()->setAssetsDir("assets");
+    spriteNormalsSessionProject()->settings().setAssetsDir("assets");
     auto refused = [&](const sn::Spec& spec, const std::string& field) {
         for (const sn::Problem& p : sn::checkSpec(spriteNormalsSessionRoot(), spec)) {
             if (p.kind == "output_invalid" && p.field == field && p.message.find("symbolic link") != std::string::npos) return true;
@@ -595,7 +596,7 @@ TEST(SpriteNormalsSession, OutputsThroughADanglingLinkAreRefused) {
     EXPECT_EQ(refusal.kind, "output_invalid");
     EXPECT_FALSE(sn::outputsContained(spriteNormalsSessionProject(), {late}, refusal));
     EXPECT_FALSE(fs::exists(outside));
-    spriteNormalsSessionProject()->setAssetsDir(".");
+    spriteNormalsSessionProject()->settings().setAssetsDir(".");
     fs::remove_all(abs);
 }
 
@@ -782,7 +783,7 @@ TEST(SpriteNormalsSession, ALinkedAssetsDirectoryOrProjectKeepsWorking) {
     fs::copy_file(spriteNormalsSessionRoot() / jasperengine::editor::FileUtils::pathFromUtf8(dir) / "hero.png", real / "art" / "hero.png");
     fs::remove(spriteNormalsSessionRoot() / "linked");
     fs::create_directory_symlink(real, spriteNormalsSessionRoot() / "linked");
-    spriteNormalsSessionProject()->setAssetsDir("linked");
+    spriteNormalsSessionProject()->settings().setAssetsDir("linked");
     sn::Spec spec = stillSpec("linked/art/hero.png");
     EXPECT_TRUE(sn::checkSpec(spriteNormalsSessionRoot(), spec).empty()) << "the default output, inside the linked assets directory";
     spec.output.normal = "assets/elsewhere.png";
@@ -815,16 +816,16 @@ TEST(SpriteNormalsSession, ALinkedAssetsDirectoryOrProjectKeepsWorking) {
     EXPECT_FALSE(fs::exists(further / "late.png"));
     fs::remove(real / "out");
     fs::remove_all(further);
-    spriteNormalsSessionProject()->setAssetsDir(".");
+    spriteNormalsSessionProject()->settings().setAssetsDir(".");
     // the project reached through a link
     const fs::path via = spriteNormalsSessionRoot().parent_path() / "via-link";
     fs::remove(via);
     fs::create_directory_symlink(spriteNormalsSessionRoot(), via);
     sn::Spec through = stillSpec(dir + "/hero.png");
     EXPECT_TRUE(sn::checkSpec(via, through).empty());
-    spriteNormalsSessionProject()->setAssetsDir("assets");
+    spriteNormalsSessionProject()->settings().setAssetsDir("assets");
     EXPECT_TRUE(sn::checkSpec(via, through).empty()) << "assets/ named through the project's link";
-    spriteNormalsSessionProject()->setAssetsDir(".");
+    spriteNormalsSessionProject()->settings().setAssetsDir(".");
     fs::remove(via);
     fs::remove(spriteNormalsSessionRoot() / "linked");
     fs::remove_all(real);

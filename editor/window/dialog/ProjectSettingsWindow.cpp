@@ -91,6 +91,7 @@
 #include "imgui_internal.h"
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <map>
@@ -460,7 +461,7 @@ static void applyOverride(std::string& value, const char (&buffer)[N], const std
 template <size_t N>
 static void applyAppleVersion(std::string& value, const char (&buffer)[N], const std::string& inherited, bool (*isValid)(const std::string&)) {
     applyOverride(value, buffer, inherited);
-    if (!value.empty() && !isValid(value)) value = Project::toAppleVersion(value);
+    if (!value.empty() && !isValid(value)) value = ProjectSettings::toAppleVersion(value);
 }
 
 static bool hasAndroidAbiSelection(bool armeabiV7a, bool arm64V8a, bool x86_64) {
@@ -542,7 +543,7 @@ static void drawSizeBudgetRows(Project* project) {
     // the limit being typed: applied once, when the field is left
     static int editingRow = -1;
     static double editingLimit = 0.0;
-    std::vector<SizeBudgetRow> rows = project->getSizeBudgets();
+    std::vector<SizeBudgetRow> rows = project->settings().getSizeBudgets();
     const std::vector<std::string>& platforms = sizebudget::platformNames();
     const std::vector<std::string>& categories = sizebudget::categoryNames();
     auto title = [](const std::string& name) {
@@ -623,7 +624,7 @@ static void drawAlwaysIncludeModules(Project* project, bool stripEngineCode) {
         {"voxel", "Voxel Volumes"}, {"terrainworld", "Terrain Worlds"}, {"terrainedit", "Runtime Terrain Edits"},
         {"titleart", "Title Art"}, {"dialogue", "Dialogue"}, {"inputscripts", "Input Scripts"}, {"vfx", "Visual Effects"},
         {"bundles", "Content Bundles"}};
-    const std::vector<std::string> listed = project->getAlwaysIncludeModules();
+    const std::vector<std::string> listed = project->settings().getAlwaysIncludeModules();
     std::vector<std::string> rows = player::allModules();
     for (const std::string& id : listed)
         if (std::find(rows.begin(), rows.end(), id) == rows.end()) rows.push_back(id);
@@ -705,7 +706,7 @@ static void drawOverrideSetting(const char* label, const char* id, char (&buffer
 template <size_t N>
 static void drawWindowsVersionResult(const char (&buffer)[N]) {
     if (buffer[0] == '\0' || !isWindowsVersionValid(buffer)) return;
-    const std::string padded = Project::toFourPartVersion(buffer);
+    const std::string padded = ProjectSettings::toFourPartVersion(buffer);
     if (padded == buffer) return;
     ImGui::TextDisabled("Exports as %s", padded.c_str());
 }
@@ -1147,55 +1148,55 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_project = project;
     m_projectNameOriginal = project->getName();
     snprintf(m_projectNameBuffer, sizeof(m_projectNameBuffer), "%s", m_projectNameOriginal.c_str());
-    m_canvasWidth = project->getCanvasWidth();
-    m_canvasHeight = project->getCanvasHeight();
-    m_scalingModeIndex = findScalingIndex(project->getScalingMode());
-    m_pixelsPerUnit = project->getPixelsPerUnit();
-    m_bitmapTextCacheMiB = project->getBitmapTextCacheMiB();
-    m_uiDefaultFont = project->getUIDefaultFont();
-    m_uiScale = project->getUIScale();
-    m_textureStrategyIndex = findTextureStrategyIndex(project->getTextureStrategy());
-    m_vsyncEnabled = project->isVSyncEnabled();
+    m_canvasWidth = project->settings().getCanvasWidth();
+    m_canvasHeight = project->settings().getCanvasHeight();
+    m_scalingModeIndex = findScalingIndex(project->settings().getScalingMode());
+    m_pixelsPerUnit = project->settings().getPixelsPerUnit();
+    m_bitmapTextCacheMiB = project->settings().getBitmapTextCacheMiB();
+    m_uiDefaultFont = project->settings().getUIDefaultFont();
+    m_uiScale = project->settings().getUIScale();
+    m_textureStrategyIndex = findTextureStrategyIndex(project->settings().getTextureStrategy());
+    m_vsyncEnabled = project->settings().isVSyncEnabled();
     for (int i = 0; i < 3; i++) {
-        m_atmosphereQuality[i] = (int)project->getAtmosphereQuality()[i];
-        m_foliageQuality[i] = (int)project->getFoliageQuality()[i];
+        m_atmosphereQuality[i] = (int)project->settings().getAtmosphereQuality()[i];
+        m_foliageQuality[i] = (int)project->settings().getFoliageQuality()[i];
     }
     for (int i = 0; i < 3; i++)
-        m_foliageDistanceScale[i] = project->getFoliageDistanceScale()[i];
-    m_textureSettings = project->getTextureSettings();
+        m_foliageDistanceScale[i] = project->settings().getFoliageDistanceScale()[i];
+    m_textureSettings = project->settings().getTextureSettings();
     m_modelSettings = project->models().getModelSettings();
-    m_playerLogging = project->getPlayerLogging();
-    m_playerCrash = project->getPlayerCrash();
-    m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->getHtmlUiMsaaSamples());
+    m_playerLogging = project->settings().getPlayerLogging();
+    m_playerCrash = project->settings().getPlayerCrash();
+    m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-        m_shadowTiers[platform] = static_cast<int>(project->getShadowTier(platform));
+        m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        m_terrainTiers[platform] = static_cast<int>(project->getTerrainQualityTier(platform));
+        m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
     }
-    m_shipAllTerrainTiers = project->isShipAllTerrainTiers();
-    m_compressTerrainLayers = project->isCompressTerrainLayers();
-    m_windowModeIndex = findWindowModeIndex(project->getWindowMode());
-    m_windowWidth = (int)project->getWindowWidth();
-    m_windowHeight = (int)project->getWindowHeight();
-    m_windowResizable = project->isWindowResizable();
-    m_windowTitleOriginal = project->getWindowTitle();
+    m_shipAllTerrainTiers = project->settings().isShipAllTerrainTiers();
+    m_compressTerrainLayers = project->settings().isCompressTerrainLayers();
+    m_windowModeIndex = findWindowModeIndex(project->settings().getWindowMode());
+    m_windowWidth = (int)project->settings().getWindowWidth();
+    m_windowHeight = (int)project->settings().getWindowHeight();
+    m_windowResizable = project->settings().isWindowResizable();
+    m_windowTitleOriginal = project->settings().getWindowTitle();
     snprintf(m_windowTitleBuffer, sizeof(m_windowTitleBuffer), "%s", m_windowTitleOriginal.c_str());
-    m_windowIcon = project->getWindowIcon();
-    m_assetsDir = project->getAssetsDir();
-    m_luaDir = project->getLuaDir();
-    m_scriptDirs = project->getScriptDirs();
-    m_cxxStandardIndex = findCxxStandardIndex(project->getCxxStandard());
-    m_physics2DEnabled = project->isPhysics2DEnabled();
-    m_spriteAtlasMode = project->getSpriteAtlasMode();
-    m_physics3DEnabled = project->isPhysics3DEnabled();
-    m_inputActionsAsset = project->getInputActionsAsset();
-    m_inputDeadzone = project->getInputDeadzone();
-    m_simulateTouchFromMouse = project->isSimulateTouchFromMouse();
-    m_fixedTimestep = project->getFixedTimestep();
-    m_maximumDeltaTime = project->getMaximumDeltaTime();
-    m_smoothStartFrames = project->getSmoothStartFrames();
-    m_gamepadCursor = project->getGamepadCursorSettings();
+    m_windowIcon = project->settings().getWindowIcon();
+    m_assetsDir = project->settings().getAssetsDir();
+    m_luaDir = project->settings().getLuaDir();
+    m_scriptDirs = project->settings().getScriptDirs();
+    m_cxxStandardIndex = findCxxStandardIndex(project->settings().getCxxStandard());
+    m_physics2DEnabled = project->settings().isPhysics2DEnabled();
+    m_spriteAtlasMode = project->settings().getSpriteAtlasMode();
+    m_physics3DEnabled = project->settings().isPhysics3DEnabled();
+    m_inputActionsAsset = project->settings().getInputActionsAsset();
+    m_inputDeadzone = project->settings().getInputDeadzone();
+    m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
+    m_fixedTimestep = project->settings().getFixedTimestep();
+    m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
+    m_smoothStartFrames = project->settings().getSmoothStartFrames();
+    m_gamepadCursor = project->settings().getGamepadCursorSettings();
     snprintf(m_gamepadCursorGraphic, sizeof(m_gamepadCursorGraphic), "%s", m_gamepadCursor.graphic.c_str());
     m_inputStatus.clear();
     m_inputActionsFiles.clear();
@@ -1210,34 +1211,34 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
         }
         std::sort(m_inputActionsFiles.begin(), m_inputActionsFiles.end());
     }
-    m_defaultPalette = FileUtils::pathToGenericUtf8(project->getDefaultPalette());
-    m_pixelArt = project->getPixelArtSettings();
-    m_defaultFilterIndex = project->getDefaultFilterMode() == TextureFilterMode::Point ? 1 : 0;
+    m_defaultPalette = FileUtils::pathToGenericUtf8(project->settings().getDefaultPalette());
+    m_pixelArt = project->settings().getPixelArtSettings();
+    m_defaultFilterIndex = project->settings().getDefaultFilterMode() == TextureFilterMode::Point ? 1 : 0;
     m_paletteFiles.clear();
     for (const pixelart::ProjectPalette& entry : pixelart::listProjectPalettes(*project))
         m_paletteFiles.push_back({entry.path, entry.palette.name});
-    m_physics3DWorld = project->getPhysics3DWorldSettings();
-    m_physicsQueries = project->getPhysicsQuerySettings();
-    m_physics2DNewScenes = project->getPhysics2DNewSceneSettings();
-    m_particleWorldBudget = (int)project->getParticleWorldBudget();
-    m_maxDecals = (int)project->getMaxDecals();
-    m_particleQa = project->getParticleQaSettings();
-    m_procMatQa = project->getProcMatQaSettings();
-    m_vfxQa = project->getVfxQaSettings();
-    m_vfxReduceFlashing = project->getVfxReduceFlashing();
+    m_physics3DWorld = project->settings().getPhysics3DWorldSettings();
+    m_physicsQueries = project->settings().getPhysicsQuerySettings();
+    m_physics2DNewScenes = project->settings().getPhysics2DNewSceneSettings();
+    m_particleWorldBudget = (int)project->settings().getParticleWorldBudget();
+    m_maxDecals = (int)project->settings().getMaxDecals();
+    m_particleQa = project->settings().getParticleQaSettings();
+    m_procMatQa = project->settings().getProcMatQaSettings();
+    m_vfxQa = project->settings().getVfxQaSettings();
+    m_vfxReduceFlashing = project->settings().getVfxReduceFlashing();
     m_runtimeShadersEnabled = project->isRuntimeShadersEnabled();
-    m_dynamicBatching = project->isDynamicBatching();
-    m_mobilePbrTierIndex = findMobilePbrTierIndex(project->getMobilePbrTier());
-    m_lightModeIndex = static_cast<int>(project->getLightMode());
+    m_dynamicBatching = project->settings().isDynamicBatching();
+    m_mobilePbrTierIndex = findMobilePbrTierIndex(project->settings().getMobilePbrTier());
+    m_lightModeIndex = static_cast<int>(project->settings().getLightMode());
 
-    const PresentationSettings& presentation = project->getPresentationSettings();
+    const PresentationSettings& presentation = project->settings().getPresentationSettings();
     m_defaultOrientationIndex = findDefaultOrientationIndex(presentation.defaultOrientation);
     m_allowedOrientations = presentation.allowedOrientations;
     m_keepScreenOn = presentation.keepScreenOn;
     m_pauseOnFocusLoss = presentation.pauseOnFocusLoss;
     m_targetFrameRate = presentation.targetFrameRate;
 
-    const ApplicationSettings& application = project->getApplicationSettings();
+    const ApplicationSettings& application = project->settings().getApplicationSettings();
     snprintf(m_applicationNameBuffer, sizeof(m_applicationNameBuffer), "%s", application.name.c_str());
     snprintf(m_applicationIdentifierBuffer, sizeof(m_applicationIdentifierBuffer), "%s", application.identifier.c_str());
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
@@ -1245,7 +1246,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_allowInsecureHttp = application.allowInsecureHttp;
     snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
-    const WebProjectSettings& web = project->getWebProjectSettings();
+    const WebProjectSettings& web = project->settings().getWebProjectSettings();
     snprintf(m_webApplicationNameBuffer, sizeof(m_webApplicationNameBuffer), "%s", web.applicationName.c_str());
     m_webFavicon = web.favicon;
     m_webCustomHtmlShell = web.customHtmlShell;
@@ -1254,18 +1255,18 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webHideEmscriptenUI = web.hideEmscriptenUI;
     m_webViewportFitCover = web.viewportFitCover;
 
-    const LinuxProjectSettings& linuxSettings = project->getLinuxProjectSettings();
+    const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
     snprintf(m_linuxCommentBuffer, sizeof(m_linuxCommentBuffer), "%s", linuxSettings.comment.c_str());
     snprintf(m_linuxCategoriesBuffer, sizeof(m_linuxCategoriesBuffer), "%s", linuxSettings.categories.c_str());
 
-    const WindowsProjectSettings& windows = project->getWindowsProjectSettings();
+    const WindowsProjectSettings& windows = project->settings().getWindowsProjectSettings();
     snprintf(m_windowsProductNameBuffer, sizeof(m_windowsProductNameBuffer), "%s", windows.productName.c_str());
     snprintf(m_windowsCompanyNameBuffer, sizeof(m_windowsCompanyNameBuffer), "%s", windows.companyName.c_str());
     snprintf(m_windowsFileVersionBuffer, sizeof(m_windowsFileVersionBuffer), "%s", windows.fileVersion.c_str());
     snprintf(m_windowsProductVersionBuffer, sizeof(m_windowsProductVersionBuffer), "%s", windows.productVersion.c_str());
 
-    const MacOSProjectSettings& macOS = project->getMacOSProjectSettings();
+    const MacOSProjectSettings& macOS = project->settings().getMacOSProjectSettings();
     snprintf(m_macOSApplicationNameBuffer, sizeof(m_macOSApplicationNameBuffer), "%s", macOS.applicationName.c_str());
     snprintf(m_macOSBundleIdentifierBuffer, sizeof(m_macOSBundleIdentifierBuffer), "%s", macOS.bundleIdentifier.c_str());
     snprintf(m_macOSVersionNameBuffer, sizeof(m_macOSVersionNameBuffer), "%s", macOS.versionName.c_str());
@@ -1273,20 +1274,20 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_macOSIcon = macOS.icon;
     m_macOSHighDpi = macOS.highDpi;
 
-    const IOSProjectSettings& ios = project->getIOSProjectSettings();
+    const IOSProjectSettings& ios = project->settings().getIOSProjectSettings();
     snprintf(m_iosApplicationNameBuffer, sizeof(m_iosApplicationNameBuffer), "%s", ios.applicationName.c_str());
     snprintf(m_iosBundleIdentifierBuffer, sizeof(m_iosBundleIdentifierBuffer), "%s", ios.bundleIdentifier.c_str());
     snprintf(m_iosVersionNameBuffer, sizeof(m_iosVersionNameBuffer), "%s", ios.versionName.c_str());
     snprintf(m_iosBuildNumberBuffer, sizeof(m_iosBuildNumberBuffer), "%s", ios.buildNumber.c_str());
     m_iosIcon = ios.icon;
-    m_applePrivacy = m_project->getApplePrivacy();
+    m_applePrivacy = m_project->settings().getApplePrivacy();
     m_iosHideStatusBar = ios.hideStatusBar;
     m_iosHideHomeIndicator = ios.hideHomeIndicator;
     m_iosSupportsHighRefreshRate = ios.supportsHighRefreshRate;
     snprintf(m_iosTeamIdBuffer, sizeof(m_iosTeamIdBuffer), "%s", ios.teamId.c_str());
     m_iosExportMethodIndex = indexOfName(iosExportMethods, ios.exportMethod);
 
-    const AndroidProjectSettings& android = project->getAndroidProjectSettings();
+    const AndroidProjectSettings& android = project->settings().getAndroidProjectSettings();
     snprintf(m_androidApplicationNameBuffer, sizeof(m_androidApplicationNameBuffer), "%s", android.applicationName.c_str());
     snprintf(m_androidPackageNameBuffer, sizeof(m_androidPackageNameBuffer), "%s", android.packageName.c_str());
     snprintf(m_androidVersionNameBuffer, sizeof(m_androidVersionNameBuffer), "%s", android.versionName.c_str());
@@ -1326,48 +1327,48 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
         }
     }
 
-    m_loadingSettings = project->getLoadingSettings();
-    m_threading = project->getThreadingSettings();
+    m_loadingSettings = project->settings().getLoadingSettings();
+    m_threading = project->settings().getThreadingSettings();
     m_shaderCreation = project->getShaderCreationSettings();
-    m_saveGame = project->getSaveGameSettings();
-    m_htmlUiRender = project->getHtmlUiRenderSettings();
-    m_drawSubmission = project->getDrawSubmissionSettings();
-    m_transitions = project->getTransitionDefaults();
+    m_saveGame = project->settings().getSaveGameSettings();
+    m_htmlUiRender = project->settings().getHtmlUiRenderSettings();
+    m_drawSubmission = project->settings().getDrawSubmissionSettings();
+    m_transitions = project->settings().getTransitionDefaults();
     snprintf(m_transitionRampBuffer, sizeof(m_transitionRampBuffer), "%s", m_transitions.ramp.c_str());
-    m_deviceSettings = project->getDeviceSettings();
-    m_navigation = project->getNavigationSettings();
-    m_titleArt = project->getTitleArtSettings();
-    m_localization = project->getLocalizationSettings();
-    m_dialogue = project->getDialogueSettings();
+    m_deviceSettings = project->settings().getDeviceSettings();
+    m_navigation = project->settings().getNavigationSettings();
+    m_titleArt = project->settings().getTitleArtSettings();
+    m_localization = project->settings().getLocalizationSettings();
+    m_dialogue = project->settings().getDialogueSettings();
     m_localizationInput[0] = '\0';
-    m_audioSettings = project->getAudioSettings();
+    m_audioSettings = project->settings().getAudioSettings();
     snprintf(m_audioMixerBuffer, sizeof(m_audioMixerBuffer), "%s", m_audioSettings.mixer.c_str());
     snprintf(m_audioDefaultGroupBuffer, sizeof(m_audioDefaultGroupBuffer), "%s", m_audioSettings.defaultOutputGroup.c_str());
     snprintf(m_audioMusicGroupBuffer, sizeof(m_audioMusicGroupBuffer), "%s", m_audioSettings.musicGroup.c_str());
-    m_debugSettings = project->getDebugSettings();
+    m_debugSettings = project->settings().getDebugSettings();
 
-    m_packNativeResources = project->shouldPackNativeResources();
-    m_versionControlMetadata = project->hasVersionControlMetadata();
-    m_buildMethodIndex = indexOfName(buildMethodNames, project->getBuildMethod());
-    m_packContent = project->isPackContent();
-    m_stripEngineCode = project->isStripEngineCode();
-    for (size_t f = 0; f < kModelFamilyCount; f++) m_downloadBudgetMB[f] = project->getDownloadBudgetMB((ModelFamily)f);
-    m_assetStripping = project->getAssetStripping();
+    m_packNativeResources = project->settings().shouldPackNativeResources();
+    m_versionControlMetadata = project->settings().hasVersionControlMetadata();
+    m_buildMethodIndex = indexOfName(buildMethodNames, project->settings().getBuildMethod());
+    m_packContent = project->settings().isPackContent();
+    m_stripEngineCode = project->settings().isStripEngineCode();
+    for (size_t f = 0; f < kModelFamilyCount; f++) m_downloadBudgetMB[f] = project->settings().getDownloadBudgetMB((ModelFamily)f);
+    m_assetStripping = project->settings().getAssetStripping();
     m_alwaysIncludeInput[0] = '\0';
     m_excludeInput[0] = '\0';
-    m_excludedFolders = project->getExcludedFolders();
+    m_excludedFolders = project->settings().getExcludedFolders();
     m_excludedFolderInput[0] = '\0';
-    m_vcs = project->getVcsProjectSettings();
+    m_vcs = project->settings().getVcsProjectSettings();
 
-    m_tags = project->getTags();
-    m_layerNames = project->getLayerNames();
+    m_tags = project->settings().getTags();
+    m_layerNames = project->settings().getLayerNames();
     m_layerNames.resize(MAX_LAYERS);
     m_newTagBuffer[0] = '\0';
 
-    m_layerCollision3D = project->getLayerCollisionMatrix3D();
-    m_layerCollision2D = project->getLayerCollisionMatrix2D();
+    m_layerCollision3D = project->settings().getLayerCollisionMatrix3D();
+    m_layerCollision2D = project->settings().getLayerCollisionMatrix2D();
 
-    const AndroidProjectSettings& nativeAndroid = project->getAndroidProjectSettings();
+    const AndroidProjectSettings& nativeAndroid = project->settings().getAndroidProjectSettings();
     m_gradleDependencies = nativeAndroid.gradleDependencies;
     m_gradleRepositories = nativeAndroid.gradleRepositories;
     m_gradleProperties = nativeAndroid.gradleProperties;
@@ -1375,7 +1376,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_extraPermissions = nativeAndroid.extraPermissions;
     m_manifestXml = nativeAndroid.manifestXml;
     m_manifestApplicationXml = nativeAndroid.manifestApplicationXml;
-    const IOSProjectSettings& nativeIOS = project->getIOSProjectSettings();
+    const IOSProjectSettings& nativeIOS = project->settings().getIOSProjectSettings();
     m_iosPlistEntries.assign(nativeIOS.plistEntries.begin(), nativeIOS.plistEntries.end());
     m_iosPlistXml = nativeIOS.plistXml;
     m_iosFrameworks = nativeIOS.frameworks;
@@ -1383,10 +1384,10 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_iosSwiftPackages = nativeIOS.swiftPackages;
     m_iosEntitlementsXml = nativeIOS.entitlementsXml;
     m_iosDeploymentTarget = nativeIOS.deploymentTarget;
-    const MacOSProjectSettings& nativeMacOS = project->getMacOSProjectSettings();
+    const MacOSProjectSettings& nativeMacOS = project->settings().getMacOSProjectSettings();
     m_macosPlistEntries.assign(nativeMacOS.plistEntries.begin(), nativeMacOS.plistEntries.end());
     m_macosFrameworks = nativeMacOS.frameworks;
-    m_webScriptUrls = project->getWebProjectSettings().scriptUrls;
+    m_webScriptUrls = project->settings().getWebProjectSettings().scriptUrls;
     m_nativeSummary.clear();
 
     loadInputManagerActions();
@@ -1475,7 +1476,7 @@ void ProjectSettingsWindow::drawSettings() {
     ImGui::SetCursorPos(ImVec2(std::max(style.WindowPadding.x, ImGui::GetWindowContentRegionMax().x - buttonsWidth), footerY));
     ImGui::BeginDisabled(!canSave);
     if (EditorModal::button("OK", "ok", ImVec2(buttonWidth, 0))) {
-        if (m_assetsDir != m_project->getAssetsDir() || m_luaDir != m_project->getLuaDir()) {
+        if (m_assetsDir != m_project->settings().getAssetsDir() || m_luaDir != m_project->settings().getLuaDir()) {
             m_rootsPlan = m_project->planAssetRootChange(m_assetsDir, m_luaDir, false);
             m_rootsConfirmRequested = true;
         } else if (applySettings()) {
@@ -1753,28 +1754,28 @@ void ProjectSettingsWindow::drawPlayerSettings() {
         if (settingsFoldout("Resolution and Presentation", ImGuiTreeNodeFlags_DefaultOpen) && beginSettingsTable("##PlayerResolutionTable")) {
             if (settingsui::beginRow("player.window_mode")) {
                 drawComboSetting("Fullscreen Mode", "##WindowMode", windowModeNames, windowModeCount, m_windowModeIndex,
-                    findWindowModeIndex(Project::defaultWindowMode),
+                    findWindowModeIndex(ProjectSettings::defaultWindowMode),
                     "Initial window state of desktop builds. Web and mobile ignore window settings.");
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)Project::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)Project::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
             }
 
             if (settingsui::beginRow("player.window_resizable")) {
-                if (projectBeginSettingsRow("Resizable Window", m_windowResizable != Project::defaultWindowResizable)) {
-                    m_windowResizable = Project::defaultWindowResizable;
+                if (projectBeginSettingsRow("Resizable Window", m_windowResizable != ProjectSettings::defaultWindowResizable)) {
+                    m_windowResizable = ProjectSettings::defaultWindowResizable;
                 }
                 ImGui::Checkbox("##WindowResizable", &m_windowResizable);
                 endSettingsRow("Applies to desktop builds. Exported Windows and macOS builds are always resizable.");
             }
 
             if (settingsui::beginRow("player.window_title")) {
-                if (projectBeginSettingsRow("Window Title", strcmp(m_windowTitleBuffer, Project::defaultWindowTitle) != 0)) {
-                    snprintf(m_windowTitleBuffer, sizeof(m_windowTitleBuffer), "%s", Project::defaultWindowTitle);
+                if (projectBeginSettingsRow("Window Title", strcmp(m_windowTitleBuffer, ProjectSettings::defaultWindowTitle) != 0)) {
+                    snprintf(m_windowTitleBuffer, sizeof(m_windowTitleBuffer), "%s", ProjectSettings::defaultWindowTitle);
                 }
                 std::string titleHint = m_project->getName().empty() ? "JasperEngine" : m_project->getName();
                 ImGui::SetNextItemWidth(-1);
@@ -2081,9 +2082,9 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             // Target Platforms: applied at once, each change one undo step of the project (Build Settings'
             // Target column edits the same set)
             if (settingsui::beginRow("player.target_platforms")) {
-                const uint8_t targets = m_project->getTargetPlatforms();
-                if (projectBeginSettingsRow("Target Platforms", targets != Project::allTargetPlatforms, "Target every platform")) {
-                    setTargetPlatformsUndoable(m_project, Project::allTargetPlatforms);
+                const uint8_t targets = m_project->settings().getTargetPlatforms();
+                if (projectBeginSettingsRow("Target Platforms", targets != ProjectSettings::allTargetPlatforms, "Target every platform")) {
+                    setTargetPlatformsUndoable(m_project, ProjectSettings::allTargetPlatforms);
                 }
                 const ImGuiStyle& style = ImGui::GetStyle();
                 const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x - helpMarkerWidth();
@@ -2096,7 +2097,7 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                     // one line while it fits, wrapped in a narrow window
                     if (!first && ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
                     first = false;
-                    const uint8_t bit = Project::targetPlatformBit(platform);
+                    const uint8_t bit = ProjectSettings::targetPlatformBit(platform);
                     bool on = (targets & bit) != 0;
                     const bool last = targets == bit;
                     ImGui::BeginDisabled(last);
@@ -2119,8 +2120,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 settingsui::registryRow("player.include_tests", ctx, m_rowEdits, false);
             }
             if (settingsui::beginRow("player.pack_native_resources")) {
-                if (projectBeginSettingsRow("Native Resource Pack", m_packNativeResources != Project::defaultPackNativeResources)) {
-                    m_packNativeResources = Project::defaultPackNativeResources;
+                if (projectBeginSettingsRow("Native Resource Pack", m_packNativeResources != ProjectSettings::defaultPackNativeResources)) {
+                    m_packNativeResources = ProjectSettings::defaultPackNativeResources;
                 }
                 ImGui::Checkbox("##PackNativeResources", &m_packNativeResources);
                 endSettingsRow("Experimental. Packs exported assets and Lua files into resources.pak for Desktop and Android source exports. "
@@ -2139,7 +2140,7 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 static const char* const engineLibraryNames[] = {"auto", "prebuilt", "local"};
                 int engineLibraryIndex = 0;
                 for (int i = 0; i < 3; i++)
-                    if (m_project->getEngineLibrary() == engineLibraryNames[i]) engineLibraryIndex = i;
+                    if (m_project->settings().getEngineLibrary() == engineLibraryNames[i]) engineLibraryIndex = i;
                 if (projectBeginSettingsRow("Engine Library", engineLibraryIndex != 0)) engineLibraryIndex = -1;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 int picked = std::max(engineLibraryIndex, 0);
@@ -2178,7 +2179,7 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
             if (settingsui::beginRow("player.size_budget_action")) {
                 projectBeginSettingsRow("When Over Budget");
-                int action = m_project->isSizeBudgetFail() ? 1 : 0;
+                int action = m_project->settings().isSizeBudgetFail() ? 1 : 0;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 if (ImGui::Combo("##SizeBudgetAction", &action, "Warn\0Fail Build\0"))
                     applySizeBudgetValue(m_project, "player.size_budget_action", action == 1 ? "fail" : "warn", "Set When Over Budget");
@@ -2262,22 +2263,22 @@ void ProjectSettingsWindow::drawAssetStrippingSettings() {
              "window's context menu.");
     // content-bundles R50, R55, R58, R64: each change is one step of the project history
     if (settingsui::beginRow("player.protect_content")) {
-        bool protect = m_project->isProtectContent();
+        bool protect = m_project->settings().isProtectContent();
         if (projectBeginSettingsRow("Protect Content", protect)) protect = false;
         ImGui::Checkbox("##ProtectContent", &protect);
-        if (protect != m_project->isProtectContent())
+        if (protect != m_project->settings().isProtectContent())
             applySizeBudgetValue(m_project, "player.protect_content", protect, protect ? "Turn On Protect Content" : "Turn Off Protect Content");
         // R58's text, the one Build Settings shows beside the level (bundle/ContentProtection.h)
         static const std::string protectHelp = std::string(PROTECT_CONTENT_TEXT) + " Development Builds are never protected. A Build Profile can override it.";
         endSettingsRow(protectHelp.c_str());
     }
     if (settingsui::beginRow("player.strip_lua_line_numbers")) {
-        bool strip = m_project->isStripLuaLineNumbers();
+        bool strip = m_project->settings().isStripLuaLineNumbers();
         if (projectBeginSettingsRow("Strip Lua Line Numbers", strip)) strip = false;
-        ImGui::BeginDisabled(!m_project->isProtectContent());
+        ImGui::BeginDisabled(!m_project->settings().isProtectContent());
         ImGui::Checkbox("##StripLuaLineNumbers", &strip);
         ImGui::EndDisabled();
-        if (strip != m_project->isStripLuaLineNumbers())
+        if (strip != m_project->settings().isStripLuaLineNumbers())
             applySizeBudgetValue(m_project, "player.strip_lua_line_numbers", strip,
                                  strip ? "Turn On Strip Lua Line Numbers" : "Turn Off Strip Lua Line Numbers");
         endSettingsRow("With Protect Content, the Lua bytecode keeps no line numbers either: errors and crash reports no longer "
@@ -2292,7 +2293,7 @@ void ProjectSettingsWindow::drawBundleSettings() {
     if (settingsui::beginRow("player.bundles.apply_updates")) {
         static const char* applyNames[] = {"next_start", "when_mounted"};
         static const char* applyLabels[] = {"At Next Start", "When Mounted"};
-        const int current = m_project->getBundleApplyUpdates() == "when_mounted" ? 1 : 0;
+        const int current = m_project->settings().getBundleApplyUpdates() == "when_mounted" ? 1 : 0;
         int picked = current;
         if (projectBeginSettingsRow("Apply Updates", current != 0)) picked = 0;
         ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -2389,23 +2390,23 @@ void ProjectSettingsWindow::drawPresentationSettings() {
 void ProjectSettingsWindow::drawGraphicsSettings() {
     projectDrawSettingsPanel("##GraphicsSettingsPanel", [this]() {
         if (settingsui::beginRow("graphics.canvas_width")) {
-            drawIntSetting("Canvas Width", "##CanvasWidth", m_canvasWidth, (int)Project::defaultCanvasWidth);
+            drawIntSetting("Canvas Width", "##CanvasWidth", m_canvasWidth, (int)ProjectSettings::defaultCanvasWidth);
         }
         if (settingsui::beginRow("graphics.canvas_height")) {
-            drawIntSetting("Canvas Height", "##CanvasHeight", m_canvasHeight, (int)Project::defaultCanvasHeight);
+            drawIntSetting("Canvas Height", "##CanvasHeight", m_canvasHeight, (int)ProjectSettings::defaultCanvasHeight);
         }
 
         if (settingsui::beginRow("graphics.scaling_mode")) {
-            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(Project::defaultScalingMode));
+            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode));
             ImGui::Spacing();
             drawScalingPreview(scalingModeValues[m_scalingModeIndex], m_canvasWidth, m_canvasHeight);
         }
 
         if (settingsui::beginRow("graphics.pixels_per_unit")) {
-            drawIntSetting("Pixels Per Unit", "##PixelsPerUnit", m_pixelsPerUnit, Project::defaultPixelsPerUnit, Project::minPixelsPerUnit,
+            drawIntSetting("Pixels Per Unit", "##PixelsPerUnit", m_pixelsPerUnit, ProjectSettings::defaultPixelsPerUnit, ProjectSettings::minPixelsPerUnit,
                            "Texels per world unit of sprites and tilemaps whose own Pixels Per Unit is 0 (1: a world unit is a pixel). "
                            "1 to 256.");
-            m_pixelsPerUnit = std::min(m_pixelsPerUnit, Project::maxPixelsPerUnit);
+            m_pixelsPerUnit = std::min(m_pixelsPerUnit, ProjectSettings::maxPixelsPerUnit);
         }
 
         // S42 R3: what runtime-made textures and new references start with
@@ -2417,7 +2418,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         }
 
         if (settingsui::beginRow("graphics.texture_strategy")) {
-            drawComboSetting("Texture Strategy", "##TextureStrategy", textureStrategyNames, textureStrategyCount, m_textureStrategyIndex, findTextureStrategyIndex(Project::defaultTextureStrategy),
+            drawComboSetting("Texture Strategy", "##TextureStrategy", textureStrategyNames, textureStrategyCount, m_textureStrategyIndex, findTextureStrategyIndex(ProjectSettings::defaultTextureStrategy),
                 "Only very old GPUs need power-of-two textures. Resize blurs the edges of atlas tiles. The editor applies a change when the project is reopened.");
         }
 
@@ -2444,11 +2445,11 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             if (settingsui::beginRow("graphics.bitmap_text_cache_mib")) {
                 drawIntSetting("Bitmap Text Cache (MiB)", "##BitmapTextCacheMiB", m_bitmapTextCacheMiB, 0, 0,
                                "Memory for pixel-font outlines and shadows. 0: 2 MiB on Android, iOS and HTML5, 8 MiB on desktop.");
-                m_bitmapTextCacheMiB = std::min(m_bitmapTextCacheMiB, Project::maxBitmapTextCacheMiB);
+                m_bitmapTextCacheMiB = std::min(m_bitmapTextCacheMiB, ProjectSettings::maxBitmapTextCacheMiB);
             }
 
             if (settingsui::beginRow("graphics.html_ui_msaa_samples")) {
-                drawComboSetting("HTML UI MSAA", "##HtmlUiMsaa", htmlUiMsaaNames, htmlUiMsaaCount, m_htmlUiMsaaIndex, findHtmlUiMsaaIndex(Project::defaultHtmlUiMsaaSamples),
+                drawComboSetting("HTML UI MSAA", "##HtmlUiMsaa", htmlUiMsaaNames, htmlUiMsaaCount, m_htmlUiMsaaIndex, findHtmlUiMsaaIndex(ProjectSettings::defaultHtmlUiMsaaSamples),
                     "Multisampling of the HTML/CSS UI documents: smoother rounded corners, thin borders and rotated edges. "
                     "Auto: 1 sample on phones and the web, 4 on desktop. A scene's Anti-aliasing (MSAA) replaces it for its documents. "
                     "Devices without MSAA draw them without it.");
@@ -2463,7 +2464,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     ImGui::SetNextItemWidth(-helpMarkerWidth());
                     ImGui::InputInt("##HtmlUiGlyphAtlas", &m_htmlUiRender.glyphAtlasMiB);
                     if (m_htmlUiRender.glyphAtlasMiB != 0)
-                        m_htmlUiRender.glyphAtlasMiB = std::clamp(m_htmlUiRender.glyphAtlasMiB, Project::minHtmlUiGlyphAtlasMiB, Project::maxHtmlUiGlyphAtlasMiB);
+                        m_htmlUiRender.glyphAtlasMiB = std::clamp(m_htmlUiRender.glyphAtlasMiB, ProjectSettings::minHtmlUiGlyphAtlasMiB, ProjectSettings::maxHtmlUiGlyphAtlasMiB);
                     endSettingsRow("GPU memory of the HTML UI's glyph atlas: two thirds bitmap glyphs, one third distance-field glyphs. "
                                    "0 is the platform's default (24 MiB on desktop, 12 on Android, iOS and the web). When text needs "
                                    "more, pages not drawn lately are cleared and their glyphs made again.");
@@ -2474,7 +2475,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     }
                     ImGui::SetNextItemWidth(-helpMarkerWidth());
                     ImGui::InputInt("##HtmlUiImageCache", &m_htmlUiRender.imageCacheMiB);
-                    m_htmlUiRender.imageCacheMiB = std::clamp(m_htmlUiRender.imageCacheMiB, -1, Project::maxHtmlUiImageCacheMiB);
+                    m_htmlUiRender.imageCacheMiB = std::clamp(m_htmlUiRender.imageCacheMiB, -1, ProjectSettings::maxHtmlUiImageCacheMiB);
                     endSettingsRow("GPU memory of HTML UI images kept after no document draws them, so the next scene that shows "
                                    "them neither decodes nor uploads them. -1 is the platform's default (64 MiB on desktop, 32 on "
                                    "Android, iOS and the web); 0 keeps none.");
@@ -2500,13 +2501,13 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
 
         if (settingsSection("Rendering")) {
             if (settingsui::beginRow("graphics.mobile_pbr_tier")) {
-                drawComboSetting("Mobile PBR Tier", "##MobilePbrTier", mobilePbrTierNames, 2, m_mobilePbrTierIndex, findMobilePbrTierIndex(Project::defaultMobilePbrTier),
+                drawComboSetting("Mobile PBR Tier", "##MobilePbrTier", mobilePbrTierNames, 2, m_mobilePbrTierIndex, findMobilePbrTierIndex(ProjectSettings::defaultMobilePbrTier),
                     "Android, iOS and HTML5 exports with Reduced leave out iridescence, anisotropy direction maps and clear coat normal maps "
                     "of the built-in Lit's extended lobes (fewer and lighter shader variants). Desktop exports and the editor draw everything.");
             }
 
             if (settingsui::beginRow("graphics.light_mode")) {
-                drawComboSetting("Light Mode", "##LightMode", lightModeNames, lightModeCount, m_lightModeIndex, static_cast<int>(Project::defaultLightMode),
+                drawComboSetting("Light Mode", "##LightMode", lightModeNames, lightModeCount, m_lightModeIndex, static_cast<int>(ProjectSettings::defaultLightMode),
                     "How lit meshes find their point and spot lights:\n"
                     "- Tiled lights every point and spot light per pixel from screen tiles (Forward+, up to 32 a tile; a per-frame CPU job "
                     "and one data texture)\n"
@@ -2534,8 +2535,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             }
 
             if (settingsui::beginRow("graphics.dynamic_batching")) {
-                if (projectBeginSettingsRow("Dynamic Batching", m_dynamicBatching != Project::defaultDynamicBatching)) {
-                    m_dynamicBatching = Project::defaultDynamicBatching;
+                if (projectBeginSettingsRow("Dynamic Batching", m_dynamicBatching != ProjectSettings::defaultDynamicBatching)) {
+                    m_dynamicBatching = ProjectSettings::defaultDynamicBatching;
                 }
                 ImGui::Checkbox("##DynamicBatching", &m_dynamicBatching);
                 endSettingsRow("Consecutive Sprites, small meshes (64 vertices at most) and UI elements that share a material, textures "
@@ -2668,11 +2669,11 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         // the runtime decals' pool (Decals.spawn, docs/specs/scene-rendering-controls.md R36, R46)
         if (settingsSection("Decals")) {
             if (settingsui::beginRow("decals.max_decals")) {
-                if (projectBeginSettingsRow("Max Decals", m_maxDecals != (int)Project::defaultMaxDecals))
-                    m_maxDecals = (int)Project::defaultMaxDecals;
+                if (projectBeginSettingsRow("Max Decals", m_maxDecals != (int)ProjectSettings::defaultMaxDecals))
+                    m_maxDecals = (int)ProjectSettings::defaultMaxDecals;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
-                ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
-                m_maxDecals = std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
+                ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
+                m_maxDecals = std::clamp(m_maxDecals, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
                                "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
             }
@@ -2730,8 +2731,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         // what a game's Visual Effects start with (VFX R35): an accessibility setting players see the effect of
         if (settingsSection("Visual Effects")) {
             if (settingsui::beginRow("vfx.reduce_flashing")) {
-                if (projectBeginSettingsRow("Reduce Flashing", m_vfxReduceFlashing != Project::defaultVfxReduceFlashing)) {
-                    m_vfxReduceFlashing = Project::defaultVfxReduceFlashing;
+                if (projectBeginSettingsRow("Reduce Flashing", m_vfxReduceFlashing != ProjectSettings::defaultVfxReduceFlashing)) {
+                    m_vfxReduceFlashing = ProjectSettings::defaultVfxReduceFlashing;
                 }
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::SliderFloat("##VfxReduceFlashing", &m_vfxReduceFlashing, 0.0f, 1.0f, "%.2f");
@@ -2771,7 +2772,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             static const char* const platformLabels[] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
             static const int platformOrder[] = {5, 4, 0, 2, 3, 1};   // Windows, Linux, macOS, Web, Android, iOS
             for (int platform : platformOrder) {
-                const std::string key = std::string("graphics.shadow_tier.") + Project::getShadowTierPlatformName(platform);
+                const std::string key = std::string("graphics.shadow_tier.") + ProjectSettings::getShadowTierPlatformName(platform);
                 if (!settingsui::beginRow(key.c_str())) continue;
                 const std::string label = std::string(platformLabels[platform]) + " Shadow Tier";
                 const std::string id = std::string("##ShadowTier") + platformLabels[platform];
@@ -2865,8 +2866,8 @@ void ProjectSettingsWindow::drawShaderCreationSettings() {
 void ProjectSettingsWindow::drawQualitySettings() {
     projectDrawSettingsPanel("##QualitySettingsPanel", [this]() {
         if (settingsui::beginRow("quality.vsync")) {
-            if (projectBeginSettingsRow("VSync", m_vsyncEnabled != Project::defaultVSyncEnabled)) {
-                m_vsyncEnabled = Project::defaultVSyncEnabled;
+            if (projectBeginSettingsRow("VSync", m_vsyncEnabled != ProjectSettings::defaultVSyncEnabled)) {
+                m_vsyncEnabled = ProjectSettings::defaultVSyncEnabled;
             }
             ImGui::Checkbox("##VSync", &m_vsyncEnabled);
             endSettingsRow("Synchronize Play mode and supported desktop builds to the display refresh rate. "
@@ -2887,7 +2888,7 @@ void ProjectSettingsWindow::drawQualitySettings() {
         static const char* const keys[3] = {"quality.atmosphere_quality_desktop", "quality.atmosphere_quality_mobile", "quality.atmosphere_quality_web"};
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(keys[i])) continue;
-            drawComboSetting(rows[i], ids[i], qualityNames, 4, m_atmosphereQuality[i], (int)Project::defaultAtmosphereQuality[i], tooltips[i]);
+            drawComboSetting(rows[i], ids[i], qualityNames, 4, m_atmosphereQuality[i], (int)ProjectSettings::defaultAtmosphereQuality[i], tooltips[i]);
         }
 
         // what foliage scales and caps (docs/mcp/guide/terrain.md); never written to a Terrain
@@ -2898,7 +2899,7 @@ void ProjectSettingsWindow::drawQualitySettings() {
         const char* const qualityTooltip = "Detail density and fade scales, caps on visible details, trees and draws, detail shadows and impostor blending, per platform group.";
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(qualityKeys[i])) continue;
-            drawComboSetting(qualityRows[i], qualityIds[i], foliageNames, 3, m_foliageQuality[i], (int)Project::defaultFoliageQuality[i], qualityTooltip);
+            drawComboSetting(qualityRows[i], qualityIds[i], foliageNames, 3, m_foliageQuality[i], (int)ProjectSettings::defaultFoliageQuality[i], qualityTooltip);
         }
         // the scale of every terrain foliage layer's draw distances (Unity's
         // QualitySettings.terrainDetailDistanceFactor; docs/rendering/instancing.md)
@@ -2910,8 +2911,8 @@ void ProjectSettingsWindow::drawQualitySettings() {
             "0 draws no foliage. Lower it for phones and the web. A script can change it at runtime: Engine.foliageDistanceScale.";
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(foliageKeys[i])) continue;
-            if (projectBeginSettingsRow(foliageRows[i], m_foliageDistanceScale[i] != Project::defaultFoliageDistanceScale[i]))
-                m_foliageDistanceScale[i] = Project::defaultFoliageDistanceScale[i];
+            if (projectBeginSettingsRow(foliageRows[i], m_foliageDistanceScale[i] != ProjectSettings::defaultFoliageDistanceScale[i]))
+                m_foliageDistanceScale[i] = ProjectSettings::defaultFoliageDistanceScale[i];
             ImGui::SetNextItemWidth(-helpMarkerWidth());
             ImGui::DragFloat(foliageIds[i], &m_foliageDistanceScale[i], 0.01f, 0.0f, 10.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
             endSettingsRow(foliageTooltip);
@@ -3531,8 +3532,8 @@ void ProjectSettingsWindow::drawPhysicsSettings() {
     if (beginSettingsPanel("##PhysicsSettingsPanel")) {
         if (beginSettingsTable("##SettingsTable")) {
             if (settingsui::beginRow("physics.enabled")) {
-                if (projectBeginSettingsRow("3D Physics", m_physics3DEnabled != Project::defaultPhysics3DEnabled)) {
-                    m_physics3DEnabled = Project::defaultPhysics3DEnabled;
+                if (projectBeginSettingsRow("3D Physics", m_physics3DEnabled != ProjectSettings::defaultPhysics3DEnabled)) {
+                    m_physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
                 }
                 ImGui::Checkbox("##Physics3D", &m_physics3DEnabled);
                 endSettingsRow("Jolt-based 3D physics. When off, Jolt is left out of exported builds, along with any Rigidbodies and joints the scenes still use. Play always runs with both backends available.");
@@ -3902,8 +3903,8 @@ void ProjectSettingsWindow::drawPhysics2DSettings() {
     if (beginSettingsPanel("##Physics2DSettingsPanel")) {
         if (beginSettingsTable("##SettingsTable")) {
             if (settingsui::beginRow("physics2d.enabled")) {
-                if (projectBeginSettingsRow("2D Physics", m_physics2DEnabled != Project::defaultPhysics2DEnabled)) {
-                    m_physics2DEnabled = Project::defaultPhysics2DEnabled;
+                if (projectBeginSettingsRow("2D Physics", m_physics2DEnabled != ProjectSettings::defaultPhysics2DEnabled)) {
+                    m_physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
                 }
                 ImGui::Checkbox("##Physics2D", &m_physics2DEnabled);
                 endSettingsRow("Box2D-based 2D physics. When off, Box2D is left out of exported builds, along with any Rigidbody 2D and joints the scenes still use. Play always runs with both backends available.");
@@ -4014,8 +4015,8 @@ void ProjectSettingsWindow::drawInputSettings() {
             }
 
             if (settingsui::beginRow("input.deadzone")) {
-                if (projectBeginSettingsRow("Default Deadzone", m_inputDeadzone != Project::defaultInputDeadzone)) {
-                    m_inputDeadzone = Project::defaultInputDeadzone;
+                if (projectBeginSettingsRow("Default Deadzone", m_inputDeadzone != ProjectSettings::defaultInputDeadzone)) {
+                    m_inputDeadzone = ProjectSettings::defaultInputDeadzone;
                 }
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::SliderFloat("##InputDeadzone", &m_inputDeadzone, 0.0f, 0.95f, "%.2f");
@@ -4340,20 +4341,20 @@ void ProjectSettingsWindow::drawTimeSettings() {
     if (beginSettingsPanel("##TimeSettingsPanel")) {
         if (beginSettingsTable("##SettingsTable")) {
             if (settingsui::beginRow("time.fixed_timestep")) {
-                if (projectBeginSettingsRow("Fixed Timestep", m_fixedTimestep != Project::defaultFixedTimestep))
-                    m_fixedTimestep = Project::defaultFixedTimestep;
+                if (projectBeginSettingsRow("Fixed Timestep", m_fixedTimestep != ProjectSettings::defaultFixedTimestep))
+                    m_fixedTimestep = ProjectSettings::defaultFixedTimestep;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::InputDouble("##FixedTimestep", &m_fixedTimestep, 0.001, 0.01, "%.6f s");
-                m_fixedTimestep = std::clamp(m_fixedTimestep, Project::minFixedTimestep, Project::maxFixedTimestep);
+                m_fixedTimestep = std::clamp(m_fixedTimestep, ProjectSettings::minFixedTimestep, ProjectSettings::maxFixedTimestep);
                 endSettingsRow("Seconds per fixed step: onFixedUpdate and physics run at 1 / this rate (Time.fixedDeltaTime; "
                     "default 1/60). A scene's Fixed Timestep (Inspector > Scene > Time) overrides it while it is the main scene.");
             }
             if (settingsui::beginRow("time.maximum_delta_time")) {
-                if (projectBeginSettingsRow("Maximum Allowed Timestep", m_maximumDeltaTime != Project::defaultMaximumDeltaTime))
-                    m_maximumDeltaTime = Project::defaultMaximumDeltaTime;
+                if (projectBeginSettingsRow("Maximum Allowed Timestep", m_maximumDeltaTime != ProjectSettings::defaultMaximumDeltaTime))
+                    m_maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::InputDouble("##MaximumDeltaTime", &m_maximumDeltaTime, 0.01, 0.1, "%.4f s");
-                m_maximumDeltaTime = std::clamp(m_maximumDeltaTime, Project::minFixedTimestep, Project::maxFixedTimestep);
+                m_maximumDeltaTime = std::clamp(m_maximumDeltaTime, ProjectSettings::minFixedTimestep, ProjectSettings::maxFixedTimestep);
                 endSettingsRow("The longest frame the game is given (Time.maximumDeltaTime; default 0.25 s): a hitch is "
                     "clamped, so physics and scripts never take a huge step.");
             }
@@ -4362,7 +4363,7 @@ void ProjectSettingsWindow::drawTimeSettings() {
                     m_smoothStartFrames = 0;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::InputInt("##SmoothStartFrames", &m_smoothStartFrames);
-                m_smoothStartFrames = std::clamp(m_smoothStartFrames, 0, Project::maxSmoothStartFrames);
+                m_smoothStartFrames = std::clamp(m_smoothStartFrames, 0, ProjectSettings::maxSmoothStartFrames);
                 endSettingsRow("Frames after each scene load whose delta is capped at the Fixed Timestep "
                     "(Time.smoothStartFrames; default 0, off): a slow frame then (shaders being made, first draws) is "
                     "slow motion instead of a jump. A load's own time is never game time either way.");
@@ -4390,7 +4391,7 @@ void ProjectSettingsWindow::drawUISettings() {
                     const std::string selected = FileDialogs::openFileDialog(m_project->getAssetsPath().string(), FILE_DIALOG_FONT, false);
                     if (!selected.empty()) {
                         std::string path, error;
-                        if (m_project->normalizeUIDefaultFont(selected, path, error)) m_uiDefaultFont = path;
+                        if (m_project->settings().normalizeUIDefaultFont(selected, path, error)) m_uiDefaultFont = path;
                         else Out::error("Default Font: %s", error.c_str());
                     }
                 }
@@ -4669,10 +4670,10 @@ void ProjectSettingsWindow::drawPixelArtSettings() {
                 m_pixelArt.upscaleMode = (PixelUpscaleMode)index;
             }
             if (settingsui::beginRow("graphics.pixels_per_unit")) {
-                drawIntSetting("Pixels Per Unit", "##PixelArtPPU", m_pixelsPerUnit, Project::defaultPixelsPerUnit, Project::minPixelsPerUnit,
+                drawIntSetting("Pixels Per Unit", "##PixelArtPPU", m_pixelsPerUnit, ProjectSettings::defaultPixelsPerUnit, ProjectSettings::minPixelsPerUnit,
                                "Graphics > Pixels Per Unit: texels per world unit of the sprites and tilemaps that take the project's. "
                                "Keep 1 unless the game uses tile units.");
-                m_pixelsPerUnit = std::min(m_pixelsPerUnit, Project::maxPixelsPerUnit);
+                m_pixelsPerUnit = std::min(m_pixelsPerUnit, ProjectSettings::maxPixelsPerUnit);
             }
             if (settingsui::beginRow("graphics.default_filter_mode")) {
                 static const char* const filterNames[] = {"Bilinear", "Point (no filter)"};
@@ -4896,7 +4897,7 @@ void ProjectSettingsWindow::drawScriptingSettings() {
         if (settingsui::beginRow("scripting.lua_dir")) {
             drawDirectorySetting(
                 m_project, "Lua Directory", nullptr, "##LuaPath", "Browse##lua",
-                m_luaDir, fs::path(Project::defaultLuaDir), true
+                m_luaDir, fs::path(ProjectSettings::defaultLuaDir), true
             );
         }
         if (settingsui::beginRow("scripting.script_dirs")) {
@@ -4905,7 +4906,7 @@ void ProjectSettingsWindow::drawScriptingSettings() {
 
         if (settingsui::beginRow("scripting.cxx_standard")) {
             drawComboSetting("C++ Standard", "##CxxStandard", cxxStandardNames(), cxxStandardCount, m_cxxStandardIndex,
-                findCxxStandardIndex(Project::defaultCxxStandard),
+                findCxxStandardIndex(ProjectSettings::defaultCxxStandard),
                 "Language standard for C++ scripts in Play and exported games. Saved with the project. "
                 "Exports also compile the engine with this standard. "
                 "Choose a compatible compiler in Preferences > External Tools: GCC " JASPERENGINE_CXX_FLOOR_GNU
@@ -4917,10 +4918,10 @@ void ProjectSettingsWindow::drawScriptingSettings() {
         // applied at once, one undo step of the project (it decides what the next refresh writes)
         if (settingsui::beginRow("scripting.changed_property_defaults")) {
             static const char* const modes[] = {"Keep Stored Values", "Follow New Default"};
-            const int current = m_project->followsPropertyDefaults() ? 1 : 0;
+            const int current = m_project->settings().followsPropertyDefaults() ? 1 : 0;
             int selected = current;
             drawComboSetting("Changed Property Defaults", "##ChangedPropertyDefaults", modes, 2, selected,
-                Project::newProjectChangedPropertyDefaults == ChangedPropertyDefaults::Keep ? 0 : 1,
+                ProjectSettings::newProjectChangedPropertyDefaults == ChangedPropertyDefaults::Keep ? 0 : 1,
                 "When a script's code changes a property's default: Keep Stored Values leaves every value the scenes "
                 "and prefabs store (as Unity does); Follow New Default moves the values equal to the old default to the "
                 "new one (written with the next save) and lists them in the Console. Projects made before this setting follow.");
@@ -4934,13 +4935,13 @@ void ProjectSettingsWindow::drawScriptingSettings() {
 
         // one undo step of the project; a Play started after it runs with it
         if (settingsui::beginRow("scripting.shared_script_modules")) {
-            bool shared = m_project->isSharedScriptModules();
+            bool shared = m_project->settings().isSharedScriptModules();
             if (projectBeginSettingsRow("Shared Script Modules", shared)) {
                 shared = false;
             }
             ImGui::Checkbox("##SharedScriptModules", &shared);
-            endSettingsRow(Project::sharedScriptModulesText);
-            if (shared != m_project->isSharedScriptModules()) {
+            endSettingsRow(ProjectSettings::sharedScriptModulesText);
+            if (shared != m_project->settings().isSharedScriptModules()) {
                 auto* command = new ProjectSettingsValuesCmd(m_project, {{"scripting.shared_script_modules", shared}},
                                                              "Change Shared Script Modules");
                 command->setNoMerge();
@@ -5339,8 +5340,8 @@ void ProjectSettingsWindow::drawSortingLayersSettings() {
 void ProjectSettingsWindow::drawEditorSettings() {
     projectDrawSettingsPanel("##EditorSettingsPanel", [this]() {
         if (settingsui::beginRow("editor.version_control_files")) {
-            if (projectBeginSettingsRow("Version Control Files", m_versionControlMetadata != Project::defaultVersionControlMetadata)) {
-                m_versionControlMetadata = Project::defaultVersionControlMetadata;
+            if (projectBeginSettingsRow("Version Control Files", m_versionControlMetadata != ProjectSettings::defaultVersionControlMetadata)) {
+                m_versionControlMetadata = ProjectSettings::defaultVersionControlMetadata;
             }
             ImGui::Checkbox("##VersionControlMetadata", &m_versionControlMetadata);
             endSettingsRow("Keep .gitignore and .gitattributes in the project up to date, so the editor's "
@@ -5375,7 +5376,7 @@ void ProjectSettingsWindow::drawEditorSettings() {
         if (settingsui::beginRow("editor.assets_dir")) {
             drawDirectorySetting(
                 m_project, "Assets Directory", nullptr, "##AssetsPath", "Browse##assets",
-                m_assetsDir, fs::path(Project::defaultAssetsDir)
+                m_assetsDir, fs::path(ProjectSettings::defaultAssetsDir)
             );
         }
         // docs/specs/excluded-folders.md: the entries with Remove, and a field that adds one
@@ -5646,7 +5647,7 @@ void ProjectSettingsWindow::drawWindowsSettings() {
         endSettingsRow("Windows executable metadata company name.");
     }
 
-    const std::string inheritedWindowsVersion = Project::toFourPartVersion(inheritedApplicationVersion());
+    const std::string inheritedWindowsVersion = ProjectSettings::toFourPartVersion(inheritedApplicationVersion());
 
     if (settingsui::beginRow("windows.file_version")) {
         drawOverrideSetting("File Version", "##WindowsFileVersion", m_windowsFileVersionBuffer, inheritedWindowsVersion,
@@ -5974,7 +5975,7 @@ void ProjectSettingsWindow::drawAndroidSettings() {
     if (settingsui::beginRow("android.allowed_signing_certificates")) {
         // the digest being typed; added once it is one
         static char certificateInput[96] = "";
-        std::vector<std::string> certificates = m_project->getAndroidProjectSettings().allowedSigningCertificates;
+        std::vector<std::string> certificates = m_project->settings().getAndroidProjectSettings().allowedSigningCertificates;
         if (projectBeginSettingsRow("Allowed Signing Certificates", !certificates.empty())) certificates.clear();
         int remove = -1;
         for (size_t i = 0; i < certificates.size(); i++) {
@@ -5999,7 +6000,7 @@ void ProjectSettingsWindow::drawAndroidSettings() {
             certificateInput[0] = '\0';
         }
         ImGui::EndDisabled();
-        if (certificates != m_project->getAndroidProjectSettings().allowedSigningCertificates)
+        if (certificates != m_project->settings().getAndroidProjectSettings().allowedSigningCertificates)
             applySizeBudgetValue(m_project, "android.allowed_signing_certificates", mcp::Json(certificates), "Change Allowed Signing Certificates");
         endSettingsRow("With Protect Content, an Android build runs only when installed with one of these certificates, so a "
                        "repackaged APK cannot read its content. The keystore the build signs with is added for you. With Play App "
@@ -6415,7 +6416,7 @@ void ProjectSettingsWindow::drawApplePrivacySection(const char* platform) {
         ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.3f, 1.0f), "%s (fix it to save)", problem.c_str());
     }
     if (ImGui::Button(ios ? ICON_FA_EYE " Preview iOS##PrivacyPreview" : ICON_FA_EYE " Preview macOS##PrivacyPreview")) {
-        const ApplePrivacy::Composed composed = ApplePrivacy::compose(m_project->getProjectPath(), problem.empty() ? edited : m_project->getApplePrivacy(),
+        const ApplePrivacy::Composed composed = ApplePrivacy::compose(m_project->getProjectPath(), problem.empty() ? edited : m_project->settings().getApplePrivacy(),
                                                                       platform, trackingUsage);
         m_privacyPreview = ApplePrivacy::toXml(composed.manifest);
         std::string notes;
@@ -6452,7 +6453,7 @@ void ProjectSettingsWindow::drawApplePrivacySection(const char* platform) {
 }
 
 void ProjectSettingsWindow::setNativePluginValue(const std::string& plugin, const std::string& value, const std::string& text) {
-    NativePluginValuesCmd::Values values = m_project->getNativePluginValues();
+    NativePluginValuesCmd::Values values = m_project->settings().getNativePluginValues();
     if (text.empty()) {
         auto it = values.find(plugin);
         if (it != values.end()) {
@@ -6462,7 +6463,7 @@ void ProjectSettingsWindow::setNativePluginValue(const std::string& plugin, cons
     } else {
         values[plugin][value] = text;
     }
-    if (values == m_project->getNativePluginValues()) return;
+    if (values == m_project->settings().getNativePluginValues()) return;
     auto* command = new NativePluginValuesCmd(m_project, values);
     command->setNoMerge();
     m_project->getProjectCommandHistory()->addCommand(command);
@@ -6554,7 +6555,7 @@ void ProjectSettingsWindow::drawNativePluginFolders() {
         drawContributions(NativePluginMerge::PROJECT);
         ImGui::TreePop();
     }
-    const auto& stored = m_project->getNativePluginValues();
+    const auto& stored = m_project->settings().getNativePluginValues();
     for (const NativePluginMerge::Plugin& plugin : merged.plugins) {
         ImGui::PushID(plugin.name.c_str());
         std::string platforms;
@@ -7419,61 +7420,61 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->setName(projectName);
     }
 
-    m_project->setCanvasSize(m_canvasWidth, m_canvasHeight);
-    m_project->setScalingMode(scalingModeValues[m_scalingModeIndex]);
-    m_project->setPixelsPerUnit(m_pixelsPerUnit);
-    m_project->setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
-    if (m_project->getUIDefaultFont() != m_uiDefaultFont)
-        m_project->setUIDefaultFont(m_uiDefaultFont);
-    if (m_project->getUIScale() != m_uiScale)
-        m_project->setUIScale(m_uiScale);
-    m_project->setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
-    m_project->setVSyncEnabled(m_vsyncEnabled);
-    m_project->setAtmosphereQuality({(AtmosphereQuality)m_atmosphereQuality[0], (AtmosphereQuality)m_atmosphereQuality[1],
+    m_project->settings().setCanvasSize(m_canvasWidth, m_canvasHeight);
+    m_project->settings().setScalingMode(scalingModeValues[m_scalingModeIndex]);
+    m_project->settings().setPixelsPerUnit(m_pixelsPerUnit);
+    m_project->settings().setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
+    if (m_project->settings().getUIDefaultFont() != m_uiDefaultFont)
+        m_project->settings().setUIDefaultFont(m_uiDefaultFont);
+    if (m_project->settings().getUIScale() != m_uiScale)
+        m_project->settings().setUIScale(m_uiScale);
+    m_project->settings().setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
+    m_project->settings().setVSyncEnabled(m_vsyncEnabled);
+    m_project->settings().setAtmosphereQuality({(AtmosphereQuality)m_atmosphereQuality[0], (AtmosphereQuality)m_atmosphereQuality[1],
                                      (AtmosphereQuality)m_atmosphereQuality[2]});
     // Apply says what the project wants: an old project stops being uncapped only if a row changed
     const std::array<FoliageQuality, 3> foliageChosen = {(FoliageQuality)m_foliageQuality[0], (FoliageQuality)m_foliageQuality[1], (FoliageQuality)m_foliageQuality[2]};
-    m_project->setFoliageQuality(foliageChosen, m_project->isFoliageQualityDeclared() || foliageChosen != m_project->getFoliageQuality());
-    m_project->setFoliageDistanceScale({m_foliageDistanceScale[0], m_foliageDistanceScale[1], m_foliageDistanceScale[2]});
-    m_project->setTextureSettings(m_textureSettings);
-    m_project->setPlayerLogging(m_playerLogging);
-    m_project->setPlayerCrash(m_playerCrash);
-    m_project->setHtmlUiMsaaSamples(htmlUiMsaaValues[m_htmlUiMsaaIndex]);
+    m_project->settings().setFoliageQuality(foliageChosen, m_project->settings().isFoliageQualityDeclared() || foliageChosen != m_project->settings().getFoliageQuality());
+    m_project->settings().setFoliageDistanceScale({m_foliageDistanceScale[0], m_foliageDistanceScale[1], m_foliageDistanceScale[2]});
+    m_project->settings().setTextureSettings(m_textureSettings);
+    m_project->settings().setPlayerLogging(m_playerLogging);
+    m_project->settings().setPlayerCrash(m_playerCrash);
+    m_project->settings().setHtmlUiMsaaSamples(htmlUiMsaaValues[m_htmlUiMsaaIndex]);
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-        m_project->setShadowTier(platform, static_cast<ShadowTier>(m_shadowTiers[platform]));
+        m_project->settings().setShadowTier(platform, static_cast<ShadowTier>(m_shadowTiers[platform]));
     }
     // an old project writes no key until a tier moves from High (T3 R51)
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         const terraincore::TerrainQuality tier = static_cast<terraincore::TerrainQuality>(m_terrainTiers[platform]);
-        if (tier != m_project->getTerrainQualityTier(platform)) {
-            m_project->setTerrainQualityTier(platform, tier);
-            m_project->setTerrainQualityWritten(true);
+        if (tier != m_project->settings().getTerrainQualityTier(platform)) {
+            m_project->settings().setTerrainQualityTier(platform, tier);
+            m_project->settings().setTerrainQualityWritten(true);
         }
     }
-    m_project->setShipAllTerrainTiers(m_shipAllTerrainTiers);
-    m_project->setCompressTerrainLayers(m_compressTerrainLayers);
-    m_project->setWindowMode(windowModeValues[m_windowModeIndex]);
-    m_project->setWindowSize(m_windowWidth, m_windowHeight);
-    m_project->setWindowResizable(m_windowResizable);
+    m_project->settings().setShipAllTerrainTiers(m_shipAllTerrainTiers);
+    m_project->settings().setCompressTerrainLayers(m_compressTerrainLayers);
+    m_project->settings().setWindowMode(windowModeValues[m_windowModeIndex]);
+    m_project->settings().setWindowSize(m_windowWidth, m_windowHeight);
+    m_project->settings().setWindowResizable(m_windowResizable);
 
     // The edit buffer truncates long titles. Preserve an untouched title that
     // is longer than the buffer instead of writing back the truncated value.
     if (m_windowTitleBuffer != m_windowTitleOriginal.substr(0, sizeof(m_windowTitleBuffer) - 1)) {
-        m_project->setWindowTitle(m_windowTitleBuffer);
+        m_project->settings().setWindowTitle(m_windowTitleBuffer);
     }
-    m_project->setWindowIcon(m_windowIcon);
+    m_project->settings().setWindowIcon(m_windowIcon);
 
-    m_project->getLocalizationSettings() = m_localization;
-    m_project->getDialogueSettings() = m_dialogue;
+    m_project->settings().getLocalizationSettings() = m_localization;
+    m_project->settings().getDialogueSettings() = m_dialogue;
 
-    PresentationSettings& presentation = m_project->getPresentationSettings();
+    PresentationSettings& presentation = m_project->settings().getPresentationSettings();
     presentation.defaultOrientation = defaultOrientationValues[std::clamp(m_defaultOrientationIndex, 0, defaultOrientationCount - 1)];
     presentation.allowedOrientations = m_allowedOrientations ? m_allowedOrientations : PresentationSettings{}.allowedOrientations;
     presentation.keepScreenOn = m_keepScreenOn;
     presentation.pauseOnFocusLoss = m_pauseOnFocusLoss;
     presentation.targetFrameRate = m_targetFrameRate <= 0 ? -1 : std::min(m_targetFrameRate, 1000);
 
-    ApplicationSettings& application = m_project->getApplicationSettings();
+    ApplicationSettings& application = m_project->settings().getApplicationSettings();
     applyTextBuffer(application.name, m_applicationNameBuffer);
     applyTextBuffer(application.identifier, m_applicationIdentifierBuffer);
     if (!isSharedIdentifierValid(application.identifier)) {
@@ -7481,7 +7482,7 @@ bool ProjectSettingsWindow::applySettings() {
     }
     applyTextBuffer(application.version, m_applicationVersionBuffer);
     if (!isAppleVersionValid(application.version)) {
-        application.version = Project::toAppleVersion(application.version);  // trim, do not discard
+        application.version = ProjectSettings::toAppleVersion(application.version);  // trim, do not discard
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
@@ -7497,24 +7498,24 @@ bool ProjectSettingsWindow::applySettings() {
         }
     }
 
-    m_project->setScriptDirs(m_scriptDirs);
+    m_project->settings().setScriptDirs(m_scriptDirs);
     if (m_cxxStandardIndex < 0 || m_cxxStandardIndex >= cxxStandardCount) {
         m_cxxStandardIndex = 0;
     }
-    m_project->setCxxStandard(cxxStandards[m_cxxStandardIndex]);
-    m_project->setPhysics2DEnabled(m_physics2DEnabled);
-    m_project->setSpriteAtlasMode(m_spriteAtlasMode);
-    m_project->setPhysics3DEnabled(m_physics3DEnabled);
-    m_project->setInputActionsAsset(m_inputActionsAsset);
-    m_project->setInputDeadzone(m_inputDeadzone);
-    m_project->setSimulateTouchFromMouse(m_simulateTouchFromMouse);
-    m_project->setFixedTimestep(m_fixedTimestep);
-    m_project->setMaximumDeltaTime(m_maximumDeltaTime);
-    m_project->setSmoothStartFrames(m_smoothStartFrames);
+    m_project->settings().setCxxStandard(cxxStandards[m_cxxStandardIndex]);
+    m_project->settings().setPhysics2DEnabled(m_physics2DEnabled);
+    m_project->settings().setSpriteAtlasMode(m_spriteAtlasMode);
+    m_project->settings().setPhysics3DEnabled(m_physics3DEnabled);
+    m_project->settings().setInputActionsAsset(m_inputActionsAsset);
+    m_project->settings().setInputDeadzone(m_inputDeadzone);
+    m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
+    m_project->settings().setFixedTimestep(m_fixedTimestep);
+    m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
+    m_project->settings().setSmoothStartFrames(m_smoothStartFrames);
     m_gamepadCursor.graphic = m_gamepadCursorGraphic;
-    m_project->setGamepadCursorSettings(m_gamepadCursor);
-    m_project->setPixelArtSettings(m_pixelArt);
-    m_project->setDefaultFilterMode(m_defaultFilterIndex == 1 ? TextureFilterMode::Point : TextureFilterMode::Bilinear);
+    m_project->settings().setGamepadCursorSettings(m_gamepadCursor);
+    m_project->settings().setPixelArtSettings(m_pixelArt);
+    m_project->settings().setDefaultFilterMode(m_defaultFilterIndex == 1 ? TextureFilterMode::Point : TextureFilterMode::Bilinear);
     // a built-in Default Palette is the project's copy of it (S43 R7), made now
     if (m_defaultPalette.rfind(pixelart::kBuiltinPrefix, 0) == 0) {
         pixelart::ResolvedPalette resolved;
@@ -7526,35 +7527,35 @@ bool ProjectSettingsWindow::applySettings() {
             Out::warning("Default Palette: %s", error.c_str());
     }
     if (m_defaultPalette.rfind(pixelart::kBuiltinPrefix, 0) != 0)
-        m_project->setDefaultPalette(FileUtils::pathFromUtf8(m_defaultPalette));
-    m_project->setPhysics3DWorldSettings(m_physics3DWorld);
-    m_project->setParticleWorldBudget((uint32_t)std::clamp(m_particleWorldBudget, 0, (int)Project::maxParticleWorldBudget));
+        m_project->settings().setDefaultPalette(FileUtils::pathFromUtf8(m_defaultPalette));
+    m_project->settings().setPhysics3DWorldSettings(m_physics3DWorld);
+    m_project->settings().setParticleWorldBudget((uint32_t)std::clamp(m_particleWorldBudget, 0, (int)ProjectSettings::maxParticleWorldBudget));
     // undoable: the pool size applies to the running game at once
-    if (const uint32_t maxDecals = (uint32_t)std::clamp(m_maxDecals, (int)Project::minMaxDecals, (int)Project::maxMaxDecals);
-            maxDecals != m_project->getMaxDecals()) {
-        auto* command = new MaxDecalsSettingsCmd(m_project, m_project->getMaxDecals(), maxDecals);
+    if (const uint32_t maxDecals = (uint32_t)std::clamp(m_maxDecals, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
+            maxDecals != m_project->settings().getMaxDecals()) {
+        auto* command = new MaxDecalsSettingsCmd(m_project, m_project->settings().getMaxDecals(), maxDecals);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
     }
-    m_project->setParticleQaSettings(m_particleQa);
+    m_project->settings().setParticleQaSettings(m_particleQa);
     // (the Validate Albedo range keeps its minimum under its maximum: dragged past, they swap)
     if (m_procMatQa.validateAlbedoMin > m_procMatQa.validateAlbedoMax)
         std::swap(m_procMatQa.validateAlbedoMin, m_procMatQa.validateAlbedoMax);
-    m_project->setProcMatQaSettings(m_procMatQa);
-    m_project->setVfxQaSettings(m_vfxQa);
-    m_project->setVfxReduceFlashing(m_vfxReduceFlashing);
+    m_project->settings().setProcMatQaSettings(m_procMatQa);
+    m_project->settings().setVfxQaSettings(m_vfxQa);
+    m_project->settings().setVfxReduceFlashing(m_vfxReduceFlashing);
     m_project->setRuntimeShadersEnabled(m_runtimeShadersEnabled);
-    m_project->setDynamicBatching(m_dynamicBatching);
-    m_project->setMobilePbrTier(mobilePbrTierValues[m_mobilePbrTierIndex]);
-    m_project->setLightMode(static_cast<LightMode>(std::clamp(m_lightModeIndex, 0, lightModeCount - 1)));
+    m_project->settings().setDynamicBatching(m_dynamicBatching);
+    m_project->settings().setMobilePbrTier(mobilePbrTierValues[m_mobilePbrTierIndex]);
+    m_project->settings().setLightMode(static_cast<LightMode>(std::clamp(m_lightModeIndex, 0, lightModeCount - 1)));
 
     // The project already carries the values applied above
-    const std::string inheritedName = m_project->getApplicationName();
-    const std::string inheritedIdentifier = m_project->getApplicationIdentifier();
-    const std::string inheritedVersion = m_project->getApplicationVersion();
-    const std::string inheritedBuild = m_project->getApplicationBuild();
+    const std::string inheritedName = m_project->settings().getApplicationName();
+    const std::string inheritedIdentifier = m_project->settings().getApplicationIdentifier();
+    const std::string inheritedVersion = m_project->settings().getApplicationVersion();
+    const std::string inheritedBuild = m_project->settings().getApplicationBuild();
 
-    WebProjectSettings& web = m_project->getWebProjectSettings();
+    WebProjectSettings& web = m_project->settings().getWebProjectSettings();
     applyOverride(web.applicationName, m_webApplicationNameBuffer, inheritedName);
     web.favicon = m_webFavicon;
     web.customHtmlShell = m_webCustomHtmlShell;
@@ -7564,7 +7565,7 @@ bool ProjectSettingsWindow::applySettings() {
     web.scriptUrls = nonEmpty(m_webScriptUrls);
     web.viewportFitCover = m_webViewportFitCover;
 
-    LinuxProjectSettings& linuxSettings = m_project->getLinuxProjectSettings();
+    LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);
     applyTextBuffer(linuxSettings.comment, m_linuxCommentBuffer);
     applyTextBuffer(linuxSettings.categories, m_linuxCategoriesBuffer);
@@ -7572,17 +7573,17 @@ bool ProjectSettingsWindow::applySettings() {
         linuxSettings.categories = LinuxProjectSettings{}.categories;
     }
 
-    WindowsProjectSettings& windows = m_project->getWindowsProjectSettings();
+    WindowsProjectSettings& windows = m_project->settings().getWindowsProjectSettings();
     applyOverride(windows.productName, m_windowsProductNameBuffer, inheritedName);
     applyTextBuffer(windows.companyName, m_windowsCompanyNameBuffer);
     // Compared through the padding export applies, so "2.5" and "2.5.0.0" both read as shared
-    const std::string inheritedWindowsVersion = m_project->getApplicationFileVersion();
+    const std::string inheritedWindowsVersion = m_project->settings().getApplicationFileVersion();
     auto applyWindowsVersion = [&inheritedWindowsVersion](std::string& value, const auto& buffer) {
         const bool wasInheriting = value.empty();
         applyTextBuffer(value, buffer);
         if (value.empty()) return;
         if (!isWindowsVersionValid(value)
-                || (wasInheriting && Project::toFourPartVersion(value) == inheritedWindowsVersion)) {
+                || (wasInheriting && ProjectSettings::toFourPartVersion(value) == inheritedWindowsVersion)) {
             value.clear();
         }
     };
@@ -7590,7 +7591,7 @@ bool ProjectSettingsWindow::applySettings() {
     applyWindowsVersion(windows.fileVersion, m_windowsFileVersionBuffer);
     applyWindowsVersion(windows.productVersion, m_windowsProductVersionBuffer);
 
-    MacOSProjectSettings& macOS = m_project->getMacOSProjectSettings();
+    MacOSProjectSettings& macOS = m_project->settings().getMacOSProjectSettings();
     applyOverride(macOS.applicationName, m_macOSApplicationNameBuffer, inheritedName);
     applyOverride(macOS.bundleIdentifier, m_macOSBundleIdentifierBuffer, inheritedIdentifier, isAppleBundleIdentifierValid);
     applyAppleVersion(macOS.versionName, m_macOSVersionNameBuffer, inheritedVersion, isAppleVersionValid);
@@ -7600,7 +7601,7 @@ bool ProjectSettingsWindow::applySettings() {
     macOS.plistEntries = plistMap(m_macosPlistEntries);
     macOS.frameworks = nonEmpty(m_macosFrameworks);
 
-    IOSProjectSettings& ios = m_project->getIOSProjectSettings();
+    IOSProjectSettings& ios = m_project->settings().getIOSProjectSettings();
     applyOverride(ios.applicationName, m_iosApplicationNameBuffer, inheritedName);
     applyOverride(ios.bundleIdentifier, m_iosBundleIdentifierBuffer, inheritedIdentifier, isAppleBundleIdentifierValid);
     applyAppleVersion(ios.versionName, m_iosVersionNameBuffer, inheritedVersion, isAppleVersionValid);
@@ -7631,13 +7632,13 @@ bool ProjectSettingsWindow::applySettings() {
     ios.exportMethod = iosExportMethods[std::clamp(m_iosExportMethodIndex, 0, static_cast<int>(IM_ARRAYSIZE(iosExportMethods)) - 1)];
 
     // one undoable step: the edits go into a copy that the command applies
-    AndroidProjectSettings android = m_project->getAndroidProjectSettings();
+    AndroidProjectSettings android = m_project->settings().getAndroidProjectSettings();
     applyOverride(android.applicationName, m_androidApplicationNameBuffer, inheritedName);
     applyOverride(android.packageName, m_androidPackageNameBuffer, inheritedIdentifier, isJavaPackageNameValid);
     // Anything but a positive integer goes back to inheriting the shared build.
     const bool versionCodeWasInheriting = android.versionCode == 0;
     android.versionCode = parseAndroidVersionCode(m_androidVersionCodeBuffer);
-    if (versionCodeWasInheriting && android.versionCode == m_project->getApplicationVersionCode()) {
+    if (versionCodeWasInheriting && android.versionCode == m_project->settings().getApplicationVersionCode()) {
         android.versionCode = 0;
     }
     applyOverride(android.versionName, m_androidVersionNameBuffer, inheritedVersion);
@@ -7667,7 +7668,7 @@ bool ProjectSettingsWindow::applySettings() {
     applyTextBuffer(android.keystoreAlias, m_androidKeystoreAliasBuffer);
     if (isAndroidPackageSuffixValid(m_androidDebugPackageSuffixBuffer) || m_androidDebugPackageSuffixBuffer[0] == '\0')
         applyTextBuffer(android.debugPackageSuffix, m_androidDebugPackageSuffixBuffer);
-    if (!(android == m_project->getAndroidProjectSettings())) {
+    if (!(android == m_project->settings().getAndroidProjectSettings())) {
         auto* command = new AndroidSettingsCmd(m_project, android);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
@@ -7680,44 +7681,44 @@ bool ProjectSettingsWindow::applySettings() {
         m_project->setStartSceneId(NULL_PROJECT_SCENE);
     }
 
-    m_project->getLoadingSettings() = m_loadingSettings;
+    m_project->settings().getLoadingSettings() = m_loadingSettings;
     // undoable: the next Apple export composes its privacy manifest from them
     {
         // OK stays disabled while the manifest is invalid (applePrivacyError)
         const ApplePrivacy::Manifest privacy = editedApplePrivacy();
-        if (privacy != m_project->getApplePrivacy() && ApplePrivacy::validate(privacy).empty()) {
+        if (privacy != m_project->settings().getApplePrivacy() && ApplePrivacy::validate(privacy).empty()) {
             ApplePrivacySettingsCmd* command = new ApplePrivacySettingsCmd(m_project, privacy);
             command->setNoMerge();
             m_project->getProjectCommandHistory()->addCommand(command);
         }
     }
     // undoable: the reserve applies to the editor's job system at once
-    if (m_threading != m_project->getThreadingSettings()) {
+    if (m_threading != m_project->settings().getThreadingSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ThreadingSettingsCmd(m_project, m_threading));
     }
     // undoable: the budget and warm draws apply to the editor at once
-    if (m_saveGame != m_project->getSaveGameSettings()) {
+    if (m_saveGame != m_project->settings().getSaveGameSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(m_project, m_saveGame));
     }
     if (m_shaderCreation != m_project->getShaderCreationSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ShaderCreationSettingsCmd(m_project, m_shaderCreation));
     }
     // undoable: the editor's documents follow at once
-    if (m_htmlUiRender != m_project->getHtmlUiRenderSettings()) {
+    if (m_htmlUiRender != m_project->settings().getHtmlUiRenderSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new HtmlUiRenderSettingsCmd(m_project, m_htmlUiRender));
     }
     // undoable: the editor's scenes draw with them at once
-    if (m_drawSubmission != m_project->getDrawSubmissionSettings()) {
+    if (m_drawSubmission != m_project->settings().getDrawSubmissionSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new DrawSubmissionSettingsCmd(m_project, m_drawSubmission));
     }
     // undoable: Lua's defaults and the Game view's preview take them at once
-    if (m_transitions != m_project->getTransitionDefaults()) {
+    if (m_transitions != m_project->settings().getTransitionDefaults()) {
         auto* command = new TransitionSettingsCmd(m_project, m_transitions);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
     }
     // undoable: the Device Tier table and the rest (the Game view simulates a tier with it)
-    if (m_deviceSettings != m_project->getDeviceSettings()) {
+    if (m_deviceSettings != m_project->settings().getDeviceSettings()) {
         auto* command = new DeviceSettingsCmd(m_project, m_deviceSettings);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
@@ -7726,23 +7727,23 @@ bool ProjectSettingsWindow::applySettings() {
     if (m_modelSettings != m_project->models().getModelSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ModelSettingsCmd(m_project, m_modelSettings));
     }
-    if (m_navigation != m_project->getNavigationSettings()) {
+    if (m_navigation != m_project->settings().getNavigationSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new NavigationSettingsCmd(m_project, m_navigation));
     }
 
     // Title Art: one undoable step of the project history
-    if (m_titleArt != m_project->getTitleArtSettings()) {
-        auto* command = new TitleArtSettingsCmd(m_project, m_project->getTitleArtSettings(), m_titleArt);
+    if (m_titleArt != m_project->settings().getTitleArtSettings()) {
+        auto* command = new TitleArtSettingsCmd(m_project, m_project->settings().getTitleArtSettings(), m_titleArt);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
     }
 
     // Queries Hit Triggers: one undoable step per row changed
     for (const bool is2D : {false, true}) {
-        PhysicsQuerySettings changed = m_project->getPhysicsQuerySettings();
+        PhysicsQuerySettings changed = m_project->settings().getPhysicsQuerySettings();
         (is2D ? changed.hitTriggers2D : changed.hitTriggers3D) = is2D ? m_physicsQueries.hitTriggers2D : m_physicsQueries.hitTriggers3D;
-        if (changed != m_project->getPhysicsQuerySettings()) {
-            auto* command = new PhysicsQuerySettingsCmd(m_project, m_project->getPhysicsQuerySettings(), changed);
+        if (changed != m_project->settings().getPhysicsQuerySettings()) {
+            auto* command = new PhysicsQuerySettingsCmd(m_project, m_project->settings().getPhysicsQuerySettings(), changed);
             command->setNoMerge();
             m_project->getProjectCommandHistory()->addCommand(command);
         }
@@ -7750,7 +7751,7 @@ bool ProjectSettingsWindow::applySettings() {
 
     // Physics 2D > New Scenes: one undoable step per row changed
     {
-        const Physics2DNewSceneSettings& current = m_project->getPhysics2DNewSceneSettings();
+        const Physics2DNewSceneSettings& current = m_project->settings().getPhysics2DNewSceneSettings();
         const std::pair<const char*, bool> rows[] = {
             {"physics2d.new_scene_continuous_chains", m_physics2DNewScenes.continuousChains != current.continuousChains},
             {"physics2d.new_scene_continuous_pairs", m_physics2DNewScenes.continuousPairs != current.continuousPairs}};
@@ -7765,22 +7766,22 @@ bool ProjectSettingsWindow::applySettings() {
     }
 
     // Debug: one undoable step of the project history
-    if (m_debugSettings != m_project->getDebugSettings()) {
-        auto* command = new DebugSettingsCmd(m_project, m_project->getDebugSettings(), m_debugSettings);
+    if (m_debugSettings != m_project->settings().getDebugSettings()) {
+        auto* command = new DebugSettingsCmd(m_project, m_project->settings().getDebugSettings(), m_debugSettings);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
     }
 
-    m_project->setPackNativeResources(m_packNativeResources);
-    m_project->setVersionControlMetadata(m_versionControlMetadata);
-    m_project->setBuildMethod(buildMethodNames[std::clamp(m_buildMethodIndex, 0, 2)]);
-    m_project->setPackContent(m_packContent);
-    m_project->setStripEngineCode(m_stripEngineCode);
+    m_project->settings().setPackNativeResources(m_packNativeResources);
+    m_project->settings().setVersionControlMetadata(m_versionControlMetadata);
+    m_project->settings().setBuildMethod(buildMethodNames[std::clamp(m_buildMethodIndex, 0, 2)]);
+    m_project->settings().setPackContent(m_packContent);
+    m_project->settings().setStripEngineCode(m_stripEngineCode);
     // Download Budget: one undoable step of the project history
     {
         std::vector<std::pair<std::string, mcp::Json>> budgets;
         for (size_t f = 0; f < kModelFamilyCount; f++) {
-            if (m_downloadBudgetMB[f] != m_project->getDownloadBudgetMB((ModelFamily)f))
+            if (m_downloadBudgetMB[f] != m_project->settings().getDownloadBudgetMB((ModelFamily)f))
                 budgets.push_back({std::string("player.download_budget_mb.") + modelFamilyName((ModelFamily)f), m_downloadBudgetMB[f]});
         }
         if (!budgets.empty()) {
@@ -7790,18 +7791,18 @@ bool ProjectSettingsWindow::applySettings() {
         }
     }
     // Excluded Folders: one undo step, applied through its settings row (and rescanned there)
-    if (m_excludedFolders != m_project->getExcludedFolders()) {
+    if (m_excludedFolders != m_project->settings().getExcludedFolders()) {
         auto* command = new ProjectSettingsValuesCmd(m_project, {{"editor.excluded_folders", mcp::Json(m_excludedFolders)}}, "Change Excluded Folders");
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
     }
     // S98 REQ-44: one undo step
-    if (m_assetStripping != m_project->getAssetStripping()) {
+    if (m_assetStripping != m_project->settings().getAssetStripping()) {
         auto* command = new AssetStrippingSettingsCmd(m_project, m_assetStripping);
         command->setNoMerge();
         m_project->getProjectCommandHistory()->addCommand(command);
     }
-    m_project->setVcsProjectSettings(m_vcs);
+    m_project->settings().setVcsProjectSettings(m_vcs);
 
     // a name typed into New Tag Name but not added yet is kept rather than lost
     std::vector<std::string> tags = m_tags;
@@ -7809,8 +7810,8 @@ bool ProjectSettingsWindow::applySettings() {
         tags.push_back(TagManager::trimName(m_newTagBuffer));
     }
     // GameObjects keep a removed tag, as in Unity; scripts then see it as not defined
-    m_project->setTagsAndLayers(tags, m_layerNames);
-    m_project->setLayerCollisionMatrices(m_layerCollision3D, m_layerCollision2D);
+    m_project->settings().setTagsAndLayers(tags, m_layerNames);
+    m_project->settings().setLayerCollisionMatrices(m_layerCollision3D, m_layerCollision2D);
 
     // Audio: one undoable step too
     {
@@ -7823,8 +7824,8 @@ bool ProjectSettingsWindow::applySettings() {
         }
         audio.defaultOutputGroup = m_audioDefaultGroupBuffer;
         audio.musicGroup = m_audioMusicGroupBuffer;
-        if (audio != m_project->getAudioSettings()) {
-            auto* command = new AudioSettingsCmd(m_project, m_project->getAudioSettings(), audio);
+        if (audio != m_project->settings().getAudioSettings()) {
+            auto* command = new AudioSettingsCmd(m_project, m_project->settings().getAudioSettings(), audio);
             command->setNoMerge();
             m_project->getProjectCommandHistory()->addCommand(command);
         }
@@ -8235,14 +8236,14 @@ void ProjectSettingsWindow::drawTerrainQualitySettings() {
     static const char* const platformLabels[] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
     static const int platformOrder[] = {5, 4, 0, 2, 3, 1};   // Windows, Linux, macOS, Web, Android, iOS
     for (int platform : platformOrder) {
-        const std::string key = std::string("graphics.terrainQuality.") + Project::getShadowTierPlatformName(platform);
+        const std::string key = std::string("graphics.terrainQuality.") + ProjectSettings::getShadowTierPlatformName(platform);
         if (!settingsui::beginRow(key.c_str())) continue;
         const std::string label = std::string(platformLabels[platform]) + " Terrain Quality";
         const std::string id = std::string("##TerrainQuality") + platformLabels[platform];
         drawComboSetting(label.c_str(), id.c_str(), tierNames, 3, m_terrainTiers[platform], 0,
             "The terrain material's tier on this platform for terrains whose Quality is Auto: how many layers a pixel keeps, and what each reads.");
     }
-    if (m_project && !m_project->isTerrainQualityWritten()) {
+    if (m_project && !m_project->settings().isTerrainQualityWritten()) {
         textfit::wrappedDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
     }
     if (settingsui::beginRow("graphics.ship_all_terrain_tiers")) {

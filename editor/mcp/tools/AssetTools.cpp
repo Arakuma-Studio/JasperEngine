@@ -108,6 +108,7 @@
 #include "asset/ExcludedFolders.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -5262,7 +5263,7 @@ bool textureFamiliesArg(const CallPtr& call, const std::string& key, std::vector
         out = {TextureFamily::Desktop};
         if (allByDefault) {
             out = {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::Web};
-            if (call->ctx().project()->getTextureSettings().androidEtc2Fallback) out.push_back(TextureFamily::AndroidEtc2);
+            if (call->ctx().project()->settings().getTextureSettings().androidEtc2Fallback) out.push_back(TextureFamily::AndroidEtc2);
         }
         return true;
     }
@@ -5348,8 +5349,8 @@ void getTextureImportSettingsTool(const CallPtr& call) {
                      {"resolved", resolved}, {"warnings", warnings}};
         // S42 R4, R7: Pixel Art and what an assignment copies
         data["pixel_art"] = {{"enabled", inputs.settings.resolvedPixelArt()},
-                             {"filter_mode", textureFilterModeName(inputs.settings.resolvedFilterMode(project->getDefaultFilterMode()))},
-                             {"pixels_per_unit", inputs.settings.resolvedPixelsPerUnit(project->getPixelsPerUnit())}};
+                             {"filter_mode", textureFilterModeName(inputs.settings.resolvedFilterMode(project->settings().getDefaultFilterMode()))},
+                             {"pixels_per_unit", inputs.settings.resolvedPixelsPerUnit(project->settings().getPixelsPerUnit())}};
         call->ok(projectPath + ": " + textureImportTypeName(inputs.settings.resolvedType()) +
                  (stored && !stored.IsNull() ? "" : " (inferred: " + inputs.inference.reason + ")"), data);
     });

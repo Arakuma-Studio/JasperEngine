@@ -22,6 +22,7 @@
 #include "stb_image_write.h"
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -346,7 +347,7 @@ void RecordInput::beginRecording() {
     h.platform = input::platformTag();
     h.engineVersion = JASPERENGINE_EDITOR_VERSION;
     h.canvas = Vector2(static_cast<float>(Engine::getCanvasWidth()), static_cast<float>(Engine::getCanvasHeight()));
-    h.simulateTouch = p && p->isSimulateTouch();
+    h.simulateTouch = p && p->settings().isSimulateTouch();
     options.checkpointFrames = currentSettings.checkpointFrames;
     options.probes = currentSettings.probes;
     std::string error;
@@ -539,7 +540,7 @@ void RecordInput::startReplay() {
     pendingScript.reset();
     const Project* p = project();
     input::ReplayOptions options;
-    options.play.simulateTouch = script->header.kind == input::ScriptKind::Recording ? script->header.simulateTouch : (p && p->isSimulateTouch());
+    options.play.simulateTouch = script->header.kind == input::ScriptKind::Recording ? script->header.simulateTouch : (p && p->settings().isSimulateTouch());
     if (takeShots) {
         options.host.shot = [this](const std::string& name, uint64_t, std::string&) {
             ShotRequest request;

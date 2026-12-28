@@ -24,6 +24,7 @@
 
 #include "json.hpp"
 #include "asset/AssetRefSchema.h"
+#include "project/ProjectSettings.h"
 
 #include <fstream>
 #include <set>
@@ -553,7 +554,7 @@ TEST_F(VoxelSceneTest, ExportCooksSlotSlices) {
     VoxelVolumeComponent& component = sceneProject->scene->getComponent<VoxelVolumeComponent>(owner);
     component.materialSlots.resize(1);
     component.materialSlots[0].layer.colorTexture.setPath("voxels/rock.png");
-    project->setCompressTerrainLayers(true);
+    project->settings().setCompressTerrainLayers(true);
 
     std::map<std::string, TextureCookInputs> inputs;
     std::set<std::string> dropped;

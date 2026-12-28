@@ -134,6 +134,7 @@
 #include "resources/sky/Daylight_Box_Left_png.h"
 #include "resources/sky/Daylight_Box_Right_png.h"
 #include "resources/sky/Daylight_Box_Top_png.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -2292,7 +2293,7 @@ std::string editor::ProjectUtils::getEntityTypeName(Scene* scene, Entity entity)
 std::string editor::ProjectUtils::ensureSoftParticleTexture(Project* project) {
     if (!project) return "";
     // project-relative, as texture paths are ("assets/ui/particle_soft.png")
-    const std::string relative = (project->getAssetsDir() / "ui" / "particle_soft.png").generic_string();
+    const std::string relative = (project->settings().getAssetsDir() / "ui" / "particle_soft.png").generic_string();
     const fs::path file = project->getAssetsPath() / "ui" / "particle_soft.png";
     std::error_code ec;
     if (fs::exists(file, ec)) return relative;

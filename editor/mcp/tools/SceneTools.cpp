@@ -55,6 +55,7 @@
 #include "window/SceneWindow.h"
 #include "command/CommandHistory.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1687,7 +1688,7 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             if (name == "max_planar_reflections" && (value.get<int>() < 1 || value.get<int>() > 4)) return expect("1 to 4");
             if (name == "light_2d_steps" && (value.get<int>() < 0 || value.get<int>() > 16)) return expect("0 to 16");
             if (name == "ssr_debug_mode" && (value.get<int>() < 0 || value.get<int>() > 8)) return expect("0 to 8");
-            if (name == "html_ui_msaa_samples" && !Project::isValidHtmlUiMsaaSamples(value.get<int>()))
+            if (name == "html_ui_msaa_samples" && !ProjectSettings::isValidHtmlUiMsaaSamples(value.get<int>()))
                 return expect("0 (the project's), 1, 2, 4 or 8");
             return new ScenePropertyCmd<int>(project, id, name, value.get<int>());
         case SettingKind::Float:
@@ -1707,7 +1708,7 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             if (name == "water_wake_area" && (value.get<float>() < 8.0f || value.get<float>() > 1024.0f)) return expect("8 to 1024");
             if (name == "water_wake_fade" && (value.get<float>() < 0.1f || value.get<float>() > 120.0f)) return expect("0.1 to 120");
             if (name == "fixed_timestep" && value.get<double>() != 0.0 &&
-                (value.get<double>() < Project::minFixedTimestep || value.get<double>() > Project::maxFixedTimestep))
+                (value.get<double>() < ProjectSettings::minFixedTimestep || value.get<double>() > ProjectSettings::maxFixedTimestep))
                 return expect("0 (the project's) or 0.0001 to 10");
             return new ScenePropertyCmd<float>(project, id, name, value.get<float>());
         case SettingKind::String: {
@@ -1834,7 +1835,7 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
             }
             // fields on a scene that used the project default start from that default
             if (!fields.empty() && scaler.useProjectDefault && !useDefaultGiven)
-                scaler.settings = project->getUIScale();
+                scaler.settings = project->settings().getUIScale();
             std::string why;
             if (!McpValues::canvasScalerFromJson(fields, scaler.settings, why)) {
                 error = name + ": " + why + ".";

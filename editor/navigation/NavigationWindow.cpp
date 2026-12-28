@@ -22,6 +22,7 @@
 #include "navigation/NavigationSettingsCmd.h"
 #include "subsystem/NavigationSystem.h"
 #include "window/SceneWindow.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -49,7 +50,7 @@ void NavigationWindow::setOpen(bool open) {
 
 void NavigationWindow::commit(const char* name) {
     draft.settings.sanitize();
-    if (draft != project->getNavigationSettings())
+    if (draft != project->settings().getNavigationSettings())
         project->getProjectCommandHistory()->addCommand(new NavigationSettingsCmd(project, draft, name));
     dirty = false;
 }
@@ -62,7 +63,7 @@ void NavigationWindow::show() {
         return;
     }
     // what the project holds, unless an edit of this window is in progress
-    if (!dirty) draft = project->getNavigationSettings();
+    if (!dirty) draft = project->settings().getNavigationSettings();
     if (ImGui::BeginTabBar("##NavigationTabs", ImGuiTabBarFlags_FittingPolicyShrink)) {
         if (ImGui::BeginTabItem("Agents")) {
             drawAgents();

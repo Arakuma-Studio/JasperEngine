@@ -23,6 +23,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -272,7 +273,7 @@ void BuildReportWindow::drawCategories() {
     ModelFamily family;
     if (BuildReport::budgetFamilyOf(report.platform, family)){
         const uint64_t actual = report.budgetedBytes();
-        const uint64_t budget = BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family));
+        const uint64_t budget = BuildReport::budgetBytesOf(project->settings().getDownloadBudgetMB(family));
         const std::string size = (report.platform == "web" ? "Download " + BuildReport::formatBytes(actual) + " (gzip estimate)"
                                                            : "Size " + BuildReport::formatBytes(actual));
         const std::string label = std::string("Download Budget (") + modelFamilyLabel(family) + ")";

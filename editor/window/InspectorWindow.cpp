@@ -248,6 +248,7 @@
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -4301,7 +4302,7 @@ void editor::InspectorWindow::drawSpriteComponent(ComponentType cpType, ScenePro
     settingsDrawMode.help = "Sliced: a frame with a border as 9 quads at Width x Height, corners unscaled";
     // S41: texels per world unit (0: the project's) and the rotation policy under a Pixel Perfect Camera
     RowSettings settingsPpu;
-    settingsPpu.help = "Texels per world unit. 0 = the Sprite Sheet's, else Project (" + std::to_string(project->getPixelsPerUnit()) + ").";
+    settingsPpu.help = "Texels per world unit. 0 = the Sprite Sheet's, else Project (" + std::to_string(project->settings().getPixelsPerUnit()) + ").";
     RowSettings settingsPixelRotation;
     settingsPixelRotation.enumEntries = enumEntries(reflect::enums::kPixelRotation);
     settingsPixelRotation.help = "Under a Pixel Perfect Camera: the camera's rotation policy, 90 Degree Steps or Rotate On Grid.";
@@ -5203,7 +5204,7 @@ void editor::InspectorWindow::drawTilemapComponent(ComponentType cpType, ScenePr
     settingsTexScale.help = "Increase or decrease texture area by a factor";
 
     RowSettings settingsPpu;
-    settingsPpu.help = "Texels per world unit. 0 = Project (" + std::to_string(project->getPixelsPerUnit()) + ").";
+    settingsPpu.help = "Texels per world unit. 0 = Project (" + std::to_string(project->settings().getPixelsPerUnit()) + ").";
 
     beginTable(cpType, getLabelSize("Pixels Per Unit"));
     propertyRow(RowPropertyType::UInt, cpType, "width", "Width", sceneProject, entities, settingsInt);
@@ -7422,13 +7423,13 @@ void editor::InspectorWindow::show(){
                     CommandHandle::get(sceneProject->id)->addCommandNoMerge(new ScenePropertyCmd<float>(project, sceneProject->id, "fixed_timestep", 0.0f));
                 }
                 if (ImGui::InputFloat("##fixed_timestep", &step, 0.0f, 0.0f, "%.4f s")) {
-                    step = step <= 0.0f ? 0.0f : std::clamp(step, (float)Project::minFixedTimestep, (float)Project::maxFixedTimestep);
+                    step = step <= 0.0f ? 0.0f : std::clamp(step, (float)ProjectSettings::minFixedTimestep, (float)ProjectSettings::maxFixedTimestep);
                     CommandHandle::get(sceneProject->id)->addCommand(new ScenePropertyCmd<float>(project, sceneProject->id, "fixed_timestep", step));
                 }
                 inspectorrow::help();
                 if (step == 0.0f) {
                     inspectorrow::noteRow();
-                    ImGui::TextDisabled("0: the project's (%.4f s)", project->getFixedTimestep());
+                    ImGui::TextDisabled("0: the project's (%.4f s)", project->settings().getFixedTimestep());
                 }
 
                 ImGui::EndTable();
@@ -7446,14 +7447,14 @@ void editor::InspectorWindow::show(){
                     changed.useProjectDefault = useDefault;
                     // the scene's own settings start from the project's
                     if (!useDefault && scaler.settings == CanvasScalerSettings())
-                        changed.settings = project->getUIScale();
+                        changed.settings = project->settings().getUIScale();
                     Command* cmd = new ScenePropertyCmd<SceneCanvasScaler>(project, sceneProject->id, "canvas_scaler", changed);
                     CommandHandle::get(sceneProject->id)->addCommandNoMerge(cmd);
                 }
                 inspectorrow::help();
                 if (useDefault) {
                     inspectorrow::noteRow();
-                    textfit::wrappedDisabled(canvasScalerModeLabel(project->getUIScale().mode));
+                    textfit::wrappedDisabled(canvasScalerModeLabel(project->settings().getUIScale().mode));
                 } else {
                     CanvasScalerSettings edited = scaler.settings;
                     bool editFinished = false;
@@ -7470,14 +7471,14 @@ void editor::InspectorWindow::show(){
                     }
                 }
 
-                const CanvasScalerSettings& effective = useDefault ? project->getUIScale() : scaler.settings;
+                const CanvasScalerSettings& effective = useDefault ? project->settings().getUIScale() : scaler.settings;
                 if (effective.mode != UIScaleMode::FollowGameCanvas) {
                     float viewWidth = 0.0f, viewHeight = 0.0f, dpi = 0.0f;
                     project->getEditViewSize(viewWidth, viewHeight, dpi);
                     int gameCanvasWidth = 0, gameCanvasHeight = 0;
                     Rect viewRect;
-                    Engine::computeViewLayout((int)viewWidth, (int)viewHeight, (int)project->getCanvasWidth(), (int)project->getCanvasHeight(),
-                                              project->getScalingMode(), gameCanvasWidth, gameCanvasHeight, viewRect);
+                    Engine::computeViewLayout((int)viewWidth, (int)viewHeight, (int)project->settings().getCanvasWidth(), (int)project->settings().getCanvasHeight(),
+                                              project->settings().getScalingMode(), gameCanvasWidth, gameCanvasHeight, viewRect);
                     inspectorrow::noteRow();
                     textfit::wrappedDisabled(canvasScalerPreview(effective, viewRect.getWidth(), viewRect.getHeight(),
                                                                  (float)gameCanvasWidth, (float)gameCanvasHeight, dpi).c_str());

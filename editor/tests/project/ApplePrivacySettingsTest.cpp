@@ -14,6 +14,7 @@
 #include "command/UndoOrigin.h"
 #include "settings/SettingsRegistry.h"
 #include "../command/UndoFakeCommand.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -40,7 +41,7 @@ using namespace apple_privacy_settings_test;
 TEST(ApplePrivacySettings, RoundTripsThroughProjectYaml) {
     Project project;
     EXPECT_FALSE(Stream::encodeProject(&project)["apple"]) << "unset: not written";
-    project.setApplePrivacy(additions());
+    project.settings().setApplePrivacy(additions());
     const YAML::Node saved = Stream::encodeProject(&project);
     ASSERT_TRUE(saved["apple"]["privacy"]);
     EXPECT_EQ(saved["apple"]["privacy"]["collectedData"][0]["type"].as<std::string>(), "DeviceID") << "short names";
@@ -48,25 +49,25 @@ TEST(ApplePrivacySettings, RoundTripsThroughProjectYaml) {
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(saved)), Workspace());
-    EXPECT_EQ(loaded.getApplePrivacy(), ApplePrivacy::normalized(additions()));
+    EXPECT_EQ(loaded.settings().getApplePrivacy(), ApplePrivacy::normalized(additions()));
 
     // Apple's long names are read too
     Project longNames;
     Stream::decodeProject(&longNames, YAML::Load("name: p\napple:\n  privacy:\n    collectedData:\n"
                                                  "      - {type: NSPrivacyCollectedDataTypeDeviceID, linked: true, tracking: true, "
                                                  "purposes: [NSPrivacyCollectedDataTypePurposeThirdPartyAdvertising]}\n"), Workspace());
-    ASSERT_EQ(longNames.getApplePrivacy().collectedData.size(), 1u);
-    EXPECT_EQ(longNames.getApplePrivacy().collectedData[0].type, "DeviceID");
-    EXPECT_EQ(longNames.getApplePrivacy().collectedData[0].purposes, std::vector<std::string>{"ThirdPartyAdvertising"});
+    ASSERT_EQ(longNames.settings().getApplePrivacy().collectedData.size(), 1u);
+    EXPECT_EQ(longNames.settings().getApplePrivacy().collectedData[0].type, "DeviceID");
+    EXPECT_EQ(longNames.settings().getApplePrivacy().collectedData[0].purposes, std::vector<std::string>{"ThirdPartyAdvertising"});
 }
 
 TEST(ApplePrivacySettings, CommandAppliesAndUndoes) {
     Project project;
     ApplePrivacySettingsCmd command(&project, additions());
     ASSERT_TRUE(command.execute());
-    EXPECT_EQ(project.getApplePrivacy(), ApplePrivacy::normalized(additions()));
+    EXPECT_EQ(project.settings().getApplePrivacy(), ApplePrivacy::normalized(additions()));
     command.undo();
-    EXPECT_TRUE(project.getApplePrivacy().empty());
+    EXPECT_TRUE(project.settings().getApplePrivacy().empty());
     EXPECT_EQ(command.describe(), "Change Privacy Manifest");
 }
 
@@ -96,7 +97,7 @@ TEST(ApplePrivacySettings, OneAgentCallIsOneUndoStep) {
     }
     EXPECT_EQ(history->entries().size(), 1u);
     ASSERT_TRUE(history->undo());
-    EXPECT_TRUE(project.getApplePrivacy().empty()) << "one undo takes the whole call back";
+    EXPECT_TRUE(project.settings().getApplePrivacy().empty()) << "one undo takes the whole call back";
 
     set("apple.privacy_tracking", true);
     set("apple.privacy_tracking_domains", jasperengine::editor::mcp::Json::array({"ads.example.com"}));

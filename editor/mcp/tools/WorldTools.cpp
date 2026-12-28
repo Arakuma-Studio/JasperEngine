@@ -136,6 +136,7 @@
 #include "stb_image.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -773,7 +774,7 @@ void setTerrainMapsTool(const CallPtr& call) {
                 call->fail("heightmap.generate must be flat, middle, random_noise or fractal_noise.");
                 return;
             }
-            request.resolution = std::clamp(intOr(spec, "resolution", project->getTerrainEditorSettings().heightMapResolution), 2, 4096);
+            request.resolution = std::clamp(intOr(spec, "resolution", project->settings().getTerrainEditorSettings().heightMapResolution), 2, 4096);
             request.baseHeight = request.mode == "middle" ? 0.5f : numberOr(spec, "base_height", request.mode == "flat" ? 0.0f : 0.5f);
             request.amplitude = numberOr(spec, "amplitude", 0.35f);
             request.frequency = numberOr(spec, "frequency", 4.0f);
@@ -833,7 +834,7 @@ void setTerrainMapsTool(const CallPtr& call) {
                 return;
             }
             TerrainBlendmapRequest request;
-            request.resolution = std::clamp(intOr(spec, "resolution", project->getTerrainEditorSettings().blendMapResolution), 2, 4096);
+            request.resolution = std::clamp(intOr(spec, "resolution", project->settings().getTerrainEditorSettings().blendMapResolution), 2, 4096);
             request.red = color.x;
             request.green = color.y;
             request.blue = color.z;
@@ -1113,7 +1114,7 @@ void editTerrainDetailsTool(const CallPtr& call) {
                 }
                 TerrainDensityMapRequest request;
                 const Json fill = map.value("fill", Json(1.0));
-                const Json resolution = map.value("resolution", Json(project->getTerrainEditorSettings().densityMapResolution));
+                const Json resolution = map.value("resolution", Json(project->settings().getTerrainEditorSettings().densityMapResolution));
                 if (!fill.is_number() || fill.get<double>() < 0.0 || fill.get<double>() > 1.0) {
                     error = where + ".density_map.fill must be a number 0-1 (the share of density everywhere).";
                     return false;

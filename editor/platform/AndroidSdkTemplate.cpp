@@ -21,6 +21,7 @@
 #include "util/PlatformRules.h"
 #include "util/Sha256.h"
 #include "texture/TextureImportSettings.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -291,7 +292,7 @@ bool templateTools(const fs::path& engineDir, unsigned int targetSdk, ToolVersio
 
 bool projectInputs(const Project& project, const Project& settings, bool development, const ToolVersions& tools, Inputs& inputs,
                    std::string& error, bool report) {
-    const AndroidProjectSettings& own = settings.getAndroidProjectSettings();
+    const AndroidProjectSettings& own = settings.settings().getAndroidProjectSettings();
     const NativePluginMerge::Effective effective = NativePluginMerge::compute(settings);
     error = effective.errorFor("android");
     if (!error.empty()) return false;
@@ -309,8 +310,8 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
     inputs.permissions = Exporter::androidManifestPermissions(project, own, development, project.getProjectPath(),
                                                               Exporter::webSourceRoots(&project), report);
     for (const std::string& permission : inputs.settings.extraPermissions) inputs.permissions.push_back(permission);
-    inputs.astc = !settings.getTextureSettings().androidEtc2Fallback;
-    inputs.allowInsecureHttp = settings.getApplicationSettings().allowInsecureHttp;
+    inputs.astc = !settings.settings().getTextureSettings().androidEtc2Fallback;
+    inputs.allowInsecureHttp = settings.settings().getApplicationSettings().allowInsecureHttp;
     inputs.development = development;
     inputs.tools = tools;
     inputs.playerVersion = PlayerRuntimes::editorVersion();
@@ -324,10 +325,10 @@ bool projectInputs(const Project& project, const Project& settings, bool develop
 }
 
 std::string movedSettingValue(const Project& settings, const std::string& setting) {
-    const AndroidProjectSettings& android = settings.getAndroidProjectSettings();
-    const PresentationSettings& presentation = settings.getPresentationSettings();
+    const AndroidProjectSettings& android = settings.settings().getAndroidProjectSettings();
+    const PresentationSettings& presentation = settings.settings().getPresentationSettings();
     if (setting == SETTING_LABEL) {
-        const std::string label = settings.getApplicationName(android.applicationName);
+        const std::string label = settings.settings().getApplicationName(android.applicationName);
         return label.empty() ? settings.getName() : label;
     }
     if (setting == SETTING_FULLSCREEN) return android.fullscreen ? "true" : "false";
@@ -342,7 +343,7 @@ TemplateState templateState(const Project& project, bool development) {
     ToolVersions tools;
     Inputs inputs;
     nlohmann::json deps;
-    if (!templateTools(FileUtils::getEngineDir(), project.getAndroidProjectSettings().targetSdk, tools, nullptr, state.error) ||
+    if (!templateTools(FileUtils::getEngineDir(), project.settings().getAndroidProjectSettings().targetSdk, tools, nullptr, state.error) ||
         !projectInputs(project, project, development, tools, inputs, state.error))
         return state;
     const fs::path root = cacheRoot(project.getProjectInternalPath());

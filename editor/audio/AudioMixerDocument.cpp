@@ -14,6 +14,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -164,14 +165,14 @@ bool AudioMixerDocument::read(const fs::path& file, AudioMixerDef& def, std::str
 bool AudioMixerDocument::ensureProjectMixer(Project* project, fs::path& file, std::string* error, bool* created) {
     if (created) *created = false;
     if (!project) return mixerFail(error, "no project is open");
-    AudioSettings settings = project->getAudioSettings();
+    AudioSettings settings = project->settings().getAudioSettings();
     if (settings.mixer.empty()) {
-        settings.mixer = Project::defaultAudioMixerPath;
-        project->setAudioSettings(settings);
+        settings.mixer = ProjectSettings::defaultAudioMixerPath;
+        project->settings().setAudioSettings(settings);
         project->markGeneratedSourcesDirty();
         if (!project->getProjectPath().empty()) project->saveProjectFile();
     }
-    file = project->getAudioMixerFile();
+    file = project->settings().getAudioMixerFile();
     std::error_code ec;
     if (fs::is_regular_file(file, ec)) return true;
     if (!commit(project, file, AudioMixerIO::createDefault(), "", error)) return false;
@@ -192,14 +193,14 @@ AudioMixerDef AudioMixerDocument::newProjectMixer() {
 
 AudioSettings AudioMixerDocument::newProjectAudioSettings() {
     AudioSettings settings;
-    settings.mixer = Project::defaultAudioMixerPath;
+    settings.mixer = ProjectSettings::defaultAudioMixerPath;
     settings.outputStage = "linear";
     settings.iosSessionCategory = "ambient";
     return settings;
 }
 
 bool AudioMixerDocument::writeNewProjectMixer(const fs::path& assetsDir, std::string* error) {
-    const fs::path file = assetsDir / FileUtils::pathFromUtf8(Project::defaultAudioMixerPath);
+    const fs::path file = assetsDir / FileUtils::pathFromUtf8(ProjectSettings::defaultAudioMixerPath);
     std::error_code ec;
     fs::create_directories(file.parent_path(), ec);
     const io::WriteResult result = io::writeFileAtomic(file, AudioMixerIO::write(newProjectMixer()));

@@ -26,6 +26,7 @@
 #include "component/Transform.h"
 #include "player/PlayerConfig.h"
 #include "registry/SortingLayers.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -270,14 +271,14 @@ TEST(StreamSorting, ProjectSettingsRoundTrip){
     EXPECT_FALSE(plain["transparencySortMode"].IsDefined());
     EXPECT_FALSE(plain["transparencySortAxis"].IsDefined());
 
-    project.setSortingLayers({{3, "Background"}, {0, "Default"}, {7, "Foreground"}});
-    project.setTransparencySort(TransparencySortMode::CUSTOM_AXIS, Vector3(0.0f, 1.0f, -0.5f));
+    project.settings().setSortingLayers({{3, "Background"}, {0, "Default"}, {7, "Foreground"}});
+    project.settings().setTransparencySort(TransparencySortMode::CUSTOM_AXIS, Vector3(0.0f, 1.0f, -0.5f));
     expectSortingRootKeysKnown(Stream::encodeProject(&project));
     const std::string saved = YAML::Dump(Stream::encodeProject(&project));
     SortingLayers::reset();
     Project reloaded;
     Stream::decodeProject(&reloaded, YAML::Load(saved), Workspace());
-    const std::vector<SortingLayerInfo> layers = reloaded.getSortingLayers();
+    const std::vector<SortingLayerInfo> layers = reloaded.settings().getSortingLayers();
     ASSERT_EQ(layers.size(), 3u);
     EXPECT_EQ(layers[0].id, 3);
     EXPECT_EQ(layers[0].name, "Background");
@@ -285,14 +286,14 @@ TEST(StreamSorting, ProjectSettingsRoundTrip){
     EXPECT_EQ(layers[2].id, 7);
     EXPECT_EQ(SortingLayers::getLayerValue(7), 2);
     EXPECT_EQ(SortingLayers::getLayerValue(0), 1);
-    EXPECT_EQ(reloaded.getTransparencySortMode(), TransparencySortMode::CUSTOM_AXIS);
-    EXPECT_FLOAT_EQ(reloaded.getTransparencySortAxis().z, -0.5f);
+    EXPECT_EQ(reloaded.settings().getTransparencySortMode(), TransparencySortMode::CUSTOM_AXIS);
+    EXPECT_FLOAT_EQ(reloaded.settings().getTransparencySortAxis().z, -0.5f);
     EXPECT_EQ(YAML::Dump(Stream::encodeProject(&reloaded)), saved);
 
     // a project without the keys is Default alone again
     Stream::decodeProject(&reloaded, YAML::Load("name: Sorting\n"), Workspace());
     EXPECT_EQ(SortingLayers::getLayers().size(), 1u);
-    EXPECT_EQ(reloaded.getTransparencySortMode(), TransparencySortMode::DEFAULT);
+    EXPECT_EQ(reloaded.settings().getTransparencySortMode(), TransparencySortMode::DEFAULT);
 }
 
 // R1: Default always exists and keeps its name; renaming and reordering keep the ids, so no scene

@@ -16,6 +16,7 @@
 #include "command/type/HtmlUiRenderSettingsCmd.h"
 #include "command/type/ScenePropertyCmd.h"
 #include "player/PlayerConfig.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -30,14 +31,14 @@ TEST(StreamProjectHtmlUiRender, MissingKeysGiveTheDefaults) {
     changed.glyphAtlasMiB = 64;
     changed.sdfPrimitives = false;
     changed.transformAwareText = false;
-    project.setHtmlUiRenderSettings(changed);
+    project.settings().setHtmlUiRenderSettings(changed);
     // a project.yaml from before S16
     YAML::Node node = YAML::Load("vsync: true\nhtmlUiMsaaSamples: 4\n");
     Stream::decodeProject(&project, node, Workspace());
-    EXPECT_TRUE(project.getHtmlUiRenderSettings() == HtmlUiRenderSettings());
-    EXPECT_EQ(project.getHtmlUiRenderSettings().glyphAtlasMiB, 0);
-    EXPECT_TRUE(project.getHtmlUiRenderSettings().sdfPrimitives);
-    EXPECT_TRUE(project.getHtmlUiRenderSettings().transformAwareText);
+    EXPECT_TRUE(project.settings().getHtmlUiRenderSettings() == HtmlUiRenderSettings());
+    EXPECT_EQ(project.settings().getHtmlUiRenderSettings().glyphAtlasMiB, 0);
+    EXPECT_TRUE(project.settings().getHtmlUiRenderSettings().sdfPrimitives);
+    EXPECT_TRUE(project.settings().getHtmlUiRenderSettings().transformAwareText);
 }
 
 TEST(StreamProjectHtmlUiRender, RoundTripsAndClamps) {
@@ -46,37 +47,37 @@ TEST(StreamProjectHtmlUiRender, RoundTripsAndClamps) {
     settings.glyphAtlasMiB = 48;
     settings.sdfPrimitives = false;
     settings.transformAwareText = true;
-    project.setHtmlUiRenderSettings(settings);
+    project.settings().setHtmlUiRenderSettings(settings);
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_EQ(encoded["htmlUiGlyphAtlasMiB"].as<int>(), 48);
     EXPECT_FALSE(encoded["htmlUiSdfPrimitives"].as<bool>());
     EXPECT_TRUE(encoded["htmlUiTransformAwareText"].as<bool>());
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_TRUE(loaded.getHtmlUiRenderSettings() == settings);
+    EXPECT_TRUE(loaded.settings().getHtmlUiRenderSettings() == settings);
 
     // out of range: clamped to 4-256 (0 stays the platform's default)
     Stream::decodeProject(&loaded, YAML::Load("htmlUiGlyphAtlasMiB: 2\n"), Workspace());
-    EXPECT_EQ(loaded.getHtmlUiRenderSettings().glyphAtlasMiB, Project::minHtmlUiGlyphAtlasMiB);
+    EXPECT_EQ(loaded.settings().getHtmlUiRenderSettings().glyphAtlasMiB, ProjectSettings::minHtmlUiGlyphAtlasMiB);
     Stream::decodeProject(&loaded, YAML::Load("htmlUiGlyphAtlasMiB: 9000\n"), Workspace());
-    EXPECT_EQ(loaded.getHtmlUiRenderSettings().glyphAtlasMiB, Project::maxHtmlUiGlyphAtlasMiB);
-    EXPECT_TRUE(Project::isValidHtmlUiGlyphAtlasMiB(0));
-    EXPECT_FALSE(Project::isValidHtmlUiGlyphAtlasMiB(3));
+    EXPECT_EQ(loaded.settings().getHtmlUiRenderSettings().glyphAtlasMiB, ProjectSettings::maxHtmlUiGlyphAtlasMiB);
+    EXPECT_TRUE(ProjectSettings::isValidHtmlUiGlyphAtlasMiB(0));
+    EXPECT_FALSE(ProjectSettings::isValidHtmlUiGlyphAtlasMiB(3));
 }
 
 TEST(StreamProjectHtmlUiRender, CommandIsUndoable) {
     // (a project without a directory: project.yaml is not written, the settings are)
     Project project;
-    const HtmlUiRenderSettings before = project.getHtmlUiRenderSettings();
+    const HtmlUiRenderSettings before = project.settings().getHtmlUiRenderSettings();
     HtmlUiRenderSettings after;
     after.glyphAtlasMiB = 32;
     after.sdfPrimitives = false;
     HtmlUiRenderSettingsCmd command(&project, after);
     ASSERT_TRUE(command.execute());
-    EXPECT_TRUE(project.getHtmlUiRenderSettings() == after);
+    EXPECT_TRUE(project.settings().getHtmlUiRenderSettings() == after);
     EXPECT_EQ(command.describe(), "Change HTML UI Rendering Settings");
     command.undo();
-    EXPECT_TRUE(project.getHtmlUiRenderSettings() == before);
+    EXPECT_TRUE(project.settings().getHtmlUiRenderSettings() == before);
 }
 
 // S93 R19, R48, R56: htmlUiImageCacheMiB, the image cache's budget of released images
@@ -84,57 +85,57 @@ TEST(StreamProjectHtmlUiRender, ImageCacheMiB) {
     // a project saved before it: the platform's default (-1)
     Project project;
     Stream::decodeProject(&project, YAML::Load("vsync: true\nhtmlUiGlyphAtlasMiB: 0\n"), Workspace());
-    EXPECT_EQ(project.getHtmlUiRenderSettings().imageCacheMiB, -1);
+    EXPECT_EQ(project.settings().getHtmlUiRenderSettings().imageCacheMiB, -1);
     // and re-saved without the key, as before it (byte-identical project.yaml after a settings undo)
     EXPECT_FALSE(YAML::Load(YAML::Dump(Stream::encodeProject(&project)))["htmlUiImageCacheMiB"].IsDefined());
 
     HtmlUiRenderSettings settings;
     settings.imageCacheMiB = 0;
-    project.setHtmlUiRenderSettings(settings);
+    project.settings().setHtmlUiRenderSettings(settings);
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_EQ(encoded["htmlUiImageCacheMiB"].as<int>(), 0);
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_EQ(loaded.getHtmlUiRenderSettings().imageCacheMiB, 0);
+    EXPECT_EQ(loaded.settings().getHtmlUiRenderSettings().imageCacheMiB, 0);
 
     // clamped to -1..1024
     Stream::decodeProject(&loaded, YAML::Load("htmlUiImageCacheMiB: 5000\n"), Workspace());
-    EXPECT_EQ(loaded.getHtmlUiRenderSettings().imageCacheMiB, Project::maxHtmlUiImageCacheMiB);
+    EXPECT_EQ(loaded.settings().getHtmlUiRenderSettings().imageCacheMiB, ProjectSettings::maxHtmlUiImageCacheMiB);
     Stream::decodeProject(&loaded, YAML::Load("htmlUiImageCacheMiB: -7\n"), Workspace());
-    EXPECT_EQ(loaded.getHtmlUiRenderSettings().imageCacheMiB, -1);
+    EXPECT_EQ(loaded.settings().getHtmlUiRenderSettings().imageCacheMiB, -1);
 
     // undoable with the other HTML UI rendering settings
-    HtmlUiRenderSettings after = project.getHtmlUiRenderSettings();
+    HtmlUiRenderSettings after = project.settings().getHtmlUiRenderSettings();
     after.imageCacheMiB = 128;
     HtmlUiRenderSettingsCmd command(&project, after);
     ASSERT_TRUE(command.execute());
-    EXPECT_EQ(project.getHtmlUiRenderSettings().imageCacheMiB, 128);
+    EXPECT_EQ(project.settings().getHtmlUiRenderSettings().imageCacheMiB, 128);
     command.undo();
-    EXPECT_EQ(project.getHtmlUiRenderSettings().imageCacheMiB, 0);
+    EXPECT_EQ(project.settings().getHtmlUiRenderSettings().imageCacheMiB, 0);
 }
 
 TEST(StreamProjectHtmlUiRender, MsaaAutoForNewProjectsFourWithoutTheKey) {
     Project project;
-    EXPECT_EQ(project.getHtmlUiMsaaSamples(), 0) << "a new project is Auto";
-    EXPECT_EQ(Project::defaultHtmlUiMsaaSamples, 0);
+    EXPECT_EQ(project.settings().getHtmlUiMsaaSamples(), 0) << "a new project is Auto";
+    EXPECT_EQ(ProjectSettings::defaultHtmlUiMsaaSamples, 0);
     // a project.yaml from before S92 without the key: 4, its meaning then
     Stream::decodeProject(&project, YAML::Load("vsync: true\n"), Workspace());
-    EXPECT_EQ(project.getHtmlUiMsaaSamples(), 4);
+    EXPECT_EQ(project.settings().getHtmlUiMsaaSamples(), 4);
     // 1, 2, 4 and 8 keep their meaning
     for (int samples : {1, 2, 4, 8}) {
         Stream::decodeProject(&project, YAML::Load("htmlUiMsaaSamples: " + std::to_string(samples) + "\n"), Workspace());
-        EXPECT_EQ(project.getHtmlUiMsaaSamples(), samples);
+        EXPECT_EQ(project.settings().getHtmlUiMsaaSamples(), samples);
     }
     // 0 round-trips
-    project.setHtmlUiMsaaSamples(0);
+    project.settings().setHtmlUiMsaaSamples(0);
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_EQ(encoded["htmlUiMsaaSamples"].as<int>(), 0);
     Project loaded;
-    loaded.setHtmlUiMsaaSamples(8);
+    loaded.settings().setHtmlUiMsaaSamples(8);
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_EQ(loaded.getHtmlUiMsaaSamples(), 0);
-    EXPECT_TRUE(Project::isValidHtmlUiMsaaSamples(0));
-    EXPECT_FALSE(Project::isValidHtmlUiMsaaSamples(3));
+    EXPECT_EQ(loaded.settings().getHtmlUiMsaaSamples(), 0);
+    EXPECT_TRUE(ProjectSettings::isValidHtmlUiMsaaSamples(0));
+    EXPECT_FALSE(ProjectSettings::isValidHtmlUiMsaaSamples(3));
 }
 
 TEST(StreamProjectHtmlUiRender, ExportsCarryMsaaAuto) {

@@ -21,6 +21,7 @@
 #include "util/EditorScripts.h"
 #include "util/SourceLocation.h"
 #include "lua.hpp"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -108,7 +109,7 @@ bool ScriptReloadService::isCppScriptFile(const fs::path& path) const {
     const std::string text = FileUtils::pathToUtf8(path);
     if (!Util::isSourceFile(text) && !Util::isHeaderFile(text)) return false;
     const fs::path normal = path.lexically_normal();
-    for (const fs::path& dir : project->getScriptDirs()) {
+    for (const fs::path& dir : project->settings().getScriptDirs()) {
         const fs::path root = (dir.is_absolute() ? dir : project->getProjectPath() / dir).lexically_normal();
         const fs::path rel = normal.lexically_relative(root);
         if (!rel.empty() && *rel.begin() != ".." && !rel.is_absolute()) return true;

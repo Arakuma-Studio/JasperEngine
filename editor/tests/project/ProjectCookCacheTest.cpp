@@ -40,6 +40,7 @@
 #include "util/Prefab.h"
 #include "project/PrefabRecords.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -884,7 +885,7 @@ TEST_F(ScriptBuildCookTest, AChangeOfWhatTheCookReadsCooksTheOpenSceneAgain) {
         {"a Lua script", [&]() { dir.write("scripts/Enemy.lua", dir.read("scripts/Enemy.lua") + "-- edited\n"); }},
         {"a new asset", [&]() { dir.write("assets/new.material", "alphaMode: ALPHA_OPAQUE\n"); }},
         {"a removed asset", [&]() { fs::remove(abs("assets/new.material")); }},
-        {"an unsaved project setting", [&]() { project->setVSyncEnabled(!project->isVSyncEnabled()); }},
+        {"an unsaved project setting", [&]() { project->settings().setVSyncEnabled(!project->settings().isVSyncEnabled()); }},
     };
     for (const auto& [what, change] : changes) {
         SCOPED_TRACE(what);
@@ -901,16 +902,16 @@ TEST_F(ScriptBuildCookTest, AFileAnotherCookWroteIsMadeAgain) {
     watch();
     // (a setting no generated file has: VSync's is in the project's CMakeLists.txt)
     const auto passWithAnotherSetting = [&](const std::string& missing) {
-        const AssetStrippingSettings before = project->getAssetStripping();
+        const AssetStrippingSettings before = project->settings().getAssetStripping();
         AssetStrippingSettings other = before;
         other.exclude.push_back("nothing.png");
-        project->setAssetStripping(other);
+        project->settings().setAssetStripping(other);
         fs::remove(abs(missing));
         project->markGeneratedSourcesDirty();
         project->updateGeneratedSources();
         finishPass();
         EXPECT_TRUE(exists(missing));
-        project->setAssetStripping(before);
+        project->settings().setAssetStripping(before);
     };
     warm();
     if (HasFatalFailure()) return;
@@ -949,7 +950,7 @@ TEST_F(ScriptBuildCookTest, WithoutAFileListThatVouchesEveryScriptBuildCooks) {
     }
     watch();
     warm();
-    project->setExcludedFolders({"docs"});
+    project->settings().setExcludedFolders({"docs"});
     for (int i = 0; i < 3; i++) EXPECT_TRUE(cooks()) << "an Excluded Folder";
 }
 

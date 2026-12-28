@@ -13,6 +13,7 @@
 #include "player/PlayerModules.h"
 #include "toolchains/Toolchains.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -69,11 +70,11 @@ EngineLibraryRequest editor::Exporter::engineLibraryRequestFor(Project* project,
     const std::string normalized = normalizeBackend(backend);
     request.backend = normalized.empty() ? platformBackends(platform).front() : normalized;
     request.development = development;
-    request.cxxStandard = project->getCxxStandard();
+    request.cxxStandard = project->settings().getCxxStandard();
     std::error_code ec;
     request.projectBuildCmake = fs::exists(project->getProjectPath() / "ProjectBuild.cmake", ec);
     request.modules = settingsModules(*project, *project);
-    parseEngineLibraryMode(project->getEngineLibrary(), request.mode);
+    parseEngineLibraryMode(project->settings().getEngineLibrary(), request.mode);
     return request;
 }
 

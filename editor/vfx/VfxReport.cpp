@@ -16,6 +16,7 @@
 #include "vfx/VfxLayerFields.h"
 #include "util/FileUtils.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -465,10 +466,10 @@ namespace {
         };
         static Cache cache;
         const uint64_t version = project->getAssetIndex().getVersion();
-        if (!cache.valid || cache.project != project || cache.version != version || cache.strip != project->isStripEngineCode()) {
+        if (!cache.valid || cache.project != project || cache.version != version || cache.strip != project->settings().isStripEngineCode()) {
             cache.project = project;
             cache.version = version;
-            cache.strip = project->isStripEngineCode();
+            cache.strip = project->settings().isStripEngineCode();
             cache.modules = ModuleUsageDetector::analyze(ModuleUsageDetector::collect(project)).list();
             cache.valid = true;
         }
@@ -525,7 +526,7 @@ bool vfxedit::buildVfxRunInputs(Project* project, const VfxPreviewRequest& reque
         out.modulesAvailable = vfxrProjectModules(project);
     }
     out.sceneDepth = request.sceneDepth;
-    out.qa = project ? project->getVfxQaSettings() : request.qa;
+    out.qa = project ? project->settings().getVfxQaSettings() : request.qa;
     out.rounds = request.rounds.empty() && !out.path.empty() ? vfxFailRounds().previous(out.path) : request.rounds;
     if (project) {
         vfxrFindMissingAssets(project, out.document, out.missingAssets);

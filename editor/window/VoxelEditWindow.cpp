@@ -32,6 +32,7 @@
 #include "window/Widgets.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -639,7 +640,7 @@ void VoxelEditWindow::drawOverlaysTab(SceneProject& sceneProject) {
     ImGui::SeparatorText("Stats");
     std::shared_ptr<VoxelSystem> system = sceneProject.scene->findSystem<VoxelSystem>();
     if (!system) return;
-    const std::vector<VoxelStatsRow> rows = voxelStatsRows(system->getStats(target), project->getVoxelSettings());
+    const std::vector<VoxelStatsRow> rows = voxelStatsRows(system->getStats(target), project->settings().getVoxelSettings());
     std::string longest;
     for (const VoxelStatsRow& statsRow : rows) {
         if (ImGui::CalcTextSize(statsRow.label.c_str()).x > ImGui::CalcTextSize(longest.c_str()).x) longest = statsRow.label;

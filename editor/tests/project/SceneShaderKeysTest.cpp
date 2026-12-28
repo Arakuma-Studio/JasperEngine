@@ -295,7 +295,7 @@ TEST_F(ShaderKeyPreviews, EachChangeOfWhatTheyAreMadeFromGivesTheListAFreshSaveD
          },
          nothing, true, true},
         // (no preview reads a setting today: whatever one may read later is covered)
-        {"project settings: an unsaved change", nothing, [&]() { project->setVSyncEnabled(!project->isVSyncEnabled()); }, false},
+        {"project settings: an unsaved change", nothing, [&]() { project->settings().setVSyncEnabled(!project->settings().isVSyncEnabled()); }, false},
     };
     for (const Row& row : rows) {
         SCOPED_TRACE(row.what);
@@ -372,7 +372,7 @@ TEST_F(ShaderKeyPreviews, NoneIsKeptWhereTheFileListCannotVouch) {
     listFollows();
     EXPECT_EQ(keys(), unwatched);
     EXPECT_NE(kit(), nullptr);
-    project->setExcludedFolders({"docs"});
+    project->settings().setExcludedFolders({"docs"});
     EXPECT_EQ(savedKeys(), unwatched);
     EXPECT_EQ(ShaderKeyPreviewsTestAccess::count(*project), 0u);
 }

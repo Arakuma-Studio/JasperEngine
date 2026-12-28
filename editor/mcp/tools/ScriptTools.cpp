@@ -70,6 +70,7 @@
 #include "lua.hpp"
 #include "util/FileUtils.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1196,7 +1197,7 @@ void listScriptsTool(const CallPtr& call) {
         data["files"] = files;
         data["lua_dir"] = luaRootRelative(project);
         Json dirs = Json::array();
-        for (const fs::path& dir : project->getScriptDirs()) dirs.push_back(FileUtils::pathToGenericUtf8(dir));
+        for (const fs::path& dir : project->settings().getScriptDirs()) dirs.push_back(FileUtils::pathToGenericUtf8(dir));
         data["script_dirs"] = dirs;
         text += " " + std::to_string(files.size()) + " script file(s) in the project.";
     }

@@ -15,6 +15,7 @@
 #include "pixelart/ScreenTransition.h"
 
 #include "TempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -53,9 +54,9 @@ namespace {
 TEST(StreamProjectTransition, MissingKeysGiveTheDefaults) {
     RestoreTransitions restore;
     Project project;
-    project.setTransitionDefaults(changedDefaults());
+    project.settings().setTransitionDefaults(changedDefaults());
     Stream::decodeProject(&project, YAML::Load("vsync: true\ngraphics:\n  shadowTier:\n    web: low\n"), Workspace());
-    EXPECT_TRUE(project.getTransitionDefaults() == TransitionDefaults());
+    EXPECT_TRUE(project.settings().getTransitionDefaults() == TransitionDefaults());
     EXPECT_TRUE(ScreenTransition::getDefaults() == TransitionDefaults());
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_FALSE(encoded["graphics"] && encoded["graphics"]["screenTransitions"]);
@@ -65,7 +66,7 @@ TEST(StreamProjectTransition, RoundTrips) {
     RestoreTransitions restore;
     Project project;
     const TransitionDefaults settings = changedDefaults();
-    project.setTransitionDefaults(settings);
+    project.settings().setTransitionDefaults(settings);
     EXPECT_EQ(ScreenTransition::getDefaults().kind, TransitionKind::CRT_OFF);
     EXPECT_FALSE(ScreenTransition::isCoverUI());
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
@@ -75,19 +76,19 @@ TEST(StreamProjectTransition, RoundTrips) {
     EXPECT_EQ(node["color"].as<std::string>(), "#ff0080");
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_TRUE(loaded.getTransitionDefaults() == settings);
+    EXPECT_TRUE(loaded.settings().getTransitionDefaults() == settings);
 }
 
 TEST(StreamProjectTransition, CommandIsUndoable) {
     RestoreTransitions restore;
     Project project;
-    const TransitionDefaults before = project.getTransitionDefaults();
+    const TransitionDefaults before = project.settings().getTransitionDefaults();
     TransitionSettingsCmd command(&project, changedDefaults());
     ASSERT_TRUE(command.execute());
-    EXPECT_TRUE(project.getTransitionDefaults() == changedDefaults());
+    EXPECT_TRUE(project.settings().getTransitionDefaults() == changedDefaults());
     EXPECT_EQ(ScreenTransition::getDefaults().pixelSize, 4);
     command.undo();
-    EXPECT_TRUE(project.getTransitionDefaults() == before);
+    EXPECT_TRUE(project.settings().getTransitionDefaults() == before);
     EXPECT_TRUE(ScreenTransition::getDefaults() == TransitionDefaults());
 }
 

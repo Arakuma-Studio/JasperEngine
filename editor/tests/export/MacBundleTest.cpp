@@ -10,6 +10,7 @@
 #include "Exporter.h"
 #include "Project.h"
 #include "platform/MacBundle.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -73,7 +74,7 @@ TEST(MacBundle, PrebuiltTransportSecurityFollowsAllowInsecureHttp) {
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "project", false));
     for (const bool insecure : {false, true}) {
-        project.getApplicationSettings().allowInsecureHttp = insecure;
+        project.settings().getApplicationSettings().allowInsecureHttp = insecure;
         Exporter exporter;
         fs::path bundle;
         std::string error;

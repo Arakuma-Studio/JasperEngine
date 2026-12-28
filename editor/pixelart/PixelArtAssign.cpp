@@ -17,6 +17,7 @@
 #include "component/SpriteComponent.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/UIComponent.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -59,11 +60,11 @@ AssignmentDefaults assignmentDefaults(const Project& project, const std::string&
     TextureImportSettings settings;
     TextureImportSettings::load(absolute.string(), settings);
     TextureFilter minFilter = TextureFilter::LINEAR, magFilter = TextureFilter::LINEAR;
-    textureFilterModeFilters(settings.resolvedFilterMode(project.getDefaultFilterMode()), minFilter, magFilter);
+    textureFilterModeFilters(settings.resolvedFilterMode(project.settings().getDefaultFilterMode()), minFilter, magFilter);
     out.known = true;
     out.minFilter = (int)minFilter;
     out.magFilter = (int)magFilter;
-    if (settings.pixelsPerUnit && *settings.pixelsPerUnit != project.getPixelsPerUnit())
+    if (settings.pixelsPerUnit && *settings.pixelsPerUnit != project.settings().getPixelsPerUnit())
         out.pixelsPerUnit = *settings.pixelsPerUnit;
     return out;
 }

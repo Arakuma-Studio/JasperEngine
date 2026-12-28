@@ -27,6 +27,7 @@
 #include "window/GameResolutions.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -211,11 +212,11 @@ void TitleDesignerWindow::drawToolbar() {
         ImGui::SetTooltip("%s", text.c_str());
     }
     row.nextCheckbox("Auto");
-    bool autoBake = project->getTitleArtSettings().autoBake;
+    bool autoBake = project->settings().getTitleArtSettings().autoBake;
     if (ImGui::Checkbox("Auto###autobake", &autoBake)) {
-        TitleArtProjectSettings next = project->getTitleArtSettings();
+        TitleArtProjectSettings next = project->settings().getTitleArtSettings();
         next.autoBake = autoBake;
-        project->getProjectCommandHistory()->addCommand(new TitleArtSettingsCmd(project, project->getTitleArtSettings(), next));
+        project->getProjectCommandHistory()->addCommand(new TitleArtSettingsCmd(project, project->settings().getTitleArtSettings(), next));
     }
     tooltip("Auto Bake: rebake the outputs 500 ms after the last edit (Project Settings > Title Art)");
 

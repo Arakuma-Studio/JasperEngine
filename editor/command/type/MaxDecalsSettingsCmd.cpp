@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "MaxDecalsSettingsCmd.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -11,10 +12,10 @@ editor::MaxDecalsSettingsCmd::MaxDecalsSettingsCmd(Project* project, uint32_t be
 
 bool editor::MaxDecalsSettingsCmd::apply(uint32_t maxDecals){
     // a refused save puts the previous value back, so memory and project.yaml never disagree
-    const uint32_t previous = project->getMaxDecals();
-    project->setMaxDecals(maxDecals);
+    const uint32_t previous = project->settings().getMaxDecals();
+    project->settings().setMaxDecals(maxDecals);
     if (!project->getProjectPath().empty() && !project->saveProjectFile()){
-        project->setMaxDecals(previous);
+        project->settings().setMaxDecals(previous);
         return false;
     }
     // the exported game.json carries it

@@ -11,6 +11,7 @@
 #include "player/PlayerConfig.h"
 #include "render/RuntimeDecals.h"
 #include "settings/SettingsRegistry.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -43,18 +44,18 @@ TEST(MaxDecalsSetting, TheRowReachesThePool){
 TEST(MaxDecalsSetting, RoundTripsAndAnOldProjectKeepsItsDefault){
     Project project;
     EXPECT_FALSE(Stream::encodeProject(&project)["maxDecals"]) << "a default writes nothing: old files stay as they were";
-    project.setMaxDecals(1000);
+    project.settings().setMaxDecals(1000);
     const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
-    project.setMaxDecals(Project::defaultMaxDecals);
+    project.settings().setMaxDecals(ProjectSettings::defaultMaxDecals);
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getMaxDecals(), 1000u) << yaml;
+    EXPECT_EQ(loaded.settings().getMaxDecals(), 1000u) << yaml;
     EXPECT_EQ(RuntimeDecals::getProjectMaxDecals(), 1000u) << "read at load, by the editor's scenes";
 
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getMaxDecals(), 256u);
+    EXPECT_EQ(old.settings().getMaxDecals(), 256u);
     EXPECT_EQ(RuntimeDecals::getProjectMaxDecals(), 256u);
 }
 

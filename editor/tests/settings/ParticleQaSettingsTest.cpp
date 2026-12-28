@@ -8,6 +8,7 @@
 #include "Stream.h"
 #include "Workspace.h"
 #include "settings/SettingsRegistry.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -29,7 +30,7 @@ TEST(ParticleQaSettings, EveryThresholdIsASetting){
         EXPECT_EQ(row->get(ctx), value) << field.key;
         EXPECT_FALSE(row->set(ctx, mcp::Json(field.maximum + 1.0), true, error)) << field.key;
     }
-    EXPECT_NE(project.getParticleQaSettings(), ParticleQaSettings());
+    EXPECT_NE(project.settings().getParticleQaSettings(), ParticleQaSettings());
 }
 
 TEST(ParticleQaSettings, RoundTripsAndAnOldProjectKeepsTheDefaults){
@@ -38,18 +39,18 @@ TEST(ParticleQaSettings, RoundTripsAndAnOldProjectKeepsTheDefaults){
     ParticleQaSettings qa;
     qa.overdrawMobile = 6.0f;
     qa.fixRounds = 3;
-    project.setParticleQaSettings(qa);
+    project.settings().setParticleQaSettings(qa);
     const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
     EXPECT_NE(yaml.find("overdrawMobile: 6"), std::string::npos) << yaml;
     EXPECT_EQ(yaml.find("overdrawWeb"), std::string::npos) << "only the changed ones: " << yaml;
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getParticleQaSettings(), qa);
+    EXPECT_EQ(loaded.settings().getParticleQaSettings(), qa);
 
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getParticleQaSettings(), ParticleQaSettings());
+    EXPECT_EQ(old.settings().getParticleQaSettings(), ParticleQaSettings());
 }
 
 }  // namespace ParticleQaSettingsTest_cpp

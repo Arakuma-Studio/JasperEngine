@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include "support/PosixCompat.h"
+#include "project/ProjectSettings.h"
 
 namespace ParticleWorldBudgetSettingTest_cpp {
 
@@ -64,18 +65,18 @@ TEST(ParticleWorldBudgetSetting, AProjectSettingReachesTheWorld){
 TEST(ParticleWorldBudgetSetting, RoundTripsAndAnOldProjectKeepsItsDefault){
     Project project;
     EXPECT_FALSE(Stream::encodeProject(&project)["particleWorldBudget"]) << "a default writes nothing: old files stay as they were";
-    project.setParticleWorldBudget(1234);
+    project.settings().setParticleWorldBudget(1234);
     const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
-    project.setParticleWorldBudget(0);
+    project.settings().setParticleWorldBudget(0);
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getParticleWorldBudget(), 1234u) << yaml;
+    EXPECT_EQ(loaded.settings().getParticleWorldBudget(), 1234u) << yaml;
     EXPECT_EQ(particles::ParticleWorld::projectBudget(), 1234u) << "read at load, by the editor's scenes";
 
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
-    EXPECT_EQ(old.getParticleWorldBudget(), 0u);
+    EXPECT_EQ(old.settings().getParticleWorldBudget(), 0u);
     EXPECT_EQ(particles::ParticleWorld::projectBudget(), 0u);
 }
 

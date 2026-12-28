@@ -48,6 +48,7 @@
 
 #include "support/PosixCompat.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <atomic>
 #include <cmath>
@@ -492,7 +493,7 @@ TEST(SpriteNormalsWindowDeathTest, PresetsAndOverrides) {
         EXPECT_FLOAT_EQ(window.getSettings().detail, 4.0f);
         EXPECT_FLOAT_EQ(window.getSettings().volume, 2.0f);
         // the last settings are the project's (an Inspector Shift-click uses them)
-        EXPECT_EQ(w.p->getSpriteNormalsSettings().settings.preset, sn::Preset::Chunky);
+        EXPECT_EQ(w.p->settings().getSpriteNormalsSettings().settings.preset, sn::Preset::Chunky);
     });
 }
 
@@ -531,7 +532,7 @@ TEST(SpriteNormalsWindowDeathTest, HighResolutionPresetsProfileScaleAndVersion) 
         EXPECT_EQ(window.getSettings().softEdge, sn::SoftEdge::Solid) << "not a preset value";
         EXPECT_EQ(window.getSettings().version, sn::kSettingsVersion) << "a preset starts with the current generator";
         // the stored settings keep the new values (project.yaml)
-        EXPECT_EQ(w.p->getSpriteNormalsSettings().settings.resolutionScale, sn::ResolutionScale::Off);
+        EXPECT_EQ(w.p->settings().getSpriteNormalsSettings().settings.resolutionScale, sn::ResolutionScale::Off);
         // the controls draw (Advanced open: profile, resolution scale, the version note; nine presets)
         ImGuiContext* context = ImGui::CreateContext();
         ImGui::SetCurrentContext(context);
@@ -608,7 +609,7 @@ TEST(SpriteNormalsWindowDeathTest, ToonStepsChangeTheResultAndTheRecipeRestoresT
             WindowAccess::drawFrame(window);
             ImGui::DestroyContext(context);
         }
-        EXPECT_EQ(w.p->getSpriteNormalsSettings().settings.quantize.directions, 12) << "the project's last settings";
+        EXPECT_EQ(w.p->settings().getSpriteNormalsSettings().settings.quantize.directions, 12) << "the project's last settings";
 
         // another preset: off
         window.setPreset(sn::Preset::Crisp);
@@ -898,7 +899,7 @@ TEST(SpriteNormalsWindowDeathTest, ShiftClickRegeneratesOrOpensTheWindow) {
             ASSERT_TRUE(window.save(false, written, error)) << error;
             window.setPreset(sn::Preset::Soft);
         }
-        EXPECT_EQ(w.p->getSpriteNormalsSettings().settings.preset, sn::Preset::Soft);
+        EXPECT_EQ(w.p->settings().getSpriteNormalsSettings().settings.preset, sn::Preset::Soft);
         spriteNormalsWindowWriteBytes(w.file("assets/other_normal.png"), {1, 2, 3});
         const std::string otherBefore = spriteNormalsWindowReadAll(w.file("assets/other_normal.png"));
         // modify the source: the regeneration differs, with the recipe's settings (two disks: the
@@ -1428,14 +1429,14 @@ TEST(SpriteNormalsWindowDeathTest, StoredSettingsSurviveAProjectSwitch) {
         stored.settings.preset = sn::Preset::Chunky;
         stored.settings.strength = 5.0f;
         stored.view = 3;
-        w.p->getSpriteNormalsSettings() = stored;
+        w.p->settings().getSpriteNormalsSettings() = stored;
         WindowAccess::tick(window);
         EXPECT_FLOAT_EQ(window.getSettings().strength, 5.0f) << "taken from the project";
         EXPECT_EQ(window.getView(), SpriteNormalsWindow::View::Split);
         ASSERT_TRUE(window.openSources({w.file("assets/hero.png")}, error)) << error;
         window.setView(SpriteNormalsWindow::View::Lit);
-        EXPECT_FLOAT_EQ(w.p->getSpriteNormalsSettings().settings.strength, 5.0f) << "never overwritten by the defaults";
-        EXPECT_EQ(w.p->getSpriteNormalsSettings().settings.preset, sn::Preset::Chunky);
+        EXPECT_FLOAT_EQ(w.p->settings().getSpriteNormalsSettings().settings.strength, 5.0f) << "never overwritten by the defaults";
+        EXPECT_EQ(w.p->settings().getSpriteNormalsSettings().settings.preset, sn::Preset::Chunky);
     });
 }
 

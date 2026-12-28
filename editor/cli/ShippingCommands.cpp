@@ -36,6 +36,7 @@
 
 #include "json.hpp"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -389,11 +390,11 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         if (!project.loadProject(projectPath, false)) {
             error = "cannot load the project " + projectPath.string();
         } else {
-            config.assetsDir = project.getAssetsDir();
-            config.luaDir = project.getLuaDir();
+            config.assetsDir = project.settings().getAssetsDir();
+            config.luaDir = project.settings().getLuaDir();
             config.startSceneId = sceneIdOf(project, startScene);
             // no --android-format: the project's (Project Settings > Android > Package Format)
-            if (androidFormat.empty()) parseAndroidFormat(project.getAndroidProjectSettings().packageFormat, config.androidFormat);
+            if (androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
             // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
             const BuildPlatform asked = config.platform;
             const std::string askedBackend = normalizeBackend(config.graphicBackend);
@@ -425,7 +426,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                 // --run-device: the device first (its ABI, patch or full install), then the build
                 if (!runDevice.empty()) {
                     std::string pickError;
-                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, std::max(project.getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR));
+                    const std::vector<platform::RunDevice> devices = platform::devicesOf(config.platform, std::max(project.settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR));
                     const platform::RunDevice* device = platform::pickDevice(devices, config.platform, runDevice, pickError);
                     if (!device) error = "--run-device: " + pickError;
                     else deploy = mcp::builddevice::prepare(&project, config, *device, noPatch ? std::optional<bool>(false) : std::nullopt, error);

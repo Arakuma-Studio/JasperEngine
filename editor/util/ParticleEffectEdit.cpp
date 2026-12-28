@@ -15,6 +15,7 @@
 #include "texture/TextureFilterMode.h"
 #include "texture/TextureImportSettings.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <map>
@@ -105,7 +106,7 @@ particles::ParticleTextureFilter ParticleEffectEdit::textureFilterOf(const Proje
     TextureImportSettings::load(absolute.string(), settings);
     // a texture without a Filter Mode of its own samples as the project's default: Default says that
     if (!settings.filterMode && !settings.pixelArt) return particles::ParticleTextureFilter::Default;
-    switch (settings.resolvedFilterMode(project.getDefaultFilterMode())) {
+    switch (settings.resolvedFilterMode(project.settings().getDefaultFilterMode())) {
         case TextureFilterMode::Point: return particles::ParticleTextureFilter::Point;
         case TextureFilterMode::Trilinear: return particles::ParticleTextureFilter::Trilinear;
         case TextureFilterMode::Bilinear: default: return particles::ParticleTextureFilter::Bilinear;

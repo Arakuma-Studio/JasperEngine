@@ -15,6 +15,7 @@
 #include "player/PlayerConfig.h"
 
 #include "TempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -30,29 +31,29 @@ using jasperengine::player::PlayerConfig;
 
 TEST(StreamProjectDynamicBatching, OldProjectsBatch){
     Project project;
-    project.setDynamicBatching(false);
+    project.settings().setDynamicBatching(false);
     // a project.yaml from before Dynamic Batching
     Stream::decodeProject(&project, YAML::Load("vsync: true\n"), Workspace());
-    EXPECT_TRUE(project.isDynamicBatching());
+    EXPECT_TRUE(project.settings().isDynamicBatching());
     EXPECT_TRUE(Engine::isDynamicBatching());
     EXPECT_FALSE(Stream::encodeProject(&project)["dynamicBatching"].IsDefined()) << "the default is not written";
 }
 
 TEST(StreamProjectDynamicBatching, RoundTripsAndApplies){
     Project project;
-    project.setDynamicBatching(false);
+    project.settings().setDynamicBatching(false);
     EXPECT_FALSE(Engine::isDynamicBatching());
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_FALSE(encoded["dynamicBatching"].as<bool>());
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_FALSE(loaded.isDynamicBatching());
+    EXPECT_FALSE(loaded.settings().isDynamicBatching());
 
     // a game's Engine.dynamicBatching = true lasts until the application state is reset (Play stops)
     Engine::setDynamicBatching(true);
     Engine::resetApplicationState();
     EXPECT_FALSE(Engine::isDynamicBatching());
-    loaded.setDynamicBatching(true);
+    loaded.settings().setDynamicBatching(true);
     EXPECT_TRUE(Engine::isDynamicBatching());
 }
 

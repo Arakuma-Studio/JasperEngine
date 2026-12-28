@@ -21,6 +21,7 @@
 
 #include "tiny_obj_loader.h"
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -368,7 +369,7 @@ struct editor::AssetStrippingPlan::Builder::State {
 
 editor::AssetStrippingPlan::Builder::Builder(Project& project) : state(std::make_unique<State>()) {
     State& s = *state;
-    s.plan.settings = project.getAssetStripping();
+    s.plan.settings = project.settings().getAssetStripping();
     s.roots = project.getAssetRoots();
     s.plan.assetsDir = s.roots.assetsDir;
     if (!s.plan.referencedOnly()) {

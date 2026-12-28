@@ -21,6 +21,7 @@
 #include "support/PosixCompat.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 namespace TitleArtRuntimeFontsTest_cpp {
 
@@ -194,13 +195,13 @@ TEST(TitleArtRuntimeFonts, AFontInAlwaysIncludeShipsWholeBesideTheSubset) {
     ASSERT_TRUE(titleArtRuntimeFontsHeadless().ready);
     Project& project = *titleArtRuntimeFontsHeadless().project;
     project.getAssetIndex().waitUntilReady();
-    const AssetStrippingSettings before = project.getAssetStripping();
+    const AssetStrippingSettings before = project.settings().getAssetStripping();
     AssetStrippingSettings settings = before;
     settings.alwaysInclude.push_back(FONT);
-    project.setAssetStripping(settings);
+    project.settings().setAssetStripping(settings);
     const fs::path build = buildAssets();
     const TitleArtFontShipResult result = shipTitleArtFonts(&project, realtimePlan(), build);
-    project.setAssetStripping(before);
+    project.settings().setAssetStripping(before);
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_EQ(result.shipped.size(), 1u) << "the document still names its subset";
     EXPECT_TRUE(fs::exists(build / FONT));

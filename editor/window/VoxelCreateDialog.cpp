@@ -19,6 +19,7 @@
 #include "window/VoxelEditWindow.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -183,7 +184,7 @@ void VoxelCreateDialog::draw() {
     }
 
     ImGui::Separator();
-    const VoxelCreateEstimate estimate = estimateVoxelCreate(options, project->getVoxelSettings());
+    const VoxelCreateEstimate estimate = estimateVoxelCreate(options, project->settings().getVoxelSettings());
     const voxel::Int3 size = voxelCreateDimensions(options);
     ImGui::Text("%d x %d x %d voxels, about %s", size.x, size.y, size.z, dialogMegabytes(estimate.bytes).c_str());
     if (!estimate.warning.empty()) {

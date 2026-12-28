@@ -8,6 +8,7 @@
 #include "util/ApplePrivacy.h"
 #include "util/NativePluginMerge.h"
 #include "util/NativePlugins.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -107,7 +108,7 @@ NativeNeeds jasperengine::editor::nativeNeedsFor(const Project& project, BuildPl
     if (!cpp.empty()) needs.compileReasons.push_back(needsNamed("C++ native plugins", cpp));
     // a game that declares microphone use (Player > Microphone Usage Description) on a runtime from
     // before the Microphone: it has no Lua Microphone, and the iOS one no session bridge to link
-    if (player && !project.getApplicationSettings().microphoneUsageDescription.empty() &&
+    if (player && !project.settings().getApplicationSettings().microphoneUsageDescription.empty() &&
         std::find(player->features.begin(), player->features.end(), "microphone") == player->features.end()) {
         const std::string reason = "the installed " + player->id + " player runtime has no Microphone (reinstall it)";
         needs.compileReasons.push_back(reason);

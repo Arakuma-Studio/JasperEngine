@@ -19,6 +19,7 @@
 #include "player/PlayerConfig.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdio>
 #include <string>
@@ -74,13 +75,13 @@ TEST(DebugSettingsTest, LoggingPreferencesLeaveTheEventsTraceAlone) {
 
 TEST(DebugSettingsTest, DefaultsWriteNoNode) {
     Project project;
-    EXPECT_EQ(project.getDebugSettings(), DebugSettings());
+    EXPECT_EQ(project.settings().getDebugSettings(), DebugSettings());
     EXPECT_FALSE(Stream::encodeProject(&project)["debug"]);
 }
 
 TEST(DebugSettingsTest, TheDebugNodeRoundTrips) {
     Project project;
-    project.setDebugSettings(customSettings());
+    project.settings().setDebugSettings(customSettings());
     const YAML::Node node = Stream::encodeProject(&project);
     ASSERT_TRUE(node["debug"]);
     EXPECT_EQ(node["debug"]["overlay"].as<std::string>(), "always");
@@ -90,14 +91,14 @@ TEST(DebugSettingsTest, TheDebugNodeRoundTrips) {
 
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
-    EXPECT_EQ(loaded.getDebugSettings(), customSettings()) << yaml;
+    EXPECT_EQ(loaded.settings().getDebugSettings(), customSettings()) << yaml;
 }
 
 TEST(DebugSettingsTest, OldProjectsAndBadValues) {
     Project loaded;
-    loaded.setDebugSettings(customSettings());
+    loaded.settings().setDebugSettings(customSettings());
     Stream::decodeProject(&loaded, YAML::Load("name: old\n"), Workspace());
-    EXPECT_EQ(loaded.getDebugSettings(), DebugSettings());
+    EXPECT_EQ(loaded.settings().getDebugSettings(), DebugSettings());
 
     testing::internal::CaptureStdout();
     testing::internal::CaptureStderr();
@@ -105,10 +106,10 @@ TEST(DebugSettingsTest, OldProjectsAndBadValues) {
     fflush(stdout);
     testing::internal::GetCapturedStderr();
     testing::internal::GetCapturedStdout();
-    EXPECT_EQ(loaded.getDebugSettings().overlay, DebugSettings::Mode::Development);
-    EXPECT_EQ(loaded.getDebugSettings().toggleKey, "backquote");
-    EXPECT_EQ(loaded.getDebugSettings().stats, DebugOverlaySettings::Stats::Fps);
-    EXPECT_EQ(loaded.getDebugSettings().logBufferSize, DebugSettings::maxLogBufferSize);
+    EXPECT_EQ(loaded.settings().getDebugSettings().overlay, DebugSettings::Mode::Development);
+    EXPECT_EQ(loaded.settings().getDebugSettings().toggleKey, "backquote");
+    EXPECT_EQ(loaded.settings().getDebugSettings().stats, DebugOverlaySettings::Stats::Fps);
+    EXPECT_EQ(loaded.settings().getDebugSettings().logBufferSize, DebugSettings::maxLogBufferSize);
 }
 
 TEST(DebugSettingsTest, ModesResolvePerBuildType) {
@@ -161,11 +162,11 @@ TEST(DebugSettingsTest, GameJsonCarriesConsoleCommands) {
 // the dialog's OK and MCP: one undoable step
 TEST(DebugSettingsTest, CommandUndoes) {
     Project project;
-    DebugSettingsCmd command(&project, project.getDebugSettings(), customSettings());
+    DebugSettingsCmd command(&project, project.settings().getDebugSettings(), customSettings());
     EXPECT_TRUE(command.execute());
-    EXPECT_EQ(project.getDebugSettings(), customSettings());
+    EXPECT_EQ(project.settings().getDebugSettings(), customSettings());
     command.undo();
-    EXPECT_EQ(project.getDebugSettings(), DebugSettings());
+    EXPECT_EQ(project.settings().getDebugSettings(), DebugSettings());
 }
 
 // the editor's Play: a development build, the overlay of development mode on
@@ -173,7 +174,7 @@ TEST(DebugSettingsTest, PlayApplies) {
     Project project;
     DebugSettings debug;
     debug.logBufferSize = 123;
-    project.setDebugSettings(debug);
+    project.settings().setDebugSettings(debug);
     project.applyDebugSettingsForPlay();
     EXPECT_TRUE(Engine::isDevelopmentBuild());
     EXPECT_TRUE(DebugOverlay::isEnabled());
@@ -193,11 +194,11 @@ TEST(DebugSettingsTest, ChangesApplyDuringPlay) {
     DebugOverlay::showConsole();
     DebugOverlay::setStatsMode(DebugOverlaySettings::Stats::Fps);
 
-    DebugSettings changed = project.getDebugSettings();
+    DebugSettings changed = project.settings().getDebugSettings();
     changed.logBufferSize = 300;
     changed.logStackTraces = LogStackTraces::All;
     changed.openOnError = true;
-    DebugSettingsCmd command(&project, project.getDebugSettings(), changed);
+    DebugSettingsCmd command(&project, project.settings().getDebugSettings(), changed);
     EXPECT_TRUE(command.execute());
     EXPECT_EQ(Log::getBufferSize(), 300u);
     EXPECT_EQ(Log::getStackTraces(), LogStackTraces::All);
@@ -207,11 +208,11 @@ TEST(DebugSettingsTest, ChangesApplyDuringPlay) {
 
     DebugSettings full = changed;
     full.stats = DebugOverlaySettings::Stats::Full;
-    project.setDebugSettings(full);
+    project.settings().setDebugSettings(full);
     EXPECT_EQ(DebugOverlay::getStatsMode(), DebugOverlaySettings::Stats::Full);
     DebugSettings never = full;
     never.overlay = DebugSettings::Mode::Never;
-    project.setDebugSettings(never);
+    project.settings().setDebugSettings(never);
     EXPECT_FALSE(DebugOverlay::isEnabled());
 
     command.undo();
@@ -225,9 +226,9 @@ TEST(DebugSettingsTest, ChangesApplyDuringPlay) {
     // what the game set itself stays when another setting changes
     project.applyDebugSettingsForPlay();
     Log::setBufferSize(42);   // Log.bufferSize = 42 in a script
-    DebugSettings popup = project.getDebugSettings();
+    DebugSettings popup = project.settings().getDebugSettings();
     popup.popup = DebugOverlaySettings::Popup::AllDevices;
-    project.setDebugSettings(popup);
+    project.settings().setDebugSettings(popup);
     EXPECT_EQ(Log::getBufferSize(), 42u);
     EXPECT_EQ(DebugOverlay::getSettings().popup, DebugOverlaySettings::Popup::AllDevices);
     DebugOverlay::shutdown();
@@ -235,7 +236,7 @@ TEST(DebugSettingsTest, ChangesApplyDuringPlay) {
 
     // not playing: the engine keeps what it has
     Project idle;
-    idle.setDebugSettings(changed);
+    idle.settings().setDebugSettings(changed);
     EXPECT_EQ(Log::getBufferSize(), 500u);
 }
 

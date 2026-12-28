@@ -30,6 +30,7 @@
 #include "subsystem/RenderSystem.h"
 #include "texture/Framebuffer.h"
 #include "util/ScopedDefaultEntityPool.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -958,7 +959,7 @@ bool EffectCapture::advance(double budgetMs) {
                     d.centerX = (float)(fx0 + fx1) * 0.5f / ppu;
                     d.centerY = (float)(fy0 + fy1) * 0.5f / ppu;
                 } else {
-                    sceneFrameSize((int)project->getCanvasWidth(), (int)project->getCanvasHeight(), settings.sceneMaxWidth, output.width, output.height);
+                    sceneFrameSize((int)project->settings().getCanvasWidth(), (int)project->settings().getCanvasHeight(), settings.sceneMaxWidth, output.width, output.height);
                     output.opaque = true;
                     output.bounds = {0, 0, output.width, output.height};
                 }
@@ -995,8 +996,8 @@ bool EffectCapture::advance(double budgetMs) {
         layer.postProcessing = output.opaque;
         layer.disableFog = !output.opaque;
         if (output.opaque) {
-            layer.canvasWidth = (float)project->getCanvasWidth();
-            layer.canvasHeight = (float)project->getCanvasHeight();
+            layer.canvasWidth = (float)project->settings().getCanvasWidth();
+            layer.canvasHeight = (float)project->settings().getCanvasHeight();
         }
 
         if (pass.cost) {

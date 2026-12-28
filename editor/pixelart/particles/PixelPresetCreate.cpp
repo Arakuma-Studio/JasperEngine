@@ -8,6 +8,7 @@
 #include "pixelart/PaletteAssets.h"
 #include "pixelart/particles/PixelParticlePresets.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <functional>
@@ -33,7 +34,7 @@ bool editor::pixelart::prepareProjectPixelPreset(Project& project, const std::st
         out.writes.push_back({project.getProjectPath() / FileUtils::pathFromUtf8(palette.path), palette.copyText});
 
     PixelPresetBuild build;
-    build.pixelsPerUnit = std::max(project.getPixelsPerUnit(), 1);
+    build.pixelsPerUnit = std::max(project.settings().getPixelsPerUnit(), 1);
     build.palette = palette.assetPath;
     std::set<std::string> written;
     std::function<std::string(const std::string&)> childPath;

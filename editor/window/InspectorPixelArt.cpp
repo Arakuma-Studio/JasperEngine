@@ -21,6 +21,7 @@
 #include "Theme.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -68,12 +69,12 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
 
     beginTable(cpType, getLabelSize("Assets Pixels Per Unit"), "pixelperfectcamera");
     // Reference Resolution: the project's canvas, or its own Width and Height
-    const std::string canvasSize = std::to_string(project->getCanvasWidth()) + " x " + std::to_string(project->getCanvasHeight());
+    const std::string canvasSize = std::to_string(project->settings().getCanvasWidth()) + " x " + std::to_string(project->settings().getCanvasHeight());
     inspectorrow::row("Use Project Canvas", 0.0f, ("The Reference Resolution is the project's canvas, " + canvasSize + ". Off: a Width and Height of its own.").c_str());
     bool checked = useCanvas;
     if (ImGui::Checkbox("##pixelperfect_canvas", &checked)){
-        const unsigned int width = checked ? 0u : project->getCanvasWidth();
-        const unsigned int height = checked ? 0u : project->getCanvasHeight();
+        const unsigned int width = checked ? 0u : project->settings().getCanvasWidth();
+        const unsigned int height = checked ? 0u : project->settings().getCanvasHeight();
         MultiPropertyCmd* multi = new MultiPropertyCmd();
         for (Entity selected : entities){
             multi->addPropertyCmd<unsigned int>(project, sceneId, selected, cpType, "referenceWidth", width);
@@ -96,7 +97,7 @@ void editor::InspectorWindow::drawPixelPerfectCameraComponent(ComponentType cpTy
     propertyRow(RowPropertyType::Bool, cpType, "keepProjectCanvas", "Keep Project Canvas", sceneProject, entities, keepSettings);
     RowSettings ppuSettings;
     ppuSettings.help = "Texels per world unit of the art this camera shows (one base pixel). 0: the project's Pixels Per Unit (" +
-                       std::to_string(project->getPixelsPerUnit()) + ").";
+                       std::to_string(project->settings().getPixelsPerUnit()) + ").";
     propertyRow(RowPropertyType::UInt, cpType, "assetsPixelsPerUnit", "Assets Pixels Per Unit", sceneProject, entities, ppuSettings);
     // Upscale Mode, Upscale Render Texture and Letterbox Color do not apply while it keeps the canvas
     const bool kept = component.keepProjectCanvas;

@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include "util/FileUtils.h"
 #include "window/SpriteNormalsWindowSettings.h"
+#include "project/ProjectSettings.h"
 
 namespace fs = std::filesystem;
 namespace sn = jasperengine::editor::spritenormals;
@@ -70,7 +71,7 @@ double SpriteNormalsWatcher::clock() const {
 }
 
 bool SpriteNormalsWatcher::autoRegenerate() const {
-    return project->getSpriteNormalsSettings().autoRegenerate;
+    return project->settings().getSpriteNormalsSettings().autoRegenerate;
 }
 
 void SpriteNormalsWatcher::reset() {

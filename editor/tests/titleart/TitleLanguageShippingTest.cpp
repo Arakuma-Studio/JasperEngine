@@ -20,6 +20,7 @@
 #include <sstream>
 #include "support/PosixCompat.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 namespace TitleLanguageShippingTest_cpp {
 
@@ -87,7 +88,7 @@ namespace {
 TEST(TitleLanguageShipping, DropsTheLanguagesTheProjectDoesNotList) {
     TitleLanguageShippingFixture& f = titleLanguageShippingFixture();
     ASSERT_TRUE(f.ready);
-    f.project->getLocalizationSettings().languages = {"en", "DE", "fr"};
+    f.project->settings().getLocalizationSettings().languages = {"en", "DE", "fr"};
     const TitleLanguageShipping plan = planTitleLanguageShipping(f.project.get());
     EXPECT_EQ(plan.droppedFiles, (std::set<std::string>{"assets/titles/win.titleart.ja.bake.json", "assets/titles/win.titleart.ja.png",
                                                         "assets/titles/win.titleart.ja.png.meta"}));
@@ -110,7 +111,7 @@ TEST(TitleLanguageShipping, DropsTheLanguagesTheProjectDoesNotList) {
 TEST(TitleLanguageShipping, AnEmptyListShipsEverything) {
     TitleLanguageShippingFixture& f = titleLanguageShippingFixture();
     ASSERT_TRUE(f.ready);
-    f.project->getLocalizationSettings().languages.clear();
+    f.project->settings().getLocalizationSettings().languages.clear();
     const TitleLanguageShipping plan = planTitleLanguageShipping(f.project.get());
     EXPECT_TRUE(plan.droppedFiles.empty());
     EXPECT_TRUE(plan.sidecars.empty());
@@ -120,7 +121,7 @@ TEST(TitleLanguageShipping, AnEmptyListShipsEverything) {
 TEST(TitleLanguageShipping, AllListedShipsTheTableAsItIs) {
     TitleLanguageShippingFixture& f = titleLanguageShippingFixture();
     ASSERT_TRUE(f.ready);
-    f.project->getLocalizationSettings().languages = {"en", "de", "fr", "ja"};
+    f.project->settings().getLocalizationSettings().languages = {"en", "de", "fr", "ja"};
     const TitleLanguageShipping plan = planTitleLanguageShipping(f.project.get());
     EXPECT_TRUE(plan.droppedFiles.empty());
     EXPECT_TRUE(plan.sidecars.empty()) << "nothing to rewrite";
