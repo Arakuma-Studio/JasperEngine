@@ -636,12 +636,26 @@ class WorkflowEnvTest(unittest.TestCase):
         limits = re.search(r"env: &checkout-guard\n +GIT_HTTP_LOW_SPEED_LIMIT: (\d+)\n +GIT_HTTP_LOW_SPEED_TIME: (\d+)\n", self.text)
         self.assertTrue(limits, "no checkout-guard")
         self.assertTrue(all(int(v) > 0 for v in limits.groups()), "git needs both to be set")
+        # Three slow tries in a row made 2 of its 4,899 checkouts red (2026-12-26 to 28): the last try has no limit.
+        last = re.search(r"^      - &checkout-last\n((?:        .*\n)*)", self.text, re.M)
+        self.assertTrue(last, "no checkout-last")
         whole = 0
         for job, block in self.jobs.items():
-            for step in re.findall(r"^      - uses: actions/checkout@.*\n((?:        .*\n)*)", block, re.M):
-                if "filter:" not in step and "sparse-checkout:" not in step:
-                    whole += 1
-                    self.assertRegex(step, r"env: [&*]checkout-guard\n", f"{job}: the checkout has no checkout-guard")
+            steps = re.findall(r"^      - (.*)\n((?:        .*\n)*)", block, re.M)
+            for (head, step), after in zip(steps, steps[1:] + [("", "")]):
+                if not head.startswith("uses: actions/checkout@") or re.search("filter:|sparse-checkout:|steps.checkout.outcome", step):
+                    continue
+                whole += 1
+                self.assertRegex(step, r"env: [&*]checkout-guard\n", f"{job}: the checkout has no checkout-guard")
+                self.assertIn("id: checkout\n", step, job)
+                self.assertIn("continue-on-error: true\n", step, job)
+                second = last.group(1) if after[0] == "*checkout-last" else f"        {after[0]}\n{after[1]}"
+                self.assertIn("if: steps.checkout.outcome == 'failure'\n", second, f"{job}: no last try after its checkout")
+                self.assertIn(f"        {head}\n", second, f"{job}: the last try is another action")
+                self.assertNotIn("checkout-guard", second, job)
+                self.assertNotIn("continue-on-error", second, f"{job}: a checkout that failed must stop the job")
+                options = [re.findall(r"^        with:\n(?:          .*\n)*", x, re.M) for x in (step, second)]
+                self.assertEqual(options[0], options[1], f"{job}: the last try fetches something else")
         self.assertGreater(whole, 10)
 
     def test_every_env_value_fits_one_environment_string(self):
