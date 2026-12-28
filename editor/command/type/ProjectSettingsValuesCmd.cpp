@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "settings/SettingsRegistry.h"
+#include "project/ProjectCook.h"
 
 using namespace jasperengine;
 
@@ -37,7 +38,7 @@ bool editor::ProjectSettingsValuesCmd::apply(const std::vector<std::pair<std::st
         std::string ignored;
         SettingsRegistry::get().find(key)->set(context, value, true, ignored);
     }
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     project->saveProjectFile();
     return true;
 }

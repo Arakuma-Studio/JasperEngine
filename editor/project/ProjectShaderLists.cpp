@@ -157,7 +157,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     text += facade().settings().getDeviceSettings().toJson() + '\n';
     // a terrain's variants are one per tier the build ships: the project's Terrain Quality per
     // platform, Ship All Tiers, the running export's platforms and the open scenes' terrains
-    text += std::to_string(facade().getShippedTerrainTiers()) + '\n';
+    text += std::to_string(facade().cook().getShippedTerrainTiers()) + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
     std::vector<std::string> prefabs;

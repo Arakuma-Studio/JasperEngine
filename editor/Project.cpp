@@ -2609,17 +2609,17 @@ void editor::ProjectSettings::applyNewProjectTerrainDefaults(){
     impl->compressTerrainLayers = true;
 }
 
-void editor::Project::beginTerrainExport(const std::vector<int>& platforms){
+void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms = platforms;
 }
 
-void editor::Project::endTerrainExport(){
+void editor::ProjectCook::endTerrainExport(){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms.reset();
 }
 
-uint32_t editor::Project::getGeneratedTerrainTiers() const{
+uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
         if (!impl->terrainExportPlatforms) return terraincore::TERRAIN_ALL_TIERS;
@@ -2627,8 +2627,8 @@ uint32_t editor::Project::getGeneratedTerrainTiers() const{
     return getShippedTerrainTiers();
 }
 
-uint32_t editor::Project::getShippedTerrainTiers() const{
-    if (impl->shipAllTerrainTiers || scriptsMention("setTerrainQuality") || scriptsMention("terrainQuality")){
+uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
+    if (impl->shipAllTerrainTiers || facade().scriptsMention("setTerrainQuality") || facade().scriptsMention("terrainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
     std::vector<int> platforms;
@@ -2643,7 +2643,7 @@ uint32_t editor::Project::getShippedTerrainTiers() const{
         }
     }else{
         for (int platform : platforms){
-            mask |= terraincore::terrainQualityBit(settings().getTerrainQualityTier(platform));
+            mask |= terraincore::terrainQualityBit(facade().settings().getTerrainQualityTier(platform));
         }
     }
     for (const SceneProject& sceneProject : impl->scenes){
@@ -4653,7 +4653,7 @@ void editor::ProjectSettings::setThreadingSettings(const ThreadingProjectSetting
     // the standalone build's main.cpp bakes them in; loading them (project.yaml, the defaults a
     // load starts from) is not a change: opening a project writes nothing
     if (impl->modelLoaded){
-        facade().markGeneratedSourcesDirty();
+        facade().cook().markGeneratedSourcesDirty();
     }
 }
 
@@ -4667,7 +4667,7 @@ void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settin
     // a Build Profile's settings snapshot leaves the editor's store to the open project
     if (!impl->settingsSnapshot) savegame::configure(settings.engineSettings());
     if (changed && impl->modelLoaded){
-        facade().markGeneratedSourcesDirty();
+        facade().cook().markGeneratedSourcesDirty();
     }
 }
 
@@ -4681,7 +4681,7 @@ void editor::Project::setShaderCreationSettings(const ShaderCreationProjectSetti
     if (impl->settingsSnapshot) return;
     Engine::setShaderCreationSettings(settings.engineSettings());
     if (changed && impl->modelLoaded){
-        markGeneratedSourcesDirty();
+        cook().markGeneratedSourcesDirty();
     }
 }
 
@@ -4791,7 +4791,7 @@ void editor::ProjectSettings::setTextureSettings(const TextureProjectSettings& s
     }
     // the standalone build's main.cpp bakes the runtime quality and budgets in
     if (impl->modelLoaded){
-        facade().markGeneratedSourcesDirty();
+        facade().cook().markGeneratedSourcesDirty();
     }
 }
 
@@ -4840,7 +4840,7 @@ void editor::ProjectSettings::setVoxelSettings(const VoxelProjectSettings& setti
     applyVoxelProjectSettings(impl->voxelSettings);
     // the standalone build's main.cpp carries them
     if (impl->modelLoaded && changed){
-        facade().markGeneratedSourcesDirty();
+        facade().cook().markGeneratedSourcesDirty();
     }
 }
 
@@ -4852,7 +4852,7 @@ void editor::ProjectSettings::setNavigationSettings(const NavigationProjectSetti
     nav::setSettings(impl->navigationSettings.settings);
     // the standalone build's main.cpp and CMake settings carry them
     if (impl->modelLoaded && changed){
-        facade().markGeneratedSourcesDirty();
+        facade().cook().markGeneratedSourcesDirty();
     }
 }
 
@@ -5720,7 +5720,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     const bool scriptsPost = scriptsSetPostProcessing();
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
-                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), settings().getMobilePbrTier(), getShippedTerrainTiers(),
+                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), settings().getMobilePbrTier(), cook().getShippedTerrainTiers(),
                                          scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
@@ -7870,7 +7870,7 @@ void editor::Project::Impl::resetConfigs() {
     compressTerrainLayers = false;
     // a build's settings snapshot owns no documents, scenes or pools
     if (!settingsSnapshot) {
-        facade().endTerrainExport();
+        facade().cook().endTerrainExport();
         // pose animation and clip documents and rigs belong to the project
         PoseAnimationDocument::closeAll();
         AnimationClipDocument::closeAll();
@@ -9488,7 +9488,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
             impl->copyEngineApiToProject();
         }
         // the generated C++ of scenes and prefabs an older editor kept: the build reads cooked scenes now
-        removeGeneratedSceneSources();
+        cook().removeGeneratedSceneSources();
 
         editor::getEditorHost().updateResourcesPath();
 
@@ -10226,8 +10226,8 @@ void editor::Project::Impl::applyFirstDrawSettings(SceneProject* sceneProject) c
     }
 }
 
-fs::path editor::Project::getCookedCacheDir() const {
-    return getProjectInternalPath() / "cooked";
+fs::path editor::ProjectCook::getCookedCacheDir() const {
+    return facade().getProjectInternalPath() / "cooked";
 }
 
 // The project's own CMake build reads what a game reads (REQ-2): each scene and the build's
@@ -10252,7 +10252,7 @@ void editor::Project::Impl::writeCookedScene(SceneProject* sceneProject, uint32_
 }
 
 void editor::Project::Impl::writeCookedSceneFile(uint32_t sceneId, const std::vector<uint8_t>& bytes) {
-    const fs::path file = facade().getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
+    const fs::path file = facade().cook().getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
     FileUtils::writeIfChanged(file, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     cooksLeftBySaves.erase(sceneId);
     // (prepareScriptBuild notes its own cooks after them)
@@ -10303,7 +10303,7 @@ bool editor::Project::Impl::writeCookedPrefab(const PrefabSceneInfo& prefab) {
     }
     const std::vector<uint8_t> bytes = cook::SceneCooker::cookPrefab(prefab.prefabPath, *baked, prefab.guid);
     safewrite::EditorInternal ownInternal(facade().getProjectInternalPath());
-    FileUtils::writeIfChanged(facade().getCookedCacheDir() / FileUtils::pathFromUtf8(cook::SceneCooker::cookedPrefabInfo(prefab).file),
+    FileUtils::writeIfChanged(facade().cook().getCookedCacheDir() / FileUtils::pathFromUtf8(cook::SceneCooker::cookedPrefabInfo(prefab).file),
                               std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
     return true;
 }
@@ -10314,7 +10314,7 @@ void editor::Project::Impl::writeCookedPrefabs(const std::map<fs::path, std::str
     scriptBuildPrefabs = 0;
     notePrefabsCookedUnsaved();
     safewrite::EditorInternal ownInternal(facade().getProjectInternalPath());
-    const fs::path dir = facade().getCookedCacheDir();
+    const fs::path dir = facade().cook().getCookedCacheDir();
     std::vector<cook::CookedPrefabInfo> prefabs;
     std::vector<cook::CookedFileBytes> files;
     if (written) {
@@ -10366,7 +10366,7 @@ void editor::Project::Impl::clearCookedScene(uint32_t sceneId) {
         cookPass.read.reset();
     }
     safewrite::EditorInternal ownInternal(facade().getProjectInternalPath());
-    const fs::path file = facade().getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
+    const fs::path file = facade().cook().getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn");
     std::error_code ec;
     if (fs::exists(file, ec)) {
         FileUtils::removePath(file, ec);
@@ -10376,7 +10376,7 @@ void editor::Project::Impl::clearCookedScene(uint32_t sceneId) {
 
 bool editor::Project::Impl::hasCookedScene(uint32_t sceneId) const {
     // one cooked by another format version is cooked again
-    std::ifstream file(facade().getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn"), std::ios::binary);
+    std::ifstream file(facade().cook().getCookedCacheDir() / "scenes" / (std::to_string(sceneId) + ".jscn"), std::ios::binary);
     char header[8] = {};
     if (!file.read(header, sizeof(header))) return false;
     const uint16_t major = static_cast<uint16_t>(static_cast<uint8_t>(header[4]) | (static_cast<uint8_t>(header[5]) << 8));
@@ -11041,8 +11041,8 @@ void editor::Project::Impl::dropCookSlice(bool inSteps) {
     }
 }
 
-editor::Project::CookProgress editor::Project::getCookProgress() const {
-    CookProgress progress;
+editor::Project::CookProgress editor::ProjectCook::getCookProgress() const {
+    Project::CookProgress progress;
     progress.pass = impl->cookPass.id;
     progress.active = impl->cookPass.active;
     progress.total = impl->cookPass.queue.size();
@@ -11062,7 +11062,7 @@ editor::Project::CookProgress editor::Project::getCookProgress() const {
     return progress;
 }
 
-void editor::Project::cancelCookPass() {
+void editor::ProjectCook::cancelCookPass() {
     if (!impl->cookPass.active) return;
     // what it cooked stays, the rest waits for the next pass (or a script build), the scene half
     // decoded too
@@ -11073,9 +11073,9 @@ void editor::Project::cancelCookPass() {
 
 // The editor's cache held one generated C++ file per scene and prefab before S98: a build
 // compiles every source under the project, so they go
-void editor::Project::removeGeneratedSceneSources() {
-    safewrite::EditorInternal ownInternal(getProjectInternalPath());
-    const fs::path generated = getProjectInternalPath() / "generated";
+void editor::ProjectCook::removeGeneratedSceneSources() {
+    safewrite::EditorInternal ownInternal(facade().getProjectInternalPath());
+    const fs::path generated = facade().getProjectInternalPath() / "generated";
     std::error_code ec;
     std::vector<fs::path> stale;
     for (auto it = fs::directory_iterator(generated, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
@@ -11104,7 +11104,7 @@ void editor::Project::Impl::configureGenerator() {
     const player::PlayerConfig game = cook::makeGameConfig(facade(), target);
     {
         safewrite::EditorInternal ownInternal(facade().getProjectInternalPath());
-        FileUtils::writeIfChanged(facade().getCookedCacheDir() / "game.json", game.toJson().dump(2) + "\n");
+        FileUtils::writeIfChanged(facade().cook().getCookedCacheDir() / "game.json", game.toJson().dump(2) + "\n");
     }
 
     // the Play library links the frameworks the drop-in plugin folders add too (S103 R22)
@@ -11193,8 +11193,8 @@ std::vector<editor::SceneScriptSource> editor::Project::prepareScriptBuild() {
     return impl->collectAllSceneCppScripts();
 }
 
-void editor::Project::updateGeneratedSources(int editorFrame) {
-    if ((!impl->generatedSourcesDirty.load() && !impl->cookPass.active) || isAnyScenePlaying()) {
+void editor::ProjectCook::updateGeneratedSources(int editorFrame) {
+    if ((!impl->generatedSourcesDirty.load() && !impl->cookPass.active) || facade().isAnyScenePlaying()) {
         return;
     }
     // An export clears, rewrites and copies the folder from its own thread: the flag stays set
@@ -11208,7 +11208,7 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
 
         // nothing to update until a save or play creates the build
         std::error_code ec;
-        if (!fs::exists(getProjectPath() / "CMakeLists.txt", ec)) {
+        if (!fs::exists(facade().getProjectPath() / "CMakeLists.txt", ec)) {
             return;
         }
         impl->startCookPass();
@@ -11237,14 +11237,14 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
     impl->cookPass.mostNodesInAStep = std::max(impl->cookPass.mostNodesInAStep, impl->cookPass.nodesThisStep);
     if (editorFrame >= 0 && editorFrame == impl->cookPass.lastFrame) impl->cookPass.stepsSharingAFrame++;
     impl->cookPass.lastFrame = editorFrame;
-    if (work & Impl::CookLoaded) impl->cookPass.longestLoadedMs = std::max(impl->cookPass.longestLoadedMs, stepMs);
-    else if (work & Impl::CookBake) impl->cookPass.longestBakeMs = std::max(impl->cookPass.longestBakeMs, stepMs);
-    else if ((work & Impl::CookClosed) && !(work & Impl::CookFinal)) impl->cookPass.longestClosedMs = std::max(impl->cookPass.longestClosedMs, stepMs);
-    if (work & Impl::CookFinal) impl->cookPass.lastStepMs = std::max(impl->cookPass.lastStepMs, stepMs);
+    if (work & Project::Impl::CookLoaded) impl->cookPass.longestLoadedMs = std::max(impl->cookPass.longestLoadedMs, stepMs);
+    else if (work & Project::Impl::CookBake) impl->cookPass.longestBakeMs = std::max(impl->cookPass.longestBakeMs, stepMs);
+    else if ((work & Project::Impl::CookClosed) && !(work & Project::Impl::CookFinal)) impl->cookPass.longestClosedMs = std::max(impl->cookPass.longestClosedMs, stepMs);
+    if (work & Project::Impl::CookFinal) impl->cookPass.lastStepMs = std::max(impl->cookPass.lastStepMs, stepMs);
     if (impl->cookPass.keepStepTimes) impl->cookPass.stepMs.push_back(stepMs);
     // the pass's frames, for the MCP tests' budgets (a stall sampled from outside cannot tell them)
     if (impl->cookPass.keepStepTimes && !impl->cookPass.active) {
-        const CookProgress progress = getCookProgress();
+        const Project::CookProgress progress = getCookProgress();
         std::vector<double> sorted = impl->cookPass.stepMs;
         std::sort(sorted.begin(), sorted.end());
         const double p99 = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
@@ -11258,21 +11258,21 @@ void editor::Project::updateGeneratedSources(int editorFrame) {
     }
 }
 
-void editor::Project::markGeneratedSourcesDirty() {
+void editor::ProjectCook::markGeneratedSourcesDirty() {
     impl->generatedSourcesDirty.store(true);
 }
 
-void editor::Project::beginGeneratedExport() {
+void editor::ProjectCook::beginGeneratedExport() {
     std::lock_guard<std::mutex> lock(impl->generatedMutex);
     impl->generatedExports++;
 }
 
-bool editor::Project::isGeneratedExportRunning() const {
+bool editor::ProjectCook::isGeneratedExportRunning() const {
     std::lock_guard<std::mutex> lock(impl->generatedMutex);
     return impl->generatedExports > 0;
 }
 
-void editor::Project::endGeneratedExport() {
+void editor::ProjectCook::endGeneratedExport() {
     std::lock_guard<std::mutex> lock(impl->generatedMutex);
     if (impl->generatedExports > 0) impl->generatedExports--;
 }

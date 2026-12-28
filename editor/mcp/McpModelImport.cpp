@@ -6,6 +6,7 @@
 #include "McpContext.h"
 #include "Project.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectCook.h"
 
 using namespace jasperengine::editor;
 
@@ -48,7 +49,7 @@ JobPtr syncModelImportJob(McpContext& ctx, bool ensure) {
 
 JobPtr syncCookScenesJob(McpContext& ctx) {
     Project* project = ctx.project();
-    const Project::CookProgress progress = project ? project->getCookProgress() : Project::CookProgress();
+    const Project::CookProgress progress = project ? project->cook().getCookProgress() : Project::CookProgress();
     if (trackedCookJob && !trackedCookJob->finished() && (trackedCookPass != progress.pass || !progress.active)) {
         if (trackedCookJob->cancelRequested()) {
             trackedCookJob->markCancelled("Stopped after " + std::to_string(progress.done) + "/" + std::to_string(progress.total) +
@@ -67,7 +68,7 @@ JobPtr syncCookScenesJob(McpContext& ctx) {
         trackedCookJob = ctx.jobs().create("cook_scenes", "Cooking scenes");
         trackedCookPass = progress.pass;
         trackedCookJob->setCancelHandler([&ctx]() {
-            if (Project* open = ctx.project()) open->cancelCookPass();
+            if (Project* open = ctx.project()) open->cook().cancelCookPass();
         });
     }
     trackedCookJob->setProgress(static_cast<double>(progress.done) / static_cast<double>(progress.total),

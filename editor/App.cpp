@@ -245,6 +245,7 @@
 #include "unity/UnityParticleImport.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <filesystem>
 #include <cstdlib>
@@ -411,9 +412,9 @@ editor::App::App(){
     undoHistoryWindow = new UndoHistoryWindow(&project);
     vcsUi = new vcs::VcsUi(&project);
     StatusBar::setVersionControlSegment([this]() { vcsUi->drawStatusBarSegment(); });
-    // the scenes cooking for the project's CMake build, a step a frame (Project::updateGeneratedSources)
+    // the scenes cooking for the project's CMake build, a step a frame (ProjectCook::updateGeneratedSources)
     StatusBar::setProjectWorkSegment([this]() {
-        const Project::CookProgress cooks = project.getCookProgress();
+        const Project::CookProgress cooks = project.cook().getCookProgress();
         if (!cooks.active || cooks.total < 2) return;
         ImGui::AlignTextToFramePadding();
         ImGui::Text("Cooking scenes %zu/%zu", cooks.done, cooks.total);
@@ -423,7 +424,7 @@ editor::App::App(){
         }
         ImGui::SameLine();
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 0.0f));
-        if (ImGui::SmallButton("Cancel##scene_cooks")) project.cancelCookPass();
+        if (ImGui::SmallButton("Cancel##scene_cooks")) project.cook().cancelCookPass();
         ImGui::PopStyleVar();
         ImGui::SameLine();
     });
@@ -4292,7 +4293,7 @@ void editor::App::setupRecorder() {
         SceneProject* main = project.getScene(project.getPlaySessionSceneId());
         if (!main) main = project.getSelectedScene();
         std::vector<uint32_t> sceneIds;
-        if (main) project.collectStartActiveScenesForExport(main->id, sceneIds);
+        if (main) project.cook().collectStartActiveScenesForExport(main->id, sceneIds);
         for (uint32_t id : sceneIds) {
             SceneProject* source = project.getScene(id);
             if (!source || !source->scene) continue;
@@ -4910,9 +4911,9 @@ void editor::App::engineRender(){
     spriteNormalsWatcher->tick();
     // Pixel Art Mode's checks on import and at Play (S42 R1, R25): nothing while the mode is off
     pixelart::PixelArtMode::get().tick(&project);
-    project.updateGeneratedSources(ImGui::GetFrameCount());
+    project.cook().updateGeneratedSources(ImGui::GetFrameCount());
     // the cook pass steps a scene a frame: it asks for the next one, so an idle editor finishes it
-    if (project.isCookPassActive()) requestFrame();
+    if (project.cook().isCookPassActive()) requestFrame();
     // screen transitions (S48): the Engine draws them over the game's frame while a game runs; in
     // edit mode the Game view's preview draws them itself (never the Scene view) on the editor's clock
     {

@@ -33,6 +33,7 @@
 #include "component/Transform.h"
 #include "util/CameraTextureLink.h"
 #include "project/PrefabImportTemplates.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <chrono>
@@ -347,13 +348,13 @@ namespace {
         // a cook pass from start to end; `between` after each step
         void runPass(const std::function<void()>& between = {}) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-            project->markGeneratedSourcesDirty();
+            project->cook().markGeneratedSourcesDirty();
             do {
-                project->updateGeneratedSources();
+                project->cook().updateGeneratedSources();
                 if (between) between();
                 std::this_thread::yield();
-            } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
-            ASSERT_FALSE(project->getCookProgress().active);
+            } while (project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+            ASSERT_FALSE(project->cook().getCookProgress().active);
         }
 
         // A pass in which `change` comes when Enemy's templates are made and its bake is still to come
@@ -363,7 +364,7 @@ namespace {
             const OneNodeAStep budget;
             bool changed = false;
             runPass([&]() {
-                const Project::CookProgress progress = project->getCookProgress();
+                const Project::CookProgress progress = project->cook().getCookProgress();
                 if (changed || !progress.active || progress.done < progress.total) return;
                 changed = true;
                 Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
@@ -576,9 +577,9 @@ TEST_F(PrefabImportTemplatesTest, TheCookPassMakesAPrefabsGameObjectsReadyOverSe
         removeCooked();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
         runPass([&]() {
-            while (project->getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+            while (project->cook().getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
         });
-        return project->getCookProgress().steps;
+        return project->cook().getCookProgress().steps;
     };
     size_t unprepared = 0;
     {
@@ -640,7 +641,7 @@ TEST_F(PrefabImportTemplatesTest, ClosedScenesWithAHolderEachCookAsTheScriptBuil
     removeCooked();
     bool together = false;
     runPass([&]() {
-        const Project::CookProgress progress = project->getCookProgress();
+        const Project::CookProgress progress = project->cook().getCookProgress();
         if (!progress.active || progress.done >= progress.total) return;   // (the bakes load both)
         together = together || (project->prefabs().getPrefab(LEFT_PREFAB) && project->prefabs().getPrefab(RIGHT_PREFAB));
     });
@@ -698,11 +699,11 @@ TEST_F(PrefabImportTemplatesTest, APrefabUnloadedBetweenScenesIsMadeReadyInTheLa
     size_t unloaded = 0;
     size_t scenes = 0;
     runPass([&]() {
-        const Project::CookProgress progress = project->getCookProgress();
+        const Project::CookProgress progress = project->cook().getCookProgress();
         if (!progress.active) return;
         scenes = progress.total;
         if (steps[progress.done]++ == 0) unloaded += project->prefabs().getPrefab("prefabs/Big.prefab") == nullptr;
-        while (project->getCookProgress().reading) std::this_thread::yield();
+        while (project->cook().getCookProgress().reading) std::this_thread::yield();
     });
     ASSERT_GE(scenes, SCENES);
     EXPECT_GE(unloaded, SCENES - 1);

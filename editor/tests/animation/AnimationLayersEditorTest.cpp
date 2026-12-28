@@ -41,6 +41,7 @@
 
 #include "support/PosixCompat.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectCook.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -654,7 +655,7 @@ TEST(AnimationLayersEditor, ReferencesFollowRenamesAndScenesPreloadThem) {
 
     // the scene's resources: the masks, the controller and the clips (and models) it names
     ASSERT_TRUE(animationLayersProject()->saveSceneToPath(s.sceneProject->id, "Layers.scene"));
-    const fs::path cooked = animationLayersProject()->getCookedCacheDir() / "scenes" / (std::to_string(s.sceneProject->id) + ".jscn");
+    const fs::path cooked = animationLayersProject()->cook().getCookedCacheDir() / "scenes" / (std::to_string(s.sceneProject->id) + ".jscn");
     const std::string bytes = animationLayersReadAll(cooked);
     ASSERT_FALSE(bytes.empty()) << cooked;
     const SceneResources resources = CookedSceneLoader::sceneResources(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()));

@@ -3,6 +3,7 @@
 
 #include "MaxDecalsSettingsCmd.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 using namespace jasperengine;
 
@@ -19,7 +20,7 @@ bool editor::MaxDecalsSettingsCmd::apply(uint32_t maxDecals){
         return false;
     }
     // the exported game.json carries it
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     return true;
 }
 

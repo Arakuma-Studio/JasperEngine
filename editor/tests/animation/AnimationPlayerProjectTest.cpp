@@ -28,6 +28,7 @@
 #include "mcp/McpValues.h"
 
 #include "support/PosixCompat.h"
+#include "project/ProjectCook.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -347,7 +348,7 @@ TEST(AnimationPlayerProject, TheCookedScenePreloadsTheClipsAndTheirModels) {
                                  entry("anim/walk.anim", WALK_GUID)});
     ASSERT_TRUE(project()->saveSceneToPath(s.sceneProject->id, "Players.scene"));
 
-    const fs::path cooked = project()->getCookedCacheDir() / "scenes" / (std::to_string(s.sceneProject->id) + ".jscn");
+    const fs::path cooked = project()->cook().getCookedCacheDir() / "scenes" / (std::to_string(s.sceneProject->id) + ".jscn");
     ASSERT_TRUE(fs::exists(cooked)) << cooked;
     const std::string bytes = readAll(cooked);
     // each file once, the empty entry left out; a sub-clip's model is preloaded with it

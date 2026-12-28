@@ -16,6 +16,7 @@
 #include "Generator.h"
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -53,8 +54,8 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
         item.id = scene.id;
         item.name = scene.name;
         item.file = "scenes/" + std::to_string(scene.id) + ".jscn";
-        project.collectInvolvedScenesForExport(scene.id, item.involved);
-        project.collectStartActiveScenesForExport(scene.id, item.active);
+        project.cook().collectInvolvedScenesForExport(scene.id, item.involved);
+        project.cook().collectStartActiveScenesForExport(scene.id, item.active);
         game.scenes.push_back(std::move(item));
     }
     if (!game.findScene(game.startScene) && !game.scenes.empty()) game.startScene = game.scenes.front().id;
@@ -121,8 +122,8 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.device = settings.settings().getDeviceSettings();
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++)
         game.terrainQualityTiers[platform] = static_cast<int>(settings.settings().getTerrainQualityTier(platform));
-    // the running export's (Project::beginTerrainExport), else all of them
-    game.terrainShippedTiers = project.getGeneratedTerrainTiers();
+    // the running export's (ProjectCook::beginTerrainExport), else all of them
+    game.terrainShippedTiers = project.cook().getGeneratedTerrainTiers();
     game.tags = settings.settings().getTags();
     game.layerNames = settings.settings().getLayerNames();
     if (settings.settings().getSortingLayers().size() > 1) game.sortingLayers = settings.settings().getSortingLayers();

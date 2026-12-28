@@ -136,6 +136,7 @@ namespace jasperengine::editor{
     class ProjectModels;
     class ProjectPrefabs;
     class ProjectSettings;
+    class ProjectCook;
     struct LocalBuildSettings;
 
     // project/ProjectSettingsTypes.h and project/PrefabRecords.h
@@ -320,6 +321,7 @@ namespace jasperengine::editor{
         friend class ModuleUsageDetector;
         friend class ScriptAttach;
         friend class ModelUsageIndex;
+        friend class ProjectCook;
         friend class ProjectSettings;
         friend class ProjectPrefabs;
         friend class ProjectModels;
@@ -334,6 +336,10 @@ namespace jasperengine::editor{
         explicit Project(SettingsSnapshotTag);
 
     public:
+        // Cooked scenes, generated sources and what an export prepares (editor/project/ProjectCook.h): a new one goes there, not here
+        ProjectCook& cook();
+        const ProjectCook& cook() const;
+
         // The settings project.yaml and the workspace file store (editor/project/ProjectSettings.h): a new one goes there, not here
         ProjectSettings& settings();
         const ProjectSettings& settings() const;
@@ -452,11 +458,6 @@ namespace jasperengine::editor{
         // has drawn, so the same scene saves the same list whatever rendered before
         void collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const ShaderKeyPrefabs* prefabs = nullptr) const;
 
-        // <internal>/cooked: the project's own CMake build's game.json, scenes and prefabs
-        std::filesystem::path getCookedCacheDir() const;
-        // Deletes the generated scene_*/prefab_* C++ an editor before S98 left in <internal>/generated
-        void removeGeneratedSceneSources();
-
         std::string getName() const;
         // The C++ scripts library's name (the project name as an identifier)
         const std::string& getLibName() const;
@@ -473,16 +474,6 @@ namespace jasperengine::editor{
 
         // the Default Font follows its file's move (true when it changed; project.yaml is saved)
         bool moveUIDefaultFontHint(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
-
-        // T3 R34: the tiers an export ships: the project's of its target platforms, any component's own,
-        // all three when a script names them or Ship All Terrain Tiers is on. The Exporter names its
-        // platforms before its scenes save and main.cpp is written, for that export only: a save or a
-        // main.cpp written after it does not follow the last export's target
-        void beginTerrainExport(const std::vector<int>& platforms);
-        void endTerrainExport();
-        uint32_t getShippedTerrainTiers() const;
-        // the tiers the generated main.cpp ships: the running export's, else all (Play draws them all)
-        uint32_t getGeneratedTerrainTiers() const;
 
         // Scans the project's assets (S04): every asset gets its GUID before anything references it
         void openAssetDatabase();
@@ -601,9 +592,6 @@ namespace jasperengine::editor{
 
         ShaderOverrides& getShaderOverrides();
         const ShaderOverrides& getShaderOverrides() const;
-        // S30: what the generated main.cpp gives SceneManager::registerScene, for game.json
-        void collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds);
-        void collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds);
         // Play start: Engine.targetFrameRate / vSyncCount, Screen and the application info from
         // settings(), before any script runs (the generated main of an export does the same)
         void applyPresentationSettings();
@@ -805,9 +793,6 @@ namespace jasperengine::editor{
         // stages and the playing copies of child scenes
         std::vector<SceneProject*> getHtmlUIScenes();
 
-        // editorFrame: the editor's frame number (its steps' frames, CookProgress); -1: not known (tests)
-        void updateGeneratedSources(int editorFrame = -1);
-        void markGeneratedSourcesDirty();
         // The cook pass of the scenes without their cooked file (the editor_status job "cook_scenes")
         struct CookProgress {
             uint64_t pass = 0;
@@ -837,18 +822,6 @@ namespace jasperengine::editor{
             // prefabs only a cooked scene used, unloaded and still to free, a few a step
             size_t prefabsToFree = 0;
         };
-        CookProgress getCookProgress() const;
-        bool isCookPassActive() const;
-        // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it
-        void cancelCookPass();
-        // Exporter::runExport, around its whole run (any thread): updateGeneratedSources waits until
-        // the export has finished, keeping the dirty flag, so what changed meanwhile is regenerated
-        // after it. Waits for a regeneration in progress.
-        void beginGeneratedExport();
-        // An export is running: its worker reads the project, so what changes it (reading a closed
-        // scene's prefabs) waits
-        bool isGeneratedExportRunning() const;
-        void endGeneratedExport();
 
         // While Play runs (or starts or stops) no scene leaves the project: the session finds the
         // played scene by id and runs it in place. True when that refuses it now: the reason is

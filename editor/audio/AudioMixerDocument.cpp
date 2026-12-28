@@ -15,6 +15,7 @@
 #include "yaml-cpp/yaml.h"
 #include "command/CommandHistory.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -169,7 +170,7 @@ bool AudioMixerDocument::ensureProjectMixer(Project* project, fs::path& file, st
     if (settings.mixer.empty()) {
         settings.mixer = ProjectSettings::defaultAudioMixerPath;
         project->settings().setAudioSettings(settings);
-        project->markGeneratedSourcesDirty();
+        project->cook().markGeneratedSourcesDirty();
         if (!project->getProjectPath().empty()) project->saveProjectFile();
     }
     file = project->settings().getAudioMixerFile();

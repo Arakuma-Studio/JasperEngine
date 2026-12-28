@@ -73,6 +73,7 @@
 #include "voxel/VoxelProjectSettings.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <cmath>
 #include <algorithm>
@@ -2729,7 +2730,7 @@ std::vector<Setting> mcpSettingsTable() {
             };
             s.description = "The terrain Quality tiers an export ships: the platforms' tiers, any component's own, all three when a script names them or Ship All is on.";
             s.get = [](SettingsContext& ctx) {
-                const uint32_t mask = ctx.project()->getShippedTerrainTiers();
+                const uint32_t mask = ctx.project()->cook().getShippedTerrainTiers();
                 std::string text;
                 for (int tier = 0; tier < terraincore::TERRAIN_QUALITY_COUNT; tier++) {
                     if (mask & (1u << tier)) text += (text.empty() ? "" : ",") + std::string(terraincore::terrainQualityName(static_cast<terraincore::TerrainQuality>(tier)));

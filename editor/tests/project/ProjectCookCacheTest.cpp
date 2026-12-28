@@ -41,6 +41,7 @@
 #include "project/PrefabRecords.h"
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <atomic>
@@ -160,8 +161,8 @@ namespace {
         // file): bounded, the pass still active if it never does
         void finishPass() {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-            while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
-                project->updateGeneratedSources();
+            while (project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+                project->cook().updateGeneratedSources();
                 std::this_thread::yield();
             }
         }
@@ -189,9 +190,9 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     fs::remove_all(abs(".jasperengine/cooked"), ec);
     ASSERT_GE(project->getScenes().size(), 3u);
     const uint32_t selected = project->getSelectedSceneId();
-    project->markGeneratedSourcesDirty();
-    project->updateGeneratedSources();
-    Project::CookProgress progress = project->getCookProgress();
+    project->cook().markGeneratedSourcesDirty();
+    project->cook().updateGeneratedSources();
+    Project::CookProgress progress = project->cook().getCookProgress();
     EXPECT_EQ(progress.total, project->getScenes().size()) << "every scene was without its cooked file";
     // a scene may take a few steps (#1397): the steps until the first one is cooked
     const auto firstCooked = [&]() {
@@ -201,13 +202,13 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
         return names;
     };
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-    while (firstCooked().empty() && project->getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
-        project->updateGeneratedSources();
+    while (firstCooked().empty() && project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+        project->cook().updateGeneratedSources();
     }
-    EXPECT_GE(project->getCookProgress().done, 1u);
+    EXPECT_GE(project->cook().getCookProgress().done, 1u);
     EXPECT_EQ(firstCooked(), std::vector<std::string>{std::to_string(selected) + ".jscn"}) << "the selected scene first";
     finishPass();
-    progress = project->getCookProgress();
+    progress = project->cook().getCookProgress();
     EXPECT_FALSE(progress.active);
     EXPECT_EQ(progress.done, progress.total);
     const std::map<std::string, std::string> passed = cooked();
@@ -222,11 +223,11 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
 
     // a pass stopped half-way (cancel_job) leaves the rest, which a script build cooks at once
     fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->markGeneratedSourcesDirty();
-    project->updateGeneratedSources();
-    project->cancelCookPass();
+    project->cook().markGeneratedSourcesDirty();
+    project->cook().updateGeneratedSources();
+    project->cook().cancelCookPass();
     finishPass();
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     project->prepareScriptBuild();
     EXPECT_EQ(cooked(), passed);
 }
@@ -261,8 +262,8 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsDecodedOnceAndCooksAsItsLoadedCopy) {
             phases.push_back(diag::watchdog::health().phase);
         }
     }, LogSink::Delivery::Inline));
-    project->markGeneratedSourcesDirty();
-    project->updateGeneratedSources();
+    project->cook().markGeneratedSourcesDirty();
+    project->cook().updateGeneratedSources();
     finishPass();
     Logger::removeSink(sink);
     diag::watchdog::stop();
@@ -303,11 +304,11 @@ TEST_F(ProjectCookPassTest, AClosedSceneIsReadOffTheMainThreadAndCooksTheSameFil
             readers.push_back(std::this_thread::get_id());
         }
     }, LogSink::Delivery::Inline));
-    project->markGeneratedSourcesDirty();
-    project->updateGeneratedSources();
+    project->cook().markGeneratedSourcesDirty();
+    project->cook().updateGeneratedSources();
     finishPass();
     Logger::removeSink(sink);
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     {
         std::lock_guard<std::mutex> lock(mutex);
         ASSERT_EQ(readers.size(), 1u) << "the closed scene's file is read once";
@@ -381,13 +382,13 @@ namespace {
         // a pass's steps until it ends; `between` after each one (bounded, as finishPass)
         void runPass(FarDecodes& decodes, const std::function<void()>& between = {}) {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-            project->markGeneratedSourcesDirty();
+            project->cook().markGeneratedSourcesDirty();
             do {
                 decodes.step++;
-                project->updateGeneratedSources();
+                project->cook().updateGeneratedSources();
                 if (between) between();
                 std::this_thread::yield();
-            } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+            } while (project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline);
         }
 
         // the files the script build's cook writes, from the same editor state
@@ -443,14 +444,14 @@ TEST_F(ProjectCookSliceTest, AClosedSceneDecodesOverSeveralStepsAndCooksTheSameF
     const OneNodeAStep budget;
     FarDecodes decodes;
     runPass(decodes);
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     ASSERT_EQ(decodes.count(100), 1u);
     ASSERT_EQ(decodes.count(200), 1u);
     EXPECT_LT(decodes.seen[0].second, decodes.seen[1].second) << "Level2's GameObjects decoded over several steps, not one";
     // a pass's step times are kept only for the test report (JASPER_TEST_REPORT_COOK_STEPS, unset
     // here): one that goes on, a scene held, costs nothing more each frame
-    EXPECT_GT(project->getCookProgress().steps, 3u);
-    EXPECT_EQ(project->getCookProgress().stepTimesKept, 0u);
+    EXPECT_GT(project->cook().getCookProgress().steps, 3u);
+    EXPECT_EQ(project->cook().getCookProgress().stepTimesKept, 0u);
     const std::map<std::string, std::string> passed = cooked();
     ASSERT_TRUE(passed.count("scenes/2.jscn"));
     EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
@@ -481,7 +482,7 @@ TEST_F(ProjectCookSliceTest, APrefabChangedBetweenStepsStartsTheDecodeAgain) {
         CommandHandle::get(1)->undo();
     });
     ASSERT_TRUE(edited) << "the pass ran Level2 a node a step";
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     EXPECT_EQ(decodes.count(100), 2u) << "Level2's decode started again after Enemy changed";
     EXPECT_EQ(decodes.count(200), 1u);
     EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "the probe's instances went with it";
@@ -542,7 +543,7 @@ TEST_F(ProjectCookSliceTest, APrefabNotLoadedIsReadOffTheMainThread) {
     });
     Logger::removeSink(sink);
     ASSERT_TRUE(changed) << "Level2 is cooked before the prefabs' bakes";
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     {
         std::lock_guard<std::mutex> lock(mutex);
         EXPECT_EQ(onCaller, (std::vector<bool>{false, false})) << "read for the scene, and changed for the bake, on jobs";
@@ -592,13 +593,13 @@ TEST_F(ProjectCookSliceTest, ThePrefabsOfACookedSceneAreFreedInTheStepsAfterIt) 
     runPass(decodes, [&]() {
         if (!fs::exists(abs(".jasperengine/cooked/scenes/2.jscn"))) return;
         if (left.empty()) loaded = project->prefabs().getPrefab("prefabs/Spare.prefab") != nullptr;
-        left.push_back(project->getCookProgress().prefabsToFree);
+        left.push_back(project->cook().getCookProgress().prefabsToFree);
     });
     ASSERT_GT(left.size(), 1u);
     EXPECT_FALSE(loaded) << "unloaded with the scene: a load now reads its file";
     EXPECT_GT(left[0], 0u);
     EXPECT_EQ(left[1], left[0] - 1);
-    EXPECT_EQ(project->getCookProgress().prefabsToFree, 0u);
+    EXPECT_EQ(project->cook().getCookProgress().prefabsToFree, 0u);
     const std::map<std::string, std::string> passed = cooked();
     EXPECT_EQ(scriptBuildFiles(), passed) << "the same files as the script build's cook";
 }
@@ -650,7 +651,7 @@ TEST_F(ProjectCookSliceTest, APrefabChangingEveryStepHoldsItsSceneWhileTheOthers
     });
     ASSERT_FALSE(changing) << "Level3 cooked while Spare kept changing, Level2 held: " << changes << " changes";
     EXPECT_EQ(startsWhileChanging, 1u) << "no decode of Level2 started while Spare kept changing";
-    EXPECT_FALSE(project->getCookProgress().active) << "the pass ends once the changes stop";
+    EXPECT_FALSE(project->cook().getCookProgress().active) << "the pass ends once the changes stop";
     EXPECT_EQ(decodes.count(300), 2u) << "Level2 decoded again once, after the changes";
     EXPECT_EQ(decodes.count(100), 1u);
     EXPECT_EQ(decodes.count(200), 1u);
@@ -685,7 +686,7 @@ TEST_F(ProjectCookSliceTest, WhileASceneIsHeldTheScriptBuildCooksItWithThePrefab
         }
     });
     ASSERT_FALSE(built.empty());
-    EXPECT_FALSE(project->getCookProgress().active) << "the script build ends the pass";
+    EXPECT_FALSE(project->cook().getCookProgress().active) << "the script build ends the pass";
     EXPECT_NE(built, unchanged) << "Spare's change is in it";
     EXPECT_EQ(scriptBuildFiles().at("scenes/2.jscn"), built) << "Spare as it is now, nothing older";
 }
@@ -704,12 +705,12 @@ TEST_F(ProjectCookSliceTest, ACancelWhileASceneIsHeldEndsThePass) {
         if (cancelled) return;
         changeSpare(++changes);
         if (changes == 40) {
-            project->cancelCookPass();
+            project->cook().cancelCookPass();
             cancelled = true;
         }
     });
     ASSERT_TRUE(cancelled);
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     EXPECT_EQ(probeRecords("prefabs/Spare.prefab"), 0u);
     EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 waits for the next pass";
 }
@@ -765,7 +766,7 @@ TEST_F(ProjectCookSliceTest, ADecodeThatThrowsHalfWayFreesTheProbe) {
     ASSERT_TRUE(checked) << "the next node's decode threw";
     EXPECT_EQ(probesFreed.size(), 1u) << "the probe's Scene is freed at the throw";
     EXPECT_EQ(recordsAfterThrow, 0u) << "its instance records go at the throw";
-    EXPECT_FALSE(project->getCookProgress().active) << "the pass goes on to its end";
+    EXPECT_FALSE(project->cook().getCookProgress().active) << "the pass goes on to its end";
     EXPECT_EQ(decodes.count(200), 0u) << "Level2's decode stopped at the throw";
     EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 left uncooked";
     EXPECT_TRUE(exists(".jasperengine/cooked/scenes/3.jscn")) << "the pass went on to Level3";
@@ -797,10 +798,10 @@ TEST_F(ProjectCookSliceTest, AScriptBuildOrACancelHalfWayDropsTheProbe) {
         runPass(decodes, [&]() {
             if (cancelled || !halfWay(decodes)) return;
             cancelled = true;
-            project->cancelCookPass();
+            project->cook().cancelCookPass();
         });
         ASSERT_TRUE(cancelled);
-        EXPECT_FALSE(project->getCookProgress().active);
+        EXPECT_FALSE(project->cook().getCookProgress().active);
         EXPECT_EQ(probeRecords("prefabs/Enemy.prefab"), 0u) << "a cancel drops the probe";
         EXPECT_FALSE(exists(".jasperengine/cooked/scenes/2.jscn")) << "Level2 waits for the next pass";
     }
@@ -907,8 +908,8 @@ TEST_F(ScriptBuildCookTest, AFileAnotherCookWroteIsMadeAgain) {
         other.exclude.push_back("nothing.png");
         project->settings().setAssetStripping(other);
         fs::remove(abs(missing));
-        project->markGeneratedSourcesDirty();
-        project->updateGeneratedSources();
+        project->cook().markGeneratedSourcesDirty();
+        project->cook().updateGeneratedSources();
         finishPass();
         EXPECT_TRUE(exists(missing));
         project->settings().setAssetStripping(before);
@@ -1109,9 +1110,9 @@ namespace {
         void runCookPass() {
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
             do {
-                project->updateGeneratedSources();
+                project->cook().updateGeneratedSources();
                 std::this_thread::yield();
-            } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+            } while (project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline);
         }
 
         // Main Scene saved in the background with its first GameObject named `savedName`, its cook left
@@ -1592,7 +1593,7 @@ TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWrit
     EXPECT_EQ(project->getAssetIndex().fileEdgesOf(info.guid), indexed);
     EXPECT_FALSE(exists(cookedScene(id))) << "the save's end leaves the cook to the pass, and no stale cooked scene";
     runCookPass();
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
     const std::map<std::string, std::string> passed = cooked();
     ASSERT_TRUE(passed.count("scenes/" + std::to_string(id) + ".jscn")) << "the pass cooked it";
     EXPECT_NE(passed.at("scenes/" + std::to_string(id) + ".jscn").find("Named before the save"), std::string::npos);
@@ -1608,7 +1609,7 @@ TEST_F(SceneSaveWhileEditingTest, ABackgroundSaveLeavesItsCookToThePassWhichWrit
     project->prepareScriptBuild();
     ASSERT_TRUE(exists(cookedScene(id))) << "the script build cooks what it needs";
     EXPECT_NE(text(cookedScene(id)).find("Named before the next save"), std::string::npos) << "the saved scene";
-    EXPECT_FALSE(project->getCookProgress().active);
+    EXPECT_FALSE(project->cook().getCookProgress().active);
 }
 
 // A quit or a project switch before the pass reached the scene a background save left it: the end of
@@ -1724,8 +1725,8 @@ TEST_F(SceneSaveWhileEditingTest, AnEditAfterABackgroundSaveIsNotInThePassesCook
     ASSERT_TRUE(exists(cookedScene(id)));
     EXPECT_EQ(text(cookedScene(id)).find("Discarded name"), std::string::npos) << "the unsaved edit";
     EXPECT_EQ(text(cookedScene(id)), expected) << "the saved file's cook";
-    EXPECT_EQ(project->getCookProgress().longestLoadedMs, 0.0) << "no step made the scene's text";
-    EXPECT_EQ(project->getCookProgress().mostNodesInAStep, 1u) << "an open scene is cut into steps too";
+    EXPECT_EQ(project->cook().getCookProgress().longestLoadedMs, 0.0) << "no step made the scene's text";
+    EXPECT_EQ(project->cook().getCookProgress().mostNodesInAStep, 1u) << "an open scene is cut into steps too";
     EXPECT_TRUE(project->getScene(id)->isModified) << "the edit is still there to save";
 
     // cooked, so nothing of the save is left for the session's end
@@ -1798,7 +1799,7 @@ TEST_F(SceneSaveWhileEditingTest, ADiscardedEditIsNotInThePassesCook) {
     rename(id, "Discarded name");
     // (a prefab's save clears the cooks of the scenes that use it, and marks the sources)
     fs::remove(abs(cookedScene(id)));
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     runCookPass();
     project->closeScene(id, true);
     project->endProjectSession();
@@ -1850,12 +1851,12 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedNestedPrefabChang
 
     std::error_code ec;
     fs::remove_all(abs(".jasperengine/cooked"), ec);
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     const OneNodeAStep budget;
     bool changed = false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     do {
-        project->updateGeneratedSources();
+        project->cook().updateGeneratedSources();
         std::this_thread::yield();
         if (!changed && fs::exists(abs(cookedScene(id)))) {
             changed = true;
@@ -1866,7 +1867,7 @@ TEST_F(SceneSaveWhileEditingTest, TheSessionsEndCooksADiscardedNestedPrefabChang
             asset->registry->getComponent<Transform>(asset->root).scale = Vector3(7, 7, 7);
             asset->isModified = true;
         }
-    } while (!fs::exists(abs(".jasperengine/cooked/" + enemy)) && project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+    } while (!fs::exists(abs(".jasperengine/cooked/" + enemy)) && project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline);
     ASSERT_TRUE(changed);
     ASSERT_TRUE(fs::exists(abs(".jasperengine/cooked/" + enemy)));
     ASSERT_FALSE(fs::exists(abs(".jasperengine/cooked/" + wheel))) << "the pass is between the two";
@@ -1942,15 +1943,15 @@ TEST_F(SceneSaveWhileEditingTest, AReadFromBeforeABackgroundSaveIsNotCooked) {
     jobs::BackgroundGate& gate = jobs::system().getGate();
     int held = 0;
     while (gate.tryAcquire(jobs::GateClass::Default)) held++;
-    project->updateGeneratedSources();
-    const bool waiting = project->getCookProgress().reading;
+    project->cook().updateGeneratedSources();
+    const bool waiting = project->cook().getCookProgress().reading;
     for (; held > 0; held--) gate.release(jobs::GateClass::Default);
     ASSERT_TRUE(waiting) << "the read of the scene's file is queued";
-    ASSERT_EQ(project->getCookProgress().mostNodesInAStep, 0u);
+    ASSERT_EQ(project->cook().getCookProgress().mostNodesInAStep, 0u);
     // the old file is read, whole, before the save
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (project->getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
-    ASSERT_FALSE(project->getCookProgress().reading) << "the read ended";
+    while (project->cook().getCookProgress().reading && std::chrono::steady_clock::now() < deadline) std::this_thread::yield();
+    ASSERT_FALSE(project->cook().getCookProgress().reading) << "the read ended";
 
     rename(id, "Name after");
     ASSERT_TRUE(saveInTheBackground(id));
@@ -2076,7 +2077,7 @@ void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
         EXPECT_FALSE(exists(cookedScene(id))) << "save " << save << ": its end left the cook to the pass";
     }
     runCookPass();
-    const Project::CookProgress pass = project->getCookProgress();
+    const Project::CookProgress pass = project->cook().getCookProgress();
     EXPECT_FALSE(pass.active);
     EXPECT_TRUE(exists(cookedScene(id))) << "the pass cooked it";
     EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";

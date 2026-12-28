@@ -46,6 +46,7 @@
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <cstring>
@@ -91,7 +92,7 @@ std::optional<std::vector<uint32_t>> editor::Exporter::profileSceneIds() const {
         for (const SceneProject& scene : project->getScenes()) {
             if (scene.filepath.empty() || project->getAssetDatabase().getAssetGuid(scene.filepath) != wanted) continue;
             std::vector<uint32_t> involved;
-            project->collectInvolvedScenesForExport(scene.id, involved);
+            project->cook().collectInvolvedScenesForExport(scene.id, involved);
             for (uint32_t id : involved)
                 if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
         }

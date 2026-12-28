@@ -70,6 +70,7 @@
 #include "asset/ExcludedFolders.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1426,7 +1427,7 @@ ShaderListLimit answerLimit(const Project* project) {
         limit.maxMillis = std::atoll(env);
     }
     // Play draws, and an export's worker reads the project
-    if (project->isAnyScenePlaying() || project->isGeneratedExportRunning()) limit.maxScenes = 0;
+    if (project->isAnyScenePlaying() || project->cook().isGeneratedExportRunning()) limit.maxScenes = 0;
     return limit;
 }
 
@@ -1455,7 +1456,7 @@ struct ShaderListPump {
             if (pump->cancelled) pump->cancelled();
             return;
         }
-        if (pump->project->isGeneratedExportRunning()) {
+        if (pump->project->cook().isGeneratedExportRunning()) {
             post(pump);
             return;
         }

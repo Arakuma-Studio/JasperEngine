@@ -36,6 +36,7 @@
 #include "util/FileUtils.h"
 #include "ShippingTypes.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <cstdlib>
 #include <iterator>
@@ -152,7 +153,7 @@ void ExportWindow::refreshShaderSelection() {
     // drawShaderSection, a scene a frame
     std::set<ShaderKey> sceneKeys;
     if (m_project) {
-        if (!m_project->isGeneratedExportRunning()) {
+        if (!m_project->cook().isGeneratedExportRunning()) {
             ShaderListLimit limit;
             limit.maxMillis = 100;
             m_shaderListStatus = m_project->refreshClosedSceneShaderKeys(limit);
@@ -580,7 +581,7 @@ void ExportWindow::drawScenesInBuild(float height) {
                 const auto found = idOfGuid.find(Guid::parse(named.guid).str());
                 if (found == idOfGuid.end()) continue;
                 std::vector<uint32_t> involved;
-                m_project->collectInvolvedScenesForExport(found->second, involved);
+                m_project->cook().collectInvolvedScenesForExport(found->second, involved);
                 for (uint32_t id : involved) sceneBundle.emplace(id, entry.name);
                 sceneBundle[found->second] = entry.name;
             }
@@ -1232,7 +1233,7 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
     }
 
     // a scene a frame, unfolded or not: a scene it cannot read is shown below, outside the section
-    if (m_project && !m_shaderListStatus.complete() && !m_project->isGeneratedExportRunning()) {
+    if (m_project && !m_shaderListStatus.complete() && !m_project->cook().isGeneratedExportRunning()) {
         ShaderListLimit oneScene;
         oneScene.maxScenes = 1;
         m_shaderListStatus = m_project->refreshClosedSceneShaderKeys(oneScene);

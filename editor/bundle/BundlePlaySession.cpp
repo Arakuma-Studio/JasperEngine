@@ -23,6 +23,7 @@
 #include "util/FileUtils.h"
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <ctime>
@@ -514,7 +515,7 @@ namespace {
                 // a load of the scene's stack is its bundle's; a child scene too when no other bundle names it
                 sceneBundle[found->second->id] = name;
                 std::vector<uint32_t> involved;
-                project.collectInvolvedScenesForExport(found->second->id, involved);
+                project.cook().collectInvolvedScenesForExport(found->second->id, involved);
                 held.insert(involved.begin(), involved.end());
             }
             bundle.sceneIds.assign(held.begin(), held.end());

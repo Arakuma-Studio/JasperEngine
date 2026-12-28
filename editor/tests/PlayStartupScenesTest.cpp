@@ -667,24 +667,24 @@ TEST_F(PlayPrefabRecords, APlayHalfWayThroughACookDropsItsProbe) {
     };
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
     setenv("JASPER_TEST_COOK_STEP_BUDGET_MS", "0", 1);
-    project.markGeneratedSourcesDirty();
+    project.cook().markGeneratedSourcesDirty();
     do {
-        project.updateGeneratedSources();
+        project.cook().updateGeneratedSources();
         std::this_thread::yield();
-    } while (probeRecords() == 0 && project.getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+    } while (probeRecords() == 0 && project.cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline);
     unsetenv("JASPER_TEST_COOK_STEP_BUDGET_MS");
     ASSERT_GT(probeRecords(), 0u) << "Level's decode holds a Crate, a node a step";
-    ASSERT_TRUE(project.getCookProgress().active);
+    ASSERT_TRUE(project.cook().getCookProgress().active);
 
     std::string message;
     EXPECT_TRUE(PlaySessionTestAccess::preparePlay(project, startId, message)) << message;
     EXPECT_EQ(probeRecords(), 0u) << "Play drops the probe";
 
-    while (project.getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
-        project.updateGeneratedSources();
+    while (project.cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline) {
+        project.cook().updateGeneratedSources();
         std::this_thread::yield();
     }
-    EXPECT_FALSE(project.getCookProgress().active);
+    EXPECT_FALSE(project.cook().getCookProgress().active);
     EXPECT_TRUE(fs::exists(root / ".jasperengine" / "cooked" / "scenes" / (std::to_string(levelId) + ".jscn"))) << "Level cooked after Play";
     EXPECT_EQ(probeRecords(), 0u);
     jasperengine::editor::test::closeProject(project);

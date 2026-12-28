@@ -74,10 +74,10 @@ namespace jasperengine::editor{
     uint8_t ProjectSettings::getTargetPlatforms() const { return impl->targetPlatforms; }
     bool ProjectSettings::isTargetPlatform(BuildPlatform platform) const { return (impl->targetPlatforms & targetPlatformBit(platform)) != 0; }
     const std::string& ProjectSettings::getSpriteAtlasMode() const { return impl->spriteAtlasMode; }
-    void Project::collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
+    void ProjectCook::collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
             impl->collectInvolvedScenes(sceneId, involvedSceneIds);
         }
-    void Project::collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
+    void ProjectCook::collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
             impl->collectStartActiveScenes(sceneId, activeSceneIds);
         }
     LocalizationSettings& ProjectSettings::getLocalizationSettings() { return impl->localizationSettings; }
@@ -102,7 +102,7 @@ namespace jasperengine::editor{
     bool Project::takeSkipWorkspaceTabs() { const bool skip = impl->skipWorkspaceTabs; impl->skipWorkspaceTabs = false; return skip; }
     void Project::setReadOnlyAssets(bool readOnly) { impl->readOnlyAssets = readOnly; }
     const LoadReport& Project::getProjectLoadReport() const { return impl->projectLoadReport; }
-    bool Project::isCookPassActive() const { return impl->cookPass.active; }
+    bool ProjectCook::isCookPassActive() const { return impl->cookPass.active; }
     void Project::setWatchFiles(bool watch) { impl->watchFiles = watch; }
     AssetIndex& Project::getAssetIndex() { return impl->assetIndex; }
     const AssetIndex& Project::getAssetIndex() const { return impl->assetIndex; }
@@ -140,5 +140,9 @@ namespace jasperengine::editor{
     const ProjectSettings& Project::settings() const { return impl->settings; }
     Project& ProjectSettings::facade() { return impl->facade(); }
     const Project& ProjectSettings::facade() const { return impl->facade(); }
+    ProjectCook& Project::cook() { return impl->cook; }
+    const ProjectCook& Project::cook() const { return impl->cook; }
+    Project& ProjectCook::facade() { return impl->facade(); }
+    const Project& ProjectCook::facade() const { return impl->facade(); }
 
 }

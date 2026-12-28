@@ -1321,7 +1321,8 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   prefab record in `PrefabRecords.h`, an open scene in `SceneProject.h`. A topic with a class of its own
   there takes its new public methods, not `class Project`: models and linked materials in
   `ProjectModels.h` (`project->models()`), prefabs in `ProjectPrefabs.h` (`project->prefabs()`),
-  Project Settings' values and limits in `ProjectSettings.h` (`project->settings()`).
+  Project Settings' values and limits in `ProjectSettings.h` (`project->settings()`), cooking and
+  generated sources in `ProjectCook.h` (`project->cook()`).
 
 - **C++-script games** (S30's Compile builds) build in a compile tree per kit in the user cache
   (`<cache>/jasperengine/compile-builds/<key>/`), shared by every project of that kit: the engine

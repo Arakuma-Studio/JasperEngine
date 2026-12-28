@@ -44,6 +44,7 @@ HEADER_LIMITS = {
     "editor/project/ProjectModels.h": 70,
     "editor/project/ProjectPrefabs.h": 280,
     "editor/project/ProjectSettings.h": 195,
+    "editor/project/ProjectCook.h": 50,
     "editor/asset/AssetIndex.h": 70,
     "editor/asset/AssetRefSchema.h": 35,
     "editor/asset/DepEdge.h": 175,

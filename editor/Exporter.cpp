@@ -164,6 +164,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 
 namespace {
@@ -1428,11 +1429,11 @@ void editor::Exporter::runExport() {
     // terrain targets (loadAndCookAllScenes) end with it
     struct GeneratedExportGuard {
         Project* project;
-        explicit GeneratedExportGuard(Project* p) : project(p) { if (project) project->beginGeneratedExport(); }
+        explicit GeneratedExportGuard(Project* p) : project(p) { if (project) project->cook().beginGeneratedExport(); }
         ~GeneratedExportGuard() {
             if (!project) return;
-            project->endTerrainExport();
-            project->endGeneratedExport();
+            project->cook().endTerrainExport();
+            project->cook().endGeneratedExport();
         }
     } generatedGuard(project);
     // an export of this Exporter before (a bundle's) restricts nothing of this one
@@ -3083,7 +3084,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
     editor::getEditorHost().enqueueMainThreadTask([this, &savePromise, &importError]() {
         try {
             // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
-            project->beginTerrainExport(terrainExportPlatforms());
+            project->cook().beginTerrainExport(terrainExportPlatforms());
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
@@ -3178,7 +3179,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
                 for (uint32_t id : profileListedScenes) {
                     std::vector<uint32_t> involved;
-                    project->collectInvolvedScenesForExport(id, involved);
+                    project->cook().collectInvolvedScenesForExport(id, involved);
                     shippedScenes.insert(involved.begin(), involved.end());
                 }
             }

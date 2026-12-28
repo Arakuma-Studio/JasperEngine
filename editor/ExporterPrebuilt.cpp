@@ -50,6 +50,7 @@
 #include "texture/TextureImportSettings.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <fstream>
@@ -268,7 +269,7 @@ void editor::Exporter::runPlayerBuild() {
     struct TerrainExportEnd {
         Project* project;
         ~TerrainExportEnd() {
-            if (project) project->endTerrainExport();
+            if (project) project->cook().endTerrainExport();
         }
     } terrainExportEnd{project};
     {

@@ -3,6 +3,7 @@
 
 #include "DebugSettingsCmd.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 using namespace jasperengine;
 
@@ -20,7 +21,7 @@ bool editor::DebugSettingsCmd::apply(const DebugSettings& settings){
         return false;
     }
     // the standalone build's main.cpp bakes them in
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     return true;
 }
 

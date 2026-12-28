@@ -92,6 +92,7 @@
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <map>
@@ -7853,7 +7854,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_globalsEdit.commit();
 
     // the standalone build's main.cpp bakes these settings in
-    m_project->markGeneratedSourcesDirty();
+    m_project->cook().markGeneratedSourcesDirty();
 
     return m_project->saveProjectFile();
 }

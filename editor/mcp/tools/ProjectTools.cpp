@@ -56,6 +56,7 @@
 #include "util/Prefab.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -1215,7 +1216,7 @@ void setProjectSettingsTool(const CallPtr& call) {
     }
     if (projectChanged) {
         // the standalone build's main.cpp bakes these settings in
-        project->markGeneratedSourcesDirty();
+        project->cook().markGeneratedSourcesDirty();
         if (!project->isTempProject() || !project->getProjectPath().empty()) {
             if (!project->saveProjectFile()) {
                 call->fail("The settings changed in memory but project.yaml could not be written (see the console).",
