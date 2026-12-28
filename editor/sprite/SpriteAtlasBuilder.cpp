@@ -25,6 +25,7 @@
 #include "util/TestJobHold.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectSettings.h"
+#include "pixelart/PixelArtSettings.h"
 
 #include <algorithm>
 #include <cctype>

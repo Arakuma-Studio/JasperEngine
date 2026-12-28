@@ -133,7 +133,7 @@ bool editor::VatPreviewView::loadSource(Project* project, const std::string& pat
     }else{
         const std::string asset = ClipConverters::assetRelative(project, absolute);
         // the import runs on its job (S98 REQ-32): nothing waits for it here
-        if (project->models().prepareModelFile(asset) == Project::ModelImport::Pending){
+        if (project->models().prepareModelFile(asset) == ProjectModels::ModelImport::Pending){
             error = "the model '" + path + "' is still importing";
             return false;
         }

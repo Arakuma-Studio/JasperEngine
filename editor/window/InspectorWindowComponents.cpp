@@ -82,6 +82,7 @@
 #include "util/AssetDatabase.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectScripts.h"
+#include "asset/AssetTypes.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>

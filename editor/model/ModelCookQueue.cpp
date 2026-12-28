@@ -115,12 +115,12 @@ bool editor::gatherModelCookRequest(Project& project, const std::string& assetPa
         // an FBX cooks from its import, made now if it is missing or old; the main thread only
         // queues it (S98 REQ-32)
         if (getEditorHost().isMainThread()){
-            const Project::ModelImport import = project.models().requestModelImport(absolute);
-            if (import == Project::ModelImport::Pending){
+            const ProjectModels::ModelImport import = project.models().requestModelImport(absolute);
+            if (import == ProjectModels::ModelImport::Pending){
                 error = assetPath + " is still importing: try again once editor_status lists no model_import job";
                 return false;
             }
-            if (import == Project::ModelImport::Failed){
+            if (import == ProjectModels::ModelImport::Failed){
                 error = assetPath + " could not be imported (the FBX importer's error is in the Console)";
                 return false;
             }
@@ -553,7 +553,7 @@ void ModelCookQueue::startJobs(){
     for (const auto& key : candidates){
         // an FBX whose import runs stays queued: it cooks once the import lands
         const fs::path source = (project->getAssetsPath() / FileUtils::pathFromUtf8(key.first)).lexically_normal();
-        if (FbxImporter::isFbxFile(source) && project->models().requestModelImport(source) == Project::ModelImport::Pending)
+        if (FbxImporter::isFbxFile(source) && project->models().requestModelImport(source) == ProjectModels::ModelImport::Pending)
             continue;
         auto job = std::make_shared<Job>();
         job->assetPath = key.first;

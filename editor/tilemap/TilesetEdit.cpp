@@ -22,6 +22,7 @@
 
 #include "json.hpp"
 #include "util/AssetDatabase.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cmath>

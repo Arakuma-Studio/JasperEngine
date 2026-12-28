@@ -53,6 +53,7 @@
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
 #include "unity/UnityControllerImport.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cmath>

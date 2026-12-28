@@ -47,6 +47,7 @@
 
 #include "imgui.h"
 #include "util/AssetDatabase.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cstring>

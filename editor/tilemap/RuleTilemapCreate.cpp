@@ -20,6 +20,7 @@
 #include "tilemap/TilesetPool.h"
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <filesystem>

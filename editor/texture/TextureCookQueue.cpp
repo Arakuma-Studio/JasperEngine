@@ -24,6 +24,7 @@
 #include "stb_image.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectSettings.h"
+#include "pixelart/PixelArtSettings.h"
 
 #include <algorithm>
 #include <cctype>

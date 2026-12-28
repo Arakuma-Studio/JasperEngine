@@ -69,6 +69,7 @@
 #include "imgui.h"
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectSettings.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cfloat>

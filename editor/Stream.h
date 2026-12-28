@@ -68,7 +68,10 @@ namespace jasperengine::editor::reflect {
 }
 
 namespace jasperengine::editor {
+    class Prefab;
     class Workspace;
+    struct PhysicsPlacementSettings;
+    struct SpriteNormalsWindowSettings;
     class StreamTestAccess;
 
     class Stream {

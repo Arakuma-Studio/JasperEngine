@@ -10,6 +10,11 @@
 #include "Project.h"
 #include "util/ImplPtr.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
 namespace jasperengine::editor{
 
     class ProjectCook{
@@ -46,7 +51,36 @@ namespace jasperengine::editor{
         void updateGeneratedSources(int editorFrame = -1);
         void markGeneratedSourcesDirty();
 
-        Project::CookProgress getCookProgress() const;
+        // The cook pass of the scenes without their cooked file (the editor_status job "cook_scenes")
+        struct CookProgress {
+            uint64_t pass = 0;
+            size_t done = 0;
+            size_t total = 0;
+            bool active = false;
+            // the pass's steps (its frames) so far, or the last pass's: how many, the longest; the step
+            // times kept for the test report (0 without it)
+            size_t steps = 0;
+            double longestStepMs = 0;
+            size_t stepTimesKept = 0;
+            // closed scenes whose decode started again (a prefab changed between two steps)
+            unsigned restarts = 0;
+            // the most top-level GameObjects a step decoded, and the steps that ran in the same
+            // engine frame as the step before them (0: the frames go on between steps)
+            size_t mostNodesInAStep = 0;
+            size_t stepsSharingAFrame = 0;
+            // the longest step of each kind of work (0: none): a loaded scene's cook from its text, a
+            // scene's decode and cook from its file, a prefab's bake, the build's prefabs and files at
+            // the end
+            double longestLoadedMs = 0;
+            double longestClosedMs = 0;
+            double longestBakeMs = 0;
+            double lastStepMs = 0;
+            // a job reads the file of the queue's next scene, queued or running (false without a pass)
+            bool reading = false;
+            // prefabs only a cooked scene used, unloaded and still to free, a few a step
+            size_t prefabsToFree = 0;
+        };
+        CookProgress getCookProgress() const;
         bool isCookPassActive() const;
         // cancel_job: the pass stops; what it left is cooked by the next one, or when a script build needs it
         void cancelCookPass();

@@ -48,8 +48,47 @@
 #include "shader/ShaderListCache.h"
 #include "util/ScopedDefaultEntityPool.h"
 #include "util/ScriptParser.h"
+#include "subsystem/GamepadCursor.h"
+#include "terrain/TerrainQuality.h"
+#include "render/shadow/ShadowTiers.h"
+#include "window/GameResolutions.h"
+#include "organisation/AssetLabels.h"
+#include "organisation/Organisation.h"
+#include "particles/ParticleQaSettings.h"
+#include "navigation/NavigationProjectSettings.h"
+#include "titleart/TitleArtSettings.h"
+#include "pixelart/PixelArtSettings.h"
+#include "texture/TextureFilterMode.h"
+
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace jasperengine{
+    struct VoxelAsset;
+}
 
 namespace jasperengine::editor{
+
+    class FbxImportQueue;         // editor/model/FbxImportQueue.h
+    class PrefabImportTemplates;  // editor/project/PrefabImportTemplates.h
+    struct DocumentFile;          // editor/DocumentFile.h
+    struct LocalBuildSettings;
+    namespace cook { struct CookedPrefabInfo; }
 
     struct Project::Impl{
         explicit Impl(Project& project);

@@ -1,8 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Project's one-line accessors, in the header's order. Out of Project.h, which about 800 sources read:
-// a header that shows no body needs none of the private part they read.
+// The one-line accessors of Project and of its topic classes (project/ProjectModels.h and the others), out of the
+// headers: one that shows no body needs none of the private part they read.
 
 #include "Project.h"
 #include "project/ProjectImpl.h"
@@ -75,11 +75,11 @@ namespace jasperengine::editor{
     bool ProjectSettings::isTargetPlatform(BuildPlatform platform) const { return (impl->targetPlatforms & targetPlatformBit(platform)) != 0; }
     const std::string& ProjectSettings::getSpriteAtlasMode() const { return impl->spriteAtlasMode; }
     void ProjectCook::collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
-            impl->collectInvolvedScenes(sceneId, involvedSceneIds);
-        }
+        impl->collectInvolvedScenes(sceneId, involvedSceneIds);
+    }
     void ProjectCook::collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
-            impl->collectStartActiveScenes(sceneId, activeSceneIds);
-        }
+        impl->collectStartActiveScenes(sceneId, activeSceneIds);
+    }
     LocalizationSettings& ProjectSettings::getLocalizationSettings() { return impl->localizationSettings; }
     const LocalizationSettings& ProjectSettings::getLocalizationSettings() const { return impl->localizationSettings; }
     DialogueSettings& ProjectSettings::getDialogueSettings() { return impl->dialogueSettings; }

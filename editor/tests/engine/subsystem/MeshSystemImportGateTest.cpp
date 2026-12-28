@@ -340,7 +340,7 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
     EXPECT_FALSE(project->models().isModelReloadPending("models/rig.fbx")) << "a check of a current import is no pending reload";
     EXPECT_FALSE(project->models().isModelImportPending(fbx));
     // A thumbnail requested after the reload can draw the current file while the check runs.
-    EXPECT_EQ(project->models().requestModelImport(fbx, editor::Project::ModelImportRequest::Preview), editor::Project::ModelImport::Ready);
+    EXPECT_EQ(project->models().requestModelImport(fbx, editor::ProjectModels::ModelImportRequest::Preview), editor::ProjectModels::ModelImport::Ready);
     EXPECT_FALSE(project->models().isModelImportPending(fbx));
     EXPECT_FALSE(project->models().isModelReloadPending("models/rig.fbx"));
     // a request is pending at once, though a check holds the file
@@ -350,7 +350,7 @@ TEST_F(MeshSystemImportGate, ACheckOfACurrentImportIsNoPendingReload) {
 
     const fs::path first = assets / "models" / "new.fbx";
     fs::copy_file(fbx, first);
-    EXPECT_EQ(project->models().requestModelImport(first, editor::Project::ModelImportRequest::Preview), editor::Project::ModelImport::Pending);
+    EXPECT_EQ(project->models().requestModelImport(first, editor::ProjectModels::ModelImportRequest::Preview), editor::ProjectModels::ModelImport::Pending);
     EXPECT_TRUE(project->models().isModelImportPending(first));
 
     sceneProject->entities.erase(std::remove(sceneProject->entities.begin(), sceneProject->entities.end(), entity), sceneProject->entities.end());

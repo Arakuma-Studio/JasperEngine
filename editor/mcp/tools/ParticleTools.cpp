@@ -56,6 +56,7 @@
 #include "util/Util.h"
 #include "window/ParticleEffectOverlay.h"
 #include "window/SceneWindow.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cstdio>

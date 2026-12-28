@@ -75,6 +75,11 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
+#include "particles/ParticleQaSettings.h"
+#include "navigation/NavigationProjectSettings.h"
+#include "terrain/TerrainQuality.h"
+#include "organisation/AssetLabels.h"
+#include "subsystem/GamepadCursor.h"
 
 #include <cmath>
 #include <algorithm>

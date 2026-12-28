@@ -365,7 +365,7 @@ namespace {
             const OneNodeAStep budget;
             bool changed = false;
             runPass([&]() {
-                const Project::CookProgress progress = project->cook().getCookProgress();
+                const ProjectCook::CookProgress progress = project->cook().getCookProgress();
                 if (changed || !progress.active || progress.done < progress.total) return;
                 changed = true;
                 Prefab* enemy = project->prefabs().getPrefab("prefabs/Enemy.prefab");
@@ -642,7 +642,7 @@ TEST_F(PrefabImportTemplatesTest, ClosedScenesWithAHolderEachCookAsTheScriptBuil
     removeCooked();
     bool together = false;
     runPass([&]() {
-        const Project::CookProgress progress = project->cook().getCookProgress();
+        const ProjectCook::CookProgress progress = project->cook().getCookProgress();
         if (!progress.active || progress.done >= progress.total) return;   // (the bakes load both)
         together = together || (project->prefabs().getPrefab(LEFT_PREFAB) && project->prefabs().getPrefab(RIGHT_PREFAB));
     });
@@ -700,7 +700,7 @@ TEST_F(PrefabImportTemplatesTest, APrefabUnloadedBetweenScenesIsMadeReadyInTheLa
     size_t unloaded = 0;
     size_t scenes = 0;
     runPass([&]() {
-        const Project::CookProgress progress = project->cook().getCookProgress();
+        const ProjectCook::CookProgress progress = project->cook().getCookProgress();
         if (!progress.active) return;
         scenes = progress.total;
         if (steps[progress.done]++ == 0) unloaded += project->prefabs().getPrefab("prefabs/Big.prefab") == nullptr;

@@ -17,6 +17,8 @@ namespace fs = std::filesystem;
 
 namespace jasperengine::editor{
 
+    struct PrefabUnpackRecord;   // editor/project/PrefabUnpackRecord.h
+
     // Creates prefabs from GameObjects, one per root GameObject (Unity's way when several are
     // dragged into the Project window), as one undo step. Each selected root becomes the root
     // of its prefab and of the instance it turns into. A root that is a prefab instance root

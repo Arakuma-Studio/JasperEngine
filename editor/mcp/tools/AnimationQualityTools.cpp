@@ -52,6 +52,7 @@
 #include "subsystem/AnimatorSystem.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <atomic>

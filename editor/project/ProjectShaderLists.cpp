@@ -475,7 +475,7 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
 }
 
 void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
-                                             const std::set<uint32_t>* onlyScenes) const {
+                                                    const std::set<uint32_t>* onlyScenes) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
     // prefabs every scene's keys read are gathered once
     std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
@@ -499,7 +499,7 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
 }
 
 std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
-                                                           const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks) const {
+                                                                  const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks) const {
     std::set<ShaderKey> keys = sceneKeys;
     // what every build ships (the FLATTEN Canvas Group composite), whatever the scenes hold
     std::set<ShaderKey> required;

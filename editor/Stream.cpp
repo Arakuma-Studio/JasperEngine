@@ -101,6 +101,13 @@
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
+#include "titleart/TitleArtSettings.h"
+#include "particles/ParticleQaSettings.h"
+#include "navigation/NavigationProjectSettings.h"
+#include "organisation/Organisation.h"
+#include "organisation/AssetLabels.h"
+#include "subsystem/GamepadCursor.h"
+#include "pixelart/PixelArtSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -3121,7 +3128,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->settings().isPhysics3DEnabled() != ProjectSettings::defaultPhysics3DEnabled) {
         root["physics3D"] = project->settings().isPhysics3DEnabled();
     }
-    if (project->shaders().isRuntimeShadersEnabled() != Project::defaultRuntimeShadersEnabled) {
+    if (project->shaders().isRuntimeShadersEnabled() != ProjectShaders::defaultRuntimeShadersEnabled) {
         root["runtimeShaders"] = project->shaders().isRuntimeShadersEnabled();
     }
     if (project->settings().getMobilePbrTier() != ProjectSettings::defaultMobilePbrTier) {

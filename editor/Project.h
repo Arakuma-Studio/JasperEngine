@@ -3,135 +3,64 @@
 
 #pragma once
 
-#include "subsystem/GamepadCursor.h"
-#include "terrain/TerrainQuality.h"
-#include "window/GameResolutions.h"
-#include "Scene.h"
-#include "render/SceneDisplaySettings.h"
-#include "sceneview/SceneViewState.h"
-#include "GeneratorTypes.h"
 #include "Configs.h"
-#include "util/ModifiedFlag.h"
 #include "LoadReport.h"
-#include "SceneBackup.h"
 #include "project/SceneProject.h"
-#include <optional>
-#include "organisation/AssetLabels.h"
-#include "organisation/Organisation.h"
-#include "util/CxxStandards.h"
+#include "render/RenderUtil.h"
 #include "util/ImplPtr.h"
-#include "particles/ParticleQaSettings.h"
-#include "navigation/NavigationProjectSettings.h"
-#include "render/shadow/ShadowTiers.h"
-#include "render/LightingTiers.h"
-#include "titleart/TitleArtSettings.h"
-#include "pixelart/PixelArtSettings.h"
-#include "export/SizeBudgetRow.h"
-#include "util/PlatformRules.h"
-#include "util/PrefabInstance.h"
-#include "asset/ReadStamp.h"
-#include "shader/ShaderBuildTypes.h"
 
-#include "yaml-cpp/yaml.h"
-
-#include <array>
-#include <filesystem>
-#include <optional>
 #include <chrono>
-#include <future>
-#include <map>
 #include <cstdint>
-#include <set>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
-#include <span>
-#include <tuple>
-#include <atomic>
-#include <memory>
-#include <future>
-#include <mutex>
-#include "render/RenderUtil.h"
-#include "texture/MaterialPbr.h"
-#include "texture/TextureFilterMode.h"
-#include "input/InputManagerFormat.h"
-#include "ShippingTypes.h"
-#include "asset/AssetTypes.h"
+#include <utility>
+#include <vector>
 
 namespace jasperengine{
     struct AnimationPlayerClip;
-    struct Material;
-    struct ScriptEntry;
-    struct PrefabComponent;
-    struct DeviceSettings;
+    struct AssetRef;
     struct FileChange;
     struct Guid;
     struct SceneResources;
-    struct ShaderGlobalDecl;
-    struct SortingLayerInfo;
     enum class AssetType : uint8_t;
-    enum class TransparencySortMode : uint8_t;
-}
-
-namespace jasperengine {
-    struct VoxelAsset;
-    namespace pixelart { struct TransitionDefaults; }
 }
 
 namespace jasperengine::editor{
 
-    class SceneRender;
-    namespace prefabinternal { struct ScratchEntity; }
-    class ScriptPropertyCache;  // editor/util/ScriptPropertyCache.h
-    class ScriptAttach;         // editor/util/ScriptAttach.h
-    class FbxImportQueue;       // editor/model/FbxImportQueue.h
-    class PrefabImportTemplates;  // editor/project/PrefabImportTemplates.h
-    class ProjectFileList;      // editor/project/ProjectFileList.h
-    class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
     class AssetDatabase;
     class AssetIndex;
+    class AssetLabels;
     class AssetSearchIndex;
     class CommandHistory;
     class MissingAssetTracker;
-    class Prefab;
+    class Organisation;
+    class ProjectFileList;      // editor/project/ProjectFileList.h
+    class SceneRender;
     struct AssetChange;         // editor/util/AssetDatabase.h
     struct AssetResolution;     // editor/util/AssetDatabase.h
     struct AssetRoots;          // editor/asset/AssetIndex.h
-    struct CustomShaderPaths;   // editor/util/Util.h
-    struct AudioSettings;       // these seven: editor/Generator.h
-    struct DrawSubmissionSettings;
-    struct HtmlUiRenderSettings;
-    struct LoadingSettings;
-    struct PlayerSettings;
-    struct ShaderCreationProjectSettings;
-    struct ThreadingProjectSettings;
-    struct DebugSettings;       // editor/DebugSettings.h
-    enum class ComponentType : int;   // Catalog.h
-    struct DefaultPreset;
     struct DepEdge;
-    struct ModelProjectSettings;
-    struct PhysicsPlacementSettings;
-    struct SaveGameSettings;
+    struct InputActionsMigration;   // editor/project/ProjectSettingsTypes.h
+    struct RecoveryOutcome;     // these three: editor/SceneBackup.h
+    struct SceneBackupInfo;
+    enum class RecoveryChoice;
     struct SelectionState;      // editor/command/CommandHistory.h
-    struct SpriteNormalsWindowSettings;
-    struct TextureProjectSettings;
-    struct VoxelProjectSettings;
+    enum class AssetPathBase;   // editor/asset/AssetTypes.h
+    enum class ComponentType : int;   // Catalog.h
     enum class DepEdgeKind : uint16_t;
-    enum class ModelFamily : uint8_t;
-    namespace ApplePrivacy { struct Manifest; }
-    namespace procmat { struct ProcMatQaSettings; }
-    namespace vfxedit { struct VfxQaSettings; }
-    struct BakedPrefab;
-    struct DocumentFile;        // editor/DocumentFile.h
     namespace vcs {
         class VcsService;
         class SceneDiffTracker;
         struct VcsSettings;
     }
-
-    namespace cook {
-        class SceneCooker;
-        struct CookedPrefabInfo;
-    }
+    namespace cook { class SceneCooker; }
 
     class ProjectModels;
     class ProjectPrefabs;
@@ -139,60 +68,9 @@ namespace jasperengine::editor{
     class ProjectCook;
     class ProjectScripts;
     class ProjectShaders;
-    struct LocalBuildSettings;
-
-    // project/ProjectSettingsTypes.h and project/PrefabRecords.h
-    struct NodeRecoveryEntry;
-    struct AndroidProjectSettings;
-    struct ApplicationSettings;
-    struct AssetStrippingSettings;
-    struct DesktopExportSettings;
-    struct DialogueSettings;
-    struct IOSProjectSettings;
-    struct InputActionsMigration;
-    struct LinuxProjectSettings;
-    struct LocalizationSettings;
-    struct MacOSProjectSettings;
-    struct NestedInstanceLevel;
-    struct Physics2DNewSceneSettings;
-    struct Physics3DWorldSettings;
-    struct PhysicsQuerySettings;
-    struct PlayerCrashSettings;
-    struct PlayerLoggingSettings;
-    struct PrefabBranchRecovery;
-    struct PrefabHolderLink;
-    struct PrefabInstanceLevel;
-    struct PrefabNestedState;
-    struct PrefabObjectRef;
-    struct PrefabOverrideEntry;
-    struct PrefabRemovalApply;
-    struct PrefabRemovalInfo;
-    struct PrefabRemovalRevert;
-    struct PrefabReplaceReport;
-    struct PrefabReplaceSettings;
-    struct PrefabSourceValue;
-    struct PrefabUndoState;
-    struct PrefabUsage;
-    struct PresentationSettings;
-    struct ShaderOverrides;
-    struct SourceCodeExportSettings;
-    struct TerrainEditorSettings;
-    struct VcsProjectSettings;
-    struct WebProjectSettings;
-    struct WindowsProjectSettings;
-    using NodeRecovery = std::map<std::string, NodeRecoveryEntry>;
 
     // What closing a scene with unsaved changes does, the Unsaved Changes dialog's answer
     // given up front (Project's non-interactive APIs): Cancel fails and closes nothing
-    // What a refresh does to a stored script property value that equals the property's old
-    // default when the script declares a new one (Project Settings > Scripting > Changed Property
-    // Defaults): Keep leaves every stored value as it is (Unity: a serialized value never follows
-    // a code default); Follow moves it to the new default and logs it
-    enum class ChangedPropertyDefaults {
-        Follow,
-        Keep
-    };
-
     enum class UnsavedChoice {
         Cancel,
         Save,
@@ -224,45 +102,6 @@ namespace jasperengine::editor{
         TabType type;
         std::string filepath;
     };
-
-    // Unity's Prefab Mode, Context: how the scene an In Context prefab stage was opened from
-    // shows behind it
-    enum class PrefabContextVisibility {
-        Normal,
-        Gray,
-        Hidden
-    };
-
-    struct PrefabUnpackRecord;   // project/PrefabUnpackRecord.h
-
-    // A scene of the project whose file cannot be read: the shader list holds what it last knew of it
-    struct UnreadableScene {
-        std::string name;
-        std::string path;   // project-relative
-        std::string error;
-    };
-
-    // How much ProjectShaders::refreshClosedSceneShaderKeys may read before it stops and says what is left
-    struct ShaderListLimit {
-        size_t maxScenes = SIZE_MAX;
-        std::int64_t maxMillis = -1;  // -1: no limit
-        std::uintmax_t maxFileBytes = UINTMAX_MAX;
-    };
-
-    struct ShaderListStatus {
-        std::vector<std::string> pendingScenes;   // not read yet (their names): their keys are the last known
-        std::vector<UnreadableScene> unreadableScenes;
-        size_t scenesRead = 0;
-        size_t filesHashed = 0;                   // closed scene files hashed to tell whether they changed
-        bool complete() const { return pendingScenes.empty(); }
-    };
-
-    struct ComponentRecoveryEntry {
-        Entity entity;
-        YAML::Node node;
-    };
-
-    using ComponentRecovery = std::map<std::string, ComponentRecoveryEntry>;
 
     // editor/tests/PlayStartupScenesTest.cpp: builds a play session around a scenes vector
     struct PlaySessionTestAccess;
@@ -378,8 +217,6 @@ namespace jasperengine::editor{
         void remapInspectedAsset(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
         void cleanupInspectedAsset(const std::filesystem::path& deletedPath);
 
-        static constexpr bool defaultRuntimeShadersEnabled = true;
-
         Project();
         ~Project();
         Project(const Project&) = delete;
@@ -466,6 +303,7 @@ namespace jasperengine::editor{
         // probe folder beside it); tests replace it
         void setAssetRootWriteProbe(std::function<bool(const std::filesystem::path&)> probe);
 
+        // The version control service, which runs what versionControlServiceSettings() says (docs/specs/S29-version-control.md)
         vcs::VcsService& getVcs();
         const vcs::VcsService& getVcs() const;
         // The open documents' diffs against their baseline (Scene Diff, Hierarchy, Inspector)
@@ -650,53 +488,12 @@ namespace jasperengine::editor{
         // changes stays until the next cook)
         void endProjectSession(bool keepBackups = false, bool quick = false);
 
-        // ProjectModels::requestModelImport: its answer and what it is asked for
-        enum class ModelImport { Ready, Pending, Failed };
-        enum class ModelImportRequest { Load, Reimport, Preview };
-        // The import batch: conversions done and to do (editor_status, the MCP import job)
-        struct ModelImportProgress {
-            uint64_t batch = 0;
-            size_t done = 0;
-            size_t total = 0;
-            size_t failed = 0;
-            bool active = false;
-        };
-
         //=== HTML UI hot reload ===
         // The scenes whose HTML UI documents hot reload (editor/reload): the loaded scenes, Prefab Mode
         // stages and the playing copies of child scenes
         std::vector<SceneProject*> getHtmlUIScenes();
 
-        // The cook pass of the scenes without their cooked file (the editor_status job "cook_scenes")
-        struct CookProgress {
-            uint64_t pass = 0;
-            size_t done = 0;
-            size_t total = 0;
-            bool active = false;
-            // the pass's steps (its frames) so far, or the last pass's: how many, the longest; the step
-            // times kept for the test report (0 without it)
-            size_t steps = 0;
-            double longestStepMs = 0;
-            size_t stepTimesKept = 0;
-            // closed scenes whose decode started again (a prefab changed between two steps)
-            unsigned restarts = 0;
-            // the most top-level GameObjects a step decoded, and the steps that ran in the same
-            // engine frame as the step before them (0: the frames go on between steps)
-            size_t mostNodesInAStep = 0;
-            size_t stepsSharingAFrame = 0;
-            // the longest step of each kind of work (0: none): a loaded scene's cook from its text, a
-            // scene's decode and cook from its file, a prefab's bake, the build's prefabs and files at
-            // the end
-            double longestLoadedMs = 0;
-            double longestClosedMs = 0;
-            double longestBakeMs = 0;
-            double lastStepMs = 0;
-            // a job reads the file of the queue's next scene, queued or running (false without a pass)
-            bool reading = false;
-            // prefabs only a cooked scene used, unloaded and still to free, a few a step
-            size_t prefabsToFree = 0;
-        };
-
+        //=== Scene files ===
         // While Play runs (or starts or stops) no scene leaves the project: the session finds the
         // played scene by id and runs it in place. True when that refuses it now: the reason is
         // logged, put in *reason and, with alert (and not inside a non-interactive call), shown.
@@ -716,6 +513,13 @@ namespace jasperengine::editor{
         // True when saving the scene to path (its own file when empty) would drop data its load
         // report holds
         bool isSceneSaveGated(const SceneProject* sceneProject, const std::filesystem::path& path = {}) const;
+        // The next save of the scene writes over its file as it is now, whoever wrote it
+        void keepSceneFile(uint32_t sceneId);
+        // The scene's file is what this session read or wrote last (isFileAsRead)
+        bool isSceneFileAsRead(const SceneProject& sceneProject) const;
+        // How many saves left the file of an open scene or prefab stage alone because another program
+        // changed it (HotReloadService::hasExternalChange)
+        uint64_t getRefusedChangedSaves() const;
         // The first scene to get a file becomes the start scene when none is set (or it names a scene
         // no longer listed)
         void ensureStartScene();
@@ -881,6 +685,8 @@ namespace jasperengine::editor{
         // The topmost GameObject drawn at (x, y) of the Scene view of sceneId: layers over
         // the scene first, as drawn. Without outSceneId only the scene itself is tested.
         Entity findObjectByRay(uint32_t sceneId, float x, float y, uint32_t* outSceneId = nullptr);
+        // A raycast in the Scene view of sceneId leaving some GameObjects out (a dragged preview)
+        Entity findObjectByRayIgnoring(uint32_t sceneId, float x, float y, const std::unordered_set<Entity>& ignored);
         // A viewport click only lands on entities with a Transform and bounds of their own
         bool isEntityPickable(uint32_t sceneId, Entity entity) const;
 
@@ -1137,17 +943,7 @@ namespace jasperengine::editor{
         // references by them already.
         void remapClipFilePath(const std::filesystem::path& oldPath, const std::filesystem::path& newPath);
 
-        // A raycast in the Scene view of sceneId leaving some GameObjects out (a dragged preview)
-        Entity findObjectByRayIgnoring(uint32_t sceneId, float x, float y, const std::unordered_set<Entity>& ignored);
-
-        // The next save of the scene writes over its file as it is now, whoever wrote it
-        void keepSceneFile(uint32_t sceneId);
-        // The scene's file is what this session read or wrote last (isFileAsRead)
-        bool isSceneFileAsRead(const SceneProject& sceneProject) const;
-        // How many saves left the file of an open scene or prefab stage alone because another program
-        // changed it (HotReloadService::hasExternalChange)
-        uint64_t getRefusedChangedSaves() const;
-
+        //=== Play ===
         // Stop's restore of a scene played in place: its snapshot (entities, components,
         // prefab bookkeeping) back, what Play created destroyed; false without a snapshot
         bool restorePlaySnapshot(SceneProject* sceneProject);

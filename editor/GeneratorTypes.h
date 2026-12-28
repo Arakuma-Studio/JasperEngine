@@ -1,8 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// What Project.h holds or returns by value of the generator's input: apart from Generator.h, so that the
-// sources that read Project.h do not bring the generator
+// The generator's input that an open scene and Project's topics hold or return by value: apart from
+// Generator.h, so that the sources that read their headers do not bring the generator
 
 #pragma once
 

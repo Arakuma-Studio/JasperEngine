@@ -39,6 +39,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "util/FileUtils.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <chrono>

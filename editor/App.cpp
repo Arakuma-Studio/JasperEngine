@@ -247,6 +247,7 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
+#include "organisation/AssetLabels.h"
 
 #include <filesystem>
 #include <cstdlib>
@@ -415,7 +416,7 @@ editor::App::App(){
     StatusBar::setVersionControlSegment([this]() { vcsUi->drawStatusBarSegment(); });
     // the scenes cooking for the project's CMake build, a step a frame (ProjectCook::updateGeneratedSources)
     StatusBar::setProjectWorkSegment([this]() {
-        const Project::CookProgress cooks = project.cook().getCookProgress();
+        const ProjectCook::CookProgress cooks = project.cook().getCookProgress();
         if (!cooks.active || cooks.total < 2) return;
         ImGui::AlignTextToFramePadding();
         ImGui::Text("Cooking scenes %zu/%zu", cooks.done, cooks.total);

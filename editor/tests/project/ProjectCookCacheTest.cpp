@@ -43,6 +43,7 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectScripts.h"
+#include "organisation/AssetLabels.h"
 
 #include <algorithm>
 #include <atomic>
@@ -193,7 +194,7 @@ TEST_F(ProjectCookPassTest, AScenePerFrameWritesWhatOneFrameDid) {
     const uint32_t selected = project->getSelectedSceneId();
     project->cook().markGeneratedSourcesDirty();
     project->cook().updateGeneratedSources();
-    Project::CookProgress progress = project->cook().getCookProgress();
+    ProjectCook::CookProgress progress = project->cook().getCookProgress();
     EXPECT_EQ(progress.total, project->getScenes().size()) << "every scene was without its cooked file";
     // a scene may take a few steps (#1397): the steps until the first one is cooked
     const auto firstCooked = [&]() {
@@ -2078,7 +2079,7 @@ void SceneSaveFrameBenchSlow::saveLargeScene(bool cubes) {
         EXPECT_FALSE(exists(cookedScene(id))) << "save " << save << ": its end left the cook to the pass";
     }
     runCookPass();
-    const Project::CookProgress pass = project->cook().getCookProgress();
+    const ProjectCook::CookProgress pass = project->cook().getCookProgress();
     EXPECT_FALSE(pass.active);
     EXPECT_TRUE(exists(cookedScene(id))) << "the pass cooked it";
     EXPECT_EQ(pass.longestLoadedMs, 0.0) << "from the file the save wrote (read on a job), not from the scene's text made again here";

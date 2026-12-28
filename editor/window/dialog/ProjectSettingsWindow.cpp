@@ -94,6 +94,8 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
+#include "particles/ParticleQaSettings.h"
+#include "organisation/AssetLabels.h"
 
 #include <algorithm>
 #include <map>
@@ -2593,8 +2595,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             }
 
             if (settingsui::beginRow("graphics.runtime_shaders")) {
-                if (projectBeginSettingsRow("Runtime Shader Compilation", m_runtimeShadersEnabled != Project::defaultRuntimeShadersEnabled)) {
-                    m_runtimeShadersEnabled = Project::defaultRuntimeShadersEnabled;
+                if (projectBeginSettingsRow("Runtime Shader Compilation", m_runtimeShadersEnabled != ProjectShaders::defaultRuntimeShadersEnabled)) {
+                    m_runtimeShadersEnabled = ProjectShaders::defaultRuntimeShadersEnabled;
                 }
                 ImGui::Checkbox("##RuntimeShaders", &m_runtimeShadersEnabled);
                 endSettingsRow("Exported builds compile the shader variants they do not ship precompiled, such as those of meshes and materials "

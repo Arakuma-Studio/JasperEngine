@@ -29,6 +29,7 @@
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
 #include "project/ProjectSettings.h"
+#include "titleart/TitleArtSettings.h"
 
 #include <algorithm>
 #include <cmath>

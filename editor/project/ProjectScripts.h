@@ -7,10 +7,23 @@
 
 #pragma once
 
+#include "GeneratorTypes.h"
 #include "Project.h"
 #include "util/ImplPtr.h"
 
+#include <chrono>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace jasperengine{
+    struct ScriptEntry;
+}
+
 namespace jasperengine::editor{
+
+    class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
+    class ScriptPropertyCache;  // editor/util/ScriptPropertyCache.h
 
     class ProjectScripts{
     private:
@@ -34,7 +47,7 @@ namespace jasperengine::editor{
         // Main thread, not while playing (MCP compile_scripts).
         std::vector<SceneScriptSource> prepareScriptBuild();
 
-        // What the Play library and the exports compile: settings().getScriptDirs() plus plugins/native/cpp
+        // What the Play library and the exports compile: project->settings().getScriptDirs() plus plugins/native/cpp
         // (the C++ native plugins) when that folder exists
         std::vector<std::filesystem::path> getBuildScriptDirs() const;
         // plugins/native/cpp has C++ sources (the Play library is built for them)
@@ -77,6 +90,7 @@ namespace jasperengine::editor{
         // Cancel Build: the reload's build stops (the old library keeps running)
         void cancelCppReload();
 
+        // ---- The C++ scripts of closed scenes, from their files
         // A closed scene's C++ scripts (Play builds them: SceneManager can load the scene while
         // playing), read from its file once per version of it (its write time): a scene without
         // any, as in a Lua-only project, would otherwise be decoded again on every Play. True if

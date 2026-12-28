@@ -20,6 +20,12 @@
 #include "DebugSettings.h"
 #include "pixelart/ScreenTransition.h"
 #include "project/ProjectSettingsTypes.h"
+#include "input/InputManagerFormat.h"
+#include "navigation/NavigationProjectSettings.h"
+#include "particles/ParticleQaSettings.h"
+#include "pixelart/PixelArtSettings.h"
+#include "subsystem/GamepadCursor.h"
+#include "titleart/TitleArtSettings.h"
 
 #include <string>
 #include <filesystem>

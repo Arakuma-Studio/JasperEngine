@@ -143,6 +143,7 @@
 #include "imgui_internal.h"
 #include "util/Prefab.h"
 #include "project/ProjectSettings.h"
+#include "asset/AssetTypes.h"
 #include <algorithm>
 #include <cctype>
 #include <tuple>

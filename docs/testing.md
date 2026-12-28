@@ -1314,16 +1314,19 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   means an include this file used to get by accident: add it there, not to a hub.
   `Project`'s private part is `editor/project/ProjectImpl.h`, which only the sources that define `Project`
   read: a new private field, type or method goes there, never to `editor/Project.h` (about 800 readers).
-  `editor/Project.h` includes only the types it holds by value, and `SceneProject`, which most of its
-  readers use; one it names in a signature gets a forward declaration, and a nested type it names lives
-  outside its class with an alias there (`PrefabInstance`, `Prefab::Instance`). The structs of its
-  interface are in `editor/project/`: a Project Settings page or platform in `ProjectSettingsTypes.h`, a
-  prefab record in `PrefabRecords.h`, an open scene in `SceneProject.h`. A topic with a class of its own
+  `editor/Project.h` includes only the types it holds by value or takes a default argument from, and
+  `SceneProject`, which most of its readers use; one it names in a signature gets a forward declaration,
+  and a nested type it names lives outside its class with an alias there (`PrefabInstance`,
+  `Prefab::Instance`). The structs of its interface are in `editor/project/`: a Project Settings page or
+  platform in `ProjectSettingsTypes.h`, a prefab record in `PrefabRecords.h`, an open scene in
+  `SceneProject.h`. The topic headers there follow the same rule: a source that reads a settings struct
+  includes the struct's own header (`titleart/TitleArtSettings.h`). A topic with a class of its own
   there takes its new public methods, not `class Project`: models and linked materials in
   `ProjectModels.h` (`project->models()`), prefabs in `ProjectPrefabs.h` (`project->prefabs()`),
   Project Settings' values and limits in `ProjectSettings.h` (`project->settings()`), cooking and
   generated sources in `ProjectCook.h` (`project->cook()`), scripts in `ProjectScripts.h` (`project->scripts()`),
-  custom shaders and the shader list in `ProjectShaders.h` (`project->shaders()`).
+  custom shaders, the shader list and the shader settings (Shader Globals, Shader Creation, Runtime Shader
+  Compilation) in `ProjectShaders.h` (`project->shaders()`).
 
 - **C++-script games** (S30's Compile builds) build in a compile tree per kit in the user cache
   (`<cache>/jasperengine/compile-builds/<key>/`), shared by every project of that kit: the engine

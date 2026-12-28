@@ -1107,7 +1107,7 @@ bool editor::Project::Impl::removeMissingChildSceneReferences(SceneProject& scen
 }
 
 void editor::ProjectModels::linkMaterialFile(uint32_t sceneId, Entity entity, unsigned int submeshIndex, const std::string& filePath,
-                                       const std::string& version) {
+                                             const std::string& version) {
     Project::Impl::MaterialLinkKey key{sceneId, entity, submeshIndex};
     Project::Impl::MaterialLinkEntry entry;
     entry.filePath = fs::path(filePath).lexically_normal().generic_string();
@@ -1168,7 +1168,7 @@ std::string editor::ProjectModels::getMaterialFilePath(uint32_t sceneId, Entity 
 }
 
 std::string editor::ProjectModels::getMaterialFileVersion(uint32_t sceneId, Entity entity, unsigned int submeshIndex,
-                                                    const std::string& filePath) const {
+                                                          const std::string& filePath) const {
     const std::string file = fs::path(filePath).lexically_normal().generic_string();
     const Project::Impl::MaterialLinkEntry* link = impl->findMaterialLink(sceneId, entity, submeshIndex);
     return link && link->filePath == file ? link->fileSha1 : DocumentFiles::fileSha1(impl->projectPath / file);
@@ -1597,29 +1597,29 @@ bool editor::Project::Impl::convertFbxModel(const fs::path& fbxPath, bool force)
     return current;
 }
 
-editor::Project::ModelImport editor::ProjectModels::requestModelImport(const fs::path& fbxPath, Project::ModelImportRequest request) {
-    const bool force = request == Project::ModelImportRequest::Reimport;
+editor::ProjectModels::ModelImport editor::ProjectModels::requestModelImport(const fs::path& fbxPath, ModelImportRequest request) {
+    const bool force = request == ModelImportRequest::Reimport;
     // The import mirrors the assets directory
     if (!facade().isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
-        return Project::ModelImport::Failed;
+        return ModelImport::Failed;
     }
     std::error_code ec;
     if (!fs::is_regular_file(fbxPath, ec)) {
         Out::error("Cannot import %s: the file does not exist", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
-        return Project::ModelImport::Failed;
+        return ModelImport::Failed;
     }
     const bool imported = fs::exists(getImportedModelPath(fbxPath), ec);
     if (!force && !imported && impl->fbxImports->hasFailed(fbxPath)) {
-        return Project::ModelImport::Failed;
+        return ModelImport::Failed;
     }
     if (force || !impl->fbxImports->isPending(fbxPath)) {
         // A thumbnail can draw the existing import immediately. Its freshness check
         // must not turn a loaded scene model back into a pending one.
-        const bool check = imported && request == Project::ModelImportRequest::Preview;
+        const bool check = imported && request == ModelImportRequest::Preview;
         impl->fbxImports->request(fbxPath, force, check ? FbxImportQueue::Cause::Check : FbxImportQueue::Cause::Request);
     }
-    return imported && !force ? Project::ModelImport::Ready : Project::ModelImport::Pending;
+    return imported && !force ? ModelImport::Ready : ModelImport::Pending;
 }
 
 bool editor::ProjectModels::isModelImportPending(const fs::path& fbxPath) const {
@@ -1642,7 +1642,7 @@ bool editor::ProjectModels::importFbxModel(const fs::path& fbxPath, bool force, 
     if (failed) *failed = false;
     // REQ-32: the main thread never converts a model (nor waits for one)
     if (getEditorHost().isMainThread()) {
-        return requestModelImport(fbxPath, force ? Project::ModelImportRequest::Reimport : Project::ModelImportRequest::Load) != Project::ModelImport::Failed;
+        return requestModelImport(fbxPath, force ? ModelImportRequest::Reimport : ModelImportRequest::Load) != ModelImport::Failed;
     }
     if (!facade().isInsideAssetsPath(fbxPath)) {
         Out::error("Cannot import %s: it is outside the project assets", FileUtils::pathToUtf8(fbxPath.filename()).c_str());
@@ -1655,9 +1655,9 @@ bool editor::ProjectModels::importFbxModel(const fs::path& fbxPath, bool force, 
     return fs::exists(getImportedModelPath(fbxPath), ec);
 }
 
-editor::Project::ModelImport editor::ProjectModels::prepareModelFile(const std::string& modelPath) {
+editor::ProjectModels::ModelImport editor::ProjectModels::prepareModelFile(const std::string& modelPath) {
     if (!FbxImporter::isFbxFile(modelPath)) {
-        return Project::ModelImport::Ready;
+        return ModelImport::Ready;
     }
     return requestModelImport(facade().resolveAssetPath(FileUtils::pathFromUtf8(modelPath)));
 }
@@ -1669,7 +1669,7 @@ bool editor::Project::Impl::isModelLoadWaiting(const std::string& filename) {
     if (fs::exists(facade().models().getImportedModelPath(fbxPath), ec) || !facade().isInsideAssetsPath(fbxPath) || !fs::is_regular_file(fbxPath, ec)) {
         return false;
     }
-    return facade().models().requestModelImport(fbxPath) == ModelImport::Pending;
+    return facade().models().requestModelImport(fbxPath) == ProjectModels::ModelImport::Pending;
 }
 
 void editor::ProjectModels::whenModelImported(const fs::path& fbxPath, std::function<void()> then) {
@@ -1677,9 +1677,9 @@ void editor::ProjectModels::whenModelImported(const fs::path& fbxPath, std::func
     impl->modelImportWaiters.emplace_back(fbxPath.lexically_normal(), std::move(then));
 }
 
-editor::Project::ModelImportProgress editor::ProjectModels::getModelImportProgress() const {
+editor::ProjectModels::ModelImportProgress editor::ProjectModels::getModelImportProgress() const {
     const FbxImportQueue::Progress progress = impl->fbxImports->progress();
-    Project::ModelImportProgress result;
+    ModelImportProgress result;
     result.batch = progress.batch;
     result.done = progress.done;
     result.total = progress.total;
@@ -3249,7 +3249,7 @@ std::filesystem::path editor::Project::normalizeToLuaRelative(const std::filesys
 }
 
 std::filesystem::path editor::ProjectShaders::findShaderFile(const std::filesystem::path& projectRoot, const std::filesystem::path& assetsRoot,
-                                                      const std::string& relative){
+                                                             const std::string& relative){
     if (!ShaderVariantCompiler::isSafeRelativePath(relative)){
         return {};
     }
@@ -7989,7 +7989,7 @@ void editor::Project::Impl::resetConfigs() {
     sharedScriptModules = false;
     physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
     physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
-    runtimeShadersEnabled = defaultRuntimeShadersEnabled;
+    runtimeShadersEnabled = ProjectShaders::defaultRuntimeShadersEnabled;
     mobilePbrTier = ProjectSettings::defaultMobilePbrTier;
     facade().settings().setTagsAndLayers({}, {});
     if (!settingsSnapshot) SortingLayers::reset();
@@ -11041,8 +11041,8 @@ void editor::Project::Impl::dropCookSlice(bool inSteps) {
     }
 }
 
-editor::Project::CookProgress editor::ProjectCook::getCookProgress() const {
-    Project::CookProgress progress;
+editor::ProjectCook::CookProgress editor::ProjectCook::getCookProgress() const {
+    CookProgress progress;
     progress.pass = impl->cookPass.id;
     progress.active = impl->cookPass.active;
     progress.total = impl->cookPass.queue.size();
@@ -11244,7 +11244,7 @@ void editor::ProjectCook::updateGeneratedSources(int editorFrame) {
     if (impl->cookPass.keepStepTimes) impl->cookPass.stepMs.push_back(stepMs);
     // the pass's frames, for the MCP tests' budgets (a stall sampled from outside cannot tell them)
     if (impl->cookPass.keepStepTimes && !impl->cookPass.active) {
-        const Project::CookProgress progress = getCookProgress();
+        const CookProgress progress = getCookProgress();
         std::vector<double> sorted = impl->cookPass.stepMs;
         std::sort(sorted.begin(), sorted.end());
         const double p99 = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
@@ -13113,7 +13113,7 @@ bool editor::ProjectScripts::scriptEntryUsesFile(const ScriptEntry& entry, const
 }
 
 bool editor::ProjectScripts::updateScriptProperties(SceneProject* sceneProject, Entity entity, std::vector<ScriptEntry>& scripts, const std::string& inMemoryContent,
-                                             const std::string& inMemoryPath, ScriptPropertyCache* cache, bool markModified) {
+                                                    const std::string& inMemoryPath, ScriptPropertyCache* cache, bool markModified) {
     const bool hasChanges = impl->refreshScriptEntries(sceneProject ? "Scene \"" + sceneProject->name + "\"" : std::string("Scene"), scripts,
                                                  inMemoryContent, inMemoryPath, cache);
     if (hasChanges && sceneProject && markModified) {

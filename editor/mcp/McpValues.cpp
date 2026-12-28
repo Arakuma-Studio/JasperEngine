@@ -3680,7 +3680,7 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
             // a foliage layer's FBX mesh loads from its import, queued here the first time: the layer
             // draws once it lands (S98 REQ-32)
             if (component == ComponentType::TerrainComponent && endsWith(propertyName, "meshPath") &&
-                    FbxImporter::isFbxFile(text) && project->models().prepareModelFile(text) == Project::ModelImport::Failed) {
+                    FbxImporter::isFbxFile(text) && project->models().prepareModelFile(text) == ProjectModels::ModelImport::Failed) {
                 error = propertyName + ": " + text + " could not be imported (the console has details).";
                 return nullptr;
             }

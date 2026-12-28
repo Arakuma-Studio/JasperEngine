@@ -13,6 +13,7 @@
 #include "TempDir.h"
 #include "command/CommandHistory.h"
 #include "project/ProjectSettings.h"
+#include "ShippingTypes.h"
 
 #include <filesystem>
 #include <fstream>

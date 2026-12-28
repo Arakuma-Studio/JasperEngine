@@ -1818,7 +1818,7 @@ void editor::Project::Impl::removePrefabInstanceTracking(uint32_t sceneId, Entit
 }
 
 bool editor::ProjectPrefabs::unimportPrefab(uint32_t sceneId, const std::filesystem::path& filepath, Entity rootEntity, const std::vector<Entity>& memberEntities,
-                                     bool reconcileTracked, bool keepRoot) {
+                                            bool reconcileTracked, bool keepRoot) {
     SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject) {
         return false;

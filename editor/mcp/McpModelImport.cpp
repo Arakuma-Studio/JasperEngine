@@ -18,7 +18,7 @@ namespace {
     JobPtr trackedImportJob;
     uint64_t trackedImportBatch = 0;
 
-    Json trackedImportCounts(const Project::ModelImportProgress& progress) {
+    Json trackedImportCounts(const ProjectModels::ModelImportProgress& progress) {
         return Json{{"done", progress.done}, {"total", progress.total}, {"failed", progress.failed}};
     }
 }
@@ -26,7 +26,7 @@ namespace {
 JobPtr syncModelImportJob(McpContext& ctx, bool ensure) {
     Project* project = ctx.project();
     if (!project) return nullptr;
-    const Project::ModelImportProgress progress = project->models().getModelImportProgress();
+    const ProjectModels::ModelImportProgress progress = project->models().getModelImportProgress();
     if (trackedImportJob && !trackedImportJob->finished() && (trackedImportBatch != progress.batch || !progress.active)) {
         std::string message = "Imported " + std::to_string(progress.done) + "/" + std::to_string(progress.total) + " model(s).";
         if (progress.failed > 0) message += " " + std::to_string(progress.failed) + " failed (read_console has why).";
@@ -49,7 +49,7 @@ JobPtr syncModelImportJob(McpContext& ctx, bool ensure) {
 
 JobPtr syncCookScenesJob(McpContext& ctx) {
     Project* project = ctx.project();
-    const Project::CookProgress progress = project ? project->cook().getCookProgress() : Project::CookProgress();
+    const ProjectCook::CookProgress progress = project ? project->cook().getCookProgress() : ProjectCook::CookProgress();
     if (trackedCookJob && !trackedCookJob->finished() && (trackedCookPass != progress.pass || !progress.active)) {
         if (trackedCookJob->cancelRequested()) {
             trackedCookJob->markCancelled("Stopped after " + std::to_string(progress.done) + "/" + std::to_string(progress.total) +

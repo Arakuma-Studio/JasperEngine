@@ -18,6 +18,7 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
+#include "navigation/NavigationProjectSettings.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;

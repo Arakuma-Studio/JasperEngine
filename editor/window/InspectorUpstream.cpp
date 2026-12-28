@@ -21,6 +21,8 @@
 
 #include "imgui.h"
 #include "project/ProjectSettings.h"
+#include "input/InputManagerFormat.h"
+#include "input/InputActionAsset.h"
 
 #include <algorithm>
 #include <filesystem>

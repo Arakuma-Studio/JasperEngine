@@ -8,9 +8,28 @@
 #pragma once
 
 #include "Project.h"
+#include "project/ShaderListTypes.h"
+#include "shader/ShaderBuildTypes.h"
 #include "util/ImplPtr.h"
 
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace jasperengine{
+    struct ShaderGlobalDecl;
+}
+
 namespace jasperengine::editor{
+
+    struct CustomShaderPaths;   // editor/util/Util.h
+    struct ShaderCreationProjectSettings;   // editor/Generator.h
+    struct ShaderOverrides;     // editor/project/ProjectSettingsTypes.h
 
     class ProjectShaders{
     private:
@@ -22,6 +41,8 @@ namespace jasperengine::editor{
         explicit ProjectShaders(Project::Impl& impl): impl(impl) {}
         ProjectShaders(const ProjectShaders&) = delete;
         ProjectShaders& operator=(const ProjectShaders&) = delete;
+
+        static constexpr bool defaultRuntimeShadersEnabled = true;
 
         // ---- The project's shader list (docs/specs/S64-shader-lists.md). One source for an export,
         // generate_shaders, get_build_info, Play's startup and the Build Settings window:
@@ -65,8 +86,9 @@ namespace jasperengine::editor{
         bool scriptsSetLightCapacity() const;
         // a script sets the 2D ambient or the Light Steps (S78: variants of the 2D-lit meshes)
         bool scriptsSetLight2D() const;
-        // a project script sets the scene's post-processing (both states of its colour variant bit ship)
+        // a project script sets the scene's shadow quality
         bool scriptsSetShadowQuality() const;
+        // a project script sets the scene's post-processing (both states of its colour variant bit ship)
         bool scriptsSetPostProcessing() const;
         // the PostProcessingSettings switches project scripts name (ShaderVariantCollector::
         // getScriptableEffectFields, getScriptableCavityFields), for the uber and Cavity variants

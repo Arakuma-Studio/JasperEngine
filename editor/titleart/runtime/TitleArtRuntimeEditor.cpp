@@ -7,6 +7,7 @@
 #include "titleart/TitleArtRenderHost.h"
 #include "titleart/runtime/TitleArtScheduler.h"
 #include "project/ProjectSettings.h"
+#include "titleart/TitleArtSettings.h"
 
 #include <algorithm>
 #include <filesystem>
