@@ -26,9 +26,12 @@
 
 #include "support/PosixCompat.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <set>
 #include <string>
 #include <system_error>
@@ -128,6 +131,47 @@ namespace {
         TitleDesignerState& state;
     };
 
+}
+
+// AC19 of S83: the seed dice is one step. The same seed again changes nothing and adds no step, so the
+// dice draws every value of the range but the one the param has.
+TEST_F(TitleDesignerStateTest, TheSeedDiceNeverDrawsTheSeedItHas) {
+    TitleDesignerState state(titleDesignerStateProject());
+    std::string error;
+    ASSERT_TRUE(state.open(titleDesignerStateMakeDocument("dice"), &error)) << error;
+    ASSERT_TRUE(state.commit(ta::Json::parse(R"([{"op": "add_layer", "type": "generator", "generator": "speed_lines", "name": "Lines"}])"),
+                             "Add Lines", &error)) << error;
+    const std::string lines = layerId(state, "Lines");
+    const ta::GeneratorDef* def = ta::findGenerator("speed_lines");
+    ASSERT_NE(def, nullptr);
+    const auto found = std::find_if(def->params.begin(), def->params.end(), [](const ta::ParamDef& p) { return std::string(p.key) == "seed"; });
+    ASSERT_NE(found, def->params.end());
+    const ta::ParamDef& seed = *found;
+    const int64_t current = seed.defaultValue.get<int64_t>();
+    const auto write = [&](int64_t value) {
+        return state.commit(editsToOps({{lines, "generator.params.seed", value}}), "Randomize Seed", &error);
+    };
+    ASSERT_TRUE(write(current)) << error;
+    EXPECT_EQ(titleDesignerStateTopName(), "Add Lines") << "the seed it has is no step";
+
+    std::mt19937 random(1);
+    std::set<int64_t> drawn;
+    for (int i = 0; i < 20000; i++) drawn.insert(rerolledSeed(seed, current, random));
+    EXPECT_EQ(drawn.count(current), 0u);
+    EXPECT_EQ((double)drawn.size(), seed.max - seed.min) << "every other seed of the range";
+    EXPECT_EQ((double)*drawn.begin(), seed.min);
+    EXPECT_EQ((double)*drawn.rbegin(), seed.max);
+    // at the ends of the range, and with a seed a file holds outside it
+    for (const int64_t at : {(int64_t)seed.min, (int64_t)seed.max, (int64_t)seed.max + 5}) {
+        for (int i = 0; i < 5000; i++) {
+            const int64_t next = rerolledSeed(seed, at, random);
+            ASSERT_NE(next, at);
+            ASSERT_GE((double)next, seed.min);
+            ASSERT_LE((double)next, seed.max);
+        }
+    }
+    ASSERT_TRUE(write(rerolledSeed(seed, current, random))) << error;
+    EXPECT_EQ(titleDesignerStateTopName(), "Randomize Seed");
 }
 
 // AC29 (R75, D3): a gesture stages every frame and commits once on release; Esc adds nothing.
