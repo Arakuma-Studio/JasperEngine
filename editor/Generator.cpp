@@ -581,7 +581,7 @@ std::string editor::Generator::getPlatformCMakeConfig(bool vsyncEnabled, const W
     content += "    add_definitions(\"-DJASPERENGINE_ASSET_PATH=\\\"" + toProjectRootCMakePath(projectPath, assetsPath) + "\\\"\")\n";
     content += "    add_definitions(\"-DJASPERENGINE_LUA_PATH=\\\"" + toProjectRootCMakePath(projectPath, luaPath) + "\\\"\")\n";
     // shader forks are named by their project-relative paths, inside the assets directory or not
-    // (the generated main.cpp reads them from here first, as Project::findShaderFile does)
+    // (the generated main.cpp reads them from here first, as ProjectShaders::findShaderFile does)
     content += "    add_definitions(\"-DJASPERENGINE_PROJECT_PATH=\\\"${PROJECT_ROOT}\\\"\")\n";
     // the cooked scenes, prefabs and game.json the editor keeps up to date (Project::writeCookedScene)
     content += "    add_definitions(\"-DJASPERENGINE_COOKED_PATH=\\\"${INTERNAL_DIR}/cooked\\\"\")\n";
@@ -2291,7 +2291,7 @@ std::string editor::Generator::mainSource() {
     // A build of this project (not an export) reads the assets directory, while a shader fork is
     // named by its project-relative path wherever it is (the fork default <project>/shaders, or
     // assets/shaders/...): its manifest and sources come from the project root first, then the
-    // assets directory, as in the editor (Project::findShaderFile). An export copies every fork
+    // assets directory, as in the editor (ProjectShaders::findShaderFile). An export copies every fork
     // to its asset root at that path, so it needs none of this.
     mainContent += "#ifdef JASPERENGINE_PROJECT_PATH\n";
     mainContent += "    ShaderManifests::setForkReader([](const std::string& path, std::string& content) {\n";

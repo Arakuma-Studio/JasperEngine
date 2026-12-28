@@ -28,6 +28,7 @@
 #include "util/UIProbe.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>

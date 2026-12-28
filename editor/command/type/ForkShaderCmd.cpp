@@ -5,6 +5,7 @@
 
 #include "command/type/PropertyCmd.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "project/ProjectShaders.h"
 
 #include <filesystem>
 
@@ -69,7 +70,7 @@ bool editor::ForkShaderCmd::execute() {
     }
 
     filesLeft = false;
-    project->invalidateCustomShaders();
+    project->shaders().invalidateCustomShaders();
     executed = true;
     return true;
 }
@@ -84,7 +85,7 @@ void editor::ForkShaderCmd::undo() {
     filesLeft = leavingFiles();
     if (!filesLeft)
         ProjectUtils::removeShaderFork(plan);
-    project->invalidateCustomShaders();
+    project->shaders().invalidateCustomShaders();
     executed = false;
 }
 

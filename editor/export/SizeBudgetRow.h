@@ -1,8 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// One Size Budgets row (docs/specs/build-size-tools.md R12), apart from SizeBudget.h so Project.h
-// holds the rows without bringing the MCP JSON types into every source that includes it
+// One Size Budgets row (docs/specs/build-size-tools.md R12), apart from SizeBudget.h so that what
+// holds the rows does not bring the MCP JSON types into every source that includes it
 
 #pragma once
 

@@ -78,6 +78,7 @@
 
 #include "imgui_internal.h"
 #include "util/FileUtils.h"
+#include "project/ProjectShaders.h"
 
 using namespace jasperengine;
 
@@ -116,7 +117,7 @@ void editor::App::registerCommands(){
         bind(id, nullptr, std::move(enabled), std::move(keyGate));
     };
 
-    bind("assets.clearShaderWarmup", [this](const CommandArgs&) { project.clearShaderWarmup(); });
+    bind("assets.clearShaderWarmup", [this](const CommandArgs&) { project.shaders().clearShaderWarmup(); });
     bind("assets.clearCompiledShaderCache", [](const CommandArgs&) { SystemRender::clearShaderCache(); });
 
     auto busy = [this]() { return project.isAnyScenePlaying(); };

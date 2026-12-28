@@ -47,7 +47,7 @@ namespace {
         return editor::Util::isPrefabFile(path) || editor::Util::isModelFile(path) || editor::Util::isMaterialFile(path) ||
                editor::Util::isScriptFile(path) || editor::Util::isShaderFile(path) || editor::ModuleUsageDetector::isScriptDocument(path) ||
                editor::Util::isCssFile(path) || editor::Util::isVertexAnimationFile(path) ||
-               // a Visual Effect's variants (Project::collectRequiredShaderKeys), and its bake's index,
+               // a Visual Effect's variants (ProjectShaders::collectRequiredShaderKeys), and its bake's index,
                // which decides whether the Baked quad's variant ships (a bake leaves the .vfx as it was)
                fs::path(path).extension() == ".vfx" || path.ends_with(vfx::VFX_BAKE_JSON_SUFFIX);
     }
@@ -157,7 +157,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     text += facade().settings().getDeviceSettings().toJson() + '\n';
     // a terrain's variants are one per tier the build ships: the project's Terrain Quality per
     // platform, Ship All Tiers, the running export's platforms and the open scenes' terrains
-    text += std::to_string(facade().getShippedTerrainTiers()) + '\n';
+    text += std::to_string(facade().cook().getShippedTerrainTiers()) + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
     std::vector<std::string> prefabs;
@@ -259,7 +259,7 @@ bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject
             setClosedScenePrefabs(sceneProject, entry.prefabs);
         }
         // (the prefabs gathered before, when this scene's file lists the ones it was known with)
-        facade().collectSavedShaderKeys(probe.get(), entry.keys, prefabsChanged ? nullptr : prefabs);
+        facade().shaders().collectSavedShaderKeys(probe.get(), entry.keys, prefabsChanged ? nullptr : prefabs);
         read = true;
     } catch (const std::exception& e) {
         error = e.what();
@@ -301,7 +301,7 @@ void editor::Project::Impl::rememberSavedShaderKeys(const SceneProject& scenePro
     shaderListCache.store(sceneCacheKey(sceneProject), std::move(entry));
 }
 
-editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const ShaderListLimit& limit) {
+editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(const ShaderListLimit& limit) {
     ShaderListStatus status;
     const auto start = std::chrono::steady_clock::now();
     impl->loadShaderListCache();
@@ -323,7 +323,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
         }
         fs::path fullPath = sceneProject.filepath;
         if (fullPath.is_relative()) {
-            fullPath = getProjectPath() / fullPath;
+            fullPath = facade().getProjectPath() / fullPath;
         }
         ClosedScene item;
         item.scene = &sceneProject;
@@ -389,7 +389,7 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
     std::string context = closed.empty() ? std::string() : impl->shaderListContext();
     std::set<std::string> failed;
     // every scene read here reads the same prefabs: gathered once, again after a scene changes the list
-    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
+    std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
     // A scene read may list other prefabs than its file did when last known: then what was
     // checked against the old list is checked again. A scene's list depends only on its file, so this
     // ends once every changed one has been read.
@@ -461,11 +461,11 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
     }
 
     // What the project lists and could not even load when it opened
-    for (const auto& [position, path] : getUnresolvedScenes()) {
+    for (const auto& [position, path] : facade().getUnresolvedScenes()) {
         std::error_code ec;
         const std::string shown = FileUtils::pathToGenericUtf8(path);
         status.unreadableScenes.push_back({FileUtils::pathToUtf8(path.stem()), shown,
-                                           fs::exists(getProjectPath() / path, ec) ? "the file did not load when the project opened" : "the file is missing"});
+                                           fs::exists(facade().getProjectPath() / path, ec) ? "the file did not load when the project opened" : "the file is missing"});
     }
 
     if (status.complete()) {
@@ -474,11 +474,11 @@ editor::ShaderListStatus editor::Project::refreshClosedSceneShaderKeys(const Sha
     return status;
 }
 
-void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
-                                             const std::set<uint32_t>* onlyScenes) const {
+void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
+                                                    const std::set<uint32_t>* onlyScenes) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
     // prefabs every scene's keys read are gathered once
-    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> prefabs(nullptr, [](ShaderKeyPrefabs*) {});
+    std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
     for (const SceneProject& sceneProject : impl->scenes) {
         // a scene opened without being listed is in no build (S98 REQ-28)
         if (!sceneProject.inBuild || (onlyScenes && !onlyScenes->count(sceneProject.id))) {
@@ -498,8 +498,8 @@ void editor::Project::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set
     dropDeadForkKeys(keys, deadForks);
 }
 
-std::set<ShaderKey> editor::Project::finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
-                                                           const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks) const {
+std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
+                                                                  const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks) const {
     std::set<ShaderKey> keys = sceneKeys;
     // what every build ships (the FLATTEN Canvas Group composite), whatever the scenes hold
     std::set<ShaderKey> required;
@@ -536,7 +536,7 @@ std::set<ShaderKey> editor::Project::finishBuildShaderKeys(const std::set<Shader
     return keys;
 }
 
-std::set<ShaderKey> editor::Project::collectStandaloneShaderKeys() {
+std::set<ShaderKey> editor::ProjectShaders::collectStandaloneShaderKeys() {
     // runPlayStartup read what was stale a scene at a time: this is what changed since
     const ShaderListStatus status = refreshClosedSceneShaderKeys();
     for (const UnreadableScene& scene : status.unreadableScenes) {
@@ -548,7 +548,7 @@ std::set<ShaderKey> editor::Project::collectStandaloneShaderKeys() {
     return finishBuildShaderKeys(sceneKeys, overrides.additions, overrides.exclusions);
 }
 
-void editor::Project::addPlayShaderKeysToWarmup(const std::map<uint32_t, std::set<ShaderKey>>& discovered) {
+void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, std::set<ShaderKey>>& discovered) {
     // what the list has already costs no scene collection below
     std::set<ShaderKey> listed;
     {
@@ -580,7 +580,7 @@ void editor::Project::addPlayShaderKeysToWarmup(const std::map<uint32_t, std::se
         }
         // the scene's static collection, as a build gathers it: its file's keys and what its
         // content needs (an open scene's computed now it is back to its edit-time state)
-        if (const SceneProject* editorScene = getScene(sceneId)) {
+        if (const SceneProject* editorScene = facade().getScene(sceneId)) {
             std::set<ShaderKey> known = editorScene->shaderKeys;
             if (editorScene->scene) {
                 collectSceneShaderKeys(editorScene, known);
@@ -605,7 +605,7 @@ void editor::Project::addPlayShaderKeysToWarmup(const std::map<uint32_t, std::se
     }
 }
 
-bool editor::Project::mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants) {
+bool editor::ProjectShaders::mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants) {
     const fs::path path = getShaderWarmupPath();
     ShaderWarmup::clear();
     bool replace = false;

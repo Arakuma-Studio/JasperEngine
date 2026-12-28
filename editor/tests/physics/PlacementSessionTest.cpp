@@ -28,6 +28,7 @@
 #include "json.hpp"
 
 #include "support/PosixCompat.h"
+#include "project/ProjectPrefabs.h"
 
 #include <cmath>
 #include <cstdlib>

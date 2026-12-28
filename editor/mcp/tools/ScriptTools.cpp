@@ -71,6 +71,8 @@
 #include "util/FileUtils.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectScripts.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <atomic>
@@ -417,7 +419,7 @@ Json syncFiles(McpContext& ctx, const std::vector<fs::path>& changedIn, bool ful
         updateSnapshotEntries(project, changedIn, &added, &modified, &removed);
     }
     const bool firstFull = full && !notes.empty();
-    if (firstFull) project->invalidateCustomShaders();
+    if (firstFull) project->shaders().invalidateCustomShaders();
 
     // the one reload funnel (S05 D3): the watcher, Ctrl+R and McpAutoSync come here too
     ApplyOptions options;
@@ -1039,7 +1041,7 @@ void updateScriptEntryTool(const CallPtr& call) {
         call->fail("Nothing to change: pass enabled, move_to, path or class_name.");
         return;
     }
-    project->updateScriptProperties(target.scene, target.entity, scripts);
+    project->scripts().updateScriptProperties(target.scene, target.entity, scripts);
     if (!addSceneCommand(target.scene->id, new PropertyCmd<std::vector<ScriptEntry>>(
             project, target.scene->id, target.entity, ComponentType::ScriptComponent, "scripts", scripts))) {
         call->fail("The editor refused the change.");
@@ -1077,7 +1079,7 @@ void setScriptPropertiesTool(const CallPtr& call) {
     }
     // the fields the scripts declare now: a GameObject made from a prefab saved before a field was
     // added holds the older list (the refresh is not an edit, as the hot reload's)
-    if (project->updateScriptProperties(target.scene, target.entity, scripts)) {
+    if (project->scripts().updateScriptProperties(target.scene, target.entity, scripts)) {
         PropertyCmd<std::vector<ScriptEntry>> refresh(project, target.scene->id, target.entity, ComponentType::ScriptComponent, "scripts", scripts);
         refresh.execute();
     }

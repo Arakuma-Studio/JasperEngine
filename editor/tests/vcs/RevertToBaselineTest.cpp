@@ -23,6 +23,7 @@
 #include "reflect/Reflect.h"
 #include "vcs/scene/SceneDiff.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <sstream>
 

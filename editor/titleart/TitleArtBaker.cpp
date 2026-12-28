@@ -33,6 +33,7 @@
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
+#include "titleart/TitleArtSettings.h"
 
 #include <algorithm>
 #include <cmath>

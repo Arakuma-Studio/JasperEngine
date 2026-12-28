@@ -174,6 +174,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "organisation/AssetLabels.h"
 
 using namespace jasperengine;
 
@@ -2969,7 +2970,7 @@ void editor::ProjectWindow::renderFileListing(bool showDirectories){
                 if (!file.isDirectory && FbxImporter::isFbxFile(file.name)){
                     if (ImGui::MenuItem(ICON_FA_ROTATE " Reimport")) {
                         // converted on the import queue's job: the editor keeps drawing (S98 REQ-32)
-                        project->models().requestModelImport(currentPath / file.name, Project::ModelImportRequest::Reimport);
+                        project->models().requestModelImport(currentPath / file.name, ProjectModels::ModelImportRequest::Reimport);
                         PoseRigProvider::adoptNameRules(project, currentPath / file.name);
                         if (ModelCookQueue::get().getProject() == project && project->isInsideAssetsPath(currentPath / file.name)) {
                             const std::string assetPath = project->normalizeToAssetsRelative(currentPath / file.name).generic_string();
@@ -4496,9 +4497,9 @@ void editor::ProjectWindow::thumbnailStep() {
                 // GPU work is deferred to the main thread; ModelRender frames whatever entities exist.
                 // An FBX previews through its import, queued here on first sight: a step never
                 // waits, so the thumbnail is asked again once the import lands (S98 REQ-32)
-                const Project::ModelImport import = FbxImporter::isFbxFile(thumbFile.path)
-                    ? project->models().requestModelImport(thumbFile.path, Project::ModelImportRequest::Preview) : Project::ModelImport::Ready;
-                if (import == Project::ModelImport::Pending) {
+                const ProjectModels::ModelImport import = FbxImporter::isFbxFile(thumbFile.path)
+                    ? project->models().requestModelImport(thumbFile.path, ProjectModels::ModelImportRequest::Preview) : ProjectModels::ModelImport::Ready;
+                if (import == ProjectModels::ModelImport::Pending) {
                     const fs::path path = thumbFile.path;
                     project->models().whenModelImported(path, [this, path]() { requestThumbnailGeneration(path, true); });
                     {
@@ -4510,7 +4511,7 @@ void editor::ProjectWindow::thumbnailStep() {
                     scheduleThumbnailStep();
                     return;
                 }
-                const bool loadable = import == Project::ModelImport::Ready;
+                const bool loadable = import == ProjectModels::ModelImport::Ready;
 
                 bool modelLoaded = false;
                 {

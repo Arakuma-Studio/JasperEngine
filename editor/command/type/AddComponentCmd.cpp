@@ -27,6 +27,7 @@
 #include "util/ProjectUtils.h"
 #include "Stream.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

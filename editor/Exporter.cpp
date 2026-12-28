@@ -164,6 +164,9 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectScripts.h"
+#include "project/ProjectShaders.h"
 
 
 namespace {
@@ -1428,11 +1431,11 @@ void editor::Exporter::runExport() {
     // terrain targets (loadAndCookAllScenes) end with it
     struct GeneratedExportGuard {
         Project* project;
-        explicit GeneratedExportGuard(Project* p) : project(p) { if (project) project->beginGeneratedExport(); }
+        explicit GeneratedExportGuard(Project* p) : project(p) { if (project) project->cook().beginGeneratedExport(); }
         ~GeneratedExportGuard() {
             if (!project) return;
-            project->endTerrainExport();
-            project->endGeneratedExport();
+            project->cook().endTerrainExport();
+            project->cook().endGeneratedExport();
         }
     } generatedGuard(project);
     // an export of this Exporter before (a bundle's) restricts nothing of this one
@@ -1751,7 +1754,7 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
 }
 
 namespace {
-    // An open scene's keys include what its objects were loaded with (Project::collectSceneShaderKeys),
+    // An open scene's keys include what its objects were loaded with (ProjectShaders::collectSceneShaderKeys),
     // which the editor's frames fill: drawn once (a Text builds its glyphs, a spline its chunks, in
     // that update), its splines built and nothing of it loading. What keeps it from that ("": settled)
     std::string exportSceneUnsettled(const editor::SceneProject& sceneProject) {
@@ -1860,18 +1863,18 @@ void editor::Exporter::resolveShaderKeys() {
                     keys.insert(ShaderPool::normalizeKey(key));
                 }
             } else {
-                // the list every consumer shares (Project::collectBuildShaderKeys): each scene's saved
+                // the list every consumer shares (ProjectShaders::collectBuildShaderKeys): each scene's saved
                 // keys and, where it is loaded, what its objects were loaded with and what its content needs
-                // now (a save writes no loaded state: Project::collectSavedShaderKeys); the bundles'
+                // now (a save writes no loaded state: ProjectShaders::collectSavedShaderKeys); the bundles'
                 // scenes alone when the build makes bundles (content-bundles R4)
-                project->collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
+                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
             }
             if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
                 // what every build ships, the additions and the warm-up list are base's (R4)
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
                 for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
             } else {
-                keys = project->finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
             }
             collected.set_value();
         } catch (...) {
@@ -1891,7 +1894,7 @@ void editor::Exporter::resolveShaderKeys() {
 // which is warned). Read apart from the loaded one: this runs on the export's worker, and the main
 // thread's frames use that one (ShaderWarmup::update, a Play's recording)
 bool editor::Exporter::filteredShaderWarmup(std::string& list) {
-    const fs::path path = project->getShaderWarmupPath();
+    const fs::path path = project->shaders().getShaderWarmupPath();
     if (!fs::exists(path)) {
         return false;
     }
@@ -1990,7 +1993,7 @@ std::vector<std::string> editor::Exporter::settingsModules(const Project& settin
     // what Project Settings allow (the HTML UI, its video, the sound layer and Terrain Worlds have no
     // switch of their own)
     std::vector<std::string> modules = {"htmlui", "video", "soundlayer", "voxel", "terrainworld", "terrainedit", "titleart", "dialogue", "inputscripts", "vfx", "bundles"};
-    if (settings.isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
+    if (settings.shaders().isRuntimeShadersEnabled()) modules.push_back("runtimeshaders");
     if (project.settings().isPhysics3DEnabled()) modules.push_back("physics3d");
     if (project.settings().isPhysics2DEnabled()) modules.push_back("physics2d");
     if (settings.settings().getNavigationSettings().includeInBuilds) modules.push_back("navigation");
@@ -2019,7 +2022,7 @@ fs::path editor::Exporter::getSharedBuildCacheDir() const {
         + "\nphysics2d " + (project->settings().isPhysics2DEnabled() ? "1" : "0")
         + "\nphysics3d " + (project->settings().isPhysics3DEnabled() ? "1" : "0")
         + "\nnavigation " + (settings->settings().getNavigationSettings().includeInBuilds ? "1" : "0")
-        + "\nruntime shaders " + (settings->isRuntimeShadersEnabled() ? "1" : "0")
+        + "\nruntime shaders " + (settings->shaders().isRuntimeShadersEnabled() ? "1" : "0")
         + "\ncrash handler " + (settings->settings().getPlayerCrash().enabled ? "1" : "0")
         + "\nhang watchdog " + (settings->settings().getPlayerCrash().hangWatchdog ? "1" : "0");
     // S102 D7: the modules change the engine's sources and definitions, so projects of different
@@ -3083,7 +3086,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
     editor::getEditorHost().enqueueMainThreadTask([this, &savePromise, &importError]() {
         try {
             // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
-            project->beginTerrainExport(terrainExportPlatforms());
+            project->cook().beginTerrainExport(terrainExportPlatforms());
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
@@ -3143,11 +3146,11 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                  sceneProject.name.c_str(), sceneProject.loadReport.dropped());
                 }
                 project->warnPreservedNotInBuild(sceneProject);
-                project->updateSceneCppScripts(&sceneProject);
+                project->scripts().updateSceneCppScripts(&sceneProject);
                 // the shader lists read these after the closed scenes unload; a save used to refresh them
                 std::set<ShaderKey> shaderKeys;
-                project->collectSavedShaderKeys(&sceneProject, shaderKeys);
-                project->dropDeadForkKeys(shaderKeys);
+                project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
+                project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
@@ -3178,7 +3181,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
                 for (uint32_t id : profileListedScenes) {
                     std::vector<uint32_t> involved;
-                    project->collectInvolvedScenesForExport(id, involved);
+                    project->cook().collectInvolvedScenesForExport(id, involved);
                     shippedScenes.insert(involved.begin(), involved.end());
                 }
             }
@@ -3218,7 +3221,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
             }
             // the C++ scripts the build compiles (scene_scripts.cpp)
-            buildCppScripts = project->getBuildCppScripts();
+            buildCppScripts = project->scripts().getBuildCppScripts();
 
             // The UI Documents the build ships, checked by checkHtmlUIReferences()
             htmlUIDocuments.clear();
@@ -3423,7 +3426,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 // Runtime Shader Compilation off: what the scripts can ask for besides what the build
                 // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
                 // reading the scripts, so they are read for this alone
-                if (!settings->isRuntimeShadersEnabled()) {
+                if (!settings->shaders().isRuntimeShadersEnabled()) {
                     if (moduleUsageKnown && shipped.stripEngineCode) {
                         scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
                     } else {
@@ -5017,7 +5020,7 @@ bool editor::Exporter::copyAssets() {
         }
     };
     const std::string assetsRoot = project->getAssetRoots().assetsDir;
-    const bool runtimeShaders = project->isRuntimeShadersEnabled();
+    const bool runtimeShaders = project->shaders().isRuntimeShadersEnabled();
 
     // References are relative to this directory, so its contents become the export root, linked
     // folders included, at the paths the editor reaches them by
@@ -5689,7 +5692,7 @@ bool editor::Exporter::leftOutOfBuild(const std::string& projectRelative, const 
 bool editor::Exporter::copyCustomShaderSources() {
     // Without runtime compilation a game still reads the manifests of its forks (parameter
     // defaults, textures, render state) from their entry points: those ship, includes do not
-    const bool runtimeShaders = settings->isRuntimeShadersEnabled();
+    const bool runtimeShaders = settings->shaders().isRuntimeShadersEnabled();
 
     setProgress("Copying shader sources...", 0.38f);
 
@@ -5730,7 +5733,7 @@ bool editor::Exporter::copyCustomShaderSources() {
         return false;
     }
 
-    // A fork named relative to the assets directory (the editor's fallback, Project::findShaderFile)
+    // A fork named relative to the assets directory (the editor's fallback, ProjectShaders::findShaderFile)
     // is read at that name from the asset root: its entry points ship there too. copyAssets put
     // them there before REQ-11; without them the game reads no manifest for it.
     const fs::path assetsRoot = project->getAssetsPath();
@@ -5844,7 +5847,7 @@ bool editor::Exporter::copyCppScripts() {
     };
 
     // the scenes' scripts and those of the prefabs scripts instantiate
-    const std::vector<SceneScriptSource> buildScripts = project->getBuildCppScripts();
+    const std::vector<SceneScriptSource> buildScripts = project->scripts().getBuildCppScripts();
     // a registered script's file, at its project-relative place under scripts/
     auto copyScriptFile = [&](const fs::path& file, bool source) {
         fs::path path = file;
@@ -5879,7 +5882,7 @@ bool editor::Exporter::copyCppScripts() {
 
     // Sources under a script root are compiled without a script component
     // referencing them, so they ship even when nothing registered pulls them in.
-    for (const fs::path& scriptDir : project->getBuildScriptDirs()) {
+    for (const fs::path& scriptDir : project->scripts().getBuildScriptDirs()) {
         const fs::path relDir = scriptDirRelativePath(scriptDir);
         if (relDir.empty()) {
             Out::warning("Script directory outside the project is not exported: %s", scriptDir.generic_string().c_str());
@@ -6296,7 +6299,7 @@ bool editor::Exporter::copyEngine() {
             const std::map<std::string, std::string> sorted(manifests.begin(), manifests.end());
             if (!writeOrFail(dst / "shaderlib_manifests.h", ShaderHeaderBuilder::buildShaderLibHeader(sorted, "shaderlib_manifests"))) return false;
         }
-        if (settings->isRuntimeShadersEnabled()) {
+        if (settings->shaders().isRuntimeShadersEnabled()) {
             const auto& library = ShaderVariantCompiler::getLibrarySources();
             const std::map<std::string, std::string> sorted(library.begin(), library.end());
             if (!writeOrFail(dst / "shaderlib.h", ShaderHeaderBuilder::buildShaderLibHeader(sorted))) return false;
@@ -6691,7 +6694,7 @@ std::vector<std::string> editor::Exporter::getExportedScriptRoots() const {
     // copyCppScripts() mirrors the project-relative layout under scripts/, so a
     // root keeps its path there.
     std::vector<std::string> roots;
-    for (const fs::path& scriptDir : project->getBuildScriptDirs()) {
+    for (const fs::path& scriptDir : project->scripts().getBuildScriptDirs()) {
         const fs::path relDir = scriptDirRelativePath(scriptDir);
         if (relDir.empty()) {
             continue;
@@ -7502,7 +7505,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
 
     // Without runtime shader compilation the engine compiles without the compiler
     // (ShaderVariantCompiler reports it unavailable) and does not link it
-    if (!settings->isRuntimeShadersEnabled()) {
+    if (!settings->shaders().isRuntimeShadersEnabled()) {
         removeProjectLinesContaining("JASPERENGINE_RUNTIME_SHADERS,");
         if (!unlinkBackend("shadercompiler")) return false;
     }
@@ -9121,7 +9124,7 @@ bool editor::Exporter::buildAndSaveShaders() {
     // entry ("warmup") of each shader header
     std::string warmupList;
     // (the warm-up list is base's: a bundle's would replace it, newest wins, R4)
-    if (project && settings->getShaderCreationSettings().includeInBuilds && (!bundleCook || bundleCook->base) && filteredShaderWarmup(warmupList)) {
+    if (project && settings->shaders().getShaderCreationSettings().includeInBuilds && (!bundleCook || bundleCook->base) && filteredShaderWarmup(warmupList)) {
         if (config.shaderOutputFormat == ShaderOutputFormat::Header) {
             const std::string encoded = Base64::encode(reinterpret_cast<const unsigned char*>(warmupList.data()), warmupList.size());
             for (ShaderBackend backend : backends) {
@@ -9764,7 +9767,7 @@ std::string editor::Exporter::webTreeRefusal(const std::vector<fs::path>& roots)
 
 std::vector<fs::path> editor::Exporter::webSourceRoots(const Project* project) {
     std::vector<fs::path> roots = {project->getAssetsPath(), project->getLuaPath()};
-    for (const fs::path& dir : project->getBuildScriptDirs()) {
+    for (const fs::path& dir : project->scripts().getBuildScriptDirs()) {
         roots.push_back(dir.is_absolute() ? dir : (project->getProjectPath() / dir).lexically_normal());
     }
     return roots;

@@ -9,6 +9,7 @@
 #include "io/AtomicFile.h"
 #include "io/FileData.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <fstream>
 #include <iterator>
@@ -73,7 +74,7 @@ bool editor::InputActionsCmd::apply(bool undoing){
     }
     project->settings().setInputActionsAsset(asset);
     // the standalone build's main.cpp loads the asset
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
 
     // a running Play takes the edit at once (its maps keep their state)
     if (project->getPlaySessionSceneId() != NULL_PROJECT_SCENE){

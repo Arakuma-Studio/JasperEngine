@@ -9,6 +9,7 @@
 #include "Workspace.h"
 #include "settings/SettingsRegistry.h"
 #include "project/ProjectSettings.h"
+#include "particles/ParticleQaSettings.h"
 
 #include <gtest/gtest.h>
 

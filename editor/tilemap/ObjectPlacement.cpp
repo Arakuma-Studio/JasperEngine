@@ -23,6 +23,7 @@
 #include "mcp/McpValues.h"
 #include "util/Prefab.h"
 #include "util/Util.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <chrono>

@@ -45,6 +45,7 @@
 #include "sprite/PivotPreset.h"
 #include "util/Angle.h"
 #include "util/AssetDatabase.h"
+#include "asset/AssetTypes.h"
 #include <algorithm>
 #include <cfloat>
 #include <climits>

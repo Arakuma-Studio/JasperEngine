@@ -249,6 +249,8 @@
 #include "util/Prefab.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -1853,7 +1855,7 @@ bool editor::InspectorWindow::scriptOnAll(SceneProject* sceneProject, const std:
         const ScriptComponent* component = sceneProject->scene->findComponent<ScriptComponent>(entity);
         if (!component) return false;
         const bool has = std::any_of(component->scripts.begin(), component->scripts.end(), [&](const ScriptEntry& entry) {
-            return entry.type == candidate.type && project->scriptSourceFile(entry) == file;
+            return entry.type == candidate.type && project->scripts().scriptSourceFile(entry) == file;
         });
         if (!has) return false;
     }

@@ -28,6 +28,7 @@
 #include "util/Prefab.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectPrefabs.h"
 
 #include <gtest/gtest.h>
 

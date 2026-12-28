@@ -20,6 +20,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "project/ProjectSettings.h"
+#include "organisation/AssetLabels.h"
 
 #include <chrono>
 #include <cstdio>

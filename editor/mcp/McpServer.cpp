@@ -1872,7 +1872,7 @@ void McpServer::tick() {
     if (ctx) McpAutoSync::get().prepare(*ctx);
     // the FBX import batch's job follows the queue (editor_status, get_job)
     if (ctx) syncModelImportJob(*ctx);
-    // and the cook pass of the scenes (Project::updateGeneratedSources)
+    // and the cook pass of the scenes (ProjectCook::updateGeneratedSources)
     if (ctx) syncCookScenesJob(*ctx);
     if (instanceRecord.active()) instanceRecord.projectChanged(currentProjectPath());
     if (deferred.empty()) return;

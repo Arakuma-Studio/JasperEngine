@@ -5,6 +5,7 @@
 
 #include "command/Command.h"
 #include "Project.h"
+#include "input/InputManagerFormat.h"
 
 #include <filesystem>
 #include <string>

@@ -42,6 +42,7 @@
 #include "tilemap/Tileset.h"
 #include "tilemap/TilesetPool.h"
 #include "window/SceneCheckWindow.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <chrono>
@@ -261,7 +262,7 @@ namespace {
         Entity makeGuard(const std::string& name, Entity parent = NULL_ENTITY) {
             const Entity entity = make(name, parent);
             std::vector<ScriptEntry> scripts = {luaEntry("guard.lua")};
-            project->updateScriptProperties(sceneProject(), entity, scripts);
+            project->scripts().updateScriptProperties(sceneProject(), entity, scripts);
             ScriptComponent component;
             component.scripts = scripts;
             scene()->addComponent<ScriptComponent>(entity, component);
@@ -287,7 +288,7 @@ namespace {
             if (!files.empty()) {
                 std::vector<ScriptEntry> scripts;
                 for (const std::string& file : files) scripts.push_back(luaEntry(file));
-                project->updateScriptProperties(sceneProject(), entity, scripts);
+                project->scripts().updateScriptProperties(sceneProject(), entity, scripts);
                 ScriptComponent component;
                 component.scripts = scripts;
                 s->addComponent<ScriptComponent>(entity, component);

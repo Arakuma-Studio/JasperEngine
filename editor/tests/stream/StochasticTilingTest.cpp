@@ -20,6 +20,7 @@
 #include "subsystem/RenderSystem.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectShaders.h"
 
 #include <ostream>
 #include <set>
@@ -467,7 +468,7 @@ TEST(StochasticTilingMaterial, ModelOverridesRestoreAllFive) {
 }
 
 
-// ---- (f) the keys a build collects (Project::collectSceneShaderKeys): a submesh whose stored
+// ---- (f) the keys a build collects (ProjectShaders::collectSceneShaderKeys): a submesh whose stored
 // key is still unlit when a reflection probe (and a light) was added (the mesh has not reloaded)
 // gets the lit variant the reload picks, by the same selection: its UV set and Stochastic Tiling
 // too when only a lit variant samples its maps
@@ -506,7 +507,7 @@ TEST(StochasticTilingBuildKeys, ReflectionProbeDerivesTheLitVariant) {
     sceneProject.scene = &scene;
     sceneProject.entities = {entity, probe, light};
     std::set<ShaderKey> keys;
-    project.collectSceneShaderKeys(&sceneProject, keys);
+    project.shaders().collectSceneShaderKeys(&sceneProject, keys);
     // the probe's runtime capture is prefiltered into roughness mips (probe_filter.frag)
     EXPECT_EQ(keys.count(ShaderPool::getShaderKey(ShaderType::PROBE_FILTER, 0)), 1u);
 
@@ -525,7 +526,7 @@ TEST(StochasticTilingBuildKeys, ReflectionProbeDerivesTheLitVariant) {
     // disabling Stochastic Tiling removes it from the probe variants too
     scene.getComponent<MeshComponent>(entity).submeshes[0].material.stochasticTiling = false;
     keys.clear();
-    project.collectSceneShaderKeys(&sceneProject, keys);
+    project.shaders().collectSceneShaderKeys(&sceneProject, keys);
     foundProbeVariant = false;
     for (ShaderKey key : keys) {
         if (key.type == static_cast<uint16_t>(ShaderType::MESH) && (key.properties & shaderPropertyBit(19))) {

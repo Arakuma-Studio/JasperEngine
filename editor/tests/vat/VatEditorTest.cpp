@@ -45,6 +45,7 @@
 #include "tiny_gltf.h"
 
 #include "support/PosixCompat.h"
+#include "project/ProjectPrefabs.h"
 
 #include <chrono>
 #include <cmath>

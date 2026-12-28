@@ -47,6 +47,7 @@ namespace jasperengine::editor::vfxedit {
 namespace jasperengine::editor {
 
     class ImageViewerWindow;
+    struct SavedSearch;   // editor/organisation/Organisation.h
 
     enum class FileType {
         NONE,

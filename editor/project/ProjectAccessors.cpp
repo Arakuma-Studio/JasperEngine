@@ -1,15 +1,15 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Project's one-line accessors, in the header's order. Out of Project.h, which about 800 sources read:
-// a header that shows no body needs none of the private part they read.
+// The one-line accessors of Project and of its topic classes (project/ProjectModels.h and the others), out of the
+// headers: one that shows no body needs none of the private part they read.
 
 #include "Project.h"
 #include "project/ProjectImpl.h"
 
 namespace jasperengine::editor{
 
-    std::vector<SceneScriptSource> Project::getBuildCppScripts() const { return impl->collectAllSceneCppScripts(); }
+    std::vector<SceneScriptSource> ProjectScripts::getBuildCppScripts() const { return impl->collectAllSceneCppScripts(); }
     bool Project::isSettingsSnapshot() const { return impl->settingsSnapshot; }
     const std::string& Project::getLibName() const { return impl->libName; }
     void ProjectSettings::setDefaultPalette(const std::filesystem::path& palette) { impl->defaultPalette = palette; }
@@ -74,12 +74,12 @@ namespace jasperengine::editor{
     uint8_t ProjectSettings::getTargetPlatforms() const { return impl->targetPlatforms; }
     bool ProjectSettings::isTargetPlatform(BuildPlatform platform) const { return (impl->targetPlatforms & targetPlatformBit(platform)) != 0; }
     const std::string& ProjectSettings::getSpriteAtlasMode() const { return impl->spriteAtlasMode; }
-    void Project::collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
-            impl->collectInvolvedScenes(sceneId, involvedSceneIds);
-        }
-    void Project::collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
-            impl->collectStartActiveScenes(sceneId, activeSceneIds);
-        }
+    void ProjectCook::collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
+        impl->collectInvolvedScenes(sceneId, involvedSceneIds);
+    }
+    void ProjectCook::collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
+        impl->collectStartActiveScenes(sceneId, activeSceneIds);
+    }
     LocalizationSettings& ProjectSettings::getLocalizationSettings() { return impl->localizationSettings; }
     const LocalizationSettings& ProjectSettings::getLocalizationSettings() const { return impl->localizationSettings; }
     DialogueSettings& ProjectSettings::getDialogueSettings() { return impl->dialogueSettings; }
@@ -91,8 +91,8 @@ namespace jasperengine::editor{
     const vfxedit::VfxQaSettings& ProjectSettings::getVfxQaSettings() const { return impl->vfxQa; }
     void ProjectSettings::setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { impl->vfxQa = settings; }
     float ProjectSettings::getVfxReduceFlashing() const { return impl->vfxReduceFlashing; }
-    ScriptBreakpoints& Project::getScriptBreakpoints() { return *impl->scriptBreakpoints; }
-    const ScriptBreakpoints& Project::getScriptBreakpoints() const { return *impl->scriptBreakpoints; }
+    ScriptBreakpoints& ProjectScripts::getScriptBreakpoints() { return *impl->scriptBreakpoints; }
+    const ScriptBreakpoints& ProjectScripts::getScriptBreakpoints() const { return *impl->scriptBreakpoints; }
     const TitleArtProjectSettings& ProjectSettings::getTitleArtSettings() const { return impl->titleArtSettings; }
     void ProjectSettings::setTitleArtSettings(const TitleArtProjectSettings& settings) { impl->titleArtSettings = settings; }
     uint64_t ProjectSettings::getTerrainEditorSettingsGeneration() const { return impl->terrainEditorSettingsGeneration; }
@@ -102,7 +102,7 @@ namespace jasperengine::editor{
     bool Project::takeSkipWorkspaceTabs() { const bool skip = impl->skipWorkspaceTabs; impl->skipWorkspaceTabs = false; return skip; }
     void Project::setReadOnlyAssets(bool readOnly) { impl->readOnlyAssets = readOnly; }
     const LoadReport& Project::getProjectLoadReport() const { return impl->projectLoadReport; }
-    bool Project::isCookPassActive() const { return impl->cookPass.active; }
+    bool ProjectCook::isCookPassActive() const { return impl->cookPass.active; }
     void Project::setWatchFiles(bool watch) { impl->watchFiles = watch; }
     AssetIndex& Project::getAssetIndex() { return impl->assetIndex; }
     const AssetIndex& Project::getAssetIndex() const { return impl->assetIndex; }
@@ -124,9 +124,9 @@ namespace jasperengine::editor{
     bool ProjectPrefabs::isPrefabAutoSave() const { return impl->prefabAutoSave; }
     void ProjectPrefabs::setPrefabAutoSave(bool autoSave) { impl->prefabAutoSave = autoSave; }
     PrefabContextVisibility ProjectPrefabs::getPrefabContextVisibility() const { return impl->prefabContextVisibility; }
-    bool Project::hasCppPlayLibrary() const { return impl->conector.isLibraryConnected(); }
-    void Project::cancelCppReload() { if (impl->cppReload.running) impl->generator.cancelBuild(); }
-    size_t Project::getClosedSceneScriptReads() const { return impl->closedSceneScriptReads; }
+    bool ProjectScripts::hasCppPlayLibrary() const { return impl->conector.isLibraryConnected(); }
+    void ProjectScripts::cancelCppReload() { if (impl->cppReload.running) impl->generator.cancelBuild(); }
+    size_t ProjectScripts::getClosedSceneScriptReads() const { return impl->closedSceneScriptReads; }
     const PlaySaveReport& Project::getPlaySaveReport() const { return impl->playSaveReport; }
     ProjectModels& Project::models() { return impl->models; }
     const ProjectModels& Project::models() const { return impl->models; }
@@ -140,5 +140,17 @@ namespace jasperengine::editor{
     const ProjectSettings& Project::settings() const { return impl->settings; }
     Project& ProjectSettings::facade() { return impl->facade(); }
     const Project& ProjectSettings::facade() const { return impl->facade(); }
+    ProjectCook& Project::cook() { return impl->cook; }
+    const ProjectCook& Project::cook() const { return impl->cook; }
+    Project& ProjectCook::facade() { return impl->facade(); }
+    const Project& ProjectCook::facade() const { return impl->facade(); }
+    ProjectScripts& Project::scripts() { return impl->scripts; }
+    const ProjectScripts& Project::scripts() const { return impl->scripts; }
+    Project& ProjectScripts::facade() { return impl->facade(); }
+    const Project& ProjectScripts::facade() const { return impl->facade(); }
+    ProjectShaders& Project::shaders() { return impl->shaders; }
+    const ProjectShaders& Project::shaders() const { return impl->shaders; }
+    Project& ProjectShaders::facade() { return impl->facade(); }
+    const Project& ProjectShaders::facade() const { return impl->facade(); }
 
 }

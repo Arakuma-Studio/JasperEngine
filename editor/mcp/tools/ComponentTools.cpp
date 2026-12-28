@@ -70,6 +70,7 @@
 #include "util/AssetDatabase.h"
 #include "project/PrefabRecords.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <optional>
 #include <algorithm>

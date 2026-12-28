@@ -105,6 +105,7 @@
 #include "math/Vector2.h"
 #include "util/Angle.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectPrefabs.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>

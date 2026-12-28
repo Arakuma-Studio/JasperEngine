@@ -36,6 +36,8 @@
 #include "util/FileUtils.h"
 #include "ShippingTypes.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <cstdlib>
 #include <iterator>
@@ -147,19 +149,19 @@ const char* ExportWindow::localExportMode() const {
 }
 
 void ExportWindow::refreshShaderSelection() {
-    // The list a build ships before this window's picks (Project::refreshClosedSceneShaderKeys):
+    // The list a build ships before this window's picks (ProjectShaders::refreshClosedSceneShaderKeys):
     // closed scenes as their files are now; what takes longer than a blink goes on in
     // drawShaderSection, a scene a frame
     std::set<ShaderKey> sceneKeys;
     if (m_project) {
-        if (!m_project->isGeneratedExportRunning()) {
+        if (!m_project->cook().isGeneratedExportRunning()) {
             ShaderListLimit limit;
             limit.maxMillis = 100;
-            m_shaderListStatus = m_project->refreshClosedSceneShaderKeys(limit);
+            m_shaderListStatus = m_project->shaders().refreshClosedSceneShaderKeys(limit);
         }
         std::set<ShaderKey> collected;
-        m_project->collectBuildShaderKeys(collected);
-        sceneKeys = m_project->finishBuildShaderKeys(collected, {}, {});
+        m_project->shaders().collectBuildShaderKeys(collected);
+        sceneKeys = m_project->shaders().finishBuildShaderKeys(collected, {}, {});
     }
 
     std::set<ShaderKey> keys = sceneKeys;
@@ -199,7 +201,7 @@ void ExportWindow::includeShader(ShaderKey key) {
 
 void ExportWindow::applyShaderOverrides(const std::set<ShaderKey>& additions, const std::set<ShaderKey>& exclusions) {
     // one project undo step, saved at once (as edit_build_shaders); the list shows the project's
-    const ShaderOverrides& current = m_project->getShaderOverrides();
+    const ShaderOverrides& current = m_project->shaders().getShaderOverrides();
     if (current.additions != additions || current.exclusions != exclusions) {
         auto* command = new ShaderOverridesCmd(m_project, current, ShaderOverrides{additions, exclusions});
         command->setNoMerge();
@@ -210,7 +212,7 @@ void ExportWindow::applyShaderOverrides(const std::set<ShaderKey>& additions, co
 
 void ExportWindow::syncShaderOverrides(bool force) {
     // the project's lists, which MCP edits and undo change while the window is open
-    const ShaderOverrides& shaders = m_project->getShaderOverrides();
+    const ShaderOverrides& shaders = m_project->shaders().getShaderOverrides();
     if (!force && shaders.additions == m_shaderAdditions && shaders.exclusions == m_shaderExclusions) return;
     m_shaderAdditions = shaders.additions;
     m_shaderExclusions = shaders.exclusions;
@@ -270,7 +272,7 @@ void ExportWindow::loadSettingsFromProject() {
     m_sourcePresetBackends.clear();
     m_desktopBackendConfigured = false;
 
-    const ShaderOverrides& shaders = m_project->getShaderOverrides();
+    const ShaderOverrides& shaders = m_project->shaders().getShaderOverrides();
     m_shaderAdditions = shaders.additions;
     m_shaderExclusions = shaders.exclusions;
     refreshShaderSelection();
@@ -580,7 +582,7 @@ void ExportWindow::drawScenesInBuild(float height) {
                 const auto found = idOfGuid.find(Guid::parse(named.guid).str());
                 if (found == idOfGuid.end()) continue;
                 std::vector<uint32_t> involved;
-                m_project->collectInvolvedScenesForExport(found->second, involved);
+                m_project->cook().collectInvolvedScenesForExport(found->second, involved);
                 for (uint32_t id : involved) sceneBundle.emplace(id, entry.name);
                 sceneBundle[found->second] = entry.name;
             }
@@ -1232,10 +1234,10 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
     }
 
     // a scene a frame, unfolded or not: a scene it cannot read is shown below, outside the section
-    if (m_project && !m_shaderListStatus.complete() && !m_project->isGeneratedExportRunning()) {
+    if (m_project && !m_shaderListStatus.complete() && !m_project->cook().isGeneratedExportRunning()) {
         ShaderListLimit oneScene;
         oneScene.maxScenes = 1;
-        m_shaderListStatus = m_project->refreshClosedSceneShaderKeys(oneScene);
+        m_shaderListStatus = m_project->shaders().refreshClosedSceneShaderKeys(oneScene);
         if (m_shaderListStatus.complete()) {
             refreshShaderSelection();
         }

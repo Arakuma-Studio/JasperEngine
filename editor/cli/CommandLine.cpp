@@ -124,6 +124,8 @@
 #include "asset/MissingAssetTracker.h"
 #include "util/Prefab.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -768,8 +770,8 @@ int CommandLine::runExportCommand(int argc, char** argv, const char* executableN
     // What the Build Settings window adds to and removes from the collected shaders, as an
     // export from the window does; an explicit --shader list is the whole set
     if (options.shaderKeys.empty()) {
-        config.shaderAdditions = project.getShaderOverrides().additions;
-        config.shaderExclusions = project.getShaderOverrides().exclusions;
+        config.shaderAdditions = project.shaders().getShaderOverrides().additions;
+        config.shaderExclusions = project.shaders().getShaderOverrides().exclusions;
     }
 
     if (!options.startScene.empty() && config.startSceneId == 0) {

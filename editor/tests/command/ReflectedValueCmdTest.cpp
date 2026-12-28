@@ -22,6 +22,7 @@
 
 #include "support/TestTempDir.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <gtest/gtest.h>
 

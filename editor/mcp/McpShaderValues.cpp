@@ -18,6 +18,7 @@
 #include "util/CameraTextureLink.h"
 #include "util/Color.h"
 #include "util/Util.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 
@@ -167,7 +168,7 @@ bool mcp::McpValues::checkShaderReference(Project* project, const std::string& r
         error = "\"library:\" is reserved for library shaders.";
         return false;
     }
-    Util::CustomShaderPaths paths = project ? project->resolveCustomShaderFiles(reference) : Util::resolveCustomShaderPaths(reference);
+    Util::CustomShaderPaths paths = project ? project->shaders().resolveCustomShaderFiles(reference) : Util::resolveCustomShaderPaths(reference);
     std::error_code ec;
     if (!project || !fs::exists(project->getProjectPath() / paths.vert, ec) || !fs::exists(project->getProjectPath() / paths.frag, ec)) {
         error = "references missing files (" + paths.vert + ", " + paths.frag + "): use a library shader (list_shaders) "

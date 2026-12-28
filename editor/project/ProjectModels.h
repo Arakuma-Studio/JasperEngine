@@ -9,7 +9,20 @@
 #include "Project.h"
 #include "util/ImplPtr.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace jasperengine{
+    struct Material;
+}
+
 namespace jasperengine::editor{
+
+    struct ModelProjectSettings;   // editor/model/ModelImportSettings.h
 
     class ProjectModels{
     private:
@@ -21,6 +34,18 @@ namespace jasperengine::editor{
         explicit ProjectModels(Project::Impl& impl): impl(impl) {}
         ProjectModels(const ProjectModels&) = delete;
         ProjectModels& operator=(const ProjectModels&) = delete;
+
+        // requestModelImport: its answer and what it is asked for
+        enum class ModelImport { Ready, Pending, Failed };
+        enum class ModelImportRequest { Load, Reimport, Preview };
+        // The import batch: conversions done and to do (editor_status, the MCP import job)
+        struct ModelImportProgress {
+            uint64_t batch = 0;
+            size_t done = 0;
+            size_t total = 0;
+            size_t failed = 0;
+            bool active = false;
+        };
 
         // Project Settings > Mesh (S53 R19) and Quality's render budgets (R25): per-platform
         // model import defaults, the cook cache, scripts' mesh data
@@ -35,7 +60,7 @@ namespace jasperengine::editor{
         // Queues an FBX's import and never waits (S98 REQ-32): Ready when its .glb loads (an old one
         // is reimported in the background and reloads), Pending while it is queued or converting,
         // Failed when there is nothing to load. Any thread.
-        Project::ModelImport requestModelImport(const std::filesystem::path& fbxPath, Project::ModelImportRequest request = Project::ModelImportRequest::Load);
+        ModelImport requestModelImport(const std::filesystem::path& fbxPath, ModelImportRequest request = ModelImportRequest::Load);
         // Queued or converting
         bool isModelImportPending(const std::filesystem::path& fbxPath) const;
         // A model file whose GameObjects are not the file as it is yet: its FBX import is queued or
@@ -51,12 +76,12 @@ namespace jasperengine::editor{
         // scripts can load any of them by path. Not on the main thread (Play startup, an export).
         void importFbxModels();
         // requestModelImport for a model path; Ready for a file that needs no import
-        Project::ModelImport prepareModelFile(const std::string& modelPath);
+        ModelImport prepareModelFile(const std::string& modelPath);
         // Runs `then` on the main thread once the FBX is no longer queued or converting (at once
         // if it is not). Any thread.
         void whenModelImported(const std::filesystem::path& fbxPath, std::function<void()> then);
         // The import batch as it is now
-        Project::ModelImportProgress getModelImportProgress() const;
+        ModelImportProgress getModelImportProgress() const;
         // The .glb an FBX is imported into
         std::filesystem::path getImportedModelPath(const std::filesystem::path& fbxPath) const;
         // Stops the reimports while an export reads the scenes

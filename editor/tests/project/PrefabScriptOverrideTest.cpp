@@ -31,6 +31,8 @@
 #include "mcp/McpValues.h"
 #include "util/Prefab.h"
 #include "window/InspectorWindow.h"
+#include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -169,7 +171,7 @@ namespace {
             if (!files.empty()) {
                 std::vector<ScriptEntry> scripts;
                 for (const std::string& file : files) scripts.push_back(luaEntry(file));
-                project->updateScriptProperties(sceneProject(), entity, scripts);
+                project->scripts().updateScriptProperties(sceneProject(), entity, scripts);
                 ScriptComponent component;
                 component.scripts = scripts;
                 s->addComponent<ScriptComponent>(entity, component);
@@ -315,7 +317,7 @@ TEST_F(PrefabScriptOverride, OverridesStayOnTheirScriptWhenThePrefabReordersOrAd
     editPrefab(MOVER, [&](ScriptComponent& sc) {
         std::swap(sc.scripts[0], sc.scripts[1]);
         std::vector<ScriptEntry> idle = {luaEntry(idleFile)};
-        project->updateScriptProperties(sceneProject(), NULL_ENTITY, idle);
+        project->scripts().updateScriptProperties(sceneProject(), NULL_ENTITY, idle);
         sc.scripts.insert(sc.scripts.begin(), idle.front());
         findProp(sc, "mover", "jump")->valueRef<float>() = 9.0f;
         findProp(sc, "spinner", "rate")->valueRef<float>() = 8.0f;

@@ -13,6 +13,7 @@
 #include "shader/ShaderManifest.h"
 #include "util/BackgroundRelease.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectShaders.h"
 
 #include <gtest/gtest.h>
 
@@ -121,7 +122,7 @@ void editor::test::useProjectPaths(Project* project) {
     // a project's load installs the reader of its forks' manifests: another file's project, loaded since,
     // would read this one's forks from its own folder
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
-        return project->readShaderFile(relativePath, content);
+        return project->shaders().readShaderFile(relativePath, content);
     });
     forkReaderProject = project;
 }

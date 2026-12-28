@@ -20,6 +20,7 @@
 #include "util/AssetDatabase.h"
 #include "command/CommandHistory.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -481,7 +482,7 @@ void BuildProfilesPane::drawSceneList(Project* project, BuildProfile& next, bool
         for (const SceneProject& scene : project->getScenes()) {
             if (sceneGuidOf(project, scene) != scenes[i].guid) continue;
             std::vector<uint32_t> involved;
-            project->collectInvolvedScenesForExport(scene.id, involved);
+            project->cook().collectInvolvedScenesForExport(scene.id, involved);
             for (uint32_t id : involved) {
                 if (id == scene.id) continue;
                 const SceneProject* child = project->getScene(id);

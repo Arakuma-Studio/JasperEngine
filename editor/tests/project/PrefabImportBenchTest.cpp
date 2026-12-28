@@ -18,6 +18,7 @@
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/ImportPrefabCmd.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <chrono>
@@ -139,17 +140,17 @@ namespace {
             for (int cook = 0; cook < BENCH_COOKS; cook++) {
                 std::error_code ec;
                 fs::remove_all(root / ".jasperengine/cooked", ec);
-                project->markGeneratedSourcesDirty();
+                project->cook().markGeneratedSourcesDirty();
                 const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
                 do {
-                    project->updateGeneratedSources();
+                    project->cook().updateGeneratedSources();
                     std::this_thread::yield();
-                } while (project->getCookProgress().active && std::chrono::steady_clock::now() < deadline);
-                ASSERT_FALSE(project->getCookProgress().active);
+                } while (project->cook().getCookProgress().active && std::chrono::steady_clock::now() < deadline);
+                ASSERT_FALSE(project->cook().getCookProgress().active);
                 ASSERT_TRUE(fs::exists(root / ".jasperengine/cooked/scenes" / (std::to_string(scene) + ".jscn")));
-                decodes.push_back(project->getCookProgress().longestClosedMs);
-                bakes.push_back(project->getCookProgress().longestBakeMs);
-                longest.push_back(project->getCookProgress().longestStepMs);
+                decodes.push_back(project->cook().getCookProgress().longestClosedMs);
+                bakes.push_back(project->cook().getCookProgress().longestBakeMs);
+                longest.push_back(project->cook().getCookProgress().longestStepMs);
             }
             const auto text = [](std::vector<double> values) {
                 std::sort(values.begin(), values.end());

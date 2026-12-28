@@ -55,6 +55,8 @@
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
 #include "project/ProjectSettings.h"
+#include "pixelart/PixelArtSettings.h"
+#include "project/ProjectPrefabs.h"
 
 #include <gtest/gtest.h>
 

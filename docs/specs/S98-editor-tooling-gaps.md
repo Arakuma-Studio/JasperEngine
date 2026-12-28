@@ -986,7 +986,7 @@ Avoiding conflicts:
   thread libraries and adds `-pthread` for C only (`engine/libs/dav1d/CMakeLists.txt`, its
   README.jasper.md). Needed to build REQ-1's Android source export for the integration check.
 - **Integration, REQ-11 (a fork named relative to the assets directory):** the editor finds a
-  `customShader` relative to the project root, else to the assets directory (`Project::findShaderFile`).
+  `customShader` relative to the project root, else to the assets directory (`ProjectShaders::findShaderFile`).
   REQ-11 shipped each source once, at its project-relative path, so a fork named the second way
   (`shaders/globals_color` for `assets/shaders/globals_color.frag`) had no manifest in a build and
   drew with zero-initialised parameters (`test_shader_globals.py::test_desktop_export_declares_the_globals`,
@@ -1000,7 +1000,7 @@ Avoiding conflicts:
   `smoke-*` lanes). An export's `game.json` now carries the assets directory
   (`shaderForkAssetsDir`, written only when it is not the project root), and the game reads a fork
   file it does not find at its path below it (`ShaderManifests::setForkAssetsDir`, set by
-  `player::applySettings`), as the editor does (`Project::findShaderFile`). The second copy above
+  `player::applySettings`), as the editor does (`ProjectShaders::findShaderFile`). The second copy above
   stays for a game that reads a manifest before its settings apply.
 - **Integration, Android emulator (open):** `tools/ci/android_packaging.sh` on the merged tree passes
   every packaging, signing, bundletool and content check, and the source export (cooked content under

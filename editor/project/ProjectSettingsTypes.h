@@ -1,8 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// What Project Settings holds, one struct per page or platform (project.yaml). Project.h only names
-// them: a source that reads or writes a field includes this one.
+// What Project Settings holds, one struct per page or platform (project.yaml). ProjectSettings.h only
+// names them: a source that reads or writes a field includes this one.
 
 #pragma once
 

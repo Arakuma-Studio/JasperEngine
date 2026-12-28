@@ -27,6 +27,8 @@
 #include "support/AllocationCounter.h"
 #include "util/Prefab.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <chrono>
 #include <cstdio>
@@ -157,7 +159,7 @@ namespace {
             script.path = "Enemy.lua";
             script.className = "Enemy";
             std::vector<ScriptEntry> scripts{script};
-            project->updateScriptProperties(sceneProject(), watcher, scripts);
+            project->scripts().updateScriptProperties(sceneProject(), watcher, scripts);
             ScriptComponent component;
             component.scripts = scripts;
             scene()->addComponent<ScriptComponent>(watcher, component);

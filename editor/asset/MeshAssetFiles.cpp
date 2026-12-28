@@ -19,6 +19,7 @@
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectPrefabs.h"
 
 #include <fstream>
 #include <iterator>

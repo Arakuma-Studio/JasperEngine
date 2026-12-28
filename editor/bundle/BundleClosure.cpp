@@ -23,6 +23,8 @@
 
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -540,7 +542,7 @@ namespace {
 
     void BundleWalker::seedScenes(Walk& walk) {
         BundleContents& contents = *walk.contents;
-        for (uint32_t id : contents.scenes) project.collectInvolvedScenesForExport(id, contents.involvedScenes);
+        for (uint32_t id : contents.scenes) project.cook().collectInvolvedScenesForExport(id, contents.involvedScenes);
         for (uint32_t id : contents.involvedScenes) {
             if (const SceneProject* scene = project.getScene(id)) {
                 const std::string file = sceneFile(*scene);
@@ -772,7 +774,7 @@ namespace {
         // scene comes with the bundle whose scene stack holds it
         std::vector<uint32_t> bundleStacks;
         for (size_t b = 1; b < closure.bundles.size(); b++) {
-            for (uint32_t id : closure.bundles[b].scenes) project.collectInvolvedScenesForExport(id, bundleStacks);
+            for (uint32_t id : closure.bundles[b].scenes) project.cook().collectInvolvedScenesForExport(id, bundleStacks);
         }
         const std::set<uint32_t> inBundleStacks(bundleStacks.begin(), bundleStacks.end());
         BundleContents& base = closure.bundles.front();
@@ -929,11 +931,11 @@ namespace {
             if (input.shaderKeys) {
                 std::set<uint32_t> sceneIds(contents.involvedScenes.begin(), contents.involvedScenes.end());
                 std::set<ShaderKey> shaderKeys;
-                project.collectBuildShaderKeys(shaderKeys, nullptr, &sceneIds);
-                const ShaderOverrides& overrides = project.getShaderOverrides();
+                project.shaders().collectBuildShaderKeys(shaderKeys, nullptr, &sceneIds);
+                const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
                 if (walk.base) {
                     // what every build ships, the additions and the warm-up list (R4)
-                    shaderKeys = project.finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
+                    shaderKeys = project.shaders().finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
                 } else {
                     ShaderVariantCollector::addDirectionalOnlyTwins(shaderKeys);
                     for (ShaderKey key : overrides.exclusions) shaderKeys.erase(ShaderPool::normalizeKey(key));

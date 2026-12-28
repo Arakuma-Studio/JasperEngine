@@ -1748,6 +1748,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/UndoOrigin.cpp
     ${EDITOR_DIR}/command/UndoTimeline.cpp
     ${EDITOR_DIR}/command/PlayChangeReview.cpp
+    ${EDITOR_DIR}/command/PrefabEditUndo.cpp
     ${EDITOR_DIR}/command/type/AddChildSceneCmd.cpp
     ${EDITOR_DIR}/command/type/AddComponentCmd.cpp
     ${EDITOR_DIR}/command/type/RemoveComponentCmd.cpp

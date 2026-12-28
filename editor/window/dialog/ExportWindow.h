@@ -8,6 +8,7 @@
 #include "ScenesWindow.h"
 #include "BuildProfilesPane.h"
 #include "BundlesPane.h"
+#include "project/ShaderListTypes.h"
 #include "export/EngineLibrary.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/DeviceList.h"

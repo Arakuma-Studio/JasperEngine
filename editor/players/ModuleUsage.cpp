@@ -801,7 +801,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     scan.debugOverlayInBuilds = overlay == DebugSettings::Mode::AllBuilds ||
                                 (overlay == DebugSettings::Mode::Development && project->settings().isDevelopmentBuild());
     scan.debugDrawInBuilds = project->settings().getDebugSettings().drawEnabled(project->settings().isDevelopmentBuild());
-    for (const SceneScriptSource& script : project->getBuildCppScripts())
+    for (const SceneScriptSource& script : project->scripts().getBuildCppScripts())
         if (!script.path.empty()) scan.cppScripts.push_back(script.path.generic_string());
     for (SceneProject& scene : project->getScenes()) {
         if (scene.filepath.empty()) continue;   // not a scene of the build (an export saves it first)

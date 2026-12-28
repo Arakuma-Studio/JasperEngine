@@ -20,6 +20,7 @@
 #include "command/type/PropertyCmd.h"
 #include "util/CameraTextureLink.h"
 #include "window/dialog/ComponentAddDialog.h"
+#include "project/ProjectPrefabs.h"
 
 #include <initializer_list>
 

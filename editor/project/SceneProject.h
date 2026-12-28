@@ -144,7 +144,7 @@ namespace jasperengine::editor{
         std::vector<AssetRef> stringTables;
         std::vector<SceneScriptSource> cppScripts;
         // While the scene is closed: the write time and size of the file cppScripts were read
-        // from (Project::collectClosedSceneCppScripts), so an unchanged file is not read again.
+        // from (ProjectScripts::collectClosedSceneCppScripts), so an unchanged file is not read again.
         // Forgotten when the scene closes: what it had in memory is not its file's.
         bool cppScriptsRead = false;
         fs::file_time_type cppScriptsReadStamp{};

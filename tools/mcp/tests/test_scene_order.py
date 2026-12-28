@@ -134,7 +134,7 @@ async def test_instantiate_keeps_the_scene_order(ed: Editor):
         prefab = await two_level_prefab(order, "ImportPa", "cube", "sphere")
         await order.entity("cube", "Parent")
         # a sphere, as the prefab has: its instance then brings no shader variant the scene lacks (a
-        # scene's shaderKeys keep what any save had, Project::collectSavedShaderKeys, so an undo
+        # scene's shaderKeys keep what any save had, ProjectShaders::collectSavedShaderKeys, so an undo
         # cannot take one back; a sphere is GPU instanced, a cube dynamically batched, S55)
         await order.entity("sphere", "Tail")
         await order.entity("fog", "Fog")

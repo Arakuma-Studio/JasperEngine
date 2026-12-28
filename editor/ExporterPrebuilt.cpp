@@ -50,6 +50,8 @@
 #include "texture/TextureImportSettings.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <fstream>
@@ -180,7 +182,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
     }
     // and the C++ scripts the scenes and the prefabs scripts instantiate use (what the Compile
     // path compiles: Exporter::copyCppScripts), wherever they are
-    for (const SceneScriptSource& script : proj->getBuildCppScripts()) {
+    for (const SceneScriptSource& script : proj->scripts().getBuildCppScripts()) {
         if (script.path.empty()) continue;
         const fs::path source = script.path.is_absolute() ? script.path : proj->getProjectPath() / script.path;
         const std::string name = projectRelativeName(proj, source);
@@ -268,7 +270,7 @@ void editor::Exporter::runPlayerBuild() {
     struct TerrainExportEnd {
         Project* project;
         ~TerrainExportEnd() {
-            if (project) project->endTerrainExport();
+            if (project) project->cook().endTerrainExport();
         }
     } terrainExportEnd{project};
     {
@@ -841,7 +843,7 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
-    // to the assets directory, as the editor finds it too (Project::findShaderFile), is read below it
+    // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;
     if (ShaderVariantCompiler::isSafeRelativePath(assetsDir)) game.shaderForkAssetsDir = assetsDir;
     // R17: the profile and its Scripting Define Symbols (absent without one)

@@ -98,7 +98,7 @@ TEST_F(SceneShaderKeys, ASaveDoesNotDependOnWhatHasDrawn) {
     sceneProject.entities = {light, entity};
 
     std::set<ShaderKey> beforeDraw;
-    project.collectSavedShaderKeys(&sceneProject, beforeDraw);
+    project.shaders().collectSavedShaderKeys(&sceneProject, beforeDraw);
 
     // what a draw leaves on the mesh: loaded, with the variants it was loaded with (a depth
     // variant RenderSystem computed while the light's shadows ran)
@@ -107,7 +107,7 @@ TEST_F(SceneShaderKeys, ASaveDoesNotDependOnWhatHasDrawn) {
     loaded.submeshes[0].shaderProperties = shaderPropertyBit(4);
     loaded.submeshes[0].depthShaderProperties = shaderPropertyBit(9);
     std::set<ShaderKey> afterDraw;
-    project.collectSavedShaderKeys(&sceneProject, afterDraw);
+    project.shaders().collectSavedShaderKeys(&sceneProject, afterDraw);
 
     EXPECT_EQ(afterDraw, beforeDraw) << "before: " << sceneShaderKeysDescribe(beforeDraw) << "\nafter: " << sceneShaderKeysDescribe(afterDraw);
     sceneProject.scene = nullptr;
@@ -123,7 +123,7 @@ TEST_F(SceneShaderKeys, TheFilesKeysStay) {
     const ShaderKey recorded = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(4) | shaderPropertyBit(7), 0);
     sceneProject.shaderKeys.insert(recorded);
     std::set<ShaderKey> saved;
-    project.collectSavedShaderKeys(&sceneProject, saved);
+    project.shaders().collectSavedShaderKeys(&sceneProject, saved);
     EXPECT_EQ(saved.count(recorded), 1u) << sceneShaderKeysDescribe(saved);
     sceneProject.scene = nullptr;
 }
@@ -217,7 +217,7 @@ namespace {
             SceneProject* main = project->getScene(1);
             main->shaderKeys.clear();
             std::set<ShaderKey> found;
-            project->collectSavedShaderKeys(main, found);
+            project->shaders().collectSavedShaderKeys(main, found);
             return found;
         }
         std::shared_ptr<Scene> kit() { return ShaderKeyPreviewsTestAccess::kept(*project, KIT); }

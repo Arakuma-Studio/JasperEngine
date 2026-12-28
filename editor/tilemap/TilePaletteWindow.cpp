@@ -34,6 +34,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cmath>

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "ShaderGlobalsCmd.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 using namespace jasperengine;
 
@@ -18,9 +20,9 @@ editor::ShaderGlobalsCmd::ShaderGlobalsCmd(Project* project, std::vector<ShaderG
 }
 
 bool editor::ShaderGlobalsCmd::apply(const std::vector<ShaderGlobalDecl>& decls){
-    project->setShaderGlobals(decls);
+    project->shaders().setShaderGlobals(decls);
     // the standalone build's main.cpp declares them
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     if (project->getProjectPath().empty())
         return true;
     return project->saveProjectFile();

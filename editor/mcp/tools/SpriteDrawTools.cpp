@@ -43,6 +43,7 @@
 #include "util/SafeWrite.h"
 #include "vcs/VcsService.h"
 #include "project/ProjectSettings.h"
+#include "pixelart/PixelArtSettings.h"
 
 #include <algorithm>
 #include <chrono>

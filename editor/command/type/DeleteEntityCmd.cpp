@@ -28,6 +28,7 @@
 #include "command/type/ModelLoadCmd.h"
 #include "component/ScriptComponent.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <functional>

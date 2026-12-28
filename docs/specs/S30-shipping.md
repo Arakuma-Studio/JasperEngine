@@ -887,7 +887,7 @@ S14/S14b, S15, S19-S28 and S31. What the tree has now, and what S30 does about i
   field, navigation agents…) need no hand-written runtime codec, only the generic table path.
 - **S09** `--log-level` is already parsed by `Engine::systemInit` (`startGameLogger`); the
   player's LaunchOptions accept and forward it rather than parse it twice.
-- **S15** Development Build (`ExportConfig::developmentBuild`, `Project::isDevelopmentBuild`,
+- **S15** Development Build (`ExportConfig::developmentBuild`, `ProjectSettings::isDevelopmentBuild`,
   `JASPERENGINE_DEVELOPMENT_BUILD`, `--profile*` flags): the `development` flavour is that.
 - **S28** crash reporting is installed by `Engine::systemInit` for every non-editor build
   (`startGameDiagnostics`); its product name comes from the `JASPERENGINE_WINDOW_TITLE`

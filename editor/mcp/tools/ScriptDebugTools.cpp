@@ -17,6 +17,7 @@
 #include "mcp/McpSchema.h"
 #include "script/LuaBreakpoints.h"
 #include "util/ScriptBreakpoints.h"
+#include "project/ProjectScripts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,7 +124,7 @@ void listDebugDrawsTool(const CallPtr& call) {
 
 Json breakpointJson(Project* project, const ScriptBreakpoint& breakpoint) {
     Json item = {{"id", breakpoint.id}, {"file", breakpoint.file}, {"line", breakpoint.line}, {"enabled", breakpoint.enabled},
-                 {"verified", project->getScriptBreakpoints().verified(ScriptBreakpoints::rootsOf(project), breakpoint)},
+                 {"verified", project->scripts().getScriptBreakpoints().verified(ScriptBreakpoints::rootsOf(project), breakpoint)},
                  {"hits", LuaBreakpoints::hitsOf(breakpoint.id)}};
     if (!breakpoint.condition.empty()) item["condition"] = breakpoint.condition;
     if (!breakpoint.logMessage.empty()) item["log_message"] = breakpoint.logMessage;
@@ -140,7 +141,7 @@ Json breakpointJson(Project* project, const ScriptBreakpoint& breakpoint) {
 void editBreakpointsTool(const CallPtr& call) {
     Project* project = call->ctx().project();
     const Json& args = call->args();
-    ScriptBreakpoints& breakpoints = project->getScriptBreakpoints();
+    ScriptBreakpoints& breakpoints = project->scripts().getScriptBreakpoints();
     const std::string action = args.value("action", "");
     const std::string fileArg = args.value("file", "");
     const bool hasLine = args.contains("line") && args["line"].is_number_integer();

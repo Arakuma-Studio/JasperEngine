@@ -7,10 +7,89 @@
 
 #pragma once
 
+#include "GeneratorTypes.h"
 #include "Project.h"
+#include "render/LightingTiers.h"
+#include "texture/MaterialPbr.h"
+#include "util/CxxStandards.h"
 #include "util/ImplPtr.h"
 
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace jasperengine{
+    struct DeviceSettings;
+    struct GamepadCursorSettings;
+    struct InputManagerAction;
+    struct SortingLayerInfo;
+    enum class ShadowTier : int;
+    enum class TransparencySortMode : uint8_t;
+    namespace pixelart { struct TransitionDefaults; }
+    namespace terraincore { enum class TerrainQuality : int; }
+}
+
 namespace jasperengine::editor{
+
+    struct AudioSettings;       // these six: editor/Generator.h
+    struct DrawSubmissionSettings;
+    struct HtmlUiRenderSettings;
+    struct LoadingSettings;
+    struct PlayerSettings;
+    struct ThreadingProjectSettings;
+    struct DebugSettings;       // editor/DebugSettings.h
+    struct DefaultPreset;
+    struct GameResolution;      // editor/window/GameResolutions.h
+    struct NavigationProjectSettings;
+    struct ParticleQaSettings;
+    struct PhysicsPlacementSettings;
+    struct SaveGameSettings;
+    struct SizeBudgetRow;       // editor/export/SizeBudgetRow.h
+    struct SpriteNormalsWindowSettings;
+    struct TextureProjectSettings;
+    struct TitleArtProjectSettings;   // editor/titleart/TitleArtSettings.h
+    struct VoxelProjectSettings;
+    enum class BuildPlatform;   // editor/ShippingTypes.h
+    enum class ModelFamily : uint8_t;
+    enum class TextureFilterMode : uint8_t;
+    namespace ApplePrivacy { struct Manifest; }
+    namespace pixelart { struct PixelArtSettings; }
+    namespace procmat { struct ProcMatQaSettings; }
+    namespace vfxedit { struct VfxQaSettings; }
+
+    // project/ProjectSettingsTypes.h
+    struct AndroidProjectSettings;
+    struct ApplicationSettings;
+    struct AssetStrippingSettings;
+    struct DesktopExportSettings;
+    struct DialogueSettings;
+    struct IOSProjectSettings;
+    struct LinuxProjectSettings;
+    struct LocalizationSettings;
+    struct MacOSProjectSettings;
+    struct Physics2DNewSceneSettings;
+    struct Physics3DWorldSettings;
+    struct PhysicsQuerySettings;
+    struct PlayerCrashSettings;
+    struct PlayerLoggingSettings;
+    struct PresentationSettings;
+    struct SourceCodeExportSettings;
+    struct TerrainEditorSettings;
+    struct VcsProjectSettings;
+    struct WebProjectSettings;
+    struct WindowsProjectSettings;
+
+    // What a refresh does to a stored script property value that equals the property's old
+    // default when the script declares a new one (Project Settings > Scripting > Changed Property
+    // Defaults): Keep leaves every stored value as it is (Unity: a serialized value never follows
+    // a code default); Follow moves it to the new default and logs it
+    enum class ChangedPropertyDefaults {
+        Follow,
+        Keep
+    };
 
     class ProjectSettings{
     private:
@@ -354,7 +433,7 @@ namespace jasperengine::editor{
         bool hasVersionControlMetadata() const;
 
         // Version control (docs/specs/S29-version-control.md): the project's choice, saved in
-        // project.yaml (versionControl), and the service that runs it. A new project uses Git
+        // project.yaml (versionControl); Project::getVcs is the service. A new project uses Git
         // LFS for its binaries; one saved before without the key does not (R21).
         const VcsProjectSettings& getVcsProjectSettings() const;
         // apply: a new provider restarts the service, LFS and lockable scenes rewrite the

@@ -3,6 +3,7 @@
 
 #include "UnlinkMaterialCmd.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 

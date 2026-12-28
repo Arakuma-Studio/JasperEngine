@@ -19,6 +19,8 @@
 #include "util/ScriptPropertyCache.h"
 #include "util/Util.h"
 #include "window/CodeEditor.h"
+#include "project/ProjectScripts.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <set>
@@ -100,13 +102,13 @@ void reload::reloadScripts(Context& ctx, const std::vector<fs::path>& filesIn, b
 
                 bool relevant = all;
                 for (const ScriptEntry& entry : component->scripts) {
-                    if (changed.count(project->scriptPropertyFile(entry)) || changed.count(project->scriptSourceFile(entry))) relevant = true;
+                    if (changed.count(project->scripts().scriptPropertyFile(entry)) || changed.count(project->scripts().scriptSourceFile(entry))) relevant = true;
                 }
                 if (!relevant) continue;
 
                 std::vector<ScriptEntry> scripts = component->scripts;
                 for (const ScriptEntry& entry : scripts) {
-                    const fs::path file = project->scriptPropertyFile(entry);
+                    const fs::path file = project->scripts().scriptPropertyFile(entry);
                     std::error_code ec;
                     if (file.empty()) continue;
                     if (!fs::exists(file, ec)) {
@@ -129,7 +131,7 @@ void reload::reloadScripts(Context& ctx, const std::vector<fs::path>& filesIn, b
 
                 std::vector<std::vector<std::string>> before;
                 for (const ScriptEntry& entry : scripts) before.push_back(propertyNames(entry));
-                if (project->updateScriptProperties(sceneProject, entity, scripts, "", "", &cache, false)) {
+                if (project->scripts().updateScriptProperties(sceneProject, entity, scripts, "", "", &cache, false)) {
                     // a script edited on disk is not an edit of the scene (as at its load): the
                     // lists are written with its next save, Play does not save it for them
                     const bool wasModified = sceneProject->isModified;

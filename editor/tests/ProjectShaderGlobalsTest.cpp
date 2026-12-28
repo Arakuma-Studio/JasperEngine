@@ -19,6 +19,7 @@
 #include "util/ShaderGlobalsEdit.h"
 #include "yaml-cpp/yaml.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectShaders.h"
 
 #include <string>
 #include <vector>
@@ -69,13 +70,13 @@ namespace {
 
 TEST_F(ProjectShaderGlobalsStreamTest, NoListWritesNoNode) {
     Project project;
-    EXPECT_TRUE(project.getShaderGlobals().empty());
+    EXPECT_TRUE(project.shaders().getShaderGlobals().empty());
     EXPECT_FALSE(Stream::encodeProject(&project)["shaderGlobals"]);
 }
 
 TEST_F(ProjectShaderGlobalsStreamTest, TheListRoundTripsForEveryType) {
     Project project;
-    project.setShaderGlobals(everyType());
+    project.shaders().setShaderGlobals(everyType());
     // declared to the engine at once (the views and Play read it)
     EXPECT_TRUE(ShaderGlobals::isDeclared(ShaderGlobals::findID("FogTint")));
 
@@ -91,9 +92,9 @@ TEST_F(ProjectShaderGlobalsStreamTest, TheListRoundTripsForEveryType) {
     Project loaded;
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
     const std::vector<ShaderGlobalDecl> expected = everyType();
-    ASSERT_EQ(loaded.getShaderGlobals().size(), expected.size());
+    ASSERT_EQ(loaded.shaders().getShaderGlobals().size(), expected.size());
     for (size_t i = 0; i < expected.size(); i++) {
-        const ShaderGlobalDecl& got = loaded.getShaderGlobals()[i];
+        const ShaderGlobalDecl& got = loaded.shaders().getShaderGlobals()[i];
         EXPECT_EQ(got.name, expected[i].name);
         EXPECT_EQ(got.type, expected[i].type) << got.name;
         EXPECT_EQ(got.arraySize, expected[i].arraySize) << got.name;
@@ -107,15 +108,15 @@ TEST_F(ProjectShaderGlobalsStreamTest, TheListRoundTripsForEveryType) {
             EXPECT_NEAR(got.defaultValue[s].w, expected[i].defaultValue[s].w, 1e-6f) << got.name << "[" << s << "]";
         }
     }
-    EXPECT_EQ(loaded.getShaderGlobals()[4], expected[4]) << "the hex colour reads back bit for bit";
+    EXPECT_EQ(loaded.shaders().getShaderGlobals()[4], expected[4]) << "the hex colour reads back bit for bit";
     EXPECT_TRUE(ShaderGlobals::isDeclared(ShaderGlobals::findID("_NoiseTex"))) << "the loaded list is declared";
 }
 
 TEST_F(ProjectShaderGlobalsStreamTest, AnOldProjectHasNoGlobals) {
     Project loaded;
-    loaded.setShaderGlobals(everyType());
+    loaded.shaders().setShaderGlobals(everyType());
     Stream::decodeProject(&loaded, YAML::Load("name: old\n"), Workspace());
-    EXPECT_TRUE(loaded.getShaderGlobals().empty());
+    EXPECT_TRUE(loaded.shaders().getShaderGlobals().empty());
     EXPECT_FALSE(ShaderGlobals::exists(ShaderGlobals::findID("FogTint")));
 }
 
@@ -133,11 +134,11 @@ TEST_F(ProjectShaderGlobalsStreamTest, AnEntryThatCannotBeReadIsLeftOut) {
     Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
     testing::internal::GetCapturedStdout();
     testing::internal::GetCapturedStderr();
-    ASSERT_EQ(loaded.getShaderGlobals().size(), 2u);
-    EXPECT_EQ(loaded.getShaderGlobals()[0].name, "Good");
-    EXPECT_EQ(loaded.getShaderGlobals()[0].type, ShaderGlobalType::Color);
-    EXPECT_EQ(loaded.getShaderGlobals()[1].name, "Arr");
-    EXPECT_EQ(loaded.getShaderGlobals()[1].arraySize, 2u) << "an array without a size takes its default's";
+    ASSERT_EQ(loaded.shaders().getShaderGlobals().size(), 2u);
+    EXPECT_EQ(loaded.shaders().getShaderGlobals()[0].name, "Good");
+    EXPECT_EQ(loaded.shaders().getShaderGlobals()[0].type, ShaderGlobalType::Color);
+    EXPECT_EQ(loaded.shaders().getShaderGlobals()[1].name, "Arr");
+    EXPECT_EQ(loaded.shaders().getShaderGlobals()[1].arraySize, 2u) << "an array without a size takes its default's";
 }
 
 TEST_F(ProjectShaderGlobalsStreamTest, TheJsonShapeMcpTakes) {
@@ -180,7 +181,7 @@ TEST_F(ProjectShaderGlobalsStreamTest, TheJsonShapeMcpTakes) {
 
 TEST_F(ProjectShaderGlobalsStreamTest, ProjectSettingsCancelRestoresTheDeclarations) {
     Project project;
-    project.setShaderGlobals({ShaderGlobals::makeDecl("FogTint", ShaderGlobalType::Color)});
+    project.shaders().setShaderGlobals({ShaderGlobals::makeDecl("FogTint", ShaderGlobalType::Color)});
     ShaderGlobalsEdit edit;
     edit.begin(&project);
     // an edit shows at once (the Scene and Game views follow it)
@@ -196,7 +197,7 @@ TEST_F(ProjectShaderGlobalsStreamTest, ProjectSettingsCancelRestoresTheDeclarati
     ASSERT_TRUE(ShaderGlobals::getVector(ShaderGlobals::findID("FogTint"), value));
     EXPECT_EQ(value, Vector4(0, 0, 0, 1));
     EXPECT_FALSE(ShaderGlobals::exists(ShaderGlobals::findID("NewGlobal")));
-    EXPECT_EQ(project.getShaderGlobals().size(), 1u);
+    EXPECT_EQ(project.shaders().getShaderGlobals().size(), 1u);
 
     // OK: one project history step, a rename included
     edit.begin(&project);
@@ -205,12 +206,12 @@ TEST_F(ProjectShaderGlobalsStreamTest, ProjectSettingsCancelRestoresTheDeclarati
     EXPECT_EQ(edit.renames(), (std::map<std::string, std::string>{{"FogTint", "Fog2"}}));
     EXPECT_EQ(edit.error(), "");
     EXPECT_TRUE(edit.commit());
-    ASSERT_EQ(project.getShaderGlobals().size(), 1u);
-    EXPECT_EQ(project.getShaderGlobals()[0].name, "Fog2");
+    ASSERT_EQ(project.shaders().getShaderGlobals().size(), 1u);
+    EXPECT_EQ(project.shaders().getShaderGlobals()[0].name, "Fog2");
     edit.cancel();
-    EXPECT_EQ(project.getShaderGlobals()[0].name, "Fog2") << "Cancel after OK changes nothing";
+    EXPECT_EQ(project.shaders().getShaderGlobals()[0].name, "Fog2") << "Cancel after OK changes nothing";
     project.getProjectCommandHistory()->undo();
-    EXPECT_EQ(project.getShaderGlobals()[0].name, "FogTint") << "the history undoes it";
+    EXPECT_EQ(project.shaders().getShaderGlobals()[0].name, "FogTint") << "the history undoes it";
 
     // an invalid edit is refused
     edit.begin(&project);

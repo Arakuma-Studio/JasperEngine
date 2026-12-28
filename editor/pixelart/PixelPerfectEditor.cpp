@@ -10,6 +10,7 @@
 #include "component/RectTransformComponent.h"
 #include "component/UIComponent.h"
 #include "project/ProjectSettings.h"
+#include "pixelart/PixelArtSettings.h"
 
 #include <algorithm>
 #include <cmath>

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // What the prefab operations of Project take and give back: undo records, overrides, replace and usage
-// reports. Project.h only names them.
+// reports. ProjectPrefabs.h only names them.
 
 #pragma once
 

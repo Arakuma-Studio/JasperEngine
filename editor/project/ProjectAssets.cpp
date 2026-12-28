@@ -426,7 +426,7 @@ std::string editor::ProjectModels::materialFileText(const fs::path& file, const 
 }
 
 editor::SaveResult editor::ProjectModels::writeMaterialFile(const fs::path& relativePath, const Material& material,
-                                                    DegradedSavePolicy policy, std::string* error) {
+                                                            DegradedSavePolicy policy, std::string* error) {
     // the GUIDs it records have their metas on disk: a meta deleted alone is written now (no refresh writes it)
     impl->assetDatabase.writeMissingMetas();
     const fs::path relative = facade().normalizeToProjectRelative(relativePath);

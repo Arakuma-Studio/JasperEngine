@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine::editor { struct AndroidProjectSettings; }   // editor/project/ProjectSettingsTypes.h
+
 namespace jasperengine::editor::platform {
 
     struct AndroidIconDensity {

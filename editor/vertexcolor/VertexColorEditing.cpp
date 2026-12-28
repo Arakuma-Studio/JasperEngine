@@ -31,6 +31,7 @@
 #include "util/Prefab.h"
 #include "vertexcolor/VertexColorSplit.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <filesystem>

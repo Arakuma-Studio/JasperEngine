@@ -23,6 +23,7 @@
 #include "window/PaneLayout.h"
 
 #include "imgui.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <cfloat>

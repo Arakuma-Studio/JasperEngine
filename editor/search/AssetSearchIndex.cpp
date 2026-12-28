@@ -10,6 +10,7 @@
 #include "asset/AssetIndex.h"
 #include "asset/DepEdge.h"
 #include "asset/MissingAssetTracker.h"
+#include "organisation/AssetLabels.h"
 
 #include <algorithm>
 #include <set>

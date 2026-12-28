@@ -54,6 +54,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -691,9 +692,9 @@ void reportEditorStatus(const CallPtr& call) {
 
     // the FBX imports (S98 REQ-33): models still converting, with done/total
     const JobPtr importJob = syncModelImportJob(ctx);
-    const Project::ModelImportProgress imports = project->models().getModelImportProgress();
+    const ProjectModels::ModelImportProgress imports = project->models().getModelImportProgress();
     const JobPtr cookJob = syncCookScenesJob(ctx);
-    const Project::CookProgress cooks = project->getCookProgress();
+    const ProjectCook::CookProgress cooks = project->cook().getCookProgress();
     Json jobs = Json::array();
     for (const JobPtr& job : ctx.jobs().list()) {
         if (job->finished()) continue;

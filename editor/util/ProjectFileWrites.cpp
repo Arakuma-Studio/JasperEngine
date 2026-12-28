@@ -24,6 +24,7 @@
 #include "vat/VatDocument.h"
 #include "window/ProjectWindow.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectShaders.h"
 
 #include <memory>
 #include <set>
@@ -243,7 +244,7 @@ editor::ProjectFileWrites::Refreshed editor::ProjectFileWrites::refresh(Project*
             }
         }
     }
-    if (anyShader || force) project->invalidateCustomShaders();
+    if (anyShader || force) project->shaders().invalidateCustomShaders();
     refreshed.shadersInvalidated = anyShader;
     refreshed.texturesReloaded = reloadTextures(project, images);
 

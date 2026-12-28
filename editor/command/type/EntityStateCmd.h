@@ -129,7 +129,7 @@ namespace jasperengine::editor{
                     (field == EntityStateField::Tag && now.tag != oldValue.tag) ||
                     (field == EntityStateField::Layer && now.layer != oldValue.layer);
                 if (entityDiffers){
-                    project->prefabs().recordPrefabStateEdit(sceneId, entity, stateBit());
+                    PrefabEditUndo::recordStateEdit(project, sceneId, entity, stateBit());
                     differs = true;
                 }
                 changed = true;

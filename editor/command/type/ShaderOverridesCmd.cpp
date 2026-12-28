@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ShaderOverridesCmd.h"
+#include "project/ProjectShaders.h"
 
 #include <utility>
 
@@ -14,10 +15,10 @@ editor::ShaderOverridesCmd::ShaderOverridesCmd(Project* project, ShaderOverrides
 bool editor::ShaderOverridesCmd::apply(const ShaderOverrides& overrides){
     // project.yaml is written from memory: a refused save puts the previous lists back, so memory and
     // the file never disagree (the history drops a command whose execute failed)
-    const ShaderOverrides previous = project->getShaderOverrides();
-    project->getShaderOverrides() = overrides;
+    const ShaderOverrides previous = project->shaders().getShaderOverrides();
+    project->shaders().getShaderOverrides() = overrides;
     if (!project->getProjectPath().empty() && !project->saveProjectFile()){
-        project->getShaderOverrides() = previous;
+        project->shaders().getShaderOverrides() = previous;
         return false;
     }
     return true;

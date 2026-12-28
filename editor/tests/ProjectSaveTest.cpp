@@ -22,6 +22,7 @@
 #include "support/QueuedEditorHost.h"
 #include "TempDir.h"
 #include "project/ProjectSettings.h"
+#include "export/SizeBudgetRow.h"
 #ifdef __linux__
 #include <csignal>
 #include <sys/resource.h>

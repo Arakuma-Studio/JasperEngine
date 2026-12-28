@@ -9,8 +9,58 @@
 
 #include "Project.h"
 #include "util/ImplPtr.h"
+#include "util/PrefabInstance.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace jasperengine{
+    struct PrefabComponent;
+}
 
 namespace jasperengine::editor{
+
+    class Prefab;
+    class ScriptPropertyCache;  // editor/util/ScriptPropertyCache.h
+    struct BakedPrefab;         // editor/cook/SceneCooker.h
+    struct PrefabUnpackRecord;  // editor/project/PrefabUnpackRecord.h
+    namespace prefabinternal { struct ScratchEntity; }   // editor/project/ProjectPrefabInternal.h
+
+    // project/PrefabRecords.h
+    struct NestedInstanceLevel;
+    struct NodeRecoveryEntry;
+    struct PrefabBranchRecovery;
+    struct PrefabHolderLink;
+    struct PrefabInstanceLevel;
+    struct PrefabNestedState;
+    struct PrefabObjectRef;
+    struct PrefabOverrideEntry;
+    struct PrefabRemovalApply;
+    struct PrefabRemovalInfo;
+    struct PrefabRemovalRevert;
+    struct PrefabReplaceReport;
+    struct PrefabReplaceSettings;
+    struct PrefabSourceValue;
+    struct PrefabUndoState;
+    struct PrefabUsage;
+    using NodeRecovery = std::map<std::string, NodeRecoveryEntry>;
+
+    // Unity's Prefab Mode, Context: how the scene an In Context prefab stage was opened from
+    // shows behind it
+    enum class PrefabContextVisibility {
+        Normal,
+        Gray,
+        Hidden
+    };
 
     class ProjectPrefabs{
     private:

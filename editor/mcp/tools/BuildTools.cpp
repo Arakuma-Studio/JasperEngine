@@ -70,6 +70,8 @@
 #include "asset/ExcludedFolders.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <atomic>
@@ -313,7 +315,7 @@ bool editShaderOverrides(const Json& shaders, ShaderOverrides& next, std::string
 
 // One project undo step (ShaderOverridesCmd) when the overrides change; saves project.yaml
 bool commitShaderOverrides(Project* project, const ShaderOverrides& next, std::string& error) {
-    const ShaderOverrides& current = project->getShaderOverrides();
+    const ShaderOverrides& current = project->shaders().getShaderOverrides();
     if (next.additions == current.additions && next.exclusions == current.exclusions) return true;
     auto* command = new ShaderOverridesCmd(project, current, next);
     command->setNoMerge();
@@ -1341,14 +1343,14 @@ void buildProjectTool(const CallPtr& call) {
 
     // ---- shaders: Build Settings > Shaders, one project undo step (ShaderOverridesCmd, saves project.yaml)
     if (args.contains("shaders") && args["shaders"].is_object()) {
-        ShaderOverrides next = project->getShaderOverrides();
+        ShaderOverrides next = project->shaders().getShaderOverrides();
         std::string shaderError;
         if (!editShaderOverrides(args["shaders"], next, shaderError) || !commitShaderOverrides(project, next, shaderError)) {
             call->fail(shaderError);
             return;
         }
     }
-    const ShaderOverrides& overrides = project->getShaderOverrides();
+    const ShaderOverrides& overrides = project->shaders().getShaderOverrides();
     config.shaderAdditions = overrides.additions;
     config.shaderExclusions = overrides.exclusions;
 
@@ -1426,7 +1428,7 @@ ShaderListLimit answerLimit(const Project* project) {
         limit.maxMillis = std::atoll(env);
     }
     // Play draws, and an export's worker reads the project
-    if (project->isAnyScenePlaying() || project->isGeneratedExportRunning()) limit.maxScenes = 0;
+    if (project->isAnyScenePlaying() || project->cook().isGeneratedExportRunning()) limit.maxScenes = 0;
     return limit;
 }
 
@@ -1455,14 +1457,14 @@ struct ShaderListPump {
             if (pump->cancelled) pump->cancelled();
             return;
         }
-        if (pump->project->isGeneratedExportRunning()) {
+        if (pump->project->cook().isGeneratedExportRunning()) {
             post(pump);
             return;
         }
         try {
             ShaderListLimit oneScene;
             oneScene.maxScenes = 1;
-            const ShaderListStatus status = pump->project->refreshClosedSceneShaderKeys(oneScene);
+            const ShaderListStatus status = pump->project->shaders().refreshClosedSceneShaderKeys(oneScene);
             if (status.complete()) {
                 pump->done(status);
                 return;
@@ -1547,10 +1549,10 @@ void generateShadersTool(const CallPtr& call) {
     std::set<ShaderKey> keys;
     ShaderListStatus list;
     const auto projectKeys = [project]() {
-        const ShaderOverrides& overrides = project->getShaderOverrides();
+        const ShaderOverrides& overrides = project->shaders().getShaderOverrides();
         std::set<ShaderKey> sceneKeys;
-        project->collectBuildShaderKeys(sceneKeys);
-        return project->finishBuildShaderKeys(sceneKeys, overrides.additions, overrides.exclusions);
+        project->shaders().collectBuildShaderKeys(sceneKeys);
+        return project->shaders().finishBuildShaderKeys(sceneKeys, overrides.additions, overrides.exclusions);
     };
     if (args.contains("shaders") && args["shaders"].is_array() && !args["shaders"].empty()) {
         for (const Json& item : args["shaders"]) {
@@ -1563,7 +1565,7 @@ void generateShadersTool(const CallPtr& call) {
             for (ShaderKey key : parsed) keys.insert(ShaderPool::normalizeKey(key));
         }
     } else {
-        list = project->refreshClosedSceneShaderKeys(answerLimit(project));
+        list = project->shaders().refreshClosedSceneShaderKeys(answerLimit(project));
         if (list.complete()) keys = projectKeys();
     }
     if (list.complete() && keys.empty()) {
@@ -1928,7 +1930,7 @@ void getBuildInfoTool(const CallPtr& call) {
 
     // the list as a build would ship it (S64); the time and the reads are what closed scenes add
     const auto listStart = std::chrono::steady_clock::now();
-    const ShaderListStatus list = project->refreshClosedSceneShaderKeys(answerLimit(project));
+    const ShaderListStatus list = project->shaders().refreshClosedSceneShaderKeys(answerLimit(project));
     data["shader_list_ms"] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - listStart).count();
     data["shader_list_scenes_read"] = list.scenesRead;
     data["shaders_complete"] = list.complete();
@@ -1939,11 +1941,11 @@ void getBuildInfoTool(const CallPtr& call) {
         data["shaders_job_id"] = job->id();
     }
 
-    const ShaderOverrides& overrides = project->getShaderOverrides();
+    const ShaderOverrides& overrides = project->shaders().getShaderOverrides();
     // what the scenes need and every build ships, before the manual picks
     std::set<ShaderKey> sceneKeys;
-    project->collectBuildShaderKeys(sceneKeys);
-    const std::set<ShaderKey> fromScenes = project->finishBuildShaderKeys(sceneKeys, {}, {});
+    project->shaders().collectBuildShaderKeys(sceneKeys);
+    const std::set<ShaderKey> fromScenes = project->shaders().finishBuildShaderKeys(sceneKeys, {}, {});
     std::set<ShaderKey> all = fromScenes;
     for (ShaderKey key : overrides.additions) all.insert(ShaderPool::normalizeKey(key));
     for (ShaderKey key : overrides.exclusions) all.insert(ShaderPool::normalizeKey(key));
@@ -2156,20 +2158,20 @@ void getBuildReportTool(const CallPtr& call) {
 void editBuildShadersTool(const CallPtr& call) {
     Project* project = call->ctx().project();
     const Json& args = call->args();
-    ShaderOverrides next = project->getShaderOverrides();
+    ShaderOverrides next = project->shaders().getShaderOverrides();
     std::string error;
     const bool editing = args.contains("add") || args.contains("exclude") || args.contains("remove") || args.contains("clear");
     if (editing && !editShaderOverrides(args, next, error)) {
         call->fail(error);
         return;
     }
-    const ShaderOverrides& current = project->getShaderOverrides();
+    const ShaderOverrides& current = project->shaders().getShaderOverrides();
     const bool changed = editing && (next.additions != current.additions || next.exclusions != current.exclusions);
     if (changed && !commitShaderOverrides(project, next, error)) {
         call->fail(error);
         return;
     }
-    Json data = shaderOverridesJson(project->getShaderOverrides());
+    Json data = shaderOverridesJson(project->shaders().getShaderOverrides());
     const std::string text = std::string(changed ? "Shader overrides set (one project undo step, project.yaml saved): "
                                          : editing ? "Shader overrides unchanged (no undo step): " : "Shader overrides: ") +
                              std::to_string(data["added"].size()) + " added, " + std::to_string(data["excluded"].size()) +

@@ -56,6 +56,8 @@
 #include "util/Prefab.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -849,8 +851,8 @@ constexpr const char* kShaderGlobalsKey = "graphics.shader_globals";
 bool applyShaderGlobals(SettingsContext& ctx, const std::vector<ShaderGlobalDecl>& decls, const std::map<std::string, std::string>& renames,
                         std::string& error) {
     Project* p = ctx.project();
-    if (decls == p->getShaderGlobals()) return true;
-    auto* command = new ShaderGlobalsCmd(p, p->getShaderGlobals(), decls, renames);
+    if (decls == p->shaders().getShaderGlobals()) return true;
+    auto* command = new ShaderGlobalsCmd(p, p->shaders().getShaderGlobals(), decls, renames);
     command->setNoMerge();
     if (!p->getProjectCommandHistory()->addCommand(command)) {
         error = "the shader globals could not be applied";
@@ -868,7 +870,7 @@ Setting shaderGlobalSetting(const std::string& name) {
     s.type = "object";
     s.description = "One shader global of graphics.shader_globals: {type, default, array_size}; name renames it; null removes it.";
     s.get = [name](SettingsContext& ctx) {
-        for (const ShaderGlobalDecl& decl : ctx.project()->getShaderGlobals()) {
+        for (const ShaderGlobalDecl& decl : ctx.project()->shaders().getShaderGlobals()) {
             if (decl.name == name) {
                 Json json = ShaderGlobalsJson::declToJson(decl);
                 json.erase("name");
@@ -878,7 +880,7 @@ Setting shaderGlobalSetting(const std::string& name) {
         return Json();
     };
     s.set = [name](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
-        std::vector<ShaderGlobalDecl> decls = ctx.project()->getShaderGlobals();
+        std::vector<ShaderGlobalDecl> decls = ctx.project()->shaders().getShaderGlobals();
         auto it = std::find_if(decls.begin(), decls.end(), [&name](const ShaderGlobalDecl& d) { return d.name == name; });
         std::map<std::string, std::string> renames;
         if (value.is_null()) {
@@ -1115,9 +1117,9 @@ void getProjectSettingsTool(const CallPtr& call) {
     const bool globalsAsked = std::any_of(selected.begin(), selected.end(), [](const Setting* s) {
         return s->key.compare(0, std::strlen(kShaderGlobalsKey), kShaderGlobalsKey) == 0;
     });
-    if (globalsAsked && !ctx.project()->getShaderGlobals().empty()) {
-        data["glsl_vs"] = ShaderGlobals::getGlslBlock(ctx.project()->getShaderGlobals(), ShaderStageType::VERTEX);
-        data["glsl_fs"] = ShaderGlobals::getGlslBlock(ctx.project()->getShaderGlobals(), ShaderStageType::FRAGMENT);
+    if (globalsAsked && !ctx.project()->shaders().getShaderGlobals().empty()) {
+        data["glsl_vs"] = ShaderGlobals::getGlslBlock(ctx.project()->shaders().getShaderGlobals(), ShaderStageType::VERTEX);
+        data["glsl_fs"] = ShaderGlobals::getGlslBlock(ctx.project()->shaders().getShaderGlobals(), ShaderStageType::FRAGMENT);
     }
     if (!args.contains("keys") && args.value("category", "").empty()) {
         data["note"] = "Platform overrides (web, linux, windows, macos, ios, android) and input (input.actions, "
@@ -1215,7 +1217,7 @@ void setProjectSettingsTool(const CallPtr& call) {
     }
     if (projectChanged) {
         // the standalone build's main.cpp bakes these settings in
-        project->markGeneratedSourcesDirty();
+        project->cook().markGeneratedSourcesDirty();
         if (!project->isTempProject() || !project->getProjectPath().empty()) {
             if (!project->saveProjectFile()) {
                 call->fail("The settings changed in memory but project.yaml could not be written (see the console).",

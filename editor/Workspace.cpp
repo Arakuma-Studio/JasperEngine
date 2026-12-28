@@ -12,6 +12,7 @@
 #include "render/SceneRender3D.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectScripts.h"
 
 #include <fstream>
 
@@ -371,8 +372,8 @@ bool Workspace::save(const Project* project) {
         root["gameResolutions"] = resolutions;
     }
     // the user's Lua breakpoints: per user, never in the project (script-debugging R27)
-    if (!project->getScriptBreakpoints().list().empty()) {
-        root["breakpoints"] = ScriptBreakpoints::encode(project->getScriptBreakpoints().list());
+    if (!project->scripts().getScriptBreakpoints().list().empty()) {
+        root["breakpoints"] = ScriptBreakpoints::encode(project->scripts().getScriptBreakpoints().list());
     }
 
     YAML::Node scenesNode(YAML::NodeType::Map);

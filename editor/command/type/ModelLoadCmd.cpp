@@ -29,6 +29,7 @@
 #include "io/FileData.h"
 #include "Backend.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -1185,7 +1186,7 @@ bool editor::ModelLoadCmd::execute(){
         }
     }
     // An FBX loads from its import, queued here the first time: the load waits for it (S98 REQ-33)
-    if (project->models().prepareModelFile(modelPath) == Project::ModelImport::Failed) {
+    if (project->models().prepareModelFile(modelPath) == ProjectModels::ModelImport::Failed) {
         return false;
     }
 

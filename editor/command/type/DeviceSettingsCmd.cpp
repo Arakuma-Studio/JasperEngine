@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectCook.h"
 
 using namespace jasperengine;
 
@@ -15,13 +16,13 @@ editor::DeviceSettingsCmd::DeviceSettingsCmd(Project* project, const DeviceSetti
 bool editor::DeviceSettingsCmd::execute(){
     project->settings().setDeviceSettings(newSettings);
     // the standalone build's main.cpp bakes them in
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     project->saveProjectFile();
     return true;
 }
 
 void editor::DeviceSettingsCmd::undo(){
     project->settings().setDeviceSettings(oldSettings);
-    project->markGeneratedSourcesDirty();
+    project->cook().markGeneratedSourcesDirty();
     project->saveProjectFile();
 }

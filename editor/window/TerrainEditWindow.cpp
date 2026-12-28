@@ -2145,7 +2145,7 @@ void editor::TerrainEditWindow::drawFoliageMesh(const TerrainFoliageLayer& layer
         const std::string property = "foliageLayers[" + std::to_string(selectedFoliageLayer) + "].meshPath";
         const std::string meshPath = path.empty() ? std::string() : project->normalizeToAssetsRelative(path).generic_string();
         // An FBX loads from its import, queued here the first time: the layer draws once it lands
-        if (project->models().prepareModelFile(meshPath) == Project::ModelImport::Failed){
+        if (project->models().prepareModelFile(meshPath) == ProjectModels::ModelImport::Failed){
             return;
         }
         CommandHandle::get(sceneProject->id)->addCommandNoMerge(new PropertyCmd<std::string>(
@@ -2323,7 +2323,7 @@ void editor::TerrainEditWindow::drawPlacementAsset(){
         }
         const std::string assetPath = project->normalizeToAssetsRelative(path).generic_string();
         // an FBX still importing is placed once its import lands
-        if (project->models().prepareModelFile(assetPath) != Project::ModelImport::Failed){
+        if (project->models().prepareModelFile(assetPath) != ProjectModels::ModelImport::Failed){
             placeAssetPath = assetPath;
         }
     };

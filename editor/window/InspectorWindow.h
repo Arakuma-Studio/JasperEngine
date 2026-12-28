@@ -69,6 +69,7 @@ namespace jasperengine::anim {
 namespace jasperengine::editor{
 
     class BitmapFontInspector;
+    struct PrefabOverrideEntry;   // editor/project/PrefabRecords.h
 
     namespace reflect {
         struct EnumDesc;

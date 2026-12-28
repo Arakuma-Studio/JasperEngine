@@ -24,6 +24,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 #include <chrono>
 #include <cstdio>
@@ -95,7 +96,7 @@ namespace {
 
     std::set<ShaderKey> projectFileListBuildKeys(Project& project) {
         std::set<ShaderKey> keys;
-        project.collectBuildShaderKeys(keys);
+        project.shaders().collectBuildShaderKeys(keys);
         return keys;
     }
 
@@ -152,7 +153,7 @@ namespace {
             Answers out;
             out.files = project->getProjectFileList()->files();
             out.checksFiles = ProjectChecks::findProjectFiles(dir.path(), {".lua", ".prefab", ".scene"});
-            project->collectRequiredShaderKeys(mainScene(), out.mainKeys);
+            project->shaders().collectRequiredShaderKeys(mainScene(), out.mainKeys);
             out.buildKeys = projectFileListBuildKeys(*project);
             index.refresh(*project);
             out.scriptReaders = index.scriptReaders();
@@ -407,11 +408,11 @@ TEST(ProjectFileListShaderKeys, ClosedScenesReadTogetherAsOneByOne) {
         project->setSkipProjectLock(true);
         ASSERT_TRUE(project->loadProject(dir.path(), false));
         if (batched) {
-            ASSERT_TRUE(project->refreshClosedSceneShaderKeys().complete());
+            ASSERT_TRUE(project->shaders().refreshClosedSceneShaderKeys().complete());
         } else {
             ShaderListLimit one;
             one.maxScenes = 1;
-            for (int i = 0; i < 10 && !project->refreshClosedSceneShaderKeys(one).complete(); i++) {}
+            for (int i = 0; i < 10 && !project->shaders().refreshClosedSceneShaderKeys(one).complete(); i++) {}
         }
         std::map<std::string, std::set<ShaderKey>>& keys = batched ? together : oneByOne;
         for (const SceneProject& scene : project->getScenes()) {
@@ -468,7 +469,7 @@ TEST(ProjectFileListBench, DISABLED_APortSizedSession) {
             const auto start = std::chrono::steady_clock::now();
             FileWatchService::get().pump(0.0);
             std::set<ShaderKey> keys;
-            project->collectRequiredShaderKeys(main, keys);
+            project->shaders().collectRequiredShaderKeys(main, keys);
             (void)ProjectChecks::findProjectFiles(dir.path(), {".lua"});
             usage.refresh(*project);
             slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());

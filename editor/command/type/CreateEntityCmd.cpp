@@ -98,6 +98,7 @@
 #include "model/ModelImportSettings.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <filesystem>

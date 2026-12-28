@@ -21,6 +21,7 @@
 #include "component/SpriteComponent.h"
 #include "sprite/SpriteSheet.h"
 #include "sprite/SpriteSheetPool.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <filesystem>

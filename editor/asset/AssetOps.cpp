@@ -23,6 +23,7 @@
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxLayerFields.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <set>
@@ -468,7 +469,7 @@ Result AssetOps::move(Project& project, const fs::path& from, const fs::path& to
     vfxRelinkReferrers(project, vfxReferrers, from, to, result);
     vfxRenameBakeImage(project, from, to, result);
     if (shaders) {
-        project.invalidateCustomShaders();
+        project.shaders().invalidateCustomShaders();
     }
     return result;
 }
@@ -650,7 +651,7 @@ Result AssetOps::copy(Project& project, const fs::path& from, const fs::path& to
     }
     finish(project, result);
     if (isShaderOrDirectory(to)) {
-        project.invalidateCustomShaders();
+        project.shaders().invalidateCustomShaders();
     }
     return result;
 }
@@ -682,7 +683,7 @@ Result AssetOps::removeCopy(Project& project, const fs::path& path, const MadeFi
     finish(project, result);
     project.cleanupInspectedAsset(path);
     if (shaders) {
-        project.invalidateCustomShaders();
+        project.shaders().invalidateCustomShaders();
     }
     if (!stays.empty()) {
         result.ok = false;
@@ -725,7 +726,7 @@ Result AssetOps::remove(Project& project, const fs::path& path, fs::path& trashP
     finish(project, result);
     project.cleanupInspectedAsset(path);
     if (shaders) {
-        project.invalidateCustomShaders();
+        project.shaders().invalidateCustomShaders();
     }
     return result;
 }
@@ -756,7 +757,7 @@ Result AssetOps::restore(Project& project, const fs::path& trashPath, const fs::
     result.changes = project.getAssetDatabase().importAssets(original);
     finish(project, result);
     if (isShaderOrDirectory(original)) {
-        project.invalidateCustomShaders();
+        project.shaders().invalidateCustomShaders();
     }
     return result;
 }

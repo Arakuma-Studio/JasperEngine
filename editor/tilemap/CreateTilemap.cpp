@@ -30,6 +30,7 @@
 
 #include "imgui.h"
 #include "project/ProjectSettings.h"
+#include "asset/AssetTypes.h"
 
 #include <algorithm>
 #include <filesystem>

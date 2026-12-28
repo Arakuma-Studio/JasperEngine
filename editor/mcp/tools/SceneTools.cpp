@@ -56,6 +56,8 @@
 #include "command/CommandHistory.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1613,7 +1615,7 @@ Json settingValue(Scene* scene, const SceneSetting& setting, bool defaults = fal
 
 bool shaderBaseExists(Project* project, const std::string& base) {
     if (base.empty()) return true;
-    Util::CustomShaderPaths paths = project->resolveCustomShaderFiles(base);
+    Util::CustomShaderPaths paths = project->shaders().resolveCustomShaderFiles(base);
     return fs::exists(project->getProjectPath() / paths.vert) && fs::exists(project->getProjectPath() / paths.frag);
 }
 

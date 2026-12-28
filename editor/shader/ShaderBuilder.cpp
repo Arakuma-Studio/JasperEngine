@@ -17,6 +17,7 @@
 #include "shader/ShaderVariantCompiler.h"
 #include "shader/ShaderManifest.h"
 #include "util/SHA1.h"
+#include "project/ProjectShaders.h"
 
 #include <cstring>
 #include <cstdint>
@@ -64,7 +65,7 @@ bool readTextFile(const std::filesystem::path& path, std::string& content) {
 
 // a library shader resolves the same in any project; its DEPTH variant is another program
 std::string customSourceCacheKey(editor::Project* project, const std::string& customShader, ShaderType shaderType) {
-    // (with the assets directory, which a fork path may be relative to: Project::findShaderFile)
+    // (with the assets directory, which a fork path may be relative to: ProjectShaders::findShaderFile)
     const std::string root = (project && !ShaderReference::isLibrary(customShader))
         ? project->getProjectPath().lexically_normal().generic_string() + '\n' + project->getAssetsPath().lexically_normal().generic_string()
         : std::string();
@@ -100,8 +101,8 @@ std::shared_ptr<const CustomSourceSnapshot> resolveCustomSources(editor::Project
         // entry points and includes: project-relative, else assets-relative, as the game reads
         // them (a UI effect's: assets-relative first)
         reader = [projectRoot, assetsRoot, fragmentOnly](const std::string& relativePath, std::string& content) {
-            const std::filesystem::path path = fragmentOnly ? editor::Project::findShaderFile(assetsRoot, projectRoot, relativePath)
-                                                            : editor::Project::findShaderFile(projectRoot, assetsRoot, relativePath);
+            const std::filesystem::path path = fragmentOnly ? editor::ProjectShaders::findShaderFile(assetsRoot, projectRoot, relativePath)
+                                                            : editor::ProjectShaders::findShaderFile(projectRoot, assetsRoot, relativePath);
             return !path.empty() && readTextFile(path, content);
         };
     }

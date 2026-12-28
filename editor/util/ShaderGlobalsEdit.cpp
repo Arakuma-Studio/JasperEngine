@@ -7,6 +7,7 @@
 #include "command/type/ShaderGlobalsCmd.h"
 #include "util/ShaderGlobalsUsage.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -17,7 +18,7 @@ using namespace jasperengine::editor;
 void ShaderGlobalsEdit::begin(Project* project) {
     this->project = project;
     editRows.clear();
-    for (const ShaderGlobalDecl& decl : project->getShaderGlobals()) {
+    for (const ShaderGlobalDecl& decl : project->shaders().getShaderGlobals()) {
         Row row;
         row.decl = decl;
         row.originalName = decl.name;
@@ -67,7 +68,7 @@ std::string ShaderGlobalsEdit::error() const {
             const bool kept = std::any_of(editRows.begin(), editRows.end(), [&binding](const Row& r) {
                 return r.originalName == binding.second || r.decl.name == binding.second;
             });
-            const bool declared = std::any_of(project->getShaderGlobals().begin(), project->getShaderGlobals().end(),
+            const bool declared = std::any_of(project->shaders().getShaderGlobals().begin(), project->shaders().getShaderGlobals().end(),
                                               [&binding](const ShaderGlobalDecl& d) { return d.name == binding.second; });
             if (declared && !kept && bound.empty()) bound = binding.second;
         }
@@ -90,18 +91,18 @@ bool ShaderGlobalsEdit::commit() {
     committed = true;
     const std::vector<ShaderGlobalDecl> list = decls();
     const std::map<std::string, std::string> renamed = renames();
-    if (list != project->getShaderGlobals() || !renamed.empty()) {
-        auto* command = new ShaderGlobalsCmd(project, project->getShaderGlobals(), list, renamed);
+    if (list != project->shaders().getShaderGlobals() || !renamed.empty()) {
+        auto* command = new ShaderGlobalsCmd(project, project->shaders().getShaderGlobals(), list, renamed);
         command->setNoMerge();
         project->getProjectCommandHistory()->addCommand(command);
     } else if (previewed) {
-        project->applyShaderGlobals();
+        project->shaders().applyShaderGlobals();
     }
     return true;
 }
 
 void ShaderGlobalsEdit::cancel() {
     if (project && previewed && !committed)
-        project->applyShaderGlobals();
+        project->shaders().applyShaderGlobals();
     previewed = false;
 }
