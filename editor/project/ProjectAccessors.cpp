@@ -148,5 +148,9 @@ namespace jasperengine::editor{
     const ProjectScripts& Project::scripts() const { return impl->scripts; }
     Project& ProjectScripts::facade() { return impl->facade(); }
     const Project& ProjectScripts::facade() const { return impl->facade(); }
+    ProjectShaders& Project::shaders() { return impl->shaders; }
+    const ProjectShaders& Project::shaders() const { return impl->shaders; }
+    Project& ProjectShaders::facade() { return impl->facade(); }
+    const Project& ProjectShaders::facade() const { return impl->facade(); }
 
 }

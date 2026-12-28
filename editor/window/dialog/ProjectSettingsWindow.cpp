@@ -93,6 +93,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <map>
@@ -1227,7 +1228,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_procMatQa = project->settings().getProcMatQaSettings();
     m_vfxQa = project->settings().getVfxQaSettings();
     m_vfxReduceFlashing = project->settings().getVfxReduceFlashing();
-    m_runtimeShadersEnabled = project->isRuntimeShadersEnabled();
+    m_runtimeShadersEnabled = project->shaders().isRuntimeShadersEnabled();
     m_dynamicBatching = project->settings().isDynamicBatching();
     m_mobilePbrTierIndex = findMobilePbrTierIndex(project->settings().getMobilePbrTier());
     m_lightModeIndex = static_cast<int>(project->settings().getLightMode());
@@ -1330,7 +1331,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
 
     m_loadingSettings = project->settings().getLoadingSettings();
     m_threading = project->settings().getThreadingSettings();
-    m_shaderCreation = project->getShaderCreationSettings();
+    m_shaderCreation = project->shaders().getShaderCreationSettings();
     m_saveGame = project->settings().getSaveGameSettings();
     m_htmlUiRender = project->settings().getHtmlUiRenderSettings();
     m_drawSubmission = project->settings().getDrawSubmissionSettings();
@@ -7545,7 +7546,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setProcMatQaSettings(m_procMatQa);
     m_project->settings().setVfxQaSettings(m_vfxQa);
     m_project->settings().setVfxReduceFlashing(m_vfxReduceFlashing);
-    m_project->setRuntimeShadersEnabled(m_runtimeShadersEnabled);
+    m_project->shaders().setRuntimeShadersEnabled(m_runtimeShadersEnabled);
     m_project->settings().setDynamicBatching(m_dynamicBatching);
     m_project->settings().setMobilePbrTier(mobilePbrTierValues[m_mobilePbrTierIndex]);
     m_project->settings().setLightMode(static_cast<LightMode>(std::clamp(m_lightModeIndex, 0, lightModeCount - 1)));
@@ -7701,7 +7702,7 @@ bool ProjectSettingsWindow::applySettings() {
     if (m_saveGame != m_project->settings().getSaveGameSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(m_project, m_saveGame));
     }
-    if (m_shaderCreation != m_project->getShaderCreationSettings()) {
+    if (m_shaderCreation != m_project->shaders().getShaderCreationSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ShaderCreationSettingsCmd(m_project, m_shaderCreation));
     }
     // undoable: the editor's documents follow at once

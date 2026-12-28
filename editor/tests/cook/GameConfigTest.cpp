@@ -34,6 +34,7 @@
 #include "Generator.h"
 #include "DebugSettings.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 namespace GameConfigTest_cpp {
 
@@ -151,12 +152,12 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     ShaderCreationProjectSettings creation;
     creation.asyncCreation = false;
     creation.mainThreadBudgetMs = 4.0f;
-    project.setShaderCreationSettings(creation);
+    project.shaders().setShaderCreationSettings(creation);
     ShaderGlobalDecl fog;
     fog.name = "FogTint";
     fog.type = ShaderGlobalType::Color;
     fog.defaultValue = {Vector4(0.5f, 0.25f, 1.0f, 1.0f)};
-    project.setShaderGlobals({fog});
+    project.shaders().setShaderGlobals({fog});
     DebugSettings debug;
     debug.overlay = DebugSettings::Mode::AllBuilds;
     debug.statsKey = "f4";

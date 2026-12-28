@@ -24,6 +24,7 @@
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -930,11 +931,11 @@ namespace {
             if (input.shaderKeys) {
                 std::set<uint32_t> sceneIds(contents.involvedScenes.begin(), contents.involvedScenes.end());
                 std::set<ShaderKey> shaderKeys;
-                project.collectBuildShaderKeys(shaderKeys, nullptr, &sceneIds);
-                const ShaderOverrides& overrides = project.getShaderOverrides();
+                project.shaders().collectBuildShaderKeys(shaderKeys, nullptr, &sceneIds);
+                const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
                 if (walk.base) {
                     // what every build ships, the additions and the warm-up list (R4)
-                    shaderKeys = project.finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
+                    shaderKeys = project.shaders().finishBuildShaderKeys(shaderKeys, overrides.additions, overrides.exclusions);
                 } else {
                     ShaderVariantCollector::addDirectionalOnlyTwins(shaderKeys);
                     for (ShaderKey key : overrides.exclusions) shaderKeys.erase(ShaderPool::normalizeKey(key));

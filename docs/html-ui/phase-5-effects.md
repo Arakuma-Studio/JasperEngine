@@ -1529,7 +1529,7 @@ Built as specified (3.8 collection and export, 3.10 hot reload and `check`, 3.13
 notice, 5.4-5.7), with these differences. Wave 2 builds on them.
 
 - **Collection** (`ShaderVariantCollector`). `collectScene(scene, content, prefabs, keys, projectRoot)`
-  takes the project root (`Project::collectRequiredShaderKeys` passes it; empty = no effects) and
+  takes the project root (`ProjectShaders::collectRequiredShaderKeys` passes it; empty = no effects) and
   calls `collectUiEffects(documents, projectRoot, keys)` for the scene's and its prefabs' UI
   Documents. A document is compiled through compat with the project's files
   (`DocumentLoader::compile(path, options, ProjectChecks::projectFiles(root))`, not cached), which

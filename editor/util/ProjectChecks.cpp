@@ -54,6 +54,7 @@
 #include "util/FileUtils.h"
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectScripts.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1481,7 +1482,7 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
         bool found = false;
         for (const ShaderUse& use : forks) {
             // the files it resolves to (an assets-relative fork path: under the assets directory)
-            Util::CustomShaderPaths paths = project->resolveCustomShaderFiles(use.base);
+            Util::CustomShaderPaths paths = project->shaders().resolveCustomShaderFiles(use.base);
             if (paths.vert == file || paths.frag == file) {
                 found = true;
                 if (covered.insert(forkKey(use)).second) result.push_back(use);
@@ -1504,7 +1505,7 @@ std::vector<editor::ProjectChecks::ShaderUse> editor::ProjectChecks::shaderForks
     std::vector<ShaderUse> result = shaderForksInUse(project);
     std::set<std::string> usedFiles;
     for (const ShaderUse& use : result) {
-        Util::CustomShaderPaths paths = project->resolveCustomShaderFiles(use.base);
+        Util::CustomShaderPaths paths = project->shaders().resolveCustomShaderFiles(use.base);
         usedFiles.insert(paths.vert);
         usedFiles.insert(paths.frag);
     }
@@ -1576,7 +1577,7 @@ int editor::ProjectChecks::guessShaderType(Project* project, const std::string& 
         if (manifest->hasType) return static_cast<int>(manifest->type);
     }
     std::string frag;
-    project->readShaderFile(Util::resolveCustomShaderPaths(base).frag, frag);
+    project->shaders().readShaderFile(Util::resolveCustomShaderPaths(base).frag, frag);
     if (frag.find("u_fs_postParams") != std::string::npos || frag.find("postprocess") != std::string::npos) return static_cast<int>(ShaderType::POSTPROCESS);
     if (frag.find("includes/ui") != std::string::npos) return static_cast<int>(ShaderType::UI);
     if (frag.find("includes/sky") != std::string::npos) return static_cast<int>(ShaderType::SKYBOX);
@@ -1657,7 +1658,7 @@ Json editor::ProjectChecks::parseShaderLog(const std::string& log) {
 }
 
 void editor::ProjectChecks::invalidateShaderCaches(Project* project) {
-    project->invalidateCustomShaders();
+    project->shaders().invalidateCustomShaders();
 }
 
 ShaderKey editor::ProjectChecks::prepareShaderCheck(Project* project, ShaderUse& use) {
@@ -1726,9 +1727,9 @@ std::string editor::ProjectChecks::shaderSourcePath(Project* project, const std:
     if (ShaderReference::isLibrary(base)) {
         return ShaderVariantCompiler::getLibrarySources().count(source) ? "engine/shaderlib/" + source : source;
     }
-    // the files as the compiler's reader found them (Project::findShaderFile), project-relative
+    // the files as the compiler's reader found them (ProjectShaders::findShaderFile), project-relative
     const Util::CustomShaderPaths paths = Util::resolveCustomShaderPaths(base);
-    if (source == paths.vert || source == paths.frag) return project->resolveShaderFile(source);
+    if (source == paths.vert || source == paths.frag) return project->shaders().resolveShaderFile(source);
     if (!ShaderVariantCompiler::isSafeRelativePath(source)) return source;
     const fs::path projectRoot = project->getProjectPath();
     const fs::path assetsRoot = project->getAssetsPath();
@@ -1736,9 +1737,9 @@ std::string editor::ProjectChecks::shaderSourcePath(Project* project, const std:
     const std::string includeRoot = ShaderVariantCompiler::getCustomShaderIncludeRoot(base);
     if (!includeRoot.empty() && includeRoot != ".") {
         const std::string local = (fs::path(includeRoot) / source).lexically_normal().generic_string();
-        if (!Project::findShaderFile(projectRoot, assetsRoot, local).empty()) return project->resolveShaderFile(local);
+        if (!ProjectShaders::findShaderFile(projectRoot, assetsRoot, local).empty()) return project->shaders().resolveShaderFile(local);
     }
-    if (!Project::findShaderFile(projectRoot, assetsRoot, source).empty()) return project->resolveShaderFile(source);
+    if (!ProjectShaders::findShaderFile(projectRoot, assetsRoot, source).empty()) return project->shaders().resolveShaderFile(source);
     if (ShaderVariantCompiler::getLibrarySources().count(source)) return "engine/shaderlib/" + source;
     return source;
 }
@@ -1824,7 +1825,7 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
         // works for directional and spot lights, its point lights cast no shadows. Read from its
         // sources: the blocks are only in the variants that receive shadows.
         if (!effect && !ShaderReference::isLibrary(use.base) && use.shaderType == static_cast<int>(ShaderType::MESH)) {
-            const Util::CustomShaderPaths files = project->resolveCustomShaderFiles(use.base);
+            const Util::CustomShaderPaths files = project->shaders().resolveCustomShaderFiles(use.base);
             for (const std::string& file : {files.frag, files.vert}) {
                 std::string source;
                 if (!file.empty() && readFile(project->getProjectPath() / file, source) &&
@@ -1862,11 +1863,11 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
             // the global shader values it reads, against Project Settings > Graphics > Shader
             // Globals, at its fragment shader (vertex when only the vertex stage reads them)
             const Util::CustomShaderPaths paths = ShaderReference::isLibrary(use.base) ? Util::CustomShaderPaths()
-                                                                                        : project->resolveCustomShaderFiles(use.base);
+                                                                                        : project->shaders().resolveCustomShaderFiles(use.base);
             const std::string file = ShaderReference::isLibrary(use.base)
                 ? "engine/shaderlib/library/" + ShaderReference::getLibraryName(use.base) + ".frag"
                 : (paths.frag.empty() ? paths.vert : paths.frag);
-            for (const ShaderGlobalDiagnostic& d : ShaderGlobals::checkShader(data, project->getShaderGlobals())) {
+            for (const ShaderGlobalDiagnostic& d : ShaderGlobals::checkShader(data, project->shaders().getShaderGlobals())) {
                 check.findings.push_back({"shader", file, 0, 0, d.error ? "error" : "warning", d.code + ": " + d.message, d.code});
                 if (!d.error) continue;
                 check.ok = false;
@@ -1942,7 +1943,7 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
             const std::string entry = effect ? uiEffectSourcePath(project, use, use.base)
                 : ShaderReference::isLibrary(use.base)
                 ? "engine/shaderlib/library/" + ShaderReference::getLibraryName(use.base) + ".frag"
-                : project->resolveCustomShaderFiles(use.base).frag;
+                : project->shaders().resolveCustomShaderFiles(use.base).frag;
             // a globals block over its size fails the compile with its own code
             const std::string what = e.what();
             const bool globalsTooLarge = what.rfind("globals-block-too-large", 0) == 0;

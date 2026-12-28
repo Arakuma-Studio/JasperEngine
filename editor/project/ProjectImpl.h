@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Project.h"
+#include "project/ProjectShaders.h"
 #include "project/ProjectScripts.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectSettings.h"
@@ -64,6 +65,7 @@ namespace jasperengine::editor{
         ProjectSettings settings{*this};
         ProjectCook cook{*this};
         ProjectScripts scripts{*this};
+        ProjectShaders shaders{*this};
 
         Conector conector;
         Generator generator;

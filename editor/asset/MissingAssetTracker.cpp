@@ -47,7 +47,7 @@ bool MissingAssetTracker::isMissing(const AssetDatabase& database, const DepEdge
     if (resolved) *resolved = resolution;
     if (resolution.found()) return false;
     // a shader fork's assets-relative spelling ("shaders/x" for "assets/shaders/x") is not missing:
-    // the editor, exports and games all find it (the rule of Project::findShaderFile). What it
+    // the editor, exports and games all find it (the rule of ProjectShaders::findShaderFile). What it
     // resolves to stays out of resolve(), or every load would rewrite the reference.
     if (edge.expected == AssetType::Shader && database.resolveInAssetsDir(edge.targetPath).found()) return false;
     // #998: an assets-relative field given a project-relative path ("assets/x"): a loaded scene

@@ -42,6 +42,7 @@
 #include "util/Util.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -457,9 +458,9 @@ void editor::InspectorWindow::drawMaterialAdvancedSurfaceRows(ComponentType cpTy
     const std::string drawnShader = RenderSystem::getSubmeshShader(*mesh, sub, scene->getDefaultCustomShader(ShaderType::MESH));
     bool forkWithoutHooks = false;
     if (!drawnShader.empty() && !ShaderReference::isLibrary(drawnShader)){
-        const Util::CustomShaderPaths paths = project->resolveCustomShaderFiles(drawnShader);
+        const Util::CustomShaderPaths paths = project->shaders().resolveCustomShaderFiles(drawnShader);
         const std::filesystem::path frag = paths.frag.empty() ? std::filesystem::path()
-            : Project::findShaderFile(project->getProjectPath(), project->getAssetsPath(), paths.frag);
+            : ProjectShaders::findShaderFile(project->getProjectPath(), project->getAssetsPath(), paths.frag);
         forkWithoutHooks = frag.empty() || !forkHasPbrHooks(frag);
     }
     if (forkWithoutHooks)

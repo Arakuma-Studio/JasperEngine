@@ -17,6 +17,7 @@
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -87,7 +88,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.threading.reservedFrameWorkers = threading.reservedFrameWorkers;
     game.threading.ioThreads = threading.ioThreads;
     game.threading.webPumpBudgetMs = threading.webPumpBudgetMs;
-    game.shaderCreation = settings.getShaderCreationSettings().engineSettings();
+    game.shaderCreation = settings.shaders().getShaderCreationSettings().engineSettings();
     game.atmosphereQuality = settings.settings().getAtmosphereQuality();
     game.foliageQuality = settings.settings().getFoliageQuality();
     game.foliageQualityUncapped = !settings.settings().isFoliageQualityDeclared();
@@ -142,7 +143,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.maxBodies3D = world.maxBodies;
     game.maxBodyPairs3D = world.maxBodyPairs;
     game.maxContactConstraints3D = world.maxContactConstraints;
-    game.shaderGlobals = settings.getShaderGlobals();
+    game.shaderGlobals = settings.shaders().getShaderGlobals();
 
     const PlayerSettings player = settings.settings().getPlayerSettings();
     game.hasPlayerSettings = true;

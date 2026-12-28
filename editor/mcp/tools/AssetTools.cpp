@@ -109,6 +109,7 @@
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -4094,8 +4095,8 @@ void checkShaderTool(const CallPtr& call) {
                 return;
             }
         } else {
-            // project-relative, else under the assets directory (Project::findShaderFile)
-            Util::CustomShaderPaths paths = project->resolveCustomShaderFiles(base);
+            // project-relative, else under the assets directory (ProjectShaders::findShaderFile)
+            Util::CustomShaderPaths paths = project->shaders().resolveCustomShaderFiles(base);
             std::error_code ec;
             if (!fs::exists(project->getProjectPath() / paths.vert, ec) || !fs::exists(project->getProjectPath() / paths.frag, ec)) {
                 call->fail("Shader files not found: " + paths.vert + ", " + paths.frag + ".");
@@ -4114,7 +4115,7 @@ void checkShaderTool(const CallPtr& call) {
             }
             type = static_cast<int>(it->second);
         } else if (!library) {
-            for (const ProjectChecks::ShaderUse& use : ProjectChecks::shaderForksUsingFiles(project, {project->resolveCustomShaderFiles(base).vert})) {
+            for (const ProjectChecks::ShaderUse& use : ProjectChecks::shaderForksUsingFiles(project, {project->shaders().resolveCustomShaderFiles(base).vert})) {
                 if (use.base == base) type = use.shaderType;
             }
         }

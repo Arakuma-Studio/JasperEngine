@@ -113,6 +113,6 @@ build, nothing excluded: 209 s of Play start); the counts do not.
 
 The stalls left are not walks: the hang reports' stacks show cooking the scenes and prefabs after
 open (`Project::writeMissingCookedScenes`), the model usage index (`ModelUsageIndex::refresh`),
-and collecting the shader keys after Stop (`Project::collectRequiredShaderKeys` parsing every
+and collecting the shader keys after Stop (`ProjectShaders::collectRequiredShaderKeys` parsing every
 prefab, and walking the project once per call through `scriptsMention` and
 `scriptsPostProcessingFields`).

@@ -48,6 +48,7 @@
 #include "util/FileUtils.h"
 #include "util/Util.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1588,7 +1589,7 @@ bool editor::InspectorWindow::drawMaterialShaderRows(ComponentType cpType, Scene
     };
     drawLibraryShaderCombo(mixed ? std::string() : currentShader, ShaderType::MESH, setShader, popupName, nullptr, onForkLibrary);
     const Util::CustomShaderPaths paths = (!currentShader.empty() && !ShaderReference::isLibrary(currentShader))
-        ? project->resolveCustomShaderFiles(currentShader) : Util::CustomShaderPaths();
+        ? project->shaders().resolveCustomShaderFiles(currentShader) : Util::CustomShaderPaths();
     drawShaderFilesPopup(popupName, setShader, paths.vert, paths.frag);
     prefabRowProperty.clear();
 
@@ -2102,7 +2103,7 @@ void editor::InspectorWindow::drawMaterialExtraPassRows(ComponentType cpType, Sc
         inspectornotes::dim("(different shaders)");
     drawLibraryShaderCombo(mixed ? std::string() : currentShader, ShaderType::MESH, setShader, popupName, "None");
     const Util::CustomShaderPaths paths = (!currentShader.empty() && !ShaderReference::isLibrary(currentShader))
-        ? project->resolveCustomShaderFiles(currentShader) : Util::CustomShaderPaths();
+        ? project->shaders().resolveCustomShaderFiles(currentShader) : Util::CustomShaderPaths();
     drawShaderFilesPopup(popupName, setShader, paths.vert, paths.frag);
     prefabRowProperty.clear();
 

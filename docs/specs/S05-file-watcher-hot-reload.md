@@ -73,7 +73,7 @@ Also relevant:
   `invalidateRender` + `TextureDataPool::remove` + `destroy` (`ScriptTools.cpp:321-325`). The
   texture shows the fallback until the async decode lands (visible flicker). Copies held
   elsewhere (undo history, prefab caches) keep stale `data` (`engine/core/texture/Texture.cpp:336-352`).
-- **Shader reload** (`Project::invalidateCustomShaders`, `editor/Project.cpp:3319`) destroys
+- **Shader reload** (`ProjectShaders::invalidateCustomShaders`, `editor/Project.cpp:3319`) destroys
   *all* custom shaders and their GPU handles (`ShaderPool::destroyCustomShaders`). Every fork
   disappears until it recompiles, and there is no keep-old-on-error.
 - **Models**: `MeshSystem::createOrUpdateModel` (`engine/core/subsystem/MeshSystem.cpp:6058`)

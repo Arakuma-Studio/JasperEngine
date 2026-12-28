@@ -100,6 +100,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 #include <algorithm>
 #include <cctype>
@@ -3120,8 +3121,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (project->settings().isPhysics3DEnabled() != ProjectSettings::defaultPhysics3DEnabled) {
         root["physics3D"] = project->settings().isPhysics3DEnabled();
     }
-    if (project->isRuntimeShadersEnabled() != Project::defaultRuntimeShadersEnabled) {
-        root["runtimeShaders"] = project->isRuntimeShadersEnabled();
+    if (project->shaders().isRuntimeShadersEnabled() != Project::defaultRuntimeShadersEnabled) {
+        root["runtimeShaders"] = project->shaders().isRuntimeShadersEnabled();
     }
     if (project->settings().getMobilePbrTier() != ProjectSettings::defaultMobilePbrTier) {
         root["mobilePbrTier"] = pbrTierToString(project->settings().getMobilePbrTier());
@@ -3219,8 +3220,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     }
 
     // Project Settings > Graphics > Shader Globals: {name, type, arraySize (arrays), default}
-    if (!project->getShaderGlobals().empty()) {
-        YAML::Node globals = shaderGlobalsJsonToYaml(ShaderGlobalsJson::listToJson(project->getShaderGlobals(), "arraySize"));
+    if (!project->shaders().getShaderGlobals().empty()) {
+        YAML::Node globals = shaderGlobalsJsonToYaml(ShaderGlobalsJson::listToJson(project->shaders().getShaderGlobals(), "arraySize"));
         for (YAML::Node global : globals) {
             if (global["default"] && global["default"].IsSequence()) global["default"].SetStyle(YAML::EmitterStyle::Flow);
         }
@@ -3260,7 +3261,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     {
         YAML::Node exportNode;
 
-        const ShaderOverrides& shaders = project->getShaderOverrides();
+        const ShaderOverrides& shaders = project->shaders().getShaderOverrides();
         if (!shaders.additions.empty()) exportNode["shaderAdditions"] = Stream::encodeShaderKeys(shaders.additions);
         if (!shaders.exclusions.empty()) exportNode["shaderExclusions"] = Stream::encodeShaderKeys(shaders.exclusions);
 
@@ -3680,7 +3681,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
             root["visualEffects"]["reduceFlashing"] = project->settings().getVfxReduceFlashing();
         }
         // Shader Creation (spec S32): the values away from their defaults, by its reflection table
-        const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->getShaderCreationSettings(), reflect::EncodeContext{});
+        const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->shaders().getShaderCreationSettings(), reflect::EncodeContext{});
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
         // Player > Saved Data: the values away from their defaults, by its reflection table
         const YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
@@ -4268,7 +4269,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->settings().setPhysics3DEnabled(YamlNumbers::as<bool>(node["physics3D"]));
     }
     if (node["runtimeShaders"]) {
-        project->setRuntimeShadersEnabled(YamlNumbers::as<bool>(node["runtimeShaders"]));
+        project->shaders().setRuntimeShadersEnabled(YamlNumbers::as<bool>(node["runtimeShaders"]));
     }
     if (node["mobilePbrTier"]) {
         project->settings().setMobilePbrTier(stringToPbrTier(node["mobilePbrTier"].as<std::string>()));
@@ -4444,7 +4445,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         } else if (globalsNode && !globalsNode.IsNull()) {
             Out::error("Project Settings > Graphics > Shader Globals: shaderGlobals in project.yaml is not a list (ignored)");
         }
-        project->setShaderGlobals(globals);
+        project->shaders().setShaderGlobals(globals);
     }
 
     {
@@ -4524,7 +4525,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     if (node["export"] && node["export"].IsMap()) {
         const YAML::Node& exportNode = node["export"];
 
-        ShaderOverrides& shaders = project->getShaderOverrides();
+        ShaderOverrides& shaders = project->shaders().getShaderOverrides();
         for (ShaderKey key : Stream::decodeShaderKeys(exportNode["shaderAdditions"])) shaders.additions.insert(key);
         for (ShaderKey key : Stream::decodeShaderKeys(exportNode["shaderExclusions"])) {
             shaders.exclusions.insert(key);
@@ -4986,7 +4987,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             reflect::decode(reflect::shaderCreationStruct(), node["shaderCreation"], &shaderCreation, ctx);
             shaderCreation.clamp();
         }
-        project->setShaderCreationSettings(shaderCreation);
+        project->shaders().setShaderCreationSettings(shaderCreation);
     }
 
     {

@@ -10,6 +10,7 @@
 #include "Project.h"
 #include "command/type/ShaderOverridesCmd.h"
 #include "pool/ShaderPool.h"
+#include "project/ProjectShaders.h"
 
 namespace ShaderOverridesCmdTest_cpp {
 
@@ -22,19 +23,19 @@ TEST(ShaderOverridesCmd, ExecuteAndUndo){
     const ShaderKey excluded = ShaderPool::getShaderKey(ShaderType::MESH, 2);
     ShaderOverrides before;
     before.exclusions.insert(added);
-    project.getShaderOverrides() = before;
+    project.shaders().getShaderOverrides() = before;
 
     ShaderOverrides after;
     after.additions.insert(added);
     after.exclusions.insert(excluded);
     ShaderOverridesCmd command(&project, before, after);
     EXPECT_TRUE(command.execute());
-    EXPECT_EQ(project.getShaderOverrides().additions, after.additions);
-    EXPECT_EQ(project.getShaderOverrides().exclusions, after.exclusions);
+    EXPECT_EQ(project.shaders().getShaderOverrides().additions, after.additions);
+    EXPECT_EQ(project.shaders().getShaderOverrides().exclusions, after.exclusions);
 
     command.undo();
-    EXPECT_TRUE(project.getShaderOverrides().additions.empty());
-    EXPECT_EQ(project.getShaderOverrides().exclusions, before.exclusions);
+    EXPECT_TRUE(project.shaders().getShaderOverrides().additions.empty());
+    EXPECT_EQ(project.shaders().getShaderOverrides().exclusions, before.exclusions);
     EXPECT_STREQ(command.typeName(), "ShaderOverridesCmd");
     // a project without a folder (a test's): nothing written, nothing touched
     EXPECT_TRUE(command.touchedPaths(false).empty());

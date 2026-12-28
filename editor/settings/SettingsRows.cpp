@@ -74,6 +74,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <cmath>
 #include <algorithm>
@@ -1102,12 +1103,12 @@ void addShaderCreationSettings(const std::function<void(Setting)>& add) {
         s.description = field.tooltip ? field.tooltip : "";
         const reflect::FieldDesc* desc = &field;
         s.get = [desc](SettingsContext& ctx) {
-            ShaderCreationProjectSettings settings = ctx.project()->getShaderCreationSettings();
+            ShaderCreationProjectSettings settings = ctx.project()->shaders().getShaderCreationSettings();
             void* value = desc->ref(&settings);
             return desc->kind == reflect::Kind::Bool ? Json(*static_cast<bool*>(value)) : Json(*static_cast<float*>(value));
         };
         s.set = [desc](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
-            ShaderCreationProjectSettings settings = ctx.project()->getShaderCreationSettings();
+            ShaderCreationProjectSettings settings = ctx.project()->shaders().getShaderCreationSettings();
             void* target = desc->ref(&settings);
             if (desc->kind == reflect::Kind::Bool) {
                 bool b;
@@ -1118,7 +1119,7 @@ void addShaderCreationSettings(const std::function<void(Setting)>& add) {
                 if (!readNumber(value, desc->min, desc->max, v, error)) return false;
                 *static_cast<float*>(target) = static_cast<float>(v);
             }
-            if (apply && settings != ctx.project()->getShaderCreationSettings())
+            if (apply && settings != ctx.project()->shaders().getShaderCreationSettings())
                 ctx.project()->getProjectCommandHistory()->addCommand(new ShaderCreationSettingsCmd(ctx.project(), settings));
             return true;
         };
@@ -2595,14 +2596,14 @@ std::vector<Setting> mcpSettingsTable() {
                 "numbers column-major, arrays N values, textures an asset path. Setting it replaces the list; "
                 "graphics.shader_globals.<name> upserts one ({type, default, array_size, name: renames}; null removes). The "
                 "read result adds glsl_vs / glsl_fs, the blocks to paste. Undoable. Details: jasper://docs/shaders#global-values.";
-            s.get = [](SettingsContext& ctx) { return ShaderGlobalsJson::listToJson(ctx.project()->getShaderGlobals()); };
+            s.get = [](SettingsContext& ctx) { return ShaderGlobalsJson::listToJson(ctx.project()->shaders().getShaderGlobals()); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 std::vector<ShaderGlobalDecl> decls;
                 if (!value.is_null() && !ShaderGlobalsJson::listFromJson(value, decls, error)) return false;
                 if (!apply) return true;
                 Project* p = ctx.project();
-                if (decls == p->getShaderGlobals()) return true;
-                auto* command = new ShaderGlobalsCmd(p, p->getShaderGlobals(), decls, {});
+                if (decls == p->shaders().getShaderGlobals()) return true;
+                auto* command = new ShaderGlobalsCmd(p, p->shaders().getShaderGlobals(), decls, {});
                 command->setNoMerge();
                 if (!p->getProjectCommandHistory()->addCommand(command)) {
                     error = "the shader globals could not be applied";
@@ -2742,7 +2743,7 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("graphics.dynamic_batching", "Consecutive Sprites, small meshes and UI elements that share a material draw as one draw call (Unity's Dynamic Batching). The same image; off draws each one alone, for comparison.",
                         [](Project& p) { return p.settings().isDynamicBatching(); }, [](Project& p, bool v) { p.settings().setDynamicBatching(v); }));
         add(boolSetting("graphics.runtime_shaders", "Builds carry the runtime shader compiler for variants not shipped precompiled (scripted meshes/materials). Off makes builds smaller and faster to compile.",
-                        [](Project& p) { return p.isRuntimeShadersEnabled(); }, [](Project& p, bool v) { p.setRuntimeShadersEnabled(v); }));
+                        [](Project& p) { return p.shaders().isRuntimeShadersEnabled(); }, [](Project& p, bool v) { p.shaders().setRuntimeShadersEnabled(v); }));
         // GPU Instancing (S55): draws of one mesh, material and shader drawn as one
         {
             Setting s;
@@ -6005,7 +6006,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         "shader warm-up warmup list entries clear recorded variants pipelines",
         [](SettingsContext& ctx) {
             // the file as saved (a recording in progress is merged into it when Play stops)
-            const std::filesystem::path path = ctx.project()->getShaderWarmupPath();
+            const std::filesystem::path path = ctx.project()->shaders().getShaderWarmupPath();
             size_t shaders = 0, pipelines = 0;
             std::ifstream file(path, std::ios::binary);
             if (file) {

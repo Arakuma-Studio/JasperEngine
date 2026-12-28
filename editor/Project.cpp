@@ -459,7 +459,7 @@ static const editor::Project* shaderForkReaderProject = nullptr;
 static void installShaderForkReader(const editor::Project* project){
     shaderForkReaderProject = project;
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
-        return project->readShaderFile(relativePath, content);
+        return project->shaders().readShaderFile(relativePath, content);
     });
 }
 
@@ -2628,7 +2628,7 @@ uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
 }
 
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
-    if (impl->shipAllTerrainTiers || facade().scriptsMention("setTerrainQuality") || facade().scriptsMention("terrainQuality")){
+    if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
     std::vector<int> platforms;
@@ -2882,11 +2882,11 @@ bool editor::ProjectSettings::isPhysics3DEnabled() const{
     return impl->physics3DEnabled;
 }
 
-void editor::Project::setRuntimeShadersEnabled(bool enabled){
+void editor::ProjectShaders::setRuntimeShadersEnabled(bool enabled){
     this->impl->runtimeShadersEnabled = enabled;
 }
 
-bool editor::Project::isRuntimeShadersEnabled() const{
+bool editor::ProjectShaders::isRuntimeShadersEnabled() const{
     return impl->runtimeShadersEnabled;
 }
 
@@ -3095,20 +3095,20 @@ void editor::Project::resetPlayInput() const{
     InputSchemeTracker::reset(System::instance().isTouchDevice());
 }
 
-void editor::Project::setShaderGlobals(const std::vector<ShaderGlobalDecl>& decls){
+void editor::ProjectShaders::setShaderGlobals(const std::vector<ShaderGlobalDecl>& decls){
     impl->shaderGlobals = decls;
     if (!impl->settingsSnapshot) applyShaderGlobals();
 }
 
-const std::vector<ShaderGlobalDecl>& editor::Project::getShaderGlobals() const{
+const std::vector<ShaderGlobalDecl>& editor::ProjectShaders::getShaderGlobals() const{
     return impl->shaderGlobals;
 }
 
-void editor::Project::applyShaderGlobals() const{
+void editor::ProjectShaders::applyShaderGlobals() const{
     ShaderGlobals::declare(impl->shaderGlobals);
 }
 
-void editor::Project::resetPlayShaderGlobals() const{
+void editor::ProjectShaders::resetPlayShaderGlobals() const{
     ShaderGlobals::resetToDefaults();
 }
 
@@ -3248,7 +3248,7 @@ std::filesystem::path editor::Project::normalizeToLuaRelative(const std::filesys
     return normalizeAgainstRoot(getLuaPath(), path);
 }
 
-std::filesystem::path editor::Project::findShaderFile(const std::filesystem::path& projectRoot, const std::filesystem::path& assetsRoot,
+std::filesystem::path editor::ProjectShaders::findShaderFile(const std::filesystem::path& projectRoot, const std::filesystem::path& assetsRoot,
                                                       const std::string& relative){
     if (!ShaderVariantCompiler::isSafeRelativePath(relative)){
         return {};
@@ -3266,15 +3266,15 @@ std::filesystem::path editor::Project::findShaderFile(const std::filesystem::pat
     return {};
 }
 
-std::string editor::Project::resolveShaderFile(const std::string& relative) const{
-    const std::filesystem::path file = findShaderFile(impl->projectPath, getAssetsPath(), relative);
+std::string editor::ProjectShaders::resolveShaderFile(const std::string& relative) const{
+    const std::filesystem::path file = findShaderFile(impl->projectPath, facade().getAssetsPath(), relative);
     if (file.empty()){
         return relative;
     }
-    return normalizeToProjectRelative(file).generic_string();
+    return facade().normalizeToProjectRelative(file).generic_string();
 }
 
-editor::Util::CustomShaderPaths editor::Project::resolveCustomShaderFiles(const std::string& customShader) const{
+editor::Util::CustomShaderPaths editor::ProjectShaders::resolveCustomShaderFiles(const std::string& customShader) const{
     Util::CustomShaderPaths paths = Util::resolveCustomShaderPaths(customShader);
     if (!paths.vert.empty()){
         paths.vert = resolveShaderFile(paths.vert);
@@ -3285,8 +3285,8 @@ editor::Util::CustomShaderPaths editor::Project::resolveCustomShaderFiles(const 
     return paths;
 }
 
-bool editor::Project::readShaderFile(const std::string& relative, std::string& content) const{
-    const std::filesystem::path file = findShaderFile(impl->projectPath, getAssetsPath(), relative);
+bool editor::ProjectShaders::readShaderFile(const std::string& relative, std::string& content) const{
+    const std::filesystem::path file = findShaderFile(impl->projectPath, facade().getAssetsPath(), relative);
     if (file.empty()){
         return false;
     }
@@ -4139,11 +4139,11 @@ bool editor::ProjectSettings::shouldPackNativeResources() const{
     return impl->packNativeResources;
 }
 
-editor::ShaderOverrides& editor::Project::getShaderOverrides(){
+editor::ShaderOverrides& editor::ProjectShaders::getShaderOverrides(){
     return impl->shaderOverrides;
 }
 
-const editor::ShaderOverrides& editor::Project::getShaderOverrides() const{
+const editor::ShaderOverrides& editor::ProjectShaders::getShaderOverrides() const{
     return impl->shaderOverrides;
 }
 
@@ -4671,25 +4671,25 @@ void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settin
     }
 }
 
-const editor::ShaderCreationProjectSettings& editor::Project::getShaderCreationSettings() const{
+const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
     return impl->shaderCreationSettings;
 }
 
-void editor::Project::setShaderCreationSettings(const ShaderCreationProjectSettings& settings){
+void editor::ProjectShaders::setShaderCreationSettings(const ShaderCreationProjectSettings& settings){
     const bool changed = settings != impl->shaderCreationSettings;
     impl->shaderCreationSettings = settings;
     if (impl->settingsSnapshot) return;
     Engine::setShaderCreationSettings(settings.engineSettings());
     if (changed && impl->modelLoaded){
-        cook().markGeneratedSourcesDirty();
+        facade().cook().markGeneratedSourcesDirty();
     }
 }
 
-std::filesystem::path editor::Project::getShaderWarmupPath() const{
-    return getProjectPath() / "ShaderWarmup.json";
+std::filesystem::path editor::ProjectShaders::getShaderWarmupPath() const{
+    return facade().getProjectPath() / "ShaderWarmup.json";
 }
 
-void editor::Project::finishShaderWarmupRecording(){
+void editor::ProjectShaders::finishShaderWarmupRecording(){
     if (!ShaderWarmup::isRecording())
         return;
     ShaderWarmup::stopRecording();
@@ -4699,7 +4699,7 @@ void editor::Project::finishShaderWarmupRecording(){
     mergeIntoShaderWarmup(recorded, {});
 }
 
-bool editor::Project::clearShaderWarmup(){
+bool editor::ProjectShaders::clearShaderWarmup(){
     if (ShaderWarmup::isRecording()) {
         ShaderWarmup::stopRecording();
         ShaderWarmup::startRecording();
@@ -5231,7 +5231,7 @@ void editor::ProjectScripts::updateSceneCppScripts(SceneProject* sceneProject) {
     }
 }
 
-void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, bool includeRuntimeEntities) const {
+void editor::ProjectShaders::collectSceneShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, bool includeRuntimeEntities) const {
     if (!sceneProject || !sceneProject->scene) {
         return;
     }
@@ -5466,7 +5466,7 @@ void editor::Project::collectSceneShaderKeys(const SceneProject* sceneProject, s
     }
 }
 
-void editor::Project::collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const ShaderKeyPrefabs* prefabs) const {
+void editor::ProjectShaders::collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const Project::ShaderKeyPrefabs* prefabs) const {
     // What the content needs (derived from it without drawing: ShaderVariantCollector) and the
     // keys the scene had: its file's (an older editor's Stop added what Play loaded; Play's keys go
     // to the warm-up list now, S98 REQ-27). Never the variants its objects were loaded with in the
@@ -5513,9 +5513,9 @@ uint64_t editor::Project::Impl::materialFilesKey() const {
     return key;
 }
 
-std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::ShaderKeyPrefabs*)> editor::Project::gatherShaderKeyPrefabs() const {
-    std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> gathered(new ShaderKeyPrefabs(), [](ShaderKeyPrefabs* p) { delete p; });
-    gathered->project = this;
+std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::ShaderKeyPrefabs*)> editor::ProjectShaders::gatherShaderKeyPrefabs() const {
+    std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> gathered(new Project::ShaderKeyPrefabs(), [](Project::ShaderKeyPrefabs* p) { delete p; });
+    gathered->project = &facade();
     std::vector<ShaderVariantContent>& prefabContents = gathered->prefabContents;
     std::vector<std::unique_ptr<EntityRegistry>>& fileRegistries = gathered->fileRegistries;
     std::vector<std::shared_ptr<Scene>>& previewScenes = gathered->previewScenes;
@@ -5554,7 +5554,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     for (const fs::path& path : impl->findProjectFiles(ModuleUsageDetector::isScriptDocument))
         scanFile(impl->projectPath / path);
     // Lua can also ship from the external roots tracked by shaderListContext.
-    for (const fs::path& root : {getAssetsPath(), getLuaPath()}) {
+    for (const fs::path& root : {facade().getAssetsPath(), facade().getLuaPath()}) {
         if (impl->projectPath.empty() || !spelledBelowRoot(root, impl->projectPath).empty()) continue;
         for (const fs::path& script : ProjectChecks::findProjectFiles(root, {".lua", ".html", ".htm", ".rml", ".xhtml"}))
             scanFile(script);
@@ -5565,13 +5565,13 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     // (another thread, an export's, makes its own and leaves the kept ones alone)
     const uint64_t previewInputs = cacheFiles ? impl->shaderKeyPreviewInputs() : 0;
     if (cacheFiles && (previewInputs == 0 || !impl->shaderKeyPreviewsCurrent(previewInputs))) {
-        impl->shaderKeyPreviews = Impl::ShaderKeyPreviews();
+        impl->shaderKeyPreviews = Project::Impl::ShaderKeyPreviews();
     }
     // this build's, all the next gathering finds: the preview of a prefab that left the build goes
     std::map<fs::path, std::shared_ptr<Scene>> previewsOfTheBuild;
     for (const PrefabSceneInfo& info : impl->collectAllPrefabs()) {
         ShaderVariantContent content;
-        const Prefab* loadedPrefab = prefabs().getPrefab(info.prefabPath);
+        const Prefab* loadedPrefab = facade().prefabs().getPrefab(info.prefabPath);
         Prefab fromFile;
         if (!loadedPrefab || !loadedPrefab->registry) {
             const std::string key = FileUtils::pathToGenericUtf8(info.prefabPath);
@@ -5582,16 +5582,16 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
                 loadedPrefab = &cached->second->prefab;
             } else {
                 try {
-                    fromFile.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root);
+                    fromFile.loadRegistry(DocumentFiles::read(facade().getProjectPath() / info.prefabPath, DocumentKind::Prefab).root);
                     // the variants its linked .material files make, as the build reads it (S98 REQ-29)
-                    if (fromFile.followMaterialFiles) models().applyLinkedMaterialFiles(fromFile.registry.get());
+                    if (fromFile.followMaterialFiles) facade().models().applyLinkedMaterialFiles(fromFile.registry.get());
                 } catch (const std::exception& e) {
                     Out::error("Failed to read prefab %s for its shaders: %s", info.prefabPath.string().c_str(), e.what());
                     continue;
                 }
                 loadedPrefab = nullptr;
                 if (serial != 0) {
-                    auto file = std::make_shared<Impl::ShaderKeyPrefabFile>(Impl::ShaderKeyPrefabFile{serial, materials, std::move(fromFile)});
+                    auto file = std::make_shared<Project::Impl::ShaderKeyPrefabFile>(Project::Impl::ShaderKeyPrefabFile{serial, materials, std::move(fromFile)});
                     impl->shaderKeyPrefabFiles[key] = file;
                     gathered->files.push_back(file);
                     loadedPrefab = &file->prefab;
@@ -5618,7 +5618,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
             }
             if (!previewScene) {
                 previewScene = std::make_shared<Scene>();
-                if (const_cast<Project*>(this)->prefabs().instantiatePrefabPreview(previewScene.get(), info.prefabPath) == NULL_ENTITY) {
+                if (const_cast<Project*>(&facade())->prefabs().instantiatePrefabPreview(previewScene.get(), info.prefabPath) == NULL_ENTITY) {
                     previewScene.reset();
                 }
             }
@@ -5648,10 +5648,10 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
         for (const auto& [path, prefab] : impl->prefabAssets) {
             if (impl->projectFileList->serialOf(FileUtils::pathToGenericUtf8(path)) == 0) {
                 // its file is not in the list (below a nested project): nothing would tell of its change
-                impl->shaderKeyPreviews = Impl::ShaderKeyPreviews();
+                impl->shaderKeyPreviews = Project::Impl::ShaderKeyPreviews();
                 break;
             }
-            Impl::ShaderKeyPreviews::LoadedPrefab stamp = Impl::stampShaderKeyPrefab(prefab);
+            Project::Impl::ShaderKeyPreviews::LoadedPrefab stamp = Project::Impl::stampShaderKeyPrefab(prefab);
             stamp.before = loadedBefore.count(path) != 0;
             impl->shaderKeyPreviews.prefabs.emplace(path, std::move(stamp));
         }
@@ -5700,14 +5700,14 @@ bool editor::Project::Impl::shaderKeyPreviewsCurrent(uint64_t inputs) const {
     return true;
 }
 
-void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
+void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys) const {
     if (!sceneProject || !sceneProject->scene) {
         return;
     }
     collectRequiredShaderKeys(sceneProject, keys, *gatherShaderKeyPrefabs());
 }
 
-void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const ShaderKeyPrefabs& prefabs) const {
+void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& keys, const Project::ShaderKeyPrefabs& prefabs) const {
     if (!sceneProject || !sceneProject->scene) {
         return;
     }
@@ -5718,9 +5718,9 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     const std::vector<ShaderVariantContent>& prefabContents = prefabs.prefabContents;
 
     const bool scriptsPost = scriptsSetPostProcessing();
-    ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, getProjectPath(), scriptsSetLightCapacity(),
+    ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
-                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), settings().getMobilePbrTier(), cook().getShippedTerrainTiers(),
+                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(), facade().cook().getShippedTerrainTiers(),
                                          scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
@@ -5735,7 +5735,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
         // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
         const bool postColor = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(sceneProject->scene)).tailColor;
         for (const fs::path& effect : effects) {
-            std::ifstream file(getProjectPath() / effect, std::ios::binary);
+            std::ifstream file(facade().getProjectPath() / effect, std::ios::binary);
             if (!file) {
                 continue;
             }
@@ -5746,7 +5746,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
                 continue;
             }
             // a current bake ships with the effect (R105): Render Mode Baked or Auto may draw its quad (R37)
-            const bool currentBake = vfxedit::vfxBakeStatusOnDisk(const_cast<Project*>(this), document, FileUtils::pathToGenericUtf8(effect)) ==
+            const bool currentBake = vfxedit::vfxBakeStatusOnDisk(const_cast<Project*>(&facade()), document, FileUtils::pathToGenericUtf8(effect)) ==
                                      vfxedit::VfxBakeStatus::Current;
             vfx::collectShaderKeys(document, postColor, keys, currentBake);
             if (scriptsPost) {
@@ -5760,7 +5760,7 @@ void editor::Project::collectRequiredShaderKeys(const SceneProject* sceneProject
     }
 }
 
-bool editor::Project::scriptsMention(const char* text) const {
+bool editor::ProjectShaders::scriptsMention(const char* text) const {
     if (!impl->usesProjectFileList()) {
         for (const std::string& content : impl->readProjectScripts()) {
             if (content.find(text) != std::string::npos) return true;
@@ -5783,32 +5783,32 @@ bool editor::Project::scriptsMention(const char* text) const {
     return found;
 }
 
-bool editor::Project::scriptsSetLightCapacity() const {
+bool editor::ProjectShaders::scriptsSetLightCapacity() const {
     // Scene.maxLightsPerObject (Lua) or Scene::setMaxLightsPerObject (C++): the one way the
     // light capacity tier of the lit variants changes at runtime
     return scriptsMention("axLightsPerObject");
 }
 
-bool editor::Project::scriptsSetShadowQuality() const {
+bool editor::ProjectShaders::scriptsSetShadowQuality() const {
     // scene.shadowQuality (Lua) or Scene::setShadowQuality (C++): the shadow tier, and with it
     // the High filters' variant bit, can change at runtime
     return scriptsMention("hadowQuality");
 }
 
-bool editor::Project::scriptsSetLight2D() const {
+bool editor::ProjectShaders::scriptsSetLight2D() const {
     // scene.ambientLight2DColor / ambientLight2DIntensity / ambientLight2DWithoutLights /
     // light2DSteps (Lua) or Scene::setAmbientLight2D / setAmbientLight2DWithoutLights /
     // setLight2DSteps (C++)
     return scriptsMention("mbientLight2D") || scriptsMention("ight2DSteps");
 }
 
-bool editor::Project::scriptsSetPostProcessing() const {
+bool editor::ProjectShaders::scriptsSetPostProcessing() const {
     // scene.postProcessing (Lua) or Scene::setPostProcessing (C++): the post-processing colour's
     // variant bit can change at runtime
     return scriptsMention("ostProcessing");
 }
 
-std::vector<std::string> editor::Project::scriptsPostProcessingFields() const {
+std::vector<std::string> editor::ProjectShaders::scriptsPostProcessingFields() const {
     std::vector<std::string> named;
     std::vector<const std::string*> contents;
     std::vector<std::string> read;
@@ -5832,14 +5832,14 @@ std::vector<std::string> editor::Project::scriptsPostProcessingFields() const {
     return named;
 }
 
-void editor::Project::dropDeadForkKeys(std::set<ShaderKey>& shaderKeys, std::set<std::string>* deadForks) const {
+void editor::ProjectShaders::dropDeadForkKeys(std::set<ShaderKey>& shaderKeys, std::set<std::string>* deadForks) const {
     // one resolution per fork (a fork has many variants)
     std::map<uint16_t, bool> resolves;
     for (auto it = shaderKeys.begin(); it != shaderKeys.end();) {
         const uint16_t customId = ShaderPool::getCustomIdFromKey(*it);
         auto known = resolves.find(customId);
         if (known == resolves.end()) {
-            known = resolves.emplace(customId, ShaderBuilder::customShaderResolves(const_cast<Project*>(this), *it)).first;
+            known = resolves.emplace(customId, ShaderBuilder::customShaderResolves(const_cast<Project*>(&facade()), *it)).first;
             if (!known->second && deadForks) deadForks->insert(ShaderPool::getCustomShaderName(customId));
         }
         it = known->second ? std::next(it) : shaderKeys.erase(it);
@@ -5851,11 +5851,11 @@ void editor::Project::Impl::buildStandaloneShaderCache(const std::set<ShaderKey>
     builder.buildMissingShaders(shaderKeys, &facade());
 }
 
-void editor::Project::invalidateCustomShaders() {
+void editor::ProjectShaders::invalidateCustomShaders() {
     invalidateCustomShaders([](const std::string&) { return true; });
 }
 
-void editor::Project::invalidateCustomShaders(const std::function<bool(const std::string& fork)>& which) {
+void editor::ProjectShaders::invalidateCustomShaders(const std::function<bool(const std::string& fork)>& which) {
     // Drop the editor's compiled cache for forked shaders, free their GPU handles, and
     // flag every renderable that uses one so RenderSystem recompiles it on the next draw.
     editor::ShaderBuilder::invalidateCustomShaders(which);
@@ -5866,7 +5866,7 @@ void editor::Project::invalidateCustomShaders(const std::function<bool(const std
     auto fork = [&which](const std::string& shader) {
         return !shader.empty() && !ShaderReference::isLibrary(shader) && which(shader);
     };
-    for (auto& sceneProject : getScenes()) {
+    for (auto& sceneProject : facade().getScenes()) {
         if (!sceneProject.scene)
             continue;
         Scene* scene = sceneProject.scene;
@@ -7972,7 +7972,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setProcMatQaSettings(procmat::ProcMatQaSettings());
     facade().settings().setVfxQaSettings(vfxedit::VfxQaSettings());
     facade().settings().setVfxReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
-    facade().setShaderCreationSettings(ShaderCreationProjectSettings());
+    facade().shaders().setShaderCreationSettings(ShaderCreationProjectSettings());
     facade().settings().setSaveGameSettings(SaveGameSettings());
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
@@ -7999,7 +7999,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setPhysics2DNewSceneSettings(Physics2DNewSceneSettings());
     unreadableInputNode.clear();
     inputMigration = InputActionsMigration();
-    facade().setShaderGlobals({});
+    facade().shaders().setShaderGlobals({});
     packNativeResources = ProjectSettings::defaultPackNativeResources;
     versionControlMetadata = ProjectSettings::defaultVersionControlMetadata;
     // the project's version control ends with it (R11: its revert backups too)
@@ -8525,7 +8525,7 @@ void editor::Project::Impl::collectPlayShaderKeys(PlaySession& session, const st
         SceneProject* sceneProject = runtimeOf(entry);
         if (!sceneProject || !sceneProject->scene) continue;
         std::set<ShaderKey> keys;
-        facade().collectSceneShaderKeys(sceneProject, keys, true);
+        facade().shaders().collectSceneShaderKeys(sceneProject, keys, true);
         std::scoped_lock lock(playSessionMutex);
         session.playShaderKeys[owner].insert(keys.begin(), keys.end());
     }
@@ -8628,7 +8628,7 @@ void editor::Project::Impl::finalizeStop(SceneProject* mainSceneProject, std::ve
         // loaded state). Stop writes no scene file (S98 REQ-27): they go to the warm-up list below.
         if (entry.sourceSceneId != NULL_PROJECT_SCENE) {
             std::set<ShaderKey>& playKeys = discoveredKeys[entry.sourceSceneId];
-            facade().collectSceneShaderKeys(sceneProject, playKeys);
+            facade().shaders().collectSceneShaderKeys(sceneProject, playKeys);
             // and what the session's objects drew with, collected before the scripts went
             if (auto collected = playShaderKeys.find(entry.sourceSceneId); collected != playShaderKeys.end()) {
                 playKeys.insert(collected->second.begin(), collected->second.end());
@@ -8690,7 +8690,7 @@ void editor::Project::Impl::finalizeStop(SceneProject* mainSceneProject, std::ve
         }
     }
 
-    facade().addPlayShaderKeysToWarmup(discoveredKeys);
+    facade().shaders().addPlayShaderKeysToWarmup(discoveredKeys);
 
     // every played scene's sounds and the music stopped, so their voice_stop lines are written
     MusicPlayer::reset();
@@ -9921,10 +9921,10 @@ bool editor::Project::Impl::prepareSceneSave(SceneProject* sceneProject, const s
     std::set<ShaderKey> shaderKeys;
     {
         const ProjectFileList::Hold oneAnswer(projectFileList.get());
-        facade().collectSavedShaderKeys(sceneProject, shaderKeys);
+        facade().shaders().collectSavedShaderKeys(sceneProject, shaderKeys);
     }
     // the variants of a fork whose files are gone: the export could only fail building them
-    facade().dropDeadForkKeys(shaderKeys);
+    facade().shaders().dropDeadForkKeys(shaderKeys);
     sceneProject->shaderKeys = std::move(shaderKeys);
 
     // paths assigned since the last save get their assets' GUIDs (S04); a background save
@@ -13668,7 +13668,7 @@ editor::Project::Impl::PlayStartupPrepared editor::Project::Impl::preparePlaySta
         generatedSourcesDirty.store(true);
     }
 
-    result.shaderKeys = facade().collectStandaloneShaderKeys();
+    result.shaderKeys = facade().shaders().collectStandaloneShaderKeys();
     // the C++ native plugins (plugins/native/cpp) live in the Play library too
     result.hasCppScripts = !mergedCppScripts.empty() || facade().scripts().hasNativeCppPlugins();
     result.status = PlayStartupPrepared::Status::Ready;
@@ -13722,7 +13722,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 try {
                     ShaderListLimit oneScene;
                     oneScene.maxScenes = 1;
-                    done = facade().refreshClosedSceneShaderKeys(oneScene).complete();
+                    done = facade().shaders().refreshClosedSceneShaderKeys(oneScene).complete();
                 } catch (const std::exception& e) {
                     Out::error("Reading the closed scenes' shaders: %s", e.what());
                 }
@@ -14451,7 +14451,7 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     preparePlayAudioCapture();
     resetPlayAudio(true);
     // and from the declared global shader values (Project Settings > Graphics > Shader Globals)
-    resetPlayShaderGlobals();
+    shaders().resetPlayShaderGlobals();
     // and CameraShake's one-time warnings (a missing Camera Shaker) say it again in this Play
     CameraShake::resetWarnings();
     CommandHandle::get(sceneId)->beginPlaySession();
@@ -14565,7 +14565,7 @@ void editor::Project::stop(uint32_t sceneId) {
     loadtiming::abandonLoad();
     EditorDiagnostics::setPlaying(false, sceneProject->name);
     if (sceneProject->playState != ScenePlayState::STOPPED) journalPlay("stop");
-    finishShaderWarmupRecording();
+    shaders().finishShaderWarmupRecording();
     // the particle instance limit's counts and warnings were this Play's
     ParticleSubsystem::resetInstanceCounters();
 
@@ -14786,7 +14786,7 @@ void editor::Project::stop(uint32_t sceneId) {
             releasePlayAudioDriver();
             resetPlayAudio(false);
             // and the global shader values scripts set (Shader.setGlobal*)
-            resetPlayShaderGlobals();
+            shaders().resetPlayShaderGlobals();
             // and the fog profiles scripts cloned (FogProfile:clone)
             FogProfileLibrary::resetRuntime();
 

@@ -246,6 +246,7 @@
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
+#include "project/ProjectShaders.h"
 
 #include <filesystem>
 #include <cstdlib>
@@ -4102,7 +4103,7 @@ void editor::App::engineInit(int argc, char** argv) {
     // the builder's cache too, so they compile from the new source (and what draws with a forked
     // shader the registry's reset reached re-binds, as after any shader edit)
     ::jasperengine::htmlui::EffectRegistry::get().setProjectEffectListener([this](const std::string&) {
-        project.invalidateCustomShaders();
+        project.shaders().invalidateCustomShaders();
     });
 
     Engine::setAsyncLoading(true);

@@ -274,7 +274,7 @@ feature; what the merge decided:
   effect `.frag` is checked as an effect (`ProjectChecks`, `check_shader`), never as a library
   manifest (its `// @effect` header would read as an invalid one); `guessShaderType` tries the
   effect header first; `ShaderBuilder` reads a fragment-only effect from the assets directory
-  first, other forks project-relative first (the library's `Project::findShaderFile`). Export
+  first, other forks project-relative first (the library's `ProjectShaders::findShaderFile`). Export
   collects the UI_EFFECT keys of the documents beside the library's light-capacity,
   post-colour, uber and bloom variants (`collectScene` takes both sides' arguments).
 - **Frame order (decision).** Unchanged for the HTML UI: every document pass (layers, filters,

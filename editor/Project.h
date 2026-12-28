@@ -138,6 +138,7 @@ namespace jasperengine::editor{
     class ProjectSettings;
     class ProjectCook;
     class ProjectScripts;
+    class ProjectShaders;
     struct LocalBuildSettings;
 
     // project/ProjectSettingsTypes.h and project/PrefabRecords.h
@@ -241,7 +242,7 @@ namespace jasperengine::editor{
         std::string error;
     };
 
-    // How much Project::refreshClosedSceneShaderKeys may read before it stops and says what is left
+    // How much ProjectShaders::refreshClosedSceneShaderKeys may read before it stops and says what is left
     struct ShaderListLimit {
         size_t maxScenes = SIZE_MAX;
         std::int64_t maxMillis = -1;  // -1: no limit
@@ -322,6 +323,7 @@ namespace jasperengine::editor{
         friend class ModuleUsageDetector;
         friend class ScriptAttach;
         friend class ModelUsageIndex;
+        friend class ProjectShaders;
         friend class ProjectScripts;
         friend class ProjectCook;
         friend class ProjectSettings;
@@ -338,6 +340,10 @@ namespace jasperengine::editor{
         explicit Project(SettingsSnapshotTag);
 
     public:
+        // Shader forks, variant lists, warm-up and Shader Globals (editor/project/ProjectShaders.h): a new one goes there, not here
+        ProjectShaders& shaders();
+        const ProjectShaders& shaders() const;
+
         // C++ and Lua scripts (editor/project/ProjectScripts.h): a new one goes there, not here
         ProjectScripts& scripts();
         const ProjectScripts& scripts() const;
@@ -389,70 +395,6 @@ namespace jasperengine::editor{
         // resolve through this project's import cache from the first scene on (#1015)
         void provideImportedSheets();
 
-        // ---- The project's shader list (docs/specs/S64-shader-lists.md). One source for an export,
-        // generate_shaders, get_build_info, Play's startup and the Build Settings window:
-        // refreshClosedSceneShaderKeys (not needed right after an export's saves), then
-        // collectBuildShaderKeys, then finishBuildShaderKeys.
-        //
-        // Makes each closed scene's shaderKeys what an export would find: its file's keys and what
-        // its content needs, computed from its file as an export's load and save do, without
-        // drawing or any GPU work. Cached by the file's hash (ShaderListCache): an unchanged
-        // project reads no scene. Main thread; a scene read is a load's stall, so what can take long
-        // goes through `limit` and comes again for what is pending. Unreadable scenes are named.
-        ShaderListStatus refreshClosedSceneShaderKeys(const ShaderListLimit& limit = {});
-        // What the scenes need, normalized: each one's keys, and what an open one has loaded and
-        // needs now. Any thread an export runs on. Keys of project forks whose sources are gone
-        // are left out (the build could only fail on them), their names added to deadForks.
-        // `onlyScenes`: those scenes alone (a content bundle's, content-bundles.md R4)
-        void collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks = nullptr,
-                                    const std::set<uint32_t>* onlyScenes = nullptr) const;
-        // The list of a build from what the scenes need: what every build ships, the additions and
-        // the warm-up list in (a deleted fork's left out, named in deadForks), the exclusions out
-        std::set<ShaderKey> finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
-                                                  const std::set<ShaderKey>& exclusions,
-                                                  std::set<std::string>* deadForks = nullptr) const;
-
-        // The standalone build reads shaders from the editor cache (JASPERENGINE_SHADER_PATH)
-        // and cannot compile, so a variant the editor never draws with is missing there. The
-        // keys are read from the scenes (main thread), the build runs anywhere. The same list as
-        // an export's, whichever scenes are open (S64).
-        std::set<ShaderKey> collectStandaloneShaderKeys();
-
-        // Live-derive the shader keys a scene needs from its current components
-        // (used at scene save and by the Export window's pre-populated list). With
-        // includeRuntimeEntities, also every GameObject made during Play (scripts, prefab spawns)
-        void collectSceneShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys,
-                                    bool includeRuntimeEntities = false) const;
-        // Removes the keys of project forks whose sources no longer resolve (deleted forks: what
-        // the export's shader build would fail on), adding their names to deadForks
-        void dropDeadForkKeys(std::set<ShaderKey>& shaderKeys, std::set<std::string>* deadForks = nullptr) const;
-        // a project script sets the scene's maxLightsPerObject (the export then ships the lit
-        // variants of every light capacity tier, see ShaderVariantCollector)
-        bool scriptsSetLightCapacity() const;
-        // a script sets the 2D ambient or the Light Steps (S78: variants of the 2D-lit meshes)
-        bool scriptsSetLight2D() const;
-        // a project script sets the scene's post-processing (both states of its colour variant bit ship)
-        bool scriptsSetShadowQuality() const;
-        bool scriptsSetPostProcessing() const;
-        // the PostProcessingSettings switches project scripts name (ShaderVariantCollector::
-        // getScriptableEffectFields, getScriptableCavityFields), for the uber and Cavity variants
-        // an export ships
-        std::vector<std::string> scriptsPostProcessingFields() const;
-        // a project script contains text
-        bool scriptsMention(const char* text) const;
-        // The shader keys a loaded scene needs, derived from content without drawing anything:
-        // its GameObjects and every prefab of the build (one a script spawns into it), in every
-        // lighting setup they can make (see ShaderVariantCollector)
-        void collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys) const;
-        // The build's prefabs as those keys read them (every scene's the same): gathered once for a
-        // pass over many scenes, and what the gathering loaded goes with it
-        std::unique_ptr<ShaderKeyPrefabs, void (*)(ShaderKeyPrefabs*)> gatherShaderKeyPrefabs() const;
-        void collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const ShaderKeyPrefabs& prefabs) const;
-        // The shader keys a save writes into the scene file (shaderKeys): what the content needs
-        // (collectRequiredShaderKeys) and the keys it had (its file's), never what
-        // has drawn, so the same scene saves the same list whatever rendered before
-        void collectSavedShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const ShaderKeyPrefabs* prefabs = nullptr) const;
-
         std::string getName() const;
         // The C++ scripts library's name (the project name as an identifier)
         const std::string& getLibName() const;
@@ -477,13 +419,6 @@ namespace jasperengine::editor{
         // headers are no engine API
         static bool isEngineApiSkippedDir(const std::filesystem::path& dir);
 
-        // Project Settings > Build > Runtime Shader Compilation: an exported build carries
-        // the shader compiler and builds the variants it does not ship precompiled
-        // (scripted meshes and materials) instead of leaving out what draws with them.
-        // The editor always compiles.
-        void setRuntimeShadersEnabled(bool enabled);
-        bool isRuntimeShadersEnabled() const;
-
         // an older editor's Input Manager node (Stream::decodeProject), and its asset written
         // (Project::load): false + a Console error when the file cannot be written
         void setInputActionsMigration(const InputActionsMigration& migration);
@@ -494,15 +429,6 @@ namespace jasperengine::editor{
         // Play starts and stops with clean input: no held keys, touches, rebinding overrides,
         // disabled actions or simulated sources of the last Play
         void resetPlayInput() const;
-
-        // Project Settings > Graphics > Shader Globals. Setting them validates nothing (callers
-        // do: ShaderGlobals::validate) and declares them to the engine's ShaderGlobals (the
-        // Scene and Game views and a running Play read them at once)
-        void setShaderGlobals(const std::vector<ShaderGlobalDecl>& decls);
-        const std::vector<ShaderGlobalDecl>& getShaderGlobals() const;
-        void applyShaderGlobals() const;
-        // a Play starts and stops with the declared defaults (the values scripts set are gone)
-        void resetPlayShaderGlobals() const;
 
         // Absolute roots stored references are relative to: assets for textures, models,
         // sounds and fonts ("asset://"), Lua for script entries ("lua://").
@@ -522,23 +448,6 @@ namespace jasperengine::editor{
         bool isInsideAssetsPath(const std::filesystem::path& path) const;
         std::filesystem::path resolveLuaPath(const std::filesystem::path& luaRelative) const;
         std::filesystem::path normalizeToLuaRelative(const std::filesystem::path& path) const;
-
-        // Shader fork files. A fork path (customShader, a material's shader, an include) is
-        // project-relative; one the project root does not have is looked up in the assets
-        // directory, the assets-relative spelling ("shaders/x" for "assets/shaders/x"). The
-        // game resolves both alike: its asset root holds the assets directory and, at their
-        // project-relative paths, every shader source (Exporter::copyCustomShaderSources,
-        // which wins on a clash, as the project root wins here). The one place of the rule:
-        // the absolute file, or empty when neither root has it.
-        static std::filesystem::path findShaderFile(const std::filesystem::path& projectRoot, const std::filesystem::path& assetsRoot,
-                                                    const std::string& relative);
-        // the project-relative path of the file a fork path resolves to (as given when none has
-        // it), to show, open and match it
-        std::string resolveShaderFile(const std::string& relative) const;
-        // Util::resolveCustomShaderPaths with each entry point through resolveShaderFile
-        CustomShaderPaths resolveCustomShaderFiles(const std::string& customShader) const;
-        // reads a fork file as the shader compilers and manifests see it
-        bool readShaderFile(const std::string& relative, std::string& content) const;
 
         // What changing the assets / Lua directories would do (project-window spec 6.9); nothing
         // changes (closed scenes are loaded and unloaded to read their references).
@@ -580,32 +489,12 @@ namespace jasperengine::editor{
         // or one whose encode would leave a GameObject out (Stream::SavedEntitiesCheck)
         YAML::Node encodeDocument(uint32_t sceneId);
 
-        ShaderOverrides& getShaderOverrides();
-        const ShaderOverrides& getShaderOverrides() const;
         // Play start: Engine.targetFrameRate / vSyncCount, Screen and the application info from
         // settings(), before any script runs (the generated main of an export does the same)
         void applyPresentationSettings();
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
-
-        // Project Settings > Graphics > Shader Creation (spec S32): the budget and warm draws apply
-        // to the editor at once, asynchronous creation on its next start; exports bake them in
-        const ShaderCreationProjectSettings& getShaderCreationSettings() const;
-        void setShaderCreationSettings(const ShaderCreationProjectSettings& settings);
-        // the project's shader warm-up list (ShaderWarmup), next to project.yaml
-        std::filesystem::path getShaderWarmupPath() const;
-        // Stop of a Play that recorded: the run's entries merged into the list file
-        void finishShaderWarmupRecording();
-        // Stop: the variants a Play session drew with that the played scenes' own lists lack go
-        // to the warm-up list (S98 REQ-27), never into a scene file. `discovered`: by the editor
-        // scene each ran for
-        void addPlayShaderKeysToWarmup(const std::map<uint32_t, std::set<ShaderKey>>& discovered);
-        // `recorded` (a list's text, or empty) and `variants` merged into the list file, which is
-        // written (sorted, atomically) only when it gains an entry; true when it was written
-        bool mergeIntoShaderWarmup(const std::string& recorded, const std::set<ShaderKey>& variants);
-        // empties the list file (and a recording in progress)
-        bool clearShaderWarmup();
 
         // what the next Play does about its audio capture (audio_session arm); it is used once
         struct AudioCaptureArm {
@@ -1032,13 +921,6 @@ namespace jasperengine::editor{
         // prefab stage and loaded prefab (EntityRegistry::compactComponents): between editor
         // steps (MCP calls) and before a thread reads them
         void compactAllComponents();
-
-        // Flushes compiled forked-shader caches and flags meshes that use a custom
-        // shader for reload, so editing a shader source file updates the viewport.
-        void invalidateCustomShaders();
-        // Only the forks `which` names (their custom shader name): the hot reload of some shader
-        // files keeps every other fork bound (S05 R11)
-        void invalidateCustomShaders(const std::function<bool(const std::string& fork)>& which);
 
         SceneProject* getScene(uint32_t sceneId);
         const SceneProject* getScene(uint32_t sceneId) const;

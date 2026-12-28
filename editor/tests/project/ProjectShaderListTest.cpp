@@ -25,6 +25,7 @@
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectShaders.h"
 
 #include <chrono>
 #include <filesystem>
@@ -110,7 +111,7 @@ namespace {
             ShaderListLimit oneScene;
             oneScene.maxScenes = 1;
             for (size_t pass = 0; pass <= closedCount + 1; ++pass) {
-                const ShaderListStatus status = project.refreshClosedSceneShaderKeys(oneScene);
+                const ShaderListStatus status = project.shaders().refreshClosedSceneShaderKeys(oneScene);
                 total.hashed += status.filesHashed;
                 total.read += status.scenesRead;
                 if (status.complete()) return total;
@@ -135,7 +136,7 @@ TEST_F(ProjectShaderList, ReadsClosedScenesWithoutADevice) {
     ASSERT_EQ(closed->scene, nullptr) << "only the first scene opens";
     ASSERT_TRUE(closed->shaderKeys.empty()) << "its file saved none";
 
-    const ShaderListStatus status = project.refreshClosedSceneShaderKeys();
+    const ShaderListStatus status = project.shaders().refreshClosedSceneShaderKeys();
     EXPECT_TRUE(status.complete());
     EXPECT_TRUE(status.unreadableScenes.empty());
     EXPECT_EQ(status.scenesRead, 1u);
@@ -145,14 +146,14 @@ TEST_F(ProjectShaderList, ReadsClosedScenesWithoutADevice) {
 }
 
 TEST_F(ProjectShaderList, AnUnchangedFileIsNotReadAgain) {
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 
     // new bytes: read; a new stamp with the same bytes is the same file
     projectShaderListWriteText(dir.path() / "Closed.scene", sceneText(12, "Closed", "# changed\n"));
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     fs::last_write_time(dir.path() / "Closed.scene", fs::last_write_time(dir.path() / "Closed.scene") + std::chrono::hours(1));
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 }
 
 // Each pass hashed every file not read yet, so a project's first Play hashed its closed scenes
@@ -223,18 +224,18 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
         project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::HIGH);
     }
 
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     EXPECT_EQ(tiers(), (std::set<std::string>{"high"})) << "every platform at High";
 
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
     }
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
     EXPECT_EQ(tiers(), (std::set<std::string>{"low"})) << "every platform at Low";
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 
     project.settings().setShipAllTerrainTiers(true);
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
     EXPECT_EQ(tiers(), (std::set<std::string>{"high", "medium", "low"}));
 
     project.settings().setShipAllTerrainTiers(false);
@@ -245,33 +246,33 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
 }
 
 TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
-    // a script can reach other variants (Project::scriptsMention)
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    // a script can reach other variants (ProjectShaders::scriptsMention)
     projectShaderListWriteText(dir.path() / "scripts" / "game.lua", "scene.postProcessing = true\n");
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
     // a Visual Effect's variants (VFX R56), and its bake: a current one ships the Baked quad's,
     // and baking writes only the index beside the unchanged .vfx
     projectShaderListWriteText(dir.path() / "assets" / "burst.vfx", "{}\n");
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     projectShaderListWriteText(dir.path() / "assets" / "burst.vfxbake.json", "{}\n");
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u) << "a new bake index is a change";
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "a new bake index is a change";
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 }
 
 // S48: a game whose scripts play a screen transition ships the transition's program
 TEST_F(ProjectShaderList, AScriptNamingATransitionAddsItsProgram) {
     const ShaderKey transition = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::TRANSITION, 0));
-    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
     std::set<ShaderKey> keys;
-    project.collectBuildShaderKeys(keys);
-    EXPECT_EQ(project.finishBuildShaderKeys(keys, {}, {}).count(transition), 0u) << "no script names one";
+    project.shaders().collectBuildShaderKeys(keys);
+    EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(transition), 0u) << "no script names one";
 
     projectShaderListWriteText(dir.path() / "scripts" / "game.lua", "Transition.play('iris', 0.5)\n");
-    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
     keys.clear();
-    project.collectBuildShaderKeys(keys);
-    EXPECT_EQ(project.finishBuildShaderKeys(keys, {}, {}).count(transition), 1u) << "the script names one: its program ships";
+    project.shaders().collectBuildShaderKeys(keys);
+    EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(transition), 1u) << "the script names one: its program ships";
 }
 
 TEST_F(ProjectShaderList, PlayRecordsTheCurrentCortaoPassesWithoutASavedSceneEdit) {
@@ -283,7 +284,7 @@ TEST_F(ProjectShaderList, PlayRecordsTheCurrentCortaoPassesWithoutASavedSceneEdi
     open->scene->setSSAODepthPyramid(true);
     open->scene->setSSAOTemporal(true);
     std::set<ShaderKey> play;
-    project.collectSceneShaderKeys(open, play, true);
+    project.shaders().collectSceneShaderKeys(open, play, true);
     EXPECT_TRUE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(0, true, false))));
     EXPECT_TRUE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::REDUCE)));
     EXPECT_TRUE(play.count(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, ssao::HISTORY)));
@@ -296,8 +297,8 @@ TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
     projectShaderListWriteText(dir.path() / "Closed.scene", scene);
     const SceneProject* closed = closedScene();
     ASSERT_NE(closed, nullptr);
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
     for (int quality = 0; quality <= 2; ++quality) {
         EXPECT_TRUE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, false, true))));
         EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(quality, false, false))));
@@ -310,8 +311,8 @@ TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
     DeviceSettings capped = original;
     capped.tier(DevicePlatformGroup::Web, DeviceTier::High).set(DeviceOverride::SSAOQuality, 0.0f);
     project.settings().setDeviceSettings(capped);
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
-    EXPECT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
     project.settings().setDeviceSettings(original);
     EXPECT_EQ(closed->scene, nullptr);
     Exporter exporter;
@@ -319,11 +320,11 @@ TEST_F(ProjectShaderList, ClosedCortaoSceneRebuildsItsKeysWhenTierCapsChange) {
 }
 
 TEST_F(ProjectShaderList, LuaAndCppCanSwitchEveryCortaoProgramWithRuntimeCompilationOff) {
-    project.setRuntimeShadersEnabled(false);
+    project.shaders().setRuntimeShadersEnabled(false);
     const SceneProject* closed = closedScene();
     ASSERT_NE(closed, nullptr);
     const ShaderKey classic = ShaderPool::getShaderKey(ShaderType::SSAO, 0);
-    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
     EXPECT_FALSE(closed->shaderKeys.count(classic));
 
     std::set<ShaderKey> required{classic};
@@ -351,17 +352,17 @@ TEST_F(ProjectShaderList, LuaAndCppCanSwitchEveryCortaoProgramWithRuntimeCompila
         SCOPED_TRACE(script.file);
         const fs::path file = dir.path() / "scripts" / script.file;
         projectShaderListWriteText(file, script.code);
-        ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+        ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
         ASSERT_EQ(closed->scene, nullptr);
         Exporter exporter;
         const auto shipped = ExporterTestAccess::resolveShaderKeys(exporter, &project);
-        EXPECT_EQ(shipped, project.collectStandaloneShaderKeys());
+        EXPECT_EQ(shipped, project.shaders().collectStandaloneShaderKeys());
         for (ShaderKey key : required) {
             EXPECT_TRUE(closed->shaderKeys.count(key)) << ShaderPool::getShaderKeyText(key);
             EXPECT_TRUE(shipped.count(key)) << ShaderPool::getShaderKeyText(key);
         }
         ASSERT_TRUE(fs::remove(file));
-        ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+        ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
         EXPECT_FALSE(closed->shaderKeys.count(classic)) << "the saved scene never enabled AO";
     }
 }
@@ -370,12 +371,12 @@ TEST_F(ProjectShaderList, ExternalLuaSwitchesOnlyTheNamedCortaoOptions) {
     jasperengine::test::TestTempDir scripts("external-ao");
     project.settings().setLuaDir(scripts.path());
     projectShaderListWriteText(scripts / "game.lua", "scene.ssaoMethod = SSAOMethod.CORTAO\nscene.ssaoBentNormals = true\n");
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     const SceneProject* closed = closedScene();
     ASSERT_NE(closed, nullptr);
     EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, 0)));
     projectShaderListWriteText(scripts / "start.lua", "scene.ssaoEnabled = true\n");
-    ASSERT_EQ(project.refreshClosedSceneShaderKeys().scenesRead, 1u);
+    ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     for (bool bent : {false, true}) {
         EXPECT_TRUE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(1, false, bent))));
         EXPECT_FALSE(closed->shaderKeys.count(ShaderPool::getShaderKey(ShaderType::SSAO, ssao::estimatorKey(2, false, bent))));
@@ -388,7 +389,7 @@ TEST_F(ProjectShaderList, ExternalLuaSwitchesOnlyTheNamedCortaoOptions) {
 TEST_F(ProjectShaderList, ALimitLeavesTheRestPending) {
     ShaderListLimit none;
     none.maxScenes = 0;
-    const ShaderListStatus waiting = project.refreshClosedSceneShaderKeys(none);
+    const ShaderListStatus waiting = project.shaders().refreshClosedSceneShaderKeys(none);
     EXPECT_FALSE(waiting.complete());
     ASSERT_EQ(waiting.pendingScenes.size(), 1u);
     EXPECT_EQ(waiting.pendingScenes[0], "Closed");
@@ -397,18 +398,18 @@ TEST_F(ProjectShaderList, ALimitLeavesTheRestPending) {
 
     ShaderListLimit tooBig;
     tooBig.maxFileBytes = 1;
-    EXPECT_FALSE(project.refreshClosedSceneShaderKeys(tooBig).complete());
+    EXPECT_FALSE(project.shaders().refreshClosedSceneShaderKeys(tooBig).complete());
 
-    EXPECT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    EXPECT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
 }
 
 TEST_F(ProjectShaderList, AFileThatDoesNotReadIsNamed) {
-    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
     const std::set<ShaderKey> known = closedScene()->shaderKeys;
 
     for (const std::string& text : {std::string("id: [not yaml\n"), std::string("id: 12\nname: Empty\n")}) {
         projectShaderListWriteText(dir.path() / "Closed.scene", text);
-        const ShaderListStatus status = project.refreshClosedSceneShaderKeys();
+        const ShaderListStatus status = project.shaders().refreshClosedSceneShaderKeys();
         EXPECT_TRUE(status.complete()) << text;
         ASSERT_EQ(status.unreadableScenes.size(), 1u) << text;
         EXPECT_EQ(status.unreadableScenes[0].path, "Closed.scene");
@@ -418,26 +419,26 @@ TEST_F(ProjectShaderList, AFileThatDoesNotReadIsNamed) {
     }
 
     fs::remove(dir.path() / "Closed.scene");
-    const ShaderListStatus gone = project.refreshClosedSceneShaderKeys();
+    const ShaderListStatus gone = project.shaders().refreshClosedSceneShaderKeys();
     ASSERT_EQ(gone.unreadableScenes.size(), 1u);
     EXPECT_NE(gone.unreadableScenes[0].error.find("missing"), std::string::npos);
 
     projectShaderListWriteText(dir.path() / "Closed.scene", sceneText(12, "Closed"));
-    EXPECT_TRUE(project.refreshClosedSceneShaderKeys().unreadableScenes.empty()) << "and a fixed file reads again";
+    EXPECT_TRUE(project.shaders().refreshClosedSceneShaderKeys().unreadableScenes.empty()) << "and a fixed file reads again";
 }
 
 TEST_F(ProjectShaderList, EveryConsumerGetsTheSameList) {
-    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
     std::set<ShaderKey> sceneKeys;
-    project.collectBuildShaderKeys(sceneKeys);
+    project.shaders().collectBuildShaderKeys(sceneKeys);
     EXPECT_EQ(sceneKeys.count(ShaderPool::getShaderKey(ShaderType::BLIT, 0)), 1u);
 
-    const ShaderOverrides& overrides = project.getShaderOverrides();
-    EXPECT_EQ(project.collectStandaloneShaderKeys(), project.finishBuildShaderKeys(sceneKeys, overrides.additions, overrides.exclusions));
+    const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
+    EXPECT_EQ(project.shaders().collectStandaloneShaderKeys(), project.shaders().finishBuildShaderKeys(sceneKeys, overrides.additions, overrides.exclusions));
 
     const ShaderKey blit = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::BLIT, 0));
     const ShaderKey added = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::SKYBOX, 1));
-    const std::set<ShaderKey> finished = project.finishBuildShaderKeys(sceneKeys, {added}, {blit});
+    const std::set<ShaderKey> finished = project.shaders().finishBuildShaderKeys(sceneKeys, {added}, {blit});
     EXPECT_EQ(finished.count(added), 1u);
     EXPECT_EQ(finished.count(blit), 0u);
 }
@@ -456,7 +457,7 @@ TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
     ASSERT_TRUE(open->inBuild);
     ASSERT_EQ(project.getSelectedSceneId(), open->id);
     ASSERT_EQ(open->sceneRender->getRenderSystemUpdates(), 0u) << "nothing has drawn it";
-    ASSERT_TRUE(project.refreshClosedSceneShaderKeys().complete());
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().complete());
 
     if (!Out::memorySinkId()) Out::startLogging();
     // a scene the export waits for is asked for a frame
@@ -469,8 +470,8 @@ TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
         EXPECT_EQ(entry.message.find("still loading"), std::string::npos) << entry.message;
     }
     std::set<ShaderKey> sceneKeys;
-    project.collectBuildShaderKeys(sceneKeys);
-    EXPECT_EQ(keys, project.finishBuildShaderKeys(sceneKeys, {}, {}));
+    project.shaders().collectBuildShaderKeys(sceneKeys);
+    EXPECT_EQ(keys, project.shaders().finishBuildShaderKeys(sceneKeys, {}, {}));
 }
 
 // A fork whose files are gone can't be built: its variants leave the list a build makes, whether a
@@ -481,14 +482,14 @@ TEST_F(ProjectShaderList, ADeletedForkLeavesTheList) {
     const ShaderKey gone = ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader("shaders/gone"));
     const ShaderKey builtIn = ShaderPool::getShaderKey(ShaderType::MESH, 0, 0);
     std::set<std::string> deadForks;
-    const std::set<ShaderKey> keys = project.finishBuildShaderKeys({builtIn}, {gone}, {}, &deadForks);
+    const std::set<ShaderKey> keys = project.shaders().finishBuildShaderKeys({builtIn}, {gone}, {}, &deadForks);
     EXPECT_EQ(keys.count(ShaderPool::normalizeKey(gone)), 0u) << "the addition of a deleted fork is left out";
     EXPECT_EQ(keys.count(ShaderPool::normalizeKey(builtIn)), 1u);
     EXPECT_EQ(deadForks, (std::set<std::string>{"shaders/gone"}));
 
     std::set<ShaderKey> saved = {gone, builtIn};
     deadForks.clear();
-    project.dropDeadForkKeys(saved, &deadForks);
+    project.shaders().dropDeadForkKeys(saved, &deadForks);
     EXPECT_EQ(saved, (std::set<ShaderKey>{builtIn}));
     EXPECT_EQ(deadForks, (std::set<std::string>{"shaders/gone"}));
 }
