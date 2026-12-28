@@ -2136,7 +2136,8 @@ PR or in the queue, about 100 in the nightly).
   build jobs (every commit and tag for `git describe`, `filter: blob:none`: the history without the
   old file contents).
   A whole-tree checkout of `ci.yml` gives up on a download under 1 MB/s for 30 s and fetches again
-  (`checkout-guard`): GitHub now and then sends one over 9 to 26 min instead of 10 s.
+  (`checkout-guard`): GitHub now and then sends one over 9 to 26 min instead of 10 s. After three slow tries
+  a second checkout step (`checkout-last`) fetches without the limit; if it fails, the job does.
 
 ### Overflow runners
 
