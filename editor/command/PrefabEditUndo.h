@@ -17,7 +17,7 @@ namespace jasperengine::editor{
     class PrefabEditUndo{
     private:
         // nullopt: not a GameObject of a prefab instance when captured
-        std::map<Entity, std::optional<Prefab::ObjectOverrides>> saved;
+        std::map<Entity, std::optional<PrefabObjectOverrides>> saved;
 
     public:
         // Before the edit; a later call for the same GameObject keeps the first state
@@ -25,7 +25,7 @@ namespace jasperengine::editor{
             if (saved.count(entity)){
                 return;
             }
-            Prefab::ObjectOverrides overrides;
+            PrefabObjectOverrides overrides;
             if (project->getPrefabEditOverrides(sceneId, entity, overrides)){
                 saved[entity] = overrides;
             }else{

@@ -7,7 +7,33 @@
 #pragma once
 
 #include "Project.h"
+#include "command/CommandHistory.h"
+#include "util/Prefab.h"
+#include "util/AssetDatabase.h"
+#include "asset/AssetIndex.h"
+#include "asset/AssetFileWrite.h"
+#include "asset/AssetRefSchema.h"
+#include "asset/MissingAssetTracker.h"
+#include "search/AssetSearchIndex.h"
+#include "util/Util.h"
+#include "manager/SceneManager.h"
+#include "input/InputActions.h"
+#include "jobs/JobSystem.h"
+#include "device/DeviceSettings.h"
+#include "texture/TextureImportSettings.h"
+#include "model/ModelImportSettings.h"
+#include "io/watch/FileWatcher.h"
+#include "registry/SortingLayers.h"
+#include "shader/ShaderGlobals.h"
+#include "preset/DefaultPreset.h"
+#include "SaveGameSettings.h"
+#include "vfx/VfxQaSettings.h"
+#include "procmat/ProcMatQaSettings.h"
+#include "window/SpriteNormalsWindowSettings.h"
+#include "voxel/VoxelProjectSettings.h"
+#include "physics/PlacementSettings.h"
 #include "Conector.h"
+#include "Generator.h"
 #include "StreamMigrations.h"
 #include "asset/AssetMap.h"
 #include "io/ScopedFileLock.h"
@@ -593,7 +619,7 @@ namespace jasperengine::editor{
         // Every instance of the prefab in the loaded scenes becomes a Missing Prefab
         // instance (its root and what the scene stored for it stay), then the asset is dropped
         void convertPrefabInstancesToMissing(const std::filesystem::path& filepath);
-        void collectPrefabMemberIds(uint32_t sceneId, const Prefab::Instance& instance, PrefabMemberIds& ids, size_t depth = 0) const;
+        void collectPrefabMemberIds(uint32_t sceneId, const PrefabInstance& instance, PrefabMemberIds& ids, size_t depth = 0) const;
         // A listed standalone prefab not loaded yet (its file came back)
         void loadStandalonePrefab(const std::filesystem::path& filepath);
         // The registry of a prefab file, read and upgraded (Prefab::loadRegistry), its scripts'
@@ -666,10 +692,10 @@ namespace jasperengine::editor{
         // removed, under its registry parent's GameObject and in Prefab order; preferredIds
         // (registry -> local pairs) are taken where free. Returns the members made, the top
         // first (nested instances not included); empty when its parent is absent.
-        std::vector<Prefab::EntityMember> instantiatePrefabBranch(SceneProject* sceneProject, const std::filesystem::path& filepath, uint32_t instanceId,
-            Entity registryEntity, const std::vector<Prefab::EntityMember>& preferredIds);
+        std::vector<PrefabEntityMember> instantiatePrefabBranch(SceneProject* sceneProject, const std::filesystem::path& filepath, uint32_t instanceId,
+            Entity registryEntity, const std::vector<PrefabEntityMember>& preferredIds);
         // Puts a GameObject of an instance at its Prefab place among the siblings it holds
-        void placeInPrefabOrder(SceneProject* sceneProject, const Prefab& prefab, const Prefab::Instance& instance,
+        void placeInPrefabOrder(SceneProject* sceneProject, const Prefab& prefab, const PrefabInstance& instance,
             Entity registryEntity, Entity localEntity, Entity localParent, bool keepWorldTransform);
         // Several instances of a scene reimported in a row (editor/project/PrefabReimportBatch.h)
         class PrefabReimportBatch;

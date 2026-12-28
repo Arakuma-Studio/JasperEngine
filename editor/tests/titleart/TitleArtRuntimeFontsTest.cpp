@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include "support/PosixCompat.h"
+#include "asset/AssetIndex.h"
 
 namespace TitleArtRuntimeFontsTest_cpp {
 

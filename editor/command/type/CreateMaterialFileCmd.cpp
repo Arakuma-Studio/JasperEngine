@@ -12,6 +12,7 @@
 #include "util/FileUtils.h"
 
 #include "yaml-cpp/yaml.h"
+#include "util/AssetDatabase.h"
 
 #include <system_error>
 

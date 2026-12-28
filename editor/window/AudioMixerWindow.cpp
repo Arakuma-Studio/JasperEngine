@@ -15,6 +15,7 @@
 
 #include "imgui.h"
 #include "window/EditorModal.h"
+#include "Generator.h"
 
 #include <algorithm>
 #include <cfloat>

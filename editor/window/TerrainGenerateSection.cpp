@@ -19,6 +19,7 @@
 #include "util/Util.h"
 
 #include "imgui.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cfloat>

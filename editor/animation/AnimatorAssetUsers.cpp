@@ -10,6 +10,8 @@
 #include "component/AnimatorComponent.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
+#include "util/AssetDatabase.h"
+#include "util/Prefab.h"
 
 #include <functional>
 

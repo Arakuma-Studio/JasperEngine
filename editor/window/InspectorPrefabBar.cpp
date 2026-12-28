@@ -29,6 +29,7 @@
 #include "App.h"
 #include "Backend.h"
 #include "Theme.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cstdio>

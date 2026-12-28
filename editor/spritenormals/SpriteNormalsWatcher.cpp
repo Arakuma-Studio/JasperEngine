@@ -22,6 +22,7 @@
 #include <set>
 #include <stdexcept>
 #include "util/FileUtils.h"
+#include "window/SpriteNormalsWindowSettings.h"
 
 namespace fs = std::filesystem;
 namespace sn = jasperengine::editor::spritenormals;

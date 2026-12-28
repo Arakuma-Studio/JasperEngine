@@ -119,6 +119,10 @@
 #include "shader/ShaderVariantCompiler.h"
 #include "unity/UnityParticleImport.h"
 #include "asset/ExcludedFolders.h"
+#include "asset/AssetIndex.h"
+#include "util/AssetDatabase.h"
+#include "asset/MissingAssetTracker.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cctype>

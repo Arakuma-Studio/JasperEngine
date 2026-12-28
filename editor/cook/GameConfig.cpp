@@ -10,6 +10,10 @@
 #include "terrain/TerrainQuality.h"
 #include "util/NativeNeeds.h"
 #include "util/NativePlugins.h"
+#include "voxel/VoxelProjectSettings.h"
+#include "texture/TextureImportSettings.h"
+#include "SaveGameSettings.h"
+#include "Generator.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;

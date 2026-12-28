@@ -22,6 +22,7 @@
 
 #include "imgui.h"
 #include "jobs/JobSystem.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cstring>

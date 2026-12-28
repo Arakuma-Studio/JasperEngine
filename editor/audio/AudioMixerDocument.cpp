@@ -13,6 +13,7 @@
 #include "util/ProjectFileWrites.h"
 
 #include "yaml-cpp/yaml.h"
+#include "command/CommandHistory.h"
 
 #include <algorithm>
 #include <cmath>

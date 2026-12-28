@@ -40,6 +40,7 @@
 #include "util/ScriptOverrideNames.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cctype>

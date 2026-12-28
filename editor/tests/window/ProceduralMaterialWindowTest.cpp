@@ -36,6 +36,7 @@
 #include "imgui.h"
 
 #include "support/PosixCompat.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

@@ -13,6 +13,8 @@
 #include "util/FileUtils.h"
 #include "util/ProjectFileWrites.h"
 #include "component/ScriptComponent.h"
+#include "asset/AssetIndex.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

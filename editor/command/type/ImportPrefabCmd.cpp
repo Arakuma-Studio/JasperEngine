@@ -10,6 +10,7 @@
 #include "Stream.h"
 #include "util/ProjectUtils.h"
 #include "util/WorldTransforms.h"
+#include "util/Prefab.h"
 
 using namespace jasperengine;
 

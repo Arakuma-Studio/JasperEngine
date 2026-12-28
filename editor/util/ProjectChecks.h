@@ -12,6 +12,7 @@
 #include "shader/ShaderBuildTypes.h"
 
 #include "json.hpp"
+#include "Catalog.h"
 
 #include <cstdint>
 #include <filesystem>

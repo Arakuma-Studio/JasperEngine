@@ -45,8 +45,8 @@ namespace jasperengine::editor{
         std::filesystem::path prefabPath;
         // A Prefab GameObject removed from its instance only (removed GameObject override)
         PrefabBranchRecovery removedFromInstance;
-        // The place its instance kept for it (Prefab::Instance::unusedParents) and that instance's prefab
-        std::optional<Prefab::Instance::AddedPlace> unusedParent;
+        // The place its instance kept for it (PrefabInstance::unusedParents) and that instance's prefab
+        std::optional<PrefabInstance::AddedPlace> unusedParent;
         std::filesystem::path unusedParentPrefab;
     };
 
@@ -77,7 +77,7 @@ namespace jasperengine::editor{
         struct PrefabInstanceSnapshot {
             std::filesystem::path path;
             Entity rootEntity = NULL_ENTITY;
-            std::vector<Prefab::EntityMember> members;
+            std::vector<PrefabEntityMember> members;
         };
 
         Project* project;

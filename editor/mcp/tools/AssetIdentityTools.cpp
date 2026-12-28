@@ -15,6 +15,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/AssetRefCmds.h"
 #include "window/ProjectWindow.h"
+#include "asset/MissingAssetTracker.h"
 
 #include <algorithm>
 

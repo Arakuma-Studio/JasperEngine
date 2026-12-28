@@ -16,6 +16,7 @@
 #include "util/Util.h"
 
 #include "soloud.h"
+#include "Generator.h"
 
 #include <algorithm>
 #include <cctype>

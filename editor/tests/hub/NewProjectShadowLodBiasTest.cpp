@@ -15,6 +15,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "Engine.h"
+#include "device/DeviceSettings.h"
 
 #include <gtest/gtest.h>
 

@@ -34,6 +34,7 @@
 #include "util/UIProbe.h"
 
 #include "imgui.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

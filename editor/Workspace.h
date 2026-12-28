@@ -9,6 +9,8 @@
 #include "window/GameResolutions.h"
 
 #include "yaml-cpp/yaml.h"
+#include "physics/PlacementSettings.h"
+#include "window/SpriteNormalsWindowSettings.h"
 
 #include <filesystem>
 #include <map>

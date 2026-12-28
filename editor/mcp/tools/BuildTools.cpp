@@ -68,6 +68,7 @@
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
 #include "asset/ExcludedFolders.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <atomic>

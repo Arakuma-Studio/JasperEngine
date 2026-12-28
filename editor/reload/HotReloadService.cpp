@@ -29,6 +29,7 @@
 #include "texture/TextureCookQueue.h"
 #include "tilemap/import/TilemapImportApply.h"
 #include "log/Logger.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <atomic>

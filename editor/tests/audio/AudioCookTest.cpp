@@ -25,6 +25,7 @@
 
 #include "soloud_wavstream.h"
 #include "yaml-cpp/yaml.h"
+#include "Generator.h"
 
 #include <gtest/gtest.h>
 

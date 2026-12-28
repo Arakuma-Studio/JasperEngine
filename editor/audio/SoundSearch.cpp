@@ -19,6 +19,7 @@
 #include "util/Util.h"
 #include "util/StringUtils.h"
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

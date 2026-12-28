@@ -11,6 +11,7 @@
 #include "command/type/ProjectSettingsValuesCmd.h"
 
 #include "TempDir.h"
+#include "command/CommandHistory.h"
 
 #include <filesystem>
 #include <fstream>

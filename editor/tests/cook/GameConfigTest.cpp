@@ -30,6 +30,9 @@
 #include <string>
 
 #include "yaml-cpp/yaml.h"
+#include "SaveGameSettings.h"
+#include "Generator.h"
+#include "DebugSettings.h"
 
 namespace GameConfigTest_cpp {
 

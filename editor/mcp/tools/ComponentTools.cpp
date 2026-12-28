@@ -67,6 +67,7 @@
 #include "util/ScriptOverrideNames.h"
 #include "window/InspectorWindow.h"
 #include "window/dialog/ComponentAddDialog.h"
+#include "util/AssetDatabase.h"
 
 #include <optional>
 #include <algorithm>

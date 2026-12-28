@@ -14,6 +14,7 @@
 #include "io/watch/FileWatchService.h"
 #include "util/FileUtils.h"
 #include "stb_image_write.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

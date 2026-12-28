@@ -17,6 +17,7 @@
 #include "voxel/VoxelProblems.h"
 #include "voxel/VoxelSceneOverlay.h"
 #include "voxel/VoxelVolumeOps.h"
+#include "voxel/VoxelProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>

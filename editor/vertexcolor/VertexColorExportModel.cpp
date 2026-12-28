@@ -36,6 +36,7 @@
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 #include "vertexcolor/VertexColorSplit.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

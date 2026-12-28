@@ -22,6 +22,7 @@
 #include "command/type/RevertToBaselineCmd.h"
 #include "reflect/Reflect.h"
 #include "vcs/scene/SceneDiff.h"
+#include "util/Prefab.h"
 
 #include <sstream>
 

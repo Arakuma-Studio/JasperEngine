@@ -26,6 +26,7 @@
 #include "util/ProjectChecks.h"
 
 #include "yaml-cpp/yaml.h"
+#include "search/AssetSearchIndex.h"
 
 #include <gtest/gtest.h>
 

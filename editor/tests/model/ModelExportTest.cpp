@@ -18,6 +18,7 @@
 #include "model/ModelExport.h"
 
 #include "json.hpp"
+#include "asset/AssetIndex.h"
 
 #include <fstream>
 #include <memory>

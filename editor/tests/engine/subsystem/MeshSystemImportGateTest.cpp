@@ -28,6 +28,7 @@
 #include "object/Model.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <atomic>

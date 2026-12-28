@@ -24,6 +24,7 @@
 #include "lighting/BakedLightingRuntime.h"
 #include "subsystem/RenderSystem.h"
 #include "lighting/LightingTransforms.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

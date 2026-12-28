@@ -12,6 +12,7 @@
 #include "command/type/ClipSceneActions.h"
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cerrno>

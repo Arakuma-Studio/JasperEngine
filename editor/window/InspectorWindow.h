@@ -47,6 +47,7 @@
 #include "component/TextComponent.h"
 #include "io/watch/FileIdentity.h"
 #include "render/ShaderRender.h"
+#include "command/Command.h"
 
 namespace jasperengine{
     struct ImageComponent;
@@ -737,7 +738,7 @@ namespace jasperengine::editor{
             bool active = false;                // some of them are GameObjects of prefab instances
             bool readOnly = false;
             // their overrides, read once per component drawn
-            std::map<Entity, Prefab::ObjectOverrides> overrides;
+            std::map<Entity, PrefabObjectOverrides> overrides;
         };
         PrefabRowContext prefabRow;
         // The property the next propertyHeader draws (propertyRow sets it), cleared by it

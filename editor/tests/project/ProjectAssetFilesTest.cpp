@@ -39,6 +39,7 @@
 #include "TestSystem.h"
 #include "TextureLoadTestAccess.h"
 #include "json.hpp"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cmath>

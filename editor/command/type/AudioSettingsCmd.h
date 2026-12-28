@@ -5,6 +5,7 @@
 
 #include "command/Command.h"
 #include "Project.h"
+#include "Generator.h"
 
 namespace jasperengine::editor{
 

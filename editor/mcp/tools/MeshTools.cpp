@@ -31,6 +31,7 @@
 #include "util/FileUtils.h"
 #include "util/FbxImporter.h"
 #include "window/ProjectWindow.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cctype>

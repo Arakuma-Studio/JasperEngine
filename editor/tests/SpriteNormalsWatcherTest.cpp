@@ -38,6 +38,8 @@
 #include "ScriptDataTestSupport.h"
 #include "support/EditorTestSupport.h"
 #include "util/FileUtils.h"
+#include "window/SpriteNormalsWindowSettings.h"
+#include "command/CommandHistory.h"
 
 namespace SpriteNormalsWatcherTest_cpp {
 

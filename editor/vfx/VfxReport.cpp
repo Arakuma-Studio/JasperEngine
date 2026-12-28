@@ -15,6 +15,7 @@
 #include "vfx/VfxEffectAsset.h"
 #include "vfx/VfxLayerFields.h"
 #include "util/FileUtils.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cmath>

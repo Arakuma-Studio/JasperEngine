@@ -29,6 +29,8 @@
 
 #include "imgui_internal.h"
 #include "window/EditorModal.h"
+#include "search/AssetSearchIndex.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

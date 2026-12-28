@@ -69,6 +69,7 @@
 #include "graph/GraphRegistry.h"
 #include "lua.hpp"
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <atomic>

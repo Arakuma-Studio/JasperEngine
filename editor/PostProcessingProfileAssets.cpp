@@ -10,6 +10,9 @@
 #include "component/PostProcessingVolumeComponent.h"
 #include "util/FileUtils.h"
 #include "asset/ExcludedFolders.h"
+#include "util/AssetDatabase.h"
+#include "asset/AssetIndex.h"
+#include "asset/DepEdge.h"
 
 #include <algorithm>
 #include <filesystem>

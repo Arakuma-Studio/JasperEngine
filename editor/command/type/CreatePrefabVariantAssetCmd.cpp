@@ -7,6 +7,7 @@
 #include "command/MadeFiles.h"
 #include "DocumentFile.h"
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
 
 #include <system_error>
 

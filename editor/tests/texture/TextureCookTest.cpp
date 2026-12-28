@@ -29,6 +29,7 @@
 #include "util/FloatImage.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <array>

@@ -79,6 +79,7 @@
 #include "component/TextComponent.h"
 #include "component/LightComponent.h"
 #include "component/PoseAnimatorComponent.h"
+#include "util/AssetDatabase.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>

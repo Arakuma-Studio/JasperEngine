@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "organisation/OrganisationCommands.h"
+#include "command/CommandHistory.h"
 
 #include <algorithm>
 

@@ -34,7 +34,7 @@ namespace jasperengine::editor {
     // (D3): relative to the assets folder (what the engine's loaders take), to the project, or to
     // the Lua folder; "asset://" and "lua://" name their root. Empty when it cannot be a file path
     // (no extension, absolute, a URL). The first that exists is the one named.
-    std::vector<std::string> literalPathCandidates(std::string literal, const AssetIndex::Roots& roots);
+    std::vector<std::string> literalPathCandidates(std::string literal, const AssetRoots& roots);
     // The files (project-relative) that the string literals of what always ships name: Lua and C++ sources,
     // JSON data, Data Assets and Dialogues, and a UI document's Lua. It reads them all. Main thread
     std::set<std::string> filesNamedByLiterals(const Project& project);

@@ -21,6 +21,8 @@
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
+#include "util/AssetDatabase.h"
+#include "util/Prefab.h"
 
 #include <cctype>
 #include <cstdlib>

@@ -13,6 +13,7 @@
 #include "support/ExporterTestAccess.h"
 
 #include "TempDir.h"
+#include "asset/AssetIndex.h"
 
 #include <gtest/gtest.h>
 

@@ -160,6 +160,7 @@
 #include <vector>
 
 #include "microphone_session_ios.h"
+#include "asset/MissingAssetTracker.h"
 
 
 namespace {

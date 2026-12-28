@@ -20,6 +20,7 @@
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 #include "yaml-cpp/yaml.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <filesystem>

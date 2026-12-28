@@ -8,6 +8,7 @@
 #include "util/AssetDatabase.h"
 #include "util/BuildGlob.h"
 #include "util/FileUtils.h"
+#include "Generator.h"
 
 #include <algorithm>
 #include <atomic>

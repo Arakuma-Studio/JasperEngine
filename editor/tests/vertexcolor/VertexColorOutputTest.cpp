@@ -33,6 +33,7 @@
 #include "vertexcolor/VertexColorEditorInternal.h"
 #include "vertexcolor/VertexColorFile.h"
 #include "vertexcolor/VertexColorInspector.h"
+#include "util/AssetDatabase.h"
 
 #include <array>
 #include <cmath>

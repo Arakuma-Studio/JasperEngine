@@ -25,6 +25,7 @@
 #include "util/UIUtils.h"
 #include "util/Util.h"
 #include "window/ProjectWindow.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cctype>

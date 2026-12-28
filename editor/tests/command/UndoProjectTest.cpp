@@ -52,6 +52,8 @@
 #include "util/ProjectUtils.h"
 
 #include "support/TestTempDir.h"
+#include "util/AssetDatabase.h"
+#include "util/Prefab.h"
 
 #include <gtest/gtest.h>
 

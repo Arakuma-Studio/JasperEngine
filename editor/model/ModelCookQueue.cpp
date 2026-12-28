@@ -14,6 +14,7 @@
 #include "util/FbxImporter.h"
 #include "util/FileUtils.h"
 #include "vertexcolor/VertexColorProject.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cctype>

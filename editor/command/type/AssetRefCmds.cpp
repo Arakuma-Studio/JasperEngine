@@ -5,6 +5,8 @@
 
 #include "Project.h"
 #include "asset/AssetTypes.h"
+#include "util/AssetDatabase.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 

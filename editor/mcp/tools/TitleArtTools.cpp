@@ -55,6 +55,7 @@
 #include "util/Util.h"
 #include "App.h"
 #include "window/TitleDesignerWindow.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

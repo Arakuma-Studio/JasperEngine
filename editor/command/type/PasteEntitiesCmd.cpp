@@ -11,6 +11,7 @@
 #include "util/CameraTextureLink.h"
 #include "util/ProjectUtils.h"
 #include "util/BackgroundRelease.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <unordered_map>

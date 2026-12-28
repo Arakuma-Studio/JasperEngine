@@ -1314,6 +1314,9 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   means an include this file used to get by accident: add it there, not to a hub.
   `Project`'s private part is `editor/project/ProjectImpl.h`, which only the sources that define `Project`
   read: a new private field, type or method goes there, never to `editor/Project.h` (about 800 readers).
+  `editor/Project.h` includes only the types it holds by value; one it names in a signature gets a
+  forward declaration, and a nested type it names lives outside its class with an alias there
+  (`PrefabInstance`, `Prefab::Instance`).
 
 - **C++-script games** (S30's Compile builds) build in a compile tree per kit in the user cache
   (`<cache>/jasperengine/compile-builds/<key>/`), shared by every project of that kit: the engine

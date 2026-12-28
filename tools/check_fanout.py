@@ -39,6 +39,11 @@ HEADER_LIMITS = {
     "engine/core/texture/TexturePrepare.h": 185,
     "engine/core/terrain/TerrainMapStore.h": 150,
     "editor/project/ProjectImpl.h": 40,
+    "editor/asset/AssetIndex.h": 70,
+    "editor/asset/AssetRefSchema.h": 35,
+    "editor/asset/DepEdge.h": 175,
+    "editor/util/AssetDatabase.h": 200,
+    "editor/util/Prefab.h": 65,
 }
 TOP_EDITOR_HEADERS = 20
 # fewer units than this: a tree that is not built (the editor alone has over a thousand)

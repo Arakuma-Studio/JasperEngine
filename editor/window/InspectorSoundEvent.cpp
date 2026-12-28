@@ -39,6 +39,7 @@
 #include "imgui.h"
 #include "soloud.h"
 #include "soloud_wav.h"
+#include "util/AssetDatabase.h"
 
 #include <atomic>
 #include <memory>

@@ -15,6 +15,11 @@
 #include "shader/ShaderVariantCompiler.h"
 
 namespace jasperengine::editor{
+    struct CustomShaderPaths {
+        std::string vert;  // project-relative, with extension (empty if customShader empty)
+        std::string frag;
+    };
+
     class Util{
 
     private:
@@ -96,10 +101,7 @@ namespace jasperengine::editor{
         // All stored paths are project-relative.
         static constexpr char customShaderSeparator = '|';
 
-        struct CustomShaderPaths {
-            std::string vert;  // project-relative, with extension (empty if customShader empty)
-            std::string frag;
-        };
+        using CustomShaderPaths = editor::CustomShaderPaths;
 
         // Resolves a customShader value into its concrete .vert/.frag project-relative paths.
         // The engine resolves them the same way when it compiles a fork at runtime.

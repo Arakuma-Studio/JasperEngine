@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include "yaml-cpp/yaml.h"
+#include "util/Prefab.h"
 
 namespace AssetLabelsTest_cpp {
 

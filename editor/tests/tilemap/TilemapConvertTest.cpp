@@ -23,6 +23,7 @@
 #include "tilemap/TilemapComposite.h"
 #include "tilemap/Tileset.h"
 #include "tilemap/TilesetPool.h"
+#include "util/AssetDatabase.h"
 
 #include <gtest/gtest.h>
 

@@ -25,6 +25,7 @@
 #include "sprite/SpriteSheetSources.h"
 #include "sprite/SpriteSkinning.h"
 #include "texture/Texture.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

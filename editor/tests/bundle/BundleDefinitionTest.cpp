@@ -16,6 +16,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 #include "util/AssetDatabase.h"
+#include "Generator.h"
 
 #include <filesystem>
 #include <fstream>

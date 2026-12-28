@@ -16,6 +16,8 @@
 #include "command/type/EditBuildProfileCmd.h"
 #include "publish/Publishing.h"
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
+#include "command/CommandHistory.h"
 
 #include <cctype>
 #include <filesystem>

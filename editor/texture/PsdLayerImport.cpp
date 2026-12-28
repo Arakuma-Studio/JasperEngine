@@ -21,6 +21,7 @@
 #include "sprite/SpriteSheetPool.h"
 #include "util/Angle.h"
 #include "util/Sha256.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

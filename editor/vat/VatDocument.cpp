@@ -13,6 +13,8 @@
 #include "util/ProjectChecks.h"
 #include "util/Util.h"
 #include "vat/VatAssetFiles.h"
+#include "util/AssetDatabase.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cmath>

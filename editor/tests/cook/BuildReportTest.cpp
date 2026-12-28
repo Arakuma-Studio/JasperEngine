@@ -19,6 +19,7 @@
 #include "support/EditorTestSupport.h"
 
 #include "TempDir.h"
+#include "command/CommandHistory.h"
 
 #include <cstdint>
 #include <cstdio>

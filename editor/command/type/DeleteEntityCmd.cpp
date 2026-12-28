@@ -27,6 +27,7 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/ModelLoadCmd.h"
 #include "component/ScriptComponent.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <functional>
