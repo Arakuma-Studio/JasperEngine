@@ -2335,7 +2335,9 @@ namespace jasperengine::editor{
         // instance of a variant the outermost level, see findInstanceAt)
         PrefabInstance* findInstanceRootedAt(SceneProject* sceneProject, Entity root, std::filesystem::path* path = nullptr);
 
-            // The instance of `path` rooted at `root` (any level of a variant instance's root);
+        // ---- Prefab Variants (editor/project/ProjectPrefabVariant.cpp, PREFABS.md 19) ----
+
+        // The instance of `path` rooted at `root` (any level of a variant instance's root);
         // the outermost (findInstanceRootedAt) for an empty path
         PrefabInstance* findInstanceAt(SceneProject* sceneProject, Entity root, const std::filesystem::path& path,
             std::filesystem::path* resolved = nullptr);

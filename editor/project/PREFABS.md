@@ -740,8 +740,8 @@ each tree rebuild), `SceneWindow::updatePrefabDrag`.
 
 ## 16. Prefab Mode (prefab stages)
 
-Unity's Prefab Mode. `editor/PrefabStage.cpp` (Project), `PrefabStage` in `Project.h`, the
-Scene view bar in `window/PrefabStageBar.cpp`, the Hierarchy's part in
+Unity's Prefab Mode. `editor/PrefabStage.cpp` (Project), `PrefabStage` in
+`project/SceneProject.h`, the Scene view bar in `window/PrefabStageBar.cpp`, the Hierarchy's part in
 `window/HierarchyPrefabMode.cpp`.
 
 **A stage is a scene.** `PrefabStage::sceneProject` is a `SceneProject` kept outside
