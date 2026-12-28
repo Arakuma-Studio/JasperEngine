@@ -18,6 +18,7 @@
 #include "util/PngWriter.h"
 
 #include "stb_image.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -113,7 +114,7 @@ TEST(AndroidIcons, WritesEveryDensityAndRound) {
     TestTempDir dir("android-icons");
     auto project = androidIconsProjectIn(dir / "game");
     writeSquare(dir / "game" / "icon.png", 1024, 200, 40, 40);
-    project->getAndroidProjectSettings().launcherIcon = "icon.png";
+    project->settings().getAndroidProjectSettings().launcherIcon = "icon.png";
 
     // the source export: the template's mipmap-*dpi/ic_launcher.png replaced, roundIcon declared
     const fs::path target = dir / "export";
@@ -140,12 +141,12 @@ TEST(AndroidIcons, WritesEveryDensityAndRound) {
     // round icon an attribute of the runtime template's {{ICON}}
     const fs::path staging = dir / "staging" / "res";
     platform::AndroidIcons icons;
-    ASSERT_TRUE(platform::writeAndroidLauncherIcons(project->getAndroidProjectSettings(), project->getProjectPath(), staging, "ic_launcher_game",
+    ASSERT_TRUE(platform::writeAndroidLauncherIcons(project->settings().getAndroidProjectSettings(), project->getProjectPath(), staging, "ic_launcher_game",
                                                     icons, error)) << error;
     expectDensities(staging, "ic_launcher_game");
     EXPECT_EQ(icons.files.size(), 10u);
     platform::AndroidPackage package;
-    package.settings = project->getAndroidProjectSettings();
+    package.settings = project->settings().getAndroidProjectSettings();
     std::string packaged;
     ASSERT_TRUE(platform::writeAndroidManifest(package, TestTempDir::read(androidIconsRepo / "engine" / "platform" / "android" / "player" / "AndroidManifest.template.xml"),
                                                packaged, error)) << error;
@@ -285,8 +286,8 @@ TEST(AndroidProject, AsksForTheMicrophoneOnlyWhenTheGameDeclaresIt) {
     for (const bool declared : {false, true}) {
         TestTempDir dir(declared ? "android-microphone" : "android-no-microphone");
         auto project = androidIconsProjectIn(dir / "game");
-        if (declared) project->getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
-        AndroidProjectSettings android = project->getAndroidProjectSettings();
+        if (declared) project->settings().getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
+        AndroidProjectSettings android = project->settings().getAndroidProjectSettings();
         const std::vector<std::string> names = Exporter::androidManifestPermissions(*project, android, false, dir / "game", {}, false);
         EXPECT_EQ(std::count(names.begin(), names.end(), recordAudio), declared ? 1 : 0) << (declared ? "declared" : "undeclared");
         android.permissions.insert("record_audio");

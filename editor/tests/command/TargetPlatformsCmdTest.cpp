@@ -12,6 +12,7 @@
 
 #include "TempDir.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -54,7 +55,7 @@ TEST(TargetPlatformsCmd, UndoRedo) {
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(root, false));
-    ASSERT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms);
+    ASSERT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms);
 
     auto* command = new ProjectSettingsValuesCmd(&project, {{"player.target_platforms", editor::mcp::Json::array({"ios", "android"})}},
                                                  "Set Target Platforms");
@@ -62,22 +63,22 @@ TEST(TargetPlatformsCmd, UndoRedo) {
     // the history owns the command from here (and frees one that fails)
     const bool added = project.getProjectCommandHistory()->addCommand(command);
     ASSERT_TRUE(added) << "player.target_platforms refused";
-    EXPECT_EQ(project.getTargetPlatforms(), targetPlatformsCmdTargetBit(BuildPlatform::Android) | targetPlatformsCmdTargetBit(BuildPlatform::IOS));
+    EXPECT_EQ(project.settings().getTargetPlatforms(), targetPlatformsCmdTargetBit(BuildPlatform::Android) | targetPlatformsCmdTargetBit(BuildPlatform::IOS));
     EXPECT_EQ(savedTargets(root), "android,ios") << "saved at once, in BuildPlatform order";
 
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_EQ(project.getTargetPlatforms(), Project::allTargetPlatforms);
+    EXPECT_EQ(project.settings().getTargetPlatforms(), ProjectSettings::allTargetPlatforms);
     EXPECT_EQ(savedTargets(root), "") << "all six again: the key is gone";
 
     ASSERT_TRUE(project.getProjectCommandHistory()->redo());
-    EXPECT_EQ(project.getTargetPlatforms(), targetPlatformsCmdTargetBit(BuildPlatform::Android) | targetPlatformsCmdTargetBit(BuildPlatform::IOS));
+    EXPECT_EQ(project.settings().getTargetPlatforms(), targetPlatformsCmdTargetBit(BuildPlatform::Android) | targetPlatformsCmdTargetBit(BuildPlatform::IOS));
     EXPECT_EQ(savedTargets(root), "android,ios");
 
     // the last target cannot go: refused, nothing changes
     ProjectSettingsValuesCmd empty(&project, {{"player.target_platforms", editor::mcp::Json::array()}}, "Set Target Platforms");
     EXPECT_FALSE(empty.execute());
     EXPECT_NE(empty.failure().find("non-empty list of windows, linux, macos, android, ios, web"), std::string::npos) << empty.failure();
-    EXPECT_EQ(project.getTargetPlatforms(), targetPlatformsCmdTargetBit(BuildPlatform::Android) | targetPlatformsCmdTargetBit(BuildPlatform::IOS));
+    EXPECT_EQ(project.settings().getTargetPlatforms(), targetPlatformsCmdTargetBit(BuildPlatform::Android) | targetPlatformsCmdTargetBit(BuildPlatform::IOS));
 }
 
 }  // namespace TargetPlatformsCmdTest_cpp

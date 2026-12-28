@@ -8,6 +8,7 @@
 // referencing textures/ao.png and models/panel.gltf, materials/Rock.material three textures).
 
 #include "asset/FileOpsTestProject.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -56,11 +57,11 @@ namespace {
 
 TEST_F(AssetRootChangeTest, DifferingDestinationRefusesAndChangesNothing) {
     dir.write("content/textures/photo.png", "another photo");
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     EXPECT_FALSE(change.ok());
     EXPECT_NE(change.blocker.find("content/textures/photo.png already exists and differs"), std::string::npos) << change.blocker;
     EXPECT_FALSE(change.changed);
-    EXPECT_EQ(project->getAssetsDir(), fs::path("assets"));
+    EXPECT_EQ(project->settings().getAssetsDir(), fs::path("assets"));
     EXPECT_TRUE(exists("assets/textures/ao.png")) << "nothing moved";
     EXPECT_TRUE(exists("assets/models/panel.gltf"));
     EXPECT_EQ(text("content/textures/photo.png"), "another photo");
@@ -70,10 +71,10 @@ TEST_F(AssetRootChangeTest, DifferingDestinationRefusesAndChangesNothing) {
 TEST_F(AssetRootChangeTest, IdenticalDestinationIsUsedAndReported) {
     fs::create_directories(abs("content/textures"));
     fs::copy_file(abs("assets/textures/photo.png"), abs("content/textures/photo.png"));
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     ASSERT_TRUE(change.ok()) << change.refusal();
     EXPECT_TRUE(listed(change.alreadyThere, abs("content/textures/photo.png")));
-    EXPECT_EQ(project->getAssetsDir(), fs::path("content"));
+    EXPECT_EQ(project->settings().getAssetsDir(), fs::path("content"));
 }
 
 TEST_F(AssetRootChangeTest, UnwritableSceneRefusesBeforeAnyMove) {
@@ -81,14 +82,14 @@ TEST_F(AssetRootChangeTest, UnwritableSceneRefusesBeforeAnyMove) {
     const fs::path scene = abs("Main.scene");
     const std::string before = text("Main.scene");
     project->setAssetRootWriteProbe([scene](const fs::path& file) { return file.lexically_normal() != scene.lexically_normal(); });
-    const AssetRootChange change = project->changeAssetRoots(".", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots(".", project->settings().getLuaDir(), true);
     EXPECT_EQ(change.blocker, "Main.scene cannot be written: make it writable (or close what holds it), then change the directory again");
     EXPECT_FALSE(change.changed);
-    EXPECT_EQ(project->getAssetsDir(), fs::path("assets"));
+    EXPECT_EQ(project->settings().getAssetsDir(), fs::path("assets"));
     EXPECT_EQ(text("Main.scene"), before) << "nothing was rewritten";
     // and with files to move, none moves
     project->setAssetRootWriteProbe([](const fs::path& file) { return file.filename() != "project.yaml"; });
-    const AssetRootChange moving = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange moving = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     EXPECT_EQ(moving.blocker, "project.yaml cannot be written: make it writable (or close what holds it), then change the directory again");
     EXPECT_FALSE(exists("content"));
     EXPECT_TRUE(exists("assets/textures/ao.png"));
@@ -106,7 +107,7 @@ TEST_F(AssetRootChangeTest, FailedSaveKeepsTheSceneLoadedAndListsIt) {
         }
         return true;
     });
-    const AssetRootChange change = project->changeAssetRoots(".", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots(".", project->settings().getLuaDir(), true);
     ASSERT_TRUE(change.ok()) << change.refusal();
     EXPECT_TRUE(change.changed);
     EXPECT_TRUE(change.moves.empty()) << "everything is inside the project folder already";
@@ -119,7 +120,7 @@ TEST_F(AssetRootChangeTest, FailedSaveKeepsTheSceneLoadedAndListsIt) {
 }
 
 TEST_F(AssetRootChangeTest, EmptiedFoldersAreRemovedButNotRootsOrLinks) {
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     ASSERT_TRUE(change.ok()) << change.refusal();
     EXPECT_TRUE(exists("content/solo/one.png"));
     EXPECT_FALSE(exists("assets/solo")) << "the folder the move emptied is removed";
@@ -130,7 +131,7 @@ TEST_F(AssetRootChangeTest, EmptiedFoldersAreRemovedButNotRootsOrLinks) {
 }
 
 TEST_F(AssetRootChangeTest, HumanoidSidecarMovesWithItsModel) {
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     ASSERT_TRUE(change.ok()) << change.refusal();
     EXPECT_TRUE(exists("content/mixed/hero.gltf"));
     EXPECT_TRUE(exists("content/mixed/hero.gltf.humanoid")) << "the bone mapping goes with its model";
@@ -139,11 +140,11 @@ TEST_F(AssetRootChangeTest, HumanoidSidecarMovesWithItsModel) {
 }
 
 TEST_F(AssetRootChangeTest, DryRunChangesNothing) {
-    const AssetRootChange plan = project->planAssetRootChange("content", project->getLuaDir(), true);
+    const AssetRootChange plan = project->planAssetRootChange("content", project->settings().getLuaDir(), true);
     ASSERT_TRUE(plan.ok()) << plan.refusal();
     EXPECT_FALSE(plan.changed);
     EXPECT_FALSE(exists("content"));
-    EXPECT_EQ(project->getAssetsDir(), fs::path("assets"));
+    EXPECT_EQ(project->settings().getAssetsDir(), fs::path("assets"));
     bool movesAo = false;
     for (const AssetRootChange::Move& move : plan.moves) {
         if (move.from == abs("assets/textures/ao.png") && move.to == abs("content/textures/ao.png")) movesAo = true;
@@ -154,13 +155,13 @@ TEST_F(AssetRootChangeTest, DryRunChangesNothing) {
     EXPECT_FALSE(listed(plan.rewritten, abs("Main.scene")));
     EXPECT_TRUE(listed(plan.rewritten, abs("project.yaml")));
     // the project folder as the root: nothing moves, the references are rewritten
-    const AssetRootChange up = project->planAssetRootChange(".", project->getLuaDir(), true);
+    const AssetRootChange up = project->planAssetRootChange(".", project->settings().getLuaDir(), true);
     ASSERT_TRUE(up.ok()) << up.refusal();
     EXPECT_TRUE(up.moves.empty());
     EXPECT_TRUE(listed(up.rewritten, abs("Main.scene")));
     EXPECT_TRUE(listed(up.rewritten, abs("materials/Rock.material")));
 
-    const AssetRootChange done = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange done = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     ASSERT_TRUE(done.ok()) << done.refusal();
     for (const AssetRootChange::Move& move : plan.moves) {
         EXPECT_TRUE(fs::exists(move.to)) << move.to << " was planned";
@@ -172,15 +173,15 @@ TEST_F(AssetRootChangeTest, LinkedDestinationRefuses) {
     jasperengine::test::TempDir outside;
     fs::create_directories(abs("content"));
     fs::create_directory_symlink(outside.path(), abs("content/textures"));
-    const AssetRootChange change = project->planAssetRootChange("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->planAssetRootChange("content", project->settings().getLuaDir(), true);
     EXPECT_NE(change.blocker.find("through a link"), std::string::npos) << change.blocker;
 }
 
 TEST_F(AssetRootChangeTest, NewRootUnderAFileRefuses) {
     dir.write("afile", "x");
-    const AssetRootChange change = project->changeAssetRoots("afile/content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("afile/content", project->settings().getLuaDir(), true);
     EXPECT_EQ(change.blocker, "a new directory is a file or lies under one: pick a folder path no file blocks");
-    EXPECT_EQ(project->getAssetsDir(), fs::path("assets"));
+    EXPECT_EQ(project->settings().getAssetsDir(), fs::path("assets"));
 }
 
 // S68: a linked folder is a folder of the project. A referenced file reached through one moves
@@ -190,7 +191,7 @@ TEST_F(AssetRootChangeTest, ALinkedFolderMovesAsTheLinkAndItsTargetStays) {
     shared.write("x.png", "shared texture");
     fs::create_directory_symlink(shared.path(), abs("assets/lib"));
     dir.write("materials/Lib.material", "name: materials/Lib.material\nbaseColorTexture: {textureType: 2D, source: path, path: lib/x.png}\n");
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     ASSERT_TRUE(change.ok()) << change.refusal();
     EXPECT_TRUE(fs::is_symlink(abs("content/lib"))) << "the link moved";
     EXPECT_FALSE(fs::exists(fs::symlink_status(abs("assets/lib"))));
@@ -207,11 +208,11 @@ TEST_F(AssetRootChangeTest, ASidecarThatCannotMoveUndoesTheWholeChange) {
         fs::create_directories(obstacle / "in-the-way");
         return true;
     });
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir(), true);
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir(), true);
     EXPECT_FALSE(change.ok());
     EXPECT_FALSE(change.error.empty());
     EXPECT_FALSE(change.changed);
-    EXPECT_EQ(project->getAssetsDir(), fs::path("assets"));
+    EXPECT_EQ(project->settings().getAssetsDir(), fs::path("assets"));
     EXPECT_TRUE(exists("assets/mixed/hero.gltf")) << "the model came back";
     EXPECT_TRUE(exists("assets/mixed/hero.gltf.humanoid"));
     EXPECT_TRUE(exists("assets/textures/ao.png")) << "every file is back where it was";

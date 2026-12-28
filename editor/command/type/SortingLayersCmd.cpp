@@ -4,6 +4,7 @@
 #include "SortingLayersCmd.h"
 
 #include "Project.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -17,9 +18,9 @@ editor::SortingSettings editor::SortingSettings::current(){
 
 editor::SortingSettings editor::SortingSettings::of(const Project& project){
     SortingSettings settings;
-    settings.layers = project.getSortingLayers();
-    settings.mode = project.getTransparencySortMode();
-    settings.axis = project.getTransparencySortAxis();
+    settings.layers = project.settings().getSortingLayers();
+    settings.mode = project.settings().getTransparencySortMode();
+    settings.axis = project.settings().getTransparencySortAxis();
     return settings;
 }
 
@@ -28,8 +29,8 @@ editor::SortingLayersCmd::SortingLayersCmd(Project* project, const SortingSettin
 }
 
 void editor::SortingLayersCmd::apply(const SortingSettings& settings){
-    project->setSortingLayers(settings.layers);
-    project->setTransparencySort(settings.mode, settings.axis);
+    project->settings().setSortingLayers(settings.layers);
+    project->settings().setTransparencySort(settings.mode, settings.axis);
     project->saveProjectFile();
 }
 

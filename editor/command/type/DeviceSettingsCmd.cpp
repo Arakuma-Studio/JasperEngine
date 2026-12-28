@@ -4,15 +4,16 @@
 #include "DeviceSettingsCmd.h"
 
 #include "Project.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
 editor::DeviceSettingsCmd::DeviceSettingsCmd(Project* project, const DeviceSettings& newSettings):
-    project(project), oldSettings(project->getDeviceSettings()), newSettings(newSettings){
+    project(project), oldSettings(project->settings().getDeviceSettings()), newSettings(newSettings){
 }
 
 bool editor::DeviceSettingsCmd::execute(){
-    project->setDeviceSettings(newSettings);
+    project->settings().setDeviceSettings(newSettings);
     // the standalone build's main.cpp bakes them in
     project->markGeneratedSourcesDirty();
     project->saveProjectFile();
@@ -20,7 +21,7 @@ bool editor::DeviceSettingsCmd::execute(){
 }
 
 void editor::DeviceSettingsCmd::undo(){
-    project->setDeviceSettings(oldSettings);
+    project->settings().setDeviceSettings(oldSettings);
     project->markGeneratedSourcesDirty();
     project->saveProjectFile();
 }

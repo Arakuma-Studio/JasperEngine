@@ -8,6 +8,7 @@
 
 #include "Exporter.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -47,7 +48,7 @@ namespace jasperengine::editor {
             exporter.prepareBuildProfile();
             warnings = exporter.profileWarnings;
             warnings.insert(warnings.end(), exporter.result.warnings.begin(), exporter.result.warnings.end());
-            return exporter.settings->getAndroidProjectSettings().minSdk;
+            return exporter.settings->settings().getAndroidProjectSettings().minSdk;
         }
 
         // a source export's Android Studio project written into targetDir (its workspaces/ and

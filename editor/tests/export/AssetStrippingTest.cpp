@@ -25,6 +25,7 @@
 #include "preset/DefaultPreset.h"
 #include "util/Prefab.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -113,7 +114,7 @@ namespace {
             project->getAssetIndex().waitUntilReady();
             AssetStrippingSettings settings;
             settings.mode = AssetStrippingMode::ReferencedOnly;
-            project->setAssetStripping(settings);
+            project->settings().setAssetStripping(settings);
             return AssetStrippingPlan::make(*project);
         }
         // points the one field of a closed file whose locator ends in `field` at another file, as Missing Assets does
@@ -186,7 +187,7 @@ TEST_F(AssetStrippingDoubledEffectTest, AnEffectWithTheAssetsFolderTwiceShipsIts
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     ASSERT_TRUE(plan.referencedOnly());
     EXPECT_EQ(plan.leftOutReason("assets/fx/textures/flame.png"), "") << "the effect's texture ships";
@@ -658,8 +659,8 @@ TEST_F(AssetStrippingPresetTest, PresetReferencesAreNoRoots) {
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
-    ASSERT_EQ(project->getPresetManager().size(), 1u) << "the row reads";
+    project->settings().setAssetStripping(settings);
+    ASSERT_EQ(project->settings().getPresetManager().size(), 1u) << "the row reads";
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     EXPECT_EQ(plan.leftOutReason("assets/textures/unused.png"), "unreferenced");
 }
@@ -667,7 +668,7 @@ TEST_F(AssetStrippingPresetTest, PresetReferencesAreNoRoots) {
 TEST_F(AssetStrippingProjectTest, ShipAllLeavesOutOnlyExclusions) {
     AssetStrippingSettings settings;
     settings.exclude = {"assets/dev/**"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     EXPECT_FALSE(plan.referencedOnly());
     EXPECT_TRUE(plan.referenced().empty()) << "Ship All Assets runs no closure (REQ-43)";
@@ -681,7 +682,7 @@ TEST_F(AssetStrippingProjectTest, ReferencedOnlyKeepsWhatTheBuildNames) {
     settings.mode = AssetStrippingMode::ReferencedOnly;
     settings.alwaysInclude = {"assets/ui/**", "assets/dev/**"};
     settings.exclude = {"assets/dev/**"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     ASSERT_TRUE(plan.referencedOnly());
     // a Lua literal, an Always Include document's image, project.yaml's icon, a data file's literal
@@ -708,7 +709,7 @@ TEST_F(AssetStrippingProjectTest, ReadsLoadedDocumentsOncePerPlan) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
     settings.alwaysInclude = {"assets/ui/**"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
 
     const Guid menu = project->getAssetDatabase().getAssetGuid("assets/ui/menu.html");
     ASSERT_FALSE(menu.isNull());
@@ -737,7 +738,7 @@ TEST_F(AssetStrippingProjectTest, ReferencedOnlyKeepsWhatANeverSavedSceneNames) 
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     if (SceneProject* current = project->getSelectedScene()) current->isModified = false;
     project->createNewScene("Unsaved", SceneType::SCENE_3D);
     SceneProject* unsaved = project->getScene(project->getSelectedSceneId());
@@ -786,7 +787,7 @@ namespace {
             project->getAssetIndex().waitUntilReady();
             AssetStrippingSettings settings;
             settings.mode = AssetStrippingMode::ReferencedOnly;
-            project->setAssetStripping(settings);
+            project->settings().setAssetStripping(settings);
             return AssetStrippingPlan::make(*project);
         }
     };
@@ -828,7 +829,7 @@ TEST_F(AssetStrippingRuntimePathTest, ABroadRuntimePathKeepsAllUnderItAndExclude
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
     settings.exclude = {"assets/bg/sea.png"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan built = AssetStrippingPlan::make(*project);
     EXPECT_EQ(built.leftOutReason("assets/bg/sky.png"), "");
     EXPECT_EQ(built.leftOutReason("assets/bg/sea.png"), "excluded: assets/bg/sea.png");
@@ -841,7 +842,7 @@ TEST_F(AssetStrippingRuntimePathTest, ABroadRuntimePathWarnsWithWhatItKeeps) {
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
     settings.exclude = {"assets/bg/sea.png"};
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const std::vector<std::string> warnings = AssetStrippingPlan::make(*project).broadRuntimePathWarnings();
     ASSERT_EQ(warnings.size(), 1u);
     EXPECT_EQ(warnings[0].rfind("scripts/Hud.lua:5 builds a path at runtime (assets/bg/*) too broad to tell what it loads: Referenced Only keeps the 1 asset(s) it may name, " +
@@ -890,7 +891,7 @@ TEST_F(AssetStrippingRuntimePathCost, DISABLED_PlanTimeWithRuntimePaths) {
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     auto timed = [&](const char* what) {
         const auto start = std::chrono::steady_clock::now();
         const AssetStrippingPlan built = AssetStrippingPlan::make(*project);
@@ -912,10 +913,10 @@ TEST_F(AssetStrippingProjectTest, SettingsAreOneUndoStep) {
     settings.mode = AssetStrippingMode::ReferencedOnly;
     settings.alwaysInclude = {"assets/levels/**"};
     ASSERT_TRUE(history().addCommand(new AssetStrippingSettingsCmd(project.get(), settings)));
-    EXPECT_EQ(project->getAssetStripping(), settings);
+    EXPECT_EQ(project->settings().getAssetStripping(), settings);
     EXPECT_NE(text("project.yaml").find("assetStripping: referencedOnly"), std::string::npos) << text("project.yaml");
     ASSERT_TRUE(history().undo());
-    EXPECT_EQ(project->getAssetStripping(), AssetStrippingSettings());
+    EXPECT_EQ(project->settings().getAssetStripping(), AssetStrippingSettings());
     EXPECT_EQ(text("project.yaml").find("assetStripping"), std::string::npos) << text("project.yaml");
 }
 
@@ -944,8 +945,8 @@ namespace {
 
 // REQ-50, AC35: an old project.yaml means Ship All Assets with empty lists, and saving it writes none of the keys
 TEST_F(StreamProjectSettingsTest, NewBuildKeysDefault) {
-    EXPECT_EQ(project->getAssetStripping(), AssetStrippingSettings());
-    EXPECT_EQ(project->getAssetStripping().mode, AssetStrippingMode::ShipAll);
+    EXPECT_EQ(project->settings().getAssetStripping(), AssetStrippingSettings());
+    EXPECT_EQ(project->settings().getAssetStripping().mode, AssetStrippingMode::ShipAll);
     ASSERT_TRUE(project->saveProjectFile());
     const std::string yaml = text("project.yaml");
     EXPECT_EQ(yaml.find("assetStripping"), std::string::npos) << yaml;
@@ -954,7 +955,7 @@ TEST_F(StreamProjectSettingsTest, NewBuildKeysDefault) {
 }
 
 TEST_F(StreamProjectSettingsWithKeysTest, BuildKeysRoundTrip) {
-    const AssetStrippingSettings& settings = project->getAssetStripping();
+    const AssetStrippingSettings& settings = project->settings().getAssetStripping();
     EXPECT_EQ(settings.mode, AssetStrippingMode::ReferencedOnly);
     EXPECT_EQ(settings.alwaysInclude, std::vector<std::string>{"assets/levels/**"});
     EXPECT_EQ(settings.exclude, std::vector<std::string>{"assets/dev/**"});

@@ -37,6 +37,7 @@
 #include "util/CommandRunner.h"
 #include "io/AtomicFile.h"
 #include "window/EditorModal.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -126,25 +127,25 @@ void ExportWindow::refreshPlayerState() {
     config.mode = ExportMode::Player;
     config.platform = shipPlatform();
     config.graphicBackend = playerBackend();
-    parseBuildMethod(m_project->getBuildMethod(), config.method);
-    m_playerRuntimeId = Exporter::playerIdFor(config, m_project->isDevelopmentBuild());
+    parseBuildMethod(m_project->settings().getBuildMethod(), config.method);
+    m_playerRuntimeId = Exporter::playerIdFor(config, m_project->settings().isDevelopmentBuild());
     m_playerRuntime = PlayerRuntimes::find(m_playerRuntimeId, {}, false, m_playerRuntimeError);
     m_methodChoice = Exporter::chooseBuildMethod(m_project, config, m_playerRuntime ? &*m_playerRuntime : nullptr);
     m_androidMissing.clear();
     m_androidLibrarySizes.clear();
     if (config.platform == ShipPlatform::Android && m_playerRuntime)
         m_androidLibrarySizes = platform::androidLibrarySizes(m_playerRuntime->dir / "android",
-                                                              platform::selectedAndroidAbis(m_project->getAndroidProjectSettings()));
+                                                              platform::selectedAndroidAbis(m_project->settings().getAndroidProjectSettings()));
     if (config.platform == ShipPlatform::Android && m_methodChoice.method == BuildMethod::Prebuilt) {
         // (the bundletool jar is not among them: the build itself downloads it)
-        m_androidMissing = platform::AndroidTools::discover(m_project->getAndroidProjectSettings().targetSdk).missing;
+        m_androidMissing = platform::AndroidTools::discover(m_project->settings().getAndroidProjectSettings().targetSdk).missing;
     }
     if (config.platform == ShipPlatform::IOS) m_iosXcodeMissing = platform::findXcode().missing;
     // S103 R14: the managed tools an Android Compile build runs (the template route adds Gradle)
     m_androidToolProbes.clear();
     if (config.platform == ShipPlatform::Android && m_methodChoice.method == BuildMethod::Compile) {
         toolchains::ProbeContext context;
-        context.androidTargetSdk = m_project->getAndroidProjectSettings().targetSdk;
+        context.androidTargetSdk = m_project->settings().getAndroidProjectSettings().targetSdk;
         m_androidToolProbes = toolchains::probeAll({m_methodChoice.androidRoute == AndroidRoute::Template ? "android-template" : "android"}, context);
     }
     // S103 R14: the template route's Android SDKs, and whether the next build reuses the cached template
@@ -154,7 +155,7 @@ void ExportWindow::refreshPlayerState() {
     m_androidTemplateError.clear();
     m_androidTemplateCached = m_androidTemplateAny = false;
     if (config.platform == ShipPlatform::Android && m_methodChoice.androidRoute == AndroidRoute::Template) {
-        const platform::androidtemplate::TemplateState state = platform::androidtemplate::templateState(*m_project, m_project->isDevelopmentBuild());
+        const platform::androidtemplate::TemplateState state = platform::androidtemplate::templateState(*m_project, m_project->settings().isDevelopmentBuild());
         m_androidTemplateFingerprint = state.fingerprint;
         m_androidTemplateCached = state.cached;
         m_androidTemplateAny = state.hasTemplate;
@@ -167,10 +168,10 @@ void ExportWindow::refreshPlayerState() {
                            (config.platform == ShipPlatform::Web || config.platform == ShipPlatform::Android ||
                             config.platform == hostBuildPlatform());
     if (m_engineLibraryShown) {
-        EngineLibraryRequest request = Exporter::engineLibraryRequestFor(m_project, config.platform, config.graphicBackend, m_project->isDevelopmentBuild());
+        EngineLibraryRequest request = Exporter::engineLibraryRequestFor(m_project, config.platform, config.graphicBackend, m_project->settings().isDevelopmentBuild());
         // Android: one archive per ABI (S103 R3); the row shows the first selected ABI's
         if (config.platform == ShipPlatform::Android) {
-            const std::vector<std::string> abis = platform::selectedAndroidAbis(m_project->getAndroidProjectSettings());
+            const std::vector<std::string> abis = platform::selectedAndroidAbis(m_project->settings().getAndroidProjectSettings());
             if (!abis.empty()) request.arch = EngineLibrary::androidArch(abis.front());
         }
         m_engineLibrary = EngineLibrary::select(request, EngineLibraryEnvironment::current());
@@ -186,7 +187,7 @@ bool ExportWindow::playerBuildBlocked(std::string& why) const {
                                     : platform == hostBuildPlatform() && m_missingBuildTools.empty();
             const BuildMethod chosen = [this] {
                 BuildMethod method = BuildMethod::Auto;
-                parseBuildMethod(m_project->getBuildMethod(), method);
+                parseBuildMethod(m_project->settings().getBuildMethod(), method);
                 return method;
             }();
             if (chosen == BuildMethod::Auto && canCompile) return false;
@@ -207,7 +208,7 @@ bool ExportWindow::playerBuildBlocked(std::string& why) const {
         why = m_engineLibrary.block.message + "\nEngine Library above: " + m_engineLibrary.block.fixLabel + ", or Compile Locally.";
         return true;
     }
-    if (m_engineLibraryShown && m_engineLibrary.use != EngineLibraryUse::Prebuilt && m_project->getEngineLibrary() == "prebuilt") {
+    if (m_engineLibraryShown && m_engineLibrary.use != EngineLibraryUse::Prebuilt && m_project->settings().getEngineLibrary() == "prebuilt") {
         why = "Engine Library is Prebuilt, which this build cannot use:";
         for (const std::string& reason : m_engineLibrary.reasons) why += "\n  - " + reason;
         return true;
@@ -277,10 +278,10 @@ void ExportWindow::drawPlayerRows() {
     static const char* const methodNames[] = {"auto", "prebuilt", "compile"};
     int methodIndex = 0;
     for (int i = 0; i < 3; i++)
-        if (m_project->getBuildMethod() == methodNames[i]) methodIndex = i;
+        if (m_project->settings().getBuildMethod() == methodNames[i]) methodIndex = i;
     ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(110.0f)));
     if (ImGui::Combo("##BuildMethod", &methodIndex, methodLabels, 3)) {
-        m_project->setBuildMethod(methodNames[methodIndex]);
+        m_project->settings().setBuildMethod(methodNames[methodIndex]);
         m_projectSettingsDirty = true;
         saveCurrentSettingsToProject();
         refreshPlayerState();
@@ -316,8 +317,8 @@ void ExportWindow::drawPlayerRows() {
 
     // ---- content-bundles R58, R64: what Protect Content gives this build, and what it does not
     {
-        const bool protect = m_project->isProtectContent();
-        const bool development = m_project->isDevelopmentBuild();
+        const bool protect = m_project->settings().isProtectContent();
+        const bool development = m_project->settings().isDevelopmentBuild();
         const ProtectionLevel level = protectionLevel(protect, development, m_methodChoice.method);
         beginRow("Content Protection");
         ImGui::AlignTextToFramePadding();
@@ -356,7 +357,7 @@ void ExportWindow::drawPlayerRows() {
 
     // ---- platform requirements
     if (target == ShipPlatform::Android) {
-        AndroidProjectSettings& android = m_project->getAndroidProjectSettings();
+        AndroidProjectSettings& android = m_project->settings().getAndroidProjectSettings();
         beginRow("Package");
         // the App Bundle first (the default: Google Play serves each device its ABI), the
         // universal APK last and only when chosen
@@ -457,7 +458,7 @@ void ExportWindow::drawPlayerRows() {
             ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " Requires %s: this makes the Xcode project", m_iosXcodeMissing.c_str());
         else if (m_iosSimulator)
             ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " Xcode found: an unsigned .app for the simulator");
-        else if (m_project->getIOSProjectSettings().teamId.empty())
+        else if (m_project->settings().getIOSProjectSettings().teamId.empty())
             ImGui::TextColored(warningColor, ICON_FA_TRIANGLE_EXCLAMATION " No Team ID (Project Settings > iOS): compiled for a device, not signed");
         else
             ImGui::TextColored(okColor, ICON_FA_CIRCLE_CHECK " Xcode found: the build is signed and exported (Project Settings > iOS)");
@@ -588,7 +589,7 @@ void ExportWindow::drawEngineLibraryRow() {
     static const char* const names[] = {"auto", "prebuilt", "local"};
     int index = 0;
     for (int i = 0; i < 3; i++)
-        if (m_project->getEngineLibrary() == names[i]) index = i;
+        if (m_project->settings().getEngineLibrary() == names[i]) index = i;
     ImGui::SetNextItemWidth(settingsui::valueWidth(Theme::dpi(130.0f)));
     if (ImGui::Combo("##EngineLibrary", &index, labels, 3)) setEngineLibraryMode(names[index]);
     ImGui::SetItemTooltip("Auto: the prebuilt engine library of this editor's release when it fits (downloaded once), so only the game's "
@@ -727,7 +728,7 @@ void ExportWindow::drawKeystorePasswordDialog() {
     }
     if (!EditorModal::begin("Keystore Passwords##ExportKeystore", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
-    const AndroidProjectSettings& android = m_project->getAndroidProjectSettings();
+    const AndroidProjectSettings& android = m_project->settings().getAndroidProjectSettings();
     // nothing reports them back: editor_status shows these two fields empty
     EditorModal::message("Signing with " + android.keystorePath.string() + " (" + android.keystoreAlias +
                          "). The passwords are used for this build only and never saved.");
@@ -811,7 +812,7 @@ void ExportWindow::drawSigningTextRow(const char* label, const char* key, const 
 }
 
 void ExportWindow::drawWindowsSigningSection() {
-    const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
+    const WindowsCodeSigning& signing = m_project->settings().getWindowsProjectSettings().signing;
     const bool artifact = signing.method == "artifact_signing";
     ImGui::PushID("CodeSigning");
     textfit::wrappedDisabled("Signs the game's .exe and .dll files with your certificate, so Windows names you as the publisher of a game "
@@ -916,7 +917,7 @@ void ExportWindow::drawWindowsSigningSection() {
 }
 
 bool ExportWindow::takeSigningPassword(ExportConfig& config, bool overwriteTarget) {
-    const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
+    const WindowsCodeSigning& signing = m_project->settings().getWindowsProjectSettings().signing;
     const bool windowsBuild = config.platform == ShipPlatform::Windows &&
                               (config.mode == ExportMode::Player || (config.mode == ExportMode::Desktop && hostBuildPlatform() == ShipPlatform::Windows));
     if (!windowsBuild || config.contentOnly || !signing.enabled || signing.method != "pfx" ||
@@ -941,7 +942,7 @@ void ExportWindow::drawSigningPasswordDialog() {
     }
     if (!EditorModal::begin("Certificate Password##ExportSigning", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
         return;
-    const WindowsCodeSigning& signing = m_project->getWindowsProjectSettings().signing;
+    const WindowsCodeSigning& signing = m_project->settings().getWindowsProjectSettings().signing;
     const std::string text = "Signing with " + FileUtils::pathToUtf8(signing.certificate) + ". The password is used for this build only and "
                              "never saved; set " + signing.passwordEnv + " to skip this question.";
     EditorModal::message(text);
@@ -1111,7 +1112,7 @@ void ExportWindow::drawPublishTargets() {
         target.platform = buildPlatformName(platform);
         target.arch = platformArch(platform);
         target.backend = playerBackend();
-        target.flavour = m_project->isDevelopmentBuild() ? "development" : "release";
+        target.flavour = m_project->settings().isDevelopmentBuild() ? "development" : "release";
         target.buildDir = m_targetDir.generic_string();
         m_publishing.targets[m_newTargetName] = target;
         m_newTargetName[0] = '\0';

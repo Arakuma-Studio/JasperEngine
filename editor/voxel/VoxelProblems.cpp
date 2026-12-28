@@ -13,6 +13,7 @@
 #include "util/FileUtils.h"
 #include "voxel/VoxelGeneration.h"
 #include "voxel/VoxelProjectSettings.h"
+#include "project/ProjectSettings.h"
 
 #include <cmath>
 #include <filesystem>
@@ -126,7 +127,7 @@ std::vector<VoxelProblem> editor::voxelProblems(Project& project, const ScenePro
             "Regenerate rebuilds it and keeps modified blocks. Until then untouched blocks read as they were.");
     }
 
-    const VoxelProjectSettings& settings = project.getVoxelSettings();
+    const VoxelProjectSettings& settings = project.settings().getVoxelSettings();
     const int64_t memory = asset->store->memory().total();
     std::string overTargets;
     std::string overBudgetText;

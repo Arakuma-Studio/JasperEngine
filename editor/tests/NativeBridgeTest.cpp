@@ -27,6 +27,7 @@
 #include <gtest/gtest.h>
 
 #include "LuaBridge.h"
+#include "project/ProjectSettings.h"
 
 #include <chrono>
 #include <cstdarg>
@@ -866,17 +867,17 @@ TEST_F(NativeBridgeTest, ScaffoldWritesEveryPlatformAndRefusesToOverwrite) {
 
 TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     editor::Project project;
-    AndroidProjectSettings& android = project.getAndroidProjectSettings();
+    AndroidProjectSettings& android = project.settings().getAndroidProjectSettings();
     android.gradleDependencies = {"com.wortise:android-sdk:1.7.1", "implementation platform('com.google.firebase:firebase-bom:33.0.0')"};
     android.gradleRepositories = {"https://maven.wortise.com/artifactory/public"};
     android.gradleProperties = {"android.enableJetifier=true"};
     android.gradlePlugins = {"com.google.gms.google-services:4.4.2"};
     android.extraPermissions = {"com.google.android.gms.permission.AD_ID"};
     // S103 R21: the drop-in plugins' per-project values
-    project.setNativePluginValues({{"AdsKit", {{"ADSKIT_ANDROID_APP_ID", "ca-app-pub-1~2"}, {"TRUE_LOOKING", "true"}}}});
+    project.settings().setNativePluginValues({{"AdsKit", {{"ADSKIT_ANDROID_APP_ID", "ca-app-pub-1~2"}, {"TRUE_LOOKING", "true"}}}});
     android.manifestXml = "<queries><package android:name=\"com.x\"/></queries>";
     android.manifestApplicationXml = "<meta-data android:name=\"k\" android:value=\"v\"/>";
-    IOSProjectSettings& ios = project.getIOSProjectSettings();
+    IOSProjectSettings& ios = project.settings().getIOSProjectSettings();
     NativePlistValue text;
     text.text = "This identifier will be used to deliver personalized ads to you.";
     NativePlistValue looksNumeric;
@@ -901,10 +902,10 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     ios.swiftPackages = {{"https://github.com/RevenueCat/purchases-ios", "4.0.0", {"RevenueCat"}}};
     ios.entitlementsXml = "<key>aps-environment</key><string>development</string>";
     ios.deploymentTarget = "16.0";
-    MacOSProjectSettings& macos = project.getMacOSProjectSettings();
+    MacOSProjectSettings& macos = project.settings().getMacOSProjectSettings();
     macos.plistEntries = {{"LSApplicationCategoryType", text}};
     macos.frameworks = {"GameKit"};
-    project.getWebProjectSettings().scriptUrls = {"https://sdk.example.com/sdk.js"};
+    project.settings().getWebProjectSettings().scriptUrls = {"https://sdk.example.com/sdk.js"};
 
     const YAML::Node node = editor::Stream::encodeProject(&project);
     YAML::Emitter out;
@@ -913,15 +914,15 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     editor::Project loaded;
     editor::Workspace workspace;
     editor::Stream::decodeProject(&loaded, reread, workspace);
-    EXPECT_EQ(loaded.getAndroidProjectSettings().gradleDependencies, android.gradleDependencies);
-    EXPECT_EQ(loaded.getAndroidProjectSettings().gradleRepositories, android.gradleRepositories);
-    EXPECT_EQ(loaded.getAndroidProjectSettings().gradleProperties, android.gradleProperties);
-    EXPECT_EQ(loaded.getAndroidProjectSettings().gradlePlugins, android.gradlePlugins);
-    EXPECT_EQ(loaded.getNativePluginValues(), project.getNativePluginValues());
-    EXPECT_EQ(loaded.getAndroidProjectSettings().extraPermissions, android.extraPermissions);
-    EXPECT_EQ(loaded.getAndroidProjectSettings().manifestXml, android.manifestXml);
-    EXPECT_EQ(loaded.getAndroidProjectSettings().manifestApplicationXml, android.manifestApplicationXml);
-    const IOSProjectSettings& lios = loaded.getIOSProjectSettings();
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().gradleDependencies, android.gradleDependencies);
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().gradleRepositories, android.gradleRepositories);
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().gradleProperties, android.gradleProperties);
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().gradlePlugins, android.gradlePlugins);
+    EXPECT_EQ(loaded.settings().getNativePluginValues(), project.settings().getNativePluginValues());
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().extraPermissions, android.extraPermissions);
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().manifestXml, android.manifestXml);
+    EXPECT_EQ(loaded.settings().getAndroidProjectSettings().manifestApplicationXml, android.manifestApplicationXml);
+    const IOSProjectSettings& lios = loaded.settings().getIOSProjectSettings();
     EXPECT_TRUE(lios.plistEntries == ios.plistEntries);
     EXPECT_EQ(lios.plistEntries.at("Numeric").kind, NativePlistValue::Kind::String) << "a numeric-looking string stays a string";
     EXPECT_EQ(lios.plistEntries.at("Ratio").kind, NativePlistValue::Kind::Real);
@@ -931,9 +932,9 @@ TEST_F(NativeBridgeTest, ProjectSettingsRoundTripThroughProjectYaml) {
     EXPECT_TRUE(lios.swiftPackages == ios.swiftPackages);
     EXPECT_EQ(lios.entitlementsXml, ios.entitlementsXml);
     EXPECT_EQ(lios.deploymentTarget, "16.0");
-    EXPECT_TRUE(loaded.getMacOSProjectSettings().plistEntries == macos.plistEntries);
-    EXPECT_EQ(loaded.getMacOSProjectSettings().frameworks, macos.frameworks);
-    EXPECT_EQ(loaded.getWebProjectSettings().scriptUrls, project.getWebProjectSettings().scriptUrls);
+    EXPECT_TRUE(loaded.settings().getMacOSProjectSettings().plistEntries == macos.plistEntries);
+    EXPECT_EQ(loaded.settings().getMacOSProjectSettings().frameworks, macos.frameworks);
+    EXPECT_EQ(loaded.settings().getWebProjectSettings().scriptUrls, project.settings().getWebProjectSettings().scriptUrls);
 
     // defaults are not written (old projects read back the same)
     editor::Project empty;

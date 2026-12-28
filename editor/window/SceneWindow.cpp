@@ -104,6 +104,7 @@
 
 #include "math/Vector2.h"
 #include "util/Angle.h"
+#include "project/ProjectSettings.h"
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -2703,7 +2704,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 const bool pixelZoom = pixelZoomActive(sceneProject);
                 if (pixelZoom){
                     SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject->sceneRender);
-                    const int ppu = project->getPixelsPerUnit();
+                    const int ppu = project->settings().getPixelsPerUnit();
                     const float current = pixelart::pixelZoomScale(sceneRender2D->getZoom(), ppu);
                     const float next = pixelart::stepPixelZoom(current, zoomNotches > 0.0f ? 1 : -1);
                     zoomFactor = pixelart::zoomForPixelScale(next, ppu) / sceneRender2D->getZoom();
@@ -4094,7 +4095,7 @@ void editor::SceneWindow::drawDrawModeOverlays(SceneProject& sceneProject, ViewO
     }
     // the Mipmaps and Validate Albedo colours (scene-rendering-controls R30), while playing Shaded
     if (!project->isPlaySessionActive()){
-        const procmat::ProcMatQaSettings& qa = project->getProcMatQaSettings();
+        const procmat::ProcMatQaSettings& qa = project->settings().getProcMatQaSettings();
         drawMaterialDrawModeLegend(drawList, overlays, sceneProject.displaySettings.drawMode, qa.validateAlbedoMin, qa.validateAlbedoMax);
     }
     if (sceneProject.sceneRender && !sceneProject.displaySettings.terrainOverlay.source.empty())
@@ -4284,7 +4285,7 @@ void editor::SceneWindow::setPixelZoom(SceneProject& sceneProject, float scale){
     SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject.sceneRender);
     const float width = getWidth(sceneProject.id);
     const float height = getHeight(sceneProject.id);
-    const float zoom = pixelart::zoomForPixelScale(scale, project->getPixelsPerUnit());
+    const float zoom = pixelart::zoomForPixelScale(scale, project->settings().getPixelsPerUnit());
     sceneRender2D->zoomAtPosition(width, height, Vector2(width * 0.5f, height * 0.5f), zoom / sceneRender2D->getZoom());
     Camera* camera = sceneProject.sceneRender->getCamera();
     const Vector3 position = camera->getPosition();
@@ -4342,7 +4343,7 @@ void editor::SceneWindow::drawPixelOptionItems(SceneProject& sceneProject){
 }
 
 void editor::SceneWindow::drawPixelZoomItems(SceneProject& sceneProject){
-    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(static_cast<SceneRender2D*>(sceneProject.sceneRender)->getZoom(), project->getPixelsPerUnit()));
+    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(static_cast<SceneRender2D*>(sceneProject.sceneRender)->getZoom(), project->settings().getPixelsPerUnit()));
     if (ImGui::MenuItem("One to One (1x)", sceneViewShortcut("sceneView.pixelZoom1x").c_str())) setPixelZoom(sceneProject, 1.0f);
     ImGui::SetItemTooltip("One art pixel per screen pixel");
     if (ImGui::MenuItem("As the Game View", sceneViewShortcut("sceneView.pixelZoomGame").c_str())) setPixelZoom(sceneProject, gamePixelZoom(sceneProject));
@@ -4390,7 +4391,7 @@ void editor::SceneWindow::addPixelZoomTools(SceneProject& sceneProject, responsi
         return;
 
     // the readout, whose list has the zooms people go back to first
-    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(static_cast<SceneRender2D*>(sceneProject.sceneRender)->getZoom(), project->getPixelsPerUnit()));
+    const float current = pixelart::nearestPixelZoom(pixelart::pixelZoomScale(static_cast<SceneRender2D*>(sceneProject.sceneRender)->getZoom(), project->settings().getPixelsPerUnit()));
     const std::string readout = pixelart::pixelZoomLabel(current) + " " ICON_FA_CARET_DOWN "##PixelZoomReadout" + id;
     bar.add(textfit::buttonWidth(readout.c_str()), 55, [this, &sceneProject, id, readout]{
         const std::string popup = "PixelZoomList" + id;
@@ -4414,7 +4415,7 @@ void editor::SceneWindow::drawPixelGrid(SceneProject& sceneProject, const ImVec2
         return;
     SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject.sceneRender);
     const float zoom = sceneRender2D->getZoom();
-    const int ppu = project->getPixelsPerUnit();
+    const int ppu = project->settings().getPixelsPerUnit();
     const float scale = pixelart::pixelZoomScale(zoom, ppu);
     if (scale < 6.0f - 1e-3f)
         return;
@@ -4457,10 +4458,10 @@ void editor::SceneWindow::drawPixelPerfectFrames(SceneProject& sceneProject, con
     if (!transform || !component)
         return;
     // the component's Assets Pixels Per Unit, else the project's
-    const int pixelsPerUnit = component->assetsPixelsPerUnit > 0 ? (int)component->assetsPixelsPerUnit : project->getPixelsPerUnit();
+    const int pixelsPerUnit = component->assetsPixelsPerUnit > 0 ? (int)component->assetsPixelsPerUnit : project->settings().getPixelsPerUnit();
     const float ppu = (float)pixelsPerUnit;
-    const float referenceWidth = (float)(component->referenceWidth > 0 ? component->referenceWidth : project->getCanvasWidth());
-    const float referenceHeight = (float)(component->referenceHeight > 0 ? component->referenceHeight : project->getCanvasHeight());
+    const float referenceWidth = (float)(component->referenceWidth > 0 ? component->referenceWidth : project->settings().getCanvasWidth());
+    const float referenceHeight = (float)(component->referenceHeight > 0 ? component->referenceHeight : project->settings().getCanvasHeight());
     // the camera draws from its snapped position (R8), its image spanning the base resolution
     const Vector3 origin = jasperengine::pixelart::snapWorld(transform->worldPosition, pixelsPerUnit);
     const ImVec2 engineScale = canvasEngineScale(sceneProject.id);

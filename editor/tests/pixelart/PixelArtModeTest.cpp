@@ -17,6 +17,7 @@
 #include "texture/Texture.h"
 
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -36,32 +37,32 @@ TEST(PixelArtMode, OffRegistersNothing){
     EXPECT_FALSE(mode.importHookRegistered());
     EXPECT_FALSE(mode.playHookRegistered());
 
-    PixelArtSettings on = project.getPixelArtSettings();
+    PixelArtSettings on = project.settings().getPixelArtSettings();
     on.enabled = true;
-    project.setPixelArtSettings(on);
+    project.settings().setPixelArtSettings(on);
     EXPECT_TRUE(mode.importHookRegistered());
     EXPECT_TRUE(mode.playHookRegistered());
     // the switches turn each hook off on their own
     on.checkOnImport = false;
-    project.setPixelArtSettings(on);
+    project.settings().setPixelArtSettings(on);
     EXPECT_FALSE(mode.importHookRegistered());
     EXPECT_TRUE(mode.playHookRegistered());
     // off: nothing registered, whatever the switches say
     on.enabled = false;
     on.checkOnImport = true;
-    project.setPixelArtSettings(on);
+    project.settings().setPixelArtSettings(on);
     EXPECT_FALSE(mode.importHookRegistered());
     EXPECT_FALSE(mode.playHookRegistered());
     // turning the mode on changes no other setting (D1)
-    const int canvas = (int)project.getCanvasWidth();
-    const Scaling scaling = project.getScalingMode();
+    const int canvas = (int)project.settings().getCanvasWidth();
+    const Scaling scaling = project.settings().getScalingMode();
     on.enabled = true;
-    project.setPixelArtSettings(on);
-    EXPECT_EQ((int)project.getCanvasWidth(), canvas);
-    EXPECT_EQ(project.getScalingMode(), scaling);
-    EXPECT_EQ(project.getDefaultFilterMode(), TextureFilterMode::Bilinear);
+    project.settings().setPixelArtSettings(on);
+    EXPECT_EQ((int)project.settings().getCanvasWidth(), canvas);
+    EXPECT_EQ(project.settings().getScalingMode(), scaling);
+    EXPECT_EQ(project.settings().getDefaultFilterMode(), TextureFilterMode::Bilinear);
     on.enabled = false;
-    project.setPixelArtSettings(on);
+    project.settings().setPixelArtSettings(on);
 }
 
 TEST(PixelArtMode, ProjectYamlHoldsOnlyWhatDiffers){
@@ -91,17 +92,17 @@ TEST(PixelArtMode, ProjectYamlHoldsOnlyWhatDiffers){
     std::string saved = YAML::Dump(Stream::encodeProject(&project));
     EXPECT_EQ(saved.find("pixelArt"), std::string::npos);
     EXPECT_EQ(saved.find("defaultFilterMode"), std::string::npos);
-    project.setPixelArtSettings(settings);
-    project.setDefaultFilterMode(TextureFilterMode::Point);
+    project.settings().setPixelArtSettings(settings);
+    project.settings().setDefaultFilterMode(TextureFilterMode::Point);
     saved = YAML::Dump(Stream::encodeProject(&project));
     Project reloaded;
     Stream::decodeProject(&reloaded, YAML::Load(saved), Workspace());
-    EXPECT_TRUE(reloaded.getPixelArtSettings() == settings);
-    EXPECT_EQ(reloaded.getDefaultFilterMode(), TextureFilterMode::Point);
-    PixelArtSettings off = reloaded.getPixelArtSettings();
+    EXPECT_TRUE(reloaded.settings().getPixelArtSettings() == settings);
+    EXPECT_EQ(reloaded.settings().getDefaultFilterMode(), TextureFilterMode::Point);
+    PixelArtSettings off = reloaded.settings().getPixelArtSettings();
     off.enabled = false;
-    reloaded.setPixelArtSettings(off);
-    project.setPixelArtSettings(PixelArtSettings());
+    reloaded.settings().setPixelArtSettings(off);
+    project.settings().setPixelArtSettings(PixelArtSettings());
 }
 
 // R28: old projects load and save byte-identically: no fixture gains S42's keys
@@ -139,12 +140,12 @@ TEST(PixelArtMode, FixturesResaveWithoutS42Keys){
             Stream::decodeProject(&reloaded, YAML::Load(saved), Workspace());
             EXPECT_EQ(YAML::Dump(Stream::encodeProject(&reloaded)), saved) << "a second save differs";
             projects++;
-            PixelArtSettings off = reloaded.getPixelArtSettings();
+            PixelArtSettings off = reloaded.settings().getPixelArtSettings();
             off.enabled = false;
-            reloaded.setPixelArtSettings(off);
-            off = project.getPixelArtSettings();
+            reloaded.settings().setPixelArtSettings(off);
+            off = project.settings().getPixelArtSettings();
             off.enabled = false;
-            project.setPixelArtSettings(off);
+            project.settings().setPixelArtSettings(off);
         }
     }
     std::printf("[S42] re-saved %zu fixture projects\n", projects);

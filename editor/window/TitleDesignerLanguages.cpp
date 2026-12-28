@@ -31,6 +31,7 @@
 
 #include "imgui.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -292,11 +293,11 @@ namespace {
         }
         ImGui::EndDisabled();
         Project* project = state.project();
-        if (project && !project->getLocalizationSettings().languages.empty()) {
+        if (project && !project->settings().getLocalizationSettings().languages.empty()) {
             row.nextButton("Add Project Languages");
             if (ImGui::Button("Add Project Languages")) {
                 ta::Json ops = ta::Json::array();
-                for (const std::string& code : project->getLocalizationSettings().languages) {
+                for (const std::string& code : project->settings().getLocalizationSettings().languages) {
                     if (!ta::isSourceLanguage(doc.root, code) && !ta::findTitleLanguage(doc.root, code)) ops.push_back(ta::Json{{"op", "add_language"}, {"code", code}});
                 }
                 if (!ops.empty()) commit(state, ops, "Add Project Languages");

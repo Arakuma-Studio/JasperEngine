@@ -69,6 +69,7 @@
 #include "stb_image_write.h"
 #include "asset/ExcludedFolders.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -209,17 +210,17 @@ const BuildPlatform allBuildPlatforms[] = {BuildPlatform::Windows, BuildPlatform
 std::vector<std::string> targetPlatformNames(const Project* project) {
     std::vector<std::string> names;
     for (BuildPlatform platform : allBuildPlatforms)
-        if (project->isTargetPlatform(platform)) names.push_back(buildPlatformName(platform));
+        if (project->settings().isTargetPlatform(platform)) names.push_back(buildPlatformName(platform));
     return names;
 }
 
 // a source export with no graphics APIs picked: this computer's presets while it is a target (every
 // project before Target Platforms), else the presets of the platforms the game ships on
 std::set<ShaderBackend> targetPlatformsBackends(const Project* project) {
-    if (project->isTargetPlatform(hostBuildPlatform())) return sourceExportBackends(hostBuildPlatform());
+    if (project->settings().isTargetPlatform(hostBuildPlatform())) return sourceExportBackends(hostBuildPlatform());
     std::set<ShaderBackend> backends;
     for (BuildPlatform platform : allBuildPlatforms) {
-        if (!project->isTargetPlatform(platform)) continue;
+        if (!project->settings().isTargetPlatform(platform)) continue;
         const std::set<ShaderBackend> preset = sourceExportBackends(platform);
         backends.insert(preset.begin(), preset.end());
     }
@@ -625,7 +626,7 @@ void estimateBuildJob(BuildRun& run, Project* project) {
     if (run.mode == ExportMode::Player) {
         std::string findError;
         const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(
-            Exporter::playerIdFor(run.config, run.config.developmentBuild || project->isDevelopmentBuild()), run.config.playersDir, false, findError);
+            Exporter::playerIdFor(run.config, run.config.developmentBuild || project->settings().isDevelopmentBuild()), run.config.playersDir, false, findError);
         const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, run.config, runtime ? &*runtime : nullptr);
         prebuilt = choice.method == BuildMethod::Prebuilt && runtime;
         if (prebuilt && runtime->shippedBytes > 0) bytes = runtime->shippedBytes + run.workBytes;
@@ -968,10 +969,10 @@ void buildProjectTool(const CallPtr& call) {
         return;
     }
 
-    // ---- mode: omitted, the project's default platform (Project::defaultBuildPlatform: this computer's
+    // ---- mode: omitted, the project's default platform (ProjectSettings::defaultBuildPlatform: this computer's
     // when it is a target), or the platform named
     const bool platformGiven = args.contains("platform") && args["platform"].is_string();
-    const BuildPlatform defaultPlatform = project->defaultBuildPlatform();
+    const BuildPlatform defaultPlatform = project->settings().defaultBuildPlatform();
     const std::string modeText = args.contains("mode") && args["mode"].is_string() ? lowerText(args["mode"].get<std::string>())
                                : platformGiven || defaultPlatform != hostBuildPlatform() ? "player" : "desktop";
     ExportMode mode;
@@ -1096,7 +1097,7 @@ void buildProjectTool(const CallPtr& call) {
     config.mode = mode;
     config.assetsDir = project->getAssetsPath();
     config.luaDir = project->getLuaPath();
-    config.packNativeResources = project->shouldPackNativeResources();
+    config.packNativeResources = project->settings().shouldPackNativeResources();
     config.allowMissingAssets = args.value("allow_missing_assets", false);
     std::string error;
 
@@ -1179,7 +1180,7 @@ void buildProjectTool(const CallPtr& call) {
                 call->fail("backends: " + error + ".");
                 return;
             }
-            auto& settings = project->getSourceCodeExportSettings();
+            auto& settings = project->settings().getSourceCodeExportSettings();
             projectDirty = projectDirty || !settings.graphicBackendsConfigured || settings.graphicBackends != config.selectedBackends;
             settings.graphicBackends = config.selectedBackends;
             settings.graphicBackendsConfigured = true;
@@ -1188,9 +1189,9 @@ void buildProjectTool(const CallPtr& call) {
                 call->fail("platform must be windows, macos, linux, android, ios or web (or pass backends).");
                 return;
             }
-        } else if (project->getSourceCodeExportSettings().graphicBackendsConfigured &&
-                   !project->getSourceCodeExportSettings().graphicBackends.empty()) {
-            config.selectedBackends = project->getSourceCodeExportSettings().graphicBackends;
+        } else if (project->settings().getSourceCodeExportSettings().graphicBackendsConfigured &&
+                   !project->settings().getSourceCodeExportSettings().graphicBackends.empty()) {
+            config.selectedBackends = project->settings().getSourceCodeExportSettings().graphicBackends;
         } else {
             config.selectedBackends = targetPlatformsBackends(project);
         }
@@ -1200,7 +1201,7 @@ void buildProjectTool(const CallPtr& call) {
         std::string backend;
         if (platform == hostBuildPlatform()) {
             // this computer's player remembers its API as the Desktop build did
-            const auto& settings = project->getDesktopExportSettings();
+            const auto& settings = project->settings().getDesktopExportSettings();
             if (settings.graphicBackendConfigured) backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
         }
         if (args.contains("graphics_api") && args["graphics_api"].is_string()) {
@@ -1215,7 +1216,7 @@ void buildProjectTool(const CallPtr& call) {
             }
             ShaderBackend shaderBackend = shaderBackendOf(platform, backend);
             if (platform == hostBuildPlatform()) {
-                auto& desktop = project->getDesktopExportSettings();
+                auto& desktop = project->settings().getDesktopExportSettings();
                 projectDirty = projectDirty || !desktop.graphicBackendConfigured || desktop.graphicBackend != shaderBackend;
                 desktop.graphicBackend = shaderBackend;
                 desktop.graphicBackendConfigured = true;
@@ -1233,7 +1234,7 @@ void buildProjectTool(const CallPtr& call) {
         config.developmentBuild = profileGiven && profile.development ? *profile.development : args.value("development", false);
         if (profileGiven) config.buildProfile = profile.name;
         // the project's package format (Project Settings > Android), unless the call names one
-        const std::string format = lowerText(args.value("android_format", project->getAndroidProjectSettings().packageFormat));
+        const std::string format = lowerText(args.value("android_format", project->settings().getAndroidProjectSettings().packageFormat));
         if (!parseAndroidFormat(format, config.androidFormat)) {
             call->fail("android_format must be aab (Google Play: one ABI per device), apk-per-abi or apk (one universal APK).");
             return;
@@ -1244,7 +1245,7 @@ void buildProjectTool(const CallPtr& call) {
         ShaderBackend backend = ShaderBackend::GLES3;
         if (mode == ExportMode::Desktop) {
             const std::vector<ShaderBackend> host = desktopBackends();
-            const auto& settings = project->getDesktopExportSettings();
+            const auto& settings = project->settings().getDesktopExportSettings();
             backend = settings.graphicBackendConfigured &&
                       std::find(host.begin(), host.end(), settings.graphicBackend) != host.end()
                 ? settings.graphicBackend : host.front();
@@ -1258,7 +1259,7 @@ void buildProjectTool(const CallPtr& call) {
                     return;
                 }
                 backend = wanted;
-                auto& desktop = project->getDesktopExportSettings();
+                auto& desktop = project->settings().getDesktopExportSettings();
                 projectDirty = projectDirty || !desktop.graphicBackendConfigured || desktop.graphicBackend != backend;
                 desktop.graphicBackend = backend;
                 desktop.graphicBackendConfigured = true;
@@ -1378,7 +1379,7 @@ void buildProjectTool(const CallPtr& call) {
         run->config = config;
         run->deploy = deploy;
         run->projectPath = project->getProjectPath();
-        if (mode == ExportMode::Player && !project->isTargetPlatform(platform)) {
+        if (mode == ExportMode::Player && !project->settings().isTargetPlatform(platform)) {
             std::string targets;
             for (const std::string& name : targetPlatformNames(project)) targets += (targets.empty() ? "" : ", ") + name;
             run->next = std::string(buildPlatformName(platform)) + " is not a target (player.target_platforms: " + targets + ")";
@@ -1816,7 +1817,7 @@ void getBuildInfoTool(const CallPtr& call) {
     const LocalBuildSettings kit = AppSettings::getBuildSettings(projectFile);
     Json desktopApis = Json::array();
     for (ShaderBackend b : desktopBackends()) desktopApis.push_back(backendToken(b));
-    const auto& desktopSettings = project->getDesktopExportSettings();
+    const auto& desktopSettings = project->settings().getDesktopExportSettings();
     data["desktop"] = {
         {"available", missing.empty()},
         {"missing_tools", missing},
@@ -1841,7 +1842,7 @@ void getBuildInfoTool(const CallPtr& call) {
         {"emsdk", emsdk.found ? emsdk.description : std::string("not found (the user sets it in Edit > Preferences > External Tools; read-only over MCP)")},
         {"output_dir", FileUtils::pathToGenericUtf8(defaultOutputDir(project, ExportMode::Web))}
     };
-    const auto& sourceSettings = project->getSourceCodeExportSettings();
+    const auto& sourceSettings = project->settings().getSourceCodeExportSettings();
     std::set<ShaderBackend> sourceBackends;
     if (sourceSettings.graphicBackendsConfigured && !sourceSettings.graphicBackends.empty()) sourceBackends = sourceSettings.graphicBackends;
     else sourceBackends = targetPlatformsBackends(project);
@@ -1873,7 +1874,7 @@ void getBuildInfoTool(const CallPtr& call) {
         Json missingTools = Json::array();
         if (target == BuildPlatform::Android) {
             const platform::AndroidToolchain tools =
-                platform::AndroidTools::discover(project->getAndroidProjectSettings().targetSdk);
+                platform::AndroidTools::discover(project->settings().getAndroidProjectSettings().targetSdk);
             for (const std::string& tool : tools.missing) missingTools.push_back(tool);
         } else if (target == BuildPlatform::IOS) {
             const platform::XcodeChoice xcode = platform::findXcode();
@@ -1883,9 +1884,9 @@ void getBuildInfoTool(const CallPtr& call) {
         ExportConfig config;
         config.mode = ExportMode::Player;
         config.platform = target;
-        parseBuildMethod(project->getBuildMethod(), config.method);
+        parseBuildMethod(project->settings().getBuildMethod(), config.method);
         std::string findError;
-        const std::string runtimeId = Exporter::playerIdFor(config, project->isDevelopmentBuild());
+        const std::string runtimeId = Exporter::playerIdFor(config, project->settings().isDevelopmentBuild());
         const std::optional<PlayerInfo> runtime = PlayerRuntimes::find(runtimeId, {}, false, findError);
         const BuildMethodChoice choice = Exporter::chooseBuildMethod(project, config, runtime ? &*runtime : nullptr);
         // a development editor's missing runtime this computer cannot build (an Apple one off a Mac, a
@@ -1896,13 +1897,13 @@ void getBuildInfoTool(const CallPtr& call) {
         // S103: an Android Compile build's route, and the managed tools it lacks
         if (target == BuildPlatform::Android && choice.method == BuildMethod::Compile) {
             toolchains::ProbeContext context;
-            context.androidTargetSdk = project->getAndroidProjectSettings().targetSdk;
+            context.androidTargetSdk = project->settings().getAndroidProjectSettings().targetSdk;
             missingTools = Json::array();
             for (const toolchains::Probe& probe :
                  toolchains::probeAll({choice.androidRoute == AndroidRoute::Template ? "android-template" : "android"}, context))
                 if (!probe.ok()) missingTools.push_back(probe.displayName + ": " + probe.message + (probe.next.empty() ? "" : " (" + probe.next + ")"));
         }
-        platforms[buildPlatformName(target)] = {{"target", project->isTargetPlatform(target)},
+        platforms[buildPlatformName(target)] = {{"target", project->settings().isTargetPlatform(target)},
                                                 {"method", buildMethodName(choice.method)},
                                                 {"compile_reasons", choice.reasons},
                                                 {"android_route", androidRouteName(choice.androidRoute)},
@@ -1913,8 +1914,8 @@ void getBuildInfoTool(const CallPtr& call) {
     data["players"] = players;
     data["platforms"] = platforms;
     data["target_platforms"] = targetPlatformNames(project);
-    data["default_platform"] = buildPlatformName(project->defaultBuildPlatform());
-    data["build_method"] = project->getBuildMethod();
+    data["default_platform"] = buildPlatformName(project->settings().defaultBuildPlatform());
+    data["build_method"] = project->settings().getBuildMethod();
     data["editor_version"] = PlayerRuntimes::editorVersion();
 
     Json scenes = Json::array();
@@ -1981,7 +1982,7 @@ void getBuildInfoTool(const CallPtr& call) {
     std::string bundleNext;
     if (!bundles::list(project->getProjectPath()).empty() || !bundleArg.empty()) {
         bundles::touch();
-        const std::vector<BundlePanelInfo> infos = bundlepanel::describe(*project, project->defaultBuildPlatform());
+        const std::vector<BundlePanelInfo> infos = bundlepanel::describe(*project, project->settings().defaultBuildPlatform());
         Json list = Json::array();
         size_t errors = 0;
         size_t traceMissing = 0;

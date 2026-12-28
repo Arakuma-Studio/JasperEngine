@@ -32,6 +32,7 @@
 #include "pool/ShaderPool.h"
 
 #include "stb_image.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -230,7 +231,7 @@ namespace {
                     t.atlasCompression = parsed.document->settings.compression;
             }
             // Auto is lossless in Pixel Art Mode (S45 R16)
-            if (t.atlasCompression == "auto" && !project.getPixelArtSettings().enabled)
+            if (t.atlasCompression == "auto" && !project.settings().getPixelArtSettings().enabled)
                 t.atlasCompression = "auto_platform";
             return t;
         }
@@ -255,7 +256,7 @@ namespace {
         const fs::path absolute = project.getAssetsPath() / fs::path(path);
         const FileStamp image = stampOf(absolute);
         const FileStamp meta = stampOf(SetAssetMetaCmd::metaPathOf(absolute));
-        const bool mode = project.getPixelArtSettings().enabled;
+        const bool mode = project.settings().getPixelArtSettings().enabled;
         CachedTexture& cached = inputCache().textures[path];
         if (!cached.read || !(cached.image == image) || !(cached.meta == meta) || cached.modeEnabled != mode){
             cached.image = image;
@@ -687,20 +688,20 @@ PixelArtCheckInput inputFromProject(Project& project, const Scope& scope, std::v
     }
     input.assetsRoot = project.getAssetsPath();
     PixelArtProjectInfo& info = input.project;
-    const PixelArtSettings& settings = project.getPixelArtSettings();
+    const PixelArtSettings& settings = project.settings().getPixelArtSettings();
     info.modeEnabled = settings.enabled;
     info.assumeMode = scope.assumeModeOn;
-    info.canvasWidth = (int)project.getCanvasWidth();
-    info.canvasHeight = (int)project.getCanvasHeight();
-    info.scaling = project.getScalingMode();
-    info.pixelsPerUnit = project.getPixelsPerUnit();
-    info.defaultFilterMode = project.getDefaultFilterMode();
-    info.windowWidth = (int)project.getWindowWidth();
-    info.windowHeight = (int)project.getWindowHeight();
+    info.canvasWidth = (int)project.settings().getCanvasWidth();
+    info.canvasHeight = (int)project.settings().getCanvasHeight();
+    info.scaling = project.settings().getScalingMode();
+    info.pixelsPerUnit = project.settings().getPixelsPerUnit();
+    info.defaultFilterMode = project.settings().getDefaultFilterMode();
+    info.windowWidth = (int)project.settings().getWindowWidth();
+    info.windowHeight = (int)project.settings().getWindowHeight();
     info.screens = settings.screens();
     info.upscaleMode = settings.upscaleMode;
     info.textureSettings = textureProjectSettingsOf(project);
-    const DeviceSettings& devices = project.getDeviceSettings();
+    const DeviceSettings& devices = project.settings().getDeviceSettings();
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++)
         for (int t = 0; t < DEVICE_TIER_COUNT; t++)
             if (const std::optional<float>& cap = devices.tier((DevicePlatformGroup)g, (DeviceTier)t).get(DeviceOverride::RenderScale); cap && *cap < 1.0f)

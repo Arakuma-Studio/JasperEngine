@@ -54,6 +54,7 @@
 #include "support/TestTempDir.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -1172,9 +1173,9 @@ TEST_F(UndoProjectTest, AnImportSettingChangedSinceIsNotWrittenOver) {
 // The settings the editor infers where the undo left none do not stop the redo
 TEST_F(UndoProjectTest, ImportSettingsInferredSinceAreNotAnotherPrograms) {
     CommandHistory* files = project->getProjectCommandHistory();
-    auto pixelArt = project->getPixelArtSettings();
+    auto pixelArt = project->settings().getPixelArtSettings();
     pixelArt.enabled = true;
-    project->setPixelArtSettings(pixelArt);
+    project->settings().setPixelArtSettings(pixelArt);
     const std::string relative = "sprites/coin.png";
     const fs::path image = project->getAssetsPath() / relative;
     const fs::path meta = SetAssetMetaCmd::metaPathOf(image);
@@ -1223,9 +1224,9 @@ TEST_F(UndoProjectTest, SetAssetMetaCmdIsAProjectStep) {
 // about a step's file, unless another program changed it too, before them or after
 TEST_F(UndoProjectTest, TheEditorsOwnWritesInAStepsFileAreNotAnotherPrograms) {
     CommandHistory* projectHistory = project->getProjectCommandHistory();
-    auto pixelArt = project->getPixelArtSettings();
+    auto pixelArt = project->settings().getPixelArtSettings();
     pixelArt.enabled = true;
-    project->setPixelArtSettings(pixelArt);
+    project->settings().setPixelArtSettings(pixelArt);
     const std::string relative = "sprites/coin.png";
     const fs::path image = project->getAssetsPath() / relative;
     const fs::path meta = SetAssetMetaCmd::metaPathOf(image);

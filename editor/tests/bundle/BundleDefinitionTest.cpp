@@ -17,6 +17,7 @@
 #include "support/TestTempDir.h"
 #include "util/AssetDatabase.h"
 #include "Generator.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -80,7 +81,7 @@ namespace {
             racing = scene("Racing", true);
             bonus = scene("Bonus", false);
             project.setStartSceneId(menu);
-            project.getLoadingSettings().sceneId = loading;
+            project.settings().getLoadingSettings().sceneId = loading;
             for (uint32_t id : {menu, loading, arcade, racing, bonus}) ASSERT_FALSE(guid(id).empty()) << id;
         }
 

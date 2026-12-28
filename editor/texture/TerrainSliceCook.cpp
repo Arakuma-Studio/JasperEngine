@@ -10,6 +10,7 @@
 #include "texture/TerrainDetailBuilder.h"
 #include "texture/CookedTextures.h"
 #include "util/PngWriter.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -45,7 +46,7 @@ namespace {
 }
 
 bool editor::gatherTerrainSliceInputs(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::set<std::string>& droppedSources, std::string& error) {
-    if (!project.isCompressTerrainLayers()) return true;
+    if (!project.settings().isCompressTerrainLayers()) return true;
 
     bool allScenesLoaded = true;
     const fs::path dir = project.getProjectInternalPath() / "cache" / "terrain-slices";

@@ -16,6 +16,7 @@
 
 #include "component/PixelPerfectCameraComponent.h"
 #include "shader/ShaderManifest.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -35,7 +36,7 @@ PixelArtMode& PixelArtMode::get(){
 }
 
 void PixelArtMode::projectSettingsChanged(Project* project){
-    const PixelArtSettings& settings = project->getPixelArtSettings();
+    const PixelArtSettings& settings = project->settings().getPixelArtSettings();
     importHook = settings.enabled && settings.checkOnImport;
     playHook = settings.enabled && settings.checkOnPlay;
     owner = project;
@@ -188,7 +189,7 @@ void PixelArtMode::setupNewScene(Project& project, uint32_t sceneId){
     AddComponentCmd component(&project, sceneId, camera, ComponentType::PixelPerfectCameraComponent);
     if (component.execute()){
         if (PixelPerfectCameraComponent* ppc = scene->scene->findComponent<PixelPerfectCameraComponent>(camera))
-            ppc->upscaleMode = project.getPixelArtSettings().upscaleMode;
+            ppc->upscaleMode = project.settings().getPixelArtSettings().upscaleMode;
     }
 }
 

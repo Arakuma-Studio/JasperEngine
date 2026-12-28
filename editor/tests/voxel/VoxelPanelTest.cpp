@@ -18,6 +18,7 @@
 #include "voxel/VoxelSceneOverlay.h"
 #include "voxel/VoxelVolumeOps.h"
 #include "voxel/VoxelProjectSettings.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -247,9 +248,9 @@ TEST_F(VoxelPanel, ErrorStripPerCode) {
     ASSERT_GT(asset->store->memory().total(), int64_t(1) << 20);
     VoxelProjectSettings lower;
     lower.cpuBudgetMB = 1;
-    project->setVoxelSettings(lower);
+    project->settings().setVoxelSettings(lower);
     EXPECT_TRUE(has(VoxelProblemCode::OverBudget));
-    project->setVoxelSettings(VoxelProjectSettings{});
+    project->settings().setVoxelSettings(VoxelProjectSettings{});
 
     // oversize_for_target: larger than the web takes
     voxel::VolumeDesc big = desc;
@@ -258,9 +259,9 @@ TEST_F(VoxelPanel, ErrorStripPerCode) {
     EXPECT_TRUE(has(VoxelProblemCode::OversizeForTarget));
     VoxelProjectSettings ignore;
     ignore.ignoreDimensionLimits = true;
-    project->setVoxelSettings(ignore);
+    project->settings().setVoxelSettings(ignore);
     EXPECT_FALSE(has(VoxelProblemCode::OversizeForTarget));
-    project->setVoxelSettings(VoxelProjectSettings{});
+    project->settings().setVoxelSettings(VoxelProjectSettings{});
 
     // missing_noise_graph: a base that cannot be built names the missing graph
     voxel::GeneratorDesc graph;
@@ -366,7 +367,7 @@ TEST_F(VoxelPanel, StatsMatchSample) {
     EXPECT_EQ(stats.blocks.total, counted.total);
     EXPECT_GT(stats.blocks.modified, 0);
 
-    const std::vector<VoxelStatsRow> rows = voxelStatsRows(stats, project->getVoxelSettings());
+    const std::vector<VoxelStatsRow> rows = voxelStatsRows(stats, project->settings().getVoxelSettings());
     const auto rowValue = [&rows](const std::string& label) {
         for (const VoxelStatsRow& row : rows) {
             if (row.label == label) return row.value;

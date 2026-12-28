@@ -142,6 +142,7 @@
 #include "Stream.h"
 #include "imgui_internal.h"
 #include "util/Prefab.h"
+#include "project/ProjectSettings.h"
 #include <algorithm>
 #include <cctype>
 #include <tuple>
@@ -915,7 +916,7 @@ void editor::HierarchyWindow::createPixelParticles(const CreateMenuEntry& entry,
             pivot = camera->getWorldTarget();
             if (!pivot.isValid()) pivot = Vector3::ZERO;
         }
-        pivot = jasperengine::pixelart::snapWorld(pivot, std::max(project->getPixelsPerUnit(), 1));
+        pivot = jasperengine::pixelart::snapWorld(pivot, std::max(project->settings().getPixelsPerUnit(), 1));
     }
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneProject->id, entry.entityName, EntityCreationType::PARTICLE_SYSTEM, parent, addToPrefab);
     createCmd->setApplyDefaultPresets(true);

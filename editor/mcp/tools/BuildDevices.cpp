@@ -18,6 +18,7 @@
 #include "util/ZipArchive.h"
 #include "io/AtomicFile.h"
 #include "util/SafeWrite.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -141,12 +142,12 @@ namespace {
 std::shared_ptr<builddevice::BuildDeploy> builddevice::prepare(Project* project, const ExportConfig& config, const RunDevice& device,
                                                                 std::optional<bool> patch, std::string& error) {
     const BuildPlatform platform = config.platform;
-    const bool development = config.developmentBuild || project->isDevelopmentBuild();
+    const bool development = config.developmentBuild || project->settings().isDevelopmentBuild();
     auto deploy = std::make_shared<BuildDeploy>();
     deploy->device = device;
     deploy->headless = runHeadless();
     if (platform == BuildPlatform::Android) {
-        deploy->androidAbi = chooseAbi(device, project->getAndroidProjectSettings(), error);
+        deploy->androidAbi = chooseAbi(device, project->settings().getAndroidProjectSettings(), error);
         if (deploy->androidAbi.empty()) return nullptr;
     }
     const PlayerIdentity identity = identityOf(config, development);
@@ -174,7 +175,7 @@ void builddevice::resolve(const CallPtr& call, Project* project, const ExportCon
                    buildPlatformName(hostBuildPlatform()) + ", android, ios or web.");
         return;
     }
-    const unsigned int minSdk = std::max(project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
+    const unsigned int minSdk = std::max(project->settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
     struct Probe {
         std::atomic<bool> done{false};
         std::vector<RunDevice> devices;
@@ -261,9 +262,9 @@ std::string builddevice::nextHint(const BuildDeploy& deploy) {
 }
 
 void builddevice::replyWithDevices(const CallPtr& call, Project* project, const std::string& text, Json data) {
-    const unsigned int minSdk = std::max(project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
+    const unsigned int minSdk = std::max(project->settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
     const fs::path internalDir = project->getProjectInternalPath();
-    const bool development = project->isDevelopmentBuild();
+    const bool development = project->settings().isDevelopmentBuild();
     struct Probe {
         std::atomic<bool> done{false};
         std::vector<RunDevice> devices;
@@ -316,7 +317,7 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
     }
     const std::string deviceId = args["device"].get<std::string>();
     const fs::path internalDir = project->getProjectInternalPath();
-    const unsigned int minSdk = std::max(project->getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
+    const unsigned int minSdk = std::max(project->settings().getAndroidProjectSettings().minSdk, AndroidProjectSettings::MIN_SDK_FLOOR);
     fs::path path;
     if (args.contains("path") && args["path"].is_string() && !args["path"].get<std::string>().empty()) {
         path = FileUtils::pathFromUtf8(args["path"].get<std::string>());

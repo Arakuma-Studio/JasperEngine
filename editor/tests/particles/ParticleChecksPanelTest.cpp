@@ -25,6 +25,7 @@
 #include <memory>
 #include "support/PosixCompat.h"
 #include "support/EditorTestSupport.h"
+#include "project/ProjectSettings.h"
 
 namespace ParticleChecksPanelTest_cpp {
 
@@ -93,7 +94,7 @@ TEST(ParticleChecksPanel, RowsMatchTheToolsChecks){
     ASSERT_TRUE(h.ready);
     ParticleQaSettings qa;
     qa.overdrawMobile = 6.0f;   // the project's thresholds reach both
-    h.project->setParticleQaSettings(qa);
+    h.project->settings().setParticleQaSettings(qa);
     // two FAILs of capacity_hit counted before (by the tool, or the window: one store)
     const std::string scope = "assets/fx/burst.particles";
     qa::Json earlier = qa::Json::array({qa::row("capacity_hit", "content")});
@@ -133,7 +134,7 @@ TEST(ParticleChecksPanel, RowsMatchTheToolsChecks){
     EXPECT_EQ(toolReport["thresholds"]["changed"][0]["key"], "particles.qa.overdraw_mobile");
     qa::Json cleared = qa::Json::array({qa::row("capacity_hit", "content")});
     ParticlePreviewSource::rounds().record(scope, cleared);
-    h.project->setParticleQaSettings(ParticleQaSettings());
+    h.project->settings().setParticleQaSettings(ParticleQaSettings());
 }
 
 // S91 AC15 in the window: the Particle Effect window hosts the panel on the effect it shows, with its

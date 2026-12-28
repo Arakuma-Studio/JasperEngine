@@ -27,6 +27,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "search/AssetSearchIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -231,7 +232,7 @@ namespace {
 
 TEST_F(ExcludedFoldersProject, NoWalkerEntersIt) {
     load();
-    ASSERT_EQ(project->getExcludedFolders(), std::vector<std::string>{"docs"});
+    ASSERT_EQ(project->settings().getExcludedFolders(), std::vector<std::string>{"docs"});
     EXPECT_TRUE(ExcludedFolders::isExcluded(dir.path() / "docs"));
 
     // the asset database: no identity there, none written; the folders beside it as before
@@ -396,7 +397,7 @@ TEST_F(ExcludedFoldersProject, ChangedAtOnceAndUndone) {
     load();
     ProjectSettingsValuesCmd include(project.get(), {{"editor.excluded_folders", mcp::Json::array()}}, "Change Excluded Folders");
     ASSERT_TRUE(include.execute()) << include.failure();
-    EXPECT_TRUE(project->getExcludedFolders().empty());
+    EXPECT_TRUE(project->settings().getExcludedFolders().empty());
     EXPECT_FALSE(ExcludedFolders::isExcluded(dir.path() / "docs"));
     project->refreshAssetDatabase(true);
     EXPECT_FALSE(guidOf("docs/shot.png").empty()) << "a folder no longer excluded gets identity";
@@ -408,7 +409,7 @@ TEST_F(ExcludedFoldersProject, ChangedAtOnceAndUndone) {
     }
 
     include.undo();
-    EXPECT_EQ(project->getExcludedFolders(), std::vector<std::string>{"docs"});
+    EXPECT_EQ(project->settings().getExcludedFolders(), std::vector<std::string>{"docs"});
     EXPECT_TRUE(ExcludedFolders::isExcluded(dir.path() / "docs"));
     const size_t metasLeft = countMetas(dir.path() / "docs");
     project->refreshAssetDatabase(true);
@@ -422,14 +423,14 @@ TEST_F(ExcludedFoldersProject, ChangedAtOnceAndUndone) {
     ProjectSettingsValuesCmd bad(project.get(), {{"editor.excluded_folders", mcp::Json::array({"../outside"})}}, "Change Excluded Folders");
     EXPECT_FALSE(bad.execute());
     EXPECT_NE(bad.failure().find("leaves the project folder"), std::string::npos) << bad.failure();
-    EXPECT_EQ(project->getExcludedFolders(), std::vector<std::string>{"docs"});
+    EXPECT_EQ(project->settings().getExcludedFolders(), std::vector<std::string>{"docs"});
 }
 
 // the editor's poll walks on a worker: a walk from before the setting changed still lists the
 // folder's files, which are no assets any more when it is applied
 TEST_F(ExcludedFoldersProject, AWalkFromBeforeTheChange) {
     load();
-    project->setExcludedFolders({});
+    project->settings().setExcludedFolders({});
     project->refreshAssetDatabase(true);
     ASSERT_FALSE(guidOf("docs/shot.png").empty());
     const size_t metas = countMetas(dir.path() / "docs");
@@ -437,7 +438,7 @@ TEST_F(ExcludedFoldersProject, AWalkFromBeforeTheChange) {
     const AssetDatabase::DiskScan scan = database.scanDisk();
     ASSERT_TRUE(scan.valid);
 
-    project->setExcludedFolders({"docs"});
+    project->settings().setExcludedFolders({"docs"});
     database.refresh(scan);
     EXPECT_TRUE(guidOf("docs/shot.png").empty()) << "left the database like a deleted file";
     EXPECT_TRUE(guidOf("docs/deep/inner.png").empty());
@@ -456,7 +457,7 @@ TEST(ExcludedFoldersOldProject, LoadsUnchanged) {
     auto project = std::make_unique<Project>();
     project->setSkipProjectLock(true);
     ASSERT_TRUE(project->loadProject(dir.path(), false));
-    EXPECT_TRUE(project->getExcludedFolders().empty());
+    EXPECT_TRUE(project->settings().getExcludedFolders().empty());
     EXPECT_FALSE(ExcludedFolders::isExcluded(dir.path() / "docs"));
     EXPECT_FALSE(project->getAssetDatabase().getGuid("docs/shot.png").empty()) << "as before the setting existed";
     EXPECT_FALSE(Stream::encodeProject(project.get())["excludedFolders"]) << "no key written for an old project";

@@ -26,6 +26,7 @@
 #include "titleart/TitleArtIO.h"
 #include "window/AssetPanels.h"
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <map>
@@ -350,7 +351,7 @@ void editor::InspectorWindow::drawTitleArtAsset(const fs::path& asset) {
     InspectorWindowTitleArt::drawSummarySections(project, asset, doc);
 
     sectionHeader("Auto Bake");
-    ImGui::TextUnformatted(project->getTitleArtSettings().autoBake ? "On: outputs rebake after edits" : "Off: bake by hand");
+    ImGui::TextUnformatted(project->settings().getTitleArtSettings().autoBake ? "On: outputs rebake after edits" : "Off: bake by hand");
     ImGui::SameLine();
     if (ImGui::SmallButton("Project Settings")) Backend::getApp().getProjectSettingsWindow().open(project, "Title Art");
 }

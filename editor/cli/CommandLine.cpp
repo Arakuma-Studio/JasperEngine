@@ -123,6 +123,7 @@
 #include "util/AssetDatabase.h"
 #include "asset/MissingAssetTracker.h"
 #include "util/Prefab.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -755,10 +756,10 @@ int CommandLine::runExportCommand(int argc, char** argv, const char* executableN
 
     ExportConfig config;
     config.targetDir = options.targetDir;
-    config.assetsDir = options.assetsDir.empty() ? project.getAssetsDir() : options.assetsDir;
-    config.luaDir    = options.luaDir.empty()    ? project.getLuaDir()    : options.luaDir;
+    config.assetsDir = options.assetsDir.empty() ? project.settings().getAssetsDir() : options.assetsDir;
+    config.luaDir    = options.luaDir.empty()    ? project.settings().getLuaDir()    : options.luaDir;
     config.startSceneId = resolveStartSceneId(project, options.startScene);
-    config.packNativeResources = project.shouldPackNativeResources();
+    config.packNativeResources = project.settings().shouldPackNativeResources();
     config.allowMissingAssets = options.allowMissingAssets;
     config.developmentBuild = options.developmentBuild;
     config.selectedBackends   = options.backends;
@@ -3556,7 +3557,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
                 run.findings.push_back({"particles", rel, 0, 0, "error", error});
                 continue;
             }
-            request.qa = project.getParticleQaSettings();
+            request.qa = project.settings().getParticleQaSettings();
             if (!ParticleEffectPreview::runCpu(request, report, error)) {
                 run.findings.push_back({"particles", rel, 0, 0, "error", error});
                 continue;
@@ -4029,7 +4030,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     if (sprites && !fileMode) {
         // S45 R22: the scene, prefab and atlas files (YAML, JSON, image headers): no engine
         // the project's assets folder: its project.yaml's, else the default (the project folder)
-        std::string assetsDir = Project::defaultAssetsDir;
+        std::string assetsDir = ProjectSettings::defaultAssetsDir;
         try {
             const YAML::Node projectYaml = YAML::LoadFile((root / "project.yaml").string());
             if (projectYaml["assetsDir"]) assetsDir = projectYaml["assetsDir"].as<std::string>();
@@ -4201,7 +4202,7 @@ int CommandLine::bakeProceduralMaterialOnCpu(int argc, char** argv, const fs::pa
         procmat::MaterialImages images;
         for (const procmat::OutputImage& image : result.outputs) images.outputs[image.name] = image;
         procmat::CheckRequest request;
-        request.qa = project.getProcMatQaSettings();
+        request.qa = project.settings().getProcMatQaSettings();
         const qa::Json report = procmat::ProceduralChecks::report(images, request);
         if (qa::reaches(report.value("verdict", ""), failOn)) {
             for (const qa::Json& row : report["checks"]) std::cerr << qa::rowLine(row) << "\n";

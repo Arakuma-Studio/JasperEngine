@@ -20,6 +20,7 @@
 
 #include "TempDir.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -424,22 +425,22 @@ TEST(BuildReport, DownloadBudgetIsAnUndoableSettingInProjectYaml) {
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(root, false));
-    for (size_t f = 0; f < kModelFamilyCount; f++) EXPECT_EQ(project.getDownloadBudgetMB((ModelFamily)f), 0.0) << "an old project has none";
+    for (size_t f = 0; f < kModelFamilyCount; f++) EXPECT_EQ(project.settings().getDownloadBudgetMB((ModelFamily)f), 0.0) << "an old project has none";
 
     auto* command = new ProjectSettingsValuesCmd(&project, {{"player.download_budget_mb.web", 12.5}, {"player.download_budget_mb.mobile", 150}},
                                                  "Change Download Budget");
     command->setNoMerge();
     ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(command));
-    EXPECT_EQ(project.getDownloadBudgetMB(ModelFamily::Web), 12.5);
-    EXPECT_EQ(project.getDownloadBudgetMB(ModelFamily::Mobile), 150.0);
+    EXPECT_EQ(project.settings().getDownloadBudgetMB(ModelFamily::Web), 12.5);
+    EXPECT_EQ(project.settings().getDownloadBudgetMB(ModelFamily::Mobile), 150.0);
     const YAML::Node saved = YAML::Load(buildReportReadText(root / "project.yaml"));
     ASSERT_TRUE(saved["export"] && saved["export"]["downloadBudgetMB"]) << buildReportReadText(root / "project.yaml");
     EXPECT_EQ(saved["export"]["downloadBudgetMB"]["web"].as<double>(), 12.5);
     EXPECT_FALSE(saved["export"]["downloadBudgetMB"]["desktop"]) << "a family without a budget writes no key";
 
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_EQ(project.getDownloadBudgetMB(ModelFamily::Web), 0.0);
-    EXPECT_EQ(project.getDownloadBudgetMB(ModelFamily::Mobile), 0.0);
+    EXPECT_EQ(project.settings().getDownloadBudgetMB(ModelFamily::Web), 0.0);
+    EXPECT_EQ(project.settings().getDownloadBudgetMB(ModelFamily::Mobile), 0.0);
     const YAML::Node undone = YAML::Load(buildReportReadText(root / "project.yaml"));
     EXPECT_FALSE(undone["export"] && undone["export"]["downloadBudgetMB"]) << "off again: the key is gone";
 
@@ -451,9 +452,9 @@ TEST(BuildReport, DownloadBudgetIsAnUndoableSettingInProjectYaml) {
     Project reloaded;
     reloaded.setSkipProjectLock(true);
     ASSERT_TRUE(reloaded.loadProject(root, false));
-    EXPECT_EQ(reloaded.getDownloadBudgetMB(ModelFamily::Web), 20.0);
-    EXPECT_EQ(reloaded.getDownloadBudgetMB(ModelFamily::Mobile), 0.0);
-    EXPECT_EQ(reloaded.getDownloadBudgetMB(ModelFamily::Desktop), 0.0);
+    EXPECT_EQ(reloaded.settings().getDownloadBudgetMB(ModelFamily::Web), 20.0);
+    EXPECT_EQ(reloaded.settings().getDownloadBudgetMB(ModelFamily::Mobile), 0.0);
+    EXPECT_EQ(reloaded.settings().getDownloadBudgetMB(ModelFamily::Desktop), 0.0);
 }
 
 }  // namespace BuildReportTest_cpp

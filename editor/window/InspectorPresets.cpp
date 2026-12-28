@@ -26,6 +26,7 @@
 
 #include "imgui.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -40,7 +41,7 @@ namespace {
 
     // a Preset Manager row added for `path`, one undo step (false when it is a default already)
     bool addPresetDefault(Project* project, const std::string& path, ComponentType type) {
-        std::vector<DefaultPreset> rows = project->getPresetManager();
+        std::vector<DefaultPreset> rows = project->settings().getPresetManager();
         const std::string key = presets::componentKey(type);
         for (const DefaultPreset& row : rows) {
             if (row.component == key && row.path == path && row.filter.empty()) return false;

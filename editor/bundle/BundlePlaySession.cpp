@@ -22,6 +22,7 @@
 #include "util/AssetDatabase.h"
 #include "util/FileUtils.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <ctime>
@@ -632,7 +633,7 @@ void bundleplay::begin(Project& project, uint32_t playedSceneId) {
             if (!installedScenes.count(sceneId)) session.hiddenScenes.insert(sceneId);
     }
     session.state = PlayBundleState(std::move(defined), notInstalled, static_cast<int64_t>(std::time(nullptr)),
-                                    project.getApplicationSettings().version);
+                                    project.settings().getApplicationSettings().version);
     // the closure only when a bundle is marked: before the game's first frame
     if (!notInstalled.empty()) {
         session.holdings = sessionHoldings(project);

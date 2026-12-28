@@ -42,6 +42,7 @@
 #include "util/ProjectFileWrites.h"
 #include "util/SafeWrite.h"
 #include "vcs/VcsService.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -390,7 +391,7 @@ draw::EditEnv editEnvFor(Project* project) {
 
 std::vector<jasperengine::pixelart::Rgba8> backdropsOf(Project* project) {
     std::vector<jasperengine::pixelart::Rgba8> out;
-    for (const std::string& hex : project->getPixelArtSettings().backdrops) {
+    for (const std::string& hex : project->settings().getPixelArtSettings().backdrops) {
         jasperengine::pixelart::Rgba8 c;
         if (jasperengine::pixelart::parseHex(hex, c)) out.push_back(c);
     }
@@ -605,7 +606,7 @@ void editSpriteTool(const CallPtr& call) {
 // ------------------------------------------------------------------ render_sprite
 
 bool parseBackdrops(Project* project, const Json& value, std::vector<draw::SheetBackdrop>& out, PixelProblem& problem) {
-    const std::vector<std::string> projectBackdrops = project->getPixelArtSettings().backdrops;
+    const std::vector<std::string> projectBackdrops = project->settings().getPixelArtSettings().backdrops;
     auto named = [&](const std::string& text) -> bool {
         draw::SheetBackdrop backdrop;
         backdrop.name = text;

@@ -151,10 +151,10 @@ std::string editor::Project::Impl::shaderListContext() const {
     // another editor can derive other keys from the same content
     text += PlayerRuntimes::editorVersion() + '\n';
     addFileStamp(text, FileUtils::pathToGenericUtf8(FileUtils::getExecutablePath()), FileUtils::getExecutablePath());
-    text += std::to_string(static_cast<int>(facade().getMobilePbrTier())) + '\n';
+    text += std::to_string(static_cast<int>(facade().settings().getMobilePbrTier())) + '\n';
     // Closed scenes must be reconsidered when the project's tier caps, effect switches
     // or thermal response change, even if neither the scene nor a script was edited.
-    text += facade().getDeviceSettings().toJson() + '\n';
+    text += facade().settings().getDeviceSettings().toJson() + '\n';
     // a terrain's variants are one per tier the build ships: the project's Terrain Quality per
     // platform, Ship All Tiers, the running export's platforms and the open scenes' terrains
     text += std::to_string(facade().getShippedTerrainTiers()) + '\n';

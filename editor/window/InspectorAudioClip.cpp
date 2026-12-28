@@ -41,6 +41,7 @@
 
 #include "imgui.h"
 #include "soloud_wav.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -150,7 +151,7 @@ void drawCookSettings(const Project* project, ClipView& view) {
     }
     // what an unset value falls back to: the clip's own (platform tabs), then the project's default
     const AudioPlatform shownPlatform = view.cookTab > 0 ? (AudioPlatform)(view.cookTab - 1) : AudioPlatform::Desktop;
-    const AudioCookValues projectDefault = project ? project->getAudioSettings().importDefaults[(size_t)shownPlatform] : AudioCookValues();
+    const AudioCookValues projectDefault = project ? project->settings().getAudioSettings().importDefaults[(size_t)shownPlatform] : AudioCookValues();
     const ResolvedAudioCook inherited =
         resolveAudioCook(view.cookTab > 0 ? view.edited.cook : AudioCookValues(), AudioCookPlatform(), view.cookTab > 0 ? projectDefault : AudioCookValues());
     ImGui::BeginDisabled(!enabled);
@@ -200,7 +201,7 @@ void drawCookSettings(const Project* project, ClipView& view) {
     bool overrides = false;
     for (size_t p = 0; p < kAudioPlatformCount; p++) {
         if (view.cookTab > 0 && p != (size_t)(view.cookTab - 1)) continue;
-        const AudioCookValues platformDefault = project ? project->getAudioSettings().importDefaults[p] : AudioCookValues();
+        const AudioCookValues platformDefault = project ? project->settings().getAudioSettings().importDefaults[p] : AudioCookValues();
         overrides = overrides || view.edited.resolveCook((AudioPlatform)p, platformDefault).sampleRateSetting == SampleRateSetting::Override;
     }
     ImGui::BeginDisabled(!overrides);

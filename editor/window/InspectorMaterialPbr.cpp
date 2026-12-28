@@ -41,6 +41,7 @@
 #include "texture/MaterialPbr.h"
 #include "util/Util.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -556,7 +557,7 @@ void editor::InspectorWindow::drawMaterialAdvancedSurfaceRows(ComponentType cpTy
             ImGui::SetTooltip("A variant binds at most %d extension maps (16 fragment textures on mobile and web). They are kept by priority: clear coat, specular, transmission, sheen, anisotropy, iridescence, clear coat normal.", MaterialPbr::MAX_EXTENSION_MAPS);
     }
     // what the mobile and web exports leave out (Project Settings > Graphics > Mobile PBR Tier)
-    const PbrVariant mobile = RenderSystem::getLoadedPbrVariant(sub, MaterialPbr::resolveTier(true, project->getMobilePbrTier()));
+    const PbrVariant mobile = RenderSystem::getLoadedPbrVariant(sub, MaterialPbr::resolveTier(true, project->settings().getMobilePbrTier()));
     if (!mobile.strippedMaps.empty()){
         std::string stripped;
         for (const std::string& map : mobile.strippedMaps)

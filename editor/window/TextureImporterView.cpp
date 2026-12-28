@@ -28,6 +28,7 @@
 #include "texture/PsdLayerImport.h"
 
 #include "stb_image_resize2.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -130,7 +131,7 @@ TextureImporterView::~TextureImporterView(){
 
 std::vector<TextureFamily> TextureImporterView::shownFamilies() const{
     std::vector<TextureFamily> families = {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::Web};
-    if (project->getTextureSettings().androidEtc2Fallback)
+    if (project->settings().getTextureSettings().androidEtc2Fallback)
         families.push_back(TextureFamily::AndroidEtc2);
     return families;
 }
@@ -372,10 +373,10 @@ void TextureImporterView::drawGeneral(const ResolvedTextureSettings& r){
         ImGui::EndPopup();
     }
     comboField("Filter Mode", "filterMode", textureEnumValues("filterMode"), {"Point (no filter)", "Bilinear", "Trilinear"},
-               textureFilterModeName(settings.resolvedFilterMode(project->getDefaultFilterMode())),
+               textureFilterModeName(settings.resolvedFilterMode(project->settings().getDefaultFilterMode())),
                "What a reference to this texture starts with when you assign it (the reference keeps its own afterwards).");
-    inspectorrow::row("Pixels Per Unit", inspectorrow::need(inspectorrow::Field::Number), ("What a Sprite or Tilemap takes when this texture is assigned (the project's: " + std::to_string(project->getPixelsPerUnit()) + ").").c_str());
-    int ppu = settings.resolvedPixelsPerUnit(project->getPixelsPerUnit());
+    inspectorrow::row("Pixels Per Unit", inspectorrow::need(inspectorrow::Field::Number), ("What a Sprite or Tilemap takes when this texture is assigned (the project's: " + std::to_string(project->settings().getPixelsPerUnit()) + ").").c_str());
+    int ppu = settings.resolvedPixelsPerUnit(project->settings().getPixelsPerUnit());
     if (ImGui::InputInt("##pixelsPerUnit", &ppu, 0))
         setWorking("pixelsPerUnit", YAML::Node(std::clamp(ppu, 1, 256)));
     inspectorrow::help();
@@ -971,7 +972,7 @@ void TextureImporterView::drawPixelArtNotes(const TextureImportSettings& setting
     // Pixel Art Mode project (elsewhere references choose their own filters)
     TextureImportSettings stored;
     TextureImportSettings::load((project->getAssetsPath() / fs::path(assetPaths[0])).string(), stored);
-    if (!stored.resolvedPixelArt() && !stored.filterMode && !project->getPixelArtSettings().enabled){
+    if (!stored.resolvedPixelArt() && !stored.filterMode && !project->settings().getPixelArtSettings().enabled){
         referenceCount = 0;
         return;
     }

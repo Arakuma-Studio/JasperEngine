@@ -29,6 +29,7 @@
 #include "imgui_internal.h"
 #include "soloud.h"
 #include "soloud_wav.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -285,7 +286,7 @@ void SoundBrowserWindow::startPreview(const SoundSearch::Entry& entry, double ga
             return;
         }
         const SoundEventRender::Input input = SoundEventRender::prepare(*project, def);
-        const uint64_t seed = (uint64_t)project->getAudioSettings().seed;
+        const uint64_t seed = (uint64_t)project->settings().getAudioSettings().seed;
         const std::string key = entry.guid.empty() ? entry.id : entry.guid;
         std::thread([job, def, input, seed, key]() {
             std::vector<SoundEventRender::Rendition> renditions;

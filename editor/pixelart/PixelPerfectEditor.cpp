@@ -9,6 +9,7 @@
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/UIComponent.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -24,8 +25,8 @@ namespace jasperengine::editor::pixelart {
         width = (int)std::lround(viewWidth);
         height = (int)std::lround(viewHeight);
         if (width <= 0 || height <= 0){
-            width = (int)project.getCanvasWidth();
-            height = (int)project.getCanvasHeight();
+            width = (int)project.settings().getCanvasWidth();
+            height = (int)project.settings().getCanvasHeight();
         }
     }
 
@@ -38,14 +39,14 @@ namespace jasperengine::editor::pixelart {
             gameViewSize(project, width, height);
             int canvasWidth = 0, canvasHeight = 0;
             Rect view;
-            Engine::computeViewLayout(width, height, (int)project.getCanvasWidth(), (int)project.getCanvasHeight(), project.getScalingMode(),
+            Engine::computeViewLayout(width, height, (int)project.settings().getCanvasWidth(), (int)project.settings().getCanvasHeight(), project.settings().getScalingMode(),
                                       canvasWidth, canvasHeight, view);
-            const int referenceWidth = kept->referenceWidth > 0 ? (int)kept->referenceWidth : (int)project.getCanvasWidth();
-            const int referenceHeight = kept->referenceHeight > 0 ? (int)kept->referenceHeight : (int)project.getCanvasHeight();
+            const int referenceWidth = kept->referenceWidth > 0 ? (int)kept->referenceWidth : (int)project.settings().getCanvasWidth();
+            const int referenceHeight = kept->referenceHeight > 0 ? (int)kept->referenceHeight : (int)project.settings().getCanvasHeight();
             layout = jasperengine::pixelart::computeWorldPixelLayout((int)std::lround(view.getWidth()), (int)std::lround(view.getHeight()),
                                                                      referenceWidth, referenceHeight, Engine::getPixelPerfectForcedScale(),
                                                                      kept->assetsPixelsPerUnit > 0 ? (int)kept->assetsPixelsPerUnit
-                                                                                                   : project.getPixelsPerUnit());
+                                                                                                   : project.settings().getPixelsPerUnit());
             return layout.baseWidth > 0;
         }
         PixelPerfectViewRequest request;
@@ -53,8 +54,8 @@ namespace jasperengine::editor::pixelart {
             return false;
         // Use Project Canvas: the project's canvas (outside Play the Engine's is the editor view's)
         if (request.referenceWidth <= 0 || request.referenceHeight <= 0){
-            request.referenceWidth = (int)project.getCanvasWidth();
-            request.referenceHeight = (int)project.getCanvasHeight();
+            request.referenceWidth = (int)project.settings().getCanvasWidth();
+            request.referenceHeight = (int)project.settings().getCanvasHeight();
         }
         int width = 0, height = 0;
         gameViewSize(project, width, height);
@@ -129,7 +130,7 @@ namespace jasperengine::editor::pixelart {
                 return true;
         }
         return project && sceneProject && sceneProject->scene && sceneProject->sceneType == SceneType::SCENE_2D &&
-               project->getPixelArtSettings().enabled;
+               project->settings().getPixelArtSettings().enabled;
     }
 
     float pixelZoomScale(float zoom, int pixelsPerUnit){

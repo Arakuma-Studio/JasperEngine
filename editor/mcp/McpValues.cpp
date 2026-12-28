@@ -103,6 +103,7 @@
 #include "util/TerrainDetailRules.h"
 #include "util/AssetDatabase.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <unordered_set>
 #include <algorithm>
@@ -1418,7 +1419,7 @@ bool McpValues::assetPathFromJson(Project* project, const std::string& requested
     const fs::path full = project->getProjectPath() / relative;
     if (!project->isInsideAssetsPath(full)) {
         error = "\"" + projectRelative + "\" must be inside the assets directory (\"" +
-                FileUtils::pathToGenericUtf8(project->getAssetsDir()) + "\").";
+                FileUtils::pathToGenericUtf8(project->settings().getAssetsDir()) + "\").";
         return false;
     }
     stored = project->normalizeToAssetsRelative(full).generic_string();

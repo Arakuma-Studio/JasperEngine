@@ -49,6 +49,7 @@
 #include "asset/AssetIndex.h"
 #include "texture/TextureImportSettings.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -129,7 +130,7 @@ void editor::Exporter::warnPrivacy(const std::string& platform, const std::vecto
 }
 
 bool editor::Exporter::iosDeclaresTrackingUsage() const {
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     std::vector<std::string> keys;
     for (const auto& [key, value] : ios.plistEntries) keys.push_back(key);
     return ApplePrivacy::declaresTrackingUsage(keys, ios.plistXml);
@@ -160,7 +161,7 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
     const std::string appName = proj->getName().empty() ? "jasperengine-project" : toIdentifier(proj->getName());
     // (a) C++ scripts: what a script directory compiles (Generator::writeSourceFiles)
     std::vector<std::string> sources;
-    for (const fs::path& scriptDir : proj->getScriptDirs()) {
+    for (const fs::path& scriptDir : proj->settings().getScriptDirs()) {
         const fs::path root = scriptDir.is_absolute() ? scriptDir : proj->getProjectPath() / scriptDir;
         std::error_code ec;
         if (!fs::is_directory(root, ec)) continue;
@@ -219,11 +220,11 @@ editor::BuildMethodChoice editor::Exporter::chooseBuildMethod(Project* proj, con
 
 std::string editor::Exporter::applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName) {
     if (platform == BuildPlatform::Android) {
-        const std::string id = project.getApplicationIdentifier(project.getAndroidProjectSettings().packageName);
+        const std::string id = project.settings().getApplicationIdentifier(project.settings().getAndroidProjectSettings().packageName);
         return id.empty() ? "com.jasperengine." + appName : id;
     }
     if (platform == BuildPlatform::IOS) {
-        const IOSProjectSettings& ios = project.getIOSProjectSettings();
+        const IOSProjectSettings& ios = project.settings().getIOSProjectSettings();
         return ios.bundleIdentifier.empty() ? "com.jasperengine." + appName : ios.bundleIdentifier;
     }
     return "";
@@ -280,7 +281,7 @@ void editor::Exporter::runPlayerBuild() {
     for (const BuildWarning& warning : profileWarnings) warn(warning.code, warning.message);
     // content-bundles R50: decided again for each build (prepareProtection)
     protection.reset();
-    if (project) config.developmentBuild = config.developmentBuild || settings->isDevelopmentBuild();
+    if (project) config.developmentBuild = config.developmentBuild || settings->settings().isDevelopmentBuild();
     const std::string backend = normalizeBackend(config.graphicBackend);
     const std::vector<std::string> backends = platformBackends(config.platform);
     if (!config.graphicBackend.empty() && (backend.empty() || std::find(backends.begin(), backends.end(), backend) == backends.end())) {
@@ -364,7 +365,7 @@ void editor::Exporter::runPlayerBuild() {
         // (the old resources.pak would hold the assets beside the protected pack)
         if (protection) config.packNativeResources = false;
         config.selectedBackends = {shaderBackendOf(config.platform, config.graphicBackend)};
-        config.webMultithreaded = config.webMultithreaded || settings->getThreadingSettings().webMultithreaded;
+        config.webMultithreaded = config.webMultithreaded || settings->settings().getThreadingSettings().webMultithreaded;
         holdFinish = true;
         runExport();
         holdFinish = false;
@@ -785,7 +786,7 @@ bool editor::Exporter::cookScenes() {
     if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
-        const bool includeTests = project->isIncludeTests() || gametests::includeTestsForced();
+        const bool includeTests = project->settings().isIncludeTests() || gametests::includeTestsForced();
         if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includeTests, contentDir / "assets", warning, error)) {
             setError(error);
             return false;
@@ -811,7 +812,7 @@ bool editor::Exporter::writeGameConfig() {
     fillGameConfig(game);
     // the project icon, at the content root: the window and taskbar icon of every platform
     if (!game.icon.empty()) {
-        fs::path icon = settings->getWindowIcon();
+        fs::path icon = settings->settings().getWindowIcon();
         if (icon.is_relative()) icon = project->getProjectPath() / icon;
         if (!copyOrFail(icon, contentDir / "icon.png")) return false;
     }
@@ -850,7 +851,7 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     }
 
     // the project icon, which writeGameConfig copies to the content root
-    fs::path icon = settings->getWindowIcon();
+    fs::path icon = settings->settings().getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     std::error_code ec;
     if (!icon.empty() && fs::is_regular_file(icon, ec) && icon.extension() == ".png") game.icon = "icon.png";
@@ -1200,7 +1201,7 @@ bool editor::Exporter::finalizeLinux() {
     }
     fs::permissions(stagingDir / app, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
                                           fs::perms::others_exec, fs::perm_options::replace, ec);
-    const std::string title = settings->getWindowSettings().title.empty() ? project->getName() : settings->getWindowSettings().title;
+    const std::string title = settings->settings().getWindowSettings().title.empty() ? project->getName() : settings->settings().getWindowSettings().title;
     std::string desktop = "[Desktop Entry]\nType=Application\nName=" + title + "\nExec=" + app + "\nStartupWMClass=" + app + "\n";
     if (fs::is_regular_file(stagingDir / "icon.png", ec)) desktop += "Icon=icon\n";
     desktop += "Categories=Game;\nTerminal=false\n";
@@ -1233,12 +1234,12 @@ bool editor::Exporter::finalizeWindows() {
     // stays in the file (the window and taskbar take icon.png at runtime)
     std::string error;
     platform::WindowsVersionInfo info;
-    const WindowsProjectSettings& windows = settings->getWindowsProjectSettings();
+    const WindowsProjectSettings& windows = settings->settings().getWindowsProjectSettings();
     info.productName = windows.productName.empty() ? project->getName() : windows.productName;
     info.companyName = windows.companyName;
     info.fileVersion = windows.fileVersion;
     info.productVersion = windows.productVersion;
-    fs::path icon = settings->getWindowIcon();
+    fs::path icon = settings->settings().getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     if (platform::canPatchExecutableResources()) {
         if (!platform::patchExecutableResources(stagingDir / app, icon, info, error)) {
@@ -1256,7 +1257,7 @@ bool editor::Exporter::finalizeWindows() {
 }
 
 std::string editor::Exporter::windowsSigningBlocker() const {
-    const WindowsCodeSigning& signing = settings->getWindowsProjectSettings().signing;
+    const WindowsCodeSigning& signing = settings->settings().getWindowsProjectSettings().signing;
     if (!signing.enabled) return "";
     platform::SigningRequest request;
     request.settings = signing;
@@ -1268,7 +1269,7 @@ std::string editor::Exporter::windowsSigningBlocker() const {
 }
 
 bool editor::Exporter::signWindowsBuild(const fs::path& root) {
-    const WindowsCodeSigning& signing = settings->getWindowsProjectSettings().signing;
+    const WindowsCodeSigning& signing = settings->settings().getWindowsProjectSettings().signing;
     if (!signing.enabled) return true;
     setProgressRaw("Signing the Windows build...", 0.95f);
     platform::SigningRequest request;
@@ -1305,24 +1306,24 @@ bool editor::Exporter::finalizeMacOS() {
     const std::string app = getAppName();
     const fs::path bundle = stagingDir / (app + ".app");
     platform::MacBundleSettings macBundle;
-    const MacOSProjectSettings& mac = settings->getMacOSProjectSettings();
+    const MacOSProjectSettings& mac = settings->settings().getMacOSProjectSettings();
     macBundle.bundleName = mac.applicationName.empty() ? project->getName() : mac.applicationName;
     macBundle.executable = app;
     macBundle.bundleIdentifier = mac.bundleIdentifier.empty() ? "com.jasperengine." + app : mac.bundleIdentifier;
     macBundle.version = mac.versionName.empty() ? "1.0" : mac.versionName;
     macBundle.build = mac.buildNumber.empty() ? "1" : mac.buildNumber;
     macBundle.highDpi = mac.highDpi;
-    fs::path icon = mac.icon.empty() ? settings->getWindowIcon() : mac.icon;
+    fs::path icon = mac.icon.empty() ? settings->settings().getWindowIcon() : mac.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     macBundle.iconPng = icon;
     // the privacy manifest and Info.plist entries (macos.plist_entries) the source export has too
-    const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->getApplePrivacy(), "macos");
+    const ApplePrivacy::Composed privacy = ApplePrivacy::compose(project->getProjectPath(), settings->settings().getApplePrivacy(), "macos");
     warnPrivacy("macOS", privacy.warnings);
     macBundle.privacyManifest = ApplePrivacy::toXml(privacy.manifest);
     // then App Transport Security, as the source export writes them (Player > Allow Insecure HTTP), and the
     // microphone's usage string with the hardened runtime's audio-input entitlement only for a game that
     // declares microphone use (Player > Microphone Usage Description)
-    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->getApplicationSettings().allowInsecureHttp,
+    macBundle.customizePlist = [entries = mac.plistEntries, insecure = settings->settings().getApplicationSettings().allowInsecureHttp,
                                 usage = microphoneUsage()](std::string& plist) {
         applyMicrophoneUsage(plist, usage);
         applyNativePlistEntries(plist, entries, "");
@@ -1378,7 +1379,7 @@ std::string editor::Exporter::composeWebPage(std::string page, const std::string
 bool editor::Exporter::finalizeWeb() {
     setProgressRaw("Finishing the web build...", 0.9f);
     std::error_code ec;
-    const bool threads = settings->getThreadingSettings().webMultithreaded || config.webMultithreaded;
+    const bool threads = settings->settings().getThreadingSettings().webMultithreaded || config.webMultithreaded;
     // the pthreads player and its isolation worker ship only when the project asks for them
     if (!threads) {
         for (const char* file : {"jasperengine-player-mt.js", "jasperengine-player-mt.wasm", "jasperengine-player-mt.worker.js", "coi-serviceworker.js"})
@@ -1401,7 +1402,7 @@ bool editor::Exporter::finalizeWeb() {
         setError("Cannot read the player's index.html");
         return false;
     }
-    const WebProjectSettings& web = settings->getWebProjectSettings();
+    const WebProjectSettings& web = settings->settings().getWebProjectSettings();
     if (!web.customHtmlShell.empty()) {
         const fs::path shell = web.customHtmlShell.is_absolute() ? web.customHtmlShell : project->getProjectPath() / web.customHtmlShell;
         std::string text;
@@ -1441,9 +1442,9 @@ bool editor::Exporter::finalizeWeb() {
     // a development page reports its log to the editor that serves it (R11); a release page carries no reporter
     const std::string headInclude = config.developmentBuild || config.buildType == "Debug" ? web.headInclude + "\n" + platform::webDevelopmentReporter()
                                                                                          : web.headInclude;
-    page = composeWebPage(page, settings->getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
+    page = composeWebPage(page, settings->settings().getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
-                          settings->getCanvasWidth(), settings->getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));
+                          settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));
     // content-bundles R50: a protected build's manifest is inside its pack, fetched with it
     if (protection) {
         const std::string attribute = " data-manifest=\"content-manifest.json\"";
@@ -1500,19 +1501,19 @@ bool editor::Exporter::finalizeAndroid() {
     }
     setProgressRaw("Packaging for Android...", 0.9f);
     platform::AndroidPackage package;
-    const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
+    const AndroidProjectSettings& android = settings->settings().getAndroidProjectSettings();
     package.settings = android;
     // Player > Microphone Usage Description: RECORD_AUDIO only for a game that declares microphone use
     warnUndeclaredRecordAudio();
-    package.presentation = settings->getPresentationSettings();
-    package.label = settings->getApplicationName(android.applicationName);
+    package.presentation = settings->settings().getPresentationSettings();
+    package.label = settings->settings().getApplicationName(android.applicationName);
     if (package.label.empty()) package.label = project->getName();
     package.applicationId = applicationId();
-    package.versionCode = std::max(1u, settings->getApplicationVersionCode(android.versionCode));
-    package.versionName = settings->getApplicationVersion(android.versionName);
+    package.versionCode = std::max(1u, settings->settings().getApplicationVersionCode(android.versionCode));
+    package.versionName = settings->settings().getApplicationVersion(android.versionName);
     if (package.versionName.empty()) package.versionName = "1.0";
-    package.astc = !settings->getTextureSettings().androidEtc2Fallback;
-    package.allowInsecureHttp = settings->getApplicationSettings().allowInsecureHttp;
+    package.astc = !settings->settings().getTextureSettings().androidEtc2Fallback;
+    package.allowInsecureHttp = settings->settings().getApplicationSettings().allowInsecureHttp;
     package.runtimeDir = player->dir / "android";
     package.contentDir = contentDir;
     package.projectPath = project->getProjectPath();
@@ -1580,7 +1581,7 @@ bool editor::Exporter::finalizeAndroid() {
 bool editor::Exporter::finalizeIOS() {
     setProgressRaw("Writing the Xcode project...", 0.9f);
     platform::IosProjectSettings xcode;
-    const IOSProjectSettings& ios = settings->getIOSProjectSettings();
+    const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     xcode.appName = getAppName();
     xcode.displayName = ios.applicationName.empty() ? project->getName() : ios.applicationName;
     xcode.bundleIdentifier = applicationId();
@@ -1589,8 +1590,8 @@ bool editor::Exporter::finalizeIOS() {
     xcode.teamId = ios.teamId;
     xcode.exportMethod = ios.exportMethod;
     xcode.hideStatusBar = ios.hideStatusBar;
-    xcode.presentation = settings->getPresentationSettings();
-    fs::path icon = ios.icon.empty() ? settings->getWindowIcon() : ios.icon;
+    xcode.presentation = settings->settings().getPresentationSettings();
+    fs::path icon = ios.icon.empty() ? settings->settings().getWindowIcon() : ios.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     xcode.iconPng = icon;
     xcode.runtimeDir = player->dir / "ios";

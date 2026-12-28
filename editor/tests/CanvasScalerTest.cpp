@@ -32,6 +32,7 @@
 #include "command/type/CreatePrefabCmd.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/CommandHandle.h"
+#include "project/ProjectSettings.h"
 
 #include <cmath>
 
@@ -422,11 +423,11 @@ TEST_F(EditCanvasProjectTest, EditModeDocumentsLayOutAtTheGameViewCanvas) {
     ASSERT_NE(hud->scene, nullptr);
     ASSERT_EQ(hud->name, "Hud");
     UIDocumentSystem* documents = hud->scene->getSystem<UIDocumentSystem>().get();
-    ASSERT_EQ(project->getCanvasWidth(), 1280u);
-    ASSERT_EQ(project->getCanvasHeight(), 720u);
+    ASSERT_EQ(project->settings().getCanvasWidth(), 1280u);
+    ASSERT_EQ(project->settings().getCanvasHeight(), 720u);
     ASSERT_FALSE(hud->scene->getCanvasScale().scaled);
 
-    project->setScalingMode(Scaling::FITWIDTH);
+    project->settings().setScalingMode(Scaling::FITWIDTH);
     project->setEditViewSize(1280.0f, 590.0f, 0.0f);
     int width = 0, height = 0;
     documents->getLayoutSize(width, height);
@@ -443,7 +444,7 @@ TEST_F(EditCanvasProjectTest, EditModeDocumentsLayOutAtTheGameViewCanvas) {
     EXPECT_EQ(width, 1280);
     EXPECT_EQ(height, 576);
 
-    project->setScalingMode(Scaling::LETTERBOX);
+    project->settings().setScalingMode(Scaling::LETTERBOX);
     project->setEditViewSize(1280.0f, 590.0f, 0.0f);
     documents->getLayoutSize(width, height);
     EXPECT_EQ(width, 1280);
@@ -462,7 +463,7 @@ TEST_F(EditCanvasProjectTest, SavedLayoutIsTheProjectCanvasWhateverTheGameView) 
     ASSERT_NE(hud->scene, nullptr);
     Scene* scene = hud->scene;
     UISystem* ui = scene->getSystem<UISystem>().get();
-    project->setScalingMode(Scaling::FITWIDTH);
+    project->settings().setScalingMode(Scaling::FITWIDTH);
     project->setEditViewSize(1280.0f, 720.0f, 0.0f);
 
     // a panel stretched to the canvas 10 px in, a bar 40 px tall along its bottom
@@ -532,11 +533,11 @@ TEST_F(EditCanvasProjectTest, SavedScaledLayoutIsTheProjectCanvasWhateverTheGame
     // (the Engine's default Canvas Scaler is the project's: put back for the next test)
     struct DefaultScale {
         Project* owner;
-        ~DefaultScale() { owner->setUIScale(CanvasScalerSettings()); }
+        ~DefaultScale() { owner->settings().setUIScale(CanvasScalerSettings()); }
     } defaultScale{project.get()};
-    project->setScalingMode(Scaling::FITWIDTH);
-    project->setCanvasSize(2784, 1566);
-    project->setUIScale(scaleWithScreenSize(2784.0f, 1566.0f, ScreenMatchMode::Expand));
+    project->settings().setScalingMode(Scaling::FITWIDTH);
+    project->settings().setCanvasSize(2784, 1566);
+    project->settings().setUIScale(scaleWithScreenSize(2784.0f, 1566.0f, ScreenMatchMode::Expand));
     project->setEditViewSize(2400.0f, 1080.0f, 0.0f);
 
     // a root stretched over the UI, a Safe Area panel in it, a title hung from the panel's top centre
@@ -610,7 +611,7 @@ TEST_F(EditCanvasProjectTest, SceneViewDragRecordsCanvasIndependentValues) {
     ASSERT_NE(hud, nullptr);
     Scene* scene = hud->scene;
     UISystem* ui = scene->getSystem<UISystem>().get();
-    project->setScalingMode(Scaling::FITWIDTH);
+    project->settings().setScalingMode(Scaling::FITWIDTH);
     project->setEditViewSize(1280.0f, 720.0f, 0.0f);
 
     // a panel stretched to the canvas 10 px in, a bar 40 px tall along its bottom

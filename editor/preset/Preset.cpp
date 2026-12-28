@@ -15,6 +15,7 @@
 #include "component/ScriptComponent.h"
 #include "asset/AssetIndex.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -523,12 +524,12 @@ bool presets::filterMatches(const std::string& filter, const std::string& name) 
 }
 
 std::shared_ptr<const Preset> presets::defaultFor(Project* project, Scene* scene, Entity entity, ComponentType type, const DefaultPreset** row) {
-    if (!project || !scene || project->getPresetManager().empty()) return nullptr;
+    if (!project || !scene || project->settings().getPresetManager().empty()) return nullptr;
     // one warning per row and project (a project switch warns again)
     static std::set<std::string> warned;
     const std::string key = FileUtils::pathToGenericUtf8(project->getProjectPath()) + "|" + componentKey(type);
     const std::string name = scene->getEntityName(entity);
-    for (const DefaultPreset& candidate : project->getPresetManager()) {
+    for (const DefaultPreset& candidate : project->settings().getPresetManager()) {
         ComponentType rowType;
         if (!componentFromName(candidate.component, rowType) || rowType != type || !filterMatches(candidate.filter, name)) continue;
         // the GUID first: the file may have moved
@@ -584,7 +585,7 @@ std::vector<DefaultPreset> presets::decodeManager(const YAML::Node& node) {
 }
 
 mcp::Json presets::managerJson(Project* project) {
-    return rowsJson(project, project->getPresetManager());
+    return rowsJson(project, project->settings().getPresetManager());
 }
 
 mcp::Json presets::rowsJson(Project* project, const std::vector<DefaultPreset>& list) {

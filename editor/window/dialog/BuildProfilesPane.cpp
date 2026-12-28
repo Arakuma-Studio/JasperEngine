@@ -19,6 +19,7 @@
 #include "imgui.h"
 #include "util/AssetDatabase.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -414,7 +415,7 @@ void BuildProfilesPane::drawBuild(Project* project, BuildProfile& next, bool& ch
     }
     beginPaneRow("Development Build");
     int development = !next.development ? 0 : *next.development ? 1 : 2;
-    const std::vector<std::string> developmentOptions = {std::string("Build Settings' (") + (project->isDevelopmentBuild() ? "on" : "off") + ")", "On", "Off"};
+    const std::vector<std::string> developmentOptions = {std::string("Build Settings' (") + (project->settings().isDevelopmentBuild() ? "on" : "off") + ")", "On", "Off"};
     if (EditorModal::combo("##profile_development", "profile_development", &development, developmentOptions)) {
         next.development = development == 0 ? std::nullopt : std::optional<bool>(development == 1);
         changed = true;

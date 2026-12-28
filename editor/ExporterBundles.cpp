@@ -45,6 +45,7 @@
 #include "json.hpp"
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstring>
@@ -326,7 +327,7 @@ bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& n
     // the Download Budget of the platform's family holds each bundle (R13)
     ModelFamily family{};
     if (BuildReport::budgetFamilyOf(buildPlatformName(config.platform), family)) {
-        const uint64_t budget = BuildReport::budgetBytesOf(project->getDownloadBudgetMB(family));
+        const uint64_t budget = BuildReport::budgetBytesOf(project->settings().getDownloadBudgetMB(family));
         if (budget > 0 && exported.downloadBytes > budget) {
             const std::string message = "bundle '" + name + "' downloads " + BuildReport::formatBytes(exported.downloadBytes) + ", over the " +
                                         modelFamilyName(family) + " Download Budget of " + BuildReport::formatBytes(budget) +
@@ -610,7 +611,7 @@ bool editor::Exporter::writeEmbeddedBundles(const std::vector<CookedBundle>& emb
 bool editor::Exporter::prepareProtection(BuildMethod method) {
     protection.reset();
     const bool development = config.developmentBuild || config.buildType == "Debug";
-    const ProtectionLevel level = protectionLevel(settings->isProtectContent(), development, method);
+    const ProtectionLevel level = protectionLevel(settings->settings().isProtectContent(), development, method);
     {
         std::lock_guard<std::mutex> lock(progressMutex);
         result.protection = protectionLevelName(level);
@@ -624,7 +625,7 @@ bool editor::Exporter::prepareProtection(BuildMethod method) {
     auto plan = std::make_shared<BuildProtection>();
     plan->level = level;
     plan->stamp = bundles::exportStamp(config.bundleStamp);
-    plan->stripLuaLineNumbers = settings->isStripLuaLineNumbers();
+    plan->stripLuaLineNumbers = settings->settings().isStripLuaLineNumbers();
     std::string error;
     if (!bundlekeys::loadContentKeys(project->getProjectPath(), plan->keys, error)) {
         setError("Protect Content: " + error);
@@ -632,7 +633,7 @@ bool editor::Exporter::prepareProtection(BuildMethod method) {
     }
     // R61: an Android release build is bound to the certificates it may be installed with
     if (config.platform == BuildPlatform::Android && config.bundle.empty()) {
-        const AndroidProjectSettings& android = settings->getAndroidProjectSettings();
+        const AndroidProjectSettings& android = settings->settings().getAndroidProjectSettings();
         if (!parseCertificateDigests(android.allowedSigningCertificates, plan->certificates, error)) {
             setError("Protect Content: " + error);
             return false;

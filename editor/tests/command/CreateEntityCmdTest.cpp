@@ -42,6 +42,7 @@
 #include "util/Prefab.h"
 #include "window/InspectorWindow.h"
 #include "window/SceneWindow.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -272,7 +273,7 @@ TEST_F(CreateEntityCmdTest, AnUnbuiltSpritesTextureIsAReferenceFromTheStart) {
         {EntityCreationType::EMPTY, "Add Component Decal Projector", {ComponentType::DecalProjectorComponent}}};
     AssetStrippingSettings stripping;
     stripping.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(stripping);
+    project->settings().setAssetStripping(stripping);
     int n = 0;
     for (const Kind& kind : kinds) {
         SCOPED_TRACE(kind.name);
@@ -399,7 +400,7 @@ TEST_F(CreateEntityCmdTest, AnAssetsRootChangeTakesAnUnbuiltSpritesTexture) {
     mesh.submeshes[0].material.baseColorTexture = Texture("textures/only_unbuilt.png");
     scene->isModified = true;
 
-    const AssetRootChange change = project->changeAssetRoots("content", project->getLuaDir());
+    const AssetRootChange change = project->changeAssetRoots("content", project->settings().getLuaDir());
     ASSERT_TRUE(change.ok()) << change.refusal();
     EXPECT_TRUE(fs::exists(dir.path() / "content/textures/only_unbuilt.png")) << "moved into the new Assets folder";
     EXPECT_FALSE(fs::exists(dir.path() / "assets/textures/only_unbuilt.png"));
@@ -511,13 +512,13 @@ TEST_F(CreateEntityCmdTest, DefaultFontFollowsItsFileAndShips) {
     std::ofstream(dir.path() / "assets/fonts/Pixel.bitmapfont", std::ios::binary) << "{}";
     project->onAssetFilesChanged(project->getAssetDatabase().importAssets(dir.path() / "assets/fonts"));
     std::string path, error;
-    ASSERT_TRUE(project->normalizeUIDefaultFont("assets/fonts/Title.ttf", path, error)) << error;
+    ASSERT_TRUE(project->settings().normalizeUIDefaultFont("assets/fonts/Title.ttf", path, error)) << error;
     EXPECT_EQ(path, "fonts/Title.ttf") << "project-relative given, assets-relative stored";
-    EXPECT_FALSE(project->normalizeUIDefaultFont("fonts/Pixel.bitmapfont", path, error));
+    EXPECT_FALSE(project->settings().normalizeUIDefaultFont("fonts/Pixel.bitmapfont", path, error));
     EXPECT_NE(error.find("bitmap"), std::string::npos) << error;
-    EXPECT_FALSE(project->normalizeUIDefaultFont("fonts/Nope.ttf", path, error));
-    ASSERT_TRUE(project->normalizeUIDefaultFont("fonts/Title.ttf", path, error)) << error;
-    project->setUIDefaultFont(path);
+    EXPECT_FALSE(project->settings().normalizeUIDefaultFont("fonts/Nope.ttf", path, error));
+    ASSERT_TRUE(project->settings().normalizeUIDefaultFont("fonts/Title.ttf", path, error)) << error;
+    project->settings().setUIDefaultFont(path);
     EXPECT_EQ(UISystem::getDefaultFont(), "fonts/Title.ttf");
     EXPECT_TRUE(project->saveProject());
     project->getAssetIndex().updateReferrer("project.yaml");
@@ -528,16 +529,16 @@ TEST_F(CreateEntityCmdTest, DefaultFontFollowsItsFileAndShips) {
         << users.size() << " references";
     AssetStrippingSettings stripping;
     stripping.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(stripping);
+    project->settings().setAssetStripping(stripping);
     EXPECT_EQ(AssetStrippingPlan::make(*project).leftOutReason("assets/fonts/Title.ttf"), "");
 
     ASSERT_TRUE(AssetOps::move(*project, dir.path() / "assets/fonts/Title.ttf", dir.path() / "assets/fonts/Heading.ttf").ok);
-    EXPECT_EQ(project->getUIDefaultFont(), "fonts/Heading.ttf");
+    EXPECT_EQ(project->settings().getUIDefaultFont(), "fonts/Heading.ttf");
     EXPECT_EQ(UISystem::getDefaultFont(), "fonts/Heading.ttf");
     std::ifstream in(dir.path() / "project.yaml", std::ios::binary);
     const std::string yaml((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     EXPECT_NE(yaml.find("uiDefaultFont: fonts/Heading.ttf"), std::string::npos) << yaml;
-    project->setUIDefaultFont("");
+    project->settings().setUIDefaultFont("");
 }
 
 

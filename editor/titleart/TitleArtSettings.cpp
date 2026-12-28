@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "yaml-cpp/yaml.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -177,7 +178,7 @@ TitleArtSettingsCmd::TitleArtSettingsCmd(Project* project, const TitleArtProject
 }
 
 bool TitleArtSettingsCmd::apply(const TitleArtProjectSettings& settings) {
-    project->setTitleArtSettings(settings);
+    project->settings().setTitleArtSettings(settings);
     if (project->getProjectPath().empty()) return true;
     return project->saveProjectFile();
 }

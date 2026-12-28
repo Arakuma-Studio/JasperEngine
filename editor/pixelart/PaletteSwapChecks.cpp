@@ -14,6 +14,7 @@
 #include "util/FileUtils.h"
 
 #include "stb_image.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -37,7 +38,7 @@ namespace {
     // the project's families the editor shows (the Texture Importer's tabs)
     std::vector<TextureFamily> shownFamilies(const Project& project) {
         std::vector<TextureFamily> families = {TextureFamily::Desktop, TextureFamily::Mobile, TextureFamily::Web};
-        if (project.getTextureSettings().androidEtc2Fallback) families.push_back(TextureFamily::AndroidEtc2);
+        if (project.settings().getTextureSettings().androidEtc2Fallback) families.push_back(TextureFamily::AndroidEtc2);
         return families;
     }
 

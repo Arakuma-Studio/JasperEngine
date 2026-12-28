@@ -19,6 +19,7 @@
 #include "settings/SettingsRegistry.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <chrono>
 #include <cstdio>
@@ -292,30 +293,30 @@ TEST(BuildProfileResolve, TypedFieldsWriteThePlatformKeys) {
     openProjectWithIcon(dir, project);
     auto nameOf = [](const Project& p, BuildPlatform platform) -> std::string {
         switch (platform) {
-            case BuildPlatform::Android: return p.getAndroidProjectSettings().applicationName;
-            case BuildPlatform::IOS: return p.getIOSProjectSettings().applicationName;
-            case BuildPlatform::MacOS: return p.getMacOSProjectSettings().applicationName;
-            case BuildPlatform::Windows: return p.getWindowsProjectSettings().productName;
-            case BuildPlatform::Linux: return p.getLinuxProjectSettings().applicationName;
-            case BuildPlatform::Web: return p.getWebProjectSettings().applicationName;
+            case BuildPlatform::Android: return p.settings().getAndroidProjectSettings().applicationName;
+            case BuildPlatform::IOS: return p.settings().getIOSProjectSettings().applicationName;
+            case BuildPlatform::MacOS: return p.settings().getMacOSProjectSettings().applicationName;
+            case BuildPlatform::Windows: return p.settings().getWindowsProjectSettings().productName;
+            case BuildPlatform::Linux: return p.settings().getLinuxProjectSettings().applicationName;
+            case BuildPlatform::Web: return p.settings().getWebProjectSettings().applicationName;
         }
         return {};
     };
     auto identifierOf = [](const Project& p, BuildPlatform platform) -> std::string {
         switch (platform) {
-            case BuildPlatform::Android: return p.getAndroidProjectSettings().packageName;
-            case BuildPlatform::IOS: return p.getIOSProjectSettings().bundleIdentifier;
-            case BuildPlatform::MacOS: return p.getMacOSProjectSettings().bundleIdentifier;
-            default: return p.getApplicationSettings().identifier;
+            case BuildPlatform::Android: return p.settings().getAndroidProjectSettings().packageName;
+            case BuildPlatform::IOS: return p.settings().getIOSProjectSettings().bundleIdentifier;
+            case BuildPlatform::MacOS: return p.settings().getMacOSProjectSettings().bundleIdentifier;
+            default: return p.settings().getApplicationSettings().identifier;
         }
     };
     auto iconOf = [](const Project& p, BuildPlatform platform) -> std::string {
         switch (platform) {
-            case BuildPlatform::Android: return p.getAndroidProjectSettings().launcherIcon.generic_string();
-            case BuildPlatform::IOS: return p.getIOSProjectSettings().icon.generic_string();
-            case BuildPlatform::MacOS: return p.getMacOSProjectSettings().icon.generic_string();
-            case BuildPlatform::Web: return p.getWebProjectSettings().favicon.generic_string();
-            default: return p.getWindowIcon().generic_string();
+            case BuildPlatform::Android: return p.settings().getAndroidProjectSettings().launcherIcon.generic_string();
+            case BuildPlatform::IOS: return p.settings().getIOSProjectSettings().icon.generic_string();
+            case BuildPlatform::MacOS: return p.settings().getMacOSProjectSettings().icon.generic_string();
+            case BuildPlatform::Web: return p.settings().getWebProjectSettings().favicon.generic_string();
+            default: return p.settings().getWindowIcon().generic_string();
         }
     };
     for (BuildPlatform platform : {BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::MacOS, BuildPlatform::Windows,
@@ -336,14 +337,14 @@ TEST(BuildProfileResolve, TypedFieldsWriteThePlatformKeys) {
         EXPECT_EQ(nameOf(*snapshot, platform), "Box Demo");
         EXPECT_EQ(identifierOf(*snapshot, platform), "com.studio.boxdemo");
         EXPECT_EQ(iconOf(*snapshot, platform), "art/icon.png");
-        EXPECT_EQ(snapshot->getWindowTitle(), "Box Demo") << "the project has no window title of its own";
-        EXPECT_EQ(snapshot->getAndroidProjectSettings().versionName, project.getApplicationVersion() + "-demo");
+        EXPECT_EQ(snapshot->settings().getWindowTitle(), "Box Demo") << "the project has no window title of its own";
+        EXPECT_EQ(snapshot->settings().getAndroidProjectSettings().versionName, project.settings().getApplicationVersion() + "-demo");
         // the open project keeps its own values
         EXPECT_EQ(nameOf(project, platform), "");
-        EXPECT_EQ(project.getWindowTitle(), "");
+        EXPECT_EQ(project.settings().getWindowTitle(), "");
     }
     // a project with its own window title keeps it
-    project.setWindowTitle("Box: The Game");
+    project.settings().setWindowTitle("Box: The Game");
     BuildProfile profile;
     profile.name = "Demo";
     profile.productName = "Box Demo";
@@ -351,21 +352,21 @@ TEST(BuildProfileResolve, TypedFieldsWriteThePlatformKeys) {
     std::string error;
     const std::shared_ptr<Project> titled = resolveBuildSettings(project, &profile, warnings, error);
     ASSERT_TRUE(titled) << error;
-    EXPECT_EQ(titled->getWindowTitle(), "Box: The Game");
+    EXPECT_EQ(titled->settings().getWindowTitle(), "Box: The Game");
     // the adaptive pair goes with an Android Icon (it would win over the launcher icon)
-    project.getAndroidProjectSettings().adaptiveIconForeground = "art/fg.png";
+    project.settings().getAndroidProjectSettings().adaptiveIconForeground = "art/fg.png";
     profile.platform = BuildPlatform::Android;
     profile.icon = "art/icon.png";
     const std::shared_ptr<Project> android = resolveBuildSettings(project, &profile, warnings, error);
     ASSERT_TRUE(android) << error;
-    EXPECT_TRUE(android->getAndroidProjectSettings().adaptiveIconForeground.empty());
-    EXPECT_EQ(project.getAndroidProjectSettings().adaptiveIconForeground.generic_string(), "art/fg.png");
+    EXPECT_TRUE(android->settings().getAndroidProjectSettings().adaptiveIconForeground.empty());
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().adaptiveIconForeground.generic_string(), "art/fg.png");
     editor::test::closeProject(project);
 }
 
 TEST(BuildProfileResolve, SuffixSkipsNumericVersions) {
     Project project;
-    project.getApplicationSettings().version = "1.2.0";
+    project.settings().getApplicationSettings().version = "1.2.0";
     for (BuildPlatform platform : {BuildPlatform::MacOS, BuildPlatform::IOS, BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::Android,
                                    BuildPlatform::Web}) {
         SCOPED_TRACE(buildPlatformName(platform));
@@ -378,12 +379,12 @@ TEST(BuildProfileResolve, SuffixSkipsNumericVersions) {
         const std::shared_ptr<Project> snapshot = resolveBuildSettings(project, &profile, warnings, error);
         ASSERT_TRUE(snapshot) << error;
         // the text version (game.json, the Android package)
-        EXPECT_EQ(snapshot->getAndroidProjectSettings().versionName, "1.2.0-demo");
+        EXPECT_EQ(snapshot->settings().getAndroidProjectSettings().versionName, "1.2.0-demo");
         // never the numeric ones
-        EXPECT_EQ(snapshot->getMacOSProjectSettings().versionName, "");
-        EXPECT_EQ(snapshot->getIOSProjectSettings().versionName, "");
-        EXPECT_EQ(snapshot->getWindowsProjectSettings().fileVersion, "");
-        EXPECT_EQ(snapshot->getApplicationSettings().version, "1.2.0");
+        EXPECT_EQ(snapshot->settings().getMacOSProjectSettings().versionName, "");
+        EXPECT_EQ(snapshot->settings().getIOSProjectSettings().versionName, "");
+        EXPECT_EQ(snapshot->settings().getWindowsProjectSettings().fileVersion, "");
+        EXPECT_EQ(snapshot->settings().getApplicationSettings().version, "1.2.0");
         const bool numeric = platform == BuildPlatform::MacOS || platform == BuildPlatform::IOS || platform == BuildPlatform::Windows;
         size_t said = 0;
         for (const BuildWarning& warning : warnings) said += warning.code == "W-PROFILE-SUFFIX-NUMERIC";
@@ -412,7 +413,7 @@ TEST(BuildProfileResolve, TheOpenProjectNeverChanges) {
     jasperengine::test::TestTempDir dir("build-profile-isolation");
     Project project;
     openProjectWithIcon(dir, project);
-    project.getApplicationSettings().version = "2.0";
+    project.settings().getApplicationSettings().version = "2.0";
     // a project.yaml of 2,000 lines (the label colours are one line each)
     std::vector<LabelColor> labels;
     for (int i = 0; i < 2000; i++) labels.push_back({"label" + std::to_string(i), "#336699"});
@@ -434,7 +435,7 @@ TEST(BuildProfileResolve, TheOpenProjectNeverChanges) {
     profile.overrides["player.window_width"] = 640;
     profile.overrides["player.application_name"] = "Shared Demo";
     profile.overrides["graphics.canvas_width"] = 320;
-    profile.overrides[std::string("graphics.shadow_tier.") + Project::getShadowTierPlatformName(0)] = other == ShadowTier::LOW ? "low" : "high";
+    profile.overrides[std::string("graphics.shadow_tier.") + ProjectSettings::getShadowTierPlatformName(0)] = other == ShadowTier::LOW ? "low" : "high";
     profile.overrides["graphics.dynamic_batching"] = false;
     profile.overrides["quality.vsync"] = false;
     profile.overrides["android.package_format"] = "apk";
@@ -446,19 +447,19 @@ TEST(BuildProfileResolve, TheOpenProjectNeverChanges) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     ASSERT_TRUE(snapshot) << error;
     // every override landed in the snapshot
-    EXPECT_EQ(snapshot->getWindowSettings().width, 640u);
-    EXPECT_EQ(snapshot->getApplicationSettings().name, "Shared Demo");
-    EXPECT_EQ(snapshot->getCanvasWidth(), 320u);
-    EXPECT_EQ(snapshot->getShadowTier(0), other);
-    EXPECT_FALSE(snapshot->isDynamicBatching());
-    EXPECT_FALSE(snapshot->isVSyncEnabled());
-    EXPECT_EQ(snapshot->getAndroidProjectSettings().packageFormat, "apk");
-    EXPECT_TRUE(snapshot->isDevelopmentBuild());
+    EXPECT_EQ(snapshot->settings().getWindowSettings().width, 640u);
+    EXPECT_EQ(snapshot->settings().getApplicationSettings().name, "Shared Demo");
+    EXPECT_EQ(snapshot->settings().getCanvasWidth(), 320u);
+    EXPECT_EQ(snapshot->settings().getShadowTier(0), other);
+    EXPECT_FALSE(snapshot->settings().isDynamicBatching());
+    EXPECT_FALSE(snapshot->settings().isVSyncEnabled());
+    EXPECT_EQ(snapshot->settings().getAndroidProjectSettings().packageFormat, "apk");
+    EXPECT_TRUE(snapshot->settings().isDevelopmentBuild());
     EXPECT_EQ(snapshot->getAssetLabels().entries().size(), 2000u);
     // and nothing of the open project, its file or the engine moved
     EXPECT_EQ(encoded(project), before);
     EXPECT_EQ(ShadowTiers::getPlatformTier(0), tierBefore);
-    EXPECT_FALSE(project.isDevelopmentBuild());
+    EXPECT_FALSE(project.settings().isDevelopmentBuild());
 
     std::printf("[ bench ] settings snapshot of a %zu-line project.yaml: %.1f ms (budget 50)\n",
                 static_cast<size_t>(std::count(before.begin(), before.end(), '\n')), ms);
@@ -722,8 +723,8 @@ TEST(BuildProfileCompile, GameConfigHasTheSceneListAndTheProfilesSettings) {
     project.getScene(level)->childScenes.push_back({hud, true});
 
     const std::shared_ptr<Project> snapshot = Project::makeSettingsSnapshot(project);
-    snapshot->setCanvasSize(320, 200);
-    snapshot->setLightMode(LightMode::TILED);
+    snapshot->settings().setCanvasSize(320, 200);
+    snapshot->settings().setLightMode(LightMode::TILED);
     const std::set<uint32_t> shipped = {level, hud};
     editor::cook::GameConfigTarget target;
     target.startScene = level;

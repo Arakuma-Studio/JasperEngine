@@ -114,6 +114,7 @@
 #include "math/Vector2.h"
 #include "math/Vector3.h"
 #include "math/Vector4.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <optional>
@@ -3744,7 +3745,7 @@ std::shared_ptr<InputRun> newInputRun(const CallPtr& call, std::shared_ptr<const
     run->gameFrame = Engine::getTotalGameFrames();
     run->fromFile = fromFile;
     input::PlayOptions options;
-    options.simulateTouch = ctx.project()->isSimulateTouch();
+    options.simulateTouch = ctx.project()->settings().isSimulateTouch();
     options.msFixedFps = state().time.fixedFps;
     options.actionSource = kMcpInputSource;
     options.held = state().held;

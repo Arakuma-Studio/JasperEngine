@@ -30,6 +30,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -116,7 +117,7 @@ namespace jasperengine::editor::pixelart::cleanup {
                 view.dir = project->getProjectPath();
                 view.assets = spritenormals::outputsRoot(project);
                 view.defaultPalette = defaultPalettePath(*project);
-                view.settings = project->getPixelArtSettings();
+                view.settings = project->settings().getPixelArtSettings();
                 view.hasSettings = true;
                 return view;
             }

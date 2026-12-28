@@ -12,6 +12,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "external/IconsFontAwesome6.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdint>
 
@@ -43,11 +44,11 @@ namespace jasperengine::editor {
 
     // one step of the project history ("Set Target Platforms"), saved at once; an empty set is refused
     inline void setTargetPlatformsUndoable(Project* project, uint8_t targets) {
-        if (!project || targets == 0 || targets == project->getTargetPlatforms()) return;
+        if (!project || targets == 0 || targets == project->settings().getTargetPlatforms()) return;
         mcp::Json names = mcp::Json::array();
         for (BuildPlatform platform : {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::Android,
                                        BuildPlatform::IOS, BuildPlatform::Web}) {
-            if (targets & Project::targetPlatformBit(platform)) names.push_back(buildPlatformName(platform));
+            if (targets & ProjectSettings::targetPlatformBit(platform)) names.push_back(buildPlatformName(platform));
         }
         auto* command = new ProjectSettingsValuesCmd(project, {{"player.target_platforms", names}}, "Set Target Platforms");
         command->setNoMerge();

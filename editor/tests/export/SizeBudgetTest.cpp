@@ -15,6 +15,7 @@
 
 #include "TempDir.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -122,17 +123,17 @@ TEST(SizeBudgetTest, SettingsRowsUndo) {
     auto* fail = new ProjectSettingsValuesCmd(&project, {{"player.size_budget_action", "fail"}}, "Set When Over Budget");
     fail->setNoMerge();
     ASSERT_TRUE(project.getProjectCommandHistory()->addCommand(fail));
-    ASSERT_EQ(project.getSizeBudgets().size(), 1u);
-    EXPECT_TRUE(project.isSizeBudgetFail());
+    ASSERT_EQ(project.settings().getSizeBudgets().size(), 1u);
+    EXPECT_TRUE(project.settings().isSizeBudgetFail());
     const std::string edited = readBytes(root / "project.yaml");
     EXPECT_NE(edited.find("sizeBudgets"), std::string::npos) << edited;
     EXPECT_NE(edited.find("sizeBudgetAction: fail"), std::string::npos) << edited;
 
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_FALSE(project.isSizeBudgetFail()) << "each edit is its own step";
-    EXPECT_EQ(project.getSizeBudgets().size(), 1u);
+    EXPECT_FALSE(project.settings().isSizeBudgetFail()) << "each edit is its own step";
+    EXPECT_EQ(project.settings().getSizeBudgets().size(), 1u);
     ASSERT_TRUE(project.getProjectCommandHistory()->undo());
-    EXPECT_TRUE(project.getSizeBudgets().empty());
+    EXPECT_TRUE(project.settings().getSizeBudgets().empty());
     EXPECT_EQ(readBytes(root / "project.yaml"), saved) << "undone byte for byte";
 
     // Project Settings' search finds both rows

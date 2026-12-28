@@ -16,6 +16,7 @@
 #include "support/TestTempDir.h"
 #include "Engine.h"
 #include "device/DeviceSettings.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -40,12 +41,12 @@ TEST(NewProjectShadowLodBias, TemplatesAndOldProjectsReadOne) {
         ASSERT_TRUE(templates::materialize(*info, made, error)) << id << ": " << error;
         Project project;
         Stream::decodeProject(&project, YAML::LoadFile((made / "project.yaml").string()), Workspace());
-        EXPECT_FLOAT_EQ(project.getDeviceSettings().shadowLodBias, 1.0f) << id;
+        EXPECT_FLOAT_EQ(project.settings().getDeviceSettings().shadowLodBias, 1.0f) << id;
     }
     // a project.yaml from before: no device block
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\nvsync: true\n"), Workspace());
-    EXPECT_FLOAT_EQ(old.getDeviceSettings().shadowLodBias, 1.0f);
+    EXPECT_FLOAT_EQ(old.settings().getDeviceSettings().shadowLodBias, 1.0f);
 }
 
 TEST(NewProjectTemplates, TheStartSceneHasACameraRendering) {

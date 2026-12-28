@@ -8,6 +8,7 @@
 #include "pixelart/BuiltinPalettes.h"
 #include "util/FileUtils.h"
 #include "asset/ExcludedFolders.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <fstream>
@@ -90,7 +91,7 @@ std::string builtinCopyPath(const Project& project, const std::string& id) {
 }
 
 std::string defaultPalettePath(const Project& project) {
-    return FileUtils::pathToGenericUtf8(project.getDefaultPalette());
+    return FileUtils::pathToGenericUtf8(project.settings().getDefaultPalette());
 }
 
 ResolvedPalette resolvePaletteName(const Project& project, const std::string& given, bool allowBareBuiltin) {

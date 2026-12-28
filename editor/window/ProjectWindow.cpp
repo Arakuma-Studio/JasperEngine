@@ -173,6 +173,7 @@
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -1618,7 +1619,7 @@ void editor::ProjectWindow::renderCreateItems(const fs::path& directory) {
             for (int n = 2; !l10n::namespaceOwner(project->getProjectPath(), ns).empty(); n++) {
                 ns = l10n::namespaceFromStem(owner.stem().string()) + "_" + std::to_string(n);
             }
-            if (!l10n::createTable(project->getProjectPath(), owner, ns, project->getLocalizationSettings().effectiveDefault(), set, error) ||
+            if (!l10n::createTable(project->getProjectPath(), owner, ns, project->settings().getLocalizationSettings().effectiveDefault(), set, error) ||
                     !l10n::commitSet(project, nullptr, set, "Create String Table " + set.table.ns, &error)) {
                 Backend::getApp().registerAlert("Create String Table", error);
             } else {
@@ -4033,7 +4034,7 @@ std::string editor::ProjectWindow::luaScriptRefusal(const fs::path& directory) c
     if (safewrite::isAtOrBelow(directory.lexically_normal(), lua)) {
         return std::string();
     }
-    return "Lua scripts live in the Lua directory (" + FileUtils::pathToGenericUtf8(project->getLuaDir()) +
+    return "Lua scripts live in the Lua directory (" + FileUtils::pathToGenericUtf8(project->settings().getLuaDir()) +
            "): Project Settings > Scripting > Lua Directory";
 }
 
@@ -6763,7 +6764,7 @@ void editor::ProjectWindow::handleNewItem() {
     ImGui::TextDisabled("in %s", where.c_str());
     // a C++ file outside the Script Directories is compiled only when attached as a script
     bool inScriptDirs = false;
-    for (const fs::path& scriptDir : project->getScriptDirs()) {
+    for (const fs::path& scriptDir : project->settings().getScriptDirs()) {
         const fs::path root = scriptDir.is_absolute() ? scriptDir : project->getProjectPath() / scriptDir;
         if (safewrite::isAtOrBelow(pendingNewItem.directory.lexically_normal(), root.lexically_normal())) inScriptDirs = true;
     }
@@ -6895,7 +6896,7 @@ void editor::ProjectWindow::renderBuildInclusionMenu(const fs::path& clicked) {
         std::error_code ec;
         globs.push_back(buildglob::forSelection(FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(path)), fs::is_directory(path, ec)));
     }
-    const AssetStrippingSettings stripping = project->getAssetStripping();
+    const AssetStrippingSettings stripping = project->settings().getAssetStripping();
     auto allIn = [&](const std::vector<std::string>& list) {
         return std::all_of(globs.begin(), globs.end(), [&](const std::string& glob) { return std::find(list.begin(), list.end(), glob) != list.end(); });
     };

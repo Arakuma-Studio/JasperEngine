@@ -19,6 +19,7 @@
 #include "dialogue/DialogueWindow.h"
 #include "graph/GraphDocument.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -197,7 +198,7 @@ TEST_F(DialogueWindowTest, ProblemsStripFixDeclaresVariable) {
     // an undeclared prefix, with prefixes declared: Fix declares it in Project Settings, one undo step
     DialogueSettings settings;
     settings.actionPrefixes.push_back({"quest", "", ""});
-    project.getDialogueSettings() = settings;
+    project.settings().getDialogueSettings() = settings;
     const GraphEditorWindow::Problem* prefix = nullptr;
     const std::vector<GraphEditorWindow::Problem> withPrefixes = window->problems();
     for (const GraphEditorWindow::Problem& problem : withPrefixes) {
@@ -205,10 +206,10 @@ TEST_F(DialogueWindowTest, ProblemsStripFixDeclaresVariable) {
     }
     ASSERT_NE(prefix, nullptr);
     ASSERT_TRUE(window->fixProblem(*prefix));
-    ASSERT_EQ(project.getDialogueSettings().actionPrefixes.size(), 2u);
-    EXPECT_EQ(project.getDialogueSettings().actionPrefixes[1].name, "shop");
+    ASSERT_EQ(project.settings().getDialogueSettings().actionPrefixes.size(), 2u);
+    EXPECT_EQ(project.settings().getDialogueSettings().actionPrefixes[1].name, "shop");
     ASSERT_TRUE(history()->undo());
-    EXPECT_EQ(project.getDialogueSettings().actionPrefixes.size(), 1u);
+    EXPECT_EQ(project.settings().getDialogueSettings().actionPrefixes.size(), 1u);
 }
 
 }  // namespace DialogueWindowTest_cpp

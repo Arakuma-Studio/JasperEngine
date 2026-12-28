@@ -10,6 +10,7 @@
 #include "titleart/localisation/TitleLanguageNames.h"
 #include "util/TitleArtLanguage.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -251,7 +252,7 @@ void editor::l10n::refreshEditorLocalization(Project* project) {
     Localization::setEditorMode(true);
     const ProjectTables tables = loadProjectTables(project->getProjectPath());
     if (tables.sets.empty() && !Localization::isActive()) return;
-    Localization::setManifest(tables.sets.empty() ? LocalizationManifest() : editorManifest(project->getLocalizationSettings(), tables));
+    Localization::setManifest(tables.sets.empty() ? LocalizationManifest() : editorManifest(project->settings().getLocalizationSettings(), tables));
 }
 
 editor::l10n::StringsCheck editor::l10n::checkStrings(const fs::path& projectPath, const LocalizationSettings& settings) {

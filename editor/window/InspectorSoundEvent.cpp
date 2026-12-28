@@ -40,6 +40,7 @@
 #include "soloud.h"
 #include "soloud_wav.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectSettings.h"
 
 #include <atomic>
 #include <memory>
@@ -538,7 +539,7 @@ void editor::InspectorWindow::drawSoundEventAsset(const fs::path& asset) {
             view.audition->def = def;
             view.audition->key = eventKey(project, asset);
             view.audition->input = SoundEventRender::prepare(*project, def);
-            view.audition->seed = (uint64_t)project->getAudioSettings().seed;
+            view.audition->seed = (uint64_t)project->settings().getAudioSettings().seed;
             std::shared_ptr<SoundEventWork> work = view.audition;
             std::thread([work]() {
                 SoundEventRender::render(work->def, work->key, work->input, 8, work->seed, work->renditions, work->error);

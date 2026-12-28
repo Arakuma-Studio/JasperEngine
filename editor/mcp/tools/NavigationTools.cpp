@@ -40,6 +40,7 @@
 #include "sceneview/SceneViewController.h"
 #include "subsystem/NavigationSystem.h"
 #include "window/SceneWindow.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -559,7 +560,7 @@ void getNavigationInfoTool(const CallPtr& call) {
         findings.push_back(findingJson(scene, finding));
     }
     Json data = {{"scene_id", scene->id}, {"playing", playing}, {"navmesh_available", nav::isNavMeshAvailable()},
-                 {"settings", settingsJson(project->getNavigationSettings())}, {"surfaces", surfaces}, {"grids", grids},
+                 {"settings", settingsJson(project->settings().getNavigationSettings())}, {"surfaces", surfaces}, {"grids", grids},
                  {"links", links}, {"area_overrides", areaOverrides}, {"agents", agents}, {"obstacles", obstacles}, {"modifiers", modifiers},
                  {"findings", findings},
                  {"stats", {{"crowds", system->getCrowdCount()}, {"crowd_agents", system->getAgentCount()}, {"bytes", system->getMemoryBytes()}}}};
@@ -1204,7 +1205,7 @@ bool readNumber(const Json& item, const char* key, float minimum, float maximum,
 void setNavigationSettingsTool(const CallPtr& call) {
     const Json& args = call->args();
     Project* project = call->ctx().project();
-    NavigationProjectSettings next = project->getNavigationSettings();
+    NavigationProjectSettings next = project->settings().getNavigationSettings();
     nav::NavigationSettings& settings = next.settings;
     std::string error;
     if (args.contains("agents")) {
@@ -1218,7 +1219,7 @@ void setNavigationSettingsTool(const CallPtr& call) {
             if (item.contains("id")) agent.id = item["id"].get<int>();
             else {
                 // a name that exists keeps its id; a new one takes the smallest free id
-                const nav::AgentTypeSettings* known = item.contains("name") ? project->getNavigationSettings().settings.findAgentType(item["name"].get<std::string>()) : nullptr;
+                const nav::AgentTypeSettings* known = item.contains("name") ? project->settings().getNavigationSettings().settings.findAgentType(item["name"].get<std::string>()) : nullptr;
                 if (known && !ids.count(known->id)) agent.id = known->id;
                 else {
                     int id = 0;
@@ -1230,7 +1231,7 @@ void setNavigationSettingsTool(const CallPtr& call) {
                 call->fail("agents[" + std::to_string(i) + "]: id " + std::to_string(agent.id) + " twice.");
                 return;
             }
-            if (const nav::AgentTypeSettings* old = project->getNavigationSettings().settings.findAgentType(agent.id)) agent = *old;
+            if (const nav::AgentTypeSettings* old = project->settings().getNavigationSettings().settings.findAgentType(agent.id)) agent = *old;
             if (item.contains("name")) agent.name = item["name"].get<std::string>();
             if (agent.name.empty() || names.count(agent.name)) {
                 call->fail("agents[" + std::to_string(i) + "]: a unique, non-empty name.");
@@ -1297,12 +1298,12 @@ void setNavigationSettingsTool(const CallPtr& call) {
     }
     if (args.contains("include_in_builds")) next.includeInBuilds = args["include_in_builds"].get<bool>();
     settings.sanitize();
-    if (next == project->getNavigationSettings()) {
+    if (next == project->settings().getNavigationSettings()) {
         call->ok("No change.", settingsJson(next));
         return;
     }
     project->getProjectCommandHistory()->addCommand(new NavigationSettingsCmd(project, next));
-    Json data = settingsJson(project->getNavigationSettings());
+    Json data = settingsJson(project->settings().getNavigationSettings());
     data["undo_name"] = "Change Navigation Settings";
     call->ok("Navigation settings changed (one undo step). Surfaces of a changed agent type need a bake.", data);
 }

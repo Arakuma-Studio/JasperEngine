@@ -47,6 +47,7 @@
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -816,7 +817,7 @@ bool editor::InspectorWindow::drawShaderManifestRows(ComponentType cpType, Scene
             ShaderLibraryValues::setFeature(changed, shader, feature.define, enabled);
             // a Pixel Art Mode project's outline is the pixel one (S48 R38), in the same undo step
             if (enabled && feature.define == "OUTLINE")
-                pixelart::PixelArtMode::pickPixelOutline(changed, shader, project->getPixelArtSettings().enabled);
+                pixelart::PixelArtMode::pickPixelOutline(changed, shader, project->settings().getPixelArtSettings().enabled);
             setFeatures(changed);
             // ticking Palette Swap on fills an empty Source when one project palette covers the
             // sprite (R18): the rows start Detect once the slot shows

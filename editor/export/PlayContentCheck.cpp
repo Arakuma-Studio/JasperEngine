@@ -15,6 +15,7 @@
 #include "util/FileUtils.h"
 
 #include "lua.hpp"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -166,7 +167,7 @@ PlayContentCheck::PlayContentCheck() = default;
 PlayContentCheck::~PlayContentCheck() = default;
 
 bool PlayContentCheck::strips(Project& project) {
-    const AssetStrippingSettings& settings = project.getAssetStripping();
+    const AssetStrippingSettings& settings = project.settings().getAssetStripping();
     if (settings.mode == AssetStrippingMode::ReferencedOnly || !settings.exclude.empty()) return true;
     const std::shared_ptr<const BuildProfile> profile = buildprofiles::active(project.getProjectPath());
     return profile && (!profile->excludePaths.empty() || !profile->excludeLabels.empty());
@@ -176,7 +177,7 @@ std::string PlayContentCheck::fastKeyOf(Project& project) {
     PlayContentHash hash;
     hash.add(project.getAssetIndex().getVersion());
     hash.add(project.getAssetDatabase().getVersion());
-    const AssetStrippingSettings& settings = project.getAssetStripping();
+    const AssetStrippingSettings& settings = project.settings().getAssetStripping();
     hash.add(assetStrippingModeName(settings.mode));
     for (const std::string& glob : settings.alwaysInclude) hash.add("+" + glob);
     for (const std::string& glob : settings.exclude) hash.add("-" + glob);
@@ -386,7 +387,7 @@ mcp::Json PlayContentCheck::rowsJson(size_t limit) const {
 }
 
 std::string PlayContentCheck::next(Project& project) const {
-    std::vector<std::string> include = project.getAssetStripping().alwaysInclude;
+    std::vector<std::string> include = project.settings().getAssetStripping().alwaysInclude;
     std::vector<std::string> others;
     {
         std::lock_guard<std::mutex> lock(mutex);
@@ -399,7 +400,7 @@ std::string PlayContentCheck::next(Project& project) const {
         }
     }
     std::string text;
-    if (include.size() != project.getAssetStripping().alwaysInclude.size()) {
+    if (include.size() != project.settings().getAssetStripping().alwaysInclude.size()) {
         text = "Ship them: set_project_settings {\"values\": {\"player.always_include\": " + mcp::Json(include).dump() +
                "}} (or a folder glob such as \"assets/levels/**\"), then play again: the list is per session.";
     }
@@ -408,7 +409,7 @@ std::string PlayContentCheck::next(Project& project) const {
 }
 
 bool PlayContentCheck::addToAlwaysInclude(Project& project, const std::string& projectRelative) {
-    const AssetStrippingSettings& settings = project.getAssetStripping();
+    const AssetStrippingSettings& settings = project.settings().getAssetStripping();
     const AssetStrippingSettings changed = withBuildGlob(settings, false, projectRelative, true);
     if (changed == settings) return false;
     return project.getProjectCommandHistory()->addCommandNoMerge(new AssetStrippingSettingsCmd(&project, changed, "Always Include in Build"));

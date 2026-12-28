@@ -13,6 +13,7 @@
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidSdkTemplate.h"
 #include "util/CommandRunner.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -209,9 +210,9 @@ TEST(AndroidTemplateInputs, PermissionsAreWhatTheCodeAndSettingsNeed) {
     const std::vector<std::string> online = {"android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE", "android.permission.VIBRATE"};
     EXPECT_EQ(permissions(false), vibrate);
     EXPECT_EQ(permissions(true), online) << "a Development Build's remote console";
-    project.getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Require;
+    project.settings().getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Require;
     EXPECT_EQ(permissions(false), online) << "Internet Access require";
-    project.getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Auto;
+    project.settings().getAndroidProjectSettings().internetAccess = AndroidInternetAccess::Auto;
     TestTempDir::write(dir / "lua" / "Scores.lua", "local H = Http\nreturn { send = function(s) H.post(\"https://scores.example.com\", {score = s}) end }\n");
     EXPECT_EQ(permissions(false), online) << "Http in a script";
 }
@@ -566,7 +567,7 @@ TEST(AndroidTemplateGradle, DeclaresTheExportsCleartextPolicy) {
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "project", false));
     for (const bool insecure : {false, true}) {
-        project.getApplicationSettings().allowInsecureHttp = insecure;
+        project.settings().getApplicationSettings().allowInsecureHttp = insecure;
         GradleBuild build;
         std::string error;
         // its result also needs the editor's Android player sources beside the binary, which a test has not: the

@@ -10,6 +10,7 @@
 #include "util/ProjectChecks.h"
 #include "util/TitleArtLanguage.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -32,7 +33,7 @@ namespace {
 TitleLanguageShipping editor::planTitleLanguageShipping(Project* project) {
     TitleLanguageShipping out;
     if (!project || project->getProjectPath().empty()) return out;
-    const std::vector<std::string>& shipped = project->getLocalizationSettings().languages;
+    const std::vector<std::string>& shipped = project->settings().getLocalizationSettings().languages;
     if (shipped.empty()) return out;
     const fs::path assets = project->getAssetsPath();
     for (const fs::path& document : ProjectChecks::findProjectFiles(assets, {titleart::TITLE_ART_EXTENSION})) {

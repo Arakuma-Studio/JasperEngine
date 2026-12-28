@@ -43,6 +43,7 @@
 #include "util/ScopedDefaultEntityPool.h"
 
 #include "lua.hpp"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <chrono>
@@ -691,8 +692,8 @@ void renderUiFrames(const CallPtr& call) {
         call->fail("times must contain 1 to 64 finite seconds in [0, 3600].");
         return;
     }
-    args.width = input.value("width", (int)project->getCanvasWidth());
-    args.height = input.value("height", (int)project->getCanvasHeight());
+    args.width = input.value("width", (int)project->settings().getCanvasWidth());
+    args.height = input.value("height", (int)project->settings().getCanvasHeight());
     if (args.width < 16 || args.width > 4096 || args.height < 16 || args.height > 4096 ||
         (int64_t)args.width * args.height * (int64_t)args.times.size() > fx::kCaptureMaxPixels) {
         call->fail("Use width/height from 16 to 4096 and at most 32 million pixels across all frames; reduce the size or times count.");

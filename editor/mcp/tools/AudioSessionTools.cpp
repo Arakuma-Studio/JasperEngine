@@ -37,6 +37,7 @@
 #include "util/QaChecks.h"
 
 #include "soloud_wav.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <map>
@@ -364,7 +365,7 @@ void checkAction(const CallPtr& call, std::shared_ptr<SessionWork> work) {
         return;
     }
 
-    const AudioSettings& settings = project->getAudioSettings();
+    const AudioSettings& settings = project->settings().getAudioSettings();
     request.qa = settings.qa;
     request.maxVoices = settings.maxVoices;
     SettingsContext context{project, ctx.consoleWindow(), ctx.isPlaying()};

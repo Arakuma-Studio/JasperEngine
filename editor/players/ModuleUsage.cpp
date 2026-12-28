@@ -767,7 +767,7 @@ void ModuleUsageDetector::alwaysIncluded(ModuleScan& scan, const Project& settin
     scan.alwaysIncludeProblems.clear();
     const std::vector<std::string>& known = player::allModules();
     const std::vector<std::string> allowed = Exporter::settingsModules(settings, project);
-    for (const std::string& module : settings.getAlwaysIncludeModules()) {
+    for (const std::string& module : settings.settings().getAlwaysIncludeModules()) {
         if (std::find(known.begin(), known.end(), module) == known.end()) {
             std::string names;
             for (const std::string& name : known) names += (names.empty() ? "" : ", ") + name;
@@ -790,17 +790,17 @@ void ModuleUsageDetector::alwaysIncluded(ModuleScan& scan, const Project& settin
 
 ModuleScan ModuleUsageDetector::collect(Project* project) {
     ModuleScan scan;
-    scan.stripEngineCode = project->isStripEngineCode();
+    scan.stripEngineCode = project->settings().isStripEngineCode();
     alwaysIncluded(scan, *project, *project);
-    scan.navigationInBuilds = project->getNavigationSettings().includeInBuilds;
+    scan.navigationInBuilds = project->settings().getNavigationSettings().includeInBuilds;
     scan.bundleSigningKey = bundlekeys::hasSigningKey(project->getProjectPath());
-    scan.protectContent = project->isProtectContent();
+    scan.protectContent = project->settings().isProtectContent();
     std::vector<std::string> importProblems;
     scan.audioImportTable = !AudioImportRegistry::collect(*project, importProblems).empty();
-    const DebugSettings::Mode overlay = project->getDebugSettings().overlay;
+    const DebugSettings::Mode overlay = project->settings().getDebugSettings().overlay;
     scan.debugOverlayInBuilds = overlay == DebugSettings::Mode::AllBuilds ||
-                                (overlay == DebugSettings::Mode::Development && project->isDevelopmentBuild());
-    scan.debugDrawInBuilds = project->getDebugSettings().drawEnabled(project->isDevelopmentBuild());
+                                (overlay == DebugSettings::Mode::Development && project->settings().isDevelopmentBuild());
+    scan.debugDrawInBuilds = project->settings().getDebugSettings().drawEnabled(project->settings().isDevelopmentBuild());
     for (const SceneScriptSource& script : project->getBuildCppScripts())
         if (!script.path.empty()) scan.cppScripts.push_back(script.path.generic_string());
     for (SceneProject& scene : project->getScenes()) {

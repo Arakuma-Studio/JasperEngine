@@ -21,6 +21,7 @@
 #include "window/ViewOverlays.h"
 
 #include "imgui_internal.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -175,11 +176,11 @@ bool editor::PhysicsPlacementWindow::isOpen() const{
 //=== Settings ===
 
 editor::PhysicsPlacementSettings& editor::PhysicsPlacementWindow::settings(){
-    return project->getPhysicsPlacementSettings();
+    return project->settings().getPhysicsPlacementSettings();
 }
 
 const editor::PhysicsPlacementSettings& editor::PhysicsPlacementWindow::getSettings() const{
-    return project->getPhysicsPlacementSettings();
+    return project->settings().getPhysicsPlacementSettings();
 }
 
 void editor::PhysicsPlacementWindow::setSettings(const PhysicsPlacementSettings& newSettings){
@@ -1051,7 +1052,7 @@ void editor::PhysicsPlacementWindow::drawPanel(){
 
         propertyRow("Ignore layers", "Objects on these layers are neither moved nor collided with.");
         {
-            const std::vector<std::string>& userNames = project->getLayerNames();
+            const std::vector<std::string>& userNames = project->settings().getLayerNames();
             auto layerName = [&userNames](int layer) -> std::string {
                 if (TagManager::isBuiltinLayer(layer)) return TagManager::getBuiltinLayerName(layer);
                 return layer < (int)userNames.size() ? TagManager::trimName(userNames[layer]) : std::string();

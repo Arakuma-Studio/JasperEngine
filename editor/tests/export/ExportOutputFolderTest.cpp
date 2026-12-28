@@ -10,6 +10,7 @@
 #include "command/CommandHandle.h"
 
 #include "support/TestTempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -65,7 +66,7 @@ TEST(ExportOutputFolder, InsideExternalAssetsDirRefused) {
     ScratchProject s;
     const fs::path assets = s.dir.path() / "SharedAssets";
     fs::create_directories(assets);
-    s.project.setAssetsDir(assets);
+    s.project.settings().setAssetsDir(assets);
     EXPECT_NE(Exporter::outputFolderRefusal(&s.project, assets / "out"), "");
     EXPECT_EQ(Exporter::outputFolderRefusal(&s.project, assets / ".cache" / "out"), "");
     EXPECT_EQ(Exporter::outputFolderRefusal(&s.project, s.dir.path() / "Elsewhere"), "");

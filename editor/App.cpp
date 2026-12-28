@@ -244,6 +244,7 @@
 #include "animation/AnimationClipController.h"
 #include "unity/UnityParticleImport.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <cstdlib>
@@ -325,7 +326,7 @@ editor::App::App(){
     ConsoleWindow::addMessageCommand(PlayContentCheck::PREFIX, ICON_FA_THUMBTACK " Add to Always Include",
         [this](const std::string& message) {
             const std::string path = PlayContentCheck::pathOfMessage(message);
-            const std::vector<std::string>& include = project.getAssetStripping().alwaysInclude;
+            const std::vector<std::string>& include = project.settings().getAssetStripping().alwaysInclude;
             return !path.empty() && message.find("(unreferenced)") != std::string::npos &&
                    std::find(include.begin(), include.end(), path) == include.end();
         },
@@ -4153,7 +4154,7 @@ void editor::App::loadStartupProject() {
             return;
         }
 
-        project.setVSyncEnabled(false);
+        project.settings().setVSyncEnabled(false);
         if (SceneProject* selected = project.getScene(benchmarkSceneId)) {
             selected->displaySettings.showGrid3D = false;
             selected->displaySettings.showOrigin = false;
@@ -4498,12 +4499,12 @@ void editor::App::updateHubCreation() {
             project.setName(done.name);
             // S42 R21: the New Project form's Base Resolution of a pixel-art template
             if (done.info.pixelArt && done.info.baseWidth > 0 && done.info.baseHeight > 0) {
-                project.setCanvasSize(done.info.baseWidth, done.info.baseHeight);
-                project.setWindowSize(done.info.baseWidth * 4, done.info.baseHeight * 4);
+                project.settings().setCanvasSize(done.info.baseWidth, done.info.baseHeight);
+                project.settings().setWindowSize(done.info.baseWidth * 4, done.info.baseHeight * 4);
             }
-            VcsProjectSettings vcs = project.getVcsProjectSettings();
+            VcsProjectSettings vcs = project.settings().getVcsProjectSettings();
             vcs.lfs = true;   // S29 R21: a new project's binaries are LFS objects
-            project.setVcsProjectSettings(vcs, false);
+            project.settings().setVcsProjectSettings(vcs, false);
             // S77 R38: a new project places a model of many clips without an Animation entity per clip
             ModelProjectSettings models = project.models().getModelSettings();
             models.animationEntities = AnimationEntitiesMode::Auto;
@@ -5570,7 +5571,7 @@ void editor::App::renderGameViewSecondary(SceneProject& sceneProject) {
     int canvasWidth = 0;
     int canvasHeight = 0;
     Rect viewRect;
-    Engine::computeViewLayout(width, height, (int)project.getCanvasWidth(), (int)project.getCanvasHeight(), project.getScalingMode(),
+    Engine::computeViewLayout(width, height, (int)project.settings().getCanvasWidth(), (int)project.settings().getCanvasHeight(), project.settings().getScalingMode(),
                               canvasWidth, canvasHeight, viewRect);
     // a Pixel Perfect Camera on the game camera lays the view out as Play does (S41 R20); its layer
     // scenes draw on the same viewport and canvas
@@ -5578,8 +5579,8 @@ void editor::App::renderGameViewSecondary(SceneProject& sceneProject) {
     if (Engine::getPixelPerfectRequest(sceneProject.scene, cameraEntity, pixelRequest)) {
         // Use Project Canvas is the project's canvas (the Engine's is the editor's view here)
         if (pixelRequest.referenceWidth <= 0 || pixelRequest.referenceHeight <= 0) {
-            pixelRequest.referenceWidth = (int)project.getCanvasWidth();
-            pixelRequest.referenceHeight = (int)project.getCanvasHeight();
+            pixelRequest.referenceWidth = (int)project.settings().getCanvasWidth();
+            pixelRequest.referenceHeight = (int)project.settings().getCanvasHeight();
         }
         const jasperengine::pixelart::PixelPerfectLayout layout = Engine::computePixelPerfectView(pixelRequest, width, height,
                                                                                     Engine::getPixelPerfectForcedScale());
@@ -5673,8 +5674,8 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
     const int editCanvasWidth = Engine::getPreferredCanvasWidth();
     const int editCanvasHeight = Engine::getPreferredCanvasHeight();
     const Scaling editScaling = Engine::getScalingMode();
-    Engine::setCanvasSize(project.getCanvasWidth(), project.getCanvasHeight());
-    Engine::setScalingMode(project.getScalingMode());
+    Engine::setCanvasSize(project.settings().getCanvasWidth(), project.settings().getCanvasHeight());
+    Engine::setScalingMode(project.settings().getScalingMode());
 
     Platform::setSizes(width, height);
     Engine::systemViewChanged();
@@ -6699,7 +6700,7 @@ void editor::App::registerAlert(std::string title, std::string message, std::str
 void editor::App::registerOutsideAssetsAlert(const std::string& path) {
     registerAlert(
         "File outside the assets directory",
-        "Only files inside \"" + project.getAssetsDir().generic_string() + "\" can be used.\n"
+        "Only files inside \"" + project.settings().getAssetsDir().generic_string() + "\" can be used.\n"
         "Move or copy it there and drop it again.",
         project.normalizeToProjectRelative(path).generic_string());
 }

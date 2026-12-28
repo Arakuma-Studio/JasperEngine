@@ -35,6 +35,7 @@
 #include <algorithm>
 #include "util/FileUtils.h"
 #include "ShippingTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <cstdlib>
 #include <iterator>
@@ -128,7 +129,7 @@ void ExportWindow::open(Project* project) {
         m_platformProjectPath = project->getProjectPath();
     }
     if (!m_platformInitialized) {
-        m_platform = listPlatformOf(project->defaultBuildPlatform());
+        m_platform = listPlatformOf(project->settings().defaultBuildPlatform());
         m_buildPlayer = true;
     }
     selectPlatform(m_platform, m_buildPlayer);
@@ -275,7 +276,7 @@ void ExportWindow::loadSettingsFromProject() {
     refreshShaderSelection();
 
     if (m_mode == ExportMode::SourceCode) {
-        const SourceCodeExportSettings& settings = m_project->getSourceCodeExportSettings();
+        const SourceCodeExportSettings& settings = m_project->settings().getSourceCodeExportSettings();
         populateBackendList();
         m_sourceBackendsConfigured = settings.graphicBackendsConfigured;
         if (!settings.graphicBackendsConfigured) {
@@ -297,7 +298,7 @@ void ExportWindow::loadSettingsFromProject() {
             }
         }
     } else if (m_mode == ExportMode::Desktop) {
-        const DesktopExportSettings& settings = m_project->getDesktopExportSettings();
+        const DesktopExportSettings& settings = m_project->settings().getDesktopExportSettings();
         m_graphicBackendIndex = 0;
         m_desktopBackendConfigured = settings.graphicBackendConfigured;
         if (settings.graphicBackendConfigured) {
@@ -312,7 +313,7 @@ void ExportWindow::loadSettingsFromProject() {
         m_emsdkOverride = AppSettings::getEmsdkPath();
     } else if (m_mode == ExportMode::Player && shipPlatform() == hostBuildPlatform()) {
         // this computer's player remembers its graphics API as the Desktop build did
-        const DesktopExportSettings& settings = m_project->getDesktopExportSettings();
+        const DesktopExportSettings& settings = m_project->settings().getDesktopExportSettings();
         if (settings.graphicBackendConfigured) {
             const std::string wanted = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
             const std::vector<std::string> backends = jasperengine::editor::platformBackends(shipPlatform());
@@ -359,21 +360,21 @@ bool ExportWindow::saveCurrentSettingsToProject(bool saveProjectFile) {
 
     bool changed = false;
     if (m_mode == ExportMode::SourceCode && m_sourceBackendsConfigured) {
-        auto& settings = m_project->getSourceCodeExportSettings();
+        auto& settings = m_project->settings().getSourceCodeExportSettings();
         std::set<ShaderBackend> backends;
         for (const auto& entry : m_backendEntries) if (entry.selected) backends.insert(entry.backend);
         changed = !settings.graphicBackendsConfigured || settings.graphicBackends != backends;
         settings.graphicBackends = backends;
         settings.graphicBackendsConfigured = true;
     } else if (m_mode == ExportMode::Desktop && m_desktopBackendConfigured) {
-        auto& settings = m_project->getDesktopExportSettings();
+        auto& settings = m_project->settings().getDesktopExportSettings();
         const auto backend = desktopGraphicBackends[m_graphicBackendIndex];
         changed = !settings.graphicBackendConfigured || settings.graphicBackend != backend;
         settings.graphicBackend = backend;
         settings.graphicBackendConfigured = true;
     } else if (m_mode == ExportMode::Player && shipPlatform() == hostBuildPlatform() &&
                m_playerBackendIndex.count(static_cast<int>(m_platform))) {
-        auto& settings = m_project->getDesktopExportSettings();
+        auto& settings = m_project->settings().getDesktopExportSettings();
         const ShaderBackend backend = shaderBackendOf(shipPlatform(), playerBackend());
         changed = !settings.graphicBackendConfigured || settings.graphicBackend != backend;
         settings.graphicBackend = backend;
@@ -755,8 +756,8 @@ void ExportWindow::drawPlatformList() {
         bool target = true;
         if (isPlatform) {
             const ShipPlatform ship = shipPlatformOf(platform);
-            const uint8_t targets = m_project->getTargetPlatforms();
-            const uint8_t bit = Project::targetPlatformBit(ship);
+            const uint8_t targets = m_project->settings().getTargetPlatforms();
+            const uint8_t bit = ProjectSettings::targetPlatformBit(ship);
             target = (targets & bit) != 0;
             const ImVec2 after = ImGui::GetCursorScreenPos();
             ImGui::SetCursorScreenPos(ImVec2(rowPos.x + Theme::dpi(4.0f), rowPos.y + (rowHeight - ImGui::GetFrameHeight()) * 0.5f));
@@ -809,12 +810,12 @@ void ExportWindow::drawPlatformStatus(BuildPlatform platform, const ImVec2& rowP
             config.platform = shipPlatformOf(each);
             config.graphicBackend = jasperengine::editor::platformBackends(config.platform).front();
             std::string ignored;
-            m_platformRuntimes[each] = PlayerRuntimes::find(Exporter::playerIdFor(config, m_project->isDevelopmentBuild()), {}, false, ignored).has_value();
+            m_platformRuntimes[each] = PlayerRuntimes::find(Exporter::playerIdFor(config, m_project->settings().isDevelopmentBuild()), {}, false, ignored).has_value();
         }
     }
     const auto found = m_platformRuntimes.find(platform);
     // a build from source needs no player
-    if (found == m_platformRuntimes.end() || m_project->getBuildMethod() == "compile") return;
+    if (found == m_platformRuntimes.end() || m_project->settings().getBuildMethod() == "compile") return;
     const char* icon = found->second ? ICON_FA_CIRCLE_CHECK : ICON_FA_DOWNLOAD;
     const ImVec2 size = ImGui::CalcTextSize(icon);
     const ImVec2 at(rowPos.x + ImGui::GetContentRegionAvail().x - size.x - Theme::dpi(6.0f), rowPos.y + (rowHeight - size.y) * 0.5f);
@@ -847,19 +848,19 @@ void ExportWindow::drawBuildTypeRow() {
 // Unity's Development Build: a Release game that keeps the profiler (and its --profile options)
 void ExportWindow::drawDevelopmentBuildRow() {
     exportBeginSettingsRow("Development Build");
-    bool development = m_project->isDevelopmentBuild();
+    bool development = m_project->settings().isDevelopmentBuild();
     if (EditorModal::checkbox("##DevelopmentBuild", "development_build", &development)) {
-        m_project->setDevelopmentBuild(development);
+        m_project->settings().setDevelopmentBuild(development);
         m_projectSettingsDirty = true;
         m_patchStateDirty = true;
     }
     ImGui::SetItemTooltip("Keeps the profiler in a Release build: --profile and --profile-capture=<file> record it (docs/profiling.md). Debug builds always have it.");
     // Include Tests (project-test-runner R40): under Development Build, greyed without it
     exportBeginSettingsRow("Include Tests");
-    bool includeTests = m_project->isIncludeTests();
+    bool includeTests = m_project->settings().isIncludeTests();
     ImGui::BeginDisabled(!development);
     if (ImGui::Checkbox("##IncludeTests", &includeTests)) {
-        m_project->setIncludeTests(includeTests);
+        m_project->settings().setIncludeTests(includeTests);
         m_projectSettingsDirty = true;
     }
     ImGui::EndDisabled();
@@ -1154,14 +1155,14 @@ void ExportWindow::drawBackendSection() {
 }
 
 void ExportWindow::drawTargetPlatformNotice() {
-    if (m_platform == BuildPlatform::Custom || m_project->isTargetPlatform(shipPlatform())) return;
+    if (m_platform == BuildPlatform::Custom || m_project->settings().isTargetPlatform(shipPlatform())) return;
     ImGui::AlignTextToFramePadding();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::Text("%s %s is not a target platform of this game.", ICON_FA_CIRCLE_INFO, platformName(m_platform));
     ImGui::PopStyleColor();
     settingsui::sameLineForButton("Add to Target Platforms");
     if (ImGui::Button("Add to Target Platforms")) {
-        setTargetPlatformsUndoable(m_project, (uint8_t)(m_project->getTargetPlatforms() | Project::targetPlatformBit(shipPlatform())));
+        setTargetPlatformsUndoable(m_project, (uint8_t)(m_project->settings().getTargetPlatforms() | ProjectSettings::targetPlatformBit(shipPlatform())));
     }
     UIProbe::item("build_settings.add_target");
     ImGui::SetItemTooltip("Adds it to Project Settings > Player > Target Platforms (undoable). It builds either way.");
@@ -1374,7 +1375,7 @@ void ExportWindow::drawTextureSection() {
         default: platforms = {"windows", "linux", "macos", "ios", "android", "web"}; break;
     }
     const std::vector<TextureFamily> families =
-        TextureCookQueue::familiesForExport(platforms, m_project->getTextureSettings().androidEtc2Fallback);
+        TextureCookQueue::familiesForExport(platforms, m_project->settings().getTextureSettings().androidEtc2Fallback);
     TextureCookQueue& cooks = TextureCookQueue::get();
     if (cooks.getProject() != m_project) {
         textfit::wrappedDisabled("Texture cooks start once the project is open.");
@@ -1504,7 +1505,7 @@ void ExportWindow::drawBuildTab() {
     // the reason Build is greyed out over them
     const float footerWidth = textButtonWidth("Player Settings...") + ImGui::GetFrameHeight() + ImGui::CalcTextSize("Allow Missing Assets").x +
                               // (a Development Build may offer Patch And Run too)
-                              Theme::dpi(120.0f) * (m_project->isDevelopmentBuild() || m_profiles.hasSelection() ? 3.0f : 2.0f) + style.ItemSpacing.x * 6.0f;
+                              Theme::dpi(120.0f) * (m_project->settings().isDevelopmentBuild() || m_profiles.hasSelection() ? 3.0f : 2.0f) + style.ItemSpacing.x * 6.0f;
     const bool oneFooterLine = ImGui::GetContentRegionAvail().x >= footerWidth;
     const float footerHeight = responsive::dialogFooterHeight(oneFooterLine ? 1 : 2) + ImGui::GetTextLineHeightWithSpacing();
     const ImVec2 room(ImGui::GetContentRegionAvail().x, std::max(1.0f, ImGui::GetContentRegionAvail().y - footerHeight));
@@ -1633,7 +1634,7 @@ void ExportWindow::drawBuildTab() {
     }
     // Patch And Run: Development Builds for Android and the iOS Simulator
     const ShipPlatform runTarget = runPlatform();
-    bool development = m_project->isDevelopmentBuild();
+    bool development = m_project->settings().isDevelopmentBuild();
     if (m_profiles.hasSelection()) {
         const BuildProfileEntry* profile = buildprofiles::find(buildprofiles::view(m_project->getProjectPath()).entries, m_profiles.selectedName());
         if (profile && profile->readable && profile->profile.development) development = *profile->profile.development;
@@ -1757,7 +1758,7 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
             return;
         }
         if (exportConfig.graphicBackend.empty()) exportConfig.graphicBackend = jasperengine::editor::platformBackends(exportConfig.platform).front();
-        parseAndroidFormat(m_project->getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
+        parseAndroidFormat(m_project->settings().getAndroidProjectSettings().packageFormat, exportConfig.androidFormat);
         const LocalBuildSettings build = AppSettings::getBuildSettings(m_project->getProjectPath() / "project.yaml");
         exportConfig.cmakeCCompiler = build.cCompiler;
         exportConfig.cmakeCxxCompiler = build.cxxCompiler;
@@ -1789,7 +1790,7 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
 
     if (m_mode == ExportMode::Player) {
         // an Android release build with a keystore asks its passwords first (never saved)
-        const AndroidProjectSettings& android = m_project->getAndroidProjectSettings();
+        const AndroidProjectSettings& android = m_project->settings().getAndroidProjectSettings();
         if (shipPlatform() == ShipPlatform::Android && !android.keystorePath.empty() && !m_askKeystorePasswords &&
             m_keystorePassword[0] == '\0' && !std::getenv("JASPER_ANDROID_KS_PASS")) {
             m_askKeystorePasswords = true;
@@ -1815,7 +1816,7 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
         exportConfig.emsdkPath = m_emsdkOverride;
     } else if (m_mode == ExportMode::SourceCode) {
         exportConfig.targetDir = m_targetDir;
-        exportConfig.packNativeResources = m_project->shouldPackNativeResources();
+        exportConfig.packNativeResources = m_project->settings().shouldPackNativeResources();
         if (m_platform == BuildPlatform::Custom) {
             for (const auto& entry : m_backendEntries) {
                 if (entry.selected) {
@@ -1846,7 +1847,7 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
             exportConfig.cmakeCxxCompiler = build.cxxCompiler;
             exportConfig.cmakeGenerator = build.generator;
             exportConfig.buildJobs = static_cast<unsigned int>(m_desktopBuildJobs);
-            exportConfig.packNativeResources = m_project->shouldPackNativeResources();
+            exportConfig.packNativeResources = m_project->settings().shouldPackNativeResources();
         } else {
             exportConfig.emsdkPath = m_emsdkOverride;
         }

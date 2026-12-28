@@ -14,6 +14,7 @@
 #include "command/type/DrawSubmissionSettingsCmd.h"
 
 #include "TempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -38,10 +39,10 @@ TEST(StreamProjectDrawSubmission, MissingKeysGiveTheDefaults) {
     Project project;
     DrawSubmissionSettings changed;
     changed.gpuInstancing = false;
-    project.setDrawSubmissionSettings(changed);
+    project.settings().setDrawSubmissionSettings(changed);
     // a project.yaml from before S55
     Stream::decodeProject(&project, YAML::Load("vsync: true\ngraphics:\n  shadowTier:\n    web: low\n"), Workspace());
-    EXPECT_TRUE(project.getDrawSubmissionSettings() == DrawSubmissionSettings());
+    EXPECT_TRUE(project.settings().getDrawSubmissionSettings() == DrawSubmissionSettings());
     EXPECT_TRUE(Engine::isGpuInstancingEnabled());
     // the default writes nothing
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
@@ -53,27 +54,27 @@ TEST(StreamProjectDrawSubmission, RoundTrips) {
     Project project;
     DrawSubmissionSettings settings;
     settings.gpuInstancing = false;
-    project.setDrawSubmissionSettings(settings);
+    project.settings().setDrawSubmissionSettings(settings);
     EXPECT_FALSE(Engine::isGpuInstancingEnabled());
     const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
     EXPECT_FALSE(encoded["graphics"]["gpuInstancing"].as<bool>());
     Project loaded;
     Stream::decodeProject(&loaded, encoded, Workspace());
-    EXPECT_TRUE(loaded.getDrawSubmissionSettings() == settings);
+    EXPECT_TRUE(loaded.settings().getDrawSubmissionSettings() == settings);
 }
 
 TEST(StreamProjectDrawSubmission, CommandIsUndoable) {
     RestoreEngine restore;
     Project project;
-    const DrawSubmissionSettings before = project.getDrawSubmissionSettings();
+    const DrawSubmissionSettings before = project.settings().getDrawSubmissionSettings();
     DrawSubmissionSettings after;
     after.gpuInstancing = false;
     DrawSubmissionSettingsCmd command(&project, after);
     ASSERT_TRUE(command.execute());
-    EXPECT_TRUE(project.getDrawSubmissionSettings() == after);
+    EXPECT_TRUE(project.settings().getDrawSubmissionSettings() == after);
     EXPECT_FALSE(Engine::isGpuInstancingEnabled());
     command.undo();
-    EXPECT_TRUE(project.getDrawSubmissionSettings() == before);
+    EXPECT_TRUE(project.settings().getDrawSubmissionSettings() == before);
     EXPECT_TRUE(Engine::isGpuInstancingEnabled());
 }
 

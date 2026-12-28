@@ -17,6 +17,7 @@
 
 #include "json.hpp"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <map>
 #include <set>
@@ -171,7 +172,7 @@ std::string dialogues::settingsFileText(const DialogueSettings& settings) {
 
 void dialogues::preparePlay(Project* project) {
     dlg::Variables::reset();
-    dlg::Variables::setProjectDefaults(projectDefaults(project->getDialogueSettings()));
+    dlg::Variables::setProjectDefaults(projectDefaults(project->settings().getDialogueSettings()));
     dlg::Programs::clear();
 }
 
@@ -216,7 +217,7 @@ void dialogues::prepareNew(Project* project, const fs::path& file, graph::Graph&
         g.metadata["namespace"] = ns;
     }
     if (!g.metadata.contains("source_language")) {
-        g.metadata["source_language"] = project ? project->getLocalizationSettings().effectiveDefault() : std::string("en");
+        g.metadata["source_language"] = project ? project->settings().getLocalizationSettings().effectiveDefault() : std::string("en");
     }
     if (!starter || !g.nodes.empty()) return;
     graph::apply(g, graph::opFromJson({{"op", "addNode"}, {"node", {{"type", "entry"}, {"position", {0.0, 0.0}}, {"params", {{"name", "start"}}}}}}));
@@ -226,7 +227,7 @@ void dialogues::prepareNew(Project* project, const fs::path& file, graph::Graph&
 
 std::shared_ptr<const dlg::LintContext> dialogues::lintContext(Project* project) {
     auto context = std::make_shared<dlg::LintContext>();
-    const DialogueSettings& settings = project->getDialogueSettings();
+    const DialogueSettings& settings = project->settings().getDialogueSettings();
     for (const DialogueSettings::Prefix& prefix : settings.actionPrefixes) context->actionPrefixes.insert(prefix.name);
     for (const DialogueSettings::Prefix& prefix : settings.conditionPrefixes) context->conditionPrefixes.insert(prefix.name);
     for (const DialogueSettings::Variable& variable : settings.variables) context->variables.insert(variable.name);

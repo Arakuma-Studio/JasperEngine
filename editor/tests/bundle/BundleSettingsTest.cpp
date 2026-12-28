@@ -20,6 +20,7 @@
 #include "settings/SettingsRegistry.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectSettings.h"
 
 #include <fstream>
 #include <memory>
@@ -47,10 +48,10 @@ namespace {
     }
 
     void setEvery(Project& project) {
-        project.setProtectContent(true);
-        project.setStripLuaLineNumbers(true);
-        project.setBundleApplyUpdates("when_mounted");
-        project.getAndroidProjectSettings().allowedSigningCertificates = {kDigest};
+        project.settings().setProtectContent(true);
+        project.settings().setStripLuaLineNumbers(true);
+        project.settings().setBundleApplyUpdates("when_mounted");
+        project.settings().getAndroidProjectSettings().allowedSigningCertificates = {kDigest};
     }
 
     mcp::Json settingValue(Project& project, const std::string& key) {
@@ -81,18 +82,18 @@ TEST(BundleSettings, DefaultsLeaveTheProjectFileAsItWas) {
     const std::string before = encoded(project);
     for (const char* key : {"protectContent", "stripLuaLineNumbers", "bundles", "applyUpdates", "allowedSigningCertificates"})
         EXPECT_EQ(before.find(key), std::string::npos) << key << " is written at its default:\n" << before;
-    EXPECT_FALSE(project.isProtectContent());
-    EXPECT_FALSE(project.isStripLuaLineNumbers());
-    EXPECT_EQ(project.getBundleApplyUpdates(), "next_start");
-    EXPECT_TRUE(project.getAndroidProjectSettings().allowedSigningCertificates.empty());
+    EXPECT_FALSE(project.settings().isProtectContent());
+    EXPECT_FALSE(project.settings().isStripLuaLineNumbers());
+    EXPECT_EQ(project.settings().getBundleApplyUpdates(), "next_start");
+    EXPECT_TRUE(project.settings().getAndroidProjectSettings().allowedSigningCertificates.empty());
 
     // set and back to the defaults: the same bytes
     setEvery(project);
     EXPECT_NE(encoded(project), before);
-    project.setProtectContent(false);
-    project.setStripLuaLineNumbers(false);
-    project.setBundleApplyUpdates("next_start");
-    project.getAndroidProjectSettings().allowedSigningCertificates.clear();
+    project.settings().setProtectContent(false);
+    project.settings().setStripLuaLineNumbers(false);
+    project.settings().setBundleApplyUpdates("next_start");
+    project.settings().getAndroidProjectSettings().allowedSigningCertificates.clear();
     EXPECT_EQ(encoded(project), before);
     editor::test::closeProject(project);
 }
@@ -108,10 +109,10 @@ TEST(BundleSettings, RoundTripThroughProjectYaml) {
     EXPECT_EQ(node["android"]["allowedSigningCertificates"][0].as<std::string>(), kDigest);
 
     const std::shared_ptr<Project> read = Project::makeSettingsSnapshot(project);
-    EXPECT_TRUE(read->isProtectContent());
-    EXPECT_TRUE(read->isStripLuaLineNumbers());
-    EXPECT_EQ(read->getBundleApplyUpdates(), "when_mounted");
-    EXPECT_EQ(read->getAndroidProjectSettings().allowedSigningCertificates, std::vector<std::string>{kDigest});
+    EXPECT_TRUE(read->settings().isProtectContent());
+    EXPECT_TRUE(read->settings().isStripLuaLineNumbers());
+    EXPECT_EQ(read->settings().getBundleApplyUpdates(), "when_mounted");
+    EXPECT_EQ(read->settings().getAndroidProjectSettings().allowedSigningCertificates, std::vector<std::string>{kDigest});
     editor::test::closeProject(project);
 }
 
@@ -139,16 +140,16 @@ TEST(BundleSettings, SettingsKeysValidateAndUndo) {
     EXPECT_FALSE(setSetting(project, "player.bundles.apply_updates", "sometimes", error));
     EXPECT_NE(error.find("when_mounted"), std::string::npos) << error;
     EXPECT_TRUE(setSetting(project, "android.allowed_signing_certificates", mcp::Json::array({kDigest}), error)) << error;
-    EXPECT_EQ(project.getAndroidProjectSettings().allowedSigningCertificates, std::vector<std::string>{kDigest});
+    EXPECT_EQ(project.settings().getAndroidProjectSettings().allowedSigningCertificates, std::vector<std::string>{kDigest});
 
     CommandHistory* history = project.getProjectCommandHistory();
     ASSERT_TRUE(history->addCommand(new ProjectSettingsValuesCmd(&project, {{"player.protect_content", true}, {"player.bundles.apply_updates", "when_mounted"}},
                                                                  "Turn On Protect Content")));
-    EXPECT_TRUE(project.isProtectContent());
-    EXPECT_EQ(project.getBundleApplyUpdates(), "when_mounted");
+    EXPECT_TRUE(project.settings().isProtectContent());
+    EXPECT_EQ(project.settings().getBundleApplyUpdates(), "when_mounted");
     ASSERT_TRUE(history->undo());
-    EXPECT_FALSE(project.isProtectContent());
-    EXPECT_EQ(project.getBundleApplyUpdates(), "next_start");
+    EXPECT_FALSE(project.settings().isProtectContent());
+    EXPECT_EQ(project.settings().getBundleApplyUpdates(), "next_start");
     editor::test::closeProject(project);
 }
 
@@ -157,8 +158,8 @@ TEST(BundleSettings, ABuildReadsThemFromItsSnapshot) {
     jasperengine::test::TestTempDir dir("bundle-settings-snapshot");
     Project project;
     openProject(dir, project);
-    project.setStripLuaLineNumbers(true);
-    project.getAndroidProjectSettings().allowedSigningCertificates = {kDigest};
+    project.settings().setStripLuaLineNumbers(true);
+    project.settings().getAndroidProjectSettings().allowedSigningCertificates = {kDigest};
 
     BuildProfile profile;
     profile.name = "Release";
@@ -168,10 +169,10 @@ TEST(BundleSettings, ABuildReadsThemFromItsSnapshot) {
     std::string error;
     const std::shared_ptr<Project> snapshot = resolveBuildSettings(project, &profile, warnings, error);
     ASSERT_TRUE(snapshot) << error;
-    EXPECT_TRUE(snapshot->isProtectContent());
-    EXPECT_FALSE(project.isProtectContent()) << "the open project never changes";
-    EXPECT_TRUE(snapshot->isStripLuaLineNumbers());
-    EXPECT_EQ(snapshot->getAndroidProjectSettings().allowedSigningCertificates, std::vector<std::string>{kDigest});
+    EXPECT_TRUE(snapshot->settings().isProtectContent());
+    EXPECT_FALSE(project.settings().isProtectContent()) << "the open project never changes";
+    EXPECT_TRUE(snapshot->settings().isStripLuaLineNumbers());
+    EXPECT_EQ(snapshot->settings().getAndroidProjectSettings().allowedSigningCertificates, std::vector<std::string>{kDigest});
     editor::test::closeProject(project);
 }
 
@@ -188,7 +189,7 @@ TEST(BundleSettings, GameConfigCarriesApplyUpdates) {
     const nlohmann::json plainJson = plain.toJson();
     EXPECT_FALSE(plainJson.contains("bundles")) << plainJson.dump();
 
-    project.setBundleApplyUpdates("when_mounted");
+    project.settings().setBundleApplyUpdates("when_mounted");
     const nlohmann::json json = editor::cook::makeGameConfig(project, target).toJson();
     ASSERT_TRUE(json.contains("bundles")) << json.dump();
     EXPECT_EQ(json["bundles"]["applyUpdates"], "when_mounted");

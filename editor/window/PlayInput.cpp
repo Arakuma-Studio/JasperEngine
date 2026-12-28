@@ -12,6 +12,7 @@
 #include "window/StatusBar.h"
 
 #include "imgui_internal.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 
@@ -132,7 +133,7 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
             mousePos = ImVec2(x, y);
         }
 
-        if (project->isSimulateTouch()) {
+        if (project->settings().isSimulateTouch()) {
             // the left button is one finger, which never hovers. Released with Alt held, finger 0
             // stays down where it is (pinned) and the next press is finger 1: one mouse holds a
             // stick and looks around. Releasing Alt lifts the pinned finger.
@@ -380,7 +381,7 @@ void editor::PlayInput::releaseMouseButtons(int mods){
     const float x = std::clamp(mousePos.x, view.getX(), view.getX() + std::max(0.0f, view.getWidth()));
     const float y = std::clamp(mousePos.y, view.getY(), view.getY() + std::max(0.0f, view.getHeight()));
     for (int button : pressedMouseButtons){
-        if (project->isSimulateTouch()) {
+        if (project->settings().isSimulateTouch()) {
             Engine::systemTouchEnd(touchFinger, x, y);
         } else {
             Engine::systemMouseUp(button, x, y, mods);

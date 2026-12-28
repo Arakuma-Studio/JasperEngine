@@ -32,6 +32,7 @@
 #include "util/Util.h"
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -780,7 +781,7 @@ TJson editor::titleArtLanguagesTable(Project* project, const fs::path& document,
     // the project default when the document has it, else the source (R24)
     std::string defaultLanguage = source;
     if (project) {
-        const std::string projectDefault = project->getLocalizationSettings().effectiveDefault();
+        const std::string projectDefault = project->settings().getLocalizationSettings().effectiveDefault();
         const std::string found = TitleArtLanguage::match(projectDefault, titleart::titleLanguageCodes(doc.root));
         if (!found.empty() && TitleArtLanguage::canonicalize(found) == TitleArtLanguage::canonicalize(projectDefault)) defaultLanguage = found;
     }
@@ -802,12 +803,12 @@ TitleArtAutoBake& TitleArtAutoBake::get() {
 }
 
 void TitleArtAutoBake::documentChanged(Project* project, const fs::path& document) {
-    if (!project || !project->getTitleArtSettings().autoBake) return;
+    if (!project || !project->settings().getTitleArtSettings().autoBake) return;
     pending[document.lexically_normal().string()] = Clock::now() + std::chrono::milliseconds(DEBOUNCE_MS);
 }
 
 void TitleArtAutoBake::assetChanged(Project* project, const fs::path& asset) {
-    if (!project || !project->getTitleArtSettings().autoBake) return;
+    if (!project || !project->settings().getTitleArtSettings().autoBake) return;
     const std::string relative = project->normalizeToProjectRelative(asset).generic_string();
     const AssetDatabase::Resolution resolution = project->getAssetDatabase().lookupPath(relative);
     const std::vector<DepEdge> edges =
@@ -869,7 +870,7 @@ void TitleArtAutoBake::tick(Project* project) {
         if (it->second > now) continue;
         const fs::path document(it->first);
         pending.erase(it);
-        if (!project->getTitleArtSettings().autoBake) return;
+        if (!project->settings().getTitleArtSettings().autoBake) return;
         titleart::TitleArtDoc doc;
         std::string code, error;
         std::error_code ec;

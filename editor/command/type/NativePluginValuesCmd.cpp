@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 #include "NativePluginValuesCmd.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
 editor::NativePluginValuesCmd::NativePluginValuesCmd(Project* project, const Values& after)
-    : project(project), before(project->getNativePluginValues()), after(after) {
+    : project(project), before(project->settings().getNativePluginValues()), after(after) {
 }
 
 bool editor::NativePluginValuesCmd::apply(const Values& values){
-    project->setNativePluginValues(values);
+    project->settings().setNativePluginValues(values);
     if (project->getProjectPath().empty())
         return true;
     return project->saveProjectFile();

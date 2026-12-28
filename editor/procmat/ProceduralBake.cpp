@@ -23,6 +23,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -899,7 +900,7 @@ qa::Json jasperengine::editor::procmat::graphCheckReport(Project* project, const
     // the graph's own height output is what a shader of its bake would sample
     if (!materialOutputRoots(graph).empty()) material.heightReader = bakedHeightReader(project, path);
     CheckRequest request;
-    request.qa = project->getProcMatQaSettings();
+    request.qa = project->settings().getProcMatQaSettings();
     request.only = only;
     request.rounds = checkRounds().previous(path);
     qa::Json report = ProceduralChecks::report(material, request);

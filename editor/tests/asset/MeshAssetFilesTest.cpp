@@ -25,6 +25,7 @@
 #include "reload/handlers/ReloadHandlers.h"
 #include "subsystem/MeshSystem.h"
 #include "asset/AssetIndex.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -304,7 +305,7 @@ TEST_F(MeshAssetSaveTest, AssetStrippingShipsTheMeshesTheScenesShow) {
     project->getAssetIndex().waitUntilReady();
     AssetStrippingSettings settings;
     settings.mode = AssetStrippingMode::ReferencedOnly;
-    project->setAssetStripping(settings);
+    project->settings().setAssetStripping(settings);
     const AssetStrippingPlan plan = AssetStrippingPlan::make(*project);
     EXPECT_EQ(plan.leftOutReason("assets/Meshes/Main Scene/Ball.mesh"), "") << "the build scene shows it";
     EXPECT_EQ(plan.leftOutReason("assets/meshes/stray.mesh"), "unreferenced");

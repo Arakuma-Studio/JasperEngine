@@ -16,6 +16,7 @@
 #include "platform/AndroidTools.h"
 #include "publish/PayloadValidator.h"
 #include "util/FileUtils.h"
+#include "project/ProjectSettings.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -27,7 +28,7 @@ using namespace jasperengine::editor;
 bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     namespace at = platform::androidtemplate;
     setProgressRaw("Preparing the Android template...", 0.87f);
-    const AndroidProjectSettings& own = settings->getAndroidProjectSettings();
+    const AndroidProjectSettings& own = settings->settings().getAndroidProjectSettings();
     const fs::path engineDir = FileUtils::getEngineDir();
     // R7's inputs, and R1's tools (runAndroidCompile checked them, Gradle among them)
     std::string error;
@@ -59,7 +60,7 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     request.build.tools = tools;
     request.root = at::cacheRoot(project->getProjectInternalPath());
     request.rebuild = config.rebuildAndroidTemplate;
-    const PresentationSettings presentation = settings->getPresentationSettings();
+    const PresentationSettings presentation = settings->settings().getPresentationSettings();
     const std::string label = at::movedSettingValue(*settings, at::SETTING_LABEL);
     request.movedValue = [this](const std::string& setting) { return at::movedSettingValue(*settings, setting); };
     request.build.label = label;
@@ -102,8 +103,8 @@ bool Exporter::repackAndroidTemplate(const BuildMethodChoice& choice) {
     package.presentation = presentation;
     package.label = label;
     package.applicationId = inputs.applicationId;
-    package.versionCode = std::max(1u, settings->getApplicationVersionCode(own.versionCode));
-    package.versionName = settings->getApplicationVersion(own.versionName);
+    package.versionCode = std::max(1u, settings->settings().getApplicationVersionCode(own.versionCode));
+    package.versionName = settings->settings().getApplicationVersion(own.versionName);
     if (package.versionName.empty()) package.versionName = "1.0";
     package.astc = inputs.astc;
     package.contentDir = contentDir;

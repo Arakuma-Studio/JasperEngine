@@ -4,20 +4,21 @@
 #include "TransitionSettingsCmd.h"
 
 #include "Project.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
 editor::TransitionSettingsCmd::TransitionSettingsCmd(Project* project, const jasperengine::pixelart::TransitionDefaults& newSettings):
-    project(project), oldSettings(project->getTransitionDefaults()), newSettings(newSettings){
+    project(project), oldSettings(project->settings().getTransitionDefaults()), newSettings(newSettings){
 }
 
 bool editor::TransitionSettingsCmd::execute(){
-    project->setTransitionDefaults(newSettings);
+    project->settings().setTransitionDefaults(newSettings);
     project->saveProjectFile();
     return true;
 }
 
 void editor::TransitionSettingsCmd::undo(){
-    project->setTransitionDefaults(oldSettings);
+    project->settings().setTransitionDefaults(oldSettings);
     project->saveProjectFile();
 }

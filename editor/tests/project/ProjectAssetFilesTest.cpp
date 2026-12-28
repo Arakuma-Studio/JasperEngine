@@ -41,6 +41,7 @@
 #include "json.hpp"
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -147,10 +148,10 @@ TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
     std::ofstream(assets / "exr" / "list.json") << "{\"image\": \"exr/data.exr\"}";
     std::ofstream(assets / "exr" / "page.html") << "<html><body><script type=\"text/lua\">local p = Texture(\"exr/page.exr\")</script></body></html>";
     std::ofstream(assets / "exr" / "Editor" / "tool.lua") << "---@menu Tools/Exr\nlocal t = Texture(\"exr/tool.exr\")\n";
-    const AssetStrippingSettings stripping = h.project->getAssetStripping();
+    const AssetStrippingSettings stripping = h.project->settings().getAssetStripping();
     AssetStrippingSettings keep = stripping;
     keep.alwaysInclude = {"assets/exr/KEPT.EXR"};
-    h.project->setAssetStripping(keep);
+    h.project->settings().setAssetStripping(keep);
     h.project->refreshAssetDatabase(true);
     h.project->getAssetIndex().waitUntilReady();
     std::map<std::string, TextureCookInputs> all, inputs;
@@ -167,7 +168,7 @@ TEST(ProjectTextureSources, CooksTheExrFilesThatAreUsed) {
     EXPECT_TRUE(result.ok) << result.error;
     const std::string index = projectAssetFilesReadBytes(out / CookedTextures::kCookedDir / textureFamilyName(TextureFamily::Mobile) / "index.json");
     EXPECT_NE(index.find("exr/shown.exr"), std::string::npos) << index;
-    h.project->setAssetStripping(stripping);
+    h.project->settings().setAssetStripping(stripping);
     fs::remove_all(assets / "exr");
     h.project->refreshAssetDatabase(true);
     h.project->getAssetIndex().waitUntilReady();

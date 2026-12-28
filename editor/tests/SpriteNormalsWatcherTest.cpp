@@ -40,6 +40,7 @@
 #include "util/FileUtils.h"
 #include "window/SpriteNormalsWindowSettings.h"
 #include "command/CommandHistory.h"
+#include "project/ProjectSettings.h"
 
 namespace SpriteNormalsWatcherTest_cpp {
 
@@ -170,7 +171,7 @@ TEST(SpriteNormalsWatcher, IndexStaleMissingAndHashing) {
     spriteNormalsWatcherWritePng(dir + "/plain.png", spriteNormalsWatcherDisk(16, 40));
     generate(dir + "/hero.png");
     age(dir + "/hero.png", 10);
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     const fs::path map = spriteNormalsWatcherRoot() / dir / "hero_normal.png";
     const fs::path source = spriteNormalsWatcherRoot() / dir / "hero.png";
@@ -216,7 +217,7 @@ TEST(SpriteNormalsWatcher, FileSyncAsksTheWatcherFirst) {
     generate(dir + "/hero.png");
     fs::create_directories(spriteNormalsWatcherRoot() / dir / "lit");
     fs::rename(spriteNormalsWatcherRoot() / dir / "hero_normal.png", spriteNormalsWatcherRoot() / dir / "lit" / "hero_n.png");
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 120));
     const fs::path source = spriteNormalsWatcherRoot() / dir / "hero.png";
 
@@ -253,7 +254,7 @@ TEST(SpriteNormalsWatcher, AutoRegenerateOffWritesNothing) {
     const std::string dir = fresh("off");
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
     generate(dir + "/hero.png");
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     const std::string before = spriteNormalsWatcherReadAll(spriteNormalsWatcherRoot() / dir / "hero_normal.png");
@@ -271,7 +272,7 @@ TEST(SpriteNormalsWatcher, AutoRegenerateRewritesWithoutUndo) {
     const std::string dir = fresh("on");
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
     generate(dir + "/hero.png");
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = true;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = true;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     const fs::path map = spriteNormalsWatcherRoot() / dir / "hero_normal.png";
@@ -291,7 +292,7 @@ TEST(SpriteNormalsWatcher, AutoRegenerateRewritesWithoutUndo) {
     // the next scan sees it fresh
     WatcherAccess::scan(watcher);
     EXPECT_FALSE(watcher.isStale(map));
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
 }
 
 TEST(SpriteNormalsWatcher, RegenerationNeverWritesThroughALinkOutOfTheAssets) {
@@ -299,7 +300,7 @@ TEST(SpriteNormalsWatcher, RegenerationNeverWritesThroughALinkOutOfTheAssets) {
     const std::string dir = fresh("linked");
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
     generate(dir + "/hero.png");
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = true;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = true;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     const fs::path map = spriteNormalsWatcherRoot() / dir / "hero_normal.png";
@@ -322,14 +323,14 @@ TEST(SpriteNormalsWatcher, RegenerationNeverWritesThroughALinkOutOfTheAssets) {
     EXPECT_NE(WatcherAccess::lastLog(watcher).find("symbolic link"), std::string::npos) << WatcherAccess::lastLog(watcher);
     fs::remove(map);
     fs::remove_all(outside);
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
 }
 
 TEST(SpriteNormalsWatcher, PausedWhileAScenePlays) {
     const std::string dir = fresh("play");
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
     generate(dir + "/hero.png");
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = true;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = true;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 200));
@@ -347,14 +348,14 @@ TEST(SpriteNormalsWatcher, PausedWhileAScenePlays) {
     EXPECT_NE(WatcherAccess::regeneration(watcher), nullptr) << "resumed once stopped";
     sn::SpriteNormalsRunTestAccess::drain();
     watcher.tick();
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
 }
 
 TEST(SpriteNormalsWatcher, ARecentChangeWaits) {
     const std::string dir = fresh("settle");
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
     generate(dir + "/hero.png");
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = true;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = true;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     // Scale up the rest interval and both ages so a slow scan cannot cross the boundary.
@@ -372,13 +373,13 @@ TEST(SpriteNormalsWatcher, ARecentChangeWaits) {
     sn::SpriteNormalsRunTestAccess::drain();
     watcher.tick();
     EXPECT_EQ(sn::checkStaleness(spriteNormalsWatcherRoot(), spriteNormalsWatcherRoot() / dir / "hero_normal.png").state, sn::Staleness::State::Fresh);
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
 }
 
 TEST(SpriteNormalsWatcher, ResetDoesNotWaitAndIdleProjectsBackOff) {
     fresh("idle");
     spriteNormalsWatcherWritePng("assets/idle/plain.png", spriteNormalsWatcherDisk(16, 40));
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     // no generated map: each scan waits longer than the last
     const double first = WatcherAccess::interval(watcher);
@@ -430,7 +431,7 @@ TEST(SpriteNormalsWatcher, AFailedScanKeepsTheIndexAndHugeSourcesAreNotRead) {
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
     generate(dir + "/hero.png");
     age(dir + "/hero.png", 10);
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     const fs::path map = (spriteNormalsWatcherRoot() / dir / "hero_normal.png").lexically_normal();
     const fs::path source = spriteNormalsWatcherRoot() / dir / "hero.png";
@@ -459,7 +460,7 @@ TEST(SpriteNormalsWatcher, AFailedScanKeepsTheIndexAndHugeSourcesAreNotRead) {
 TEST(SpriteNormalsWatcher, AWakeDuringAScanIsKeptAndNoticesWakeOncePerPath) {
     const std::string dir = fresh("wake");
     spriteNormalsWatcherWritePng(dir + "/plain.png", spriteNormalsWatcherDisk(16, 40));
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     ASSERT_TRUE(watcher.dormant()) << "no generated map";
@@ -502,7 +503,7 @@ TEST(SpriteNormalsWatcher, AWakeDuringAScanIsKeptAndNoticesWakeOncePerPath) {
 TEST(SpriteNormalsWatcher, ANoticedPathWakesAgainOnceItWasIndexed) {
     const std::string dir = fresh("renotice");
     spriteNormalsWatcherWritePng(dir + "/hero.png", spriteNormalsWatcherDisk(32, 80));
-    spriteNormalsWatcherProject()->getSpriteNormalsSettings().autoRegenerate = false;
+    spriteNormalsWatcherProject()->settings().getSpriteNormalsSettings().autoRegenerate = false;
     SpriteNormalsWatcher watcher(spriteNormalsWatcherProject());
     WatcherAccess::scan(watcher);
     ASSERT_TRUE(watcher.dormant());

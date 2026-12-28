@@ -4,20 +4,21 @@
 #include "HtmlUiRenderSettingsCmd.h"
 
 #include "Project.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
 editor::HtmlUiRenderSettingsCmd::HtmlUiRenderSettingsCmd(Project* project, const HtmlUiRenderSettings& newSettings):
-    project(project), oldSettings(project->getHtmlUiRenderSettings()), newSettings(newSettings){
+    project(project), oldSettings(project->settings().getHtmlUiRenderSettings()), newSettings(newSettings){
 }
 
 bool editor::HtmlUiRenderSettingsCmd::execute(){
-    project->setHtmlUiRenderSettings(newSettings);
+    project->settings().setHtmlUiRenderSettings(newSettings);
     project->saveProjectFile();
     return true;
 }
 
 void editor::HtmlUiRenderSettingsCmd::undo(){
-    project->setHtmlUiRenderSettings(oldSettings);
+    project->settings().setHtmlUiRenderSettings(oldSettings);
     project->saveProjectFile();
 }

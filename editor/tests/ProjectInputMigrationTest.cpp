@@ -19,6 +19,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "project/ProjectSettingsTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -82,15 +83,15 @@ TEST_F(ProjectInputMigrationTest, AnUpstreamSavedProjectWithEditedInputLoads) {
     ASSERT_TRUE(project.loadProject(dir.path(), false));
 
     // the actions are the Input Manager map of an actions asset in the assets directory
-    const fs::path asset = project.getInputActionsAsset();
+    const fs::path asset = project.settings().getInputActionsAsset();
     ASSERT_FALSE(asset.empty());
     EXPECT_EQ(asset.filename().generic_string(), "InputManager.inputactions");
     ASSERT_TRUE(fs::exists(dir.path() / asset));
-    EXPECT_FALSE(project.getInputActionsEnginePath().empty()) << "the asset is in the assets directory: builds ship it";
+    EXPECT_FALSE(project.settings().getInputActionsEnginePath().empty()) << "the asset is in the assets directory: builds ship it";
 
     // losslessly: what upstream's editor read back, action for action, binding for binding
     const std::vector<InputManagerAction> actions = expected();
-    EXPECT_EQ(InputManagerFormat::actionsToJson(project.getInputManagerActions()), InputManagerFormat::actionsToJson(actions));
+    EXPECT_EQ(InputManagerFormat::actionsToJson(project.settings().getInputManagerActions()), InputManagerFormat::actionsToJson(actions));
     InputActionAssetDesc desc;
     std::string error;
     ASSERT_TRUE(InputActionAssetDesc::parse(projectInputMigrationReadText(dir.path() / asset), desc, error)) << error;
@@ -111,8 +112,8 @@ TEST_F(ProjectInputMigrationTest, AnUpstreamSavedProjectWithEditedInputLoads) {
     ASSERT_TRUE(again.loadProject(dir.path(), false));
     EXPECT_FALSE(again.getInputActionsMigration().pending);
     EXPECT_FALSE(again.getInputActionsMigration().reused);
-    EXPECT_EQ(again.getInputActionsAsset(), asset);
-    EXPECT_EQ(InputManagerFormat::actionsToJson(again.getInputManagerActions()), InputManagerFormat::actionsToJson(actions));
+    EXPECT_EQ(again.settings().getInputActionsAsset(), asset);
+    EXPECT_EQ(InputManagerFormat::actionsToJson(again.settings().getInputManagerActions()), InputManagerFormat::actionsToJson(actions));
     EXPECT_FALSE(fs::exists(dir.path() / asset.parent_path() / "InputManager 2.inputactions"));
 }
 
@@ -120,7 +121,7 @@ TEST_F(ProjectInputMigrationTest, TheGameReadsTheEditedActions) {
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir.path(), false));
-    ASSERT_TRUE(InputActions::loadFromText(project.getInputActionsEnginePath(), projectInputMigrationReadText(dir.path() / project.getInputActionsAsset())));
+    ASSERT_TRUE(InputActions::loadFromText(project.settings().getInputActionsEnginePath(), projectInputMigrationReadText(dir.path() / project.settings().getInputActionsAsset())));
     EXPECT_TRUE(InputActions::hasAction("Dash"));
     EXPECT_TRUE(InputActions::hasAction("Look X"));
     EXPECT_FALSE(InputActions::hasAction("Mouse X")) << "renamed in the older editor";

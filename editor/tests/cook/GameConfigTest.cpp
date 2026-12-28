@@ -33,6 +33,7 @@
 #include "SaveGameSettings.h"
 #include "Generator.h"
 #include "DebugSettings.h"
+#include "project/ProjectSettings.h"
 
 namespace GameConfigTest_cpp {
 
@@ -131,22 +132,22 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     Project project;
     DrawSubmissionSettings draw;
     draw.gpuInstancing = false;
-    project.setDrawSubmissionSettings(draw);
-    project.setLightMode(LightMode::TILED);
-    project.setDynamicBatching(false);
+    project.settings().setDrawSubmissionSettings(draw);
+    project.settings().setLightMode(LightMode::TILED);
+    project.settings().setDynamicBatching(false);
     HtmlUiRenderSettings htmlUi;
     htmlUi.glyphAtlasMiB = 24;
     htmlUi.sdfPrimitives = false;
     htmlUi.imageCacheMiB = 16;   // S93 R56
-    project.setHtmlUiRenderSettings(htmlUi);
-    project.setParticleWorldBudget(1000);
+    project.settings().setHtmlUiRenderSettings(htmlUi);
+    project.settings().setParticleWorldBudget(1000);
     CanvasScalerSettings scaler;
     scaler.mode = UIScaleMode::ScaleWithScreenSize;
     scaler.referenceResolution = Vector2(1280.0f, 720.0f);
-    project.setUIScale(scaler);
+    project.settings().setUIScale(scaler);
     Physics3DWorldSettings world;
     world.maxBodies = 4096;
-    project.setPhysics3DWorldSettings(world);
+    project.settings().setPhysics3DWorldSettings(world);
     ShaderCreationProjectSettings creation;
     creation.asyncCreation = false;
     creation.mainThreadBudgetMs = 4.0f;
@@ -160,10 +161,10 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     debug.overlay = DebugSettings::Mode::AllBuilds;
     debug.statsKey = "f4";
     debug.logBufferSize = 900;
-    project.setDebugSettings(debug);
-    project.getPresentationSettings().targetFrameRate = 30;
-    project.getPresentationSettings().keepScreenOn = false;
-    project.getApplicationSettings().allowInsecureHttp = true;
+    project.settings().setDebugSettings(debug);
+    project.settings().getPresentationSettings().targetFrameRate = 30;
+    project.settings().getPresentationSettings().keepScreenOn = false;
+    project.settings().getApplicationSettings().allowInsecureHttp = true;
 
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
@@ -209,12 +210,12 @@ TEST(GameConfig, CarriesDebugDrawAndLogEvents) {
     DebugSettings debug;
     debug.draw = DebugSettings::Mode::AllBuilds;
     debug.logEvents = true;
-    project.setDebugSettings(debug);
+    project.settings().setDebugSettings(debug);
     const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_EQ(game.debugDrawMode, player::PlayerConfig::BuildMode::Always);
     EXPECT_TRUE(game.logEvents);
     debug.draw = DebugSettings::Mode::Never;
-    project.setDebugSettings(debug);
+    project.settings().setDebugSettings(debug);
     EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).debugDrawMode, player::PlayerConfig::BuildMode::Never);
 }
 
@@ -228,7 +229,7 @@ TEST(GameConfig, CarriesTheTransparencySortMode) {
     target.fallbackName = "game";
     for (TransparencySortMode mode : {TransparencySortMode::PERSPECTIVE, TransparencySortMode::ORTHOGRAPHIC,
                                       TransparencySortMode::CUSTOM_AXIS, TransparencySortMode::DEFAULT}) {
-        project.setTransparencySort(mode, axis);
+        project.settings().setTransparencySort(mode, axis);
         EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).transparencySortMode, mode)
             << SortingLayers::transparencySortModeToken(mode);
     }
@@ -285,11 +286,11 @@ TEST(GameConfig, CarriesTheMicrophoneDeclarationOnlyWhenSet) {
     // project.yaml: an optional key, absent by default (no version bump)
     const YAML::Node plain = Stream::encodeProject(&project);
     EXPECT_FALSE(plain["application"] && plain["application"]["microphoneUsageDescription"]);
-    project.getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
+    project.settings().getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
     {
         Project loaded;
         Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(Stream::encodeProject(&project))), Workspace());
-        EXPECT_EQ(loaded.getApplicationSettings().microphoneUsageDescription, "The pet repeats what you say.");
+        EXPECT_EQ(loaded.settings().getApplicationSettings().microphoneUsageDescription, "The pet repeats what you say.");
     }
     const player::PlayerConfig declared = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_TRUE(declared.audioMicrophone);
@@ -315,21 +316,21 @@ TEST(GameConfig, CarriesTheCraftsmanSettings) {
     Project project;
     GamepadCursorSettings cursor;
     cursor.speed = 1500.0f;
-    project.setGamepadCursorSettings(cursor);
-    project.getPresentationSettings().pauseOnFocusLoss = true;
+    project.settings().setGamepadCursorSettings(cursor);
+    project.settings().getPresentationSettings().pauseOnFocusLoss = true;
     PhysicsQuerySettings queries;
     queries.hitTriggers3D = false;
-    project.setPhysicsQuerySettings(queries);
+    project.settings().setPhysicsQuerySettings(queries);
     SaveGameSettings saves;
     saves.backups = 5;
-    project.setSaveGameSettings(saves);
+    project.settings().setSaveGameSettings(saves);
     DebugSettings debug;
     debug.consoleCommands = DebugSettings::AllowLua::Never;
-    project.setDebugSettings(debug);
-    PlayerCrashSettings crash = project.getPlayerCrash();
+    project.settings().setDebugSettings(debug);
+    PlayerCrashSettings crash = project.settings().getPlayerCrash();
     crash.journalKiB = 64;
     crash.journalEngineEvents = false;
-    project.setPlayerCrash(crash);
+    project.settings().setPlayerCrash(crash);
 
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
@@ -346,7 +347,7 @@ TEST(GameConfig, CarriesTheCraftsmanSettings) {
 
     // a Build Profile's snapshot: its settings, not the open project's
     const std::shared_ptr<Project> snapshot = Project::makeSettingsSnapshot(project);
-    snapshot->getPresentationSettings().pauseOnFocusLoss = false;
+    snapshot->settings().getPresentationSettings().pauseOnFocusLoss = false;
     target.settings = snapshot.get();
     EXPECT_FALSE(editor::cook::makeGameConfig(project, target).pauseOnFocusLoss);
     EXPECT_EQ(editor::cook::makeGameConfig(project, target).saveGame.backups, 5);
@@ -385,7 +386,7 @@ TEST(GameConfig, NewSceneSweepsReachTheRuntimeScenes) {
     target.fallbackName = "game";
     EXPECT_EQ(editor::cook::makeGameConfig(project, target).toJson().count("new_scene_continuous_chains"), 0u)
         << "an old project writes nothing";
-    project.setPhysics2DNewSceneSettings({true, true});
+    project.settings().setPhysics2DNewSceneSettings({true, true});
     const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_TRUE(game.newSceneContinuousChains);
     EXPECT_TRUE(game.newSceneContinuousPairs);

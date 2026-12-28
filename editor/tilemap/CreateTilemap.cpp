@@ -29,6 +29,7 @@
 #include "window/EditorModal.h"
 
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -311,7 +312,7 @@ bool createTilemap(Project* project, uint32_t sceneId, const CreateTilemapReques
         rules.tileRules = result.tileRules;
         rules.document = newRules;
         rules.parent = request.parent;
-        const double ppu = (double)std::max(1, project->getPixelsPerUnit());
+        const double ppu = (double)std::max(1, project->settings().getPixelsPerUnit());
         rules.cellWidth = request.tileWidth / ppu;
         rules.cellHeight = request.tileHeight / ppu;
         RuleTilemapResult made;
@@ -340,7 +341,7 @@ bool createTilemap(Project* project, uint32_t sceneId, const CreateTilemapReques
     auto* gridCmd = new CreateEntityCmd(project, sceneId, "Grid", EntityCreationType::TILEMAP_GRID, request.parent, false);
     if (!add(gridCmd, "create the Grid")) return false;
     result.grid = gridCmd->getEntity();
-    const float ppu = (float)std::max(1, project->getPixelsPerUnit());
+    const float ppu = (float)std::max(1, project->settings().getPixelsPerUnit());
     auto* gridProps = new MultiPropertyCmd();
     gridProps->addPropertyCmd<Vector2>(project, sceneId, result.grid, ComponentType::GridComponent, "cellSize",
                                        Vector2((float)request.tileWidth / ppu, (float)request.tileHeight / ppu));

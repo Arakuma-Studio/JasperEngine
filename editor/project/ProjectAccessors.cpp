@@ -12,91 +12,91 @@ namespace jasperengine::editor{
     std::vector<SceneScriptSource> Project::getBuildCppScripts() const { return impl->collectAllSceneCppScripts(); }
     bool Project::isSettingsSnapshot() const { return impl->settingsSnapshot; }
     const std::string& Project::getLibName() const { return impl->libName; }
-    void Project::setDefaultPalette(const std::filesystem::path& palette) { impl->defaultPalette = palette; }
-    std::filesystem::path& Project::getDefaultPalette() { return impl->defaultPalette; }
-    const std::filesystem::path& Project::getDefaultPalette() const { return impl->defaultPalette; }
-    void Project::setSimulateTouchFromMouse(bool simulate) { impl->simulateTouchFromMouse = simulate; }
-    bool Project::isSimulateTouchFromMouse() const { return impl->simulateTouchFromMouse; }
-    void Project::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
-    double Project::getFixedTimestep() const { return impl->fixedTimestep; }
-    void Project::setMaximumDeltaTime(double seconds) { impl->maximumDeltaTime = seconds; }
-    double Project::getMaximumDeltaTime() const { return impl->maximumDeltaTime; }
-    void Project::setSmoothStartFrames(int frames) { impl->smoothStartFrames = frames; }
-    int Project::getSmoothStartFrames() const { return impl->smoothStartFrames; }
-    const pixelart::PixelArtSettings& Project::getPixelArtSettings() const { return impl->pixelArtSettings; }
-    TextureFilterMode Project::getDefaultFilterMode() const { return impl->defaultFilterMode; }
-    const std::string& Project::getUIDefaultFont() const { return impl->uiDefaultFont; }
-    bool Project::isTerrainQualityWritten() const { return impl->terrainQualityWritten; }
-    void Project::setTerrainQualityWritten(bool written) { impl->terrainQualityWritten = written; }
-    void Project::setShipAllTerrainTiers(bool ship) { impl->shipAllTerrainTiers = ship; }
-    bool Project::isShipAllTerrainTiers() const { return impl->shipAllTerrainTiers; }
-    void Project::setCompressTerrainLayers(bool compress) { impl->compressTerrainLayers = compress; }
-    bool Project::isCompressTerrainLayers() const { return impl->compressTerrainLayers; }
-    const std::vector<std::string>& Project::getExcludedFolders() const { return impl->excludedFolders; }
-    void Project::setChangedPropertyDefaults(ChangedPropertyDefaults mode) { impl->changedPropertyDefaults = mode; }
-    ChangedPropertyDefaults Project::getChangedPropertyDefaults() const { return impl->changedPropertyDefaults; }
-    bool Project::followsPropertyDefaults() const { return impl->changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
-    void Project::setSharedScriptModules(bool shared) { impl->sharedScriptModules = shared; }
-    bool Project::isSharedScriptModules() const { return impl->sharedScriptModules; }
-    const Physics2DNewSceneSettings& Project::getPhysics2DNewSceneSettings() const { return impl->physics2DNewScenes; }
+    void ProjectSettings::setDefaultPalette(const std::filesystem::path& palette) { impl->defaultPalette = palette; }
+    std::filesystem::path& ProjectSettings::getDefaultPalette() { return impl->defaultPalette; }
+    const std::filesystem::path& ProjectSettings::getDefaultPalette() const { return impl->defaultPalette; }
+    void ProjectSettings::setSimulateTouchFromMouse(bool simulate) { impl->simulateTouchFromMouse = simulate; }
+    bool ProjectSettings::isSimulateTouchFromMouse() const { return impl->simulateTouchFromMouse; }
+    void ProjectSettings::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
+    double ProjectSettings::getFixedTimestep() const { return impl->fixedTimestep; }
+    void ProjectSettings::setMaximumDeltaTime(double seconds) { impl->maximumDeltaTime = seconds; }
+    double ProjectSettings::getMaximumDeltaTime() const { return impl->maximumDeltaTime; }
+    void ProjectSettings::setSmoothStartFrames(int frames) { impl->smoothStartFrames = frames; }
+    int ProjectSettings::getSmoothStartFrames() const { return impl->smoothStartFrames; }
+    const pixelart::PixelArtSettings& ProjectSettings::getPixelArtSettings() const { return impl->pixelArtSettings; }
+    TextureFilterMode ProjectSettings::getDefaultFilterMode() const { return impl->defaultFilterMode; }
+    const std::string& ProjectSettings::getUIDefaultFont() const { return impl->uiDefaultFont; }
+    bool ProjectSettings::isTerrainQualityWritten() const { return impl->terrainQualityWritten; }
+    void ProjectSettings::setTerrainQualityWritten(bool written) { impl->terrainQualityWritten = written; }
+    void ProjectSettings::setShipAllTerrainTiers(bool ship) { impl->shipAllTerrainTiers = ship; }
+    bool ProjectSettings::isShipAllTerrainTiers() const { return impl->shipAllTerrainTiers; }
+    void ProjectSettings::setCompressTerrainLayers(bool compress) { impl->compressTerrainLayers = compress; }
+    bool ProjectSettings::isCompressTerrainLayers() const { return impl->compressTerrainLayers; }
+    const std::vector<std::string>& ProjectSettings::getExcludedFolders() const { return impl->excludedFolders; }
+    void ProjectSettings::setChangedPropertyDefaults(ChangedPropertyDefaults mode) { impl->changedPropertyDefaults = mode; }
+    ChangedPropertyDefaults ProjectSettings::getChangedPropertyDefaults() const { return impl->changedPropertyDefaults; }
+    bool ProjectSettings::followsPropertyDefaults() const { return impl->changedPropertyDefaults == ChangedPropertyDefaults::Follow; }
+    void ProjectSettings::setSharedScriptModules(bool shared) { impl->sharedScriptModules = shared; }
+    bool ProjectSettings::isSharedScriptModules() const { return impl->sharedScriptModules; }
+    const Physics2DNewSceneSettings& ProjectSettings::getPhysics2DNewSceneSettings() const { return impl->physics2DNewScenes; }
     void Project::setAssetRootWriteProbe(std::function<bool(const std::filesystem::path&)> probe) { impl->assetRootWriteProbe = std::move(probe); }
-    const VcsProjectSettings& Project::getVcsProjectSettings() const { return impl->vcsProjectSettings; }
-    bool Project::isDevelopmentBuild() const { return impl->developmentBuild; }
-    void Project::setDevelopmentBuild(bool enabled) { impl->developmentBuild = enabled; }
-    bool Project::isIncludeTests() const { return impl->includeTests; }
-    void Project::setIncludeTests(bool enabled) { impl->includeTests = enabled; }
-    const std::string& Project::getBuildMethod() const { return impl->buildMethod; }
-    void Project::setBuildMethod(const std::string& method) { impl->buildMethod = method; }
-    const std::string& Project::getEngineLibrary() const { return impl->engineLibrary; }
-    void Project::setEngineLibrary(const std::string& mode) { impl->engineLibrary = mode; }
-    bool Project::isPackContent() const { return impl->packContent; }
-    void Project::setPackContent(bool enabled) { impl->packContent = enabled; }
-    bool Project::isStripEngineCode() const { return impl->stripEngineCode; }
-    const std::vector<std::string>& Project::getAlwaysIncludeModules() const { return impl->alwaysIncludeModules; }
-    void Project::setAlwaysIncludeModules(const std::vector<std::string>& modules) { impl->alwaysIncludeModules = modules; }
-    void Project::setStripEngineCode(bool enabled) { impl->stripEngineCode = enabled; }
-    bool Project::isProtectContent() const { return impl->protectContent; }
-    void Project::setProtectContent(bool enabled) { impl->protectContent = enabled; }
-    bool Project::isStripLuaLineNumbers() const { return impl->stripLuaLineNumbers; }
-    void Project::setStripLuaLineNumbers(bool enabled) { impl->stripLuaLineNumbers = enabled; }
-    const std::string& Project::getBundleApplyUpdates() const { return impl->bundleApplyUpdates; }
-    void Project::setBundleApplyUpdates(const std::string& mode) { impl->bundleApplyUpdates = mode; }
-    const std::vector<SizeBudgetRow>& Project::getSizeBudgets() const { return impl->sizeBudgets; }
-    void Project::setSizeBudgets(const std::vector<SizeBudgetRow>& rows) { impl->sizeBudgets = rows; }
-    bool Project::isSizeBudgetFail() const { return impl->sizeBudgetFail; }
-    void Project::setSizeBudgetFail(bool fail) { impl->sizeBudgetFail = fail; }
-    const AssetStrippingSettings& Project::getAssetStripping() const { return impl->assetStripping; }
-    void Project::setAssetStripping(const AssetStrippingSettings& settings) { impl->assetStripping = settings; }
-    const std::vector<DefaultPreset>& Project::getPresetManager() const { return impl->presetManager; }
-    void Project::setPresetManager(const std::vector<DefaultPreset>& rows) { impl->presetManager = rows; }
-    double Project::getDownloadBudgetMB(ModelFamily family) const { return impl->downloadBudgetMB[(size_t)family]; }
-    void Project::setDownloadBudgetMB(ModelFamily family, double megabytes) { impl->downloadBudgetMB[(size_t)family] = megabytes; }
-    uint8_t Project::getTargetPlatforms() const { return impl->targetPlatforms; }
-    bool Project::isTargetPlatform(BuildPlatform platform) const { return (impl->targetPlatforms & targetPlatformBit(platform)) != 0; }
-    const std::string& Project::getSpriteAtlasMode() const { return impl->spriteAtlasMode; }
+    const VcsProjectSettings& ProjectSettings::getVcsProjectSettings() const { return impl->vcsProjectSettings; }
+    bool ProjectSettings::isDevelopmentBuild() const { return impl->developmentBuild; }
+    void ProjectSettings::setDevelopmentBuild(bool enabled) { impl->developmentBuild = enabled; }
+    bool ProjectSettings::isIncludeTests() const { return impl->includeTests; }
+    void ProjectSettings::setIncludeTests(bool enabled) { impl->includeTests = enabled; }
+    const std::string& ProjectSettings::getBuildMethod() const { return impl->buildMethod; }
+    void ProjectSettings::setBuildMethod(const std::string& method) { impl->buildMethod = method; }
+    const std::string& ProjectSettings::getEngineLibrary() const { return impl->engineLibrary; }
+    void ProjectSettings::setEngineLibrary(const std::string& mode) { impl->engineLibrary = mode; }
+    bool ProjectSettings::isPackContent() const { return impl->packContent; }
+    void ProjectSettings::setPackContent(bool enabled) { impl->packContent = enabled; }
+    bool ProjectSettings::isStripEngineCode() const { return impl->stripEngineCode; }
+    const std::vector<std::string>& ProjectSettings::getAlwaysIncludeModules() const { return impl->alwaysIncludeModules; }
+    void ProjectSettings::setAlwaysIncludeModules(const std::vector<std::string>& modules) { impl->alwaysIncludeModules = modules; }
+    void ProjectSettings::setStripEngineCode(bool enabled) { impl->stripEngineCode = enabled; }
+    bool ProjectSettings::isProtectContent() const { return impl->protectContent; }
+    void ProjectSettings::setProtectContent(bool enabled) { impl->protectContent = enabled; }
+    bool ProjectSettings::isStripLuaLineNumbers() const { return impl->stripLuaLineNumbers; }
+    void ProjectSettings::setStripLuaLineNumbers(bool enabled) { impl->stripLuaLineNumbers = enabled; }
+    const std::string& ProjectSettings::getBundleApplyUpdates() const { return impl->bundleApplyUpdates; }
+    void ProjectSettings::setBundleApplyUpdates(const std::string& mode) { impl->bundleApplyUpdates = mode; }
+    const std::vector<SizeBudgetRow>& ProjectSettings::getSizeBudgets() const { return impl->sizeBudgets; }
+    void ProjectSettings::setSizeBudgets(const std::vector<SizeBudgetRow>& rows) { impl->sizeBudgets = rows; }
+    bool ProjectSettings::isSizeBudgetFail() const { return impl->sizeBudgetFail; }
+    void ProjectSettings::setSizeBudgetFail(bool fail) { impl->sizeBudgetFail = fail; }
+    const AssetStrippingSettings& ProjectSettings::getAssetStripping() const { return impl->assetStripping; }
+    void ProjectSettings::setAssetStripping(const AssetStrippingSettings& settings) { impl->assetStripping = settings; }
+    const std::vector<DefaultPreset>& ProjectSettings::getPresetManager() const { return impl->presetManager; }
+    void ProjectSettings::setPresetManager(const std::vector<DefaultPreset>& rows) { impl->presetManager = rows; }
+    double ProjectSettings::getDownloadBudgetMB(ModelFamily family) const { return impl->downloadBudgetMB[(size_t)family]; }
+    void ProjectSettings::setDownloadBudgetMB(ModelFamily family, double megabytes) { impl->downloadBudgetMB[(size_t)family] = megabytes; }
+    uint8_t ProjectSettings::getTargetPlatforms() const { return impl->targetPlatforms; }
+    bool ProjectSettings::isTargetPlatform(BuildPlatform platform) const { return (impl->targetPlatforms & targetPlatformBit(platform)) != 0; }
+    const std::string& ProjectSettings::getSpriteAtlasMode() const { return impl->spriteAtlasMode; }
     void Project::collectInvolvedScenesForExport(uint32_t sceneId, std::vector<uint32_t>& involvedSceneIds) {
             impl->collectInvolvedScenes(sceneId, involvedSceneIds);
         }
     void Project::collectStartActiveScenesForExport(uint32_t sceneId, std::vector<uint32_t>& activeSceneIds) {
             impl->collectStartActiveScenes(sceneId, activeSceneIds);
         }
-    LocalizationSettings& Project::getLocalizationSettings() { return impl->localizationSettings; }
-    const LocalizationSettings& Project::getLocalizationSettings() const { return impl->localizationSettings; }
-    DialogueSettings& Project::getDialogueSettings() { return impl->dialogueSettings; }
-    const DialogueSettings& Project::getDialogueSettings() const { return impl->dialogueSettings; }
-    const ParticleQaSettings& Project::getParticleQaSettings() const { return impl->particleQa; }
-    void Project::setParticleQaSettings(const ParticleQaSettings& settings) { impl->particleQa = settings; }
-    const procmat::ProcMatQaSettings& Project::getProcMatQaSettings() const { return impl->procMatQa; }
-    void Project::setProcMatQaSettings(const procmat::ProcMatQaSettings& settings) { impl->procMatQa = settings; }
-    const vfxedit::VfxQaSettings& Project::getVfxQaSettings() const { return impl->vfxQa; }
-    void Project::setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { impl->vfxQa = settings; }
-    float Project::getVfxReduceFlashing() const { return impl->vfxReduceFlashing; }
+    LocalizationSettings& ProjectSettings::getLocalizationSettings() { return impl->localizationSettings; }
+    const LocalizationSettings& ProjectSettings::getLocalizationSettings() const { return impl->localizationSettings; }
+    DialogueSettings& ProjectSettings::getDialogueSettings() { return impl->dialogueSettings; }
+    const DialogueSettings& ProjectSettings::getDialogueSettings() const { return impl->dialogueSettings; }
+    const ParticleQaSettings& ProjectSettings::getParticleQaSettings() const { return impl->particleQa; }
+    void ProjectSettings::setParticleQaSettings(const ParticleQaSettings& settings) { impl->particleQa = settings; }
+    const procmat::ProcMatQaSettings& ProjectSettings::getProcMatQaSettings() const { return impl->procMatQa; }
+    void ProjectSettings::setProcMatQaSettings(const procmat::ProcMatQaSettings& settings) { impl->procMatQa = settings; }
+    const vfxedit::VfxQaSettings& ProjectSettings::getVfxQaSettings() const { return impl->vfxQa; }
+    void ProjectSettings::setVfxQaSettings(const vfxedit::VfxQaSettings& settings) { impl->vfxQa = settings; }
+    float ProjectSettings::getVfxReduceFlashing() const { return impl->vfxReduceFlashing; }
     ScriptBreakpoints& Project::getScriptBreakpoints() { return *impl->scriptBreakpoints; }
     const ScriptBreakpoints& Project::getScriptBreakpoints() const { return *impl->scriptBreakpoints; }
-    const TitleArtProjectSettings& Project::getTitleArtSettings() const { return impl->titleArtSettings; }
-    void Project::setTitleArtSettings(const TitleArtProjectSettings& settings) { impl->titleArtSettings = settings; }
-    uint64_t Project::getTerrainEditorSettingsGeneration() const { return impl->terrainEditorSettingsGeneration; }
-    const VoxelProjectSettings& Project::getVoxelSettings() const { return impl->voxelSettings; }
+    const TitleArtProjectSettings& ProjectSettings::getTitleArtSettings() const { return impl->titleArtSettings; }
+    void ProjectSettings::setTitleArtSettings(const TitleArtProjectSettings& settings) { impl->titleArtSettings = settings; }
+    uint64_t ProjectSettings::getTerrainEditorSettingsGeneration() const { return impl->terrainEditorSettingsGeneration; }
+    const VoxelProjectSettings& ProjectSettings::getVoxelSettings() const { return impl->voxelSettings; }
     uint64_t Project::getRefusedProjectFileSaves() const { return impl->refusedProjectFileSaves; }
     void Project::setSkipWorkspaceTabs(bool skip) { impl->skipWorkspaceTabs = skip; }
     bool Project::takeSkipWorkspaceTabs() { const bool skip = impl->skipWorkspaceTabs; impl->skipWorkspaceTabs = false; return skip; }
@@ -136,5 +136,9 @@ namespace jasperengine::editor{
     const ProjectPrefabs& Project::prefabs() const { return impl->prefabs; }
     Project& ProjectPrefabs::facade() { return impl->facade(); }
     const Project& ProjectPrefabs::facade() const { return impl->facade(); }
+    ProjectSettings& Project::settings() { return impl->settings; }
+    const ProjectSettings& Project::settings() const { return impl->settings; }
+    Project& ProjectSettings::facade() { return impl->facade(); }
+    const Project& ProjectSettings::facade() const { return impl->facade(); }
 
 }

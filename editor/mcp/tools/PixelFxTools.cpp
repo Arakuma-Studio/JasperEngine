@@ -31,6 +31,7 @@
 #include "util/FileUtils.h"
 #include "util/QaChecks.h"
 #include "util/Util.h"
+#include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -428,7 +429,7 @@ bool parseArgs(const CallPtr& call, Args& a, std::vector<Problem>& problems) {
     a.capture.duration = duration;
     a.capture.loop = loop;
     a.capture.project = project;
-    a.capture.pixelsPerUnit = std::max(1, (int)project->getPixelsPerUnit());
+    a.capture.pixelsPerUnit = std::max(1, (int)project->settings().getPixelsPerUnit());
 
     // ---- sheet
     int margin = 24, scale = 0, columns = 0, maxWidth = 1024;

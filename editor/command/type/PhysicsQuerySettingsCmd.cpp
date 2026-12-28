@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PhysicsQuerySettingsCmd.h"
+#include "project/ProjectSettings.h"
 
 using namespace jasperengine;
 
@@ -11,10 +12,10 @@ editor::PhysicsQuerySettingsCmd::PhysicsQuerySettingsCmd(Project* project, const
 
 bool editor::PhysicsQuerySettingsCmd::apply(const PhysicsQuerySettings& settings){
     // a refused save puts the previous settings back, so memory and project.yaml never disagree
-    const PhysicsQuerySettings previous = project->getPhysicsQuerySettings();
-    project->setPhysicsQuerySettings(settings);
+    const PhysicsQuerySettings previous = project->settings().getPhysicsQuerySettings();
+    project->settings().setPhysicsQuerySettings(settings);
     if (!project->getProjectPath().empty() && !project->saveProjectFile()){
-        project->setPhysicsQuerySettings(previous);
+        project->settings().setPhysicsQuerySettings(previous);
         return false;
     }
     // the standalone build's main.cpp bakes them in

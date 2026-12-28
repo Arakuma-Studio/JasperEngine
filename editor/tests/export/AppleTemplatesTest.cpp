@@ -14,6 +14,7 @@
 #include "util/PngWriter.h"
 
 #include "stb_image.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
@@ -193,7 +194,7 @@ TEST(AppleTemplates, ProjectIconReplacesItsOwnSlots) {
     ASSERT_TRUE(writePng(dir / "game" / "icon.png", 64, 64, 4, pixels.data(), 64 * 4, jasperengine::io::Durability::Cache));
     const std::string iosDefault = readTemplateFile(set / "AppIcon-iOS-1024.png");
 
-    project.getMacOSProjectSettings().icon = "icon.png";
+    project.settings().getMacOSProjectSettings().icon = "icon.png";
     Exporter exporter;
     std::string error;
     ASSERT_TRUE(ExporterTestAccess::writeAppleAppIcon(exporter, &project, set, error)) << error;
@@ -203,7 +204,7 @@ TEST(AppleTemplates, ProjectIconReplacesItsOwnSlots) {
     EXPECT_EQ(mac.at(900, 512)[0], 200);
     EXPECT_EQ(mac.at(100, 512)[3], 0) << "a macOS icon keeps its transparency";
 
-    project.getIOSProjectSettings().icon = "icon.png";
+    project.settings().getIOSProjectSettings().icon = "icon.png";
     ASSERT_TRUE(ExporterTestAccess::writeAppleAppIcon(exporter, &project, set, error)) << error;
     const AppleIconImage ios = readAppleIcon(set / "AppIcon-iOS-1024.png");
     ASSERT_EQ(ios.width, 1024);
@@ -291,7 +292,7 @@ TEST(AppleTemplates, TheXcodeWorkspaceDeclaresTheMicrophoneOnlyWhenTheGameUsesIt
     const fs::path bridge = target / "project" / "plugins" / "native" / "ios" / Exporter::MICROPHONE_SESSION_FILE;
 
     for (const std::string usage : {"The pet repeats what you say.", ""}) {
-        project.getApplicationSettings().microphoneUsageDescription = usage;
+        project.settings().getApplicationSettings().microphoneUsageDescription = usage;
         fs::copy(repo / "engine/workspaces/xcode", target / "workspaces" / "xcode", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
         Exporter exporter;
         std::string error;
@@ -328,7 +329,7 @@ TEST(AppleTemplates, TheIosPlayerDeclaresTheMicrophoneOnlyWhenTheGameUsesIt) {
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir / "game", false));
-        project.getApplicationSettings().microphoneUsageDescription = usage;
+        project.settings().getApplicationSettings().microphoneUsageDescription = usage;
         const fs::path staged = dir / "staged";
         fs::create_directories(staged);
         fs::copy(repo / "engine/platform/apple/ios/player-template", staged, fs::copy_options::recursive);

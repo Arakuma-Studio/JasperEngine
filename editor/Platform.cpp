@@ -13,6 +13,7 @@
 #include "util/PlatformRules.h"
 #include "window/DeviceProfiles.h"
 #include "imgui.h"
+#include "project/ProjectSettings.h"
 
 #include <cmath>
 #include <cstdarg>
@@ -126,7 +127,7 @@ sg_swapchain editor::Platform::getSokolSwapchain(){
 }
 
 bool editor::Platform::isTouchDevice(){
-    return project->isSimulateTouch();
+    return project->settings().isSimulateTouch();
 }
 
 void editor::Platform::setClipboardText(const std::string& utf8){
@@ -356,19 +357,19 @@ bool editor::Platform::playsBuildProfile() const{
 }
 
 std::string editor::Platform::getAppVersion(){
-    return playsBuildProfile() ? System::getApplicationInfo().version : project->getApplicationVersion();
+    return playsBuildProfile() ? System::getApplicationInfo().version : project->settings().getApplicationVersion();
 }
 
 int64_t editor::Platform::getAppBuild(){
-    return (int64_t)project->getApplicationVersionCode();
+    return (int64_t)project->settings().getApplicationVersionCode();
 }
 
 std::string editor::Platform::getAppIdentifier(){
-    return playsBuildProfile() ? System::getApplicationInfo().identifier : project->getApplicationIdentifier();
+    return playsBuildProfile() ? System::getApplicationInfo().identifier : project->settings().getApplicationIdentifier();
 }
 
 std::string editor::Platform::getAppName(){
-    return playsBuildProfile() ? System::getApplicationInfo().name : project->getApplicationName();
+    return playsBuildProfile() ? System::getApplicationInfo().name : project->settings().getApplicationName();
 }
 
 std::string editor::Platform::getOperatingSystem(){
