@@ -14,7 +14,9 @@
 
 #include "TitleRows.h"
 
+#include <cstdint>
 #include <functional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -78,5 +80,8 @@ namespace jasperengine::editor::titledesigner {
     // a section title with its summary (Typography, Effects): exposed for the window's tests
     std::string typographySummary(const Json& layer);
     std::string transformSummary(const Json& layer);
+    // what Randomize Seed writes: any value of the param's range but `current`, since the same value
+    // again would be a click that changes nothing
+    int64_t rerolledSeed(const jasperengine::titleart::ParamDef& param, int64_t current, std::mt19937& random);
 
 }

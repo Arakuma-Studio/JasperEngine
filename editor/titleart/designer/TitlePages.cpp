@@ -306,10 +306,11 @@ namespace {
             if (ctx.readOnly) ImGui::BeginDisabled();
             if (ImGui::SmallButton(ICON_FA_DICE " Randomize Seed")) {
                 static std::mt19937 random(std::random_device{}());
-                const int64_t hi = param.max > param.min ? (int64_t)param.max : 2147483647;
-                std::uniform_int_distribution<int64_t> pick(param.max > param.min ? (int64_t)param.min : 0, hi);
+                const ta::Json* stored = fieldValue(ctx.state->shown(), {layer, base + ".seed"});
+                const ta::Json& current = stored ? *stored : param.defaultValue;
+                const int64_t seed = rerolledSeed(param, current.is_number() ? current.get<int64_t>() : 0, random);
                 std::string error;
-                ctx.state->commit(editsToOps({{layer, base + ".seed", pick(random)}}), "Randomize Seed", &error);
+                ctx.state->commit(editsToOps({{layer, base + ".seed", seed}}), "Randomize Seed", &error);
                 if (!error.empty() && ctx.host) ctx.host->reportError(error);
             }
             if (ctx.readOnly) ImGui::EndDisabled();
@@ -402,6 +403,16 @@ void jasperengine::editor::titledesigner::addSection(SectionDef section) {
 void jasperengine::editor::titledesigner::removeSection(const std::string& id) {
     auto& list = sections();
     list.erase(std::remove_if(list.begin(), list.end(), [&](const SectionDef& s) { return s.id == id; }), list.end());
+}
+
+int64_t jasperengine::editor::titledesigner::rerolledSeed(const ta::ParamDef& param, int64_t current, std::mt19937& random) {
+    const bool ranged = param.max > param.min;
+    const int64_t low = ranged ? (int64_t)param.min : 0;
+    const int64_t high = ranged ? (int64_t)param.max : 2147483647;
+    if (current < low || current > high) return std::uniform_int_distribution<int64_t>(low, high)(random);
+    // one value fewer to draw from: the current one's place goes to those above it
+    const int64_t seed = std::uniform_int_distribution<int64_t>(low, high - 1)(random);
+    return seed < current ? seed : seed + 1;
 }
 
 std::string jasperengine::editor::titledesigner::typographySummary(const ta::Json& layer) {
