@@ -40,6 +40,7 @@
 #include "sprite/SpriteSheetPool.h"
 
 #include "yaml-cpp/yaml.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

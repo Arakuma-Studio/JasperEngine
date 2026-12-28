@@ -20,6 +20,7 @@
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
 #include "window/TerrainEditWindow.h"
+#include "asset/AssetIndex.h"
 
 #include <chrono>
 #include <cstdlib>

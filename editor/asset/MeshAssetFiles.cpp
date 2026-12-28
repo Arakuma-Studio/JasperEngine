@@ -18,6 +18,7 @@
 #include "subsystem/MeshSystem.h"
 #include "util/FileUtils.h"
 #include "util/Util.h"
+#include "util/AssetDatabase.h"
 
 #include <fstream>
 #include <iterator>

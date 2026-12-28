@@ -3,14 +3,15 @@
 
 #pragma once
 
-#include "CommandHistory.h"
-
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
 namespace jasperengine::editor{
+
+    class CommandHistory;
+    struct UndoEntry;
 
     // The one Ctrl+Z timeline (S24 R17-R21). For the selected scene x it is the union of the
     // scene's history S_x (CommandHandle) and the project history P (asset files), ordered by

@@ -13,6 +13,7 @@
 #include "publish/StoreLimits.h"
 #include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <atomic>

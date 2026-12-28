@@ -45,6 +45,7 @@
 
 #include "imgui.h"
 #include "window/EditorModal.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <array>

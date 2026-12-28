@@ -66,6 +66,7 @@
 
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

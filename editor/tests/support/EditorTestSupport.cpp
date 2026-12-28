@@ -12,6 +12,7 @@
 #include "command/CommandHandle.h"
 #include "shader/ShaderManifest.h"
 #include "util/BackgroundRelease.h"
+#include "util/AssetDatabase.h"
 
 #include <gtest/gtest.h>
 

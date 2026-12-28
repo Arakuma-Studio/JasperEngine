@@ -11,6 +11,7 @@
 #include "EditorHost.h"
 #include "PlatformMenu.h"
 #include "Project.h"
+#include "command/CommandHistory.h"
 #include "command/UndoTimeline.h"
 #include "layout/DockArrangement.h"
 #include "layout/LayoutManager.h"

@@ -27,6 +27,7 @@
 #include "texture/TextureCooker.h"
 
 #include "yaml-cpp/yaml.h"
+#include "asset/AssetIndex.h"
 
 #include <atomic>
 #include <cstring>

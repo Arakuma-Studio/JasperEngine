@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "asset/AssetTypes.h"
 #include "util/EntityPath.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <system_error>

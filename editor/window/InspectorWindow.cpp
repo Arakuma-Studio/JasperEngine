@@ -245,6 +245,8 @@
 #include <vector>
 
 #include "InspectorWindowHelpers.h"
+#include "util/AssetDatabase.h"
+#include "util/Prefab.h"
 
 using namespace jasperengine;
 

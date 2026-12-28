@@ -134,6 +134,7 @@
 #include "util/Angle.h"
 
 #include "stb_image.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

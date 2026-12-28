@@ -12,6 +12,7 @@
 
 #include "Out.h"
 #include "io/watch/FileWatcher.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <deque>

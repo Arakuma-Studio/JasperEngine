@@ -23,6 +23,7 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "window/EditorModal.h"
+#include "asset/AssetRefSchema.h"
 
 #include <algorithm>
 

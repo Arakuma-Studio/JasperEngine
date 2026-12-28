@@ -26,6 +26,7 @@
 #include "window/EditorModal.h"
 
 #include "imgui.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cctype>

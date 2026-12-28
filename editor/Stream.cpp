@@ -88,6 +88,15 @@
 #include "input/InputActions.h"
 #include "DebugSettings.h"
 #include "json.hpp"
+#include "window/SpriteNormalsWindowSettings.h"
+#include "device/DeviceSettings.h"
+#include "model/ModelImportSettings.h"
+#include "procmat/ProcMatQaSettings.h"
+#include "vfx/VfxQaSettings.h"
+#include "voxel/VoxelProjectSettings.h"
+#include "texture/TextureImportSettings.h"
+#include "SaveGameSettings.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cctype>

@@ -13,6 +13,7 @@
 #include "util/ProjectUtils.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <unordered_map>

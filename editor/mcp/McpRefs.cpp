@@ -8,6 +8,7 @@
 
 #include "util/EntityPath.h"
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

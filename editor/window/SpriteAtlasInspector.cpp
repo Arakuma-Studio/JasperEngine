@@ -28,6 +28,7 @@
 #include "sprite/SpriteSheetSources.h"
 
 #include "imgui.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

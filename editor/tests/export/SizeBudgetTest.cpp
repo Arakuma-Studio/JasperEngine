@@ -14,6 +14,7 @@
 #include "settings/SettingsRegistry.h"
 
 #include "TempDir.h"
+#include "command/CommandHistory.h"
 
 #include <algorithm>
 #include <filesystem>

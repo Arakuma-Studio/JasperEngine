@@ -11,6 +11,7 @@
 #include "io/AtomicFile.h"
 #include "texture/TextureImportSettings.h"
 #include "window/TerrainEditWindow.h"
+#include "util/AssetDatabase.h"
 
 #include <yaml-cpp/yaml.h>
 

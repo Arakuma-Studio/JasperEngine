@@ -22,6 +22,7 @@
 #include "util/ProjectChecks.h"
 #include "vfx/VfxCodec.h"
 #include "vfx/VfxLayerFields.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <set>

@@ -95,6 +95,7 @@
 #include "component/VoxelVolumeComponent.h"
 #include "component/TerrainComponent.h"
 #include "particles/LegacyParticleConverter.h"
+#include "model/ModelImportSettings.h"
 
 #include <algorithm>
 #include <filesystem>

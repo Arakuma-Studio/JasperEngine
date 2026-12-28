@@ -35,6 +35,9 @@
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
 #include "util/ParticleMigrationReport.h"
+#include "asset/AssetIndex.h"
+#include "util/AssetDatabase.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <atomic>

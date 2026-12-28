@@ -106,6 +106,7 @@
 #include "texture/TextureDecode.h"
 #include "texture/PsdLayerImport.h"
 #include "asset/ExcludedFolders.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cctype>

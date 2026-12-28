@@ -59,16 +59,29 @@ namespace jasperengine::editor::assetio {
 
 namespace jasperengine::editor {
 
+    struct AssetChange {
+        // Modified: the file's content changed outside the editor, same GUID
+        enum class Type { Added, Removed, Moved, Modified };
+        Type type = Type::Added;
+        std::string guid;
+        std::filesystem::path path;     // project-relative; for Removed the last one it had
+        std::filesystem::path oldPath;  // Moved only
+    };
+
+    // How a reference resolved (S04 R10)
+    enum class AssetResolvedBy { Live, Former, SubAsset, LegacyPath, PathFallback, Missing };
+
+    struct AssetResolution {
+        AssetResolvedBy by = AssetResolvedBy::Missing;
+        Guid guid;                      // the live GUID (of the sub-asset for a sub-asset)
+        std::string path;               // project-relative; "<container>#<key>" for a sub-asset
+        AssetType type = AssetType::Unknown;
+        bool found() const { return by != AssetResolvedBy::Missing; }
+    };
+
     class AssetDatabase {
     public:
-        struct Change {
-            // Modified: the file's content changed outside the editor, same GUID
-            enum class Type { Added, Removed, Moved, Modified };
-            Type type = Type::Added;
-            std::string guid;
-            std::filesystem::path path;     // project-relative; for Removed the last one it had
-            std::filesystem::path oldPath;  // Moved only
-        };
+        using Change = AssetChange;
 
         struct SubAsset {
             std::string key;
@@ -89,15 +102,8 @@ namespace jasperengine::editor {
             uint64_t contentHash = 0;
         };
 
-        // How a reference resolved (S04 R10)
-        enum class ResolvedBy { Live, Former, SubAsset, LegacyPath, PathFallback, Missing };
-        struct Resolution {
-            ResolvedBy by = ResolvedBy::Missing;
-            Guid guid;                      // the live GUID (of the sub-asset for a sub-asset)
-            std::string path;               // project-relative; "<container>#<key>" for a sub-asset
-            AssetType type = AssetType::Unknown;
-            bool found() const { return by != ResolvedBy::Missing; }
-        };
+        using ResolvedBy = AssetResolvedBy;
+        using Resolution = AssetResolution;
 
         // A meta whose asset is gone (the file moved without it, or was deleted outside the editor)
         struct OrphanMeta {

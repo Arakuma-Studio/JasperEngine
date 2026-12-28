@@ -68,6 +68,9 @@
 #include "window/ConsoleWindow.h"
 #include "window/vcs/VcsUi.h"
 #include "vcs/VcsService.h"
+#include "procmat/ProcMatQaSettings.h"
+#include "vfx/VfxQaSettings.h"
+#include "voxel/VoxelProjectSettings.h"
 
 #include <cmath>
 #include <algorithm>

@@ -22,6 +22,8 @@
 #include "export/AssetStripping.h"
 #include "asset/MissingAssetTracker.h"
 #include "TestSystem.h"
+#include "preset/DefaultPreset.h"
+#include "util/Prefab.h"
 
 #include <yaml-cpp/yaml.h>
 

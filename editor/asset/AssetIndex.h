@@ -28,13 +28,15 @@
 
 namespace jasperengine::editor {
 
+    // The roots that relative hints are resolved against, relative to the project ("" = root)
+    struct AssetRoots {
+        std::string assetsDir;
+        std::string luaDir;
+    };
+
     class AssetIndex {
     public:
-        // The roots that relative hints are resolved against, relative to the project ("" = root)
-        struct Roots {
-            std::string assetsDir;
-            std::string luaDir;
-        };
+        using Roots = AssetRoots;
 
         // A path a script builds at runtime ("/ui/icons/" .. name .. ".png"): the textures it may
         // name start with `prefix` and end with `suffix` (project-relative); never a reference

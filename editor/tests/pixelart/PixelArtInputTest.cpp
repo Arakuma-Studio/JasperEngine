@@ -37,6 +37,7 @@
 #include "support/PosixCompat.h"
 #include "support/EditorTestSupport.h"
 #include "support/QueuedEditorHost.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <chrono>

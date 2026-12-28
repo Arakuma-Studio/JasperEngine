@@ -13,6 +13,7 @@
 #include "bundle/BundleDefinition.h"
 #include "export/PlayContentCheck.h"
 #include "io/StrippedAssets.h"
+#include "asset/AssetIndex.h"
 
 #include <gtest/gtest.h>
 

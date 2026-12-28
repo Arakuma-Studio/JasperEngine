@@ -43,8 +43,8 @@ namespace jasperengine::editor{
         size_t memoryBytes() const override {
             size_t bytes = sizeof(*this) + targets.capacity() * sizeof(Entity);
             for (const PrefabUnpackRecord& record : records) {
-                bytes += sizeof(record) + record.instance.members.size() * sizeof(Prefab::EntityMember) +
-                    record.instance.overrides.size() * sizeof(Prefab::ObjectOverrides);
+                bytes += sizeof(record) + record.instance.members.size() * sizeof(PrefabEntityMember) +
+                    record.instance.overrides.size() * sizeof(PrefabObjectOverrides);
             }
             return bytes;
         }

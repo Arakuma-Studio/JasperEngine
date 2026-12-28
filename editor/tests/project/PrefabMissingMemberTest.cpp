@@ -26,6 +26,7 @@
 #include "Stream.h"
 #include "support/AllocationCounter.h"
 #include "util/Prefab.h"
+#include "util/AssetDatabase.h"
 
 #include <chrono>
 #include <cstdio>

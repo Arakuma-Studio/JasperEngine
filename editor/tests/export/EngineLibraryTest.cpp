@@ -17,6 +17,7 @@
 #include "toolchains/Toolchains.h"
 #include "util/Sha256.h"
 #include "util/ZipArchive.h"
+#include "command/CommandHistory.h"
 
 #include <gtest/gtest.h>
 

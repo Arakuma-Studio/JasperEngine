@@ -23,6 +23,7 @@
 #include "texture/Texture.h"
 #include "util/Sha256.h"
 #include "util/TestJobHold.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

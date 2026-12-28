@@ -45,6 +45,9 @@
 #include "EditorVersion.h"
 #include "asset/ExcludedFolders.h"
 #include "export/BinarySymbols.h"
+#include "util/AssetDatabase.h"
+#include "asset/AssetIndex.h"
+#include "texture/TextureImportSettings.h"
 
 #include <algorithm>
 #include <fstream>

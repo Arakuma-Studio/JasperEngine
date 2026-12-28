@@ -33,6 +33,8 @@
 #include "window/BookmarksWindow.h"
 
 #include "imgui_internal.h"
+#include "search/AssetSearchIndex.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cstdio>

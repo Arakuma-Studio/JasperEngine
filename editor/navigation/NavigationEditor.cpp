@@ -20,6 +20,7 @@
 #include "command/type/PropertyCmd.h"
 #include "command/CommandHandle.h"
 #include "util/ContentHash.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <chrono>

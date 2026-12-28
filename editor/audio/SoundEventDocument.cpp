@@ -14,6 +14,7 @@
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
 #include "util/ProjectFileWrites.h"
+#include "util/AssetDatabase.h"
 
 #include <cstdio>
 #include <cstdlib>

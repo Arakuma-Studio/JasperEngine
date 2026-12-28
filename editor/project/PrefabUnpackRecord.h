@@ -13,7 +13,7 @@ namespace jasperengine::editor{
     struct PrefabUnpackRecord {
         std::filesystem::path path;       // prefab asset the instance followed
         size_t index = 0;                 // position in the asset's instance list for the scene
-        Prefab::Instance instance;        // members, registry mapping and overrides
+        PrefabInstance instance;        // members, registry mapping and overrides
         bool hadComponent = false;
         PrefabComponent component;        // the root's PrefabComponent
         std::vector<PrefabNestedState> nestedBefore;

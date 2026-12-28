@@ -38,6 +38,7 @@
 #include "window/CodeEditor.h"
 #include "vcs/VcsEditorOps.h"
 #include "vcs/scene/SceneDiffJson.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <chrono>

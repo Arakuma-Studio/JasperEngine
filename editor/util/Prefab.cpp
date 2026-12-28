@@ -9,6 +9,7 @@
 #include "util/PrefabPlacement.h"
 #include "util/WorldTransforms.h"
 #include "util/YamlNumbers.h"
+#include "util/Prefab.h"
 
 #include <unordered_set>
 
@@ -491,14 +492,14 @@ void Prefab::takeAssetData(Prefab&& loaded) {
     diskSha1 = std::move(loaded.diskSha1);
 }
 
-Entity Prefab::Instance::getRegistryEntity(Entity localEntity) const {
+Entity PrefabInstance::getRegistryEntity(Entity localEntity) const {
     if (localEntity == NULL_ENTITY) {
         return NULL_ENTITY;
     }
     if (localEntity == rootEntity) {
         return rootRegistryEntity;
     }
-    for (const EntityMember& member : members) {
+    for (const PrefabEntityMember& member : members) {
         if (member.localEntity == localEntity) {
             return member.registryEntity;
         }
@@ -506,14 +507,14 @@ Entity Prefab::Instance::getRegistryEntity(Entity localEntity) const {
     return NULL_ENTITY;
 }
 
-Entity Prefab::Instance::getLocalEntity(Entity registryEntity) const {
+Entity PrefabInstance::getLocalEntity(Entity registryEntity) const {
     if (registryEntity == NULL_ENTITY) {
         return NULL_ENTITY;
     }
     if (registryEntity == rootRegistryEntity) {
         return rootEntity;
     }
-    for (const EntityMember& member : members) {
+    for (const PrefabEntityMember& member : members) {
         if (member.registryEntity == registryEntity) {
             return member.localEntity;
         }
@@ -521,7 +522,7 @@ Entity Prefab::Instance::getLocalEntity(Entity registryEntity) const {
     return NULL_ENTITY;
 }
 
-const Prefab::ObjectOverrides* Prefab::Instance::findOverrides(Entity localEntity) const {
+const PrefabObjectOverrides* PrefabInstance::findOverrides(Entity localEntity) const {
     auto it = overrides.find(localEntity);
     return it != overrides.end() ? &it->second : nullptr;
 }

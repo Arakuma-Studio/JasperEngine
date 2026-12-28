@@ -22,6 +22,7 @@
 #include "util/TestJobHold.h"
 
 #include "stb_image.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cctype>

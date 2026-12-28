@@ -21,6 +21,7 @@
 #include "texture/TextureTypeInference.h"
 
 #include "json.hpp"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cmath>

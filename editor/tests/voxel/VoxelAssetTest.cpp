@@ -23,6 +23,7 @@
 #include "voxel/VoxelFile.h"
 
 #include "json.hpp"
+#include "asset/AssetRefSchema.h"
 
 #include <fstream>
 #include <set>

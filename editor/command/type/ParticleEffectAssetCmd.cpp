@@ -11,6 +11,7 @@
 #include "io/AtomicFile.h"
 #include "particles/ParticleEffectCodec.h"
 #include "particles/ParticleEffectLibrary.h"
+#include "util/AssetDatabase.h"
 
 #include <filesystem>
 #include <system_error>

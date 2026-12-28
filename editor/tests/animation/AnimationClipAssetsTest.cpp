@@ -40,6 +40,7 @@
 #include "util/Util.h"
 
 #include "support/PosixCompat.h"
+#include "util/Prefab.h"
 
 #include <chrono>
 #include <cstdlib>

@@ -3,7 +3,6 @@
 
 #pragma once
 
-#include "preset/DefaultPreset.h"
 #include "subsystem/GamepadCursor.h"
 #include "terrain/TerrainQuality.h"
 #include "window/GameResolutions.h"
@@ -11,49 +10,30 @@
 #include "render/SceneDisplaySettings.h"
 #include "Catalog.h"
 #include "sceneview/SceneViewState.h"
-#include "command/CommandHistory.h"
-#include "Generator.h"
+#include "GeneratorTypes.h"
 #include "Configs.h"
 #include "util/ModifiedFlag.h"
-#include "util/Prefab.h"
 #include "LoadReport.h"
-#include "registry/SortingLayers.h"
 #include "SceneBackup.h"
 #include <optional>
-#include "io/watch/FileWatcher.h"
-#include "util/AssetDatabase.h"
-#include "asset/AssetFileWrite.h"
-#include "asset/AssetIndex.h"
-#include "asset/AssetRefSchema.h"
-#include "asset/MissingAssetTracker.h"
 #include "organisation/AssetLabels.h"
 #include "organisation/Organisation.h"
-#include "search/AssetSearchIndex.h"
 #include "util/CxxStandards.h"
 #include "util/ImplPtr.h"
-#include "util/Util.h"
-#include "physics/PlacementSettings.h"
 #include "particles/ParticleQaSettings.h"
-#include "procmat/ProcMatQaSettings.h"
-#include "vfx/VfxQaSettings.h"
 #include "navigation/NavigationProjectSettings.h"
-#include "voxel/VoxelProjectSettings.h"
 #include "render/shadow/ShadowTiers.h"
 #include "render/LightingTiers.h"
-#include "device/DeviceSettings.h"
-#include "texture/TextureImportSettings.h"
 #include "titleart/TitleArtSettings.h"
 #include "pixelart/PixelArtSettings.h"
 #include "export/SizeBudgetRow.h"
-#include "model/ModelImportSettings.h"
-#include "SaveGameSettings.h"
 #include "vcs/VcsTypes.h"
 #include "util/PlatformRules.h"
+#include "util/PrefabInstance.h"
+#include "asset/ReadStamp.h"
+#include "shader/ShaderBuildTypes.h"
 #include "util/ApplePrivacy.h"
 #include "platform/WindowsCodeSigning.h"
-#include "window/SpriteNormalsWindowSettings.h"
-#include "input/InputActions.h"
-#include "shader/ShaderGlobals.h"
 
 #include "yaml-cpp/yaml.h"
 
@@ -62,7 +42,6 @@
 #include <optional>
 #include <chrono>
 #include <future>
-#include "jobs/JobSystem.h"
 #include <map>
 #include <cstdint>
 #include <set>
@@ -75,15 +54,28 @@
 #include <future>
 #include <mutex>
 #include "render/RenderUtil.h"
-#include "manager/SceneManager.h"
+#include "texture/TextureFilterMode.h"
+#include "input/InputManagerFormat.h"
+#include "ShippingTypes.h"
+#include "asset/AssetTypes.h"
 
 namespace jasperengine{
     struct AnimationPlayerClip;
     struct ScriptEntry;
+    struct PrefabComponent;
+    struct DeviceSettings;
+    struct FileChange;
+    struct Guid;
+    struct SceneResources;
+    struct ShaderGlobalDecl;
+    struct SortingLayerInfo;
+    enum class AssetType : uint8_t;
+    enum class TransparencySortMode : uint8_t;
 }
 
 namespace jasperengine {
     struct VoxelAsset;
+    namespace pixelart { struct TransitionDefaults; }
 }
 
 namespace jasperengine::editor{
@@ -96,6 +88,37 @@ namespace jasperengine::editor{
     class PrefabImportTemplates;  // editor/project/PrefabImportTemplates.h
     class ProjectFileList;      // editor/project/ProjectFileList.h
     class ScriptBreakpoints;    // editor/util/ScriptBreakpoints.h
+    class AssetDatabase;
+    class AssetIndex;
+    class AssetSearchIndex;
+    class CommandHistory;
+    class MissingAssetTracker;
+    class Prefab;
+    struct AssetChange;         // editor/util/AssetDatabase.h
+    struct AssetResolution;     // editor/util/AssetDatabase.h
+    struct AssetRoots;          // editor/asset/AssetIndex.h
+    struct CustomShaderPaths;   // editor/util/Util.h
+    struct AudioSettings;       // these seven: editor/Generator.h
+    struct DrawSubmissionSettings;
+    struct HtmlUiRenderSettings;
+    struct LoadingSettings;
+    struct PlayerSettings;
+    struct ShaderCreationProjectSettings;
+    struct ThreadingProjectSettings;
+    struct DebugSettings;       // editor/DebugSettings.h
+    struct DefaultPreset;
+    struct DepEdge;
+    struct ModelProjectSettings;
+    struct PhysicsPlacementSettings;
+    struct SaveGameSettings;
+    struct SelectionState;      // editor/command/CommandHistory.h
+    struct SpriteNormalsWindowSettings;
+    struct TextureProjectSettings;
+    struct VoxelProjectSettings;
+    enum class DepEdgeKind : uint16_t;
+    enum class ModelFamily : uint8_t;
+    namespace procmat { struct ProcMatQaSettings; }
+    namespace vfxedit { struct VfxQaSettings; }
     struct BakedPrefab;
     struct DocumentFile;        // editor/DocumentFile.h
     namespace vcs {
@@ -264,7 +287,7 @@ namespace jasperengine::editor{
     // it back at Stop with the scene's snapshot
     struct PlayPrefabState {
         bool valid = false;
-        std::map<std::filesystem::path, std::vector<Prefab::Instance>> instances;
+        std::map<std::filesystem::path, std::vector<PrefabInstance>> instances;
         std::map<Entity, MissingPrefabInstance> missingPrefabs;
     };
 
@@ -347,7 +370,7 @@ namespace jasperengine::editor{
         // of these, which a GameObject further down the file needs.
         std::unordered_set<Entity> reservedEntityIds;
         // Every id kept, since the scene opened, for a GameObject its prefab did not have
-        // (Prefab::Instance::unused): the scene's references can name them, so no other GameObject gets one
+        // (PrefabInstance::unused): the scene's references can name them, so no other GameObject gets one
         std::unordered_set<Entity> keptEntityIds;
         // A scene of Project::instantiatePrefabPreview (a thumbnail): its Missing Prefabs are
         // not reported
@@ -407,18 +430,18 @@ namespace jasperengine::editor{
     struct NestedPrefabRecovery {
         std::filesystem::path path;
         Entity rootEntity = NULL_ENTITY;
-        std::vector<Prefab::EntityMember> members;
+        std::vector<PrefabEntityMember> members;
     };
 
     struct NodeRecoveryEntry {
         YAML::Node node;
         size_t transformIndex = 0;
-        std::vector<Prefab::EntityMember> members;
-        std::map<Entity, Prefab::ObjectOverrides> overrides;
+        std::vector<PrefabEntityMember> members;
+        std::map<Entity, PrefabObjectOverrides> overrides;
         std::vector<NestedPrefabRecovery> nestedPrefabs;
         // Removed GameObject entries of the instance inside the branch the Prefab lost,
         // dropped with it. An entry with no node is an instance that did not hold the branch.
-        std::unordered_map<Entity, std::vector<Prefab::EntityMember>> removed;
+        std::unordered_map<Entity, std::vector<PrefabEntityMember>> removed;
     };
 
     using NodeRecovery = std::map<std::string, NodeRecoveryEntry>;
@@ -434,8 +457,8 @@ namespace jasperengine::editor{
         Entity parent = NULL_ENTITY;
         size_t index = 0;                     // Transform index, or tracked list index
         bool hasTransform = false;
-        std::vector<Prefab::EntityMember> members;  // the instance's members in the branch
-        std::map<Entity, Prefab::ObjectOverrides> overrides;
+        std::vector<PrefabEntityMember> members;  // the instance's members in the branch
+        std::map<Entity, PrefabObjectOverrides> overrides;
         std::vector<NestedPrefabRecovery> nestedPrefabs;  // containing ones first
 
         bool valid() const { return registryEntity != NULL_ENTITY && node.IsMap(); }
@@ -452,14 +475,14 @@ namespace jasperengine::editor{
 
     // What Revert of a removed GameObject did, for its undo
     struct PrefabRemovalRevert {
-        std::vector<Prefab::EntityMember> entry;    // the entry's recorded members
-        std::vector<Prefab::EntityMember> created;  // what the revert made, whose ids a redo takes
+        std::vector<PrefabEntityMember> entry;    // the entry's recorded members
+        std::vector<PrefabEntityMember> created;  // what the revert made, whose ids a redo takes
         Entity local = NULL_ENTITY;                 // the GameObject brought back, if any
     };
 
     // What Apply of a removed GameObject did, for its undo
     struct PrefabRemovalApply {
-        std::vector<Prefab::EntityMember> entry;  // the applying instance's entry
+        std::vector<PrefabEntityMember> entry;  // the applying instance's entry
         Entity registryParent = NULL_ENTITY;
         NodeRecovery recovery;                    // the GameObject in the Prefab and its instances
     };
@@ -468,8 +491,8 @@ namespace jasperengine::editor{
     // of it its own overrides (Project::promoteNestedAssetData)
     struct PrefabNestedState {
         Entity root = NULL_ENTITY;
-        std::map<Entity, Prefab::ObjectOverrides> overrides;
-        std::unordered_map<Entity, std::vector<Prefab::EntityMember>> removed;
+        std::map<Entity, PrefabObjectOverrides> overrides;
+        std::unordered_map<Entity, std::vector<PrefabEntityMember>> removed;
         std::filesystem::path path;   // the level at that root (a variant's base level)
     };
 
@@ -484,7 +507,7 @@ namespace jasperengine::editor{
     struct PrefabInstanceLevel {
         std::filesystem::path path;
         Prefab* prefab = nullptr;
-        Prefab::Instance* instance = nullptr;
+        PrefabInstance* instance = nullptr;
     };
 
     // An instance nested in another one, as the holding instance sees it: a member that is a
@@ -493,7 +516,7 @@ namespace jasperengine::editor{
         Entity registryEntity = NULL_ENTITY;      // in the holder's prefab: a nested root, or its root (variant)
         Entity localRoot = NULL_ENTITY;
         std::filesystem::path path;               // the nested instance's prefab
-        Prefab::Instance* instance = nullptr;     // nullptr: a Missing Prefab
+        PrefabInstance* instance = nullptr;     // nullptr: a Missing Prefab
         bool variantBase = false;                 // the base level of a variant instance
     };
 
@@ -502,7 +525,7 @@ namespace jasperengine::editor{
     struct PrefabHolderLink {
         std::filesystem::path path;
         Prefab* prefab = nullptr;
-        Prefab::Instance* instance = nullptr;
+        PrefabInstance* instance = nullptr;
         Entity registryEntity = NULL_ENTITY;      // the held instance's root in `prefab`
         bool variant = false;
     };
@@ -513,7 +536,7 @@ namespace jasperengine::editor{
     struct PrefabObjectRef {
         std::filesystem::path path;               // prefab of that instance
         Prefab* prefab = nullptr;
-        Prefab::Instance* instance = nullptr;
+        PrefabInstance* instance = nullptr;
         Entity localEntity = NULL_ENTITY;
         Entity registryEntity = NULL_ENTITY;      // in `prefab`
         bool isRoot = false;                      // the instance's root
@@ -1618,7 +1641,7 @@ namespace jasperengine::editor{
         // it), to show, open and match it
         std::string resolveShaderFile(const std::string& relative) const;
         // Util::resolveCustomShaderPaths with each entry point through resolveShaderFile
-        Util::CustomShaderPaths resolveCustomShaderFiles(const std::string& customShader) const;
+        CustomShaderPaths resolveCustomShaderFiles(const std::string& customShader) const;
         // reads a fork file as the shader compilers and manifests see it
         bool readShaderFile(const std::string& relative, std::string& content) const;
 
@@ -2575,7 +2598,7 @@ namespace jasperengine::editor{
         // Promotes to a per-instance override every member component holding an entity
         // reference that points outside the prefab (cross-scene, or a non-member local
         // entity). Such references cannot be shared, so overriding keeps and persists them.
-        static void overrideExternalRefComponents(EntityRegistry* scene, Prefab::Instance& instance);
+        static void overrideExternalRefComponents(EntityRegistry* scene, PrefabInstance& instance);
 
         //=== Asset identity (S04, editor/project/ProjectAssets.cpp) ===
 
@@ -2593,7 +2616,7 @@ namespace jasperengine::editor{
         // The Missing Assets lists, brought up to date with the database and the index
         MissingAssetTracker& getMissingAssets();
         // The roots reference hints are relative to (assets and Lua directories), project-relative
-        AssetIndex::Roots getAssetRoots() const;
+        AssetRoots getAssetRoots() const;
         std::string assetHintToProjectPath(const std::string& hint, AssetPathBase base) const;
         std::string projectPathToAssetHint(const std::string& projectRelative, AssetPathBase base) const;
         // A reference to the asset at a path (relative to base), with its GUID
@@ -2615,7 +2638,7 @@ namespace jasperengine::editor{
         // What resolve_asset answers: an asset by GUID or project-relative path, as the database has it. A miss
         // only looks at the disk again: a path the database has not seen (written a moment ago) is imported
         // alone, a GUID it does not know takes a refresh. A hit touches nothing.
-        AssetDatabase::Resolution resolveAsset(const std::string& asset, const std::string& hint, AssetType expected);
+        AssetResolution resolveAsset(const std::string& asset, const std::string& hint, AssetType expected);
         // A file on disk at `projectRelative` the database has not seen yet is imported now, alone; true when it was
         bool importUnseenAsset(const std::string& projectRelative);
         // The identity keys (guid, formerGuids) a scene, prefab or material file is written
@@ -2640,7 +2663,7 @@ namespace jasperengine::editor{
         void refreshAssetHints();
         // What a file operation (AssetOps) or the refresh found changed reaches the editor:
         // prefabs in memory, the dependency index, the loaded documents' hints
-        void onAssetFilesChanged(const std::vector<AssetDatabase::Change>& changes);
+        void onAssetFilesChanged(const std::vector<AssetChange>& changes);
         // The files that arrived while the editor was closed (AssetDatabase::takeOpenChanges) get
         // what a file arriving with the project open gets (onAssetFilesChanged), a few per call
         // until `budgetMs` passes, after the load (not under its modal) and before anything else
@@ -2879,8 +2902,8 @@ namespace jasperengine::editor{
         bool recordPrefabComponentRemoved(uint32_t sceneId, Entity entity, ComponentType type);
         // The overrides of a GameObject at its owning level, for undo; false when it is not a
         // GameObject of an instance
-        bool getPrefabEditOverrides(uint32_t sceneId, Entity entity, Prefab::ObjectOverrides& overrides) const;
-        void setPrefabEditOverrides(uint32_t sceneId, Entity entity, const Prefab::ObjectOverrides& overrides);
+        bool getPrefabEditOverrides(uint32_t sceneId, Entity entity, PrefabObjectOverrides& overrides) const;
+        void setPrefabEditOverrides(uint32_t sceneId, Entity entity, const PrefabObjectOverrides& overrides);
         // Apply writes prefab assets, which Play mode must leave alone (Unity's Overrides
         // are not applied while playing either)
         bool canApplyPrefabOverrides(std::string* reason = nullptr) const;
@@ -2959,7 +2982,7 @@ namespace jasperengine::editor{
         bool isComponentOverridden(uint32_t sceneId, Entity entity, ComponentType type) const;
         // The overridden property names of a component ("*" for the whole of it)
         std::set<std::string> getOverriddenProperties(uint32_t sceneId, Entity entity, ComponentType type) const;
-        Prefab::ObjectOverrides getPrefabObjectOverrides(uint32_t sceneId, Entity entity) const;
+        PrefabObjectOverrides getPrefabObjectOverrides(uint32_t sceneId, Entity entity) const;
         // The value the GameObject's property (or whole component) would have without its
         // owning instance's own override: the prefab's, with what the prefabs holding the
         // instance override of it. False when the prefab GameObject has no such component.
@@ -3059,7 +3082,7 @@ namespace jasperengine::editor{
         // asset-level data for them (references in the prefab's ids; what refers outside
         // stays overridden in the scene), out of the scene's
         void moveNestedInstancesToAsset(Prefab& prefab, const std::filesystem::path& prefabPath, SceneProject* sceneProject, Entity holderRoot,
-            const std::vector<Prefab::EntityMember>& nestedRoots);
+            const std::vector<PrefabEntityMember>& nestedRoots);
         // Components of the instance's GameObjects referring outside it (and the instances
         // nested in it) become whole-component overrides: the prefab cannot hold them
         void overrideOutsideReferences(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& level = {},
@@ -3102,27 +3125,27 @@ namespace jasperengine::editor{
         std::unordered_map<Entity, Entity> getPrefabReferenceMap(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& level = {});
         // The instance whose root is `root` (of the prefab its PrefabComponent names: for an
         // instance of a variant the outermost level, see findInstanceAt)
-        Prefab::Instance* findInstanceRootedAt(SceneProject* sceneProject, Entity root, std::filesystem::path* path = nullptr);
+        PrefabInstance* findInstanceRootedAt(SceneProject* sceneProject, Entity root, std::filesystem::path* path = nullptr);
 
         // ---- Prefab Variants (editor/project/ProjectPrefabVariant.cpp, PREFABS.md 19) ----
 
         // The instance of `path` rooted at `root` (any level of a variant instance's root);
         // the outermost (findInstanceRootedAt) for an empty path
-        Prefab::Instance* findInstanceAt(SceneProject* sceneProject, Entity root, const std::filesystem::path& path,
+        PrefabInstance* findInstanceAt(SceneProject* sceneProject, Entity root, const std::filesystem::path& path,
             std::filesystem::path* resolved = nullptr);
-        const Prefab::Instance* findInstanceAt(const SceneProject* sceneProject, Entity root, const std::filesystem::path& path,
+        const PrefabInstance* findInstanceAt(const SceneProject* sceneProject, Entity root, const std::filesystem::path& path,
             std::filesystem::path* resolved = nullptr) const;
         // Every level rooted at `root`, outermost first (one for an original prefab)
         std::vector<PrefabInstanceLevel> getInstanceLevels(SceneProject* sceneProject, Entity root);
         // The one that keeps the place of a GameObject added below one its prefab does not have now
-        // (Prefab::Instance::unusedParents), while it is below that instance's root; no instance when none does
+        // (PrefabInstance::unusedParents), while it is below that instance's root; no instance when none does
         PrefabInstanceLevel findUnusedParentLevel(SceneProject* sceneProject, Entity entity);
         // The instances nested in an instance of `path`: its variant base level first, then
         // its members that are nested roots (a Missing one without instance)
         std::vector<NestedInstanceLevel> getNestedInstanceLevels(SceneProject* sceneProject, const std::filesystem::path& path,
-            const Prefab::Instance& instance);
+            const PrefabInstance& instance);
         std::vector<NestedInstanceLevel> getNestedInstanceLevels(const SceneProject* sceneProject, const std::filesystem::path& path,
-            const Prefab::Instance& instance) const;
+            const PrefabInstance& instance) const;
         // The next level outwards of the instance of `path` rooted at `root`; false for an
         // outermost instance
         bool findPrefabHolder(SceneProject* sceneProject, Entity root, const std::filesystem::path& path, PrefabHolderLink& link);
@@ -3164,7 +3187,7 @@ namespace jasperengine::editor{
             const Prefab* holder = nullptr);
         void addStrippedToMap(SceneProject* sceneProject, const Prefab& prefab, std::unordered_map<Entity, Entity>& registryToLocal);
         // The local root of the instance nested in `instance` a nested data entry is for
-        Entity findNestedLocalRoot(SceneProject* sceneProject, const Prefab& prefab, const Prefab::Instance& instance, const PrefabInstanceData& entry);
+        Entity findNestedLocalRoot(SceneProject* sceneProject, const Prefab& prefab, const PrefabInstance& instance, const PrefabInstanceData& entry);
         // Import internals: a holding prefab's data for the instance rooted at nestedRoot
         // (values in the holder's ids, made local by holderMap; the root's from the holder's own
         // GameObject for it, holderRoot, when given), and the scene's data and added GameObjects
@@ -3175,14 +3198,14 @@ namespace jasperengine::editor{
             const HolderRoot* holderRoot, bool skipRoot, size_t depth = 0, const std::filesystem::path& level = {});
         void applySceneData(SceneProject* sceneProject, Entity instanceRoot, const PrefabInstanceData& data, size_t depth = 0,
             const std::filesystem::path& level = {});
-        // Whether an instance keeps the id for a GameObject its prefab does not have now (Prefab::Instance::unused)
+        // Whether an instance keeps the id for a GameObject its prefab does not have now (PrefabInstance::unused)
         bool isKeptMemberId(const SceneProject& sceneProject, Entity id) const;
         void decodeSceneAddedGameObjects(SceneProject* sceneProject, std::vector<Entity>* entities, Entity instanceRoot, const PrefabInstanceData& data,
             std::unordered_map<Entity, Entity>* entityRemap, std::vector<Entity>& allResult, size_t depth = 0, const std::filesystem::path& level = {});
         // What the prefabs holding the instance rooted at instanceRoot (outwards) override of
         // some of its GameObjects (registry entities) and of some instances nested in it
         void applyLayersAbove(SceneProject* sceneProject, Entity instanceRoot, const std::unordered_set<Entity>& registryEntities,
-            const std::vector<Prefab::EntityMember>& nestedRoots, const std::filesystem::path& level = {});
+            const std::vector<PrefabEntityMember>& nestedRoots, const std::filesystem::path& level = {});
         // Unpack of the instance rooted at instanceRoot (of `path`): what its prefab (and the
         // prefabs it nests, down the chain) override of the instances nested in it becomes
         // their own (scene) overrides and removed GameObjects, as Unity does; the GameObjects

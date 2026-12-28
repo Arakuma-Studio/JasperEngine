@@ -101,6 +101,7 @@
 #include "reflect/Reflect.h"
 #include "util/YamlNumbers.h"
 #include "util/TerrainDetailRules.h"
+#include "util/AssetDatabase.h"
 
 #include <unordered_set>
 #include <algorithm>

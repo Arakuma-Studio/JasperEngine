@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "command/type/ShaderGlobalsCmd.h"
 #include "util/ShaderGlobalsUsage.h"
+#include "command/CommandHistory.h"
 
 #include <algorithm>
 #include <cstdio>

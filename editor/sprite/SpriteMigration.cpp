@@ -25,6 +25,8 @@
 
 #include "stb_image.h"
 #include "asset/ExcludedFolders.h"
+#include "util/AssetDatabase.h"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cmath>

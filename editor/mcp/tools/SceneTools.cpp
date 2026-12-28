@@ -53,6 +53,8 @@
 #include "window/ProjectWindow.h"
 #include "reload/HotReloadService.h"
 #include "window/SceneWindow.h"
+#include "command/CommandHistory.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <cctype>

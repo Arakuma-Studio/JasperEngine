@@ -141,6 +141,7 @@
 #include "Out.h"
 #include "Stream.h"
 #include "imgui_internal.h"
+#include "util/Prefab.h"
 #include <algorithm>
 #include <cctype>
 #include <tuple>

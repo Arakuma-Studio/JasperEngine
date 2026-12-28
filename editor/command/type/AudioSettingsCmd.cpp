@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "AudioSettingsCmd.h"
+#include "Generator.h"
 
 using namespace jasperengine;
 

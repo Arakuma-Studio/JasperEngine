@@ -13,6 +13,7 @@
 #include "command/type/EntityNameCmd.h"
 #include "command/type/RevertFilesCmd.h"
 #include "vcs/VcsEditorOps.h"
+#include "util/AssetDatabase.h"
 
 namespace RevertFilesCmdTest_cpp {
 

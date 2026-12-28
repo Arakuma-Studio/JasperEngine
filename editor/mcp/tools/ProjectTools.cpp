@@ -53,6 +53,7 @@
 #include "window/CodeEditor.h"
 #include "window/ConsoleWindow.h"
 #include "window/ProjectWindow.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <cstdlib>

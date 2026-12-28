@@ -17,6 +17,8 @@
 #include "window/EditorModal.h"
 
 #include "imgui.h"
+#include "util/AssetDatabase.h"
+#include "command/CommandHistory.h"
 
 #include <algorithm>
 #include <cstdio>

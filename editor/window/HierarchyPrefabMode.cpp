@@ -12,6 +12,7 @@
 #include "external/IconsFontAwesome6.h"
 #include "util/BidiText.h"
 #include "shortcuts/CommandCatalog.h"
+#include "util/Prefab.h"
 
 using namespace jasperengine;
 

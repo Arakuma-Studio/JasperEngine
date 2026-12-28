@@ -31,6 +31,8 @@
 #include "shortcuts/ShortcutsWindow.h"
 #include "window/BookmarksWindow.h"
 #include "window/ProjectWindow.h"
+#include "util/AssetDatabase.h"
+#include "search/AssetSearchIndex.h"
 
 #include <algorithm>
 

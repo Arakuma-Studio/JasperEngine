@@ -24,6 +24,7 @@
 #include "reload/HotReloadService.h"
 #include "reload/handlers/ReloadHandlers.h"
 #include "subsystem/MeshSystem.h"
+#include "asset/AssetIndex.h"
 
 #include <gtest/gtest.h>
 

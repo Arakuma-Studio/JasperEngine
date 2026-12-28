@@ -43,6 +43,7 @@
 #include "util/Sha256.h"
 
 #include "json.hpp"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <cstring>

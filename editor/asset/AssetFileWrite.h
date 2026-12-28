@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include "asset/ReadStamp.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -25,13 +27,6 @@ namespace jasperengine::editor::assetio {
 
     bool readFile(const std::filesystem::path& path, std::string& bytes);
 
-    // What a file was when it was read (taken before reading it)
-    struct ReadStamp {
-        bool exists = false;
-        std::uintmax_t size = 0;
-        std::filesystem::file_time_type modified{};
-        bool operator==(const ReadStamp&) const = default;
-    };
     ReadStamp stampOf(const std::filesystem::path& path);
 
     // writeFile for an edit of the bytes read after `read` was taken (a GUID line put into a

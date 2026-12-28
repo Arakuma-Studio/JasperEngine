@@ -34,6 +34,7 @@
 #include "support/TestTempDir.h"
 
 #include "LogCapture.h"
+#include "util/AssetDatabase.h"
 
 #include <gtest/gtest.h>
 

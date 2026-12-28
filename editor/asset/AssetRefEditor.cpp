@@ -18,6 +18,8 @@
 #include "util/EntityClipboard.h"
 
 #include "yaml-cpp/yaml.h"
+#include "asset/AssetIndex.h"
+#include "util/Prefab.h"
 
 #include <algorithm>
 #include <functional>

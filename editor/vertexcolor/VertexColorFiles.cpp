@@ -21,6 +21,7 @@
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 #include "vertexcolor/VertexColorFile.h"
+#include "util/AssetDatabase.h"
 
 #include <condition_variable>
 #include <map>

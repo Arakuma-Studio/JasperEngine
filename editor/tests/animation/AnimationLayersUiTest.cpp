@@ -38,6 +38,7 @@
 
 #include "support/PosixCompat.h"
 #include "support/QueuedEditorHost.h"
+#include "util/AssetDatabase.h"
 
 #include <cstdlib>
 #include <filesystem>

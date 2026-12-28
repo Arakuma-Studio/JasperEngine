@@ -40,6 +40,7 @@
 #include "project/ProjectPrefabInternal.h"
 
 #include "support/PosixCompat.h"
+#include "util/AssetDatabase.h"
 
 #include <cstdlib>
 #include <filesystem>

@@ -15,6 +15,7 @@
 #include "model/ModelCookQueue.h"
 
 #include "json.hpp"
+#include "asset/AssetIndex.h"
 
 #include <algorithm>
 #include <chrono>

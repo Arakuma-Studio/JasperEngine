@@ -20,6 +20,7 @@
 #include "util/NativePlugins.h"
 #include "util/PlatformRules.h"
 #include "util/Sha256.h"
+#include "texture/TextureImportSettings.h"
 
 #include <algorithm>
 #include <cctype>

@@ -50,6 +50,7 @@
 #include <sstream>
 #include <vector>
 #include "util/FileUtils.h"
+#include "util/AssetDatabase.h"
 
 #if defined(_WIN32)
     #include <fcntl.h>

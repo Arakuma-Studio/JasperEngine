@@ -16,6 +16,7 @@
 #include "util/FileUtils.h"
 #include "voxel/VoxelFile.h"
 #include "voxel/VoxelGenerationTask.h"
+#include "util/AssetDatabase.h"
 
 #include <span>
 #include <sstream>

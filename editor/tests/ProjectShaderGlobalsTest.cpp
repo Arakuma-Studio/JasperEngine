@@ -18,6 +18,7 @@
 #include "util/ShaderGlobalsJson.h"
 #include "util/ShaderGlobalsEdit.h"
 #include "yaml-cpp/yaml.h"
+#include "command/CommandHistory.h"
 
 #include <string>
 #include <vector>

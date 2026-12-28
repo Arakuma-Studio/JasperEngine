@@ -19,6 +19,7 @@
 #include "texture/Texture.h"
 #include "tilemap/TilesetPool.h"
 #include "util/Sha256.h"
+#include "util/AssetDatabase.h"
 
 #include <algorithm>
 #include <atomic>

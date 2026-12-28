@@ -11,6 +11,14 @@
 #include "util/ShaderGlobalsEdit.h"
 #include "util/ShaderGlobalsUsage.h"
 #include "util/NativePluginMerge.h"
+#include "SaveGameSettings.h"
+#include "device/DeviceSettings.h"
+#include "procmat/ProcMatQaSettings.h"
+#include "vfx/VfxQaSettings.h"
+#include "model/ModelImportSettings.h"
+#include "Generator.h"
+#include "DebugSettings.h"
+#include "pixelart/ScreenTransition.h"
 
 #include <string>
 #include <filesystem>

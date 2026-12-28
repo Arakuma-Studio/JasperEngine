@@ -18,6 +18,7 @@
 #include "support/TestTempDir.h"
 #include "util/AssetDatabase.h"
 #include "window/dialog/BundlesPane.h"
+#include "asset/AssetIndex.h"
 
 #include <filesystem>
 #include <fstream>
