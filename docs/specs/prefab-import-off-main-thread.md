@@ -11,7 +11,7 @@ code and not run.
 
 After Play, the editor cooks every closed scene the project's build lacks, about one a frame. #1395
 moved each scene's file read, parse and migration to a Background job. The decode stays on the
-main thread because it builds every prefab instance through `Project::importPrefab`, which reads
+main thread because it builds every prefab instance through `ProjectPrefabs::importPrefab`, which reads
 and writes the project's prefab registry. On a prefab-heavy project that import is 343 of 407 ms
 per scene (#1395's measure: 28 nested prefabs, 30 instances per scene). This spec moves the decode,
 prefab instances included, to a job that works on a snapshot of the prefabs and a registry of
@@ -49,7 +49,7 @@ Out of scope:
   (`:9716`), `SceneCooker::cookScene` (`:9717`), `FileUtils::writeIfChanged` (`:9720`),
   `deleteSceneProject` (`:9726`), `cleanupPrefabsForScene` (`:9729`).
 - `decodeSceneProjectEntities` (`editor/Stream.cpp:5569`) → `decodeEntity` → `decodePrefabInstance`
-  (`editor/StreamPrefab.cpp:638`, called at `Stream.cpp:6729`) → `Project::importPrefab`
+  (`editor/StreamPrefab.cpp:638`, called at `Stream.cpp:6729`) → `ProjectPrefabs::importPrefab`
   (`editor/project/ProjectPrefabImport.cpp:946`, called at `StreamPrefab.cpp:653`).
 - `importPrefab` recurses for each nested root (`:1337`) and, through `decodeSceneAddedGameObjects`
   (`:676`, `decodeEntity` at `:725`), for each prefab instance among a scene's added GameObjects.
@@ -184,10 +184,10 @@ installed on the cook path, so the load issues recorded there are dropped as tod
 ## 4. Reference
 
 None outside JasperEngine. In our code:
-- `Project::withUnsavedPrefabStages` (`PrefabStage.cpp:881`) lists what a `Prefab`'s asset data is
+- `ProjectPrefabs::withUnsavedPrefabStages` (`PrefabStage.cpp:881`) lists what a `Prefab`'s asset data is
   (registry, its entities, root, nested data, stripped and added objects, `needsUpgrade`) and swaps
   it for a build.
-- `Project::encodePrefabNode` (`ProjectPrefabPaths.cpp:849`) and its use to capture an asset for
+- `ProjectPrefabs::encodePrefabNode` (`ProjectPrefabPaths.cpp:849`) and its use to capture an asset for
   undo (`ProjectPrefabOverrideModel.cpp:1479`).
 - `bakePrefabForExport` (`ProjectPrefabImport.cpp:2104`) and `instantiatePrefabPreview`
   (`ProjectPrefabReplace.cpp:1018`) already import into a scratch scene id and drop its instances.

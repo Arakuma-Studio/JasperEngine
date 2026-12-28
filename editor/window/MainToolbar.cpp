@@ -21,6 +21,7 @@
 #include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "window/dialog/EditorSettingsWindow.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -92,7 +93,7 @@ bool editor::MainToolbar::canTogglePlay() const {
     }
     // In Prefab Mode Play runs the scene Prefab Mode was entered from (Unity plays the open
     // scenes; the stage stays open and editable)
-    const SceneProject* selected = project->getScene(project->getSceneBehindPrefabStage(project->getSelectedSceneId()));
+    const SceneProject* selected = project->getScene(project->prefabs().getSceneBehindPrefabStage(project->getSelectedSceneId()));
     return selected && selected->playState == ScenePlayState::STOPPED && !project->isAnyScenePlaying();
 }
 
@@ -113,7 +114,7 @@ void editor::MainToolbar::togglePlay() {
         project->stop(playSceneId);
     } else if (ImporterPrompt::guard([this]() { togglePlay(); })) {
         // import settings edited and not applied (S53 R17): Play starts after Apply or Revert
-    } else if (SceneProject* selected = project->getScene(project->getSceneBehindPrefabStage(project->getSelectedSceneId()))) {
+    } else if (SceneProject* selected = project->getScene(project->prefabs().getSceneBehindPrefabStage(project->getSelectedSceneId()))) {
         project->start(selected->id);
     }
 }

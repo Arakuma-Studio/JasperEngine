@@ -79,7 +79,7 @@ namespace jasperengine::editor{
         Entity mainCamera = NULL_ENTITY;  // the scene's main camera, when it was one of them
     };
 
-    // What a scene's prefab instances are (Project::capturePlayPrefabState): Play mode puts
+    // What a scene's prefab instances are (ProjectPrefabs::capturePlayPrefabState): Play mode puts
     // it back at Stop with the scene's snapshot
     struct PlayPrefabState {
         bool valid = false;
@@ -156,7 +156,7 @@ namespace jasperengine::editor{
         // this user's Scene view of it: camera settings, layout, bookmarks, measures, filters
         // (S26, workspace.yaml)
         SceneViewState viewState;
-        // Missing Prefab instances by root entity (Project::getMissingPrefab validates them)
+        // Missing Prefab instances by root entity (ProjectPrefabs::getMissingPrefab validates them)
         std::map<Entity, MissingPrefabInstance> missingPrefabs;
         // Set while decoding when a prefab reference resolved to another path by its GUID:
         // the loaded scene is then marked modified
@@ -168,7 +168,7 @@ namespace jasperengine::editor{
         // Every id kept, since the scene opened, for a GameObject its prefab did not have
         // (PrefabInstance::unused): the scene's references can name them, so no other GameObject gets one
         std::unordered_set<Entity> keptEntityIds;
-        // A scene of Project::instantiatePrefabPreview (a thumbnail): its Missing Prefabs are
+        // A scene of ProjectPrefabs::instantiatePrefabPreview (a thumbnail): its Missing Prefabs are
         // not reported
         bool prefabPreview = false;
         // What its file's load could not read (docs/data-safety.md): with dropped issues

@@ -116,14 +116,14 @@ namespace jasperengine::editor{
     size_t Project::getOpenAssetChangesTotal() const { return impl->openAssetChanges.size(); }
     AssetDatabase& Project::getAssetDatabase() { return impl->assetDatabase; }
     const AssetDatabase& Project::getAssetDatabase() const { return impl->assetDatabase; }
-    const std::set<std::filesystem::path>& Project::getReplacedPrefabs() const { return impl->replacedPrefabs; }
-    uint64_t Project::getRefusedPrefabFileSaves() const { return impl->refusedPrefabFileSaves; }
+    const std::set<std::filesystem::path>& ProjectPrefabs::getReplacedPrefabs() const { return impl->replacedPrefabs; }
+    uint64_t ProjectPrefabs::getRefusedPrefabFileSaves() const { return impl->refusedPrefabFileSaves; }
     uint64_t Project::getRefusedChangedSaves() const { return impl->refusedChangedSaves; }
-    size_t Project::getPrefabStageCount() const { return impl->prefabStages.size(); }
-    PrefabStage* Project::getPrefabStageAt(size_t index) { return index < impl->prefabStages.size() ? impl->prefabStages[index].get() : nullptr; }
-    bool Project::isPrefabAutoSave() const { return impl->prefabAutoSave; }
-    void Project::setPrefabAutoSave(bool autoSave) { impl->prefabAutoSave = autoSave; }
-    PrefabContextVisibility Project::getPrefabContextVisibility() const { return impl->prefabContextVisibility; }
+    size_t ProjectPrefabs::getPrefabStageCount() const { return impl->prefabStages.size(); }
+    PrefabStage* ProjectPrefabs::getPrefabStageAt(size_t index) { return index < impl->prefabStages.size() ? impl->prefabStages[index].get() : nullptr; }
+    bool ProjectPrefabs::isPrefabAutoSave() const { return impl->prefabAutoSave; }
+    void ProjectPrefabs::setPrefabAutoSave(bool autoSave) { impl->prefabAutoSave = autoSave; }
+    PrefabContextVisibility ProjectPrefabs::getPrefabContextVisibility() const { return impl->prefabContextVisibility; }
     bool Project::hasCppPlayLibrary() const { return impl->conector.isLibraryConnected(); }
     void Project::cancelCppReload() { if (impl->cppReload.running) impl->generator.cancelBuild(); }
     size_t Project::getClosedSceneScriptReads() const { return impl->closedSceneScriptReads; }
@@ -132,5 +132,9 @@ namespace jasperengine::editor{
     const ProjectModels& Project::models() const { return impl->models; }
     Project& ProjectModels::facade() { return impl->facade(); }
     const Project& ProjectModels::facade() const { return impl->facade(); }
+    ProjectPrefabs& Project::prefabs() { return impl->prefabs; }
+    const ProjectPrefabs& Project::prefabs() const { return impl->prefabs; }
+    Project& ProjectPrefabs::facade() { return impl->facade(); }
+    const Project& ProjectPrefabs::facade() const { return impl->facade(); }
 
 }

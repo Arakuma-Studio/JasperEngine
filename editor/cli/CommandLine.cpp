@@ -1011,11 +1011,11 @@ static void writeSceneDump(Project& project, const fs::path& outPath, bool world
                         scene->isEntityCreated(target) ? EntityPath::of(scene, target, &paths) : "<missing " + std::to_string(target) + ">";
                 }
             }
-            std::string prefab = project.findPrefabPathFor(sceneProject.id, entity).generic_string();
+            std::string prefab = project.prefabs().findPrefabPathFor(sceneProject.id, entity).generic_string();
             if (!prefab.empty()) node["prefab"] = prefab;
-            if (project.isMissingPrefab(sceneProject.id, entity)) node["missingPrefab"] = true;
+            if (project.prefabs().isMissingPrefab(sceneProject.id, entity)) node["missingPrefab"] = true;
             // what the owning instance level overrides of it
-            const Prefab::ObjectOverrides overrides = project.getPrefabObjectOverrides(sceneProject.id, entity);
+            const Prefab::ObjectOverrides overrides = project.prefabs().getPrefabObjectOverrides(sceneProject.id, entity);
             if (!overrides.empty()) {
                 YAML::Node o;
                 for (const auto& [type, names] : overrides.properties) {
@@ -1030,11 +1030,11 @@ static void writeSceneDump(Project& project, const fs::path& outPath, bool world
             if (nodes.count(path)) path += "@" + std::to_string(entity);
             nodes[path] = node;
         }
-        const PrefabStage* stage = project.getPrefabStage(sceneProject.id);
+        const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject.id);
         out << YAML::BeginMap << YAML::Key << "name" << YAML::Value
             << (stage ? "Prefab Mode: " + stage->assetPath.generic_string() : sceneProject.name);
         if (stage) {
-            out << YAML::Key << "modified" << YAML::Value << project.hasUnsavedPrefabStage(sceneProject.id);
+            out << YAML::Key << "modified" << YAML::Value << project.prefabs().hasUnsavedPrefabStage(sceneProject.id);
             if (stage->inContext()) {
                 const SceneProject* context = project.getScene(stage->contextSceneId);
                 out << YAML::Key << "context" << YAML::Value << (context ? context->name : std::string("?"));
@@ -1066,7 +1066,7 @@ static Entity findDumpEntity(Project& project, const YAML::Node& op, SceneProjec
     const bool inStage = op["stage"] && op["stage"].as<bool>();
     std::vector<SceneProject*> candidates;
     if (inStage) {
-        if (PrefabStage* stage = project.getActivePrefabStage()) candidates.push_back(&stage->sceneProject);
+        if (PrefabStage* stage = project.prefabs().getActivePrefabStage()) candidates.push_back(&stage->sceneProject);
     } else {
         for (SceneProject& sceneProject : project.getScenes()) candidates.push_back(&sceneProject);
     }
@@ -1204,7 +1204,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
                         Out::error("Failed to start scene: %s", e.what());
                         return false;
                     }
-                    played.playPrefabState = project.capturePlayPrefabState(&played);
+                    played.playPrefabState = project.prefabs().capturePlayPrefabState(&played);
                     const std::vector<Entity> alive = played.scene->getEntityList();
                     played.playStateEntities = std::set<Entity>(alive.begin(), alive.end());
                     played.playStateModified = played.isModified;
@@ -1236,7 +1236,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
         }
         if (name == "usage") {
             // the Prefabs dialog's usage scan (F)
-            for (const auto& [key, usage] : project.collectPrefabUsage()) {
+            for (const auto& [key, usage] : project.prefabs().collectPrefabUsage()) {
                 std::cout << "  usage " << usage.path.generic_string() << " guid " << (usage.guid.empty() ? "-" : usage.guid) << ":";
                 for (const PrefabSceneUsage& scene : usage.scenes) {
                     std::cout << " [" << scene.sceneName << (scene.loaded ? "" : " closed") << " instances " << scene.instances
@@ -1250,7 +1250,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             continue;
         }
         if (name == "refresh") {
-            project.refreshPrefabInstances(op["prefab"].as<std::string>(), op["reload"] && op["reload"].as<bool>());
+            project.prefabs().refreshPrefabInstances(op["prefab"].as<std::string>(), op["reload"] && op["reload"].as<bool>());
             continue;
         }
         if (name == "undo") {
@@ -1283,13 +1283,13 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             PrefabComponent link;
             link.name = prefabPath.stem().string();
             link.path = prefabPath.string();
-            link.guid = project.getPrefabGuid(prefabPath);
+            link.guid = project.prefabs().getPrefabGuid(prefabPath);
             first->scene->addComponent<PrefabComponent>(spawned, link);
             first->entities.push_back(spawned);
             if (op["name"]) {
                 first->scene->setEntityName(spawned, op["name"].as<std::string>());
             }
-            project.importPrefab(first, &first->entities, prefabPath, spawned, false);
+            project.prefabs().importPrefab(first, &first->entities, prefabPath, spawned, false);
             continue;
         }
         if (name == "renameFile" || name == "deleteFile") {
@@ -1345,9 +1345,9 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             // the variant chain of a prefab, its direct variants (E)
             const fs::path prefab = op["prefab"].as<std::string>();
             std::cout << "  chain " << prefab.generic_string() << ":";
-            for (const fs::path& path : project.getPrefabVariantChain(prefab)) std::cout << " " << path.generic_string();
-            std::cout << "\n  fileBase " << project.getPrefabFileBase(prefab).generic_string() << "\n  variants:";
-            for (const fs::path& path : project.findPrefabVariantsOf(prefab)) std::cout << " " << path.generic_string();
+            for (const fs::path& path : project.prefabs().getPrefabVariantChain(prefab)) std::cout << " " << path.generic_string();
+            std::cout << "\n  fileBase " << project.prefabs().getPrefabFileBase(prefab).generic_string() << "\n  variants:";
+            for (const fs::path& path : project.prefabs().findPrefabVariantsOf(prefab)) std::cout << " " << path.generic_string();
             std::cout << "\n";
             continue;
         }
@@ -1367,7 +1367,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
         // ---- Prefab Mode ----
         if (name == "openPrefab" && !op["entity"]) {
             // from the Project window: in isolation
-            if (!project.openPrefabStage(op["prefab"].as<std::string>())) {
+            if (!project.prefabs().openPrefabStage(op["prefab"].as<std::string>())) {
                 std::cout << "  (failed)\n";
             }
             continue;
@@ -1378,18 +1378,18 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             static const std::map<std::string, int> choices = {{"ask", 0}, {"save", 1}, {"discard", 2}, {"cancel", 3}};
             const std::string choice = op["choice"] ? op["choice"].as<std::string>() : std::string("ask");
             const size_t depth = op["depth"] ? op["depth"].as<size_t>() : 0;
-            project.closePrefabStages(depth, [](bool closed) {
+            project.prefabs().closePrefabStages(depth, [](bool closed) {
                 std::cout << "  " << (closed ? "closed" : "cancelled") << "\n";
             }, choices.count(choice) ? choices.at(choice) : 0);
             continue;
         }
         if (name == "savePrefab") {
-            PrefabStage* stage = project.getActivePrefabStage();
-            std::cout << "  " << (stage && project.savePrefabStage(stage->sceneProject.id) ? "saved" : "(failed)") << "\n";
+            PrefabStage* stage = project.prefabs().getActivePrefabStage();
+            std::cout << "  " << (stage && project.prefabs().savePrefabStage(stage->sceneProject.id) ? "saved" : "(failed)") << "\n";
             continue;
         }
         if (name == "autoSave") {
-            project.setPrefabAutoSave(op["value"].as<bool>());
+            project.prefabs().setPrefabAutoSave(op["value"].as<bool>());
             continue;
         }
         if (name == "tickPrefab") {
@@ -1397,7 +1397,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             if (op["wait"]) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<int>(op["wait"].as<float>() * 1000.0f)));
             }
-            project.updatePrefabStages(op["editing"] && op["editing"].as<bool>());
+            project.prefabs().updatePrefabStages(op["editing"] && op["editing"].as<bool>());
             continue;
         }
         if (name == "create") {
@@ -1405,7 +1405,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             // makes it: kind empty|box|sphere|light, at `position`
             SceneProject* target = nullptr;
             if (op["stage"] && op["stage"].as<bool>()) {
-                PrefabStage* stage = project.getActivePrefabStage();
+                PrefabStage* stage = project.prefabs().getActivePrefabStage();
                 target = stage ? &stage->sceneProject : nullptr;
             } else {
                 for (SceneProject& candidate : project.getScenes()) {
@@ -1438,10 +1438,10 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             continue;
         }
         if (name == "undoStage" || name == "redoStage") {
-            if (PrefabStage* stage = project.getActivePrefabStage()) {
+            if (PrefabStage* stage = project.prefabs().getActivePrefabStage()) {
                 CommandHistory* history = CommandHandle::get(stage->sceneProject.id);
                 if (name == "undoStage") history->undo(); else history->redo();
-                project.notePrefabStageChange(stage->sceneProject.id);  // the editor's onSceneModified
+                project.prefabs().notePrefabStageChange(stage->sceneProject.id);  // the editor's onSceneModified
             }
             continue;
         }
@@ -1465,9 +1465,9 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
         }
         if (name == "openPrefab") {
             // from an instance (Hierarchy / Inspector Open): in context unless inContext: false
-            const std::string prefab = op["prefab"] ? op["prefab"].as<std::string>() : project.findPrefabPathFor(sceneProject->id, entity).generic_string();
+            const std::string prefab = op["prefab"] ? op["prefab"].as<std::string>() : project.prefabs().findPrefabPathFor(sceneProject->id, entity).generic_string();
             const bool inContext = !op["inContext"] || op["inContext"].as<bool>();
-            if (!project.openPrefabStage(prefab, sceneProject->id, entity, inContext)) {
+            if (!project.prefabs().openPrefabStage(prefab, sceneProject->id, entity, inContext)) {
                 std::cout << "  (failed)\n";
             }
             continue;
@@ -1492,7 +1492,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
                 command = new DeleteEntityCmd(&project, sceneProject->id, entity);
             }
             CommandHandle::get(sceneProject->id)->addCommandNoMerge(command);
-            project.notePrefabStageChange(sceneProject->id);
+            project.prefabs().notePrefabStageChange(sceneProject->id);
             continue;
         }
         Scene* scene = sceneProject->scene;
@@ -1570,11 +1570,11 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
         }
         if (name == "canApply") {
             std::string reason;
-            const bool can = project.canApplyPrefabOverride(sceneProject->id, entity, type, properties,
+            const bool can = project.prefabs().canApplyPrefabOverride(sceneProject->id, entity, type, properties,
                 op["target"] ? fs::path(op["target"].as<std::string>()) : fs::path(), &reason);
             std::cout << "  canApply: " << (can ? "yes" : "no") << (reason.empty() ? std::string() : " (" + reason + ")") << "\n";
             std::cout << "  targets:";
-            for (const fs::path& target : project.getPrefabApplyTargets(sceneProject->id, entity)) {
+            for (const fs::path& target : project.prefabs().getPrefabApplyTargets(sceneProject->id, entity)) {
                 std::cout << " " << target.generic_string();
             }
             std::cout << "\n";
@@ -1609,7 +1609,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             // to `target` (empty: each to its own prefab) or reverted
             std::vector<std::unique_ptr<Command>> steps;
             const fs::path target = op["target"] ? fs::path(op["target"].as<std::string>()) : fs::path();
-            for (const PrefabRemovalInfo& removal : project.getPrefabRemovals(sceneProject->id, entity)) {
+            for (const PrefabRemovalInfo& removal : project.prefabs().getPrefabRemovals(sceneProject->id, entity)) {
                 if (name == "applyRemovals") {
                     steps.emplace_back(new ApplyPrefabRemovalCmd(&project, sceneProject->id, removal.path, removal.instanceRoot, removal.registryEntity, target));
                 } else {
@@ -1622,9 +1622,9 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
         if (name == "levels") {
             // the prefab levels a GameObject roots and the apply targets of it (E)
             std::cout << "  levels:";
-            for (const fs::path& path : project.getInstanceRootLevels(sceneProject->id, entity)) std::cout << " " << path.generic_string();
+            for (const fs::path& path : project.prefabs().getInstanceRootLevels(sceneProject->id, entity)) std::cout << " " << path.generic_string();
             std::cout << "\n  targets:";
-            for (const fs::path& path : project.getPrefabApplyTargets(sceneProject->id, entity)) std::cout << " " << path.generic_string();
+            for (const fs::path& path : project.prefabs().getPrefabApplyTargets(sceneProject->id, entity)) std::cout << " " << path.generic_string();
             std::cout << "\n";
             continue;
         }
@@ -1669,7 +1669,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
         if (name == "preview") {
             // what a prefab thumbnail renders: an instance in a scene of its own, listed
             Scene previewScene;
-            const Entity root = project.instantiatePrefabPreview(&previewScene, op["prefab"].as<std::string>());
+            const Entity root = project.prefabs().instantiatePrefabPreview(&previewScene, op["prefab"].as<std::string>());
             std::map<Entity, std::string> paths;
             std::vector<std::string> names;
             for (Entity previewEntity : previewScene.getEntityList()) {
@@ -1771,7 +1771,7 @@ static bool runSceneDumpOps(Project& project, const YAML::Node& ops) {
             }
             Catalog::updateEntity(scene, entity, data.updateFlags);
             // an instance edit: an override (Unity semantics, section 12)
-            project.recordPrefabEdit(sceneProject->id, entity, type, {property});
+            project.prefabs().recordPrefabEdit(sceneProject->id, entity, type, {property});
             sceneProject->isModified = true;
             continue;
         }

@@ -20,6 +20,7 @@
 #include "yaml-cpp/yaml.h"
 #include "asset/AssetIndex.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <functional>
@@ -426,7 +427,7 @@ namespace {
         LoadedOwner loaded;
         for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
             if (!sceneProject->scene) continue;
-            const PrefabStage* stage = project.getPrefabStage(sceneProject->id);
+            const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject->id);
             const fs::path path = stage ? stage->assetPath : sceneProject->filepath;
             if (!path.empty() && project.normalizeToProjectRelative(path).generic_string() == owner) {
                 loaded.scene = sceneProject;
@@ -434,7 +435,7 @@ namespace {
             }
         }
         if (Util::isPrefabFile(owner)) {
-            Prefab* prefab = project.getPrefab(fs::path(owner));
+            Prefab* prefab = project.prefabs().getPrefab(fs::path(owner));
             if (prefab && prefab->registry) loaded.prefab = prefab;
         }
         return loaded;
@@ -682,9 +683,9 @@ std::string AssetRefEditor::revert(Project& project, const std::vector<Undo>& un
         if (const LoadedOwner loaded = findLoaded(project, owner); loaded.scene) {
             HotReloadService::get().noteExternalChange(loaded.scene->id);
             // (one without changes takes the file in the next frame, and nothing is asked)
-            if (PrefabStage* stage = project.getPrefabStage(loaded.scene->id)) stage->lastSyncCheck = {};
+            if (PrefabStage* stage = project.prefabs().getPrefabStage(loaded.scene->id)) stage->lastSyncCheck = {};
         }
-        if (Util::isPrefabFile(owner)) project.followPrefabFile(owner);
+        if (Util::isPrefabFile(owner)) project.prefabs().followPrefabFile(owner);
     }
     return problems;
 }

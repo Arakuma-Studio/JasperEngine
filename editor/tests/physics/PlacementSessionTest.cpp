@@ -1766,10 +1766,10 @@ TEST(PhysicsPlacement, CommitRecordsOnlyRealOverridesOnAPrefabInstance) {
     const Entity board = placementSessionCreate(sceneId, "Board", EntityCreationType::BOX, Vector3(0.0f, 1.0f, 0.0f), root, Vector3(1.0f, 1.0f, 1.0f), yaw(30.0f));
     CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(placementSessionProject(), sceneId, "Shelf.prefab",
                                                                        Stream::encodeEntity(root, sp->scene, placementSessionProject(), sp)));
-    ASSERT_TRUE(placementSessionProject()->isPrefabInstanceRoot(sceneId, root));
+    ASSERT_TRUE(placementSessionProject()->prefabs().isPrefabInstanceRoot(sceneId, root));
     auto boardOverrides = [&]() {
         std::set<std::string> properties;
-        for (const PrefabOverrideEntry& entry : placementSessionProject()->getPrefabOverrideEntries(sceneId, root)) {
+        for (const PrefabOverrideEntry& entry : placementSessionProject()->prefabs().getPrefabOverrideEntries(sceneId, root)) {
             if (entry.kind == PrefabOverrideEntry::Kind::Property && entry.entity == board && entry.type == ComponentType::Transform) {
                 properties.insert(entry.properties.begin(), entry.properties.end());
             }

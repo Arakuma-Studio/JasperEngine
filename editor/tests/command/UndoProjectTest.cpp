@@ -120,7 +120,7 @@ namespace {
         Vector3 position(Entity entity) { return scene->scene->getComponent<Transform>(entity).position; }
         Prefab::ObjectOverrides overrides(Entity entity) {
             Prefab::ObjectOverrides out;
-            project->getPrefabEditOverrides(sceneId, entity, out);
+            project->prefabs().getPrefabEditOverrides(sceneId, entity, out);
             return out;
         }
         static bool same(const Prefab::ObjectOverrides& a, const Prefab::ObjectOverrides& b) {
@@ -136,7 +136,7 @@ namespace {
         // and Stop's capture, restore and review
         void beginPlay() {
             scene->playStateSnapshot = Stream::encodePlaySnapshot(nullptr, scene);
-            scene->playPrefabState = project->capturePlayPrefabState(scene);
+            scene->playPrefabState = project->prefabs().capturePlayPrefabState(scene);
             const std::vector<Entity> alive = scene->scene->getEntityList();
             scene->playStateEntities = std::set<Entity>(alive.begin(), alive.end());
             scene->playStateModified = scene->isModified;
@@ -809,11 +809,11 @@ TEST_F(SkippedStepTests, APrefabMadeAndChangedSinceIsAskedAbout) {
     const YAML::Node node = Stream::encodeEntity(GAME, scene->scene, project.get(), scene);
     ASSERT_TRUE(history()->addCommandNoMerge(new CreatePrefabCmd(project.get(), sceneId, "prefabs/Made.prefab", node)));
     const fs::path prefab = dir.path() / "prefabs/Made.prefab";
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, GAME));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, GAME));
     // the editor's own save of an edit undone since is no change of another program
-    project->getPrefab("prefabs/Made.prefab")->registry->setEntityName(project->getPrefab("prefabs/Made.prefab")->root, "Saved");
-    project->getPrefab("prefabs/Made.prefab")->isModified = true;
-    ASSERT_EQ(project->savePrefabToDisk("prefabs/Made.prefab"), SaveResult::Saved);
+    project->prefabs().getPrefab("prefabs/Made.prefab")->registry->setEntityName(project->prefabs().getPrefab("prefabs/Made.prefab")->root, "Saved");
+    project->prefabs().getPrefab("prefabs/Made.prefab")->isModified = true;
+    ASSERT_EQ(project->prefabs().savePrefabToDisk("prefabs/Made.prefab"), SaveResult::Saved);
     ASSERT_NE(dir.read(prefab).find("Saved"), std::string::npos);
     // nor is a GUID it writes into the file by itself
     const std::string saved = dir.read(prefab);
@@ -827,13 +827,13 @@ TEST_F(SkippedStepTests, APrefabMadeAndChangedSinceIsAskedAbout) {
     dir.write(prefab, theirs);
     EXPECT_FALSE(history()->undo());
     EXPECT_EQ(dir.read(prefab), theirs);
-    EXPECT_TRUE(project->isPrefabInstanceRoot(sceneId, GAME));
+    EXPECT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, GAME));
 
     ASSERT_TRUE(UndoPrompt::undo(sceneId));
     ASSERT_EQ(questions.size(), 1u);
     ASSERT_TRUE(questions[0].onSkip);
     questions[0].onSkip();
-    EXPECT_FALSE(project->isPrefabInstanceRoot(sceneId, GAME));
+    EXPECT_FALSE(project->prefabs().isPrefabInstanceRoot(sceneId, GAME));
     EXPECT_EQ(dir.read(prefab), theirs);
     // the redo has no file to make: it takes none over
     EXPECT_FALSE(history()->redo());
@@ -850,9 +850,9 @@ TEST_F(SkippedStepTests, APrefabSavedOverAnothersChangeIsAskedAbout) {
     const std::string name = "name: " + scene->scene->getEntityName(GAME);
     ASSERT_NE(theirs.find(name), std::string::npos) << theirs;
     dir.write(prefab, theirs.replace(theirs.find(name), name.size(), "name: Theirs"));
-    ASSERT_TRUE(project->readPrefabIfChanged("prefabs/Made.prefab"));
-    project->getPrefab("prefabs/Made.prefab")->isModified = true;
-    ASSERT_EQ(project->savePrefabToDisk("prefabs/Made.prefab"), SaveResult::Saved);
+    ASSERT_TRUE(project->prefabs().readPrefabIfChanged("prefabs/Made.prefab"));
+    project->prefabs().getPrefab("prefabs/Made.prefab")->isModified = true;
+    ASSERT_EQ(project->prefabs().savePrefabToDisk("prefabs/Made.prefab"), SaveResult::Saved);
     EXPECT_FALSE(history()->undo());
     EXPECT_NE(dir.read(prefab).find("name: Theirs"), std::string::npos);
 }
@@ -876,15 +876,15 @@ TEST_F(SkippedStepTests, AnOverwrittenPrefabChangedSinceIsAskedAbout) {
     EXPECT_EQ(dir.read(prefab), theirs);
 
     // Skip This Step: the file stays theirs, and the prefab's other instances show it
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, GAME));
-    ASSERT_TRUE(project->isPrefabInstanceRoot(sceneId, ENEMY));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, GAME));
+    ASSERT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, ENEMY));
     ASSERT_TRUE(UndoPrompt::undo(sceneId));
     ASSERT_EQ(questions.size(), 1u);
     ASSERT_TRUE(questions[0].onSkip);
     questions[0].onSkip();
     EXPECT_EQ(dir.read(prefab), theirs);
-    EXPECT_FALSE(project->isPrefabInstanceRoot(sceneId, GAME));
-    EXPECT_TRUE(project->isPrefabInstanceRoot(sceneId, ENEMY));
+    EXPECT_FALSE(project->prefabs().isPrefabInstanceRoot(sceneId, GAME));
+    EXPECT_TRUE(project->prefabs().isPrefabInstanceRoot(sceneId, ENEMY));
     const LightComponent* shown = scene->scene->findComponent<LightComponent>(ENEMY);
     ASSERT_NE(shown, nullptr);
     EXPECT_FLOAT_EQ(shown->intensity, 7.0f);
@@ -1028,48 +1028,48 @@ TEST_F(RetargetedFilesTest, AFileOpenedSinceIsOffered) {
     ASSERT_TRUE(retarget());
     SceneProject* open = openClosed();
     ASSERT_TRUE(open && open->scene);
-    ASSERT_NE(project->loadPrefabAsset(PREFAB), nullptr);
+    ASSERT_NE(project->prefabs().loadPrefabAsset(PREFAB), nullptr);
     EXPECT_EQ(maskOf(open->scene), "textures/new.png");
     ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
     EXPECT_EQ(text(SCENE), before[SCENE]);
     EXPECT_EQ(maskOf(open->scene), "textures/new.png");
     EXPECT_TRUE(HotReloadService::get().hasExternalChange(open->id));
-    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    EXPECT_EQ(maskOf(project->prefabs().getPrefab(PREFAB)->registry.get()), "textures/old.png");
 }
 
 // A loaded prefab with unsaved changes keeps them, and the Scene view's bar asks
 TEST_F(RetargetedFilesTest, ALoadedPrefabWithUnsavedChangesIsNotReadAgain) {
     ASSERT_TRUE(retarget());
-    Prefab* prefab = project->loadPrefabAsset(PREFAB);
+    Prefab* prefab = project->prefabs().loadPrefabAsset(PREFAB);
     ASSERT_NE(prefab, nullptr);
     prefab->registry->getComponent<Transform>(1001).position = Vector3(7, 7, 7);
     prefab->isModified = true;
     ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
     EXPECT_EQ(text(PREFAB), before[PREFAB]);
-    prefab = project->getPrefab(PREFAB);
+    prefab = project->prefabs().getPrefab(PREFAB);
     EXPECT_TRUE(prefab->isModified);
     EXPECT_FLOAT_EQ(prefab->registry->getComponent<Transform>(1001).position.x, 7.0f);
-    EXPECT_EQ(project->getReplacedPrefabs(), std::set<fs::path>{PREFAB});
+    EXPECT_EQ(project->prefabs().getReplacedPrefabs(), std::set<fs::path>{PREFAB});
 
-    ASSERT_TRUE(project->reloadPrefabFile(PREFAB));
-    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
-    EXPECT_TRUE(project->getReplacedPrefabs().empty());
+    ASSERT_TRUE(project->prefabs().reloadPrefabFile(PREFAB));
+    EXPECT_EQ(maskOf(project->prefabs().getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    EXPECT_TRUE(project->prefabs().getReplacedPrefabs().empty());
 }
 
 // While a scene plays its instances cannot follow: the prefab is read once it stops
 TEST_F(RetargetedFilesTest, ALoadedPrefabIsReadAgainAfterPlay) {
     ASSERT_TRUE(retarget());
-    ASSERT_NE(project->loadPrefabAsset(PREFAB), nullptr);
+    ASSERT_NE(project->prefabs().loadPrefabAsset(PREFAB), nullptr);
     project->getScene(sceneId)->playState = ScenePlayState::PLAYING;
     const bool undone = files()->undo();
-    project->updateReplacedPrefabs();
-    const std::string during = maskOf(project->getPrefab(PREFAB)->registry.get());
+    project->prefabs().updateReplacedPrefabs();
+    const std::string during = maskOf(project->prefabs().getPrefab(PREFAB)->registry.get());
     project->getScene(sceneId)->playState = ScenePlayState::STOPPED;
     ASSERT_TRUE(undone) << files()->lastRefusal();
     EXPECT_EQ(during, "textures/new.png");
-    project->updateReplacedPrefabs();
-    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
-    EXPECT_TRUE(project->getReplacedPrefabs().empty());
+    project->prefabs().updateReplacedPrefabs();
+    EXPECT_EQ(maskOf(project->prefabs().getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    EXPECT_TRUE(project->prefabs().getReplacedPrefabs().empty());
 }
 
 // In Prefab Mode the asset under the stage follows its file; the stage does too, or asks when it has edits
@@ -1080,10 +1080,10 @@ INSTANTIATE_TEST_SUITE_P(Stage, RetargetedPrefabModeTest, ::testing::Bool(),
 
 TEST_P(RetargetedPrefabModeTest, TheAssetFollowsItsFile) {
     const bool edited = GetParam();
-    project->setPrefabAutoSave(false);
+    project->prefabs().setPrefabAutoSave(false);
     ASSERT_TRUE(retarget());
-    ASSERT_TRUE(project->openPrefabStage(PREFAB));
-    const auto stage = [&]() -> PrefabStage& { return *project->getActivePrefabStage(); };
+    ASSERT_TRUE(project->prefabs().openPrefabStage(PREFAB));
+    const auto stage = [&]() -> PrefabStage& { return *project->prefabs().getActivePrefabStage(); };
     const uint32_t id = stage().sceneProject.id;
     const auto stageMask = [&] { return stage().sceneProject.scene->getComponent<LightComponent>(stage().root).spotMask.getPath(); };
     ASSERT_EQ(stageMask(), "textures/new.png");
@@ -1093,10 +1093,10 @@ TEST_P(RetargetedPrefabModeTest, TheAssetFollowsItsFile) {
     }
     ASSERT_TRUE(files()->undo()) << files()->lastRefusal();
     EXPECT_EQ(text(PREFAB), before[PREFAB]);
-    EXPECT_EQ(maskOf(project->getPrefab(PREFAB)->registry.get()), "textures/old.png");
-    project->updatePrefabStages(false);
+    EXPECT_EQ(maskOf(project->prefabs().getPrefab(PREFAB)->registry.get()), "textures/old.png");
+    project->prefabs().updatePrefabStages(false);
     EXPECT_EQ(HotReloadService::get().hasExternalChange(id), edited);
-    EXPECT_EQ(project->hasUnsavedPrefabStage(id), edited);
+    EXPECT_EQ(project->prefabs().hasUnsavedPrefabStage(id), edited);
     EXPECT_EQ(stageMask(), edited ? "textures/new.png" : "textures/old.png");
 }
 

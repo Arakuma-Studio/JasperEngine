@@ -13,6 +13,7 @@
 #include "Out.h"
 #include "vat/VatAssetFiles.h"
 #include "vat/VatDocument.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <fstream>
@@ -422,7 +423,7 @@ bool editor::CopyFileCmd::execute(){
         if (vat::setMeshField(text, vat::pairPathOf(fdata.destination).filename().generic_string()) &&
             FileUtils::writeFileReplacing(fdata.destination, text)) {
             if (!copy) vatMeshFieldEdits.push_back({fdata.destination, original, text});
-            project->importPrefabFiles(fdata.destination);
+            project->prefabs().importPrefabFiles(fdata.destination);
             VatDocument::filesChanged({fdata.destination}, project);
         }
     }

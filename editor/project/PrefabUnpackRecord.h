@@ -9,7 +9,7 @@
 
 namespace jasperengine::editor{
 
-    // A prefab instance unpacked by Project::unpackPrefabInstances, with what putting its
+    // A prefab instance unpacked by ProjectPrefabs::unpackPrefabInstances, with what putting its
     // prefab link back takes: the members stay in the scene, only the bookkeeping goes
     struct PrefabUnpackRecord {
         std::filesystem::path path;       // prefab asset the instance followed

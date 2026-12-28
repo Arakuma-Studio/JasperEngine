@@ -52,6 +52,7 @@
 #include "window/ProjectWindow.h"
 #include "window/AssetPanels.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -678,7 +679,7 @@ void reportEditorStatus(const CallPtr& call) {
         Json item = McpRefs::sceneJson(project, *scene);
         item["selected"] = scene->id == project->getSelectedSceneId();
         item["start_scene"] = scene->id == project->getStartSceneId();
-        if (project->isPrefabStage(scene->id)) item["prefab_stage"] = true;
+        if (project->prefabs().isPrefabStage(scene->id)) item["prefab_stage"] = true;
         item["entity_count"] = scene->entities.size();
         scenes.push_back(item);
         if (scene->isModified) unsavedScenes.push_back(scene->id);

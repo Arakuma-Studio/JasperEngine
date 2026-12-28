@@ -20,6 +20,7 @@
 
 #include "yaml-cpp/yaml.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 namespace AssetLabelsTest_cpp {
 
@@ -186,26 +187,26 @@ TEST_F(AssetLabelsProjectTest, LabelsAreTheEditorsBeforeTheFileHasThem) {
 
 TEST_F(AssetLabelsProjectTest, SavingAPrefabWithChangesKeepsItsLabels) {
     const char* path = "prefabs/Enemy.prefab";
-    Prefab* enemy = project->loadPrefabAsset(path);
+    Prefab* enemy = project->prefabs().loadPrefabAsset(path);
     ASSERT_NE(enemy, nullptr);
     enemy->isModified = true;
     const Guid guid = guidOf(path);
     ASSERT_TRUE(history().addCommand(new SetAssetLabelsCmd(project.get(), "Set Asset Labels", {{guid, {}}}, {{guid, {"Boss"}}})));
     project->refreshAssetDatabase(true);
-    EXPECT_TRUE(project->getReplacedPrefabs().empty()) << "the labels are the editor's: nothing to ask";
-    EXPECT_EQ(project->savePrefabToDisk(path), SaveResult::Saved);
+    EXPECT_TRUE(project->prefabs().getReplacedPrefabs().empty()) << "the labels are the editor's: nothing to ask";
+    EXPECT_EQ(project->prefabs().savePrefabToDisk(path), SaveResult::Saved);
     EXPECT_EQ(AssetLabels::readInFileLabels(text(path)), std::vector<std::string>{"Boss"});
 
     // nor are other line endings alone: the save keeps them
     std::string crlf;
     for (const char c : text(path)) crlf += c == '\n' ? std::string("\r\n") : std::string(1, c);
     dir.write(path, crlf);
-    enemy = project->getPrefab(path);
+    enemy = project->prefabs().getPrefab(path);
     ASSERT_NE(enemy, nullptr);
     enemy->isModified = true;
     project->refreshAssetDatabase(true);
-    EXPECT_TRUE(project->getReplacedPrefabs().empty());
-    EXPECT_EQ(project->savePrefabToDisk(path), SaveResult::Saved);
+    EXPECT_TRUE(project->prefabs().getReplacedPrefabs().empty());
+    EXPECT_EQ(project->prefabs().savePrefabToDisk(path), SaveResult::Saved);
     EXPECT_NE(text(path).find("\r\n"), std::string::npos);
 }
 

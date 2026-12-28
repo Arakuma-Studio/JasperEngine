@@ -472,7 +472,7 @@ namespace {
             add("Lid", crate);
             CommandHistory* history = CommandHandle::get(levelId);
             history->addCommandNoMerge(new CreatePrefabCmd(&project, levelId, CRATE, Stream::encodeEntity(crate, scene, &project, level)));
-            ASSERT_TRUE(project.isPrefabInstanceRoot(levelId, crate));
+            ASSERT_TRUE(project.prefabs().isPrefabInstanceRoot(levelId, crate));
             ImportPrefabCmd* second = new ImportPrefabCmd(&project, levelId, CRATE);
             ASSERT_TRUE(history->addCommandNoMerge(second));
             ASSERT_NE(second->getRootEntity(), NULL_ENTITY);
@@ -489,7 +489,7 @@ namespace {
         }
 
         static size_t recordsUnder(const Project& project, uint32_t sceneId) {
-            const Prefab* crate = project.getPrefab(CRATE);
+            const Prefab* crate = project.prefabs().getPrefab(CRATE);
             if (!crate) return 0;
             auto it = crate->instances.find(sceneId);
             return it == crate->instances.end() ? 0 : it->second.size();
@@ -558,7 +558,7 @@ namespace {
             Entity lid = NULL_ENTITY;
             for (Entity entity : level->entities) {
                 const Transform* transform = scene->findComponent<Transform>(entity);
-                if (scene->getEntityName(entity) == "Lid" && transform && project.isPrefabInstanceRoot(levelId, transform->parent)) {
+                if (scene->getEntityName(entity) == "Lid" && transform && project.prefabs().isPrefabInstanceRoot(levelId, transform->parent)) {
                     lid = entity;
                     break;
                 }
@@ -566,10 +566,10 @@ namespace {
             ASSERT_NE(lid, NULL_ENTITY);
             ASSERT_TRUE(CommandHandle::get(levelId)->addCommandNoMerge(
                 new PropertyCmd<Vector3>(&project, levelId, lid, ComponentType::Transform, "position", Vector3(1, 2, 3))));
-            ASSERT_TRUE(project.applyPropertyOverride(levelId, lid, ComponentType::Transform, {"position"}));
+            ASSERT_TRUE(project.prefabs().applyPropertyOverride(levelId, lid, ComponentType::Transform, {"position"}));
             ASSERT_TRUE(project.saveSceneNow(levelId, {}, &error)) << error;
-            if (project.getPrefab(CRATE) && project.getPrefab(CRATE)->isModified) {
-                ASSERT_EQ(project.savePrefabToDisk(CRATE), SaveResult::Saved);
+            if (project.prefabs().getPrefab(CRATE) && project.prefabs().getPrefab(CRATE)->isModified) {
+                ASSERT_EQ(project.prefabs().savePrefabToDisk(CRATE), SaveResult::Saved);
             }
             outcome.scene = jasperengine::editor::test::readText(root / "scenes" / "Level.scene");
             outcome.prefab = jasperengine::editor::test::readText(root / CRATE);
@@ -657,7 +657,7 @@ TEST_F(PlayPrefabRecords, APlayHalfWayThroughACookDropsItsProbe) {
     }
     // Crate's instance records under no project scene's id: the cook pass's probe's
     const auto probeRecords = [&project]() {
-        const Prefab* crate = project.getPrefab(CRATE);
+        const Prefab* crate = project.prefabs().getPrefab(CRATE);
         size_t records = 0;
         if (!crate) return records;
         for (const auto& [sceneId, instances] : crate->instances) {
@@ -874,7 +874,7 @@ TEST(PlayedScene, LoadedAgainHasEachPrefabInstanceMemberOnce) {
     add("Shadow", rootInstance);
     add("Hat", rootInstance);
     history->addCommandNoMerge(new CreatePrefabCmd(&project, sceneId, prefabPath, Stream::encodeEntity(rootInstance, scene, &project, level)));
-    ASSERT_TRUE(project.isPrefabInstanceRoot(sceneId, rootInstance));
+    ASSERT_TRUE(project.prefabs().isPrefabInstanceRoot(sceneId, rootInstance));
 
     const Entity player = add("Player", NULL_ENTITY);
     ImportPrefabCmd* import = new ImportPrefabCmd(&project, sceneId, prefabPath, player);

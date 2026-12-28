@@ -12,6 +12,7 @@
 #include "util/ProjectChecks.h"
 #include "util/AssetDatabase.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <functional>
 
@@ -81,7 +82,7 @@ namespace {
             site.sceneId = sceneProject->id;
             visitRegistry(sceneProject->scene, site);
         }
-        project->forEachPrefabAsset([&](const fs::path& path, Prefab& prefab) {
+        project->prefabs().forEachPrefabAsset([&](const fs::path& path, Prefab& prefab) {
             AnimatorAssetUser site;
             site.prefabAsset = true;
             site.prefabPath = path.generic_string();

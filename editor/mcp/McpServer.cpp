@@ -33,6 +33,7 @@
 #include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
 #include "util/StringUtils.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1608,7 +1609,7 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
     // Alerts raised by the tool are part of its answer: the agent can't see the window
     const uint64_t alertSerial = app.getAlertSerial();
     const uint64_t refusedProjectSaves = app.getProject() ? app.getProject()->getRefusedProjectFileSaves() : 0;
-    const uint64_t refusedPrefabSaves = app.getProject() ? app.getProject()->getRefusedPrefabFileSaves() : 0;
+    const uint64_t refusedPrefabSaves = app.getProject() ? app.getProject()->prefabs().getRefusedPrefabFileSaves() : 0;
     const uint64_t refusedChangedSaves = app.getProject() ? app.getProject()->getRefusedChangedSaves() : 0;
     const uint64_t refusedAssetFiles = EditedAssetFiles::get().refusals();
     const std::string toolTitle = def.title.empty() ? def.name : def.title;
@@ -1654,9 +1655,9 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
                                  "this project's path reads it again; save_project {allow_data_loss: true} writes over it.");
         }
         if (const Project* project = app.getProject(); project && !(finished && finished->nested()) &&
-            project->getRefusedPrefabFileSaves() != refusedPrefabSaves && !project->getReplacedPrefabs().empty()) {
+            project->prefabs().getRefusedPrefabFileSaves() != refusedPrefabSaves && !project->prefabs().getReplacedPrefabs().empty()) {
             std::string names;
-            for (const std::filesystem::path& path : project->getReplacedPrefabs())
+            for (const std::filesystem::path& path : project->prefabs().getReplacedPrefabs())
                 names += (names.empty() ? "" : ", ") + FileUtils::pathToGenericUtf8(path);
             addAgentHint(result, names + " was not written: it has unsaved changes and another program changed its file. open_scene with a "
                                  "scene that uses it and unsaved: \"discard\" takes the file; save_scene {allow_data_loss: true} writes "
@@ -1675,7 +1676,7 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             project->getRefusedChangedSaves() != refusedChangedSaves) {
             for (const SceneProject* open : project->getScenesAndPrefabStages()) {
                 if (!HotReloadService::get().hasExternalChange(open->id)) continue;
-                const PrefabStage* stage = project->getPrefabStage(open->id);
+                const PrefabStage* stage = project->prefabs().getPrefabStage(open->id);
                 const std::filesystem::path& file = stage ? stage->assetPath : open->filepath;
                 addAgentHint(result, FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(file)) +
                                      " was not written: another program changed its file. " +

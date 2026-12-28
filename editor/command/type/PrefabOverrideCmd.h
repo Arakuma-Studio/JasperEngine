@@ -17,7 +17,7 @@ namespace jasperengine::editor{
     // One operation of the prefab override model (Project's record / revert / apply
     // primitives, editor/project/PREFABS.md) as an undo step. Undo puts back the instance,
     // and for an apply the prefab and every instance using it, exactly as they were
-    // (Project::capturePrefabUndoState): same entity ids, so the rest of the history holds.
+    // (ProjectPrefabs::capturePrefabUndoState): same entity ids, so the rest of the history holds.
     class PrefabOverrideCmd: public Command{
     public:
         enum class Operation{

@@ -13,6 +13,7 @@
 #include "window/vcs/VcsUi.h"
 
 #include "imgui.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -194,7 +195,7 @@ void VcsHistoryWindow::compare(const VcsLogEntry& entry) {
         // the Scene Diff with this revision as the baseline, while the scene is open
         for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
             fs::path path = sceneProject->filepath;
-            if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) path = stage->assetPath;
+            if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id)) path = stage->assetPath;
             if (path.empty()) continue;
             if (path.is_relative()) path = project->getProjectPath() / path;
             if (path.lexically_normal() == file.lexically_normal() && sceneProject->scene) {

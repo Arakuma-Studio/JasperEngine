@@ -96,6 +96,7 @@
 #include "stb_image.h"
 #include "stb_image_resize2.h"
 #include "stb_image_write.h"
+#include "project/ProjectPrefabs.h"
 
 #if defined(SOKOL_GLCORE) || defined(SOKOL_GLES3)
     #if defined(_WIN32)
@@ -270,7 +271,7 @@ bool isTransitional(ScenePlayState state) {
 }
 
 std::string sceneTabName(Project* project, uint32_t sceneId) {
-    if (project->isPrefabStage(sceneId)) return SceneWindow::PREFAB_STAGE_WINDOW_ID;
+    if (project->prefabs().isPrefabStage(sceneId)) return SceneWindow::PREFAB_STAGE_WINDOW_ID;
     return "###Scene" + std::to_string(sceneId);
 }
 
@@ -295,7 +296,7 @@ SceneProject* resolveViewScene(Project* project, const Json& ref, std::string& e
     }
     SceneProject* sp = McpRefs::resolveScene(project, ref, error);
     if (!sp) return nullptr;
-    if (!sp->opened && !project->isPrefabStage(sp->id)) {
+    if (!sp->opened && !project->prefabs().isPrefabStage(sp->id)) {
         error = "Scene " + std::to_string(sp->id) + " \"" + sp->name + "\" is not open in a Scene view tab; open it first.";
         return nullptr;
     }

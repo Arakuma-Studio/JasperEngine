@@ -97,6 +97,7 @@
 #include "particles/LegacyParticleConverter.h"
 #include "model/ModelImportSettings.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -1336,9 +1337,9 @@ bool editor::CreateEntityCmd::execute(){
     sceneProject->isModified = true;
 
     if (addToPrefab){
-        project->addEntityToPrefab(sceneId, entity, parent, false);
+        project->prefabs().addEntityToPrefab(sceneId, entity, parent, false);
         for (const auto& child : childEntities){
-            project->addEntityToPrefab(sceneId, child.entity, child.parent, false);
+            project->prefabs().addEntityToPrefab(sceneId, child.entity, child.parent, false);
         }
     }
 
@@ -1360,9 +1361,9 @@ void editor::CreateEntityCmd::undo(){
     if (sceneProject){
         if (addToPrefab){
             for (const auto& child : childEntities){
-                project->removeEntityFromPrefab(sceneId, child.entity, false);
+                project->prefabs().removeEntityFromPrefab(sceneId, child.entity, false);
             }
-            project->removeEntityFromPrefab(sceneId, entity, false);
+            project->prefabs().removeEntityFromPrefab(sceneId, entity, false);
         }
 
         if (wasMainCamera && sceneProject->mainCamera == entity){

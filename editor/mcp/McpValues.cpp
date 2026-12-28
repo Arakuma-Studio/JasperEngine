@@ -3317,13 +3317,13 @@ bool prefabAssetFromJson(Project* project, const Json& value, PrefabAsset& out, 
             return false;
         }
         const fs::path relative = project->normalizeToProjectRelative(absolute);
-        guid = project->getPrefabGuid(relative);
+        guid = project->prefabs().getPrefabGuid(relative);
         if (guid.empty()) {
             error = "\"" + path + "\" has no prefab GUID (is it a valid .prefab?).";
             return false;
         }
         path = relative.generic_string();
-    } else if (project->resolvePrefabPath(guid, path).empty()) {
+    } else if (project->prefabs().resolvePrefabPath(guid, path).empty()) {
         error = "No prefab has the GUID \"" + guid + "\".";
         return false;
     }

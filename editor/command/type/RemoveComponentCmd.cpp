@@ -144,7 +144,7 @@ bool editor::RemoveComponentCmd::execute() {
                 continue;
             }
             PrefabObjectRef ref;
-            if (componentType == ComponentType::Transform && project->findPrefabObject(sceneId, entityData.entity, ref)){
+            if (componentType == ComponentType::Transform && project->prefabs().findPrefabObject(sceneId, entityData.entity, ref)){
                 Out::error("Cannot remove Transform component from prefab entity '%s' in scene '%s'", scene->getEntityName(entityData.entity).c_str(), sceneProject->name.c_str());
                 continue;
             }
@@ -155,7 +155,7 @@ bool editor::RemoveComponentCmd::execute() {
             prefabUndo.capture(project, sceneId, entityData.entity);
             entityData.oldComponent = ProjectUtils::removeEntityComponent(scene, entityData.entity, componentType, sceneProject->entities, true);
             entityData.removed = true;
-            project->recordPrefabComponentRemoved(sceneId, entityData.entity, componentType);
+            project->prefabs().recordPrefabComponentRemoved(sceneId, entityData.entity, componentType);
         }
 
         ProjectUtils::reconcileTrackedEntities(scene, sceneProject->entities, project, sceneId);

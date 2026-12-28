@@ -109,7 +109,7 @@ bool ReflectedValueCmd::execute() {
 
         Catalog::markChanged(scene, entity, type);
         Catalog::updateEntity(scene, entity, Catalog::findProperty(scene, entity, type, path).updateFlags);
-        project->recordPrefabEdit(sceneId, entity, type, {path});
+        project->prefabs().recordPrefabEdit(sceneId, entity, type, {path});
         changed = true;
     }
     for (Entity entity : entities) ClipRecordHooks::afterComponentWrite(sceneId, entity, type, path);

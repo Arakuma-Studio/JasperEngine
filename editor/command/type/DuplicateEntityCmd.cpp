@@ -16,6 +16,7 @@
 #include "util/ProjectUtils.h"
 #include "util/BackgroundRelease.h"
 #include "tilemap/import/LevelImportApply.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <unordered_map>
@@ -65,7 +66,7 @@ bool editor::DuplicateEntityCmd::execute(){
     // so encode them without project context to treat as plain entities.
     // They become prefab local entities automatically at save time.
     auto encodeEntityLocal = [&](Entity e) {
-        bool isPrefabMember = !project->findPrefabPathFor(sceneId, e).empty()
+        bool isPrefabMember = !project->prefabs().findPrefabPathFor(sceneId, e).empty()
                               && !scene->findComponent<PrefabComponent>(e);
         return Stream::encodeEntity(e, scene, isPrefabMember ? nullptr : project, isPrefabMember ? nullptr : sceneProject);
     };

@@ -33,7 +33,7 @@ bool editor::MeshChangeCmd::execute(){
     sceneProject->isModified = true;
 
     // Unity: a prefab instance's mesh changed is an override of it (the whole mesh)
-    project->recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {});
+    project->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {});
 
     return true;
 }

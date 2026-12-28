@@ -2307,7 +2307,7 @@ void editor::App::migrateAssetReferences(){
     for (const std::string& file : files) {
         bool unsaved = false;
         for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
-            const PrefabStage* stage = project.getPrefabStage(sceneProject->id);
+            const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject->id);
             const fs::path path = stage ? stage->assetPath : sceneProject->filepath;
             unsaved |= sceneProject->scene && sceneProject->isModified && !path.empty() &&
                        project.normalizeToProjectRelative(path).generic_string() == file;
@@ -3661,7 +3661,7 @@ void editor::App::show(){
         gameWindow->show();
     }
     // Prefab Mode's tab docks with the scene tabs the first time a stage shows
-    if (project.getActivePrefabStage()) {
+    if (project.prefabs().getActivePrefabStage()) {
         dockTabWindow(SceneWindow::PREFAB_STAGE_WINDOW_ID);
     }
     {
@@ -4012,7 +4012,7 @@ void editor::App::engineInit(int argc, char** argv) {
             }
         }
         // a prefab stage's Auto Save writes after its changes
-        project.notePrefabStageChange((uint32_t)sceneId);
+        project.prefabs().notePrefabStageChange((uint32_t)sceneId);
     };
     // An undo puts back the modified flag of before its step; a save since wrote the step to
     // the file, so the scene now differs from it (and the next save writes the undone state)
@@ -4926,7 +4926,7 @@ void editor::App::engineRender(){
         animationClipAppHooks().frame(&project, ImGui::GetIO().DeltaTime, ImGui::GetFrameCount());
     }
     // Prefab Mode's Auto Save waits for the edit in progress (a drag, a field being typed)
-    project.updatePrefabStages(ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsAnyItemActive()
+    project.prefabs().updatePrefabStages(ImGui::IsMouseDown(ImGuiMouseButton_Left) || ImGui::IsAnyItemActive()
         || ImGui::GetIO().WantTextInput || physicsPlacementWindow->isAnyBusy());
     // scene Auto Save (backups only), never in the middle of a drag, a field being typed or a
     // Physics Placement gesture (its preview poses are in the scene)
@@ -5028,7 +5028,7 @@ void editor::App::engineRender(){
     for (auto& openScene : project.getScenes()) {
         if (openScene.opened) viewScenes.push_back(&openScene);
     }
-    if (PrefabStage* prefabStage = project.getActivePrefabStage()) {
+    if (PrefabStage* prefabStage = project.prefabs().getActivePrefabStage()) {
         viewScenes.push_back(&prefabStage->sceneProject);
     }
 
@@ -5116,7 +5116,7 @@ void editor::App::engineRender(){
             }
             sceneProject.sceneRender->setChildSceneLayers(childLayers);
             // Prefab Mode In Context: the context scene under the stage (no-op for a scene)
-            project.preparePrefabStageView(sceneProject.id, width, height);
+            project.prefabs().preparePrefabStageView(sceneProject.id, width, height);
 
             // activate() reloads this scene and every layer, so it runs only on a scene
             // change. Anything else needing it calls resetLastActivatedScene().
@@ -5181,11 +5181,11 @@ void editor::App::engineRender(){
             // A paused game advances one frame here when Step was pressed
             const bool steppingFrame = project.beginStepFrame(sceneProject.id);
 
-            project.beginPrefabStageDraw(sceneProject.id);
+            project.prefabs().beginPrefabStageDraw(sceneProject.id);
             Engine::systemDraw();
             // Split and Quad: the other panes, after the frame (only those that changed)
             sceneWindow->renderInactivePanes(sceneProject);
-            project.endPrefabStageDraw(sceneProject.id);
+            project.prefabs().endPrefabStageDraw(sceneProject.id);
 
             if (steppingFrame) {
                 project.endStepFrame(sceneProject.id);
@@ -5528,7 +5528,7 @@ void editor::App::renderSceneBesideGame(SceneProject& sceneProject) {
         }
     }
     sceneRender->setChildSceneLayers(childLayers);
-    project.preparePrefabStageView(sceneProject.id, width, height);
+    project.prefabs().preparePrefabStageView(sceneProject.id, width, height);
 
     sceneRender->setOverlayScale(sceneWindow->getOverlayScale(sceneProject.id));
     if (sceneRender->getViewWidth() != width || sceneRender->getViewHeight() != height) {
@@ -5538,10 +5538,10 @@ void editor::App::renderSceneBesideGame(SceneProject& sceneProject) {
     sceneRender->updateRenderSystem();
     sceneProject.scene->update(Engine::getDeltatime());
 
-    project.beginPrefabStageDraw(sceneProject.id);
+    project.prefabs().beginPrefabStageDraw(sceneProject.id);
     sceneRender->drawSceneView(width, height, childLayers, false);
     sceneWindow->renderInactivePanes(sceneProject);
-    project.endPrefabStageDraw(sceneProject.id);
+    project.prefabs().endPrefabStageDraw(sceneProject.id);
 
     renderedSceneThisFrame = true;
     sceneProject.needUpdateRender = false;
@@ -6784,7 +6784,7 @@ void editor::App::openInputActions(const std::filesystem::path& path) {
 void editor::App::openPrefabAsset(const std::filesystem::path& path, uint32_t contextSceneId, uint32_t contextRoot, bool inContext) {
     // Next frame: the window asking is in the middle of drawing the scene it may replace
     enqueueMainThreadTask([this, path, contextSceneId, contextRoot, inContext]() {
-        project.openPrefabStage(path, contextSceneId, contextRoot, inContext);
+        project.prefabs().openPrefabStage(path, contextSceneId, contextRoot, inContext);
     });
 }
 

@@ -23,6 +23,7 @@
 #include "imgui.h"
 #include "jobs/JobSystem.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cstring>
@@ -343,7 +344,7 @@ namespace {
         if (!component || component->path.empty()) {
             return nullptr;
         }
-        const editor::Prefab* prefab = project->getPrefab(component->path);
+        const editor::Prefab* prefab = project->prefabs().getPrefab(component->path);
         const editor::Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, entity) : nullptr;
         if (!instance || instance->rootEntity != entity) {
             return nullptr;
@@ -365,7 +366,7 @@ namespace {
                 continue;
             }
             // every level rooted there (an instance of a Prefab Variant roots its bases' too)
-            for (const editor::PrefabInstanceLevel& level : project->getInstanceLevels(project->getScene(sceneId), coverage[i])) {
+            for (const editor::PrefabInstanceLevel& level : project->prefabs().getInstanceLevels(project->getScene(sceneId), coverage[i])) {
                 for (const editor::Prefab::EntityMember& member : level.instance->members) {
                     if (scene->isEntityCreated(member.localEntity) && seen.insert(member.localEntity).second) {
                         coverage.push_back(member.localEntity);
@@ -645,7 +646,7 @@ bool editor::EntityClipboard::copyGameObjects(Project* project, uint32_t sceneId
         // A prefab member copied on its own is a plain GameObject, the prefab instances
         // below it still paste as instances
         const bool member = !clipboardInstanceRootedAt(project, scene, sceneId, root) &&
-            !project->findPrefabPathFor(sceneId, root).empty();
+            !project->prefabs().findPrefabPathFor(sceneId, root).empty();
         YAML::Node encoded = member ?
             Stream::encodeEntity(root, scene, project, sceneProject, true) :
             Stream::encodeEntity(root, scene, project, sceneProject);
@@ -671,7 +672,7 @@ bool editor::EntityClipboard::copyGameObjects(Project* project, uint32_t sceneId
             continue;
         }
         // outer levels first (a variant's, then its bases')
-        for (const PrefabInstanceLevel& level : project->getInstanceLevels(sceneProject, entity)) {
+        for (const PrefabInstanceLevel& level : project->prefabs().getInstanceLevels(sceneProject, entity)) {
             levels.emplace_back(entity, level.path, level.instance);
         }
     }

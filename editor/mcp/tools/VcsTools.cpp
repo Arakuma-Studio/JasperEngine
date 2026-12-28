@@ -39,6 +39,7 @@
 #include "vcs/VcsEditorOps.h"
 #include "vcs/scene/SceneDiffJson.h"
 #include "util/AssetDatabase.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <chrono>
@@ -385,7 +386,7 @@ bool resolveSceneTarget(const CallPtr& call, Project* project, bool mustBeOpen, 
             }
             for (SceneProject* sceneProject : project->getScenesAndPrefabStages()) {
                 fs::path file = sceneProject->filepath;
-                if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) file = stage->assetPath;
+                if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id)) file = stage->assetPath;
                 if (!file.empty() && (file.is_relative() ? project->getProjectPath() / file : file).lexically_normal() == absolute.lexically_normal() &&
                     sceneProject->scene) {
                     out.sceneId = sceneProject->id;

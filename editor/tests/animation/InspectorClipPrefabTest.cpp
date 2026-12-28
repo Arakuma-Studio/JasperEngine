@@ -23,6 +23,7 @@
 #include "window/InspectorWindow.h"
 
 #include "support/PosixCompat.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -123,15 +124,15 @@ TEST(InspectorClipPrefab, RevertingAClipRowBringsThePathAndTheGuidBack) {
     scene->addComponent<AnimationPlayerComponent>(entity, player);
     CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project(), sceneId, fs::path(dir) / "Hero.prefab",
         Stream::encodeEntity(entity, scene, project(), sceneProject)));
-    ASSERT_TRUE(project()->isPrefabInstanceRoot(sceneId, entity));
+    ASSERT_TRUE(project()->prefabs().isPrefabInstanceRoot(sceneId, entity));
 
     // the Inspector's clip field sets the path and its GUID (one MultiPropertyCmd, an override each)
     AnimationPlayerComponent& instance = scene->getComponent<AnimationPlayerComponent>(entity);
     instance.clips[0].clip = dir + "/b.anim";
     instance.clips[0].guid = guidB;
-    ASSERT_TRUE(project()->recordPrefabEdit(sceneId, entity, ComponentType::AnimationPlayerComponent, {"clips[0].clip"}));
-    ASSERT_TRUE(project()->recordPrefabEdit(sceneId, entity, ComponentType::AnimationPlayerComponent, {"clips[0].guid"}));
-    const std::set<std::string> overridden = project()->getOverriddenProperties(sceneId, entity, ComponentType::AnimationPlayerComponent);
+    ASSERT_TRUE(project()->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::AnimationPlayerComponent, {"clips[0].clip"}));
+    ASSERT_TRUE(project()->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::AnimationPlayerComponent, {"clips[0].guid"}));
+    const std::set<std::string> overridden = project()->prefabs().getOverriddenProperties(sceneId, entity, ComponentType::AnimationPlayerComponent);
 
     // a row covering the path alone would leave the GUID
     EXPECT_FALSE(contains(InspectorWindow::matchingPrefabOverrides(overridden, "clips[0].clip"), "clips[0].guid"));
@@ -145,12 +146,12 @@ TEST(InspectorClipPrefab, RevertingAClipRowBringsThePathAndTheGuidBack) {
     EXPECT_TRUE(InspectorWindow::matchingPrefabOverrides(overridden, "clips[1]").empty());
 
     // Revert of the row (what its context menu runs): both come back
-    ASSERT_TRUE(project()->revertPropertyOverride(sceneId, entity, ComponentType::AnimationPlayerComponent, covered));
+    ASSERT_TRUE(project()->prefabs().revertPropertyOverride(sceneId, entity, ComponentType::AnimationPlayerComponent, covered));
     const AnimationPlayerComponent& reverted = scene->getComponent<AnimationPlayerComponent>(entity);
     ASSERT_EQ(reverted.clips.size(), 1u);
     EXPECT_EQ(reverted.clips[0].clip, dir + "/a.anim");
     EXPECT_EQ(reverted.clips[0].guid, guidA);
-    EXPECT_TRUE(project()->getOverriddenProperties(sceneId, entity, ComponentType::AnimationPlayerComponent).empty());
+    EXPECT_TRUE(project()->prefabs().getOverriddenProperties(sceneId, entity, ComponentType::AnimationPlayerComponent).empty());
     sceneProject->isModified = false;
 }
 
@@ -176,11 +177,11 @@ TEST(InspectorClipPrefab, AnOverriddenBlendShapeWeightRaisesTheTargetCount) {
     sceneProject->entities.push_back(entity);
     CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project(), sceneId, fs::path(dir) / "Jelly.prefab",
         Stream::encodeEntity(entity, scene, project(), sceneProject)));
-    ASSERT_TRUE(project()->isPrefabInstanceRoot(sceneId, entity));
+    ASSERT_TRUE(project()->prefabs().isPrefabInstanceRoot(sceneId, entity));
 
     scene->getComponent<MeshComponent>(entity).morphWeights[3] = 0.6f;
-    ASSERT_TRUE(project()->recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {"morphWeights[3]"}));
-    ASSERT_TRUE(project()->reimportPrefabInstance(sceneProject, entity, YAML::Node()));
+    ASSERT_TRUE(project()->prefabs().recordPrefabEdit(sceneId, entity, ComponentType::MeshComponent, {"morphWeights[3]"}));
+    ASSERT_TRUE(project()->prefabs().reimportPrefabInstance(sceneProject, entity, YAML::Node()));
     const MeshComponent& instance = scene->getComponent<MeshComponent>(entity);
     EXPECT_FLOAT_EQ(instance.morphWeights[3], 0.6f) << "the override applies";
     EXPECT_FLOAT_EQ(instance.morphWeights[0], 0.2f) << "the asset's weight";

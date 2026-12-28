@@ -350,7 +350,7 @@ namespace{
         target.sceneId = 0;
         const std::string extension = extensionOf(relative);
         if (extension == ".prefab"){
-            target.root = project->instantiatePrefabPreview(ownedScene, absolute);
+            target.root = project->prefabs().instantiatePrefabPreview(ownedScene, absolute);
             if (target.root == NULL_ENTITY){
                 issues.push_back(makeIssue("invalid_source", true, "the prefab '" + relative + "' could not be instantiated", "check that it opens"));
                 return false;

@@ -83,7 +83,7 @@ public:
 
     // Asset-level data of the instances nested in this prefab, by the registry entity of
     // their root here: what this prefab overrides of them (the layer between the nested
-    // prefab and the scene, see Project::importPrefab). Written on the nested root's node.
+    // prefab and the scene, see ProjectPrefabs::importPrefab). Written on the nested root's node.
     std::map<Entity, PrefabInstanceData> nestedInstances;
 
     // Unity's stripped objects: GameObjects of the instances nested in this prefab (at any
@@ -133,7 +133,7 @@ public:
     // variant then uses its base's, tilemap/ObjectPlacement.h)
     std::shared_ptr<const PrefabPlacement> placement;
     // What the asset's file load could not read (docs/data-safety.md): with dropped issues
-    // outstanding, its saves are gated (Project::savePrefabToDisk)
+    // outstanding, its saves are gated (ProjectPrefabs::savePrefabToDisk)
     LoadReport loadReport;
     // SHA-1 of the file's bytes as last loaded or saved by this session
     std::string diskSha1;

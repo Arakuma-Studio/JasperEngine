@@ -13,6 +13,7 @@
 #include "util/AssetDatabase.h"
 #include "asset/AssetIndex.h"
 #include "asset/DepEdge.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <fstream>
@@ -206,7 +207,7 @@ fogprofiles::FogProfileUsers jasperengine::editor::fogprofiles::profileUsers(Pro
     for (SceneProject* sceneProject : project.getScenesAndPrefabStages()) {
         if (!sceneProject->scene) continue;
         if (!sceneProject->filepath.empty()) openFiles.insert(project.normalizeToProjectRelative(sceneProject->filepath).generic_string());
-        if (const PrefabStage* stage = project.getPrefabStage(sceneProject->id))
+        if (const PrefabStage* stage = project.prefabs().getPrefabStage(sceneProject->id))
             openFiles.insert(project.normalizeToProjectRelative(stage->assetPath).generic_string());
     }
     users.indexReady = project.getAssetIndex().isOpen() && project.getAssetIndex().isReady();

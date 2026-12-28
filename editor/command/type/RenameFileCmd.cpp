@@ -12,6 +12,7 @@
 #include "Out.h"
 #include "vat/VatAssetFiles.h"
 #include "vat/VatDocument.h"
+#include "project/ProjectPrefabs.h"
 
 #include <fstream>
 #include <iterator>
@@ -122,7 +123,7 @@ bool editor::RenameFileCmd::execute(){
             meshFieldBefore = text;
             meshFieldAfter = updated;
             // the database learns the new size and time (same GUID), the documents reload
-            project->importPrefabFiles(vatFile);
+            project->prefabs().importPrefabFiles(vatFile);
             VatDocument::filesChanged({vatFile}, project);
         }
     }
@@ -150,7 +151,7 @@ void editor::RenameFileCmd::undo(){
     }
     if (project && !pairOldName.empty()) {
         const fs::path vatFile = Util::isVertexAnimationFile(destFs.string()) ? destFs : directory / pairOldName;
-        project->importPrefabFiles(vatFile);
+        project->prefabs().importPrefabFiles(vatFile);
         VatDocument::filesChanged({vatFile}, project);
     }
 }

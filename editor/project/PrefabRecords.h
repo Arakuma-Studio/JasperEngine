@@ -87,7 +87,7 @@ namespace jasperengine::editor{
     };
 
     // An instance nested in an unpacked one as it was: unpacking makes what the prefab overrides
-    // of it its own overrides (Project::promoteNestedAssetData)
+    // of it its own overrides (ProjectPrefabs::promoteNestedAssetData)
     struct PrefabNestedState {
         Entity root = NULL_ENTITY;
         std::map<Entity, PrefabObjectOverrides> overrides;
@@ -163,11 +163,11 @@ namespace jasperengine::editor{
     };
 
     // What putting prefab assets and the instances using them back takes: the undo of an
-    // override operation (Project::capturePrefabUndoState)
+    // override operation (ProjectPrefabs::capturePrefabUndoState)
     struct PrefabUndoState {
         struct Asset {
             std::filesystem::path path;
-            YAML::Node node;          // Project::encodePrefabNode
+            YAML::Node node;          // ProjectPrefabs::encodePrefabNode
             bool isModified = false;
             bool needsUpgrade = false;
             uint64_t savedAt = 0;        // Prefab::savedAt: a write since makes the restore modified

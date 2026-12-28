@@ -15,6 +15,7 @@
 #include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
 #include "util/TextFit.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -22,13 +23,13 @@ void editor::SceneWindow::drawExternalChangeBar(SceneProject& sceneProject) {
     HotReloadService& reloads = HotReloadService::get();
     const bool sceneChanged = reloads.hasExternalChange(sceneProject.id);
     const bool projectChanged = reloads.hasProjectFileChange();
-    const bool prefabChanged = !project->getReplacedPrefabs().empty();
+    const bool prefabChanged = !project->prefabs().getReplacedPrefabs().empty();
     const std::set<std::filesystem::path> assetFiles = EditedAssetFiles::get().waiting();
     if (!sceneChanged && !projectChanged && !prefabChanged && assetFiles.empty()) {
         return;
     }
     // one at a time, the scene's own first
-    const std::filesystem::path prefab = !sceneChanged && prefabChanged ? *project->getReplacedPrefabs().begin() : std::filesystem::path();
+    const std::filesystem::path prefab = !sceneChanged && prefabChanged ? *project->prefabs().getReplacedPrefabs().begin() : std::filesystem::path();
 
     const std::filesystem::path assetFile = !sceneChanged && !prefabChanged && !assetFiles.empty() ? *assetFiles.begin() : std::filesystem::path();
 

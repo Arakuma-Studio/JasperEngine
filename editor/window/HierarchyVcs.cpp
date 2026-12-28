@@ -18,6 +18,7 @@
 #include "vcs/VcsService.h"
 #include "window/vcs/VcsOverlay.h"
 #include "window/vcs/VcsUi.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -54,7 +55,7 @@ void editor::HierarchyWindow::drawVcsRowOverlay(const TreeNode& node, const ImVe
         }
         if (!sceneProject || sceneProject->filepath.empty()) return;
         std::filesystem::path file = sceneProject->filepath;
-        if (const PrefabStage* stage = project->getPrefabStage(node.id)) file = stage->assetPath;
+        if (const PrefabStage* stage = project->prefabs().getPrefabStage(node.id)) file = stage->assetPath;
         if (file.is_relative()) file = project->getProjectPath() / file;
         const vcs::VcsChange* change = service.find(file);
         if (!change) return;
@@ -84,7 +85,7 @@ void editor::HierarchyWindow::drawVcsRowOverlay(const TreeNode& node, const ImVe
 void editor::HierarchyWindow::showVcsMenu(const SceneProject* sceneProject) {
     if (!sceneProject || sceneProject->filepath.empty()) return;
     std::filesystem::path file = sceneProject->filepath;
-    if (const PrefabStage* stage = project->getPrefabStage(sceneProject->id)) file = stage->assetPath;
+    if (const PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id)) file = stage->assetPath;
     if (file.is_relative()) file = project->getProjectPath() / file;
     ImGui::Separator();
     Backend::getApp().getVcsUi()->drawContextMenu({file}, sceneProject->id);

@@ -68,6 +68,7 @@ namespace jasperengine::editor{
     class DeleteEntityCmd: public Command{
 
     friend class Project;
+    friend class ProjectPrefabs;
     friend class CreateEntityCmd;
     friend class DuplicateEntityCmd;
     friend class ModelClearCmd;

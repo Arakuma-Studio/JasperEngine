@@ -142,7 +142,7 @@ std::vector<editor::ModelClearCmd::ParkedEntity> editor::ModelClearCmd::collectP
     // A Prefab GameObject hung on a node is the Prefab's: below a node the instance removes,
     // it is out of the instance too, as Unity leaves out what is below a removed GameObject
     std::unordered_set<Entity> prefabMembers;
-    for (const auto& [prefabPath, prefab] : project->getPrefabs(sceneId)) {
+    for (const auto& [prefabPath, prefab] : project->prefabs().getPrefabs(sceneId)) {
         auto sceneInstances = prefab->instances.find(sceneId);
         if (sceneInstances == prefab->instances.end()) {
             continue;
@@ -198,7 +198,7 @@ void editor::ModelClearCmd::overrideInPrefab(Entity target, ComponentType type){
     // Unity: the cleared component of a prefab instance's GameObject (its root included) is an
     // override of that instance, all of it
     prefabUndo.capture(project, sceneId, target);
-    project->recordPrefabEdit(sceneId, target, type, {});
+    project->prefabs().recordPrefabEdit(sceneId, target, type, {});
 }
 
 void editor::ModelClearCmd::releasePendingLoad(Scene* scene, const ModelComponent& model){

@@ -20,6 +20,7 @@
 #include "subsystem/VertexAnimatorSystem.h"
 #include "util/FileUtils.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -124,7 +125,7 @@ bool editor::VatPreviewView::loadSource(Project* project, const std::string& pat
     const fs::path absolute = (given.is_absolute() ? given : project->getProjectPath() / given).lexically_normal();
     const std::string extension = lowerExtension(path);
     if (extension == ".prefab"){
-        root = project->instantiatePrefabPreview(scene, absolute);
+        root = project->prefabs().instantiatePrefabPreview(scene, absolute);
         if (root == NULL_ENTITY){
             error = "the prefab '" + path + "' could not be instantiated";
             return false;

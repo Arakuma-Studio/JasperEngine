@@ -139,7 +139,7 @@ Json sceneInfo(Project* project, SceneProject& scene) {
     Json item = McpRefs::sceneJson(project, scene);
     item["selected"] = scene.id == project->getSelectedSceneId();
     item["start_scene"] = scene.id == project->getStartSceneId();
-    if (project->isPrefabStage(scene.id)) item["prefab_stage"] = true;
+    if (project->prefabs().isPrefabStage(scene.id)) item["prefab_stage"] = true;
     if (scene.scene) {
         item["entity_count"] = scene.entities.size();
         // a main camera whose Camera was removed is none (the game uses the default camera)
@@ -294,7 +294,7 @@ void createSceneTool(const CallPtr& call) {
             call->fail("\"" + FileUtils::pathToGenericUtf8(path) + "\" is not a .scene file: overwrite only replaces a scene file.");
             return;
         }
-        const uint32_t previous = project->getSceneBehindPrefabStage(project->getSelectedSceneId());
+        const uint32_t previous = project->prefabs().getSceneBehindPrefabStage(project->getSelectedSceneId());
         if (!inBuild && project->findSceneByPath(path) == NULL_PROJECT_SCENE) inBuild = false;
         auto* cmd = new OverwriteSceneCmd(project, path, args.value("name", std::string()), type, inBuild);
         if (!runProjectCommand(project, cmd, error, "The scene file could not be overwritten.")) {
@@ -391,9 +391,9 @@ void openSceneTool(const CallPtr& call) {
                 // decide with `unsaved` (save writes the open copy over the file)
                 std::string reloadNote;
                 const char* diskChange = nullptr;
-                const std::vector<fs::path> prefabs = project->getReplacedPrefabs(knownId);
+                const std::vector<fs::path> prefabs = project->prefabs().getReplacedPrefabs(knownId);
                 const std::set<fs::path> assetFiles = EditedAssetFiles::get().waiting(*project, *known);
-                if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty() || !assetFiles.empty()) && !project->isPrefabStage(knownId)) {
+                if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty() || !assetFiles.empty()) && !project->prefabs().isPrefabStage(knownId)) {
                     const bool unsavedEdits = project->hasSceneUnsavedChanges(knownId);
                     if (unsavedEdits && unsaved == UnsavedChoice::Cancel) {
                         call->fail("\"" + known->name + "\"" + (!prefabs.empty() ? " or a prefab it uses" : !assetFiles.empty() ? " or a file with its edits" : "") + " changed on disk and its open copy has unsaved changes: pass unsaved: "
@@ -402,7 +402,7 @@ void openSceneTool(const CallPtr& call) {
                     }
                     std::string reloadError;
                     if (unsavedEdits && unsaved == UnsavedChoice::Save) {
-                        for (const fs::path& prefab : prefabs) project->keepPrefabFile(prefab);
+                        for (const fs::path& prefab : prefabs) project->prefabs().keepPrefabFile(prefab);
                         for (const fs::path& file : assetFiles) EditedAssetFiles::get().keepMine(*project, file);
                         HotReloadService::get().keepMine(knownId);
                         if (!project->saveSceneNow(knownId, {}, &reloadError)) {
@@ -587,18 +587,18 @@ void saveSceneTool(const CallPtr& call) {
                 if (id != selectedBefore && project->getScene(selectedBefore)) project->setSelectedSceneId(selectedBefore);
                 project->closeSceneNow(id, UnsavedChoice::Discard, &error);
             }
-            for (const fs::path& file : project->findPrefabFiles()) {
-                const fs::path key = project->getPrefabAssetPath(file);
-                const Prefab* prefab = project->loadPrefabAsset(key);
+            for (const fs::path& file : project->prefabs().findPrefabFiles()) {
+                const fs::path key = project->prefabs().getPrefabAssetPath(file);
+                const Prefab* prefab = project->prefabs().loadPrefabAsset(key);
                 if (!prefab || !prefab->needsUpgrade) continue;
-                const SaveResult result = project->savePrefabToDisk(key, policy);
+                const SaveResult result = project->prefabs().savePrefabToDisk(key, policy);
                 if (result == SaveResult::Saved) upgradedPrefabs.push_back(FileUtils::pathToGenericUtf8(key));
                 else if (result == SaveResult::RefusedDegraded) refused.push_back(Json{{"path", FileUtils::pathToGenericUtf8(key)}});
                 else failed.push_back(Json{{"path", FileUtils::pathToGenericUtf8(key)}, {"error", "the prefab could not be written (read_console)"}});
             }
         }
         auto readOlderFile = [&](const SceneProject& scene) {
-            return migrated && !project->isPrefabStage(scene.id) &&
+            return migrated && !project->prefabs().isPrefabStage(scene.id) &&
                    (scene.loadReport.versionRead < scene.loadReport.versionCurrent || scene.loadReport.repaired);
         };
         std::set<uint32_t> notRead;
@@ -621,7 +621,7 @@ void saveSceneTool(const CallPtr& call) {
         for (SceneProject* scene : project->getScenesAndPrefabStages()) {
             if (!scene->scene || notRead.count(scene->id)) continue;
             // listed changed or not: an untitled scene is lost when the editor closes
-            if (scene->filepath.empty() && !project->isPrefabStage(scene->id) && !project->isPlayRuntimeScene(scene->id)) {
+            if (scene->filepath.empty() && !project->prefabs().isPrefabStage(scene->id) && !project->isPlayRuntimeScene(scene->id)) {
                 skipped.push_back(Json{{"id", scene->id}, {"name", scene->name}, {"reason", "never saved: save_scene with a path"}});
                 continue;
             }
@@ -667,7 +667,7 @@ void saveSceneTool(const CallPtr& call) {
     if (!scene) return;
     const uint32_t id = scene->id;
     const std::string pathArg = args.value("path", std::string());
-    if (!pathArg.empty() && !scene->filepath.empty() && !project->isPrefabStage(id)) {
+    if (!pathArg.empty() && !scene->filepath.empty() && !project->prefabs().isPrefabStage(id)) {
         fs::path relative;
         if (!scenePathArg(project, pathArg, relative, error)) {
             call->fail(error);
@@ -718,9 +718,9 @@ void saveSceneTool(const CallPtr& call) {
     if (!project->saveSceneNow(id, untitledPath, &error, policy, &result)) {
         SceneProject* refused = project->getScene(id);
         if (result == SaveResult::RefusedDegraded && refused) {
-            if (project->isPrefabStage(id)) {
-                const PrefabStage* stage = project->getPrefabStage(id);
-                const Prefab* prefab = stage ? project->getPrefab(stage->assetPath) : nullptr;
+            if (project->prefabs().isPrefabStage(id)) {
+                const PrefabStage* stage = project->prefabs().getPrefabStage(id);
+                const Prefab* prefab = stage ? project->prefabs().getPrefab(stage->assetPath) : nullptr;
                 if (prefab) {
                     failDegraded(*call, stage->assetPath.generic_string(), prefab->loadReport);
                     return;
@@ -893,7 +893,7 @@ void deleteSceneTool(const CallPtr& call) {
     SceneProject* scene = sceneArg(call);
     if (!scene) return;
     const bool deleteFile = call->args().value("delete_file", false);
-    if (project->isPrefabStage(scene->id)) {
+    if (project->prefabs().isPrefabStage(scene->id)) {
         call->fail("That is a prefab stage (Prefab Mode), not a project scene.");
         return;
     }
@@ -967,7 +967,7 @@ void setChildSceneTool(const CallPtr& call) {
         call->fail("A scene cannot be its own child scene.");
         return;
     }
-    if (project->isPrefabStage(parentId) || project->isPrefabStage(childId)) {
+    if (project->prefabs().isPrefabStage(parentId) || project->prefabs().isPrefabStage(childId)) {
         call->fail("Prefab stages have no child scenes.");
         return;
     }
@@ -1329,7 +1329,7 @@ bool postProcessingFieldFromJson(Project* project, const PostProcessingSettings:
                     guid = database.getAssetGuid(full);
                     std::error_code ec;
                     if (guid.isNull() && fs::is_regular_file(full, ec)) {
-                        project->importPrefabFiles(full);
+                        project->prefabs().importPrefabFiles(full);
                         guid = database.getAssetGuid(full);
                     }
                 }

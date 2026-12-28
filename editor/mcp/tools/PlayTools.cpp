@@ -784,7 +784,7 @@ SceneProject* gameViewScene(Project* project) {
     if (!project) return nullptr;
     const uint32_t playId = project->getPlaySessionSceneId();
     if (playId != NULL_PROJECT_SCENE) return project->getScene(playId);
-    return project->getScene(project->getSceneBehindPrefabStage(project->getSelectedSceneId()));
+    return project->getScene(project->prefabs().getSceneBehindPrefabStage(project->getSelectedSceneId()));
 }
 
 std::string playOwner(McpContext& ctx) {
@@ -2138,7 +2138,7 @@ void playStart(const CallPtr& call, const Json& sceneRef) {
             call->fail(error);
             return;
         }
-        if (project->isPrefabStage(sp->id)) sp = project->getScene(project->getSceneBehindPrefabStage(sp->id));
+        if (project->prefabs().isPrefabStage(sp->id)) sp = project->getScene(project->prefabs().getSceneBehindPrefabStage(sp->id));
     } else if (project->getPlaySessionSceneId() != NULL_PROJECT_SCENE) {
         sp = w3::gameViewScene(project);
     } else {

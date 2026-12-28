@@ -79,7 +79,7 @@ namespace jasperengine::editor::objectplacementtool {
     fs::path prefabOfObject(Project* project, Scene* scene, Entity entity) {
         const PrefabComponent* component = scene ? scene->findComponent<PrefabComponent>(entity) : nullptr;
         if (!component) return {};
-        const fs::path resolved = project->resolvePrefabPath(component->guid, component->path);
+        const fs::path resolved = project->prefabs().resolvePrefabPath(component->guid, component->path);
         const fs::path path = resolved.empty() ? fs::path(component->path) : resolved;
         return (path.is_absolute() ? project->normalizeToProjectRelative(path) : path).lexically_normal();
     }
@@ -506,7 +506,7 @@ void ObjectBrush::drawSettings(Project* project, const fs::path& chosen) {
 
     // R52: an entity reference property of the prefab's scripts
     std::vector<std::string> references{""};
-    if (Prefab* asset = project->loadPrefabAsset(chosen); asset && asset->registry && asset->root != NULL_ENTITY) {
+    if (Prefab* asset = project->prefabs().loadPrefabAsset(chosen); asset && asset->registry && asset->root != NULL_ENTITY) {
         if (const ScriptComponent* scripts = asset->registry->findComponent<ScriptComponent>(asset->root)) {
             for (const ScriptEntry& entry : scripts->scripts) {
                 for (const ScriptProperty& property : entry.properties) {

@@ -19,6 +19,7 @@
 #include "lattice/LatticeEditorOps.h"
 #include "lattice/LatticeSolver.h"
 #include "util/ScopedDefaultEntityPool.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cfloat>
@@ -86,8 +87,8 @@ uint32_t SceneRender::getLatticeSceneId(){
             return latticeSceneId;
         }
     }
-    for (size_t i = 0; i < project->getPrefabStageCount(); i++){
-        PrefabStage* stage = project->getPrefabStageAt(i);
+    for (size_t i = 0; i < project->prefabs().getPrefabStageCount(); i++){
+        PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
         if (stage && stage->sceneProject.sceneRender == this){
             latticeSceneId = stage->sceneProject.id;
             latticeSceneIdKnown = true;

@@ -10,6 +10,7 @@
 #include "Stream.h"
 #include "render/SceneRender2D.h"
 #include "render/SceneRender3D.h"
+#include "project/ProjectPrefabs.h"
 
 #include <fstream>
 
@@ -340,7 +341,7 @@ bool Workspace::save(const Project* project) {
 
     YAML::Node root;
     // Prefab Mode is not reopened: the scene it was entered from is the one to come back to
-    root["selectedScene"] = project->getSceneBehindPrefabStage(project->getSelectedSceneId());
+    root["selectedScene"] = project->prefabs().getSceneBehindPrefabStage(project->getSelectedSceneId());
 
     YAML::Node tabsNode(YAML::NodeType::Sequence);
     for (const TabEntry& tab : project->getTabs()) {

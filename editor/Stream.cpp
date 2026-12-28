@@ -98,6 +98,7 @@
 #include "SaveGameSettings.h"
 #include "util/Prefab.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cctype>
@@ -143,7 +144,7 @@ namespace {
         SceneEncodeIndex(const editor::Project* project, const editor::SceneProject* sceneProject, editor::Stream::PlainObjects* later = nullptr):
                 project(project), sceneProject(sceneProject), outer(current), later(later),
                 entities(sceneProject->entities.begin(), sceneProject->entities.end()) {
-            if (project) prefabPaths = project->getPrefabPathsForScene(sceneProject->id);
+            if (project) prefabPaths = project->prefabs().getPrefabPathsForScene(sceneProject->id);
             const std::span<const editor::reflect::ComponentDesc* const> order = editor::reflect::serializationOrder();
             componentIds.reserve(order.size());
             for (const editor::reflect::ComponentDesc* desc : order) componentIds.push_back(desc->componentId(sceneProject->scene));
@@ -155,7 +156,7 @@ namespace {
 
         static std::filesystem::path prefabPathFor(const editor::Project* project, const editor::SceneProject* sceneProject, Entity entity) {
             if (!current || current->project != project || current->sceneProject != sceneProject) {
-                return project->findPrefabPathFor(sceneProject->id, entity);
+                return project->prefabs().findPrefabPathFor(sceneProject->id, entity);
             }
             const auto found = current->prefabPaths.find(entity);
             return found != current->prefabPaths.end() ? found->second : std::filesystem::path();
@@ -3766,12 +3767,12 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (titleArtNode.IsMap() && titleArtNode.size()) root["titleArt"] = titleArtNode;
     }
 
-    if (!project->getStandalonePrefabs().empty()) {
+    if (!project->prefabs().getStandalonePrefabs().empty()) {
         YAML::Node prefabsNode;
-        for (const fs::path& prefabPath : project->getStandalonePrefabs()) {
+        for (const fs::path& prefabPath : project->prefabs().getStandalonePrefabs()) {
             YAML::Node prefabNode;
             prefabNode["path"] = prefabPath.generic_string();
-            const std::string guid = project->getPrefabGuid(prefabPath);
+            const std::string guid = project->prefabs().getPrefabGuid(prefabPath);
             if (!guid.empty()) {
                 prefabNode["guid"] = guid;
             }
@@ -5087,10 +5088,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             // {path, guid}, or a plain path from an older file
             fs::path path = pathNode.IsMap() ? fs::path(pathNode["path"].as<std::string>("")) : fs::path(pathNode.as<std::string>());
             const std::string guid = pathNode.IsMap() && pathNode["guid"] ? pathNode["guid"].as<std::string>() : std::string();
-            fs::path resolved = project->resolvePrefabPath(guid, path);
+            fs::path resolved = project->prefabs().resolvePrefabPath(guid, path);
             prefabPaths.push_back(resolved.empty() ? path : resolved);
         }
-        project->setStandalonePrefabs(std::move(prefabPaths));
+        project->prefabs().setStandalonePrefabs(std::move(prefabPaths));
     }
 
     if (workspace.hasTerrainEditorSettings()) {
@@ -5367,7 +5368,7 @@ YAML::Node editor::Stream::encodeSceneProject(const Project* project, const Scen
         if (project) {
             fs::path prefabPath = SceneEncodeIndex::prefabPathFor(project, sceneProject, entity);
             if (!prefabPath.empty()) {
-                const Prefab* prefab = project->getPrefab(prefabPath);
+                const Prefab* prefab = project->prefabs().getPrefab(prefabPath);
                 if (prefab && prefab->getRootEntity(sceneProject->id, entity) != entity) {
                     continue;
                 }
@@ -5434,7 +5435,7 @@ std::vector<Entity> editor::Stream::SavedEntitiesCheck::leftOut(const Project* p
         // An instance whose root is in the file holds its members, a nested instance's root
         // among them: as deep as the nesting goes
         std::vector<const Prefab::Instance*> instances;
-        for (const auto& [path, prefab] : project->getPrefabs(sceneProject->id)) {
+        for (const auto& [path, prefab] : project->prefabs().getPrefabs(sceneProject->id)) {
             auto it = prefab->instances.find(sceneProject->id);
             if (it != prefab->instances.end()) {
                 for (const Prefab::Instance& instance : it->second) {
@@ -6363,7 +6364,7 @@ YAML::Node editor::Stream::encodeEntity(const Entity entity, const EntityRegistr
             return path;
         }
         const PrefabComponent& component = registry->getComponent<PrefabComponent>(candidate);
-        const Prefab* prefab = project->getPrefab(component.path);
+        const Prefab* prefab = project->prefabs().getPrefab(component.path);
         const Prefab::Instance* instance = prefab ?
             prefab->getInstance(sceneProject->id, candidate) : nullptr;
         if (instance && instance->rootEntity == candidate) {
@@ -6445,7 +6446,7 @@ YAML::Node editor::Stream::encodeEntityAux(const Entity entity, const EntityRegi
     }
 
     if (!prefabPath.empty()) {
-        const Prefab* prefab = project->getPrefab(prefabPath);
+        const Prefab* prefab = project->prefabs().getPrefab(prefabPath);
         const Entity rootEntity = prefab->getRootEntity(sceneProject->id, entity);
 
         if (rootEntity == entity) {

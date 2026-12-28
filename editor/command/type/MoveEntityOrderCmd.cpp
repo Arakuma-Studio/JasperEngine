@@ -11,6 +11,7 @@
 #include "util/ProjectUtils.h"
 #include "component/SkyboxComponent.h"
 #include "project/PrefabRecords.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -26,11 +27,11 @@ editor::MoveEntityOrderCmd::MoveEntityOrderCmd(Project* project, uint32_t sceneI
 
 std::string editor::MoveEntityOrderCmd::getPrefabRestructureBlock(Project* project, uint32_t sceneId, Entity source,
         std::filesystem::path* prefabPath, Entity* instanceRoot){
-    if (project->isEditingPrefabAsset(sceneId, source)){
+    if (project->prefabs().isEditingPrefabAsset(sceneId, source)){
         return std::string();  // Prefab Mode: the stage's own GameObjects are the asset's
     }
     PrefabObjectRef ref;
-    if (!project->findPrefabObject(sceneId, source, ref) || ref.isRoot || !ref.instance){
+    if (!project->prefabs().findPrefabObject(sceneId, source, ref) || ref.isRoot || !ref.instance){
         return std::string();  // no member of an instance: an added GameObject or an instance root
     }
     if (prefabPath){

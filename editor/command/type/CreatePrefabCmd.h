@@ -43,7 +43,7 @@ namespace jasperengine::editor{
             YAML::Node variantRootNode;
             Entity variantRoot = NULL_ENTITY;
             // Unity's SaveAsPrefabAsset over an existing prefab: the file at filepath takes the
-            // GameObject's content and keeps its GUID (Project::overwritePrefab); the asset and
+            // GameObject's content and keeps its GUID (ProjectPrefabs::overwritePrefab); the asset and
             // its instances as they were, for the undo
             bool overwrite = false;
             Entity overwriteRoot = NULL_ENTITY;

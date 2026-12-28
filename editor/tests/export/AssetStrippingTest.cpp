@@ -24,6 +24,7 @@
 #include "TestSystem.h"
 #include "preset/DefaultPreset.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <yaml-cpp/yaml.h>
 
@@ -496,7 +497,7 @@ TEST_F(AssetStrippingVideoTest, ARenamedFileIsFollowed) {
     for (const MissingAssetTracker::Group& group : tracker.getGroups()) missing.insert(group.lastPath);
     EXPECT_EQ(missing.count("assets/anim/Replaced.anim"), 0u);
     EXPECT_EQ(missing.count("assets/models/hero.gltf"), 0u);
-    Prefab* wheel = project->loadPrefabAsset("prefabs/Wheel.prefab");
+    Prefab* wheel = project->prefabs().loadPrefabAsset("prefabs/Wheel.prefab");
     ASSERT_NE(wheel, nullptr);
     const AnimatorComponent* animator = wheel->registry->findComponent<AnimatorComponent>(wheel->root);
     ASSERT_NE(animator, nullptr);
@@ -641,7 +642,7 @@ TEST_F(AssetStrippingTitleTest, ARenamedFileIsFollowedByTheOverridesThatNameItsO
     const AssetStrippingPlan plan = referencedOnly();
     EXPECT_EQ(plan.leftOutReason("assets/textures/icon_summer.png"), "");
     EXPECT_EQ(plan.leftOutReason("assets/fonts/summer.ttf"), "");
-    Prefab* enemy = project->loadPrefabAsset("prefabs/Enemy.prefab");
+    Prefab* enemy = project->prefabs().loadPrefabAsset("prefabs/Enemy.prefab");
     ASSERT_NE(enemy, nullptr);
     const TitleArtRendererComponent* title = enemy->registry->findComponent<TitleArtRendererComponent>(enemy->root);
     ASSERT_NE(title, nullptr);

@@ -164,7 +164,7 @@ Steam Deck.
 - **R3. Cooked scenes and prefabs.**
   - The editor writes `scenes/<id>.jscn` and `prefabs/<id>.jpfb` (format in D2) from the same
     in-memory entities that `Factory` sees after `loadAndSaveAllScenes()`, including baked prefabs
-    (`Project::bakePrefabsForExport`).
+    (`ProjectPrefabs::bakePrefabsForExport`).
   - Asset references are resolved paths (S04 §6.8). Editor-only components and `NoSave` fields are
     never written.
   - The runtime `CookedSceneLoader` creates entities and components and attaches Lua scripts with

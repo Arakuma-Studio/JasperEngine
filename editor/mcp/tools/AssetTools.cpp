@@ -1797,7 +1797,7 @@ void nameVatMesh(Project* project, const fs::path& vatFile, std::string* before,
         return;
     }
     if (before) *before = text;
-    project->importPrefabFiles(vatFile);
+    project->prefabs().importPrefabFiles(vatFile);
     VatDocument::filesChanged({vatFile}, project);
     const std::string relative = projectRelative(project, vatFile);
     if (std::find(report.filesWritten.begin(), report.filesWritten.end(), relative) == report.filesWritten.end()) {
@@ -1938,7 +1938,7 @@ public:
         uriEdits.clear();
         if (!vatFile.empty()) {
             const fs::path vatBack = (vatFile == to) ? from : pairFrom;
-            project->importPrefabFiles(vatBack);
+            project->prefabs().importPrefabFiles(vatBack);
             VatDocument::filesChanged({vatBack}, project);
         }
     }

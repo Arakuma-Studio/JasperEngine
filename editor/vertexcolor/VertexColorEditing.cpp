@@ -795,7 +795,7 @@ int editor::vertexcolor::fileUserCount(Project* project, const std::string& asse
         if (sceneProject->scene) count(*sceneProject->scene);
     }
     // a prefab's component is the default of its instances (R132): an instance edit gets its own file
-    project->forEachPrefabAsset([&](const std::filesystem::path&, Prefab& prefab) {
+    project->prefabs().forEachPrefabAsset([&](const std::filesystem::path&, Prefab& prefab) {
         if (prefab.registry) count(*prefab.registry);
     });
     return users;

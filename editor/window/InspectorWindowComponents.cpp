@@ -1401,7 +1401,7 @@ static void drawPrefabScriptProperty(editor::Project* project, editor::SceneProj
     } else if (value.isEmpty()) {
         label = "None (Prefab)";
     } else {
-        fs::path resolved = project->resolvePrefabPath(value.getGuid(), value.getPath());
+        fs::path resolved = project->prefabs().resolvePrefabPath(value.getGuid(), value.getPath());
         if (resolved.empty()) {
             label = "Missing (" + value.getName() + ")";
             tooltip = "No prefab has this GUID: " + value.getGuid() + "\nLast path: " + value.getPath();
@@ -1432,7 +1432,7 @@ static void drawPrefabScriptProperty(editor::Project* project, editor::SceneProj
             if (!dropped.empty()) {
                 fs::path relative = project->normalizeToProjectRelative(dropped[0]);
                 if (!relative.empty() && Util::isPrefabFile(relative.string())) {
-                    assign(PrefabAsset(project->getPrefabGuid(relative), relative.generic_string()));
+                    assign(PrefabAsset(project->prefabs().getPrefabGuid(relative), relative.generic_string()));
                     ImGui::SetWindowFocus(InspectorWindow::WINDOW_NAME);
                 } else {
                     Out::warning("Only a prefab (.prefab) of this project can go in a Prefab property");

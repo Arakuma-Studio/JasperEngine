@@ -48,11 +48,11 @@ namespace {
         Entity current = root;
         std::filesystem::path currentPath = path;
         if (currentPath.empty()) {
-            project->findInstanceRootedAt(sceneProject, root, &currentPath);
+            project->prefabs().findInstanceRootedAt(sceneProject, root, &currentPath);
         }
         for (size_t depth = 0; depth < 64; depth++) {
             editor::PrefabHolderLink link;
-            if (!project->findPrefabHolder(sceneProject, current, currentPath, link)) {
+            if (!project->prefabs().findPrefabHolder(sceneProject, current, currentPath, link)) {
                 break;
             }
             links.push_back(link);
@@ -65,7 +65,7 @@ namespace {
     // The instance rooted at `root`, of the prefab its PrefabComponent names
     Prefab::Instance* instanceRootedAt(editor::Project* project, Scene* scene, uint32_t sceneId, Entity root, std::filesystem::path* path = nullptr) {
         const PrefabComponent* component = scene ? scene->findComponent<PrefabComponent>(root) : nullptr;
-        Prefab* prefab = component ? project->getPrefab(component->path) : nullptr;
+        Prefab* prefab = component ? project->prefabs().getPrefab(component->path) : nullptr;
         Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root) : nullptr;
         if (!instance || instance->rootEntity != root) {
             return nullptr;
@@ -79,7 +79,7 @@ namespace {
     std::vector<std::string> withoutDefaults(const std::vector<std::string>& properties, editor::ComponentType type, bool isRoot) {
         std::vector<std::string> kept;
         for (const std::string& property : properties) {
-            if (!isRoot || !editor::Project::isPrefabRootDefaultOverride(type, property)) {
+            if (!isRoot || !editor::ProjectPrefabs::isPrefabRootDefaultOverride(type, property)) {
                 kept.push_back(property);
             }
         }
@@ -90,7 +90,7 @@ namespace {
 
 // ---- Owning level and queries ----
 
-bool editor::Project::findPrefabObject(uint32_t sceneId, Entity entity, PrefabObjectRef& ref) {
+bool editor::ProjectPrefabs::findPrefabObject(uint32_t sceneId, Entity entity, PrefabObjectRef& ref) {
     ref = PrefabObjectRef();
     if (entity == NULL_ENTITY) {
         return false;
@@ -119,7 +119,7 @@ bool editor::Project::findPrefabObject(uint32_t sceneId, Entity entity, PrefabOb
     // instances too, which never own its overrides)
     {
         std::filesystem::path path;
-        if (Prefab::Instance* instance = findInstanceRootedAt(getScene(sceneId), entity, &path)) {
+        if (Prefab::Instance* instance = findInstanceRootedAt(facade().getScene(sceneId), entity, &path)) {
             ref.path = path;
             ref.prefab = getPrefab(path);
             ref.instance = instance;
@@ -149,17 +149,17 @@ bool editor::Project::findPrefabObject(uint32_t sceneId, Entity entity, PrefabOb
     return false;
 }
 
-bool editor::Project::findPrefabObject(uint32_t sceneId, Entity entity, PrefabObjectRef& ref) const {
-    return const_cast<Project*>(this)->findPrefabObject(sceneId, entity, ref);
+bool editor::ProjectPrefabs::findPrefabObject(uint32_t sceneId, Entity entity, PrefabObjectRef& ref) const {
+    return const_cast<Project*>(&facade())->prefabs().findPrefabObject(sceneId, entity, ref);
 }
 
-bool editor::Project::isPrefabInstanceRoot(uint32_t sceneId, Entity entity) const {
-    const SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::isPrefabInstanceRoot(uint32_t sceneId, Entity entity) const {
+    const SceneProject* sceneProject = facade().getScene(sceneId);
     return sceneProject && sceneProject->scene &&
-        instanceRootedAt(const_cast<Project*>(this), sceneProject->scene, sceneId, entity) != nullptr;
+        instanceRootedAt(const_cast<Project*>(&facade()), sceneProject->scene, sceneId, entity) != nullptr;
 }
 
-editor::Prefab::ObjectOverrides editor::Project::getPrefabObjectOverrides(uint32_t sceneId, Entity entity) const {
+editor::Prefab::ObjectOverrides editor::ProjectPrefabs::getPrefabObjectOverrides(uint32_t sceneId, Entity entity) const {
     PrefabObjectRef ref;
     if (!findPrefabObject(sceneId, entity, ref)) {
         return {};
@@ -168,11 +168,11 @@ editor::Prefab::ObjectOverrides editor::Project::getPrefabObjectOverrides(uint32
     return overrides ? *overrides : Prefab::ObjectOverrides();
 }
 
-bool editor::Project::isComponentOverridden(uint32_t sceneId, Entity entity, ComponentType type) const {
+bool editor::ProjectPrefabs::isComponentOverridden(uint32_t sceneId, Entity entity, ComponentType type) const {
     return getPrefabObjectOverrides(sceneId, entity).hasComponent(type);
 }
 
-std::set<std::string> editor::Project::getOverriddenProperties(uint32_t sceneId, Entity entity, ComponentType type) const {
+std::set<std::string> editor::ProjectPrefabs::getOverriddenProperties(uint32_t sceneId, Entity entity, ComponentType type) const {
     Prefab::ObjectOverrides overrides = getPrefabObjectOverrides(sceneId, entity);
     auto it = overrides.properties.find(type);
     return it != overrides.properties.end() ? it->second : std::set<std::string>();
@@ -190,7 +190,7 @@ namespace {
         const std::vector<editor::PrefabHolderLink> links = holderChain(project, sceneProject, root, path);
         std::vector<PrefabInstanceData*> layers;
         for (size_t j = 0; j < links.size(); j++) {
-            PrefabInstanceData* layer = project->nestedAssetLayerFor(*links[j].prefab, links[j].path, links[j].registryEntity);
+            PrefabInstanceData* layer = project->prefabs().nestedAssetLayerFor(*links[j].prefab, links[j].path, links[j].registryEntity);
             for (size_t i = j; i-- > 0 && layer;) {
                 layer = layer->findNested(links[i].registryEntity, std::string());
             }
@@ -207,21 +207,21 @@ namespace {
 
 }
 
-std::vector<editor::PrefabInstanceData*> editor::Project::getPrefabAssetLayers(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& level) {
-    SceneProject* sceneProject = getScene(sceneId);
-    return sceneProject ? assetLayersOf(this, sceneProject, instanceRoot, level) : std::vector<PrefabInstanceData*>();
+std::vector<editor::PrefabInstanceData*> editor::ProjectPrefabs::getPrefabAssetLayers(uint32_t sceneId, Entity instanceRoot, const std::filesystem::path& level) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
+    return sceneProject ? assetLayersOf(&facade(), sceneProject, instanceRoot, level) : std::vector<PrefabInstanceData*>();
 }
 
-std::vector<std::filesystem::path> editor::Project::getInstanceRootLevels(uint32_t sceneId, Entity entity) const {
+std::vector<std::filesystem::path> editor::ProjectPrefabs::getInstanceRootLevels(uint32_t sceneId, Entity entity) const {
     std::vector<std::filesystem::path> paths;
-    SceneProject* sceneProject = const_cast<Project*>(this)->getScene(sceneId);
-    for (const PrefabInstanceLevel& level : const_cast<Project*>(this)->getInstanceLevels(sceneProject, entity)) {
+    SceneProject* sceneProject = const_cast<Project*>(&facade())->getScene(sceneId);
+    for (const PrefabInstanceLevel& level : const_cast<Project*>(&facade())->prefabs().getInstanceLevels(sceneProject, entity)) {
         paths.push_back(level.path);
     }
     return paths;
 }
 
-bool editor::Project::buildRootSource(SceneProject* sceneProject, Entity localRoot, const std::filesystem::path& path, ComponentType type,
+bool editor::ProjectPrefabs::buildRootSource(SceneProject* sceneProject, Entity localRoot, const std::filesystem::path& path, ComponentType type,
         jasperengine::editor::prefabinternal::ScratchEntity& out, size_t depth) {
     Prefab* prefab = getPrefab(path);
     if (!prefab || !prefab->registry || prefab->root == NULL_ENTITY || depth > 64) {
@@ -249,7 +249,7 @@ bool editor::Project::buildRootSource(SceneProject* sceneProject, Entity localRo
         if (!held.addedComponents.count(type) && buildRootSource(sceneProject, localRoot, basePath, type, out, depth + 1)) {
             jasperengine::editor::prefabinternal::ScratchEntity own;
             own.takeComponents(registry, prefab->root, Catalog::componentTypeToSignature(registry, type));
-            remapEntityPropertiesInComponent(own.registry.get(), own.entity, type, {}, map);
+            Project::remapEntityPropertiesInComponent(own.registry.get(), own.entity, type, {}, map);
             std::set<std::string> names;
             auto overridden = held.properties.find(type);
             if (overridden != held.properties.end()) {
@@ -266,16 +266,16 @@ bool editor::Project::buildRootSource(SceneProject* sceneProject, Entity localRo
     }
     out.takeComponents(registry, prefab->root, Catalog::componentTypeToSignature(registry, type));
     out.takeState(registry, prefab->root);
-    remapEntityPropertiesInComponent(out.registry.get(), out.entity, type, {}, map);
+    Project::remapEntityPropertiesInComponent(out.registry.get(), out.entity, type, {}, map);
     return true;
 }
 
-editor::PrefabInstanceData* editor::Project::nestedAssetLayerFor(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryRoot) {
+editor::PrefabInstanceData* editor::ProjectPrefabs::nestedAssetLayerFor(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryRoot) {
     return impl->nestedAssetLayer(prefab, prefabPath, registryRoot, NULL_ENTITY, nullptr);
 }
 
-bool editor::Project::buildPrefabSource(uint32_t sceneId, Entity entity, ComponentType type, jasperengine::editor::prefabinternal::ScratchEntity& scratch, PrefabObjectRef* refOut) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::buildPrefabSource(uint32_t sceneId, Entity entity, ComponentType type, jasperengine::editor::prefabinternal::ScratchEntity& scratch, PrefabObjectRef* refOut) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref) || !ref.prefab->registry) {
         return false;
@@ -313,7 +313,7 @@ bool editor::Project::buildPrefabSource(uint32_t sceneId, Entity entity, Compone
         scratch.takeState(nestedSource.registry.get(), nestedSource.entity);
         jasperengine::editor::prefabinternal::ScratchEntity own;
         own.takeComponents(registry, ref.registryEntity, Catalog::componentTypeToSignature(registry, type));
-        remapEntityPropertiesInComponent(own.registry.get(), own.entity, type, {}, registryToLocal);
+        Project::remapEntityPropertiesInComponent(own.registry.get(), own.entity, type, {}, registryToLocal);
         std::set<std::string> names;
         auto overridden = held.properties.find(type);
         if (overridden != held.properties.end()) {
@@ -336,13 +336,13 @@ bool editor::Project::buildPrefabSource(uint32_t sceneId, Entity entity, Compone
     } else {
         scratch.takeComponents(registry, ref.registryEntity, Catalog::componentTypeToSignature(registry, type));
         scratch.takeState(registry, ref.registryEntity);
-        remapEntityPropertiesInComponent(scratch.registry.get(), scratch.entity, type, {}, registryToLocal);
+        Project::remapEntityPropertiesInComponent(scratch.registry.get(), scratch.entity, type, {}, registryToLocal);
     }
 
     // The layers between the prefab and this instance (when it is nested, or the base of a
     // variant), their references in the ids of the prefab holding each made local
     std::vector<std::pair<Entity, std::filesystem::path>> holderRoots;
-    const std::vector<PrefabInstanceData*> layers = assetLayersOf(this, sceneProject, ref.instance->rootEntity, ref.path, &holderRoots);
+    const std::vector<PrefabInstanceData*> layers = assetLayersOf(&facade(), sceneProject, ref.instance->rootEntity, ref.path, &holderRoots);
     for (size_t l = 0; l < layers.size(); l++) {
         PrefabInstanceData* layer = layers[l];
         auto entry = layer->objects.find(ref.registryEntity);
@@ -357,7 +357,7 @@ bool editor::Project::buildPrefabSource(uint32_t sceneId, Entity entity, Compone
         jasperengine::editor::prefabinternal::ScratchEntity layerValue;
         layerValue.decode(jasperengine::editor::prefabinternal::singleComponent(type, value));
         if (layerValue.has(type)) {
-            remapEntityPropertiesInComponent(layerValue.registry.get(), layerValue.entity, type, {},
+            Project::remapEntityPropertiesInComponent(layerValue.registry.get(), layerValue.entity, type, {},
                 getPrefabReferenceMap(sceneId, holderRoots[l].first, holderRoots[l].second));
         }
         std::set<std::string> copied = names->second;
@@ -369,7 +369,7 @@ bool editor::Project::buildPrefabSource(uint32_t sceneId, Entity entity, Compone
     return true;
 }
 
-bool editor::Project::getPrefabSourceValue(uint32_t sceneId, Entity entity, ComponentType type, const std::string& property, PrefabSourceValue& value) {
+bool editor::ProjectPrefabs::getPrefabSourceValue(uint32_t sceneId, Entity entity, ComponentType type, const std::string& property, PrefabSourceValue& value) {
     value = PrefabSourceValue();
     jasperengine::editor::prefabinternal::ScratchEntity scratch;
     if (!buildPrefabSource(sceneId, entity, type, scratch)) {
@@ -384,7 +384,7 @@ bool editor::Project::getPrefabSourceValue(uint32_t sceneId, Entity entity, Comp
     return property.empty() || property == PrefabObjectOverrides::WHOLE_COMPONENT || value.property.ref != nullptr;
 }
 
-YAML::Node editor::Project::getPrefabSourceComponent(uint32_t sceneId, Entity entity, ComponentType type) {
+YAML::Node editor::ProjectPrefabs::getPrefabSourceComponent(uint32_t sceneId, Entity entity, ComponentType type) {
     jasperengine::editor::prefabinternal::ScratchEntity scratch;
     if (!buildPrefabSource(sceneId, entity, type, scratch)) {
         return YAML::Node();
@@ -392,7 +392,7 @@ YAML::Node editor::Project::getPrefabSourceComponent(uint32_t sceneId, Entity en
     return jasperengine::editor::prefabinternal::encodeComponent(scratch.registry.get(), scratch.entity, type);
 }
 
-std::vector<std::filesystem::path> editor::Project::getPrefabApplyTargets(uint32_t sceneId, Entity entity) const {
+std::vector<std::filesystem::path> editor::ProjectPrefabs::getPrefabApplyTargets(uint32_t sceneId, Entity entity) const {
     std::vector<std::filesystem::path> targets;
     PrefabObjectRef ref;
     if (!findPrefabObject(sceneId, entity, ref)) {
@@ -411,7 +411,7 @@ std::vector<std::filesystem::path> editor::Project::getPrefabApplyTargets(uint32
     targets.push_back(ref.path);
     // The instances holding the owning one: the variants it is the base of, the prefabs it
     // is nested in, outwards
-    Project* self = const_cast<Project*>(this);
+    Project* self = const_cast<Project*>(&facade());
     for (const PrefabHolderLink& link : holderChain(self, self->getScene(sceneId), ref.instance->rootEntity, ref.path)) {
         if (std::find(targets.begin(), targets.end(), link.path) == targets.end()) {
             targets.push_back(link.path);
@@ -422,11 +422,11 @@ std::vector<std::filesystem::path> editor::Project::getPrefabApplyTargets(uint32
 
 // ---- Primitives ----
 
-editor::PrefabInstanceData* editor::Project::applyTargetLayer(uint32_t sceneId, const PrefabObjectRef& ref, const std::filesystem::path& target, Prefab** targetPrefab) {
+editor::PrefabInstanceData* editor::ProjectPrefabs::applyTargetLayer(uint32_t sceneId, const PrefabObjectRef& ref, const std::filesystem::path& target, Prefab** targetPrefab) {
     // The chain of holding instances up to the one of `target` (a variant of the owning
     // prefab holds its instance at the same root)
     std::vector<PrefabHolderLink> links;
-    for (const PrefabHolderLink& link : holderChain(this, getScene(sceneId), ref.instance->rootEntity, ref.path)) {
+    for (const PrefabHolderLink& link : holderChain(&facade(), facade().getScene(sceneId), ref.instance->rootEntity, ref.path)) {
         links.push_back(link);
         if (link.path == target) {
             break;
@@ -465,8 +465,8 @@ namespace {
 
 }
 
-bool editor::Project::recordPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::recordPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref) ||
         type == ComponentType::PrefabComponent || !jasperengine::editor::prefabinternal::hasComponent(sceneProject->scene, entity, type)) {
@@ -493,7 +493,7 @@ bool editor::Project::recordPropertyOverride(uint32_t sceneId, Entity entity, Co
     return recorded;
 }
 
-bool editor::Project::clearPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties) {
+bool editor::ProjectPrefabs::clearPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties) {
     PrefabObjectRef ref;
     if (!findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -510,7 +510,7 @@ bool editor::Project::clearPropertyOverride(uint32_t sceneId, Entity entity, Com
         it->second.properties.erase(names);
     } else {
         // (a script property in either name form, PREFABS.md 7)
-        Scene* scene = getScene(sceneId)->scene;
+        Scene* scene = facade().getScene(sceneId)->scene;
         auto requested = [&](const std::string& name) {
             for (const std::string& property : properties) {
                 if (ScriptOverrideNames::sameProperty(scene, entity, type, name, property)) {
@@ -538,14 +538,14 @@ bool editor::Project::clearPropertyOverride(uint32_t sceneId, Entity entity, Com
         }
     }
     eraseEmpty(*ref.instance, entity);
-    if (SceneProject* sceneProject = getScene(sceneId)) {
+    if (SceneProject* sceneProject = facade().getScene(sceneId)) {
         sceneProject->isModified = true;
     }
     return true;
 }
 
-bool editor::Project::revertPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::revertPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& properties) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     jasperengine::editor::prefabinternal::ScratchEntity source;
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !buildPrefabSource(sceneId, entity, type, source, &ref) ||
@@ -608,7 +608,7 @@ bool editor::Project::revertPropertyOverride(uint32_t sceneId, Entity entity, Co
     return true;
 }
 
-void editor::Project::recordNestedRootAssetOverride(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryEntity, ComponentType type,
+void editor::ProjectPrefabs::recordNestedRootAssetOverride(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryEntity, ComponentType type,
         const std::vector<std::string>& properties) {
     // (a variant's root too: the variant's override of its base's root)
     if (!prefab.isInstanceRoot(registryEntity)) {
@@ -632,7 +632,7 @@ void editor::Project::recordNestedRootAssetOverride(Prefab& prefab, const std::f
     }
 }
 
-void editor::Project::recordNestedRootAssetState(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryEntity, uint8_t stateBits) {
+void editor::ProjectPrefabs::recordNestedRootAssetState(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryEntity, uint8_t stateBits) {
     stateBits &= ~PrefabObjectOverrides::StateName;  // a root's name is its own
     if (!prefab.isInstanceRoot(registryEntity) || stateBits == 0) {
         return;
@@ -646,7 +646,7 @@ void editor::Project::recordNestedRootAssetState(Prefab& prefab, const std::file
     impl->nestedAssetLayer(prefab, prefabPath, registryEntity, NULL_ENTITY, nullptr)->objects[nested->root].overrides.state |= stateBits;
 }
 
-void editor::Project::recordNestedRootAssetRemoval(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryEntity, ComponentType type) {
+void editor::ProjectPrefabs::recordNestedRootAssetRemoval(Prefab& prefab, const std::filesystem::path& prefabPath, Entity registryEntity, ComponentType type) {
     if (!prefab.isInstanceRoot(registryEntity)) {
         return;
     }
@@ -662,7 +662,7 @@ void editor::Project::recordNestedRootAssetRemoval(Prefab& prefab, const std::fi
     }
 }
 
-bool editor::Project::buildRootHas(const std::filesystem::path& path, ComponentType type, size_t depth) {
+bool editor::ProjectPrefabs::buildRootHas(const std::filesystem::path& path, ComponentType type, size_t depth) {
     // Whether the root of `path`, as its instances have it, has the component: a variant's
     // as its base's with what the variant adds and removes
     Prefab* prefab = loadPrefabAsset(path);
@@ -687,9 +687,9 @@ bool editor::Project::buildRootHas(const std::filesystem::path& path, ComponentT
     return buildRootHas(basePath, type, depth + 1);
 }
 
-bool editor::Project::applyPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& requested,
+bool editor::ProjectPrefabs::applyPropertyOverride(uint32_t sceneId, Entity entity, ComponentType type, const std::vector<std::string>& requested,
         const std::filesystem::path& target) {
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref) ||
         !jasperengine::editor::prefabinternal::hasComponent(sceneProject->scene, entity, type) || type == ComponentType::PrefabComponent) {
@@ -817,7 +817,7 @@ bool editor::Project::applyPropertyOverride(uint32_t sceneId, Entity entity, Com
     return true;
 }
 
-void editor::Project::clearIntermediateOverrides(uint32_t sceneId, const PrefabObjectRef& ref, const std::filesystem::path& target,
+void editor::ProjectPrefabs::clearIntermediateOverrides(uint32_t sceneId, const PrefabObjectRef& ref, const std::filesystem::path& target,
         ComponentType type, const std::vector<std::string>& properties, uint8_t stateBits) {
     // Unity: a value applied to a prefab is what the instance shows, so what the prefabs
     // between that one and the instance (the variants over it, the prefabs holding it)
@@ -827,7 +827,7 @@ void editor::Project::clearIntermediateOverrides(uint32_t sceneId, const PrefabO
     if (at == targets.end()) {
         return;
     }
-    SceneProject* sceneProject = getScene(sceneId);
+    SceneProject* sceneProject = facade().getScene(sceneId);
     const std::vector<std::filesystem::path> rootLevels = getInstanceRootLevels(sceneId, ref.localEntity);
     for (auto it = std::next(at); it != targets.end(); ++it) {
         const std::filesystem::path path = *it;
@@ -906,7 +906,7 @@ void editor::Project::clearIntermediateOverrides(uint32_t sceneId, const PrefabO
     }
 }
 
-bool editor::Project::recordStateOverride(uint32_t sceneId, Entity entity, uint8_t stateBits) {
+bool editor::ProjectPrefabs::recordStateOverride(uint32_t sceneId, Entity entity, uint8_t stateBits) {
     PrefabObjectRef ref;
     if (!findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -918,14 +918,14 @@ bool editor::Project::recordStateOverride(uint32_t sceneId, Entity entity, uint8
         return false;
     }
     ref.instance->overrides[entity].state |= stateBits;
-    if (SceneProject* sceneProject = getScene(sceneId)) {
+    if (SceneProject* sceneProject = facade().getScene(sceneId)) {
         sceneProject->isModified = true;
     }
     return true;
 }
 
-bool editor::Project::getPrefabSourceState(uint32_t sceneId, Entity entity, std::string& name, bool& active, std::string& tag, int& layerValue) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::getPrefabSourceState(uint32_t sceneId, Entity entity, std::string& name, bool& active, std::string& tag, int& layerValue) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref) || !ref.prefab->registry) {
         return false;
@@ -987,7 +987,7 @@ bool editor::Project::getPrefabSourceState(uint32_t sceneId, Entity entity, std:
             if (!(held.state & PrefabObjectOverrides::StateLayer)) layerValue = nestedLayer;
         }
     }
-    for (PrefabInstanceData* layer : assetLayersOf(this, sceneProject, ref.instance->rootEntity, ref.path)) {
+    for (PrefabInstanceData* layer : assetLayersOf(&facade(), sceneProject, ref.instance->rootEntity, ref.path)) {
         auto entry = layer->objects.find(ref.registryEntity);
         if (entry == layer->objects.end() || !entry->second.values.IsMap()) continue;
         const YAML::Node values = entry->second.values;
@@ -1000,8 +1000,8 @@ bool editor::Project::getPrefabSourceState(uint32_t sceneId, Entity entity, std:
     return true;
 }
 
-bool editor::Project::revertStateOverride(uint32_t sceneId, Entity entity, uint8_t stateBits) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::revertStateOverride(uint32_t sceneId, Entity entity, uint8_t stateBits) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -1028,8 +1028,8 @@ bool editor::Project::revertStateOverride(uint32_t sceneId, Entity entity, uint8
     return true;
 }
 
-bool editor::Project::applyStateOverride(uint32_t sceneId, Entity entity, uint8_t stateBits, const std::filesystem::path& target) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::applyStateOverride(uint32_t sceneId, Entity entity, uint8_t stateBits, const std::filesystem::path& target) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -1091,8 +1091,8 @@ bool editor::Project::applyStateOverride(uint32_t sceneId, Entity entity, uint8_
     return true;
 }
 
-bool editor::Project::recordAddedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::recordAddedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref) || type == ComponentType::PrefabComponent ||
         !jasperengine::editor::prefabinternal::hasComponent(sceneProject->scene, entity, type) || jasperengine::editor::prefabinternal::hasComponent(ref.prefab->registry.get(), ref.registryEntity, type)) {
@@ -1106,8 +1106,8 @@ bool editor::Project::recordAddedComponent(uint32_t sceneId, Entity entity, Comp
     return true;
 }
 
-bool editor::Project::revertAddedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::revertAddedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -1119,7 +1119,7 @@ bool editor::Project::revertAddedComponent(uint32_t sceneId, Entity entity, Comp
     eraseEmpty(*ref.instance, entity);
     if (jasperengine::editor::prefabinternal::hasComponent(sceneProject->scene, entity, type)) {
         ProjectUtils::removeEntityComponent(sceneProject->scene, entity, type, sceneProject->entities);
-        ProjectUtils::reconcileTrackedEntities(sceneProject->scene, sceneProject->entities, this, sceneId);
+        ProjectUtils::reconcileTrackedEntities(sceneProject->scene, sceneProject->entities, &facade(), sceneId);
     }
     if (CameraTextureLink::isLinkSourceType(type)) {
         CameraTextureLink::resolve(sceneProject->scene);
@@ -1129,8 +1129,8 @@ bool editor::Project::revertAddedComponent(uint32_t sceneId, Entity entity, Comp
     return true;
 }
 
-bool editor::Project::applyAddedComponent(uint32_t sceneId, Entity entity, ComponentType type, const std::filesystem::path& target) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::applyAddedComponent(uint32_t sceneId, Entity entity, ComponentType type, const std::filesystem::path& target) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -1195,8 +1195,8 @@ bool editor::Project::applyAddedComponent(uint32_t sceneId, Entity entity, Compo
     return true;
 }
 
-bool editor::Project::recordRemovedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::recordRemovedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref) || type == ComponentType::PrefabComponent ||
         type == ComponentType::Transform || jasperengine::editor::prefabinternal::hasComponent(sceneProject->scene, entity, type) ||
@@ -1211,8 +1211,8 @@ bool editor::Project::recordRemovedComponent(uint32_t sceneId, Entity entity, Co
     return true;
 }
 
-bool editor::Project::revertRemovedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::revertRemovedComponent(uint32_t sceneId, Entity entity, ComponentType type) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -1236,8 +1236,8 @@ bool editor::Project::revertRemovedComponent(uint32_t sceneId, Entity entity, Co
     return true;
 }
 
-bool editor::Project::applyRemovedComponent(uint32_t sceneId, Entity entity, ComponentType type, const std::filesystem::path& target) {
-    SceneProject* sceneProject = getScene(sceneId);
+bool editor::ProjectPrefabs::applyRemovedComponent(uint32_t sceneId, Entity entity, ComponentType type, const std::filesystem::path& target) {
+    SceneProject* sceneProject = facade().getScene(sceneId);
     PrefabObjectRef ref;
     if (!sceneProject || !sceneProject->scene || !findPrefabObject(sceneId, entity, ref)) {
         return false;
@@ -1281,7 +1281,7 @@ bool editor::Project::applyRemovedComponent(uint32_t sceneId, Entity entity, Com
 
 // ---- Re-import ----
 
-std::vector<std::pair<uint32_t, Entity>> editor::Project::findOutermostInstancesOf(const std::filesystem::path& filepath) const {
+std::vector<std::pair<uint32_t, Entity>> editor::ProjectPrefabs::findOutermostInstancesOf(const std::filesystem::path& filepath) const {
     std::vector<std::pair<uint32_t, Entity>> result;
     const Prefab* prefab = getPrefab(filepath);
     if (!prefab) {
@@ -1330,7 +1330,7 @@ void editor::Project::Impl::placeReimported(SceneProject* sceneProject, const st
     ProjectUtils::keepUntransformedPlaces(sceneProject->scene, order, sceneProject->entities);
 }
 
-bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity root, const YAML::Node& givenNode) {
+bool editor::ProjectPrefabs::reimportPrefabInstance(SceneProject* sceneProject, Entity root, const YAML::Node& givenNode) {
     if (!sceneProject || !sceneProject->scene) {
         return false;
     }
@@ -1339,11 +1339,11 @@ bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity 
     // preview of it restores first, or its stop would write the old values back (clips 9.R7)
     PoseEditSession::suspendActiveFor(sceneProject->id, {root});
     std::filesystem::path path;
-    Prefab::Instance* instance = instanceRootedAt(this, scene, sceneProject->id, root, &path);
+    Prefab::Instance* instance = instanceRootedAt(&facade(), scene, sceneProject->id, root, &path);
     if (!instance) {
         return false;
     }
-    const YAML::Node rootNode = givenNode && givenNode.IsMap() ? givenNode : Stream::encodeEntity(root, scene, this, sceneProject);
+    const YAML::Node rootNode = givenNode && givenNode.IsMap() ? givenNode : Stream::encodeEntity(root, scene, &facade(), sceneProject);
 
     PrefabMemberIds memberIds;
     impl->collectPrefabMemberIds(sceneProject->id, *instance, memberIds);
@@ -1387,11 +1387,11 @@ bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity 
     std::unordered_map<Entity, Entity> entityRemap;
     importPrefab(sceneProject, &sceneProject->entities, path, root, false, &data, &entityRemap, &memberIds);
     if (!entityRemap.empty()) {
-        remapEntityProperties(scene, sceneProject->entities, entityRemap, false);
+        Project::remapEntityProperties(scene, sceneProject->entities, entityRemap, false);
     }
 
     if (!batched) {
-        Impl::placeReimported(sceneProject, order);
+        Project::Impl::placeReimported(sceneProject, order);
     }
     // Only the instance's GameObjects were made again, so only their camera textures need binding:
     // resolving the whole scene for each instance made a prefab apply to many instances quadratic
@@ -1415,14 +1415,14 @@ bool editor::Project::reimportPrefabInstance(SceneProject* sceneProject, Entity 
     }
     SelectionState keptSelection;
     keptSelection.entities = kept;
-    setSelection(sceneProject->id, keptSelection, SelectionCause::Forced);
+    facade().setSelection(sceneProject->id, keptSelection, SelectionCause::Forced);
     sceneProject->isModified = wasModified;
     sceneProject->needUpdateRender = true;
     sceneProject->structureVersion++;
     return true;
 }
 
-void editor::Project::refreshPrefabInstances(const std::filesystem::path& filepath, bool reloadFromDisk) {
+void editor::ProjectPrefabs::refreshPrefabInstances(const std::filesystem::path& filepath, bool reloadFromDisk) {
     Prefab* prefab = getPrefab(filepath);
     if (!prefab) {
         return;
@@ -1444,11 +1444,11 @@ void editor::Project::refreshPrefabInstances(const std::filesystem::path& filepa
         }
     }
     {
-        std::optional<Impl::PrefabReimportBatch> batch;
+        std::optional<Project::Impl::PrefabReimportBatch> batch;
         for (const auto& [sceneId, root] : findOutermostInstancesOf(filepath)) {
-            SceneProject* sceneProject = getScene(sceneId);
+            SceneProject* sceneProject = facade().getScene(sceneId);
             if (sceneProject && sceneProject->scene && sceneProject->playState == ScenePlayState::STOPPED) {
-                Impl::PrefabReimportBatch::of(batch, *this, sceneProject);
+                Project::Impl::PrefabReimportBatch::of(batch, facade(), sceneProject);
                 reimportPrefabInstance(sceneProject, root, YAML::Node());
             }
         }
@@ -1462,7 +1462,7 @@ void editor::Project::refreshPrefabInstances(const std::filesystem::path& filepa
 
 // ---- Undo ----
 
-editor::PrefabUndoState editor::Project::capturePrefabUndoState(uint32_t sceneId, Entity entity, const std::vector<std::filesystem::path>& targets) {
+editor::PrefabUndoState editor::ProjectPrefabs::capturePrefabUndoState(uint32_t sceneId, Entity entity, const std::vector<std::filesystem::path>& targets) {
     PrefabUndoState state;
     std::vector<std::pair<uint32_t, Entity>> roots;
     if (entity != NULL_ENTITY) {
@@ -1500,17 +1500,17 @@ editor::PrefabUndoState editor::Project::capturePrefabUndoState(uint32_t sceneId
         }
     }
     for (const auto& [rootSceneId, root] : roots) {
-        SceneProject* sceneProject = getScene(rootSceneId);
+        SceneProject* sceneProject = facade().getScene(rootSceneId);
         if (!sceneProject || !sceneProject->scene) {
             continue;
         }
-        state.instances.push_back({rootSceneId, root, Stream::encodeEntity(root, sceneProject->scene, this, sceneProject), sceneProject->isModified,
+        state.instances.push_back({rootSceneId, root, Stream::encodeEntity(root, sceneProject->scene, &facade(), sceneProject), sceneProject->isModified,
                                    sceneProject->savedAt});
     }
     return state;
 }
 
-void editor::Project::restorePrefabUndoState(const PrefabUndoState& state) {
+void editor::ProjectPrefabs::restorePrefabUndoState(const PrefabUndoState& state) {
     for (const PrefabUndoState::Asset& asset : state.assets) {
         Prefab* prefab = getPrefab(asset.path);
         if (!prefab) {
@@ -1530,13 +1530,13 @@ void editor::Project::restorePrefabUndoState(const PrefabUndoState& state) {
         }
     }
     {
-        std::optional<Impl::PrefabReimportBatch> batch;
+        std::optional<Project::Impl::PrefabReimportBatch> batch;
         for (const PrefabUndoState::InstanceState& instance : state.instances) {
-            SceneProject* sceneProject = getScene(instance.sceneId);
+            SceneProject* sceneProject = facade().getScene(instance.sceneId);
             if (!sceneProject || !sceneProject->scene) {
                 continue;
             }
-            Impl::PrefabReimportBatch::of(batch, *this, sceneProject);
+            Project::Impl::PrefabReimportBatch::of(batch, facade(), sceneProject);
             reimportPrefabInstance(sceneProject, instance.root, instance.rootNode);
             sceneProject->isModified = instance.sceneModified || sceneProject->savedAt != instance.sceneSavedAt;
         }

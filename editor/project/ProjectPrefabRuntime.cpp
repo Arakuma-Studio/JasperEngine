@@ -82,7 +82,7 @@ void editor::Project::Impl::addScriptPrefabReferences(SceneProject* sceneProject
         if (!listed) {
             PrefabSceneInfo info;
             info.prefabPath = path;
-            info.guid = facade().getPrefabGuid(path);
+            info.guid = facade().prefabs().getPrefabGuid(path);
             sceneProject->prefabs.push_back(std::move(info));
         }
     }
@@ -177,7 +177,7 @@ std::vector<editor::PrefabSceneInfo> editor::Project::Impl::collectAllPrefabs(co
         pending.pop_back();
         all.push_back(path);
 
-        const Prefab* prefab = facade().getPrefab(path);
+        const Prefab* prefab = facade().prefabs().getPrefab(path);
         EntityRegistry* registry = prefab ? prefab->registry.get() : nullptr;
         if (registry) {
             auto nested = registry->getComponentArray<PrefabComponent>();
@@ -217,7 +217,7 @@ std::vector<editor::PrefabSceneInfo> editor::Project::Impl::collectAllPrefabs(co
     for (const fs::path& path : all) {
         PrefabSceneInfo info;
         info.prefabPath = path;
-        info.guid = facade().getPrefabGuid(path);
+        info.guid = facade().prefabs().getPrefabGuid(path);
         // a build and Play know a prefab by its GUID: one the database does not have yet (closed, or
         // not indexed) gets the one its upgrade will give it
         if (info.guid.empty()) info.guid = AssetDatabase::legacyGuid(facade().normalizeToProjectRelative(path));
@@ -228,7 +228,7 @@ std::vector<editor::PrefabSceneInfo> editor::Project::Impl::collectAllPrefabs(co
 
 void editor::Project::Impl::appendPrefabCppScripts(std::vector<SceneScriptSource>& scripts, std::unordered_set<std::string>& uniquePaths) const {
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
-        const Prefab* prefab = facade().getPrefab(info.prefabPath);
+        const Prefab* prefab = facade().prefabs().getPrefab(info.prefabPath);
         EntityRegistry* registry = prefab ? prefab->registry.get() : nullptr;
         // its C++ scripts, disabled ones too: they exist at runtime and can be enabled (Unity)
         std::vector<std::array<std::string, 3>> entries;
@@ -301,7 +301,7 @@ void editor::Project::Impl::appendPrefabCppScripts(std::vector<SceneScriptSource
 
 void editor::Project::Impl::loadBuildPrefabs() {
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
-        if (!facade().loadPrefabAsset(info.prefabPath)) {
+        if (!facade().prefabs().loadPrefabAsset(info.prefabPath)) {
             Out::error("Prefab %s could not be read: it is left out of the build", info.prefabPath.string().c_str());
         }
     }
@@ -337,13 +337,13 @@ const editor::Project::Impl::PlayPrefabTemplate* editor::Project::Impl::getPlayP
     PrefabComponent component;
     component.name = prefabPath.stem().string();
     component.path = prefabPath.generic_string();
-    component.guid = facade().getPrefabGuid(prefabPath);
+    component.guid = facade().prefabs().getPrefabGuid(prefabPath);
     scene->addComponent<PrefabComponent>(root, component);
     templates->entities.push_back(root);
 
     bool imported = true;
     try {
-        facade().importPrefab(templates, &templates->entities, prefabPath, root, false);
+        facade().prefabs().importPrefab(templates, &templates->entities, prefabPath, root, false);
     } catch (const std::exception& e) {
         Out::error("Prefab %s could not be instantiated: %s", prefabPath.string().c_str(), e.what());
         imported = false;

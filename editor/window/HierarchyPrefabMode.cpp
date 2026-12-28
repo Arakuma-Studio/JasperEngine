@@ -13,6 +13,7 @@
 #include "util/BidiText.h"
 #include "shortcuts/CommandCatalog.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -58,7 +59,7 @@ bool editor::HierarchyWindow::getOpenPrefabTarget(const TreeNode& node, std::fil
     }
     if (node.isPrefab && !node.prefabFilepath.empty()) {
         // a GameObject of an instance opens the prefab it belongs to, around its instance
-        const Prefab* prefab = project->getPrefab(node.prefabFilepath);
+        const Prefab* prefab = project->prefabs().getPrefab(node.prefabFilepath);
         const Entity root = prefab ? prefab->getRootEntity(sceneId, node.id) : NULL_ENTITY;
         if (root == NULL_ENTITY) {
             return false;
@@ -86,19 +87,19 @@ void editor::HierarchyWindow::showOpenPrefabItems(const TreeNode& node) {
 }
 
 void editor::HierarchyWindow::showPrefabStageMenu(SceneProject* sceneProject) {
-    PrefabStage* stage = project->getPrefabStage(sceneProject->id);
+    PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject->id);
     if (!stage) {
         return;
     }
     const uint32_t sceneId = sceneProject->id;
-    const size_t depth = project->getPrefabStageDepth(sceneId);
+    const size_t depth = project->prefabs().getPrefabStageDepth(sceneId);
 
-    if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save Prefab", CommandCatalog::editor().menuShortcutText("file.save").c_str(), false, project->hasUnsavedPrefabStage(sceneId))) {
-        project->savePrefabStage(sceneId);
+    if (ImGui::MenuItem(ICON_FA_FLOPPY_DISK "  Save Prefab", CommandCatalog::editor().menuShortcutText("file.save").c_str(), false, project->prefabs().hasUnsavedPrefabStage(sceneId))) {
+        project->prefabs().savePrefabStage(sceneId);
     }
-    bool autoSave = project->isPrefabAutoSave();
+    bool autoSave = project->prefabs().isPrefabAutoSave();
     if (ImGui::MenuItem("Auto Save", nullptr, &autoSave)) {
-        project->setPrefabAutoSave(autoSave);
+        project->prefabs().setPrefabAutoSave(autoSave);
     }
 
     ImGui::Separator();
@@ -120,14 +121,14 @@ void editor::HierarchyWindow::showPrefabStageMenu(SceneProject* sceneProject) {
 
     Project* proj = project;
     if (depth > 1) {
-        const PrefabStage* below = project->getPrefabStageAt(depth - 2);
+        const PrefabStage* below = project->prefabs().getPrefabStageAt(depth - 2);
         const std::string label = std::string(ICON_FA_ARROW_LEFT "  Back to ") + (below ? below->sceneProject.name : std::string("Previous Prefab"));
         if (ImGui::MenuItem(label.c_str())) {
-            editor::getEditorHost().enqueueMainThreadTask([proj, depth]() { proj->closePrefabStages(depth - 1); });
+            editor::getEditorHost().enqueueMainThreadTask([proj, depth]() { proj->prefabs().closePrefabStages(depth - 1); });
         }
     }
     if (ImGui::MenuItem(ICON_FA_ARROW_LEFT "  Exit Prefab Mode")) {
-        editor::getEditorHost().enqueueMainThreadTask([proj]() { proj->closePrefabStages(0); });
+        editor::getEditorHost().enqueueMainThreadTask([proj]() { proj->prefabs().closePrefabStages(0); });
     }
 }
 
@@ -138,15 +139,15 @@ void editor::HierarchyWindow::drawPrefabRowButtons(const TreeNode& node, bool re
 
     // A stage's header: the back arrow, left of the ⋮ button
     if (node.isScene) {
-        if (!project->isPrefabStage(node.id)) {
+        if (!project->prefabs().isPrefabStage(node.id)) {
             return;
         }
-        const size_t depth = project->getPrefabStageDepth(node.id);
+        const size_t depth = project->prefabs().getPrefabStageDepth(node.id);
         const float menuWidth = ImGui::CalcTextSize(ICON_FA_ELLIPSIS_VERTICAL).x + ImGui::GetStyle().FramePadding.x * 2.0f;
         if (rowIconButton("PrefabStageBack", ICON_FA_ARROW_LEFT, ImGui::GetWindowContentRegionMax().x + ImGui::GetScrollX() - menuWidth - ImGui::GetStyle().ItemSpacing.x,
                 ImGui::GetStyle().Colors[ImGuiCol_Text])) {
             Project* proj = project;
-            editor::getEditorHost().enqueueMainThreadTask([proj, depth]() { proj->closePrefabStages(depth > 0 ? depth - 1 : 0); });
+            editor::getEditorHost().enqueueMainThreadTask([proj, depth]() { proj->prefabs().closePrefabStages(depth > 0 ? depth - 1 : 0); });
         }
         ImGui::SetItemTooltip(depth > 1 ? "Back to the previous prefab" : "Back to the scene (exits Prefab Mode)");
     }

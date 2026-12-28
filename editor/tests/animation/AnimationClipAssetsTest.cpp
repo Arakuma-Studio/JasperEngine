@@ -41,6 +41,7 @@
 
 #include "support/PosixCompat.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 #include <chrono>
 #include <cstdlib>
@@ -676,7 +677,7 @@ TEST_F(AnimationClipAssets, AModelRenameRemapsSubClipsAndClipHints) {
     writeAll(root() / dir / "hero.gltf", "{\"asset\": {\"version\": \"2.0\"}}\n");
     // an asset of the database (S04: a rename moves what it tracks; the watcher or a refresh
     // imports a file written outside the editor)
-    project()->importPrefabFiles(root() / dir / "hero.gltf");
+    project()->prefabs().importPrefabFiles(root() / dir / "hero.gltf");
     ClipData data = positionClip();
     data.previewModel = dir + "/hero.gltf";
     data.source.kind = "model";
@@ -818,13 +819,13 @@ TEST_F(AnimationClipAssets, RevertingAClipOverrideReloadsThePlayer) {
     const uint32_t sceneId = scene.sceneProject->id;
     CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project(), sceneId, fs::path(dir) / "Hero.prefab",
         Stream::encodeEntity(scene.entity, scene.sceneProject->scene, project(), scene.sceneProject)));
-    ASSERT_TRUE(project()->isPrefabInstanceRoot(sceneId, scene.entity));
+    ASSERT_TRUE(project()->prefabs().isPrefabInstanceRoot(sceneId, scene.entity));
 
     for (const std::vector<std::string>& properties : {std::vector<std::string>{"clips"}, std::vector<std::string>{}}) {
         scene.player().clips = {entry(dir + "/b.anim")};
-        ASSERT_TRUE(project()->recordPrefabEdit(sceneId, scene.entity, ComponentType::AnimationPlayerComponent, {"clips"}));
+        ASSERT_TRUE(project()->prefabs().recordPrefabEdit(sceneId, scene.entity, ComponentType::AnimationPlayerComponent, {"clips"}));
         scene.player().needsLoad = false;
-        ASSERT_TRUE(project()->revertPropertyOverride(sceneId, scene.entity, ComponentType::AnimationPlayerComponent, properties));
+        ASSERT_TRUE(project()->prefabs().revertPropertyOverride(sceneId, scene.entity, ComponentType::AnimationPlayerComponent, properties));
         ASSERT_EQ(scene.player().clips.size(), 1u);
         EXPECT_EQ(scene.player().clips[0].clip, dir + "/a.anim");
         EXPECT_TRUE(scene.player().needsLoad) << (properties.empty() ? "whole component" : "clips");
@@ -1208,7 +1209,7 @@ TEST_F(AnimationClipAssets, PrefabAssetsUseClipsByGuid) {
     const fs::path prefabFile = fs::path(dir) / "Runner.prefab";
     CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(project(), sceneId, prefabFile,
         Stream::encodeEntity(scene.entity, scene.sceneProject->scene, project(), scene.sceneProject)));
-    ASSERT_TRUE(project()->isPrefabInstanceRoot(sceneId, scene.entity));
+    ASSERT_TRUE(project()->prefabs().isPrefabInstanceRoot(sceneId, scene.entity));
     size_t prefabUsers = 0;
     for (const ClipUser& user : findClipUsers(project(), guid)) {
         if (user.prefabAsset) {
@@ -1223,7 +1224,7 @@ TEST_F(AnimationClipAssets, PrefabAssetsUseClipsByGuid) {
     EXPECT_EQ(readAll(root() / prefabFile), prefabBytes) << "the prefab file is not rewritten";
     auto prefabEntry = [&]() {
         std::string clip;
-        project()->forEachPrefabAsset([&](const fs::path& path, Prefab& prefab) {
+        project()->prefabs().forEachPrefabAsset([&](const fs::path& path, Prefab& prefab) {
             if (path.generic_string() != prefabFile.generic_string()) return;
             auto players = prefab.registry->getComponentArray<AnimationPlayerComponent>();
             if (players->size() > 0) clip = players->getComponentFromIndex(0).clips.at(0).clip;

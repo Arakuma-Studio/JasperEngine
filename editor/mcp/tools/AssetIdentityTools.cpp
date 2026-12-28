@@ -16,6 +16,7 @@
 #include "command/type/AssetRefCmds.h"
 #include "window/ProjectWindow.h"
 #include "asset/MissingAssetTracker.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 
@@ -368,7 +369,7 @@ void retargetAssetReferencesTool(const CallPtr& call) {
             call->fail("Couldn't retarget: " + report->error);
             return;
         }
-        project->relinkMissingPrefabs();
+        project->prefabs().relinkMissingPrefabs();
         call->ok("Retargeted " + std::to_string(targets.size()) + " reference(s) to " + target.path + ". Undo with scope project.",
                  Json{{"mode", "rewrite"}, {"retargeted", targets.size()}, {"files_written", report->filesWritten}});
     });

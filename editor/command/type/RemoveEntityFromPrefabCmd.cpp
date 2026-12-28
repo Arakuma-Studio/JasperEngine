@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "RemoveEntityFromPrefabCmd.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -18,7 +19,7 @@ bool editor::RemoveEntityFromPrefabCmd::execute(){
     if (subject.empty()){
         subject = CommandNames::entity(project, sceneId, entity);
     }
-    recovery = project->removeEntityFromPrefab(sceneId, entity, false);
+    recovery = project->prefabs().removeEntityFromPrefab(sceneId, entity, false);
 
     bool result = !recovery.empty();
     if (result){
@@ -29,7 +30,7 @@ bool editor::RemoveEntityFromPrefabCmd::execute(){
 }
 
 void editor::RemoveEntityFromPrefabCmd::undo(){
-    project->addEntityToPrefab(sceneId, recovery, parent, false);
+    project->prefabs().addEntityToPrefab(sceneId, recovery, parent, false);
 
     project->getScene(sceneId)->isModified = wasModified;
 }

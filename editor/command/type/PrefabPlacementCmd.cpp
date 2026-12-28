@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "util/Prefab.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -14,14 +15,14 @@ editor::PrefabPlacementCmd::PrefabPlacementCmd(Project* project, std::filesystem
 
 bool editor::PrefabPlacementCmd::write(const std::optional<PrefabPlacement>& placement) {
     lastFailure.clear();
-    Prefab* asset = project ? project->loadPrefabAsset(prefab) : nullptr;
+    Prefab* asset = project ? project->prefabs().loadPrefabAsset(prefab) : nullptr;
     if (!asset) {
         lastFailure = "the prefab " + prefab.generic_string() + " could not be read";
         return false;
     }
     const std::shared_ptr<const PrefabPlacement> previous = asset->placement;
     asset->placement = placement ? std::make_shared<const PrefabPlacement>(*placement) : nullptr;
-    if (project->savePrefabToDisk(prefab) != SaveResult::Saved) {
+    if (project->prefabs().savePrefabToDisk(prefab) != SaveResult::Saved) {
         asset->placement = previous;
         lastFailure = "the prefab " + prefab.generic_string() + " could not be written";
         return false;
@@ -31,13 +32,13 @@ bool editor::PrefabPlacementCmd::write(const std::optional<PrefabPlacement>& pla
 
 bool editor::PrefabPlacementCmd::execute() {
     if (!captured) {
-        Prefab* asset = project ? project->loadPrefabAsset(prefab) : nullptr;
+        Prefab* asset = project ? project->prefabs().loadPrefabAsset(prefab) : nullptr;
         if (!asset) {
             lastFailure = "the prefab " + prefab.generic_string() + " could not be read";
             return false;
         }
         // the path the asset has, whichever link named it
-        prefab = project->getPrefabAssetPath(prefab);
+        prefab = project->prefabs().getPrefabAssetPath(prefab);
         if (asset->placement) before = *asset->placement;
         captured = true;
     }

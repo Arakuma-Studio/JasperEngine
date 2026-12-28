@@ -3630,7 +3630,7 @@ void editor::SceneWindow::show() {
     for (auto& openScene : project->getScenes()) {
         if (openScene.opened) viewScenes.push_back(&openScene);
     }
-    PrefabStage* activeStage = project->getActivePrefabStage();
+    PrefabStage* activeStage = project->prefabs().getActivePrefabStage();
     const uint32_t activeStageId = activeStage ? activeStage->sceneProject.id : NULL_PROJECT_SCENE;
     bool focusStage = false;
     uint32_t focusScene = NULL_PROJECT_SCENE;

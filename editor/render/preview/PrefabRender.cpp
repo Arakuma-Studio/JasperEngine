@@ -17,6 +17,7 @@
 #include "Project.h"
 #include "Engine.h"
 #include "util/GraphicUtils.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,7 +56,7 @@ bool editor::PrefabRender::build(Project* project, const std::filesystem::path& 
     light->setIntensity(6.0);
     light->setType(LightType::DIRECTIONAL);
 
-    root = project->instantiatePrefabPreview(scene, prefabPath);
+    root = project->prefabs().instantiatePrefabPreview(scene, prefabPath);
     if (root == NULL_ENTITY){
         clear();
         return false;

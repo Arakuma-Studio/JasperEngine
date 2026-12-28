@@ -172,6 +172,7 @@
 #include "stb_image_resize2.h"
 #include "asset/ExcludedFolders.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -1259,7 +1260,7 @@ std::string editor::ProjectWindow::prefabThumbnailStamp(const fs::path& prefabPa
         dependencies.writeTime = writeTime;
         dependencies.size = ec ? 0 : size;
         const fs::path relative = prefabPath.lexically_relative(project->getProjectPath());
-        dependencies.files = project->getPrefabDependencies(relative);
+        dependencies.files = project->prefabs().getPrefabDependencies(relative);
         if (dependencies.files.empty()) {
             dependencies.files.push_back(relative);
         }
@@ -1434,7 +1435,7 @@ void editor::ProjectWindow::refreshProjectFiles(){
         }
     }
 
-    for (const fs::path& prefabPath : project->getStandalonePrefabs()){
+    for (const fs::path& prefabPath : project->prefabs().getStandalonePrefabs()){
         projectFiles.insert(prefabPath.generic_string());
     }
 }
@@ -2798,7 +2799,7 @@ void editor::ProjectWindow::renderFileListing(bool showDirectories){
                         ImGui::SetItemTooltip("A new Prefab Variant of this Prefab: an instance of it as its root, with overrides of its own");
                         ImGui::EndMenu();
                     }
-                    const fs::path base = project->getPrefabFileBase(currentPath / file.name);
+                    const fs::path base = project->prefabs().getPrefabFileBase(currentPath / file.name);
                     if (!base.empty()) {
                         if (ImGui::MenuItem(ICON_FA_MAGNIFYING_GLASS " Select Base")) {
                             revealAsset(project->getProjectPath() / base);
@@ -4829,7 +4830,7 @@ void editor::ProjectWindow::saveEntityFile(const fs::path& directory, uint32_t s
     pending.sceneId = sceneId;
     for (size_t i = 0; i < roots.size(); i++) {
         const Entity root = roots[i]["entity"] ? roots[i]["entity"].as<Entity>() : NULL_ENTITY;
-        const bool instanceRoot = root != NULL_ENTITY && project->canCreatePrefabVariant(sceneId, root);
+        const bool instanceRoot = root != NULL_ENTITY && project->prefabs().canCreatePrefabVariant(sceneId, root);
         pending.instanceRoots.push_back(instanceRoot);
         fs::path variantPath;
         if (instanceRoot) {
@@ -4920,7 +4921,7 @@ void editor::ProjectWindow::showPrefabOrVariantPopup() {
 }
 
 bool editor::ProjectWindow::isVariantFile(const fs::path& path) {
-    return Util::isPrefabFile(path.string()) && !project->getPrefabFileBase(path).empty();
+    return Util::isPrefabFile(path.string()) && !project->prefabs().getPrefabFileBase(path).empty();
 }
 
 // Never throws: it runs at every project open, also after a failed one (a first project whose

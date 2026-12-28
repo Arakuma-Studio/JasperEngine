@@ -310,10 +310,10 @@ TEST_F(PrefabMissingMember, ACopyReadBeforeTheOriginalLeavesItTheNestedInstances
 // Prefab Mode of Enemy while its nested Wheel lacks the Hub: what Enemy holds on the Hub stays in its file
 TEST_F(PrefabMissingMember, ASaveInPrefabModeKeepsThePrefabsOwnEdits) {
     const auto openStage = [&]() -> SceneProject* {
-        if (!project->getActivePrefabStage()) {
-            EXPECT_TRUE(project->openPrefabStage(ENEMY));
+        if (!project->prefabs().getActivePrefabStage()) {
+            EXPECT_TRUE(project->prefabs().openPrefabStage(ENEMY));
         }
-        PrefabStage* stage = project->getActivePrefabStage();
+        PrefabStage* stage = project->prefabs().getActivePrefabStage();
         return stage ? &stage->sceneProject : nullptr;
     };
     const auto setScale = [&](SceneProject* stage, Entity entity, float value) {
@@ -323,7 +323,7 @@ TEST_F(PrefabMissingMember, ASaveInPrefabModeKeepsThePrefabsOwnEdits) {
     };
     SceneProject* stage = openStage();
     ASSERT_NE(stage, nullptr);
-    Entity root = project->getActivePrefabStage()->root;
+    Entity root = project->prefabs().getActivePrefabStage()->root;
     const Entity hub = childIn(*stage, childIn(*stage, root, "Wheel"), "Hub");
     ASSERT_NO_FATAL_FAILURE(setScale(stage, hub, 4));
     const Entity cap = stage->scene->createEntity();
@@ -333,19 +333,19 @@ TEST_F(PrefabMissingMember, ASaveInPrefabModeKeepsThePrefabsOwnEdits) {
     stage->scene->addEntityChild(hub, cap, false);
     ASSERT_TRUE(CommandHandle::get(stage->id)->addCommandNoMerge(new PropertyCmd<EntityReference>(
         project.get(), stage->id, root, ComponentType::ScriptComponent, "scripts[0].body", EntityReference{hub, 0})));
-    ASSERT_TRUE(project->savePrefabStage(stage->id));
+    ASSERT_TRUE(project->prefabs().savePrefabStage(stage->id));
 
     float bodyScale = 5;
     for (const bool opened : {true, false}) {
         SCOPED_TRACE(opened ? "Prefab Mode open" : "Prefab Mode opened there");
-        if (!opened) project->closePrefabStages(0, nullptr, 2);
+        if (!opened) project->prefabs().closePrefabStages(0, nullptr, 2);
         switchTo(WHEEL, withoutChildren(wheelFile));
         stage = openStage();
         ASSERT_NE(stage, nullptr);
-        root = project->getActivePrefabStage()->root;
+        root = project->prefabs().getActivePrefabStage()->root;
         ASSERT_EQ(childIn(*stage, childIn(*stage, root, "Wheel"), "Hub"), NULL_ENTITY);
         ASSERT_NO_FATAL_FAILURE(setScale(stage, childIn(*stage, root, "Body"), ++bodyScale));
-        ASSERT_TRUE(project->savePrefabStage(stage->id));
+        ASSERT_TRUE(project->prefabs().savePrefabStage(stage->id));
 
         switchTo(WHEEL, wheelFile);
         const auto expectIn = [&](const SceneProject& in, Entity enemy) {
@@ -365,12 +365,12 @@ TEST_F(PrefabMissingMember, ASaveInPrefabModeKeepsThePrefabsOwnEdits) {
             expectIn(*sceneProject(), named("Enemy"));
         }
         SCOPED_TRACE("Prefab Mode opened again");
-        project->closePrefabStages(0, nullptr, 2);
+        project->prefabs().closePrefabStages(0, nullptr, 2);
         stage = openStage();
         ASSERT_NE(stage, nullptr);
-        expectIn(*stage, project->getActivePrefabStage()->root);
+        expectIn(*stage, project->prefabs().getActivePrefabStage()->root);
     }
-    project->closePrefabStages(0, nullptr, 2);
+    project->prefabs().closePrefabStages(0, nullptr, 2);
 }
 
 // A prefab instantiated meanwhile whose own ids include the missing child's: that id stays free for
@@ -456,7 +456,7 @@ TEST_F(PrefabMissingMember, EditsOfTheInstanceMeanwhile) {
         ASSERT_NE(command, nullptr);
         ASSERT_TRUE(CommandHandle::get(sceneId())->addCommandNoMerge(command));
         EXPECT_EQ(instance().find(kept) != std::string::npos, edit.keeps);
-        const std::string prefab = YAML::Dump(project->encodePrefabNode(ENEMY));
+        const std::string prefab = YAML::Dump(project->prefabs().encodePrefabNode(ENEMY));
         EXPECT_EQ(prefab.find(kept), std::string::npos) << "never in the prefab";
         EXPECT_EQ(prefab.find("name: Hat"), std::string::npos) << "its place in the prefab is not known now";
         CommandHandle::get(sceneId())->undo();
@@ -568,7 +568,7 @@ TEST_F(PrefabMissingMember, APrefabUsedWhileItIsWrittenKeepsItsInstances) {
     dir.write(LATE, there);
     project->refreshAssetDatabase(true);
     ASSERT_EQ(project->getAssetDatabase().getGuid(LATE), own);
-    EXPECT_EQ(project->getMissingPrefab(sceneId(), root), nullptr);
+    EXPECT_EQ(project->prefabs().getMissingPrefab(sceneId(), root), nullptr);
     EXPECT_EQ(scene()->getComponent<PrefabComponent>(root).guid, own);
     EXPECT_NE(childNamed(root, "Body"), NULL_ENTITY);
     EXPECT_TRUE(sceneProject()->isModified) << "its file still names the other";
@@ -580,7 +580,7 @@ TEST_F(PrefabMissingMember, APrefabUsedWhileItIsWrittenKeepsItsInstances) {
     ASSERT_NO_FATAL_FAILURE(open());
     const Entity again = instance();
     ASSERT_NE(again, NULL_ENTITY);
-    EXPECT_EQ(project->getMissingPrefab(sceneId(), again), nullptr);
+    EXPECT_EQ(project->prefabs().getMissingPrefab(sceneId(), again), nullptr);
     EXPECT_EQ(scene()->getComponent<PrefabComponent>(again).guid, own);
     ASSERT_NO_FATAL_FAILURE(save());
     EXPECT_EQ(text(MAIN).find(made), std::string::npos);

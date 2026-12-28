@@ -1402,7 +1402,7 @@ std::vector<std::string> editor::ProjectModels::getLinkedMaterialFiles() const {
         if (prefab.followMaterialFiles) collectRegistryMaterialFiles(prefab.registry.get(), files);
     }
     for (const auto& stage : impl->prefabStages) {
-        const Prefab* asset = facade().getPrefab(stage->assetPath);
+        const Prefab* asset = facade().prefabs().getPrefab(stage->assetPath);
         if (!asset || asset->followMaterialFiles) collectRegistryMaterialFiles(stage->sceneProject.scene, files);
     }
     return std::vector<std::string>(files.begin(), files.end());
@@ -1505,7 +1505,7 @@ void editor::ProjectModels::applyLinkedMaterialFile(const std::string& relativeP
             }
         }
         if (!stages.empty()) {
-            const std::string before = YAML::Dump(facade().encodePrefabNode(prefabPath));
+            const std::string before = YAML::Dump(facade().prefabs().encodePrefabNode(prefabPath));
             for (auto& [stage, synced] : stages) synced = stage->syncedAsset == before;
         }
         if (!applyMaterialFileToRegistry(prefab.registry.get(), filePath, fileMaterial, false)) {
@@ -1517,7 +1517,7 @@ void editor::ProjectModels::applyLinkedMaterialFile(const std::string& relativeP
                 stage->sceneProject.needUpdateRender = true;
             }
             if (synced) {
-                stage->syncedAsset = YAML::Dump(facade().encodePrefabNode(prefabPath));
+                stage->syncedAsset = YAML::Dump(facade().prefabs().encodePrefabNode(prefabPath));
             }
         }
     }
@@ -3995,7 +3995,7 @@ editor::AssetRootChange editor::Project::Impl::runAssetRootChange(const fs::path
         }
         prefab.isModified = true;
         const fs::path file = prefabPath.is_relative() ? projectPath / prefabPath : prefabPath;
-        if (facade().savePrefabToDisk(prefabPath) == SaveResult::Saved){
+        if (facade().prefabs().savePrefabToDisk(prefabPath) == SaveResult::Saved){
             result.rewritten.push_back(file);
         } else {
             result.failedSaves.push_back(file);
@@ -5086,10 +5086,10 @@ editor::SceneProject* editor::Project::Impl::createPlayRuntimeClone(const SceneP
             copy.reset(createRuntimeCloneFromNode(&identity, sceneNode));
         }
     } catch (...) {
-        facade().cleanupPrefabsForScene(playCopySceneId);
+        facade().prefabs().cleanupPrefabsForScene(playCopySceneId);
         throw;
     }
-    facade().cleanupPrefabsForScene(playCopySceneId);
+    facade().prefabs().cleanupPrefabsForScene(playCopySceneId);
     if (copy) {
         copy->id = source->id;
     }
@@ -5106,7 +5106,7 @@ editor::SceneProject* editor::Project::loadSceneProbe(uint32_t sceneId) {
     } catch (const std::exception& e) {
         Out::warning("Scene '%s' could not be read: %s", source->name.c_str(), e.what());
         // what the decode built before it threw (releaseSceneProbe's cleanup, with no probe to release)
-        cleanupPrefabsForScene(sceneId);
+        prefabs().cleanupPrefabsForScene(sceneId);
         return nullptr;
     }
 }
@@ -5123,7 +5123,7 @@ editor::SceneProject* editor::Project::loadSceneFileProbe(const fs::path& file) 
         return impl->createRuntimeCloneFromSource(&source);
     } catch (const std::exception& e) {
         Out::warning("Scene file '%s' could not be read: %s", file.generic_string().c_str(), e.what());
-        cleanupPrefabsForScene(source.id);
+        prefabs().cleanupPrefabsForScene(source.id);
         return nullptr;
     }
 }
@@ -5136,7 +5136,7 @@ void editor::Project::releaseSceneProbe(SceneProject* probe) {
     deleteSceneProject(probe);
     delete probe;
     // forget the prefab instances the probe registered
-    cleanupPrefabsForScene(sceneId);
+    prefabs().cleanupPrefabsForScene(sceneId);
 }
 
 editor::SceneProject* editor::Project::Impl::createRuntimeCloneFromNode(const SceneProject* source, const YAML::Node& sceneNode, bool playSnapshot) {
@@ -5571,7 +5571,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
     std::map<fs::path, std::shared_ptr<Scene>> previewsOfTheBuild;
     for (const PrefabSceneInfo& info : impl->collectAllPrefabs()) {
         ShaderVariantContent content;
-        const Prefab* loadedPrefab = getPrefab(info.prefabPath);
+        const Prefab* loadedPrefab = prefabs().getPrefab(info.prefabPath);
         Prefab fromFile;
         if (!loadedPrefab || !loadedPrefab->registry) {
             const std::string key = FileUtils::pathToGenericUtf8(info.prefabPath);
@@ -5618,7 +5618,7 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
             }
             if (!previewScene) {
                 previewScene = std::make_shared<Scene>();
-                if (const_cast<Project*>(this)->instantiatePrefabPreview(previewScene.get(), info.prefabPath) == NULL_ENTITY) {
+                if (const_cast<Project*>(this)->prefabs().instantiatePrefabPreview(previewScene.get(), info.prefabPath) == NULL_ENTITY) {
                     previewScene.reset();
                 }
             }
@@ -5685,7 +5685,7 @@ bool editor::Project::Impl::shaderKeyPreviewsCurrent(uint64_t inputs) const {
     // The prefabs in memory, by what each held: a file the editor reads again some frames after it
     // changed, an unsaved edit, its undo, a reload that discards it
     for (const auto& [path, then] : shaderKeyPreviews.prefabs) {
-        const Prefab* prefab = facade().getPrefab(path);
+        const Prefab* prefab = facade().prefabs().getPrefab(path);
         if (!prefab) {
             // unloaded since: its file is read now, which may not be what was in memory
             if (then.before) return false;
@@ -6345,7 +6345,7 @@ void editor::Project::Impl::discardHalfLoadedScene(SceneProject* sceneProject, b
 
     if (sceneId != NULL_PROJECT_SCENE) {
         facade().models().unlinkAllMaterialFiles(sceneId);
-        facade().cleanupPrefabsForScene(sceneId);
+        facade().prefabs().cleanupPrefabsForScene(sceneId);
     }
 
     if (appended && !scenes.empty()) {
@@ -6449,17 +6449,17 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
         return false;
     };
     if (isAnyScenePlaying()) return fail("A scene is playing: stop it to reload a file from disk.");
-    if (const PrefabStage* stage = getPrefabStage(sceneId)) {
+    if (const PrefabStage* stage = prefabs().getPrefabStage(sceneId)) {
         // Prefab Mode: the stage is left without saving and opened on the file again, its asset with it
         const fs::path asset = stage->assetPath;
         const uint32_t contextSceneId = stage->contextSceneId;
         const Entity contextRoot = stage->contextRoot;
-        if (const Prefab* prefab = getPrefab(asset); prefab && (prefab->isModified || prefabFileDiffers(asset)) && !reloadPrefabFile(asset)) {
+        if (const Prefab* prefab = prefabs().getPrefab(asset); prefab && (prefab->isModified || prefabs().prefabFileDiffers(asset)) && !prefabs().reloadPrefabFile(asset)) {
             return fail("Cannot reload " + asset.generic_string() + ": its file cannot be read (see the Console).");
         }
         bool opened = false;
-        closePrefabStages(getPrefabStageDepth(sceneId) - 1, [&](bool closed) {
-            opened = closed && openPrefabStage(asset, contextSceneId, contextRoot);
+        prefabs().closePrefabStages(prefabs().getPrefabStageDepth(sceneId) - 1, [&](bool closed) {
+            opened = closed && prefabs().openPrefabStage(asset, contextSceneId, contextRoot);
         }, 2);
         return opened || fail("Cannot reload " + asset.generic_string() + ": Prefab Mode did not open it again (see the Console).");
     }
@@ -6477,8 +6477,8 @@ bool editor::Project::reloadSceneFromDisk(uint32_t sceneId, std::string* error) 
         return fail(std::string("Cannot reload ") + sceneProject->name + ": " + e.what());
     }
     // its prefabs whose file changed under unsaved changes come from their files too
-    for (const fs::path& prefab : getReplacedPrefabs(sceneId)) {
-        if (!reloadPrefabFile(prefab)) {
+    for (const fs::path& prefab : prefabs().getReplacedPrefabs(sceneId)) {
+        if (!prefabs().reloadPrefabFile(prefab)) {
             return fail("Cannot reload " + sceneProject->name + ": its prefab " + prefab.generic_string() + " cannot be read (see the Console).");
         }
     }
@@ -6566,7 +6566,7 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
 
     deleteSceneProject(&(*it));
 
-    cleanupPrefabsForScene(sceneId);
+    prefabs().cleanupPrefabsForScene(sceneId);
 
     removeTab(TabType::SCENE, it->filepath.string());
 
@@ -6658,7 +6658,7 @@ void editor::Project::Impl::removeSceneInternal(uint32_t sceneId, bool allowLast
     clearCookedScene(it->id);
 
     // Cleanup Prefabs
-    facade().cleanupPrefabsForScene(sceneId);
+    facade().prefabs().cleanupPrefabsForScene(sceneId);
 
     facade().removeTab(TabType::SCENE, it->filepath.string());
     editor::getEditorHost().clearSceneWindowState(sceneId);
@@ -7007,7 +7007,7 @@ uint32_t editor::Project::createSceneNow(const std::string& name, SceneType type
 
     uint32_t previousSceneId = NULL_PROJECT_SCENE;
     if (closePrevious) {
-        previousSceneId = getSceneBehindPrefabStage(getSelectedSceneId());
+        previousSceneId = prefabs().getSceneBehindPrefabStage(getSelectedSceneId());
         if (!getScene(previousSceneId) || isPlayRuntimeScene(previousSceneId)) {
             previousSceneId = NULL_PROJECT_SCENE;
         }
@@ -7152,7 +7152,7 @@ uint32_t editor::Project::openSceneNow(const fs::path& path, bool closePrevious,
 
     uint32_t previousSceneId = NULL_PROJECT_SCENE;
     if (closePrevious) {
-        previousSceneId = getSceneBehindPrefabStage(getSelectedSceneId());
+        previousSceneId = prefabs().getSceneBehindPrefabStage(getSelectedSceneId());
         if (!getScene(previousSceneId) || isPlayRuntimeScene(previousSceneId)) {
             previousSceneId = NULL_PROJECT_SCENE;
         }
@@ -7213,7 +7213,7 @@ bool editor::Project::closeSceneNow(uint32_t sceneId, UnsavedChoice unsaved, std
     if (isAnyScenePlaying()) {
         return failWith(error, "Cannot close a scene while a scene is playing");
     }
-    if (isPrefabStage(sceneId) || isPlayRuntimeScene(sceneId)) {
+    if (prefabs().isPrefabStage(sceneId) || isPlayRuntimeScene(sceneId)) {
         return failWith(error, "Scene " + std::to_string(sceneId) + " is not a project scene (a prefab stage closes with Prefab Mode)");
     }
     SceneProject* sceneProject = getScene(sceneId);
@@ -7238,7 +7238,7 @@ bool editor::Project::closeSceneNow(uint32_t sceneId, UnsavedChoice unsaved, std
         return failWith(error, message);
     }
 
-    if (getSceneBehindPrefabStage(getSelectedSceneId()) == sceneId || getSelectedSceneId() == sceneId) {
+    if (prefabs().getSceneBehindPrefabStage(getSelectedSceneId()) == sceneId || getSelectedSceneId() == sceneId) {
         setSelectedSceneId(replacement);
     }
     const bool untitled = sceneProject->filepath.empty();
@@ -7259,15 +7259,15 @@ bool editor::Project::saveSceneNow(uint32_t sceneId, const fs::path& pathIfUntit
         DegradedSavePolicy policy, SaveResult* outcome) {
     NonInteractiveScope scope(impl->nonInteractiveDepth);
     std::string message;
-    if (isPrefabStage(sceneId)) {
+    if (prefabs().isPrefabStage(sceneId)) {
         // decided here: an API save never meets the editor's modal
-        if (policy == DegradedSavePolicy::Refuse && refuseDegradedPrefabStage(sceneId)) {
+        if (policy == DegradedSavePolicy::Refuse && prefabs().refuseDegradedPrefabStage(sceneId)) {
             if (outcome) *outcome = SaveResult::RefusedDegraded;
             return failWith(error, "The prefab of the stage did not load completely; saving it would permanently remove values "
                                    "this editor could not read");
         }
         const uint64_t logId = Out::lastLogId();
-        if (!savePrefabStage(sceneId, policy)) {
+        if (!prefabs().savePrefabStage(sceneId, policy)) {
             return failWithLogged(error, logId, "The prefab of the stage could not be saved");
         }
         if (outcome) *outcome = SaveResult::Saved;
@@ -7563,7 +7563,7 @@ void editor::Project::unloadChildSceneInline(uint32_t childSceneId) {
     }
 
     deleteSceneProject(childScene);
-    cleanupPrefabsForScene(childSceneId);
+    prefabs().cleanupPrefabsForScene(childSceneId);
     childScene->expandedInline = false;
     markParentScenesNeedUpdate(childSceneId);
 
@@ -8514,7 +8514,7 @@ bool editor::Project::restorePlaySnapshot(SceneProject* sceneProject) {
 
     // The prefab instances' bookkeeping goes back with them: an override recorded, a
     // GameObject removed or added while playing does not outlive Play
-    restorePlayPrefabState(sceneProject);
+    prefabs().restorePlayPrefabState(sceneProject);
     return true;
 }
 
@@ -9535,8 +9535,8 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
 
 void editor::Project::saveScene(uint32_t sceneId, std::function<void(bool)> callback) {
     // Prefab Mode: saving its scene saves the prefab asset
-    if (isPrefabStage(sceneId)) {
-        const bool saved = savePrefabStage(sceneId);
+    if (prefabs().isPrefabStage(sceneId)) {
+        const bool saved = prefabs().savePrefabStage(sceneId);
         if (callback) callback(saved);
         return;
     }
@@ -9761,15 +9761,15 @@ bool editor::Project::Impl::refuseChangedAssetFiles(SceneProject& sceneProject, 
 bool editor::Project::Impl::refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject) {
     bool refused = refuseReplacedSceneFile(sceneProject, sceneProject.filepath);
     refused = refuseChangedAssetFiles(sceneProject, DegradedSavePolicy::Refuse) || refused;
-    for (const fs::path& prefab : facade().prefabsSavedWith(sceneProject.id)) refused = refuseReplacedPrefabFile(prefab) || refused;
+    for (const fs::path& prefab : facade().prefabs().prefabsSavedWith(sceneProject.id)) refused = refuseReplacedPrefabFile(prefab) || refused;
     return refused;
 }
 
 void editor::Project::refuseFilesSaveAllWritesOver() {
     for (SceneProject* sceneProject : getScenesAndPrefabStages()) {
         if (!sceneProject->scene) continue;
-        if (isPrefabStage(sceneProject->id)) {
-            if (hasUnsavedPrefabStage(sceneProject->id)) impl->refuseReplacedPrefabStage(sceneProject->id);
+        if (prefabs().isPrefabStage(sceneProject->id)) {
+            if (prefabs().hasUnsavedPrefabStage(sceneProject->id)) impl->refuseReplacedPrefabStage(sceneProject->id);
         } else if (sceneProject->isModified || hasSceneUnsavedChanges(sceneProject->id)) {
             impl->refuseFilesSaveAnywayWritesOver(*sceneProject);
         }
@@ -9852,7 +9852,7 @@ bool editor::Project::Impl::prepareSceneSave(SceneProject* sceneProject, const s
             changed = refuseChangedAssetFiles(*sceneProject, policy) || changed;
             // an agent's next call may accept the loss in all of them at once: it hears of each now
             if (changed || prepared.ownFile) {
-                for (const fs::path& prefab : facade().prefabsSavedWith(sceneProject->id)) refuseReplacedPrefabFile(prefab);
+                for (const fs::path& prefab : facade().prefabs().prefabsSavedWith(sceneProject->id)) refuseReplacedPrefabFile(prefab);
             }
         }
         if (prepared.ownFile) {
@@ -9904,12 +9904,12 @@ bool editor::Project::Impl::prepareSceneSave(SceneProject* sceneProject, const s
     prepared.previousPath = sceneProject->filepath;
 
     // Its prefabs with changes, and the ones read from a file of an older version (upgraded)
-    for (const fs::path& filepath : facade().prefabsSavedWith(sceneProject->id)) {
+    for (const fs::path& filepath : facade().prefabs().prefabsSavedWith(sceneProject->id)) {
         // (one that is only upgraded starts from its file as it is now)
-        if (const Prefab* prefab = facade().getPrefab(filepath); prefab && prefab->isModified && policy == DegradedSavePolicy::SaveAnyway) {
-            facade().keepPrefabFile(filepath);
+        if (const Prefab* prefab = facade().prefabs().getPrefab(filepath); prefab && prefab->isModified && policy == DegradedSavePolicy::SaveAnyway) {
+            facade().prefabs().keepPrefabFile(filepath);
         }
-        facade().savePrefabToDisk(filepath);
+        facade().prefabs().savePrefabToDisk(filepath);
     }
 
     applyFirstDrawSettings(sceneProject);
@@ -10285,19 +10285,19 @@ bool editor::Project::Impl::withAuthoredScene(SceneProject* source, const std::f
     if (copy) facade().resolveSceneAssetRefs(*copy, false);
     if (copy) body(*copy);
     if (copy) facade().deleteSceneProject(copy.get());
-    facade().cleanupPrefabsForScene(authoredSceneId);
+    facade().prefabs().cleanupPrefabsForScene(authoredSceneId);
     return copy != nullptr;
 }
 
 bool editor::Project::Impl::writeCookedPrefab(const PrefabSceneInfo& prefab) {
     scriptBuildPrefabs = 0;
-    const Prefab* loaded = facade().loadPrefabAsset(prefab.prefabPath);
+    const Prefab* loaded = facade().prefabs().loadPrefabAsset(prefab.prefabPath);
     if (!loaded || !loaded->registry || loaded->root == NULL_ENTITY) {
         return false;
     }
     // (every changed one: its bake holds the unsaved changes of those it nests too)
     notePrefabsCookedUnsaved();
-    const std::shared_ptr<BakedPrefab> baked = facade().bakePrefabForExport(prefab.prefabPath);
+    const std::shared_ptr<BakedPrefab> baked = facade().prefabs().bakePrefabForExport(prefab.prefabPath);
     if (!baked) {
         return false;
     }
@@ -10420,7 +10420,7 @@ bool editor::Project::Impl::cookSceneFromItsFile(const SceneProject& sceneProjec
         facade().deleteSceneProject(probe.get());
     }
     // forget the prefab instances the probe registered
-    facade().cleanupPrefabsForScene(COOK_SLICE_SCENE_ID);
+    facade().prefabs().cleanupPrefabsForScene(COOK_SLICE_SCENE_ID);
     return cooked;
 }
 
@@ -10477,7 +10477,7 @@ void editor::Project::Impl::startCookPass() {
             queue.push_back(sceneProject.id);
         }
     };
-    if (const SceneProject* selected = facade().getScene(facade().getSceneBehindPrefabStage(selectedScene))) add(*selected);
+    if (const SceneProject* selected = facade().getScene(facade().prefabs().getSceneBehindPrefabStage(selectedScene))) add(*selected);
     for (const SceneProject& sceneProject : scenes) {
         if (sceneProject.scene) add(sceneProject);
     }
@@ -10894,7 +10894,7 @@ void editor::Project::Impl::collectNodePrefabs(const YAML::Node& entityNode, std
                 const YAML::Node value = prefab[key];
                 return value && value.IsScalar() ? value.Scalar() : std::string();
             };
-            if (const fs::path path = facade().resolvePrefabPath(text("guid"), text("path")); !path.empty()) {
+            if (const fs::path path = facade().prefabs().resolvePrefabPath(text("guid"), text("path")); !path.empty()) {
                 prefabs.push_back(path);
             }
         }
@@ -10911,7 +10911,7 @@ void editor::Project::Impl::collectNodePrefabs(const YAML::Node& entityNode, std
 }
 
 bool editor::Project::Impl::readCookPrefab(const fs::path& path) {
-    const Prefab* loaded = facade().getPrefab(path);
+    const Prefab* loaded = facade().prefabs().getPrefab(path);
     if (loaded && loaded->registry) {
         return true;
     }
@@ -10964,7 +10964,7 @@ bool editor::Project::Impl::prepareCookTemplates(std::vector<fs::path> prefabs, 
         if (!readCookPrefab(path)) {
             return false;
         }
-        const Prefab* prefab = seen.insert(path).second ? facade().loadPrefabAsset(path) : nullptr;
+        const Prefab* prefab = seen.insert(path).second ? facade().prefabs().loadPrefabAsset(path) : nullptr;
         if (!prefab || !prefab->registry) {
             continue;
         }
@@ -10983,7 +10983,7 @@ bool editor::Project::Impl::prepareCookTemplates(std::vector<fs::path> prefabs, 
         const auto nested = prefab->registry->getComponentArray<PrefabComponent>();
         for (size_t n = 0; n < nested->size(); n++) {
             const PrefabComponent& component = nested->getComponentFromIndex(n);
-            if (const fs::path nestedPath = facade().resolvePrefabPath(component.guid, component.path); !nestedPath.empty()) {
+            if (const fs::path nestedPath = facade().prefabs().resolvePrefabPath(component.guid, component.path); !nestedPath.empty()) {
                 prefabs.push_back(nestedPath);
             }
         }
@@ -11006,7 +11006,7 @@ std::vector<editor::Project::Impl::CookSlice::PrefabStamp> editor::Project::Impl
     for (const fs::path& path : paths) {
         CookSlice::PrefabStamp stamp;
         stamp.path = path;
-        if (const Prefab* prefab = facade().getPrefab(path)) {
+        if (const Prefab* prefab = facade().prefabs().getPrefab(path)) {
             stamp.prefab = prefab;
             stamp.registry = prefab->registry.get();
             stamp.modifiedSets = prefab->isModified.setCount();
@@ -11030,7 +11030,7 @@ void editor::Project::Impl::dropCookSlice(bool inSteps) {
         slice->probe.reset();
     }
     // forget the prefab instances the probe registered
-    facade().cleanupPrefabsForScene(COOK_SLICE_SCENE_ID, inSteps ? &cookPass.unloaded : nullptr);
+    facade().prefabs().cleanupPrefabsForScene(COOK_SLICE_SCENE_ID, inSteps ? &cookPass.unloaded : nullptr);
     if (inSteps) {
         // only its document is left, which nothing else holds: freeing that of a large scene takes
         // longer than its cook
@@ -11094,7 +11094,7 @@ void editor::Project::removeGeneratedSceneSources() {
 
 void editor::Project::Impl::configureGenerator() {
     // the project's own CMake build starts the selected scene (in Prefab Mode, the scene behind it)
-    const uint32_t selectedRegular = facade().getSceneBehindPrefabStage(selectedScene);
+    const uint32_t selectedRegular = facade().prefabs().getSceneBehindPrefabStage(selectedScene);
     cook::GameConfigTarget target;
     const SceneProject* selectedProject = facade().getScene(selectedRegular);
     // (a scene opened without being listed is in no build, S98 REQ-28)
@@ -11311,9 +11311,9 @@ void editor::Project::saveSceneToPathAsync(uint32_t sceneId, const std::filesyst
     impl->stopVertexAnimatorPreviews();
     // the prefabs this save upgrades, as their files are now: its instances follow only while it is
     // not saving yet
-    for (const fs::path& filepath : prefabsSavedWith(sceneId)) {
-        const Prefab* prefab = getPrefab(filepath);
-        if (prefab && !prefab->isModified) readPrefabIfChanged(filepath);
+    for (const fs::path& filepath : prefabs().prefabsSavedWith(sceneId)) {
+        const Prefab* prefab = prefabs().getPrefab(filepath);
+        if (prefab && !prefab->isModified) prefabs().readPrefabIfChanged(filepath);
     }
     NavigationEditor::get().saveSceneAssets(this, *sceneProject);
     // its dirty Voxel Volumes (T6 R77): the store's tables belong to this thread
@@ -11430,7 +11430,7 @@ bool editor::Project::sceneNeedsSave(uint32_t sceneId) const {
     }
     const SceneProject* sceneProject = getScene(sceneId);
     return sceneProject && sceneProject->scene && sceneProject->filepath.empty() && !isPlayRuntimeScene(sceneId) &&
-           !isPrefabStage(sceneId);
+           !prefabs().isPrefabStage(sceneId);
 }
 
 void editor::Project::saveAllScenes(std::function<void(bool)> callback, bool includeUntitled) {
@@ -11442,7 +11442,7 @@ void editor::Project::saveAllScenes(std::function<void(bool)> callback, bool inc
     std::vector<uint32_t> sceneIds;
     // the prefab stages first: the scenes saved after them hold their assets' new state
     for (const auto& stage : impl->prefabStages) {
-        if (hasUnsavedPrefabStage(stage->sceneProject.id)) {
+        if (prefabs().hasUnsavedPrefabStage(stage->sceneProject.id)) {
             sceneIds.push_back(stage->sceneProject.id);
         }
     }
@@ -12182,7 +12182,7 @@ void editor::Project::Impl::discardPlayRuntimeState(uint32_t runtimeId, uint32_t
 
     // prefab instances the running game made in the copy, commands kept for it and
     // what the windows remember of it
-    facade().cleanupPrefabsForScene(runtimeId);
+    facade().prefabs().cleanupPrefabsForScene(runtimeId);
     CommandHandle::remove(runtimeId);
     editor::getEditorHost().clearSceneWindowState(runtimeId);
 
@@ -12998,7 +12998,7 @@ bool editor::Project::hasLocalUnsavedChanges(uint32_t sceneId) const{
         return true;
     }
 
-    if (hasUnsavedPrefabs(sceneId)){
+    if (prefabs().hasUnsavedPrefabs(sceneId)){
         return true;
     }
 
@@ -13033,7 +13033,7 @@ bool editor::Project::hasSceneUnsavedChanges(uint32_t sceneId) const{
     return impl->hasSceneUnsavedChangesImpl(sceneId, visited);
 }
 
-bool editor::Project::hasUnsavedPrefabs(uint32_t sceneId) const{
+bool editor::ProjectPrefabs::hasUnsavedPrefabs(uint32_t sceneId) const{
     for (const auto& [filepath, prefab] : impl->prefabAssets) {
         if (prefab.isModified && prefab.hasInstances(sceneId)) {
             return true;
@@ -13051,18 +13051,18 @@ bool editor::Project::hasScenesUnsavedChanges() const{
     }
 
     // Prefab Mode with Auto Save off
-    if (hasUnsavedPrefabStages()){
+    if (prefabs().hasUnsavedPrefabStages()){
         return true;
     }
 
-    if (hasUnsavedPrefabs()){
+    if (prefabs().hasUnsavedPrefabs()){
          return true;
     }
 
     return false;
 }
 
-bool editor::Project::hasUnsavedPrefabs() const{
+bool editor::ProjectPrefabs::hasUnsavedPrefabs() const{
     for (const auto& [filepath, prefab] : impl->prefabAssets) {
         if (prefab.isModified) {
             return true;
@@ -13133,10 +13133,10 @@ bool editor::Project::updateRegistryScriptProperties(EntityRegistry* registry, c
     return hasChanges;
 }
 
-bool editor::Project::updatePrefabAssetScriptProperties(ScriptPropertyCache* cache) {
+bool editor::ProjectPrefabs::updatePrefabAssetScriptProperties(ScriptPropertyCache* cache) {
     bool hasChanges = false;
     for (auto& [filepath, prefab] : impl->prefabAssets) {
-        if (updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", cache)) {
+        if (facade().updateRegistryScriptProperties(prefab.registry.get(), "Prefab \"" + filepath.generic_string() + "\"", cache)) {
             prefab.contentVersion++;
             hasChanges = true;
         }
@@ -13460,7 +13460,7 @@ bool editor::Project::collectClosedSceneCppScripts(SceneProject& sceneProject) {
     }
     // forget the prefab instances the probe registered under the scene's id, a decode that threw
     // too: opened later, the scene would have each instance twice (#1427)
-    cleanupPrefabsForScene(sceneProject.id);
+    prefabs().cleanupPrefabsForScene(sceneProject.id);
     return true;
 }
 
@@ -13654,7 +13654,7 @@ editor::Project::Impl::PlayStartupPrepared editor::Project::Impl::preparePlaySta
 
     result.snapshot = Stream::encodePlaySnapshot(nullptr, mainSceneProject);
     // with what describes its prefab instances, which Stop puts back with it
-    result.prefabState = facade().capturePlayPrefabState(mainSceneProject);
+    result.prefabState = facade().prefabs().capturePlayPrefabState(mainSceneProject);
 
     // Play reuses the edit-time Scene, so anything alive now is authored or engine
     // owned. Whatever appears later belongs to the play session.
@@ -14287,7 +14287,7 @@ SceneResources editor::Project::Impl::collectPlaySceneResources(uint32_t sceneId
         facade().deleteSceneProject(probe.get());
     }
     // forget the prefab instances the probe registered
-    facade().cleanupPrefabsForScene(sceneId);
+    facade().prefabs().cleanupPrefabsForScene(sceneId);
 
     return resources;
 }

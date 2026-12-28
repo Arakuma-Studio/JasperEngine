@@ -237,7 +237,7 @@ namespace {
         const ev::VatEncodedFiles files = encodeQuad(pair.vat, pair.guid, tweak, vatTexture);
         vatWriteAll(pair.vat, files.vatText);
         vatWriteBytes(pair.mesh, files.glbBytes);
-        vatProject()->importPrefabFiles(pair.vat);
+        vatProject()->prefabs().importPrefabFiles(pair.vat);
         return pair;
     }
 

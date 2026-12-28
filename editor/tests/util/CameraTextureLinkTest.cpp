@@ -26,6 +26,7 @@
 #include "util/CameraTextureLink.h"
 
 #include "support/PosixCompat.h"
+#include "project/ProjectPrefabs.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -106,7 +107,7 @@ TEST(CameraTextureLink, AGameObjectWithASystemRangeIdIsBoundByAWholeSceneBindAnd
     sceneProject->entities.push_back(lens);
     CommandHandle::get(sceneId)->addCommandNoMerge(new CreatePrefabCmd(cameraTextureLinkProject(), sceneId, fs::path("camera_link") / "Eye.prefab",
         Stream::encodeEntity(eye, scene, cameraTextureLinkProject(), sceneProject)));
-    ASSERT_TRUE(cameraTextureLinkProject()->isPrefabInstanceRoot(sceneId, eye));
+    ASSERT_TRUE(cameraTextureLinkProject()->prefabs().isPrefabInstanceRoot(sceneId, eye));
 
     // a GameObject an older file saved at id 1000, its material showing the lens
     const Entity made = scene->createEntity();
@@ -136,7 +137,7 @@ TEST(CameraTextureLink, AGameObjectWithASystemRangeIdIsBoundByAWholeSceneBindAnd
     const std::string id = texture.getId();
     texture.setFramebuffer(nullptr); // clears the id
     texture.setId(id);
-    ASSERT_TRUE(cameraTextureLinkProject()->reimportPrefabInstance(sceneProject, eye, YAML::Node()));
+    ASSERT_TRUE(cameraTextureLinkProject()->prefabs().reimportPrefabInstance(sceneProject, eye, YAML::Node()));
     ASSERT_TRUE(scene->isEntityCreated(lens) && scene->findComponent<CameraComponent>(lens));
     EXPECT_EQ(screenTexture(scene, screen).getFramebuffer(), lensFramebuffer(scene, lens)) << "the apply's bind binds it";
     sceneProject->isModified = false;

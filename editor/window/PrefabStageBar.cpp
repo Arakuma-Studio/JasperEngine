@@ -14,6 +14,7 @@
 #include "util/Responsive.h"
 #include "util/TextFit.h"
 #include "util/UIUtils.h"
+#include "project/ProjectPrefabs.h"
 
 #include <algorithm>
 #include <functional>
@@ -42,24 +43,24 @@ namespace {
 std::string editor::SceneWindow::getPrefabStageWindowTitle(const SceneProject& sceneProject) const {
     // one tab for Prefab Mode, named after the prefab it shows
     return std::string(ICON_FA_CUBE "  ") + BidiText::toVisual(sceneProject.name)
-        + (project->hasUnsavedPrefabStage(sceneProject.id) ? " *" : "") + PREFAB_STAGE_WINDOW_ID;
+        + (project->prefabs().hasUnsavedPrefabStage(sceneProject.id) ? " *" : "") + PREFAB_STAGE_WINDOW_ID;
 }
 
 void editor::SceneWindow::requestExitPrefabStages(size_t depth) {
     // Deferred: the stage being drawn may be the one closing
     Project* proj = project;
     editor::getEditorHost().enqueueMainThreadTask([proj, depth]() {
-        proj->closePrefabStages(depth);
+        proj->prefabs().closePrefabStages(depth);
     });
 }
 
 void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
-    PrefabStage* stage = project->getPrefabStage(sceneProject.id);
+    PrefabStage* stage = project->prefabs().getPrefabStage(sceneProject.id);
     if (!stage) {
         return;
     }
-    const size_t count = project->getPrefabStageCount();
-    const size_t depth = project->getPrefabStageDepth(sceneProject.id);
+    const size_t count = project->prefabs().getPrefabStageCount();
+    const size_t depth = project->prefabs().getPrefabStageDepth(sceneProject.id);
 
     ImGui::PushID("PrefabStageBar");
     const ImVec2 barMin = ImGui::GetCursorScreenPos();
@@ -73,7 +74,7 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
         requestExitPrefabStages(depth > 0 ? depth - 1 : 0);
     }
     if (depth > 1) {
-        const PrefabStage* below = project->getPrefabStageAt(depth - 2);
+        const PrefabStage* below = project->prefabs().getPrefabStageAt(depth - 2);
         ImGui::SetItemTooltip("Back to %s", below ? below->sceneProject.name.c_str() : "the previous prefab");
     } else {
         ImGui::SetItemTooltip("Back to the scene (exits Prefab Mode)");
@@ -83,10 +84,10 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
     // the others go into the bar's menu
     const ImGuiStyle& style = ImGui::GetStyle();
     const uint32_t stageId = sceneProject.id;
-    const bool autoSave = project->isPrefabAutoSave();
-    const bool unsaved = project->hasUnsavedPrefabStage(stageId);
+    const bool autoSave = project->prefabs().isPrefabAutoSave();
+    const bool unsaved = project->prefabs().hasUnsavedPrefabStage(stageId);
     // Auto Save never writes over an asset that did not load completely
-    const bool degraded = project->isPrefabStageDegraded(stageId);
+    const bool degraded = project->prefabs().isPrefabStageDegraded(stageId);
     static const char* const visibilityNames[] = {"Normal", "Gray", "Hidden"};
     responsive::OverflowBar bar("PrefabStageTools");
     float toolsWidth = 0.0f;
@@ -107,26 +108,26 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
     if (!autoSave || degraded) {
         add(textfit::buttonWidth("Save"), 3, [this, stageId, unsaved] {
             ImGui::BeginDisabled(!unsaved);
-            if (ImGui::Button("Save")) project->savePrefabStage(stageId);
+            if (ImGui::Button("Save")) project->prefabs().savePrefabStage(stageId);
             ImGui::EndDisabled();
             ImGui::SetItemTooltip("%s", unsaved ? CommandCatalog::editor().tooltip("file.save", "Save the prefab asset").c_str() : "Nothing to save");
         }, [this, stageId, unsaved] {
-            if (ImGui::MenuItem("Save", CommandCatalog::editor().menuShortcutText("file.save").c_str(), false, unsaved)) project->savePrefabStage(stageId);
+            if (ImGui::MenuItem("Save", CommandCatalog::editor().menuShortcutText("file.save").c_str(), false, unsaved)) project->prefabs().savePrefabStage(stageId);
         });
     }
     add(ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Auto Save").x, 2, [this, autoSave] {
         bool value = autoSave;
-        if (ImGui::Checkbox("Auto Save", &value)) project->setPrefabAutoSave(value);
+        if (ImGui::Checkbox("Auto Save", &value)) project->prefabs().setPrefabAutoSave(value);
         ImGui::SetItemTooltip("Save the prefab asset after each change made in Prefab Mode");
     }, [this, autoSave] {
-        if (ImGui::MenuItem("Auto Save", nullptr, autoSave)) project->setPrefabAutoSave(!autoSave);
+        if (ImGui::MenuItem("Auto Save", nullptr, autoSave)) project->prefabs().setPrefabAutoSave(!autoSave);
         ImGui::SetItemTooltip("Save the prefab asset after each change made in Prefab Mode");
     });
     if (stage->inContext()) {
-        const int visibility = static_cast<int>(project->getPrefabContextVisibility());
+        const int visibility = static_cast<int>(project->prefabs().getPrefabContextVisibility());
         auto visibilityItems = [this, visibility] {
             for (int i = 0; i < 3; i++) {
-                if (ImGui::MenuItem(visibilityNames[i], nullptr, visibility == i)) project->setPrefabContextVisibility(static_cast<PrefabContextVisibility>(i));
+                if (ImGui::MenuItem(visibilityNames[i], nullptr, visibility == i)) project->prefabs().setPrefabContextVisibility(static_cast<PrefabContextVisibility>(i));
             }
         };
         const std::string contextLabel = std::string("Context: ") + visibilityNames[visibility] + " " ICON_FA_CARET_DOWN;
@@ -152,7 +153,7 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
     const float crumbGap = Theme::dpi(2.0f);
     const float chevronWidth = ImGui::CalcTextSize(ICON_FA_CHEVRON_RIGHT).x + crumbGap * 2.0f;
     auto crumbLabel = [this](const PrefabStage& of) {
-        return std::string(ICON_FA_CUBE "  ") + BidiText::toVisual(of.sceneProject.name) + (project->hasUnsavedPrefabStage(of.sceneProject.id) ? " *" : "");
+        return std::string(ICON_FA_CUBE "  ") + BidiText::toVisual(of.sceneProject.name) + (project->prefabs().hasUnsavedPrefabStage(of.sceneProject.id) ? " *" : "");
     };
     ImGui::SameLine(0, Theme::dpi(6.0f));
     const float room = ImGui::GetContentRegionAvail().x;
@@ -161,7 +162,7 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
     float crumbsWidth = textfit::buttonWidth(ICON_FA_CUBES "  Scenes");
     float lastWidth = 0.0f;
     for (size_t i = 0; i < count; i++) {
-        const PrefabStage* crumbStage = project->getPrefabStageAt(i);
+        const PrefabStage* crumbStage = project->prefabs().getPrefabStageAt(i);
         if (!crumbStage) continue;
         shownStages.push_back(i);
         lastWidth = ImGui::CalcTextSize(crumbLabel(*crumbStage).c_str()).x;
@@ -176,7 +177,7 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
         shownStages.erase(shownStages.begin(), shownStages.end() - 1);
     }
     const char* scenesLabel = narrow ? ICON_FA_CUBES "##Scenes" : ICON_FA_CUBES "  Scenes";
-    const SceneProject* behind = project->getScene(project->getSceneBehindPrefabStage(stageId));
+    const SceneProject* behind = project->getScene(project->prefabs().getSceneBehindPrefabStage(stageId));
     if (crumb(scenesLabel, false, textColor)) {
         requestExitPrefabStages(0);
     }
@@ -197,14 +198,14 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
         if (ImGui::BeginPopup("PrefabCrumbList")) {
             for (const size_t i : foldedStages) {
                 ImGui::PushID(static_cast<int>(i));
-                if (ImGui::MenuItem(crumbLabel(*project->getPrefabStageAt(i)).c_str())) requestExitPrefabStages(i + 1);
+                if (ImGui::MenuItem(crumbLabel(*project->prefabs().getPrefabStageAt(i)).c_str())) requestExitPrefabStages(i + 1);
                 ImGui::PopID();
             }
             ImGui::EndPopup();
         }
     }
     for (const size_t i : shownStages) {
-        const PrefabStage* crumbStage = project->getPrefabStageAt(i);
+        const PrefabStage* crumbStage = project->prefabs().getPrefabStageAt(i);
         chevron();
         const bool current = i + 1 == count;
         // an outer name gives way to the shown one, down to a third of the row
@@ -219,7 +220,7 @@ void editor::SceneWindow::drawPrefabStageBar(SceneProject& sceneProject) {
         }
         ImGui::PopID();
         // a Prefab Variant: Unity's variant icon, its base in the tooltip
-        const std::filesystem::path base = project->getPrefabFileBase(crumbStage->assetPath);
+        const std::filesystem::path base = project->prefabs().getPrefabFileBase(crumbStage->assetPath);
         if (!base.empty()) {
             const ImVec2 itemMin = ImGui::GetItemRectMin();
             const float fontSize = ImGui::GetFontSize();

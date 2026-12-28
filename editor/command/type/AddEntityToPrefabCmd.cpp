@@ -7,6 +7,7 @@
 #include "util/ProjectUtils.h"
 #include "Stream.h"
 #include "project/PrefabRecords.h"
+#include "project/ProjectPrefabs.h"
 
 using namespace jasperengine;
 
@@ -42,7 +43,7 @@ bool editor::AddEntityToPrefabCmd::execute(){
         std::vector<Entity> pending{entity};
         for (size_t next = 0; next < pending.size(); next++) {
             const Entity current = pending[next];
-            if (project->isPrefabInstanceRoot(sceneId, current)) {
+            if (project->prefabs().isPrefabInstanceRoot(sceneId, current)) {
                 nestedRoots.emplace_back(current, Stream::encodeEntity(current, sceneProject->scene, project, sceneProject));
                 continue;
             }
@@ -55,7 +56,7 @@ bool editor::AddEntityToPrefabCmd::execute(){
         }
     }
 
-    bool result = project->addEntityToPrefab(sceneId, entity, parent, false, target);
+    bool result = project->prefabs().addEntityToPrefab(sceneId, entity, parent, false, target);
 
     if (result){
         project->getScene(sceneId)->isModified = true;
@@ -65,10 +66,10 @@ bool editor::AddEntityToPrefabCmd::execute(){
 }
 
 void editor::AddEntityToPrefabCmd::undo(){
-    project->removeEntityFromPrefab(sceneId, entity, false);
+    project->prefabs().removeEntityFromPrefab(sceneId, entity, false);
     if (SceneProject* sceneProject = project->getScene(sceneId)) {
         for (const auto& [root, node] : nestedRoots) {
-            project->reimportPrefabInstance(sceneProject, root, node);
+            project->prefabs().reimportPrefabInstance(sceneProject, root, node);
         }
     }
 
