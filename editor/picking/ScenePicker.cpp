@@ -6,6 +6,7 @@
 // BuildPickCandidates (Apps/Editor/Source/Picking/PickRootResolver.cpp), Copyright (c) 2026
 // Gamecrafters Guild Limited and contributors, MIT License (NOTICE.md).
 
+#include "project/ProjectImpl.h"
 #include "ScenePicker.h"
 #include "component/AudioSourceComponent.h"
 #include "component/Light2DComponent.h"
@@ -171,7 +172,7 @@ PickFilter ScenePicker::makeFilter(const SceneProject* layerScene, const ScenePr
         filter.hitBackfaces = viewScene->displaySettings.disableFaceCulling;
     }
     auto pickable = std::make_shared<std::unordered_set<Entity>>();
-    const std::vector<Entity> entities = project->getPickableEntities(layerScene);
+    const std::vector<Entity> entities = project->impl->getPickableEntities(layerScene);
     pickable->insert(entities.begin(), entities.end());
     // what a spline builds is picked as its GameObject (pickedEntity)
     std::shared_ptr<SplineSystem> splines = layerScene->scene ? layerScene->scene->findSystem<SplineSystem>() : nullptr;
@@ -228,7 +229,7 @@ void ScenePicker::pickLayer(const Project::SceneViewLayer& layer, SceneProject* 
                 continue;
             }
             float t;
-            if (!rayEntersBox(ray, project->getEntityWorldAABB(scene, entity, sizeScene), t)){
+            if (!rayEntersBox(ray, project->impl->getEntityWorldAABB(scene, entity, sizeScene), t)){
                 continue;
             }
             PickHit hit;
@@ -294,7 +295,7 @@ ScenePickResult ScenePicker::pick(uint32_t viewSceneId, const ScenePickRequest& 
         iconFilter.layerMask = viewScene->viewState.layerFilter.pickable & viewScene->viewState.layerFilter.visible;
         iconFilter.excludeEditorFlags = EDITOR_HIDDEN | EDITOR_PICK_LOCKED;
         auto pickable = std::make_shared<std::unordered_set<Entity>>();
-        const std::vector<Entity> entities = project->getPickableEntities(viewScene);
+        const std::vector<Entity> entities = project->impl->getPickableEntities(viewScene);
         pickable->insert(entities.begin(), entities.end());
         Scene* iconScene = viewScene->scene;
         iconFilter.accept = [pickable, iconScene](Entity entity){
@@ -498,7 +499,7 @@ Entity ScenePicker::bestOnRay(const std::vector<Entity>& entities, Scene* scene,
             continue;
         }
         float t;
-        if (rayEntersBox(ray, project->getEntityWorldAABB(scene, entity, sizeScene), t)){
+        if (rayEntersBox(ray, project->impl->getEntityWorldAABB(scene, entity, sizeScene), t)){
             consider(entity, t);
         }
     }

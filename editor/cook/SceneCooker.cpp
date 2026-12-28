@@ -6,6 +6,7 @@
 #include "Catalog.h"
 #include "Configs.h"
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "Stream.h"
 #include "reflect/Reflect.h"
 #include "serialization/CookedScene.h"
@@ -432,8 +433,8 @@ bool editor::cook::SceneCooker::cookProject(Project* project, std::vector<editor
         // as authored (S98 REQ-5): the scene decoded from what its file would hold now, so what the
         // editor's drawing or loading made of it is no part of the build
         std::vector<uint8_t> bytes;
-        const bool cooked = project->withAuthoredScene(const_cast<SceneProject*>(&sceneProject), [&](SceneProject& authored) {
-            bytes = cookScene(authored.scene, sceneProject.id, authored.entities, project->getSceneCamera(&authored),
+        const bool cooked = project->impl->withAuthoredScene(const_cast<SceneProject*>(&sceneProject), [&](SceneProject& authored) {
+            bytes = cookScene(authored.scene, sceneProject.id, authored.entities, project->impl->getSceneCamera(&authored),
                               Project::collectResourcesInRegistry(authored.scene));
         }, error);
         if (!cooked) return false;
@@ -459,9 +460,9 @@ bool editor::cook::SceneCooker::cookPrefabs(Project* project, std::vector<editor
     // build holds (another prefab, a scene) never renames one, so content exported apart (a bundle)
     // names a prefab as the base game does
     bool defaultSky = false;
-    project->loadBuildPrefabs();
+    project->impl->loadBuildPrefabs();
     std::map<std::filesystem::path, std::shared_ptr<BakedPrefab>> baked = project->bakePrefabsForExport();
-    const std::vector<PrefabSceneInfo> all = project->collectAllPrefabs();
+    const std::vector<PrefabSceneInfo> all = project->impl->collectAllPrefabs();
     for (size_t i = 0; i < all.size(); i++) {
         if (prefabGuids && !prefabGuids->count(all[i].guid)) continue;
         CookedPrefabInfo info = cookedPrefabInfo(all[i]);

@@ -18,6 +18,7 @@
 #include "command/CommandHandle.h"
 #include "lattice/LatticeEditorOps.h"
 #include "lattice/LatticeSolver.h"
+#include "util/ScopedDefaultEntityPool.h"
 
 #include <algorithm>
 #include <cfloat>

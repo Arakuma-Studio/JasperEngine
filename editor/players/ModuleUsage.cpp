@@ -11,6 +11,7 @@
 #include "ShaderNeutralApi.h"
 #include "component/TerrainComponent.h"
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "Exporter.h"
 #include "DocumentFile.h"
 #include "util/Prefab.h"
@@ -810,7 +811,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     // the prefabs the build registers: a script can spawn any of them (as collectRequiredShaderKeys
     // reads them: one not loaded is read from its file, a prefab holding instances of others is an
     // instance as the editor makes it)
-    for (const PrefabSceneInfo& info : project->collectAllPrefabs()) {
+    for (const PrefabSceneInfo& info : project->impl->collectAllPrefabs()) {
         const std::string label = "prefab " + info.prefabPath.generic_string();
         const Prefab* loadedPrefab = project->getPrefab(info.prefabPath);
         bool layered = false;
@@ -849,7 +850,7 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     // the files the build ships, by the export's own rule: a native plugin's mocks/ outside the Lua
     // root, an editor script or an Exclude From Build match is the editor's only
     auto shipped = [project](const std::function<bool(const std::string&)>& matches) {
-        std::vector<fs::path> files = project->findProjectFiles(matches);
+        std::vector<fs::path> files = project->impl->findProjectFiles(matches);
         files.erase(std::remove_if(files.begin(), files.end(), [project](const fs::path& path) { return !Exporter::shipsProjectFile(*project, path); }),
                     files.end());
         return files;

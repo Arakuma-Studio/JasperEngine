@@ -5,6 +5,7 @@
 #include "component/TerrainComponent.h"
 #include "render/LodFade.h"
 #include "physics/WorldSettings.h"
+#include "script/ScriptProperty.h"
 
 #include "reflect/Enums.h"
 

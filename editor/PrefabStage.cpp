@@ -14,6 +14,7 @@
 #include "component/Transform.h"
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "asset/EditedAssetFiles.h"
 #include "EditorHost.h"
 #include "DocumentFile.h"
@@ -157,7 +158,7 @@ void editor::PrefabContextOverlay::resize(int newWidth, int newHeight) {
 
 // ---- Lookup ----
 
-editor::SceneProject* editor::Project::findPrefabStageScene(uint32_t sceneId) const {
+editor::SceneProject* editor::Project::Impl::findPrefabStageScene(uint32_t sceneId) const {
     if (sceneId == NULL_PROJECT_SCENE) {
         return nullptr;
     }
@@ -171,11 +172,11 @@ editor::SceneProject* editor::Project::findPrefabStageScene(uint32_t sceneId) co
 
 std::vector<editor::SceneProject*> editor::Project::getScenesAndPrefabStages() {
     std::vector<SceneProject*> result;
-    result.reserve(scenes.size() + prefabStages.size());
-    for (SceneProject& sceneProject : scenes) {
+    result.reserve(impl->scenes.size() + impl->prefabStages.size());
+    for (SceneProject& sceneProject : impl->scenes) {
         result.push_back(&sceneProject);
     }
-    for (const auto& stage : prefabStages) {
+    for (const auto& stage : impl->prefabStages) {
         result.push_back(&stage->sceneProject);
     }
     return result;
@@ -187,7 +188,7 @@ void editor::Project::compactAllComponents() {
             sceneProject->scene->compactComponents();
         }
     }
-    for (auto& [path, prefab] : prefabAssets) {
+    for (auto& [path, prefab] : impl->prefabAssets) {
         if (prefab.registry) {
             prefab.registry->compactComponents();
         }
@@ -195,7 +196,7 @@ void editor::Project::compactAllComponents() {
 }
 
 bool editor::Project::isPrefabStage(uint32_t sceneId) const {
-    return findPrefabStageScene(sceneId) != nullptr;
+    return impl->findPrefabStageScene(sceneId) != nullptr;
 }
 
 bool editor::Project::isEditingPrefabAsset(const SceneProject* sceneProject) const {
@@ -203,7 +204,7 @@ bool editor::Project::isEditingPrefabAsset(const SceneProject* sceneProject) con
 }
 
 editor::PrefabStage* editor::Project::getPrefabStage(uint32_t sceneId) {
-    for (const auto& stage : prefabStages) {
+    for (const auto& stage : impl->prefabStages) {
         if (stage->sceneProject.id == sceneId) {
             return stage.get();
         }
@@ -212,7 +213,7 @@ editor::PrefabStage* editor::Project::getPrefabStage(uint32_t sceneId) {
 }
 
 const editor::PrefabStage* editor::Project::getPrefabStage(uint32_t sceneId) const {
-    for (const auto& stage : prefabStages) {
+    for (const auto& stage : impl->prefabStages) {
         if (stage->sceneProject.id == sceneId) {
             return stage.get();
         }
@@ -221,12 +222,12 @@ const editor::PrefabStage* editor::Project::getPrefabStage(uint32_t sceneId) con
 }
 
 editor::PrefabStage* editor::Project::getActivePrefabStage() {
-    return prefabStages.empty() ? nullptr : prefabStages.back().get();
+    return impl->prefabStages.empty() ? nullptr : impl->prefabStages.back().get();
 }
 
 size_t editor::Project::getPrefabStageDepth(uint32_t sceneId) const {
-    for (size_t i = 0; i < prefabStages.size(); i++) {
-        if (prefabStages[i]->sceneProject.id == sceneId) {
+    for (size_t i = 0; i < impl->prefabStages.size(); i++) {
+        if (impl->prefabStages[i]->sceneProject.id == sceneId) {
             return i + 1;
         }
     }
@@ -239,7 +240,7 @@ bool editor::Project::hasUnsavedPrefabStage(uint32_t sceneId) const {
 }
 
 bool editor::Project::hasUnsavedPrefabStages() const {
-    for (const auto& stage : prefabStages) {
+    for (const auto& stage : impl->prefabStages) {
         if (hasUnsavedPrefabStage(stage->sceneProject.id)) {
             return true;
         }
@@ -252,17 +253,17 @@ uint32_t editor::Project::getSceneBehindPrefabStage(uint32_t sceneId) const {
     if (!stage) {
         return sceneId;
     }
-    for (const SceneProject& sceneProject : scenes) {
+    for (const SceneProject& sceneProject : impl->scenes) {
         if (sceneProject.id == stage->returnSceneId) {
             return stage->returnSceneId;
         }
     }
-    for (const SceneProject& sceneProject : scenes) {
+    for (const SceneProject& sceneProject : impl->scenes) {
         if (sceneProject.opened) {
             return sceneProject.id;
         }
     }
-    return scenes.empty() ? NULL_PROJECT_SCENE : scenes.front().id;
+    return impl->scenes.empty() ? NULL_PROJECT_SCENE : impl->scenes.front().id;
 }
 
 bool editor::Project::isPrefabStageRoot(uint32_t sceneId, Entity entity) const {
@@ -279,7 +280,7 @@ bool editor::Project::canInstantiatePrefabIn(uint32_t sceneId, const std::filesy
     // below it in the stack holds this one: none of them may be in the new prefab
     std::vector<std::string> forbidden;
     for (size_t i = 0; i < depth; i++) {
-        forbidden.push_back(prefabStages[i]->assetPath.lexically_normal().generic_string());
+        forbidden.push_back(impl->prefabStages[i]->assetPath.lexically_normal().generic_string());
     }
     std::unordered_set<std::string> visited;
     std::function<bool(const std::filesystem::path&)> holdsForbidden = [&](const std::filesystem::path& path) -> bool {
@@ -346,8 +347,8 @@ bool editor::Project::openPrefabStage(const std::filesystem::path& path, uint32_
     }
 
     // Already the shown stage, opened the same way: nothing to do but show it
-    if (prefabStages.size() == keep + 1) {
-        PrefabStage* top = prefabStages.back().get();
+    if (impl->prefabStages.size() == keep + 1) {
+        PrefabStage* top = impl->prefabStages.back().get();
         if (top->assetPath.lexically_normal() == relative && top->contextSceneId == (contextRoot != NULL_ENTITY ? contextSceneId : NULL_PROJECT_SCENE)
                 && top->contextRoot == contextRoot) {
             setSelectedSceneId(top->sceneProject.id);
@@ -357,16 +358,16 @@ bool editor::Project::openPrefabStage(const std::filesystem::path& path, uint32_
 
     closePrefabStages(keep, [this, relative, contextSceneId, contextRoot, inContext](bool closed) {
         if (closed) {
-            pushPrefabStage(relative, contextSceneId, contextRoot, inContext);
+            impl->pushPrefabStage(relative, contextSceneId, contextRoot, inContext);
         }
     });
     return true;
 }
 
-bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32_t contextSceneId, Entity contextRoot, bool inContext) {
+bool editor::Project::Impl::pushPrefabStage(const std::filesystem::path& named, uint32_t contextSceneId, Entity contextRoot, bool inContext) {
     // the asset, at its path, whichever path of its file was named
-    const std::filesystem::path relative = getPrefabAssetPath(named);
-    Prefab* prefab = loadPrefabAsset(relative);
+    const std::filesystem::path relative = facade().getPrefabAssetPath(named);
+    Prefab* prefab = facade().loadPrefabAsset(relative);
     if (!prefab || !prefab->registry || prefab->root == NULL_ENTITY) {
         editor::getEditorHost().registerAlert("Open Prefab", "The prefab \"" + relative.generic_string() + "\" could not be read.");
         return false;
@@ -374,7 +375,7 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
 
     SceneProject* context = nullptr;
     if (inContext && contextRoot != NULL_ENTITY) {
-        context = getScene(contextSceneId);
+        context = facade().getScene(contextSceneId);
         if (context && (!context->scene || !context->scene->isEntityCreated(contextRoot))) {
             context = nullptr;
         }
@@ -383,8 +384,8 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
     auto stagePtr = std::make_unique<PrefabStage>();
     PrefabStage& stage = *stagePtr;
     stage.assetPath = relative;
-    stage.guid = getPrefabGuid(relative);
-    stage.returnSceneId = prefabStages.empty() ? getSceneBehindPrefabStage(selectedScene) : prefabStages.front()->returnSceneId;
+    stage.guid = facade().getPrefabGuid(relative);
+    stage.returnSceneId = prefabStages.empty() ? facade().getSceneBehindPrefabStage(selectedScene) : prefabStages.front()->returnSceneId;
     if (context) {
         stage.contextSceneId = context->id;
         stage.contextRoot = contextRoot;
@@ -400,7 +401,7 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
         typed = true;
     }
     for (auto it = prefab->instances.begin(); !typed && it != prefab->instances.end(); ++it) {
-        const SceneProject* user = it->second.empty() ? nullptr : getScene(it->first);
+        const SceneProject* user = it->second.empty() ? nullptr : facade().getScene(it->first);
         if (user && user->scene) {
             type = user->sceneType;
             typed = true;
@@ -409,8 +410,8 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
     if (!typed) {
         // (a variant's GameObjects are mostly its bases': the whole chain says)
         std::vector<Prefab*> chain;
-        for (const std::filesystem::path& level : getPrefabVariantChain(relative)) {
-            if (Prefab* levelPrefab = getPrefab(level); levelPrefab && levelPrefab->registry) {
+        for (const std::filesystem::path& level : facade().getPrefabVariantChain(relative)) {
+            if (Prefab* levelPrefab = facade().getPrefab(level); levelPrefab && levelPrefab->registry) {
                 chain.push_back(levelPrefab);
             }
         }
@@ -422,7 +423,7 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
         for (Prefab* levelPrefab : chain) {
             EntityRegistry* registry = levelPrefab->registry.get();
             ui = ui || prefabRootIsUI(registry, levelPrefab->root);
-            twoD = twoD || hasAnyComponent(this, registry, levelPrefab->registryEntities, {ComponentType::SpriteComponent, ComponentType::TilemapComponent,
+            twoD = twoD || hasAnyComponent(&facade(), registry, levelPrefab->registryEntities, {ComponentType::SpriteComponent, ComponentType::TilemapComponent,
                 ComponentType::Rigidbody2DComponent, ComponentType::Joint2DComponent, ComponentType::CharacterController2DComponent, ComponentType::Light2DComponent,
                 ComponentType::ShadowCaster2DComponent, ComponentType::SpriteAnimationComponent});
         }
@@ -431,14 +432,14 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
         } else if (twoD) {
             type = SceneType::SCENE_2D;
         }
-        prefab = loadPrefabAsset(relative);
+        prefab = facade().loadPrefabAsset(relative);
         if (!prefab) {
             return false;
         }
     }
 
     SceneProject& sceneProject = stage.sceneProject;
-    sceneProject.id = allocateSceneId();
+    sceneProject.id = facade().allocateSceneId();
     if (sceneProject.id == NULL_PROJECT_SCENE) {
         return false;
     }
@@ -499,7 +500,7 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
         ScriptPropertyCache scriptCache;
         for (Entity entity : sceneProject.entities) {
             if (ScriptComponent* scripts = scene->findComponent<ScriptComponent>(entity)) {
-                updateScriptProperties(&sceneProject, entity, scripts->scripts, "", "", &scriptCache);
+                facade().updateScriptProperties(&sceneProject, entity, scripts->scripts, "", "", &scriptCache);
             }
         }
         sceneProject.isModified = modified;
@@ -529,9 +530,9 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
         }
     }
 
-    setSelectedSceneId(sceneProject.id);
-    replaceSelectedEntities(sceneProject.id, {stage.root});
-    setSelectedSceneForProperties(sceneProject.id);
+    facade().setSelectedSceneId(sceneProject.id);
+    facade().replaceSelectedEntities(sceneProject.id, {stage.root});
+    facade().setSelectedSceneForProperties(sceneProject.id);
     editor::getEditorHost().resetLastActivatedScene();
 
     Out::info("Prefab Mode: %s%s", relative.generic_string().c_str(),
@@ -539,8 +540,8 @@ bool editor::Project::pushPrefabStage(const std::filesystem::path& named, uint32
     return true;
 }
 
-bool editor::Project::loadPrefabStageContent(PrefabStage& stage) {
-    Prefab* prefab = loadPrefabAsset(stage.assetPath);
+bool editor::Project::Impl::loadPrefabStageContent(PrefabStage& stage) {
+    Prefab* prefab = facade().loadPrefabAsset(stage.assetPath);
     if (!prefab || !prefab->registry || prefab->root == NULL_ENTITY) {
         return false;
     }
@@ -548,15 +549,15 @@ bool editor::Project::loadPrefabStageContent(PrefabStage& stage) {
     // what they override of the nested prefab becomes data first (as an import does)
     for (Entity entity : std::vector<Entity>(prefab->registryEntities)) {
         if (prefab->isNestedRoot(entity)) {
-            nestedAssetLayerFor(*prefab, stage.assetPath, entity);
+            facade().nestedAssetLayerFor(*prefab, stage.assetPath, entity);
         }
     }
 
-    const YAML::Node assetNode = encodePrefabNode(stage.assetPath);
+    const YAML::Node assetNode = facade().encodePrefabNode(stage.assetPath);
     if (!assetNode || !assetNode["members"]) {
         return false;
     }
-    stage.guid = assetNode["guid"] ? assetNode["guid"].as<std::string>() : getPrefabGuid(stage.assetPath);
+    stage.guid = assetNode["guid"] ? assetNode["guid"].as<std::string>() : facade().getPrefabGuid(stage.assetPath);
     const Entity nextEntity = assetNode["nextEntity"] ? YamlNumbers::as<Entity>(assetNode["nextEntity"]) : prefab->getNextEntity();
 
     SceneProject& sceneProject = stage.sceneProject;
@@ -564,7 +565,7 @@ bool editor::Project::loadPrefabStageContent(PrefabStage& stage) {
     sceneNode["entities"] = YAML::Clone(assetNode["members"]);
     // The GameObjects the asset adds to its nested instances are those instances' added
     // GameObjects in the stage (PREFABS.md 17)
-    prefabNodeToStage(*prefab, sceneNode["entities"]);
+    facade().prefabNodeToStage(*prefab, sceneNode["entities"]);
     // A nested root the asset overrides nothing of has no block in the file: in a scene a
     // root without one is from before the block (legacy), so it gets an empty one
     for (YAML::Node member : sceneNode["entities"]) {
@@ -573,14 +574,14 @@ bool editor::Project::loadPrefabStageContent(PrefabStage& stage) {
     try {
         // The members are the asset's GameObjects with their file ids; the members of the
         // instances nested in it take ids above every id the asset ever handed out
-        Stream::decodeSceneProjectEntities(this, &sceneProject, sceneNode, nextEntity);
+        Stream::decodeSceneProjectEntities(&facade(), &sceneProject, sceneNode, nextEntity);
     } catch (const std::exception& e) {
         Out::error("Failed to open prefab %s: %s", stage.assetPath.string().c_str(), e.what());
         return false;
     }
 
     // References into the nested instances (stripped objects) to their GameObjects here
-    resolveStageStrippedReferences(&sceneProject, *prefab);
+    facade().resolveStageStrippedReferences(&sceneProject, *prefab);
 
     stage.root = prefab->root;
     if (!sceneProject.scene->isEntityCreated(stage.root)) {
@@ -593,12 +594,12 @@ bool editor::Project::loadPrefabStageContent(PrefabStage& stage) {
     sceneProject.structureVersion++;
     stage.changePending = false;
     stage.outsideChangeWarned = false;
-    stage.syncedAsset = YAML::Dump(encodePrefabNode(stage.assetPath));
+    stage.syncedAsset = YAML::Dump(facade().encodePrefabNode(stage.assetPath));
     stage.lastSyncCheck = Clock::now();
     return true;
 }
 
-void editor::Project::destroyPrefabStageContent(PrefabStage& stage) {
+void editor::Project::Impl::destroyPrefabStageContent(PrefabStage& stage) {
     SceneProject& sceneProject = stage.sceneProject;
     // The nested instances stop being tracked; the prefab assets stay loaded (one may have
     // changes in memory that a reload must see)
@@ -622,7 +623,7 @@ void editor::Project::destroyPrefabStageContent(PrefabStage& stage) {
 
 // ---- Save ----
 
-void editor::Project::fixPrefabStageRoots(PrefabStage& stage) {
+void editor::Project::Impl::fixPrefabStageRoots(PrefabStage& stage) {
     SceneProject& sceneProject = stage.sceneProject;
     Scene* scene = sceneProject.scene;
     if (!scene) {
@@ -658,10 +659,10 @@ void editor::Project::fixPrefabStageRoots(PrefabStage& stage) {
     sceneProject.isModified = true;
     sceneProject.needUpdateRender = true;
     sceneProject.structureVersion++;
-    notePrefabStageChange(sceneProject.id);
+    facade().notePrefabStageChange(sceneProject.id);
 }
 
-YAML::Node editor::Project::encodePrefabStage(PrefabStage& stage) {
+YAML::Node editor::Project::Impl::encodePrefabStage(PrefabStage& stage) {
     // the prefab file Prefab Mode saves: without the values loading computes (S29 R20)
     reflect::DocumentEncodeScope document;
     SceneProject& sceneProject = stage.sceneProject;
@@ -684,21 +685,21 @@ YAML::Node editor::Project::encodePrefabStage(PrefabStage& stage) {
         // Every GameObject of the stage in the asset, or no save (savePrefabStage)
         Stream::SavedEntitiesCheck check(&sceneProject);
         for (Entity entity : topLevel) {
-            membersNode.push_back(Stream::encodeEntity(entity, scene, this, &sceneProject));
+            membersNode.push_back(Stream::encodeEntity(entity, scene, &facade(), &sceneProject));
         }
-        const std::vector<Entity> left = check.leftOut(this);
+        const std::vector<Entity> left = check.leftOut(&facade());
         if (!left.empty()) {
             throw Stream::IncompleteSave(check.describe(left, "the stage") + " (an editor fault: please report it); nothing was written");
         }
     }
     stripSceneOnlyKeys(membersNode, false);
 
-    const Prefab* prefab = getPrefab(stage.assetPath);
+    const Prefab* prefab = facade().getPrefab(stage.assetPath);
     Entity nextEntity = scene->getLastEntity() + 1;
     if (prefab) {
         nextEntity = std::max(nextEntity, prefab->getNextEntity());
     }
-    std::string guid = getPrefabGuid(stage.assetPath);
+    std::string guid = facade().getPrefabGuid(stage.assetPath);
     if (guid.empty()) {
         guid = stage.guid;
     }
@@ -728,7 +729,7 @@ YAML::Node editor::Project::encodePrefabStage(PrefabStage& stage) {
 YAML::Node editor::Project::encodeDocument(uint32_t sceneId) {
     // a document whose encode would leave a GameObject out has no encoding (the save says why)
     try {
-        if (PrefabStage* stage = getPrefabStage(sceneId)) return encodePrefabStage(*stage);
+        if (PrefabStage* stage = getPrefabStage(sceneId)) return impl->encodePrefabStage(*stage);
     } catch (const std::exception&) {
         return YAML::Node(YAML::NodeType::Undefined);
     }
@@ -751,12 +752,12 @@ bool editor::Project::isPrefabStageDegraded(uint32_t sceneId) const {
     if (!stage) {
         return false;
     }
-    auto it = prefabAssets.find(stage->assetPath);
-    return it != prefabAssets.end() && it->second.loadReport.dropped() > 0;
+    auto it = impl->prefabAssets.find(stage->assetPath);
+    return it != impl->prefabAssets.end() && it->second.loadReport.dropped() > 0;
 }
 
-bool editor::Project::refuseReplacedPrefabStage(uint32_t sceneId) {
-    const PrefabStage* stage = getPrefabStage(sceneId);
+bool editor::Project::Impl::refuseReplacedPrefabStage(uint32_t sceneId) {
+    const PrefabStage* stage = facade().getPrefabStage(sceneId);
     if (!stage) {
         return false;
     }
@@ -765,12 +766,12 @@ bool editor::Project::refuseReplacedPrefabStage(uint32_t sceneId) {
     const std::filesystem::path path = stage->assetPath;
     HotReloadService& reloads = HotReloadService::get();
     if (!reloads.hasExternalChange(sceneId) &&
-            (!prefabFileReplaced(path) || DocumentFiles::fileSha1(getProjectPath() / path).empty())) {
+            (!facade().prefabFileReplaced(path) || DocumentFiles::fileSha1(facade().getProjectPath() / path).empty())) {
         return false;
     }
     reloads.noteExternalChange(sceneId);
     refusedChangedSaves++;
-    followPrefabFile(path);
+    facade().followPrefabFile(path);
     Out::warning("Prefab \"%s\" not saved: another program changed its file. Choose Reload or Keep Mine in the Scene view.",
         path.generic_string().c_str());
     return true;
@@ -780,7 +781,7 @@ bool editor::Project::refuseDegradedPrefabStage(uint32_t sceneId) {
     if (!isPrefabStageDegraded(sceneId)) {
         return false;
     }
-    refuseReplacedPrefabStage(sceneId);
+    impl->refuseReplacedPrefabStage(sceneId);
     // (the asset may have followed a file that loads completely)
     return isPrefabStageDegraded(sceneId);
 }
@@ -795,7 +796,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     SceneProject& sceneProject = stage->sceneProject;
     const std::filesystem::path path = stage->assetPath;
 
-    if (policy == DegradedSavePolicy::Refuse && refuseReplacedPrefabStage(sceneId)) {
+    if (policy == DegradedSavePolicy::Refuse && impl->refuseReplacedPrefabStage(sceneId)) {
         return false;
     }
 
@@ -804,7 +805,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
         DegradedSaveRequest request;
         request.documentName = path.filename().string();
         request.path = path;
-        for (const LoadIssue& issue : prefabAssets.at(path).loadReport.issues) {
+        for (const LoadIssue& issue : impl->prefabAssets.at(path).loadReport.issues) {
             if (issue.fate == LoadIssueFate::Dropped) {
                 request.dropped.push_back(issue);
             }
@@ -823,7 +824,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
 
     YAML::Node node;
     try {
-        node = encodePrefabStage(*stage);
+        node = impl->encodePrefabStage(*stage);
     } catch (const std::exception& e) {
         Out::error("Prefab %s not saved: %s", path.generic_string().c_str(), e.what());
         return false;
@@ -844,7 +845,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     // nested instances' data; the instances follow below
     const std::map<Entity, std::vector<Entity>> previousStripped = prefab->stripped;
     prefab->loadRegistry(node, path.stem().string());
-    resolveRegistryPrefabRefs(prefab->registry.get());
+    impl->resolveRegistryPrefabRefs(prefab->registry.get());
     // The GameObjects added to the nested instances are the asset's; references stay inside
     // the asset, into its nested instances as stripped objects (PREFABS.md 17)
     stageToPrefabAsset(&sceneProject, *prefab, previousStripped);
@@ -862,7 +863,7 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
 
     // Prefabs nested in the stage that its edits changed (edits shared with them)
     std::vector<std::filesystem::path> nestedChanged;
-    for (const auto& [nestedPath, nested] : prefabAssets) {
+    for (const auto& [nestedPath, nested] : impl->prefabAssets) {
         if (nested.isModified && nested.hasInstances(sceneProject.id)) {
             nestedChanged.push_back(nestedPath);
         }
@@ -877,11 +878,11 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     // follows once stopped.
     refreshPrefabInstances(path, false);
     if (isAnyScenePlaying()) {
-        prefabsSavedWhilePlaying.insert(path);
-        prefabsSavedWhilePlaying.insert(nestedChanged.begin(), nestedChanged.end());
+        impl->prefabsSavedWhilePlaying.insert(path);
+        impl->prefabsSavedWhilePlaying.insert(nestedChanged.begin(), nestedChanged.end());
     }
 
-    markSceneSaved(&sceneProject);
+    impl->markSceneSaved(&sceneProject);
     HotReloadService::get().clearExternalChange(sceneId);
     stage->outsideChangeWarned = false;
     if (Prefab* saved = getPrefab(path)) {
@@ -893,21 +894,21 @@ bool editor::Project::savePrefabStage(uint32_t sceneId, DegradedSavePolicy polic
     // The cooked cache: the scenes using it (and the prefabs) are cooked again
     const std::string guid = getPrefabGuid(path);
     bool invalidated = false;
-    for (const SceneProject& other : scenes) {
+    for (const SceneProject& other : impl->scenes) {
         const bool uses = std::any_of(other.prefabs.begin(), other.prefabs.end(), [&](const PrefabSceneInfo& info) {
             return (!guid.empty() && info.guid == guid) || info.prefabPath.lexically_normal() == path.lexically_normal();
         });
         if (uses) {
-            clearCookedScene(other.id);
+            impl->clearCookedScene(other.id);
             invalidated = true;
         }
     }
     std::error_code ec;
     if (std::filesystem::exists(getProjectPath() / "CMakeLists.txt", ec)) {
-        writeCookedPrefabs();
+        impl->writeCookedPrefabs();
     }
     if (invalidated || isStandalonePrefab(path)) {
-        generatedSourcesDirty.store(true);
+        impl->generatedSourcesDirty.store(true);
     }
 
     Out::info("Prefab saved: \"%s\"", path.generic_string().c_str());
@@ -938,7 +939,7 @@ std::vector<std::filesystem::path> editor::Project::withUnsavedPrefabStages(cons
         const bool changePending = stage->changePending;
         YAML::Node node;
         try {
-            node = encodePrefabStage(*stage);
+            node = impl->encodePrefabStage(*stage);
         } catch (const std::exception& e) {
             Out::error("Prefab %s: its Prefab Mode changes are not in this build: %s", stage->assetPath.generic_string().c_str(), e.what());
         }
@@ -955,7 +956,7 @@ std::vector<std::filesystem::path> editor::Project::withUnsavedPrefabStages(cons
         item.needsUpgrade = prefab->needsUpgrade;
         prefab->registry.reset();
         prefab->loadRegistry(node, stage->assetPath.stem().string());
-        resolveRegistryPrefabRefs(prefab->registry.get());
+        impl->resolveRegistryPrefabRefs(prefab->registry.get());
         held.push_back(std::move(item));
         paths.push_back(stage->assetPath);
     }
@@ -974,8 +975,8 @@ std::vector<std::filesystem::path> editor::Project::withUnsavedPrefabStages(cons
 
 // ---- Close ----
 
-void editor::Project::releasePrefabStageContext(PrefabStage& stage) {
-    SceneProject* context = stage.contextSceneId != NULL_PROJECT_SCENE ? getScene(stage.contextSceneId) : nullptr;
+void editor::Project::Impl::releasePrefabStageContext(PrefabStage& stage) {
+    SceneProject* context = stage.contextSceneId != NULL_PROJECT_SCENE ? facade().getScene(stage.contextSceneId) : nullptr;
     if (context && context != &stage.sceneProject && context->scene) {
         Scene* scene = context->scene;
         if (stage.contextHidden && scene->isEntityCreated(stage.contextRoot)) {
@@ -998,7 +999,7 @@ void editor::Project::releasePrefabStageContext(PrefabStage& stage) {
     stage.overlay.reset();
 }
 
-void editor::Project::popPrefabStage() {
+void editor::Project::Impl::popPrefabStage() {
     if (prefabStages.empty()) {
         return;
     }
@@ -1009,9 +1010,9 @@ void editor::Project::popPrefabStage() {
 
     releasePrefabStageContext(*stage);
     editor::getEditorHost().flushSceneMaterialWrites(sceneId);
-    unlinkAllMaterialFiles(sceneId);
+    facade().unlinkAllMaterialFiles(sceneId);
     destroyPrefabStageContent(*stage);
-    deleteSceneProject(&sceneProject);
+    facade().deleteSceneProject(&sceneProject);
     CommandHandle::remove(sceneId);
     editor::getEditorHost().clearSceneWindowState(sceneId);
 
@@ -1024,7 +1025,7 @@ void editor::Project::popPrefabStage() {
                 usedByStage = true;
             }
         }
-        if (it->second.instances.empty() && !isStandalonePrefab(it->first) && !it->second.isModified && !usedByStage) {
+        if (it->second.instances.empty() && !facade().isStandalonePrefab(it->first) && !it->second.isModified && !usedByStage) {
             it = prefabAssets.erase(it);
         } else {
             ++it;
@@ -1033,8 +1034,8 @@ void editor::Project::popPrefabStage() {
 
     // Back to the stage below, or to the scene Prefab Mode was entered from
     uint32_t next = !prefabStages.empty() ? prefabStages.back()->sceneProject.id : stage->returnSceneId;
-    const SceneProject* nextScene = getScene(next);
-    if (!nextScene || (!nextScene->opened && !isPrefabStage(next))) {
+    const SceneProject* nextScene = facade().getScene(next);
+    if (!nextScene || (!nextScene->opened && !facade().isPrefabStage(next))) {
         next = NULL_PROJECT_SCENE;
         for (const SceneProject& other : scenes) {
             if (other.opened) {
@@ -1043,33 +1044,33 @@ void editor::Project::popPrefabStage() {
             }
         }
     }
-    if (selectedScene == sceneId || isPrefabStage(next) || !getScene(selectedScene)) {
+    if (selectedScene == sceneId || facade().isPrefabStage(next) || !facade().getScene(selectedScene)) {
         // setSelectedSceneId() early-outs on an unchanged id
         selectedScene = NULL_PROJECT_SCENE;
-        setSelectedSceneId(next);
+        facade().setSelectedSceneId(next);
     }
     if (selectedSceneForProperties == sceneId) {
         selectedSceneForProperties = selectedScene;
     }
-    if (SceneProject* shown = getScene(next)) {
+    if (SceneProject* shown = facade().getScene(next)) {
         shown->needUpdateRender = true;
     }
     editor::getEditorHost().resetLastActivatedScene();
 }
 
 void editor::Project::closePrefabStages(size_t depth, std::function<void(bool)> done, int choice) {
-    if (prefabStages.size() <= depth) {
+    if (impl->prefabStages.size() <= depth) {
         if (done) done(true);
         return;
     }
-    PrefabStage& top = *prefabStages.back();
+    PrefabStage& top = *impl->prefabStages.back();
     const uint32_t sceneId = top.sceneProject.id;
     auto next = [this, depth, done, choice]() {
         closePrefabStages(depth, done, choice);
     };
     auto popIfTop = [this, sceneId]() {
-        if (!prefabStages.empty() && prefabStages.back()->sceneProject.id == sceneId) {
-            popPrefabStage();
+        if (!impl->prefabStages.empty() && impl->prefabStages.back()->sceneProject.id == sceneId) {
+            impl->popPrefabStage();
         }
     };
     if (!hasUnsavedPrefabStage(sceneId)) {
@@ -1095,7 +1096,7 @@ void editor::Project::closePrefabStages(size_t depth, std::function<void(bool)> 
     };
     // With Auto Save on a change not written yet (its delay running) is just saved: Unity
     // asks only when Auto Save is off
-    if (choice == 0 && prefabAutoSave) {
+    if (choice == 0 && impl->prefabAutoSave) {
         choice = 1;
     }
     switch (choice) {
@@ -1124,10 +1125,10 @@ void editor::Project::notePrefabStageChange(uint32_t sceneId) {
 }
 
 void editor::Project::setPrefabContextVisibility(PrefabContextVisibility visibility) {
-    if (prefabContextVisibility == visibility) {
+    if (impl->prefabContextVisibility == visibility) {
         return;
     }
-    prefabContextVisibility = visibility;
+    impl->prefabContextVisibility = visibility;
     if (PrefabStage* stage = getActivePrefabStage()) {
         stage->sceneProject.needUpdateRender = true;
     }
@@ -1140,21 +1141,21 @@ void editor::Project::updatePrefabStages(bool userEditing) {
         EditedAssetFiles::get().update(*this);
     }
     // Prefabs saved in Prefab Mode during Play: the scenes Stop restored follow them now
-    if (!prefabsSavedWhilePlaying.empty() && !isAnyScenePlaying()) {
-        const std::set<std::filesystem::path> saved = std::move(prefabsSavedWhilePlaying);
-        prefabsSavedWhilePlaying.clear();
+    if (!impl->prefabsSavedWhilePlaying.empty() && !isAnyScenePlaying()) {
+        const std::set<std::filesystem::path> saved = std::move(impl->prefabsSavedWhilePlaying);
+        impl->prefabsSavedWhilePlaying.clear();
         for (const std::filesystem::path& path : saved) {
             refreshPrefabInstances(path, false);
         }
     }
-    if (prefabStages.empty()) {
+    if (impl->prefabStages.empty()) {
         return;
     }
     const auto now = Clock::now();
-    size_t lostFrom = prefabStages.size();
+    size_t lostFrom = impl->prefabStages.size();
 
-    for (size_t i = 0; i < prefabStages.size(); i++) {
-        PrefabStage& stage = *prefabStages[i];
+    for (size_t i = 0; i < impl->prefabStages.size(); i++) {
+        PrefabStage& stage = *impl->prefabStages[i];
         SceneProject& sceneProject = stage.sceneProject;
         const uint32_t sceneId = sceneProject.id;
 
@@ -1176,7 +1177,7 @@ void editor::Project::updatePrefabStages(bool userEditing) {
         }
 
         if (!userEditing) {
-            fixPrefabStageRoots(stage);
+            impl->fixPrefabStageRoots(stage);
         }
 
         // Auto Save, a moment after the last change once the edit is over
@@ -1188,7 +1189,7 @@ void editor::Project::updatePrefabStages(bool userEditing) {
         }
         // never for an asset that did not load completely (the stage bar says Auto Save is paused), or
         // whose file changed on disk (the bar asks: Reload or Keep Mine)
-        if (prefabAutoSave && unsaved && stage.changePending && !userEditing && now - stage.lastChange >= AUTO_SAVE_DELAY &&
+        if (impl->prefabAutoSave && unsaved && stage.changePending && !userEditing && now - stage.lastChange >= AUTO_SAVE_DELAY &&
                 !isPrefabStageDegraded(sceneId) && !HotReloadService::get().hasExternalChange(sceneId)) {
             // a save that fails (no root) is tried again after the next change only, one that asks after the answer
             stage.autoSaveFailed = !savePrefabStage(sceneId) && !HotReloadService::get().hasExternalChange(sceneId);
@@ -1215,8 +1216,8 @@ void editor::Project::updatePrefabStages(bool userEditing) {
                 if (current != stage.syncedAsset) {
                     if (!hasUnsavedPrefabStage(sceneId)) {
                         const std::vector<Entity> selection = sceneProject.selectedEntities;
-                        destroyPrefabStageContent(stage);
-                        if (loadPrefabStageContent(stage)) {
+                        impl->destroyPrefabStageContent(stage);
+                        if (impl->loadPrefabStageContent(stage)) {
                             std::vector<Entity> kept;
                             for (Entity entity : selection) {
                                 if (sceneProject.scene->isEntityCreated(entity)) {
@@ -1248,8 +1249,8 @@ void editor::Project::updatePrefabStages(bool userEditing) {
 
     // An asset deleted under its stage (and the stages above it, which it held) ends Prefab
     // Mode there, as Unity does; nothing can be saved into it any more
-    if (lostFrom < prefabStages.size()) {
-        Out::warning("Prefab \"%s\" was deleted: its Prefab Mode closed", prefabStages[lostFrom]->assetPath.generic_string().c_str());
+    if (lostFrom < impl->prefabStages.size()) {
+        Out::warning("Prefab \"%s\" was deleted: its Prefab Mode closed", impl->prefabStages[lostFrom]->assetPath.generic_string().c_str());
         closePrefabStages(lostFrom, nullptr, 2);
     }
 }
@@ -1265,7 +1266,7 @@ void editor::Project::preparePrefabStageView(uint32_t sceneId, int width, int he
     SceneRender* render = sceneProject.sceneRender;
     SceneProject* context = stage->inContext() ? getScene(stage->contextSceneId) : nullptr;
     const bool show = context && context != &sceneProject && context->scene && context->sceneRender
-        && context->playState == ScenePlayState::STOPPED && prefabContextVisibility != PrefabContextVisibility::Hidden;
+        && context->playState == ScenePlayState::STOPPED && impl->prefabContextVisibility != PrefabContextVisibility::Hidden;
     if (!show) {
         if (render->setUnderlay(nullptr, NULL_ENTITY, nullptr)) {
             editor::getEditorHost().resetLastActivatedScene();
@@ -1277,7 +1278,7 @@ void editor::Project::preparePrefabStageView(uint32_t sceneId, int width, int he
     ViewCameraMirror::ensure(contextScene, stage->contextCamera, "Prefab Mode Context Camera");
 
     Scene* veil = nullptr;
-    if (prefabContextVisibility == PrefabContextVisibility::Gray) {
+    if (impl->prefabContextVisibility == PrefabContextVisibility::Gray) {
         if (!stage->overlay) {
             stage->overlay = std::make_shared<PrefabContextOverlay>();
         }

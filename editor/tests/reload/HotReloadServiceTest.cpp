@@ -15,6 +15,7 @@
 #include "TempDir.h"
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "Scene.h"
 #include "animation/AnimationClipDocument.h"
 #include "animation/AnimatorAssetDocument.h"
@@ -72,15 +73,15 @@ namespace jasperengine::editor {
 
     // the queue of the scenes' model reloads, which the editor's frames run (Project::refreshFbxImports)
     struct ModelReloadTestAccess {
-        static void queue(Project& project, const std::filesystem::path& fbx) { project.queueModelReload(fbx); }
-        static std::filesystem::path apply(Project& project) { return project.applyModelReloads(true); }
+        static void queue(Project& project, const std::filesystem::path& fbx) { project.impl->queueModelReload(fbx); }
+        static std::filesystem::path apply(Project& project) { return project.impl->applyModelReloads(true); }
         static void finishPendingAssetScan(Project& project) {
             // A second watcher batch can arrive while the first walk is running.
-            if (!project.assetScan.isValid()) project.updateAssetScan();
-            while (project.assetScan.isValid()) {
-                project.assetScan.wait();
+            if (!project.impl->assetScan.isValid()) project.updateAssetScan();
+            while (project.impl->assetScan.isValid()) {
+                project.impl->assetScan.wait();
                 project.updateAssetScan();
-                if (project.assetScanRequested) project.updateAssetScan();
+                if (project.impl->assetScanRequested) project.updateAssetScan();
             }
         }
     };

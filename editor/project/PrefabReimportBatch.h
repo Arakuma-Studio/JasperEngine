@@ -9,7 +9,7 @@
 
 #pragma once
 
-#include "Project.h"
+#include "project/ProjectImpl.h"
 
 #include <memory>
 #include <optional>
@@ -17,7 +17,7 @@
 
 namespace jasperengine::editor {
 
-    class Project::PrefabReimportBatch {
+    class Project::Impl::PrefabReimportBatch {
     public:
         PrefabReimportBatch(Project& project, SceneProject* sceneProject);
         ~PrefabReimportBatch();

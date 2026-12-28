@@ -6,6 +6,7 @@
 // properties), and Play's PrefabManager factories, which copy a template imported once.
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "component/Transform.h"
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
@@ -45,7 +46,7 @@ fs::path resolveReference(const editor::AssetDatabase& database, const fs::path&
 
 }
 
-std::vector<fs::path> editor::Project::findScriptPrefabReferences(EntityRegistry* registry) const {
+std::vector<fs::path> editor::Project::Impl::findScriptPrefabReferences(EntityRegistry* registry) const {
     std::vector<fs::path> found;
     if (!registry) {
         return found;
@@ -61,7 +62,7 @@ std::vector<fs::path> editor::Project::findScriptPrefabReferences(EntityRegistry
                 if (!prefab || prefab->isEmpty()) {
                     continue;
                 }
-                fs::path path = resolveReference(assetDatabase, getProjectPath(), prefab->getGuid(), normalizeToProjectRelative(prefab->getPath()));
+                fs::path path = resolveReference(assetDatabase, facade().getProjectPath(), prefab->getGuid(), facade().normalizeToProjectRelative(prefab->getPath()));
                 if (!path.empty() && std::find(found.begin(), found.end(), path) == found.end()) {
                     found.push_back(path);
                 }
@@ -71,7 +72,7 @@ std::vector<fs::path> editor::Project::findScriptPrefabReferences(EntityRegistry
     return found;
 }
 
-void editor::Project::addScriptPrefabReferences(SceneProject* sceneProject) {
+void editor::Project::Impl::addScriptPrefabReferences(SceneProject* sceneProject) {
     if (!sceneProject || !sceneProject->scene) {
         return;
     }
@@ -81,25 +82,25 @@ void editor::Project::addScriptPrefabReferences(SceneProject* sceneProject) {
         if (!listed) {
             PrefabSceneInfo info;
             info.prefabPath = path;
-            info.guid = getPrefabGuid(path);
+            info.guid = facade().getPrefabGuid(path);
             sceneProject->prefabs.push_back(std::move(info));
         }
     }
 }
 
-const editor::Project::PrefabRefs* editor::Project::findPrefabRefs(const fs::path& path) const {
+const editor::Project::Impl::PrefabRefs* editor::Project::Impl::findPrefabRefs(const fs::path& path) const {
     const auto cached = jobs::isMainThread() ? prefabRefsCache.find(FileUtils::pathToGenericUtf8(path)) : prefabRefsCache.end();
     if (cached == prefabRefsCache.end()) {
         return nullptr;
     }
     std::error_code sizeEc, timeEc;
-    const uint64_t size = fs::file_size(getProjectPath() / path, sizeEc);
-    const int64_t mtime = static_cast<int64_t>(fs::last_write_time(getProjectPath() / path, timeEc).time_since_epoch().count());
+    const uint64_t size = fs::file_size(facade().getProjectPath() / path, sizeEc);
+    const int64_t mtime = static_cast<int64_t>(fs::last_write_time(facade().getProjectPath() / path, timeEc).time_since_epoch().count());
     return !sizeEc && !timeEc && cached->second.size == size && cached->second.mtime == mtime ? &cached->second : nullptr;
 }
 
-const editor::Project::PrefabRefs* editor::Project::readPrefabRefs(const fs::path& path, PrefabRefs& read) const {
-    const fs::path file = getProjectPath() / path;
+const editor::Project::Impl::PrefabRefs* editor::Project::Impl::readPrefabRefs(const fs::path& path, PrefabRefs& read) const {
+    const fs::path file = facade().getProjectPath() / path;
     std::error_code sizeEc, timeEc;
     read.size = fs::file_size(file, sizeEc);
     read.mtime = static_cast<int64_t>(fs::last_write_time(file, timeEc).time_since_epoch().count());
@@ -139,7 +140,7 @@ const editor::Project::PrefabRefs* editor::Project::readPrefabRefs(const fs::pat
     return &(prefabRefsCache[FileUtils::pathToGenericUtf8(path)] = std::move(read));
 }
 
-std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs(const std::function<bool(const fs::path&)>& leaveUnread) const {
+std::vector<editor::PrefabSceneInfo> editor::Project::Impl::collectAllPrefabs(const std::function<bool(const fs::path&)>& leaveUnread) const {
     std::vector<fs::path> pending;
     std::unordered_set<std::string> seen;
     auto add = [&](const fs::path& path) {
@@ -147,7 +148,7 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs(const st
             return;
         }
         std::error_code ec;
-        if (!fs::is_regular_file(getProjectPath() / path, ec)) {
+        if (!fs::is_regular_file(facade().getProjectPath() / path, ec)) {
             return; // a Missing Prefab: nothing to build
         }
         pending.push_back(path);
@@ -176,13 +177,13 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs(const st
         pending.pop_back();
         all.push_back(path);
 
-        const Prefab* prefab = getPrefab(path);
+        const Prefab* prefab = facade().getPrefab(path);
         EntityRegistry* registry = prefab ? prefab->registry.get() : nullptr;
         if (registry) {
             auto nested = registry->getComponentArray<PrefabComponent>();
             for (size_t i = 0; i < nested->size(); i++) {
                 const PrefabComponent& component = nested->getComponentFromIndex(i);
-                add(resolveReference(assetDatabase, getProjectPath(), component.guid, normalizeToProjectRelative(component.path)));
+                add(resolveReference(assetDatabase, facade().getProjectPath(), component.guid, facade().normalizeToProjectRelative(component.path)));
             }
             for (const fs::path& referenced : findScriptPrefabReferences(registry)) {
                 add(referenced);
@@ -202,7 +203,7 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs(const st
             continue;
         }
         for (const auto& [guid, hint] : refs->refs) {
-            add(resolveReference(assetDatabase, getProjectPath(), guid, normalizeToProjectRelative(hint)));
+            add(resolveReference(assetDatabase, facade().getProjectPath(), guid, facade().normalizeToProjectRelative(hint)));
         }
     }
 
@@ -216,18 +217,18 @@ std::vector<editor::PrefabSceneInfo> editor::Project::collectAllPrefabs(const st
     for (const fs::path& path : all) {
         PrefabSceneInfo info;
         info.prefabPath = path;
-        info.guid = getPrefabGuid(path);
+        info.guid = facade().getPrefabGuid(path);
         // a build and Play know a prefab by its GUID: one the database does not have yet (closed, or
         // not indexed) gets the one its upgrade will give it
-        if (info.guid.empty()) info.guid = AssetDatabase::legacyGuid(normalizeToProjectRelative(path));
+        if (info.guid.empty()) info.guid = AssetDatabase::legacyGuid(facade().normalizeToProjectRelative(path));
         result.push_back(std::move(info));
     }
     return result;
 }
 
-void editor::Project::appendPrefabCppScripts(std::vector<SceneScriptSource>& scripts, std::unordered_set<std::string>& uniquePaths) const {
+void editor::Project::Impl::appendPrefabCppScripts(std::vector<SceneScriptSource>& scripts, std::unordered_set<std::string>& uniquePaths) const {
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
-        const Prefab* prefab = getPrefab(info.prefabPath);
+        const Prefab* prefab = facade().getPrefab(info.prefabPath);
         EntityRegistry* registry = prefab ? prefab->registry.get() : nullptr;
         // its C++ scripts, disabled ones too: they exist at runtime and can be enabled (Unity)
         std::vector<std::array<std::string, 3>> entries;
@@ -242,15 +243,15 @@ void editor::Project::appendPrefabCppScripts(std::vector<SceneScriptSource>& scr
             // a file not loaded: what collectAllPrefabs just read of it (unchanged since), else the file
             const std::string key = FileUtils::pathToGenericUtf8(info.prefabPath);
             std::error_code sizeEc, timeEc;
-            const uint64_t size = fs::file_size(getProjectPath() / info.prefabPath, sizeEc);
-            const int64_t mtime = static_cast<int64_t>(fs::last_write_time(getProjectPath() / info.prefabPath, timeEc).time_since_epoch().count());
+            const uint64_t size = fs::file_size(facade().getProjectPath() / info.prefabPath, sizeEc);
+            const int64_t mtime = static_cast<int64_t>(fs::last_write_time(facade().getProjectPath() / info.prefabPath, timeEc).time_since_epoch().count());
             const auto cached = jobs::isMainThread() && !sizeEc && !timeEc ? prefabRefsCache.find(key) : prefabRefsCache.end();
             if (cached != prefabRefsCache.end() && cached->second.size == size && cached->second.mtime == mtime) {
                 entries = cached->second.cppScripts;
             } else {
                 Prefab loaded;
                 try {
-                    loaded.loadRegistry(DocumentFiles::read(getProjectPath() / info.prefabPath, DocumentKind::Prefab).root, info.prefabPath.stem().string());
+                    loaded.loadRegistry(DocumentFiles::read(facade().getProjectPath() / info.prefabPath, DocumentKind::Prefab).root, info.prefabPath.stem().string());
                 } catch (const std::exception&) {
                     continue; // collectAllPrefabs reported it
                 }
@@ -269,7 +270,7 @@ void editor::Project::appendPrefabCppScripts(std::vector<SceneScriptSource>& scr
             for (const std::array<std::string, 3>& entry : entries) {
                 fs::path sourcePath = entry[0];
                 if (sourcePath.is_relative()) {
-                    sourcePath = getProjectPath() / sourcePath;
+                    sourcePath = facade().getProjectPath() / sourcePath;
                 }
                 std::error_code ec;
                 if (!fs::exists(sourcePath, ec) || !uniquePaths.insert(fs::path(entry[0]).lexically_normal().generic_string()).second) {
@@ -281,7 +282,7 @@ void editor::Project::appendPrefabCppScripts(std::vector<SceneScriptSource>& scr
                 script.className = entry[2];
                 fs::path headerPath = script.headerPath;
                 if (headerPath.is_relative()) {
-                    headerPath = getProjectPath() / headerPath;
+                    headerPath = facade().getProjectPath() / headerPath;
                 }
                 if (!script.headerPath.empty() && fs::exists(headerPath, ec)) {
                     for (const ScriptProperty& property : ScriptParser::parseScriptProperties(headerPath)) {
@@ -298,9 +299,9 @@ void editor::Project::appendPrefabCppScripts(std::vector<SceneScriptSource>& scr
     }
 }
 
-void editor::Project::loadBuildPrefabs() {
+void editor::Project::Impl::loadBuildPrefabs() {
     for (const PrefabSceneInfo& info : collectAllPrefabs()) {
-        if (!loadPrefabAsset(info.prefabPath)) {
+        if (!facade().loadPrefabAsset(info.prefabPath)) {
             Out::error("Prefab %s could not be read: it is left out of the build", info.prefabPath.string().c_str());
         }
     }
@@ -308,7 +309,7 @@ void editor::Project::loadBuildPrefabs() {
 
 // ---- Play ----
 
-const editor::Project::PlayPrefabTemplate* editor::Project::getPlayPrefabTemplate(const fs::path& prefabPath) {
+const editor::Project::Impl::PlayPrefabTemplate* editor::Project::Impl::getPlayPrefabTemplate(const fs::path& prefabPath) {
     auto found = playPrefabTemplates.find(prefabPath);
     if (found != playPrefabTemplates.end()) {
         return &found->second;
@@ -318,7 +319,7 @@ const editor::Project::PlayPrefabTemplate* editor::Project::getPlayPrefabTemplat
         // a scene no window shows nor the Engine runs: its instances are never edited,
         // its scripts never start
         uint32_t id = 0xFFFFFFF0u;
-        while (getScene(id)) {
+        while (facade().getScene(id)) {
             id--;
         }
         playTemplateProject = std::make_unique<SceneProject>();
@@ -336,13 +337,13 @@ const editor::Project::PlayPrefabTemplate* editor::Project::getPlayPrefabTemplat
     PrefabComponent component;
     component.name = prefabPath.stem().string();
     component.path = prefabPath.generic_string();
-    component.guid = getPrefabGuid(prefabPath);
+    component.guid = facade().getPrefabGuid(prefabPath);
     scene->addComponent<PrefabComponent>(root, component);
     templates->entities.push_back(root);
 
     bool imported = true;
     try {
-        importPrefab(templates, &templates->entities, prefabPath, root, false);
+        facade().importPrefab(templates, &templates->entities, prefabPath, root, false);
     } catch (const std::exception& e) {
         Out::error("Prefab %s could not be instantiated: %s", prefabPath.string().c_str(), e.what());
         imported = false;
@@ -370,7 +371,7 @@ const editor::Project::PlayPrefabTemplate* editor::Project::getPlayPrefabTemplat
     return &playPrefabTemplates.emplace(prefabPath, std::move(made)).first->second;
 }
 
-void editor::Project::clearPlayPrefabTemplates() {
+void editor::Project::Impl::clearPlayPrefabTemplates() {
     playPrefabTemplates.clear();
     if (playTemplateProject) {
         const uint32_t id = playTemplateProject->id;
@@ -382,7 +383,7 @@ void editor::Project::clearPlayPrefabTemplates() {
     }
 }
 
-void editor::Project::registerPrefabManager() {
+void editor::Project::Impl::registerPrefabManager() {
     PrefabManager::clearAll();
     ObjectManager::clearAll();
     clearPlayPrefabTemplates();

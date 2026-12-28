@@ -6,6 +6,7 @@
 // comes back. The data path is described in editor/project/PREFABS.md.
 
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "component/PrefabComponent.h"
 #include "Out.h"
 #include "PrefabReimportBatch.h"
@@ -101,8 +102,8 @@ void editor::Project::clearMissingPrefab(uint32_t sceneId, Entity root) {
     }
 }
 
-void editor::Project::collectPrefabMemberIds(uint32_t sceneId, const Prefab::Instance& instance, PrefabMemberIds& ids, size_t depth) const {
-    const SceneProject* sceneProject = getScene(sceneId);
+void editor::Project::Impl::collectPrefabMemberIds(uint32_t sceneId, const Prefab::Instance& instance, PrefabMemberIds& ids, size_t depth) const {
+    const SceneProject* sceneProject = facade().getScene(sceneId);
     if (!sceneProject || !sceneProject->scene || depth > 64) {
         return;
     }
@@ -116,14 +117,14 @@ void editor::Project::collectPrefabMemberIds(uint32_t sceneId, const Prefab::Ins
         if (nesting > 64) {
             return;
         }
-        for (const NestedInstanceLevel& nested : getNestedInstanceLevels(sceneProject, path, current)) {
+        for (const NestedInstanceLevel& nested : facade().getNestedInstanceLevels(sceneProject, path, current)) {
             if (nested.instance) {
                 collect(nested.path, *nested.instance, nested.variantBase ? level + 1 : 0, nesting + 1);
             }
         }
     };
     std::filesystem::path path;
-    for (const auto& [candidate, prefab] : getPrefabs(sceneId)) {
+    for (const auto& [candidate, prefab] : facade().getPrefabs(sceneId)) {
         auto sceneIt = prefab->instances.find(sceneId);
         if (sceneIt != prefab->instances.end()) {
             for (const Prefab::Instance& other : sceneIt->second) {
@@ -136,8 +137,8 @@ void editor::Project::collectPrefabMemberIds(uint32_t sceneId, const Prefab::Ins
     collect(path, instance, 0, depth);
 }
 
-void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::path& filepath) {
-    Prefab* prefab = getPrefab(filepath);
+void editor::Project::Impl::convertPrefabInstancesToMissing(const std::filesystem::path& filepath) {
+    Prefab* prefab = facade().getPrefab(filepath);
     if (!prefab) {
         return;
     }
@@ -156,15 +157,15 @@ void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::pat
     std::vector<std::tuple<uint32_t, Entity, YAML::Node>> outerRoots;
     std::set<std::pair<uint32_t, Entity>> nestedRoots;
     for (const auto& [sceneId, root] : roots) {
-        SceneProject* sceneProject = getScene(sceneId);
+        SceneProject* sceneProject = facade().getScene(sceneId);
         if (!sceneProject || !sceneProject->scene) {
             continue;
         }
-        Entity outer = getOutermostPrefabRoots(sceneId, {root})[0];
+        Entity outer = facade().getOutermostPrefabRoots(sceneId, {root})[0];
         // the base of a variant instance (its root names the variant): the variant's
         // instance goes Missing as a whole when built again (PREFABS.md 19)
         std::filesystem::path outermostPath;
-        const bool variantBase = findInstanceRootedAt(sceneProject, root, &outermostPath) && outermostPath != filepath;
+        const bool variantBase = facade().findInstanceRootedAt(sceneProject, root, &outermostPath) && outermostPath != filepath;
         if (outer == NULL_ENTITY || (outer == root && !variantBase)) {
             continue;
         }
@@ -173,12 +174,12 @@ void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::pat
             return std::get<0>(entry) == sceneId && std::get<1>(entry) == outer;
         });
         if (!listed) {
-            outerRoots.emplace_back(sceneId, outer, Stream::encodeEntity(outer, sceneProject->scene, this, sceneProject));
+            outerRoots.emplace_back(sceneId, outer, Stream::encodeEntity(outer, sceneProject->scene, &facade(), sceneProject));
         }
     }
     for (const auto& [sceneId, root] : roots) {
-        SceneProject* sceneProject = getScene(sceneId);
-        prefab = getPrefab(filepath);
+        SceneProject* sceneProject = facade().getScene(sceneId);
+        prefab = facade().getPrefab(filepath);
         const Prefab::Instance* instance = prefab ? prefab->getInstance(sceneId, root) : nullptr;
         if (!sceneProject || !sceneProject->scene || !instance || instance->rootEntity != root) {
             continue;
@@ -188,7 +189,7 @@ void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::pat
         }
 
         // Everything the scene file would hold for the instance, as it would write it
-        YAML::Node data = Stream::encodePrefabInstanceData(root, sceneProject->scene, this, sceneProject, prefab);
+        YAML::Node data = Stream::encodePrefabInstanceData(root, sceneProject->scene, &facade(), sceneProject, prefab);
         PrefabMemberIds memberIds;
         collectPrefabMemberIds(sceneId, *instance, memberIds);
         std::vector<Entity> members;
@@ -205,15 +206,15 @@ void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::pat
             }
         }
 
-        unimportPrefab(sceneId, filepath, root, members, true, true);
+        facade().unimportPrefab(sceneId, filepath, root, members, true, true);
 
-        setMissingPrefab(sceneProject, root, data, &memberIds);
+        facade().setMissingPrefab(sceneProject, root, data, &memberIds);
         sceneProject->missingPrefabs[root].mainCamera = mainCamera;
         touchedScenes.insert(sceneId);
     }
 
     for (uint32_t sceneId : touchedScenes) {
-        if (SceneProject* sceneProject = getScene(sceneId)) {
+        if (SceneProject* sceneProject = facade().getScene(sceneId)) {
             sceneProject->isModified = true;
             sceneProject->needUpdateRender = true;
             sceneProject->structureVersion++;
@@ -229,8 +230,8 @@ void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::pat
         prefabAssets.erase(it);
     }
     for (const auto& [sceneId, outer, node] : outerRoots) {
-        if (SceneProject* sceneProject = getScene(sceneId)) {
-            reimportPrefabInstance(sceneProject, outer, node);
+        if (SceneProject* sceneProject = facade().getScene(sceneId)) {
+            facade().reimportPrefabInstance(sceneProject, outer, node);
             sceneProject->isModified = true;
             sceneProject->needUpdateRender = true;
             sceneProject->structureVersion++;
@@ -245,7 +246,7 @@ void editor::Project::convertPrefabInstancesToMissing(const std::filesystem::pat
 
 size_t editor::Project::relinkMissingPrefabs() {
     size_t relinked = 0;
-    for (SceneProject& sceneProject : scenes) {
+    for (SceneProject& sceneProject : impl->scenes) {
         if (!sceneProject.scene || sceneProject.missingPrefabs.empty() || sceneProject.playState != ScenePlayState::STOPPED) {
             continue;
         }
@@ -275,7 +276,7 @@ size_t editor::Project::relinkMissingPrefabs() {
             }
         }
         if (!outerRoots.empty()) {
-            const PrefabReimportBatch batch(*this, &sceneProject);
+            const Impl::PrefabReimportBatch batch(*this, &sceneProject);
             for (Entity outer : outerRoots) {
                 if (reimportPrefabInstance(&sceneProject, outer, YAML::Node())) {
                     changed = true;
@@ -329,7 +330,7 @@ size_t editor::Project::relinkMissingPrefabs() {
         if (changed) {
             ProjectUtils::sortEntitiesByTransformOrder(scene, sceneProject.entities);
             CameraTextureLink::resolve(scene);
-            updateScenePrefabs(&sceneProject);
+            impl->updateScenePrefabs(&sceneProject);
             sceneProject.isModified = true;
             sceneProject.needUpdateRender = true;
             sceneProject.structureVersion++;

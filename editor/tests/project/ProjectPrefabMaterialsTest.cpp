@@ -18,6 +18,7 @@
 #include "Out.h"
 #include "PrefabStage.h"
 #include "Project.h"
+#include "project/ProjectImpl.h"
 #include "Stream.h"
 #include "StreamMigrations.h"
 #include "TempDir.h"
@@ -54,16 +55,16 @@ namespace jasperengine::editor {
     // Play's prefab templates (a prefab a script instantiates is copied from one)
     struct PrefabMaterialsTestAccess {
         static Vector4 templateColor(Project& project, const fs::path& prefabPath) {
-            const Project::PlayPrefabTemplate* found = project.getPlayPrefabTemplate(prefabPath);
+            const Project::Impl::PlayPrefabTemplate* found = project.impl->getPlayPrefabTemplate(prefabPath);
             Vector4 color(-1.0f, -1.0f, -1.0f, -1.0f);
-            if (found && project.playTemplateProject && project.playTemplateProject->scene) {
+            if (found && project.impl->playTemplateProject && project.impl->playTemplateProject->scene) {
                 for (Entity entity : found->entities) {
-                    if (const MeshComponent* mesh = project.playTemplateProject->scene->findComponent<MeshComponent>(entity)) {
+                    if (const MeshComponent* mesh = project.impl->playTemplateProject->scene->findComponent<MeshComponent>(entity)) {
                         color = mesh->submeshes[0].material.baseColorFactor;
                     }
                 }
             }
-            project.clearPlayPrefabTemplates();
+            project.impl->clearPlayPrefabTemplates();
             return color;
         }
     };

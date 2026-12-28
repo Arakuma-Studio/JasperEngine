@@ -29,6 +29,7 @@
 #include "render/LineRibbonBuilder.h"
 #include "util/SpriteFrameData.h"
 #include "util/TextEffects.h"
+#include "script/ScriptProperty.h"
 
 namespace jasperengine{
     enum class Collider2DType;

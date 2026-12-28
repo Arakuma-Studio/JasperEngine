@@ -6,6 +6,7 @@
 // and the drop order SceneViewDropPlacement.cpp, Copyright (c) 2026 Gamecrafters Guild Limited
 // and contributors, MIT License (NOTICE.md). Physics is never consulted for a drop (D9).
 
+#include "project/ProjectImpl.h"
 #include "SceneViewController.h"
 #include "shortcuts/CommandCatalog.h"
 
@@ -848,7 +849,7 @@ bool SceneViewController::frameAll(SceneProject& sceneProject){
     filter.kinds = PICK_ALL & ~PICK_ICON & ~PICK_TERRAIN;
     filter.layerMask = sceneProject.viewState.layerFilter.visible;
     filter.excludeEditorFlags = EDITOR_HIDDEN;
-    auto drawn = std::make_shared<std::vector<Entity>>(project->getPickableEntities(&sceneProject));
+    auto drawn = std::make_shared<std::vector<Entity>>(project->impl->getPickableEntities(&sceneProject));
     std::sort(drawn->begin(), drawn->end());
     filter.accept = [drawn](Entity entity){ return std::binary_search(drawn->begin(), drawn->end(), entity); };
     AABB bounds = sceneProject.scene->getPickBvh().getBounds(filter);
