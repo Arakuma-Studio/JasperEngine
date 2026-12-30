@@ -1292,7 +1292,7 @@ AtmosphereQuality Engine::getAtmosphereQualityDefault(Platform platform){
 }
 
 AtmosphereQuality Engine::getAtmosphereQualityDefault(){
-    return getAtmosphereQualityDefault(getPlatform());
+    return getAtmosphereQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::setAtmosphereQuality(AtmosphereQuality quality){
@@ -1337,7 +1337,7 @@ void Engine::setFoliageQuality(FoliageQuality quality){
 }
 
 FoliageQuality Engine::getFoliageQuality(){
-    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(getPlatform());
+    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::resetFoliageQuality(){
@@ -1375,7 +1375,7 @@ float Engine::getFoliageDistanceScaleDefault(Platform platform){
 }
 
 float Engine::getFoliageDistanceScaleDefault(){
-    return getFoliageDistanceScaleDefault(getPlatform());
+    return getFoliageDistanceScaleDefault(Device::getQualityPlatform());
 }
 
 void Engine::setFoliageDistanceScale(float scale){
@@ -3343,6 +3343,7 @@ void Engine::runFrame(bool draw){
 #endif
     // after the scenes, so a voice, what started it and the frame's mix are on the same sample
     AudioSystem::pumpDeterministic(unscaledDeltatime);
+    AudioSystem::updateOutputDevice();
 
     // the debug overlay updates on its own clock: also while the time scale is 0 or the
     // editor holds the game, so it stays usable on a frozen game
@@ -3861,6 +3862,7 @@ void Engine::systemResume(){
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::Resume));
     osPaused = false;
     applyPause();
+    AudioSystem::onAppResumed();
     Input::pauseSensors(false);
     // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
     if (focusGainWhilePaused){

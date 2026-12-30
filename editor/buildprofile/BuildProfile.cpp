@@ -624,7 +624,9 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
     resolved["product_name"] = chain({{profile.productName, "profile"}, {platformName, nameKey}, {app.name, "player.application_name"},
                                       {projectName, "Project Name"}});
     if (profile.platform == BuildPlatform::MacOS || profile.platform == BuildPlatform::IOS)
-        resolved["identifier"] = chain({{profile.identifier, "profile"}, {platformId, idKey}, {fallbackId, "default"}});
+        resolved["identifier"] = chain({{profile.identifier, "profile"}, {platformId, idKey},
+                                        {app.identifierOnApple && app.identifier != ApplicationSettings{}.identifier ? app.identifier : "", "player.identifier"},
+                                        {fallbackId, "default"}});
     else if (profile.platform == BuildPlatform::Android)
         resolved["identifier"] = chain({{profile.identifier, "profile"}, {platformId, idKey}, {app.identifier, "player.identifier"},
                                         {ApplicationSettings{}.identifier, "default"}});

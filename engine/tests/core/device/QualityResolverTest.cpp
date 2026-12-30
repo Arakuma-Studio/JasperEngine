@@ -7,6 +7,7 @@
 // the platform layers' entry points (Device::reportThermalState / reportLowMemory, what the JNI,
 // NSProcessInfo and web glue call) reach it through Device::update on the main thread.
 
+#include "Engine.h"
 #include "device/Device.h"
 #include "device/DeviceSettings.h"
 #include "device/QualityResolver.h"
@@ -268,7 +269,7 @@ TEST_F(QualityResolverTest, SimulationAndSetTier){
     EXPECT_EQ(QualityResolver::getTier(), DeviceTier::Medium);
     DeviceSimulation simulation;
     simulation.tier = DeviceTier::Low;
-    simulation.group = DevicePlatformGroup::Web;
+    simulation.platform = Platform::Web;
     simulation.thermal = ThermalState::Serious;
     Device::setSimulation(simulation);
     Device::update(0.0);

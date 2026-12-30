@@ -3,7 +3,8 @@
 
 // When a screenshot's waits give up (#1441): a given timeout_seconds is a wall-clock cap; the
 // default one waits on past its 30 s while its progress stamp moves, gives up after 10 frames in a
-// row without progress, and always before 110 s.
+// row without progress, and always before 110 s. Content that may never say it is loaded gets 6 s of its
+// own once nothing else loads, then is shot as it is (#1629).
 
 #include <gtest/gtest.h>
 
@@ -29,6 +30,11 @@ namespace {
         bool frameWith(uint64_t stamp, long long ms = 3000) {
             now += ms;
             return d.expired(now, stamp);
+        }
+        // a drawn frame of the view, as a shot judges it
+        bool view(bool loading, bool contentLoaded) {
+            const bool ready = d.contentReady(loading, contentLoaded, now);
+            return d.viewReady(ready ? "" : loading ? "texture loads" : "objects");
         }
         long long waited() const { return now - 1000; }
     };
@@ -106,6 +112,87 @@ TEST(CaptureDeadline, AViewThatKeepsTurningBadGivesUpOnABadFrame) {
     }
     EXPECT_TRUE(gaveUp);
     EXPECT_LE(w.waited(), 39000);
+}
+
+TEST(CaptureDeadline, ContentThatSettlesPastItsTimeGetsItsWait) {
+    Wait w(false);
+    w.d.startView();
+    // a texture loads until 27 s, then an object is not there yet: 6 s of its own, past the 30 s
+    while (w.waited() < 27000) {
+        EXPECT_FALSE(w.view(true, false));
+        EXPECT_FALSE(w.frameWith(100, 500));
+    }
+    while (w.waited() < 27000 + CaptureDeadline::kSettleMs - 500) {
+        EXPECT_FALSE(w.view(false, false));
+        EXPECT_FALSE(w.frameWith(100, 500)) << "gave up at " << w.waited() << " ms, the object still in its 6 s";
+    }
+    // there at last: shot, whole
+    for (int i = 1; i < CaptureDeadline::kReadyFrames; i++) {
+        EXPECT_FALSE(w.view(false, true));
+        EXPECT_FALSE(w.frameWith(100, 500)) << "good frame " << i;
+    }
+    EXPECT_TRUE(w.view(false, true));
+    EXPECT_FALSE(w.d.stillSettling);
+}
+
+TEST(CaptureDeadline, ContentThatNeverSettlesIsShotAfterItsWait) {
+    Wait w(false);
+    w.d.startView();
+    while (w.waited() < 27000) {
+        EXPECT_FALSE(w.view(true, false));
+        EXPECT_FALSE(w.frameWith(100, 500));
+    }
+    bool shot = false;
+    while (!shot && w.waited() < 60000) {
+        shot = w.view(false, false);
+        if (!shot) {
+            ASSERT_FALSE(w.frameWith(100, 500)) << "gave up at " << w.waited() << " ms";
+        }
+    }
+    EXPECT_TRUE(shot);
+    EXPECT_TRUE(w.d.stillSettling) << "the reply says that parts may be missing";
+    EXPECT_LE(w.waited(), 27000 + CaptureDeadline::kSettleMs + 1000);
+}
+
+TEST(CaptureDeadline, ALoadDoesNotUseUpTheContentsWait) {
+    Wait w(false);
+    w.d.startView();
+    // an object is not there yet, and for 10 s a texture loads
+    for (int i = 0; i < 4; i++) {
+        EXPECT_FALSE(w.view(false, false));
+        EXPECT_FALSE(w.frameWith(100, 500));
+    }
+    for (int i = 0; i < 20; i++) {
+        EXPECT_FALSE(w.view(true, false));
+        EXPECT_FALSE(w.frameWith(100, 500));
+    }
+    // then the object has what is left of its 6 s, not none
+    for (int i = 0; i < 4; i++) {
+        EXPECT_FALSE(w.d.contentReady(false, false, w.now)) << "shot without the object";
+        EXPECT_FALSE(w.d.viewReady("objects"));
+        EXPECT_FALSE(w.frameWith(100, 500));
+    }
+    // and content that keeps turning unloaded between loads is still shot in the end
+    int frame = 0;
+    while (!w.d.stillSettling && w.waited() < 30000) {
+        const bool loading = ++frame % 5 == 0;
+        w.view(loading, false);
+        w.frameWith(100, 500);
+    }
+    EXPECT_TRUE(w.d.stillSettling);
+}
+
+TEST(CaptureDeadline, AViewHiddenWhileItSettledIsGivenUp) {
+    Wait w(false);
+    w.d.startView();
+    EXPECT_FALSE(w.view(false, false));
+    EXPECT_FALSE(w.frameWith(100));
+    while (w.waited() + 3000 < 30000) {
+        EXPECT_FALSE(w.d.viewReady("the view shown"));
+        EXPECT_FALSE(w.frameWith(100));
+    }
+    EXPECT_FALSE(w.d.viewReady("the view shown"));
+    EXPECT_TRUE(w.frameWith(100)) << "at " << w.waited() << " ms: it waits for the view, not for its content";
 }
 
 TEST(CaptureDeadline, SaysWhatAGivenUpViewLacked) {

@@ -46,14 +46,19 @@ namespace HangWatchdogTest_cpp {
 using namespace jasperengine;
 using namespace jasperengine::diag;
 
-// Exported by the test binary so dladdr can name the interrupted main-thread frame.
+// The safety net of a wait for another thread: a test waits for what the thread did, not for a time. A
+// loaded machine can keep the watchdog's, which runs at a low priority, from the CPU for a second.
+constexpr double kSafetyNetMs = 10000.0;
+
+// Stalls until the report is taken: a shorter stall ends before a late capture, whose stack is then the
+// caller's. Exported by the test binary so dladdr can name the interrupted main-thread frame.
 #if defined(_MSC_VER)
 __declspec(noinline)
 #else
 __attribute__((noinline))
 #endif
 void stallFunctionOfTheTest(jobs::Event& reported) {
-    reported.waitFor(700.0);
+    reported.waitFor(kSafetyNetMs);
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
@@ -65,7 +70,7 @@ __attribute__((noinline)) void stallMaskedOfTheTest(jobs::Event& reported) {
     sigfillset(&all);
     for (int fault : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTRAP}) sigdelset(&all, fault);
     pthread_sigmask(SIG_BLOCK, &all, &previous);
-    reported.waitFor(10000.0);
+    reported.waitFor(kSafetyNetMs);
     pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 }
 #endif
@@ -170,7 +175,7 @@ TEST(HangWatchdog, InjectedStallReports) {
     heartbeat();
     const HealthSnapshot alive = watchdog::health();
     sampled.set();
-    recovered.waitFor(1000.0);
+    recovered.waitFor(kSafetyNetMs);
     watchdog::stop();
 
     ASSERT_EQ(reports.size(), 1u);
@@ -336,7 +341,7 @@ TEST(HangWatchdog, ReportsJobOccupancy) {
     b.name = "occupancy job B";
     auto first = system.submit(block, a);
     auto second = system.submit(block, b);
-    const bool bothRunning = occupied.waitFor(1000.0);
+    const bool bothRunning = occupied.waitFor(kSafetyNetMs);
     std::vector<HangReport> reports;
     {
         ManualWatchdog dog;
@@ -542,6 +547,40 @@ TEST(HangWatchdog, UnscopedStallSaysWhetherTheMainThreadComputed) {
     EXPECT_EQ(reports[0].phase, "unknown");
     EXPECT_NE(reports[0].text.find("main_thread_cpu_ms: 300 (100% of the stall: computing)"), std::string::npos) << reports[0].text;
     EXPECT_NE(reports[1].text.find("main_thread_cpu_ms: 0 (0% of the stall: waiting)"), std::string::npos) << reports[1].text;
+}
+
+// The watchdog's thread can be kept from the CPU between the poll that finds the stall and the capture:
+// a stack from after the stall must not pass for the stall's
+TEST(HangWatchdog, ReportSaysTheStallEndedBeforeItsStack) {
+    for (const bool ends : {false, true}) {
+        SCOPED_TRACE(ends ? "the main thread beats before the capture" : "the stall is still on");
+        uint64_t now = 0;
+        bool reporting = false;
+        std::vector<HangReport> reports;
+        WatchdogConfig config;
+        config.thresholdMs = 200;
+        config.pollMs = 0;
+        config.clock = [&]() { return now; };
+        // a report reads it right before it captures the stack
+        config.cpuClock = [&]() -> uint64_t {
+            if (reporting && ends) heartbeat();
+            return 0;
+        };
+        config.onReport = [&](const HangReport& report) { reports.push_back(report); };
+        watchdog::start(config);
+        heartbeat();
+        watchdog::poll();
+        now = 300 * kMs;
+        reporting = true;
+        watchdog::poll();
+        reporting = false;
+        watchdog::stop();
+        ASSERT_EQ(reports.size(), 1u);
+        const std::string& text = reports[0].text;
+        EXPECT_EQ(reports[0].stallEnded, ends) << text;
+        EXPECT_EQ(text.find("\nstall_ended: true (") != std::string::npos, ends) << text;
+        EXPECT_NE(text.find("\nstack:\n"), std::string::npos) << text;
+    }
 }
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)

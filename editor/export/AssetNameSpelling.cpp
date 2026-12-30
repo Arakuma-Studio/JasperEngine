@@ -14,9 +14,13 @@
 #include "util/AssetDatabase.h"
 #include "util/EditorScripts.h"
 #include "util/FileUtils.h"
+#include "util/StringUtils.h"
+
+#include <hb.h>
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
 #include <set>
 
 using namespace jasperengine;
@@ -25,9 +29,40 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    std::string foldName(std::string text) {
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-        return text;
+    // The letters of a name whatever form its accents are stored in: a Mac's file dialogs and older disks write
+    // e + U+0301 where a keyboard types U+00E9, and macOS takes either for the other
+    std::u32string decomposedName(const std::string& text) {
+        bool invalid = false;
+        std::u32string out;
+        hb_unicode_funcs_t* const unicode = hb_unicode_funcs_get_default();
+        const std::function<void(hb_codepoint_t)> add = [&](hb_codepoint_t letter) {
+            hb_codepoint_t first = 0, second = 0;
+            if (hb_unicode_decompose(unicode, letter, &first, &second)) {
+                add(first);
+                if (second) add(second);
+                return;
+            }
+            // the marks on one letter in their canonical order
+            const auto order = [&](hb_codepoint_t c) { return hb_unicode_combining_class(unicode, c); };
+            size_t at = out.size();
+            if (order(letter) != HB_UNICODE_COMBINING_CLASS_NOT_REORDERED)
+                while (at > 0 && order(out[at - 1]) > order(letter)) at--;
+            out.insert(at, 1, static_cast<char32_t>(letter));
+        };
+        for (const uint32_t letter : StringUtils::decodeUtf8ToCodepoints(text, invalid)) add(letter);
+        // not text: only itself
+        if (invalid) return std::u32string(text.begin(), text.end());
+        return out;
+    }
+
+    // and whatever their case (Latin, Greek and Cyrillic; an accented letter is its base letter here)
+    std::u32string foldName(const std::string& text) {
+        std::u32string letters = decomposedName(text);
+        for (char32_t& c : letters) {
+            if ((c >= U'A' && c <= U'Z') || (c >= 0x391 && c <= 0x3A9) || (c >= 0x410 && c <= 0x42F)) c += 32;
+            else if (c >= 0x400 && c <= 0x40F) c += 80;
+        }
+        return letters;
     }
 
     // What the open project loads: each spelling is looked at once
@@ -113,6 +148,10 @@ std::string NameSpellingLookup::realName(const std::string& relative) {
 }
 
 std::string assetnames::message(const std::string& named, const std::string& real) {
+    if (decomposedName(named) == decomposedName(real))
+        return named + " looks like the file's name, but its accented letters are stored in another form (a letter and its accent apart). macOS finds "
+               "it anyway; Windows, Linux, Android and the web, or a game with its content in a pack, do not. Rename the file in the Project window, "
+               "typing its name, or copy the file's name into what names it.";
     return named + " is written with the wrong upper or lower case: the file is " + real + ". Windows and macOS find it anyway; a game on "
            "Android, iOS, Linux or the web, or with its content in a pack, does not. Write the name as the file has it.";
 }
@@ -178,13 +217,13 @@ std::vector<assetnames::Named> assetnames::findIn(Project& project, const std::v
         // require(), src=, url(), @import: relative to their document, as the index resolved them
         for (const DepEdge& edge : project.getAssetIndex().fileEdgesOf(info.guid))
             if (!edge.targetPath.empty()) check(info.path, {edge.targetPath});
-        const std::string extension = foldName(FileUtils::pathToUtf8(absolute.extension()));
+        const std::u32string extension = foldName(FileUtils::pathToUtf8(absolute.extension()));
         const bool document = info.type == AssetType::UIDocument;
-        if (info.type == AssetType::Stylesheet || (info.type == AssetType::Data && extension != ".json")) continue;
+        if (info.type == AssetType::Stylesheet || (info.type == AssetType::Data && extension != U".json")) continue;
         std::string text;
         if (!assetio::readFile(absolute, text)) continue;
         if (document) text = TextReferences::inlineLua(text);
-        for (const std::string& literal : TextReferences::scanStringLiterals(text, extension == ".lua" || document))
+        for (const std::string& literal : TextReferences::scanStringLiterals(text, extension == U".lua" || document))
             check(info.path, literalPathCandidates(literal, roots));
     }
     return found;
