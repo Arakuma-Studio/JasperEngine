@@ -394,9 +394,6 @@ namespace {
         return {false, true};
     }
 
-    // the states of the post-processing colour bit (RenderSystem::getPostProcessingTiers) the
-    // scene's variants can be in: its settings' (with what its Post-processing Volumes turn on),
-    // and both when a script changes them
     // The lighting setups a scene can be in: its own content, with any of the build's prefabs
     // spawned in it. A skybox's environment maps light meshes only once they are built, so
     // the setups without them are reachable too (an asynchronous load draws before that).

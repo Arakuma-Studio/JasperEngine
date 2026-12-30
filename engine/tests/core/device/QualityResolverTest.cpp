@@ -337,6 +337,49 @@ TEST_F(QualityResolverTest, ThermalStepsAndRecovery){
     EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.85f);
 }
 
+// What a hot device does is the project's: each state its own scale, frame cap and lower tier, and the wait
+TEST_F(QualityResolverTest, ThermalStepsAreTheProjects){
+    DeviceSettings settings = recommended();
+    settings.thermalSerious = {0, 45, true};
+    settings.thermalCritical = {70, 0, false};
+    settings.recoverySeconds = 5.0f;
+    QualityResolver::setSettings(settings);
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    QualityResolver::setTier(DeviceTier::Medium);
+
+    QualityResolver::setThermalState(ThermalState::Serious);
+    EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.85f) << "0: unchanged";
+    EXPECT_EQ(QualityResolver::targetFrameRate(-1), 45);
+    EXPECT_EQ(QualityResolver::frameRateCap(), 45);
+    EXPECT_FALSE(QualityResolver::ssao(true)) << "Low's cells at Serious";
+    QualityResolver::setThermalState(ThermalState::Critical);
+    EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.85f * 0.7f);
+    EXPECT_EQ(QualityResolver::targetFrameRate(-1), -1) << "0: no cap";
+    EXPECT_EQ(QualityResolver::frameRateCap(), 0);
+    EXPECT_TRUE(QualityResolver::ssao(true));
+
+    QualityResolver::setThermalState(ThermalState::Nominal);
+    EXPECT_NEAR(QualityResolver::getRecoverySeconds(), 5.0, 1e-6);
+    QualityResolver::update(5.0);
+    EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Serious);
+}
+
+TEST_F(QualityResolverTest, ThermalStepsRoundTrip){
+    EXPECT_EQ(DeviceSettings().toJson(), "{}");
+    DeviceSettings settings;
+    settings.thermalSerious.renderScale = 0;
+    settings.thermalCritical = {50, 20, false};
+    settings.recoverySeconds = 12.5f;
+    DeviceSettings read;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), read, error)) << error;
+    EXPECT_EQ(read, settings);
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"thermal_serious": {"render_scale": 5}})", read, error));
+    EXPECT_NE(error.find("render_scale"), std::string::npos) << error;
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"thermal_critical": {"max_frame_rate": -1}})", read, error));
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"recovery_seconds": -1})", read, error));
+}
+
 TEST_F(QualityResolverTest, ThermalResponseFollowsTheGroupsSetting){
     QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
@@ -373,6 +416,29 @@ TEST_F(QualityResolverTest, MemoryPressureDropsTheProjectsMips){
     QualityResolver::addMemoryPressure();
     QualityResolver::resetResponse();
     EXPECT_EQ(QualityResolver::textureQuality(0), 0);
+}
+
+// The mips come back one per Recovery Time without a warning; another warning starts the wait again
+TEST_F(QualityResolverTest, TheMipsComeBackAfterTheRecoveryTime){
+    DeviceSettings settings;
+    settings.lowMemoryMips = 2;
+    settings.recoverySeconds = 10.0f;
+    QualityResolver::setSettings(settings);
+    QualityResolver::addMemoryPressure();
+    QualityResolver::update(9.0);
+    QualityResolver::addMemoryPressure();
+    QualityResolver::update(9.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 2);
+    QualityResolver::addMemoryPressure();
+    QualityResolver::update(9.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 2) << "a warning at the lowest quality starts the wait again too";
+    QualityResolver::update(1.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 1);
+    QualityResolver::update(10.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 0);
+    const uint32_t revision = QualityResolver::getRevision();
+    QualityResolver::update(100.0);
+    EXPECT_EQ(QualityResolver::getRevision(), revision);
 }
 
 // AC6: the platform glue's entry points, from another thread, reach the response and the events

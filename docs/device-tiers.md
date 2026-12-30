@@ -182,12 +182,17 @@ above).
 The state is always known to the game (`Device.thermalState`); by default nothing acts on it. With the
 family's Thermal Response on:
 
-- **Serious**: the render scale (dynamic resolution's maximum) drops by 20%, and the frame rate is
-  capped at 30 when the target is above 30 (or the platform's default).
-- **Critical**: also the shadow and post-processing cells of the tier below (Shadow Quality, Shadow
-  Distance, Shadow LOD Bias, Bloom, SSAO, CORTAO Quality, Volumetrics). On the project's values (no tier), High's.
-- **Recovery**: a state steps down one level after 30 s spent below it; heating up again restarts
-  the wait. Stepping up is immediate.
+| Row | Serious | Critical | |
+|---|---|---|---|
+| Render Scale % | 80 | 80 | per cent of the render scale (dynamic resolution's maximum); 0 leaves it |
+| Max Frame Rate | 30 | 30 | frames per second at most, with vsync too; 0 caps nothing |
+| Lower Tier Effects | off | on | the shadow and post-processing cells of the tier below (Shadow Quality, Shadow Distance, Shadow LOD Bias, Bloom, SSAO, CORTAO Quality, Volumetrics); on the project's values (no tier), High's |
+
+These are the defaults; every value is the project's (`quality.thermal_serious.render_scale`,
+`.max_frame_rate`, `.lower_tier`, and `quality.thermal_critical.*`), one set for all platforms.
+
+**Recovery Time** (`quality.recovery_seconds`, 30 s): a state steps down one level after that long spent
+below it; heating up again restarts the wait. Stepping up is immediate.
 
 The response changes only what is safe to change at runtime (scale, frame cap, shadow and post
 quality), never content. Every change is logged. Lua sees the platform's state as
@@ -206,8 +211,9 @@ its limit. At the next frame the engine:
 
 Textures do not change by default. **Lower Textures on Low Memory** (Project Settings > Quality,
 `quality.low_memory_mips`: Off, Half Size or Quarter Size) lets each warning keep one more mip off
-streamed textures, up to that size, for the rest of the run: they look softer, their memory falls to a
-quarter, and the system is less likely to close the game.
+streamed textures, up to that size: they look softer, their memory falls to a quarter, and the system is
+less likely to close the game. One mip comes back after each Recovery Time without another warning. In
+Play, the Game view's Tier menu has **Send Low Memory Warning**.
 
 ## Upload pacing
 
