@@ -322,7 +322,8 @@ The cache cannot hide a bug:
   flavour) or one that did not come is built as above. The runtime's engine library archive comes with it
   (uploaded with the full release runtime), unpacked into `<dir>/engine-libs`, the editors'
   `JASPER_ENGINE_LIBS_DIR`; with archives the shard also points `JASPER_LINUX_TOOLCHAIN_DIR` at the image's
-  pinned Linux toolchain, which a prebuilt Linux link needs (S102 R8).
+  pinned Linux toolchain, which a prebuilt Linux link needs (S102 R8). A shard that got neither compiled the
+  engine for its games: its seconds stay out of the next night's plan (`mcp_timings.py nightly-shard`).
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
@@ -1428,7 +1429,9 @@ so the times have to be right:
   file's tests without a time of their own share what its seconds leave (a test split since the
   refit keeps the file's total), at least the file's default when some are timed. Then the nightly's
   per-test seconds (the `mcp-timings` cache) for the files it lacks, then its default a test (the
-  suite's mean). The nightly plans by its own seconds alone: its shards build the games a PR's skip.
+  suite's mean). The nightly plans by its own seconds alone: its shards build the games a PR's skip. A
+  shard that compiled the engine records none (above), and `mcp_timings.py nightly-merge` keeps the
+  earlier nights' seconds of the tests it ran.
   An unreadable file is left out, and the report's fallbacks say so.
 - **The refit**: `mcp-timings-refit.yml`, daily and on demand, runs `tools/ci/mcp_timings.py fetch`
   (the `mcp.json` of the newest 20 ci.yml runs of this repository's own branches, and which shards ran on
@@ -1445,7 +1448,9 @@ so the times have to be right:
   queue) beats by more than the added shards cost: 35 s each on Namespace, all it adds from queued to
   finished, and 15 s on free
   `ubuntu-latest` (`hybrid_shard_cost`); the nightly counts 4 min. Once the longest chunk sets the length,
-  more shards save nothing.
+  more shards save nothing, but the nightly still plans enough that the other chunks average an hour a shard
+  (`NIGHTLY_SHARD_SECONDS`): one chunk of 137 min once filled seven shards to 137 min each, and one of them
+  passed its 180 min.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)
   runs as `test_gate_<k>_of_8`.
 

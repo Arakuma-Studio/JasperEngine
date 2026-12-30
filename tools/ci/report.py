@@ -1017,10 +1017,17 @@ def disk_line(path: Path) -> str:
 
 def cancelled_failure(logs: list[Path], repro: str, seconds: int) -> dict:
     """A cancelled job's one failure: how long it ran and the tests it was inside, which a job
-    timeout points at (a hang, or a suite past its budget); never a crash."""
+    timeout points at (a hang, or a suite past its budget); never a crash. An MCP shard prints a file's
+    results as the file ends (tools/mcp/run_tests.py): how many tests had ended,
+    the last file that did and the failed ones."""
     unfinished, excerpt, stem, any_run = [], [], "", False
+    mcp_ended, mcp_file, mcp_failed = 0, "", []
     for path in logs:
         lines = read_lines(path)
+        ended = [m.group(2) for m in map(MCP_RESULT_RE.match, lines) if m]
+        if ended:
+            mcp_ended, mcp_file = mcp_ended + len(ended), ended[-1].split("::")[0]
+            mcp_failed += sorted(mcp_test_owners(lines)[1])
         for run in gtest_runs(lines):
             any_run = True
             if run["outcome"] == "unfinished":
@@ -1030,6 +1037,9 @@ def cancelled_failure(logs: list[Path], repro: str, seconds: int) -> dict:
     when = f"cancelled after {minutes(seconds)}" if seconds else "cancelled"
     where = f"while running: {', '.join(unfinished[:5])}" if unfinished else \
         "between tests" if any_run else "before any test ran"
+    if mcp_ended and not unfinished:
+        where = f"after {mcp_ended} MCP tests, the last file to end {mcp_file}" + \
+            (f"; failed: {', '.join(mcp_failed[:5])}" if mcp_failed else "")
     narrowed = narrow_gtest(repro, stem, ":".join(unfinished[:5])) if unfinished and repro else repro
     return make_failure("infra", f"{when} (a job timeout, or the run was cancelled) {where}", "",
                         relative_text("\n".join(excerpt)), narrowed)

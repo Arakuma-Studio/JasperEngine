@@ -652,7 +652,9 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           GH_TOKEN: ${{ github.token }}
-        run: tools/ci/mcp_shard.sh "$SHARD" build/ci-plan
+        # (JASPER_CI_REPRO is the command; through a log, as in ci.yml: all that the report of a shard stopped on the
+        # way has of its tests)
+        run: tools/ci/logged.sh "mcp-shard-$SHARD" "$JASPER_CI_REPRO"
       - uses: ./.github/actions/report
         if: always()
         with:
@@ -767,7 +769,7 @@ jobs:
           status: ${{ job.status }}
 
   # The shards' union (no planned test lost, none run twice) and their seconds, merged over the last
-  # ones (a shard that died keeps its tests' earlier times): the `mcp-timings` cache
+  # ones (a shard that died, or that compiled the engine itself, keeps its tests' earlier times): the `mcp-timings` cache
   mcp-timings:
     name: MCP timings and the shards' union
     needs: [plan, mcp]
@@ -797,23 +799,18 @@ jobs:
           key: mcp-timings-${{ github.run_id }}
           restore-keys: mcp-timings-
       - name: Merge the test seconds
+        id: merge
         run: |
-          shopt -s nullglob
-          new=(build/mcp-shards/*/mcp-test-seconds.json)
-          [[ ${#new[@]} -gt 0 ]] || { echo "::error::no shard wrote mcp-test-seconds.json"; exit 1; }
-          old=()
-          [[ -f build/ci-inputs/mcp-test-seconds.json ]] && old=(build/ci-inputs/mcp-test-seconds.json)
-          jq -s 'add' ${old[@]+"${old[@]}"} "${new[@]}" > build/mcp-test-seconds.json
-          mkdir -p build/ci-inputs && mv build/mcp-test-seconds.json build/ci-inputs/mcp-test-seconds.json
-          echo "$(jq length build/ci-inputs/mcp-test-seconds.json) tests timed (${#new[@]} shards)"
+          python3 tools/ci/mcp_timings.py nightly-merge --shards build/mcp-shards --previous build/ci-inputs/mcp-test-seconds.json \
+            --out build/ci-inputs/mcp-test-seconds.json --github-output "$GITHUB_OUTPUT"
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.merge.outputs.merged == 'true'
         with:
           path: build/ci-inputs/mcp-test-seconds.json
           key: mcp-timings-${{ github.run_id }}
       # one live entry per prefix (§10.2)
       - name: Delete the older mcp-timings entries
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && steps.merge.outputs.merged == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           KEY: mcp-timings-${{ github.run_id }}

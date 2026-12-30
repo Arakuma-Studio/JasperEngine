@@ -135,6 +135,9 @@ MCP_HOSTED_SHARDS = 20      # up to 20 free GitHub-hosted ubuntu-latest shards a
 # dozen. Simulated with those machines the longest shard is 675 s without a margin, 592 at 1.15, 572 at 1.3, 610 at 1.45
 HOSTED_MACHINE_MARGIN = 1.3
 CHUNK_SECONDS = 300.0       # an independent file's chunks (shard.py plan --chunk-seconds)
+# the nightly's shards end at 180 min (nightly.yml mcp): planned past this on average, there are more of them. The
+# longest chunk alone does not say how many: one of 137 min filled 7 shards up to as long (run 52439718866)
+NIGHTLY_SHARD_SECONDS = 3600.0
 COMMITTED_TIMINGS = "tools/mcp/ci-timings.json"
 MAX_PLANNED_SHARDS = MCP_NAMESPACE_SHARDS + MCP_HOSTED_SHARDS  # 4 Namespace 8x16 + up to 20 free ubuntu-latest = 24
 MAX_SHARDS = 256            # a workflow's matrix limit: full and nightly take as many as they need
@@ -404,10 +407,13 @@ def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Pat
     """The fewest shards that no more shards (up to cap) beat by more than the setup the added ones
     cost (setup_for; without it, SHARD_SETUP_SECONDS each): past that a
     shard costs a runner more than it saves the lane, and once the longest chunk sets the length it
-    saves nothing."""
+    saves nothing. Without shard_spec (the nightly), at least as many as keep the average of the
+    rest under NIGHTLY_SHARD_SECONDS."""
     chunks = shard.make_chunks(tests, times, CHUNK_SECONDS, tests_dir)
     total = sum(c.seconds for c in chunks)
     longest = max((c.seconds for c in chunks), default=0.0)
+    # (the longest chunk takes its time whatever the count)
+    least = min(cap, math.ceil((total - longest) / (workers * NIGHTLY_SHARD_SECONDS))) if shard_spec is None else 1
     spec_fn = shard_spec or (lambda k: f"{k}:{workers}")
     cost_fn = setup_for or (lambda _k: SHARD_SETUP_SECONDS)
     if shard_spec is None:
@@ -436,8 +442,8 @@ def shard_count(shard, tests: list[str], times: dict[str, float], tests_dir: Pat
     for n in range(1, upper + 1):
         if all(estimates[n] - estimates[m] <= sum(cost_fn(k) for k in range(n + 1, m + 1))
                for m in range(n + 1, upper + 1)):
-            return n
-    return upper
+            return max(n, least)
+    return max(upper, least)
 
 
 def readable(root: Path, paths: list[Path]) -> tuple[list[Path], list[str]]:
