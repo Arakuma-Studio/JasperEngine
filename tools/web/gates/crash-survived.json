@@ -1,0 +1,35 @@
+{
+  "description": "The crash-diagnostics build (WEB_PROJECT=crash-diagnostics tools/build.sh web): another script's uncaught error, a refused pointer lock and a failed fetch leave a running game: a console warning for each (engine/platform/emscripten/crash_pre.js), no crash report and no overlay.",
+  "project": "crash-diagnostics",
+  "isolated": true,
+  "init_script": "window.jasperengine = { onCrash: function (report) { window.jasperengineCrashTest = { stack: report.stack.length > 0, logTail: report.logTail.indexOf('[gate] crash diagnostics: cpp init') >= 0, message: report.message, buildHash: report.buildHash, journal: typeof report.journal == 'string' && report.journal.indexOf('gate.ready') >= 0 }; } };",
+  "eval_before_input": "(() => { setTimeout(() => { throw new Error('[gate] ad failed'); }); Promise.reject(new DOMException('[gate] lock refused', 'SecurityError')); Promise.reject(new TypeError('[gate] fetch failed')); return 'thrown'; })()",
+  "eval_before_input_expect": [
+    "thrown"
+  ],
+  "click": 1,
+  "eval": "JSON.stringify({test: window.jasperengineCrashTest || null, overlay: !!document.getElementById('jasperengine-crash')})",
+  "eval_expect": [
+    "\"test\":null",
+    "\"overlay\":false"
+  ],
+  "console": [
+    {
+      "text": "the game goes on: Uncaught Error: [gate] ad failed",
+      "level": "warning"
+    },
+    {
+      "text": "the game goes on: unhandled rejection: [gate] lock refused",
+      "level": "warning"
+    },
+    {
+      "text": "the game goes on: unhandled rejection: [gate] fetch failed",
+      "level": "warning"
+    }
+  ],
+  "allow": [
+    "[gate] ad failed",
+    "[gate] lock refused",
+    "[gate] fetch failed"
+  ]
+}
