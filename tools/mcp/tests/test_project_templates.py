@@ -112,6 +112,9 @@ async def runtime_scene_sweeps(ed: Editor) -> list:
 # scene it starts with and in every scene made in it; an old project (a committed fixture, no
 # physics2DNewScenes) keeps them off in its scenes and in the scenes made in it. Red: main before it
 async def test_new_projects_start_their_scenes_with_both_sweeps(ed: Editor):
+    # the test before leaves its template's project open
+    await ed.call("open_project", path=str(ed.project), unsaved="discard")
+    await open_at(ed, ed.project)
     await check_project(ed, "mcp --create", True)
     ed.check_eq(await runtime_scene_sweeps(ed), [True, True], "mcp --create: a scene a script makes in Play")
     templates = [t["id"] for t in (await ed.call("list_project_templates"))["templates"] if t.get("category") == "Core"]
