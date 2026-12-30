@@ -622,7 +622,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `setMousePosition(x, y)` | static fn | |
 | `callMouseInTouchEvent`, `callTouchInMouseEvent`, `allowEventsOutCanvas`, `ignoreEventsHandledByUI` | rw | input routing flags; `callTouchInMouseEvent` (the mouse is also finger 0) starts at Project Settings > Input > Simulate Touch From Mouse (`input.simulate_touch_from_mouse`) |
 | `isUIEventReceived()` | static fn | |
-| `platform` | ro | `Platform.*` |
+| `platform` | ro | `Platform.*`; in the editor the platform the Game view simulates, else this computer's |
 | `graphicBackend` | ro | `GraphicBackend.*` |
 | `openGL` | ro | bool |
 | `asyncLoading` | rw | |

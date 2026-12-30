@@ -14,6 +14,7 @@
 #include "Input.h"
 #include "input/InputScheme.h"
 #include "device/Device.h"
+#include "device/QualityResolver.h"
 #include "subsystem/GamepadCursor.h"
 #include "subsystem/VoxelSystem.h"
 #include "Screen.h"
@@ -653,6 +654,46 @@ TEST_F(PlatformServicesTest, EngineFrameRateSettersFollowUnity) {
     EXPECT_EQ(system.pacings.back().swapInterval, 0);
     EXPECT_DOUBLE_EQ(system.pacings.back().limiterFps, 30.0);
     EXPECT_EQ(Engine::getFramePacing(), system.pacings.back());
+}
+
+// What the Game view simulates: Play runs no faster than the game does there, on this computer's presenter
+TEST_F(PlatformServicesTest, ASimulatedPlatformLimitsTheFrameRate) {
+    struct Case {
+        const char* name;
+        std::optional<jasperengine::Platform> platform;
+        int frameRate;
+        int target, vsync;
+        double limiter;
+    };
+    using Target = jasperengine::Platform;
+    const std::vector<Case> cases = {
+        {"nothing simulated", std::nullopt, 0, -1, 0, 0.0},
+        {"a phone's 60", Target::Android, 0, -1, 0, 60.0},
+        {"a phone with a target", Target::iOS, 0, 30, 0, 30.0},
+        {"a phone with a target, which a computer with VSync ignores", Target::iOS, 0, 30, 1, 30.0},
+        {"a phone on a display of 60", Target::Android, 0, -1, 1, 0.0},
+        {"the web has the display's", Target::Web, 0, -1, 0, 0.0},
+        {"a rate chosen", std::nullopt, 20, -1, 1, 20.0},
+        {"the rate chosen over the phone's", Target::Android, 30, -1, 0, 30.0},
+        {"the game's own is lower", Target::Android, 60, 15, 0, 15.0},
+    };
+    for (const Case& c : cases) {
+        Engine::setTargetFrameRate(c.target);
+        Engine::setVSyncCount(c.vsync);
+        const FramePacing alone = Engine::getFramePacing();
+        DeviceSimulation simulation;
+        simulation.platform = c.platform;
+        simulation.frameRate = c.frameRate;
+        const uint32_t revision = QualityResolver::getRevision();
+        Device::setSimulation(simulation);
+        if (c.platform || c.frameRate > 0) EXPECT_NE(QualityResolver::getRevision(), revision) << c.name << ": the next frame applies it";
+        Engine::setVSyncCount(c.vsync);
+        EXPECT_DOUBLE_EQ(Engine::getFramePacing().limiterFps, c.limiter) << c.name;
+        EXPECT_EQ(Engine::getFramePacing().swapInterval, alone.swapInterval) << c.name;
+        Device::setSimulation({});
+        Engine::setVSyncCount(c.vsync);
+        EXPECT_EQ(Engine::getFramePacing(), alone) << c.name << ", after it";
+    }
 }
 
 // ---- 5. frame limiter --------------------------------------------------------------------------
@@ -1295,6 +1336,9 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     editor::Platform::setSimulatedLanguage("es_MX");
     EXPECT_EQ(platform.getDeviceModel(), "iPhone14,5");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Handheld);
+    EXPECT_EQ(platform.getOperatingSystem(), "iOS 17.0");
+    EXPECT_EQ(platform.getOperatingSystemVersion(), "17.0");
+    EXPECT_EQ(platform.getSystemMemorySize(), 4096);
     EXPECT_FLOAT_EQ(platform.getScreenDpi(), 460.0f);
     EXPECT_FLOAT_EQ(platform.getUIScale(), 3.0f) << "@3x";
     EXPECT_EQ(platform.getLocale(), "es-MX");
@@ -1333,6 +1377,7 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     editor::Platform::setSimulatedDevice(nullptr, P);
     editor::Platform::setSimulatedLanguage("");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Desktop);
+    EXPECT_NE(platform.getOperatingSystemVersion(), "17.0");
     EXPECT_EQ(platform.getDeviceOrientation(), DeviceOrientation::Unknown);
     // a phone's resolution without a device ("20:9 phone, 400 dpi"): the pixels of one dp
     editor::Platform::setSimulatedDpi(400.0f);

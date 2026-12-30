@@ -20,20 +20,22 @@ namespace {
 
     // iPhones: symmetric landscape insets (both landscapes), no upside-down portrait
     DeviceProfile iphone(const char* id, const char* name, int width, int height, float dpi, float corner,
-                         CutoutShape cutout, Rect cutoutRect, float top, float sideInset, const char* model, const char* gpu){
+                         CutoutShape cutout, Rect cutoutRect, float top, float sideInset, const char* model, const char* gpu,
+                         const char* osVersion, int memoryMiB){
         const EdgeInsets portrait(0, top, 0, 102);
         const EdgeInsets landscape(sideInset, 0, sideInset, 63);
         return DeviceProfile{id, name, "ios", width, height, dpi, 3.0f, corner, cutout, cutoutRect,
-                             portrait, landscape, landscape, portrait, true, false, model, gpu};
+                             portrait, landscape, landscape, portrait, true, false, model, gpu, osVersion, memoryMiB};
     }
 
     // Android phones: the cutout is at the top of portrait, so on the left in Unity's
     // LandscapeLeft (turned counter-clockwise) and at the bottom upside down
     DeviceProfile android(const char* id, const char* name, int width, int height, float dpi, float scale, float corner,
-                          CutoutShape cutout, Rect cutoutRect, float top, const char* model, const char* gpu){
+                          CutoutShape cutout, Rect cutoutRect, float top, const char* model, const char* gpu,
+                          const char* osVersion, int memoryMiB){
         return DeviceProfile{id, name, "android", width, height, dpi, scale, corner, cutout, cutoutRect,
                              EdgeInsets(0, top, 0, 0), EdgeInsets(top, 0, 0, 0), EdgeInsets(0, 0, top, 0),
-                             EdgeInsets(0, 0, 0, top), false, true, model, gpu};
+                             EdgeInsets(0, 0, 0, top), false, true, model, gpu, osVersion, memoryMiB};
     }
 
 }
@@ -42,24 +44,29 @@ const std::vector<DeviceProfile>& editor::deviceProfiles(){
     // Apple HIG layout and device specifications, Android device cutout reports (safe-area spec 6.6)
     static const std::vector<DeviceProfile> profiles = {
         iphone("iphone_15_pro", "iPhone 15 Pro", 1179, 2556, 460.0f, 165.0f, CutoutShape::Island,
-               Rect(400, 33, 378, 111), 177, 177, "iPhone16,1", "Apple A17 Pro GPU"),
+               Rect(400, 33, 378, 111), 177, 177, "iPhone16,1", "Apple A17 Pro GPU", "17.0", 8192),
         iphone("iphone_15_pro_max", "iPhone 15 Pro Max", 1290, 2796, 460.0f, 165.0f, CutoutShape::Island,
-               Rect(456, 33, 378, 111), 177, 177, "iPhone16,2", "Apple A17 Pro GPU"),
+               Rect(456, 33, 378, 111), 177, 177, "iPhone16,2", "Apple A17 Pro GPU", "17.0", 8192),
         iphone("iphone_13", "iPhone 13 / 14", 1170, 2532, 460.0f, 142.0f, CutoutShape::Notch,
-               Rect(342, 0, 486, 99), 141, 141, "iPhone14,5", "Apple A15 GPU"),
+               Rect(342, 0, 486, 99), 141, 141, "iPhone14,5", "Apple A15 GPU", "17.0", 4096),
         iphone("iphone_x", "iPhone X / XS / 11 Pro", 1125, 2436, 458.0f, 120.0f, CutoutShape::Notch,
-               Rect(249, 0, 627, 90), 132, 132, "iPhone10,3", "Apple A11 GPU"),
+               Rect(249, 0, 627, 90), 132, 132, "iPhone10,3", "Apple A11 GPU", "16.7", 3072),
         DeviceProfile{"iphone_se", "iPhone SE (3rd gen)", "ios", 750, 1334, 326.0f, 2.0f, 0.0f, CutoutShape::None,
-                      Rect(0, 0, 0, 0), EdgeInsets(), EdgeInsets(), EdgeInsets(), EdgeInsets(), false, false, "iPhone14,6", "Apple A15 GPU"},
+                      Rect(0, 0, 0, 0), EdgeInsets(), EdgeInsets(), EdgeInsets(), EdgeInsets(), false, false, "iPhone14,6", "Apple A15 GPU", "17.0", 4096},
         DeviceProfile{"ipad_pro_11", "iPad Pro 11\"", "ios", 1668, 2388, 264.0f, 2.0f, 36.0f, CutoutShape::None,
                       Rect(0, 0, 0, 0), EdgeInsets(0, 0, 0, 40), EdgeInsets(0, 0, 0, 40), EdgeInsets(0, 0, 0, 40),
-                      EdgeInsets(0, 0, 0, 40), true, true, "iPad8,1", "Apple A12X GPU"},
+                      EdgeInsets(0, 0, 0, 40), true, true, "iPad8,1", "Apple A12X GPU", "17.0", 4096},
         android("pixel_8", "Google Pixel 8", 1080, 2400, 428.0f, 2.625f, 100.0f, CutoutShape::PunchHole,
-                Rect(498, 44, 84, 84), 128, "Google Pixel 8", "Mali-G715"),
+                Rect(498, 44, 84, 84), 128, "Google Pixel 8", "Mali-G715", "14", 8192),
         android("pixel_3_xl", "Google Pixel 3 XL", 1440, 2960, 523.0f, 3.5f, 90.0f, CutoutShape::Notch,
-                Rect(440, 0, 560, 171), 171, "Google Pixel 3 XL", "Adreno (TM) 630"),
+                Rect(440, 0, 560, 171), 171, "Google Pixel 3 XL", "Adreno (TM) 630", "12", 4096),
         android("galaxy_s23", "Samsung Galaxy S23", 1080, 2340, 425.0f, 2.8125f, 90.0f, CutoutShape::PunchHole,
-                Rect(500, 34, 80, 80), 110, "samsung SM-S911B", "Adreno (TM) 740"),
+                Rect(500, 34, 80, 80), 110, "samsung SM-S911B", "Adreno (TM) 740", "14", 8192),
+        // a middle and a weak phone: what the project's Device Tiers give those
+        android("galaxy_a54", "Samsung Galaxy A54", 1080, 2340, 403.0f, 2.8125f, 90.0f, CutoutShape::PunchHole,
+                Rect(498, 36, 84, 84), 112, "samsung SM-A546B", "Mali-G68", "14", 6144),
+        android("pixel_3a", "Google Pixel 3a", 1080, 2220, 441.0f, 2.75f, 60.0f, CutoutShape::None,
+                Rect(0, 0, 0, 0), 0, "Google Pixel 3a", "Adreno (TM) 615", "12", 4096),
     };
     return profiles;
 }
@@ -78,7 +85,7 @@ namespace {
         return DeviceProfile{"custom", "Custom", "android", width, height, dpi, 1.0f, corner, CutoutShape::None,
                              Rect(0, 0, 0, 0), portrait, editor::rotateInsets(portrait, ScreenOrientation::LandscapeLeft),
                              editor::rotateInsets(portrait, ScreenOrientation::LandscapeRight),
-                             editor::rotateInsets(portrait, ScreenOrientation::PortraitUpsideDown), false, true, "Custom", ""};
+                             editor::rotateInsets(portrait, ScreenOrientation::PortraitUpsideDown), false, true, "Custom", "", "", 0};
     }
 
     DeviceProfile& customProfileStorage(){
@@ -120,6 +127,7 @@ static DeviceSimulation resolveGameViewSimulation(const GameViewSettings& settin
     }
     if (settings.deviceThermal >= 0)
         simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
+    simulation.frameRate = std::max(0, settings.deviceFrameRate);
     return simulation;
 }
 

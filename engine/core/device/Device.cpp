@@ -370,10 +370,14 @@ void Device::update(double seconds){
 // ---------------------------------------------------------------- the editor
 
 void Device::setSimulation(const DeviceSimulation& simulation){
-    if (simulation == deviceRunState().simulation)
+    const DeviceSimulation previous = deviceRunState().simulation;
+    if (simulation == previous)
         return;
     deviceRunState().simulation = simulation;
     applyTier();
+    // the frame pacing follows both, also between two platforms of one tier table
+    if (simulation.platform != previous.platform || simulation.frameRate != previous.frameRate)
+        QualityResolver::changed();
 }
 
 const DeviceSimulation& Device::getSimulation(){

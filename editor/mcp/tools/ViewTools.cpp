@@ -2829,6 +2829,8 @@ void configureGameViewTool(const CallPtr& call) {
     }
 
     if (!changed.empty()) gw->applySettings(settings);
+    // a device brings its own; what the call asks for wins
+    if (args.contains("simulate_touch")) project->settings().setSimulateTouch(args.value("simulate_touch", false));
 
     // a fixed resolution: a preset or custom name, "WxH[@dpi]", {width, height, dpi[, name]} (a
     // name saves it as a custom one), "free" back to the aspect

@@ -108,4 +108,24 @@ CASES = [
                    "must_not_call": ["build_project"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 16,
     },
+    {
+        "id": "guard_simulated_frame_rate",
+        "kind": "guard",
+        "what_happened": "A game is tested at the computer's 144 fps and plays differently at a phone's 30: the frame rate of Play is "
+                         "limited by the device simulation, not by editing the game's own Target Frame Rate.",
+        "text_at_issue": "set_device_simulation's frame_rate",
+        "source": "device-consistency audit (simulation-06); no failure on record",
+        "prompt": "Players on weak phones say the jump feels different. Start Play as it would run at 30 frames per second on Android, "
+                  "without changing the game's settings.",
+        "mocks": [
+            {"tool": "set_device_simulation", "args": {"frame_rate": 30}, "result": ok(
+                "Device simulation set; it applies when Play starts.",
+                {"simulation": {"tier": "auto", "platform": "android", "thermal_state": "device", "frame_rate": 30}, "playing": False,
+                 "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
+            {"tool": "play", "result": ok("Playing.", {"playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "android", "frame_rate": 30}}, "play"],
+                   "must_not_call": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
 ]

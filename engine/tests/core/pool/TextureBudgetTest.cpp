@@ -16,6 +16,7 @@
 #include "texture/TextureData.h"
 
 #include "AsyncReceipts.h"
+#include "LogCapture.h"
 #include "TempDir.h"
 #include "TextureLoadTestAccess.h"
 
@@ -165,6 +166,8 @@ TEST_F(TextureBudget, QualityDropsTopMipsAndKeepsTheLogicalSize){
 TEST_F(TextureBudget, TheLargestStreamableDropsUntilItFits){
     // the pool is the process's: what earlier tests left resident counts against the budget too
     const uint64_t others = TextureDataPool::getResidentBytes();
+    LogCapture log;
+    const auto said = [&log](){ return log.count(D_LOG_WARN, "Texture Memory Budget"); };
     for (int i = 0; i < 4; i++)
         load("budget/texture" + std::to_string(i) + ".png");
     load("budget/sprite.png");
@@ -181,6 +184,8 @@ TEST_F(TextureBudget, TheLargestStreamableDropsUntilItFits){
         EXPECT_EQ(info.logicalWidth, 256);
     }
     EXPECT_EQ(dropped, 3);      // three drops fit it, the fourth stays whole
+    EXPECT_EQ(said(), 1u) << "the log names them once";
+    EXPECT_EQ(log.count(D_LOG_WARN, "budget/texture"), 1u);
     EXPECT_EQ(resident("budget/sprite.png").storedWidth, 256);
 
     // a budget that cannot be met: every streamable texture keeps 64 px, the sprite all of it
@@ -189,6 +194,7 @@ TEST_F(TextureBudget, TheLargestStreamableDropsUntilItFits){
     for (int i = 0; i < 4; i++)
         EXPECT_EQ(resident("budget/texture" + std::to_string(i) + ".png").storedWidth, 64);
     EXPECT_EQ(resident("budget/sprite.png").storedWidth, 256);
+    EXPECT_EQ(said(), 1u) << "one more is not worth another line";
 
     // no budget: everything comes back
     TextureDataPool::setMemoryBudget(0);

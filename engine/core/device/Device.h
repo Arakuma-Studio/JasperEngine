@@ -49,7 +49,11 @@ namespace jasperengine {
         // whose quality defaults and device tier table apply (Device::getQualityPlatform)
         std::optional<Platform> platform;
         std::optional<ThermalState> thermal;
-        bool operator==(const DeviceSimulation& other) const{ return tier == other.tier && platform == other.platform && thermal == other.thermal; }
+        // frames per second at most (0: what the platform gives, Engine::applyFramePacing)
+        int frameRate = 0;
+        bool operator==(const DeviceSimulation& other) const{
+            return tier == other.tier && platform == other.platform && thermal == other.thermal && frameRate == other.frameRate;
+        }
         bool operator!=(const DeviceSimulation& other) const{ return !(*this == other); }
     };
 

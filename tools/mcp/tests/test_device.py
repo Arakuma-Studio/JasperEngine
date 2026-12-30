@@ -246,7 +246,7 @@ async def test_device_simulation_in_play(ed: Editor):
 
     out = await ed.call("set_device_simulation", tier="low", platform="mobile")
     ed.check_eq(out["playing"], False)
-    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device"}, "mobile: Android without a simulated phone")
+    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device", "frame_rate": 0}, "mobile: Android without a simulated phone")
     info = await ed.call("get_device_info")
     ed.check_eq(info["tier_applied"], False, "a simulation applies in Play only")
 
@@ -396,6 +396,8 @@ async def test_simulated_platform_quality(ed: Editor):
         ed.check_eq((await ed.call("get_device_info"))["tier_applied"], False, "a platform alone applies no tier")
         out = await ed.call("set_device_simulation", platform="android")
         ed.check_eq((out["quality_platform"], out["platform"]), ("android", "mobile"))
+        lua = await ed.call("eval_lua", code="return Engine.platform == Platform.Android")
+        ed.check_eq(lua["values"], [True], "a script takes its phone branch")
         ed.check_eq(await shadow_tier(), "low", "Android's own shadow tier")
         await ed.call("configure_game_view", device="iphone_13")
         out = await ed.call("set_device_simulation", platform="auto")

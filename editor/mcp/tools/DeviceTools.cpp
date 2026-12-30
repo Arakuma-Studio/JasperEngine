@@ -48,6 +48,7 @@ Json deviceSimulationJson(const GameViewSettings& settings){
         {"tier", settings.deviceTier >= 0 ? Json(DeviceNames::tier((DeviceTier)settings.deviceTier)) : Json("auto")},
         {"platform", settings.devicePlatform >= 0 ? Json(DeviceNames::platform((jasperengine::Platform)settings.devicePlatform)) : Json("auto")},
         {"thermal_state", settings.deviceThermal >= 0 ? Json(DeviceNames::thermal((ThermalState)settings.deviceThermal)) : Json("device")},
+        {"frame_rate", settings.deviceFrameRate},
     };
 }
 
@@ -230,6 +231,11 @@ void setDeviceSimulationTool(const CallPtr& call){
         else if (DeviceNames::thermalFromName(name.c_str(), state)) settings.deviceThermal = (int)state;
         else { call->fail("thermal_state must be device, nominal, fair, serious or critical."); return; }
     }
+    if (args.contains("frame_rate")){
+        const Json& rate = args["frame_rate"];
+        if (!rate.is_number_integer() || rate.get<long long>() < 0 || rate.get<long long>() > 1000){ call->fail("frame_rate must be 0 (auto: the platform's) to 1000."); return; }
+        settings.deviceFrameRate = rate.get<int>();
+    }
     game->applySettings(settings);
 
     const bool playing = ctx.project() && ctx.project()->isAnyScenePlaying();
@@ -279,6 +285,7 @@ void registerDeviceTools(McpRegistry& registry){
             {"tier", stringEnum("", {"auto", "low", "medium", "high", "ultra"})},
             {"platform", stringEnum("", {"auto", "windows", "macos", "linux", "android", "ios", "web", "desktop", "mobile"})},
             {"thermal_state", stringEnum("", {"device", "nominal", "fair", "serious", "critical"})},
+            {"frame_rate", integer("Play's fps at most; 0: the platform's")},
         });
         tool.annotations.idempotent = true;
         tool.activity = ToolActivity::Control;

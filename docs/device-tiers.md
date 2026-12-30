@@ -226,6 +226,13 @@ Ratio, which is what a tier's Render Scale then multiplies. The Stats
 overlay shows the tier in effect, the platform and the thermal state. Play's end
 ends the simulation; the toolbar keeps its choice for the next Play.
 
+**Frame Rate** in the same menu limits Play to a rate; Auto is the platform's: a phone runs at 60, or at the
+game's Target Frame Rate. It limits only: Play is never faster than this computer and its display.
+
+Scripts see the simulated platform too: `Engine.platform` in Lua is the simulated one (C++ scripts read
+`Device::getQualityPlatform()`; `Engine::getPlatform()` is always the machine's), and with a phone chosen in
+the **Device** menu the operating system, the memory and the model are the phone's and Simulate Touch turns on.
+
 Beside the menu, a label says what that changes: `Full quality` with nothing simulated, or for example
 `As Android: 14 differences`. It opens **Window > General > Device Preview**.
 

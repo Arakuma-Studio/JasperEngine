@@ -3923,7 +3923,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("mouseCursor", &Engine::getMouseCursor, &Engine::setMouseCursor)
         .addStaticProperty("mouseMode", &Engine::getMouseMode, &Engine::setMouseMode)
         .addStaticFunction("setMousePosition", &Engine::setMousePosition)
-        .addStaticProperty("platform", &Engine::getPlatform)
+        // the one the Game view simulates in Play, else the running one: a script's phone branch runs in the editor
+        .addStaticProperty("platform", &Device::getQualityPlatform)
         .addStaticProperty("graphicBackend", &Engine::getGraphicBackend)
         .addStaticProperty("openGL", &Engine::isOpenGL)
         .addStaticProperty("framerate", &Engine::getFramerate)

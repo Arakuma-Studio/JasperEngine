@@ -335,7 +335,7 @@ namespace {
              [](const DeviceRowContext&) { return std::string("title_art.cache_budget_mib"); }, ""},
             // ---- speed
             {"frame_rate", "Frame Rate Limit", "Scripts that move things without Time.deltaTime run at another speed", Kind::Speed, frameRateText,
-             [](const DeviceRowContext&) { return std::string("player.target_frame_rate"); }, "Play runs at this computer's rate"},
+             [](const DeviceRowContext&) { return std::string("player.target_frame_rate"); }, ""},
             {"upload_budget", "Loading per Frame", "New textures and meshes take more frames to appear", Kind::Speed,
              [](const DeviceRowContext&) { return deviceMiB(QualityResolver::uploadBudgetBytes()); },
              [](const DeviceRowContext& c) { return groupKey("graphics.upload_budget_mb.", c); }, ""},
