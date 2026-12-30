@@ -625,6 +625,8 @@ namespace jasperengine::editor {
         std::string windowsSigningBlocker() const;
         bool signWindowsBuild(const fs::path& root);
         bool finalizeMacOS();
+        // W-APPLE-IDENTIFIER: the other build method makes another app; -PLACEHOLDER: no identifier was chosen
+        void warnAppleIdentifier(BuildPlatform platform, bool prebuilt);
         bool finalizeWeb();
         bool finalizeAndroid();
         bool finalizeIOS();
@@ -675,6 +677,13 @@ namespace jasperengine::editor {
         std::string applicationId() const;
     public:
         static std::string applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName);
+        // The bundle identifier of an iOS or macOS game by how it is built: a prebuilt player, or Xcode from a source export
+        struct AppleIdentifiers {
+            std::string prebuilt;
+            std::string source;
+            bool placeholder = false;     // nobody chose one: `source` is ApplicationSettings' default
+        };
+        static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
         // System::getUserDataPath; the web's storage prefix): the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
@@ -820,6 +829,11 @@ namespace jasperengine::editor {
         // S98 REQ-9, REQ-12: the plan on the main thread, then the FBX files it ships imported
         // (their linked textures ship with them); fails naming an FBX that cannot be imported
         bool planAssetStripping();
+        // A Terrain World whose tiles the target's runtime refuses fails the export when a shipped scene
+        // or prefab uses it; one nothing uses, or a source export's, is warned about
+        bool checkTerrainWorldTileSize(const fs::path& folder, const std::string& assetsRelative);
+        // whether a cooked scene or prefab of this build names an asset
+        bool cookedContentNames(const std::string& assetsRelative) const;
         // W-ASSET-NAME-SPELLING: what the cooked scenes, scripts and documents name in the wrong letter case
         void warnAssetNameSpelling();
         // whether the plan leaves a project-relative file out (recorded once, with its bytes)

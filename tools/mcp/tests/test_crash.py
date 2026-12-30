@@ -617,9 +617,10 @@ async def test_crash_reports_folder_group(ed: Editor):
     ed.check(not slow, f"get_crash_reports group answered in {elapsed:.3f} s")
 
 
-async def test_a_click_under_the_hang_notification_reaches_its_window():
-    """After a stall the editor shows "The editor was not responding ..." over its bottom right corner for 8 s: a test's
-    click on a control there waits for the control to be uncovered (ui_input.Ui.uncovered)."""
+async def test_a_click_on_the_hang_notification_closes_it():
+    """After a stall the editor shows "The editor was not responding ..." over its bottom right corner for 8 s. A click on
+    its text closes it and goes no further; the next one reaches the window under it. A test's click does not take the
+    first one's place: it waits until its point is uncovered (ui_input.Ui.uncovered)."""
     async with Editor(create=True, name="Hang Notice CI", extra_args=["--allow-debug-crash"], xvfb="harness") as ed:
         ui = ui_input.for_editor(ed)
         await ed.call("set_hang_watchdog", threshold_ms=1000)
@@ -639,9 +640,15 @@ async def test_a_click_under_the_hang_notification_reaches_its_window():
         y = notice["y"] + notice["height"] / 2
         ed.check(x < min(notice["x"] + notice["width"], inspector["x"] + inspector["width"]) and
                  inspector["y"] < y < inspector["y"] + inspector["height"], f"it covers a part of the Inspector: {notice}, {inspector}")
-        await ui.click(ui.at([x, y]))
-        focused = (await ed.call("editor_status"))["windows"]["focused"]
-        ed.check_eq(focused, "Inspector", "the click reached the Inspector")
+        point = ui.at([x, y])
+        await ui.move(point)
+        ed.check(await ui.covered(point), "a test's click waits while the notification covers its point")
+        ui.xdo("click", "1")
+        await ui.frames(4)
+        ed.check(not await ui.covered(point), "a click on the notification's text closes it")
+        ed.check_eq((await ed.call("editor_status"))["windows"]["focused"], "Hierarchy", "that click did not reach the Inspector")
+        await ui.click(point)
+        ed.check_eq((await ed.call("editor_status"))["windows"]["focused"], "Inspector", "the next one did")
 
 
 async def test_crash_reports_window():

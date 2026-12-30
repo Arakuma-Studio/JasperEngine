@@ -8808,6 +8808,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         resetConfigs();
         // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
         facade().settings().setFoliageQuality(ProjectSettings::newProjectFoliageQuality);
+        // its prebuilt iOS and macOS games take Player's identifier; one without the key keeps the one it shipped with
+        facade().settings().getApplicationSettings().identifierOnApple = true;
         // and keeps its scenes' script property values when a default changes (old files follow)
         changedPropertyDefaults = ProjectSettings::newProjectChangedPropertyDefaults;
         // Clear the last project path in settings when creating a new temp project (a

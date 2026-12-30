@@ -330,6 +330,14 @@ namespace je_hang {
                 s.captureTimeouts = 0;
             }
         }
+        // A beat since the poll that found the stall, the capture included (this thread runs at a low
+        // priority: the stall can end while it waits for the CPU). The stack may then blame what ran next.
+        out.stallEnded = s.beats.load(std::memory_order_relaxed) != s.seenBeats;
+        if (out.stallEnded) {
+            text += std::string("stall_ended: true (") + (stackBytes > 0
+                ? "the main thread responded again before the stack was complete: it may be from after the stall"
+                : "the main thread responded again while this report was written") + ")\n";
+        }
         if (stackBytes > 0) {
             text += "stack:\n";
             text.append(stack, stackBytes);
