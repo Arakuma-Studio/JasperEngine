@@ -171,20 +171,20 @@ void jasperengine::terraincore::predictorEncode16(std::span<const uint8_t> sampl
 bool jasperengine::terraincore::predictorDecode16(std::span<const uint8_t> filtered, int width, int height, std::vector<uint8_t>& out) {
     const size_t count = static_cast<size_t>(width) * height;
     if (filtered.size() != count * 2) return false;
-    out.assign(count * 2, 0);
-    auto at = [&](int x, int y) -> uint32_t {
-        if (x < 0 || y < 0) return 0;
-        const size_t i = (static_cast<size_t>(y) * width + x) * 2;
-        return static_cast<uint32_t>(out[i]) | (static_cast<uint32_t>(out[i + 1]) << 8);
-    };
+    out.resize(count * 2);
+    // value - up is the row's running sum of residuals (value = left + up - upleft + residual)
+    const uint8_t* low = filtered.data();
+    const uint8_t* high = low + count;
+    const size_t row = static_cast<size_t>(width) * 2;
+    uint8_t* at = out.data();
     for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-            const size_t i = static_cast<size_t>(y) * width + x;
-            const uint32_t residual = static_cast<uint32_t>(filtered[i]) | (static_cast<uint32_t>(filtered[count + i]) << 8);
-            const uint32_t predicted = (at(x - 1, y) + at(x, y - 1) - at(x - 1, y - 1)) & 0xFFFF;
-            const uint32_t value = (predicted + residual) & 0xFFFF;
-            out[i * 2] = static_cast<uint8_t>(value & 0xFF);
-            out[i * 2 + 1] = static_cast<uint8_t>(value >> 8);
+        uint32_t sum = 0;
+        for (int x = 0; x < width; x++, at += 2) {
+            sum += static_cast<uint32_t>(*low++) | (static_cast<uint32_t>(*high++) << 8);
+            const uint32_t up = y == 0 ? 0 : static_cast<uint32_t>(*(at - row)) | (static_cast<uint32_t>(*(at - row + 1)) << 8);
+            const uint32_t value = up + sum;
+            at[0] = static_cast<uint8_t>(value & 0xFF);
+            at[1] = static_cast<uint8_t>((value >> 8) & 0xFF);
         }
     }
     return true;
@@ -355,24 +355,37 @@ TileError jasperengine::terraincore::decodeTileSection(std::span<const uint8_t> 
     return TileError::None;
 }
 
-TileError jasperengine::terraincore::decodeTile(std::span<const uint8_t> file, const TileCodec& codec, WorldTile& data, std::span<const uint32_t> only) {
-    TileHeader header;
-    const TileError parsed = parseTileHeader(file, header);
-    if (parsed != TileError::None) return parsed;
-    data = WorldTile();
-    data.coord = TileCoord(header.tileX, header.tileZ);
-    data.tileQuads = header.tileQuads;
-    data.spacing = header.spacing;
-    data.flags = header.flags;
-    for (size_t i = 0; i < header.sections.size(); i++) {
-        if (!only.empty() && std::find(only.begin(), only.end(), header.sections[i].id) == only.end()) continue;
-        const TileError error = decodeTileSection(file, header, i, codec, data);
-        if (error != TileError::None) return error;
+TileError jasperengine::terraincore::TileDecoder::step(std::span<const uint32_t> only) {
+    if (finished) return TileError::None;
+    if (!started) {
+        started = true;
+        const TileError parsed = parseTileHeader(file, header);
+        if (parsed != TileError::None) return parsed;
+        data = WorldTile();
+        data.coord = TileCoord(header.tileX, header.tileZ);
+        data.tileQuads = header.tileQuads;
+        data.spacing = header.spacing;
+        data.flags = header.flags;
     }
+    while (next < header.sections.size()) {
+        const size_t section = next++;
+        if (!only.empty() && std::find(only.begin(), only.end(), header.sections[section].id) == only.end()) continue;
+        return decodeTileSection(file, header, section, codec, data);
+    }
+    finished = true;
     // the samples are the tile; without them it is not one
     if (only.empty() && data.height.empty()) return TileError::BadSection;
     if (header.version < TILE_FORMAT_VERSION && !migrateTile(data, header.version, TILE_FORMAT_VERSION, tileMigrations(), nullptr)) {
         return TileError::Migration;
+    }
+    return TileError::None;
+}
+
+TileError jasperengine::terraincore::decodeTile(std::span<const uint8_t> file, const TileCodec& codec, WorldTile& data, std::span<const uint32_t> only) {
+    TileDecoder decoder(file, codec, data);
+    while (!decoder.done()) {
+        const TileError error = decoder.step(only);
+        if (error != TileError::None) return error;
     }
     return TileError::None;
 }
