@@ -163,7 +163,7 @@ macOS or Linux game keeps `data://`: `SaveGame` slots, `UserSettings.xml`, the l
 - **User Folder is one way.** A build that later stops using it shows players their old saves again, those from
   before the copy; what they saved since stays in the user data folder.
 - The first compiled desktop build of a project that has not chosen notes that in `project.yaml`
-  (`saveGame.compiledGameBuilt`), with the folder's name when that is stored too, and once only. A later prebuilt
+  (`compiledGameBuilt`), with the folder's name when that is stored too, and once only. A later prebuilt
   build's warning then says whose saves it hides. When the file cannot be written, the build goes on.
 - **Steam Auto-Cloud** needs the same folder: the root *WinAppDataRoaming*, *MacAppSupport* or *LinuxXdgDataHome*
   with the folder's name. Change it in the same update as Save Location, and keep the old path in Auto-Cloud too,
@@ -171,11 +171,11 @@ macOS or Linux game keeps `data://`: `SaveGame` slots, `UserSettings.xml`, the l
 
 ### The name of a desktop game's folder
 
-The first desktop build stores the folder's name in `project.yaml` (`saveGame.folderId`), and every later build
+The first desktop build stores the folder's name in `project.yaml` (`saveFolder`), and every later build
 uses it: a new Application Identifier, bundle identifier, Product Name or project name never moves the players'
-saves. Commit the file. The stored name is the one builds had until then, the Application
-Identifier, else the project's name (other characters than letters, digits, `.` and `-` as `_XX`), so a
-released game keeps its folder.
+saves. Commit the file. An older editor that saves the project keeps the name. The stored name is the one builds
+had until then, the Application Identifier, else the project's name (other characters than letters, digits, `.`
+and `-` as `_XX`), so a released game keeps its folder.
 
 - **Project Settings > Player > Saved Data > Save Folder** (`player.saved_data.save_folder`) shows and changes
   it. After a release a change leaves the players' saves in the old folder.

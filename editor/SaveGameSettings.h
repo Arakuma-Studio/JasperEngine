@@ -55,7 +55,7 @@ namespace jasperengine::editor {
         return "player.saved_data." + std::string(field == "location" ? "save_location" : field == "backups" ? "backups_kept" : "max_slot_size_mib");
     }
 
-    // project.yaml `saveGame.folderId` (ProjectSettings::getSaveFolderId): one folder name, which a hand edit may have broken
+    // project.yaml `saveFolder` (ProjectSettings::getSaveFolderId): one folder name, which a hand edit may have broken
     inline bool isSaveFolderId(const std::string& id) {
         return id.find_first_not_of('.') != std::string::npos && std::all_of(id.begin(), id.end(), [](char c) {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_';

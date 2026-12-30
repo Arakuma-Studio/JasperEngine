@@ -23,7 +23,8 @@ namespace {
     constexpr EnumDesc kSaveLocationEnum{"SaveLocation", std::span<const EnumItem>(kSaveLocationItems), static_cast<int>(SaveLocation::NotChosen)};
 
     constexpr FieldDesc kSaveGameFields[] = {
-        JE_FIELD(SaveGameSettings, location, .enumDesc = &kSaveLocationEnum, .flags = OmitIfDefault, .label = "Save Location",
+        // project.yaml has it at its root (Stream::encodeProject)
+        JE_FIELD(SaveGameSettings, location, .enumDesc = &kSaveLocationEnum, .flags = NoSave, .label = "Save Location",
                  .tooltip = "Where Windows, macOS and Linux games keep SaveGame, UserSettings and data:// files. User Folder: each "
                             "player's own data folder (Save Folder), whichever the build method. Not Chosen: the folder a prebuilt "
                             "game is started in, the user folder for a compiled one. For a game players have, User Folder copies "

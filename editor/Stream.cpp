@@ -3695,10 +3695,14 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
         // Player > Saved Data: the values away from their defaults, by its reflection table
         YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
-        if (!project->settings().getSaveFolderId().empty()) saveGameNode["folderId"] = project->settings().getSaveFolderId();
-        if (project->settings().isSaveFolderFromName()) saveGameNode["folderIdFromName"] = true;
-        if (project->settings().isCompiledGameBuilt()) saveGameNode["compiledGameBuilt"] = true;
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
+        // keys of their own at the root, not in saveGame: an editor from before them keeps the root keys it does not
+        // know when it saves (DocumentFiles::overlayUnknownRootKeys), and without the folder's name a renamed game
+        // would lose its players' saves, without the location show the old ones
+        if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
+        if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
+        if (project->settings().getSaveGameSettings().location == SaveLocation::UserFolder) root["saveLocation"] = "user_folder";
+        if (project->settings().isCompiledGameBuilt()) root["compiledGameBuilt"] = true;
     }
 
     {
@@ -5007,27 +5011,23 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     {
         SaveGameSettings saveGame;
-        std::string saveFolderId;
-        bool saveFolderFromName = false;
-        bool compiledGameBuilt = false;
         if (node["saveGame"] && node["saveGame"].IsMap()){
             reflect::DecodeContext ctx;
             ctx.component = "saveGame";
             reflect::decode(reflect::saveGameSettingsStruct(), node["saveGame"], &saveGame, ctx);
             saveGame.clamp();
-            if (node["saveGame"]["folderId"]) saveFolderId = node["saveGame"]["folderId"].as<std::string>("");
-            if (node["saveGame"]["folderIdFromName"]) saveFolderFromName = node["saveGame"]["folderIdFromName"].as<bool>(false);
-            if (node["saveGame"]["compiledGameBuilt"]) compiledGameBuilt = node["saveGame"]["compiledGameBuilt"].as<bool>(false);
-            if (!saveFolderId.empty() && !isSaveFolderId(saveFolderId)) {
-                Out::warning("project.yaml: saveGame.folderId \"%s\" is no folder name (letters, digits, . - _): the next desktop build stores one",
-                             saveFolderId.c_str());
-                saveFolderId.clear();
-            }
         }
+        if (node["saveLocation"] && node["saveLocation"].as<std::string>("") == "user_folder") saveGame.location = SaveLocation::UserFolder;
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
-        project->settings().setSaveFolderId(saveFolderId, saveFolderFromName);
-        project->settings().setCompiledGameBuilt(compiledGameBuilt);
+        std::string saveFolder = node["saveFolder"] ? node["saveFolder"].as<std::string>("") : std::string();
+        if (!saveFolder.empty() && !isSaveFolderId(saveFolder)) {
+            Out::warning("project.yaml: saveFolder \"%s\" is no folder name (letters, digits, . - _) and is not used: set Project Settings > Player > "
+                         "Saved Data > Save Folder", saveFolder.c_str());
+            saveFolder.clear();
+        }
+        project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
+        project->settings().setCompiledGameBuilt(node["compiledGameBuilt"] && node["compiledGameBuilt"].as<bool>(false));
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

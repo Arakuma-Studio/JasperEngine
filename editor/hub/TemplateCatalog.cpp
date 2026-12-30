@@ -40,16 +40,12 @@ namespace {
     }
 
     // A project made from a template is another game: the folder the template's game keeps its players' saves
-    // in (project.yaml saveGame.folderId) is not its own
+    // in (project.yaml saveFolder) is not its own
     std::string withoutSaveFolder(const std::string& project) {
         std::stringstream in(project);
         std::string out, line;
-        bool saveGame = false;
         while (std::getline(in, line)) {
-            if (!line.empty() && line[0] != ' ' && line[0] != '#') saveGame = line.rfind("saveGame:", 0) == 0;
-            const size_t text = line.find_first_not_of(' ');
-            if (saveGame && text != std::string::npos && (line.compare(text, 9, "folderId:") == 0 || line.compare(text, 17, "folderIdFromName:") == 0 ||
-                                                          line.compare(text, 18, "compiledGameBuilt:") == 0)) continue;
+            if (line.rfind("saveFolder:", 0) == 0 || line.rfind("saveFolderFromName:", 0) == 0 || line.rfind("compiledGameBuilt:", 0) == 0) continue;
             out += line + (in.eof() ? "" : "\n");
         }
         return out;
