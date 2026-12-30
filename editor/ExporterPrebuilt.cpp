@@ -225,12 +225,23 @@ std::string editor::Exporter::applicationIdOf(const Project& project, BuildPlatf
         const std::string id = project.settings().getApplicationIdentifier(project.settings().getAndroidProjectSettings().packageName);
         return id.empty() ? "com.jasperengine." + appName : id;
     }
-    if (platform == BuildPlatform::IOS) {
-        const IOSProjectSettings& ios = project.settings().getIOSProjectSettings();
-        return ios.bundleIdentifier.empty() ? "com.jasperengine." + appName : ios.bundleIdentifier;
-    }
+    if (platform == BuildPlatform::IOS) return appleIdentifiersOf(project, platform, appName).prebuilt;
     return "";
 }
+
+Exporter::AppleIdentifiers editor::Exporter::appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName) {
+    const ProjectSettings& settings = project.settings();
+    const std::string own = platform == BuildPlatform::IOS ? settings.getIOSProjectSettings().bundleIdentifier : settings.getMacOSProjectSettings().bundleIdentifier;
+    AppleIdentifiers ids;
+    ids.source = settings.getApplicationIdentifier(own);
+    ids.placeholder = ids.source == ApplicationSettings{}.identifier;
+    const bool shared = settings.getApplicationSettings().identifierOnApple && !ids.placeholder;
+    (void)shared;
+    ids.prebuilt = !own.empty() ? ids.source : "com.jasperengine." + appName;
+    return ids;
+}
+
+void editor::Exporter::warnAppleIdentifier(BuildPlatform, bool) {}
 
 std::string editor::Exporter::applicationId() const {
     return applicationIdOf(*settings, config.platform, getAppName());
@@ -1324,7 +1335,8 @@ bool editor::Exporter::finalizeMacOS() {
     const MacOSProjectSettings& mac = settings->settings().getMacOSProjectSettings();
     macBundle.bundleName = settings->settings().getApplicationName(mac.applicationName);
     macBundle.executable = app;
-    macBundle.bundleIdentifier = mac.bundleIdentifier.empty() ? "com.jasperengine." + app : mac.bundleIdentifier;
+    macBundle.bundleIdentifier = appleIdentifiersOf(*settings, BuildPlatform::MacOS, app).prebuilt;
+    warnAppleIdentifier(BuildPlatform::MacOS, true);
     macBundle.version = appleVersion(mac.versionName);
     macBundle.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(mac.buildNumber));
     macBundle.highDpi = mac.highDpi;
@@ -1599,6 +1611,7 @@ platform::IosProjectSettings editor::Exporter::iosProjectSettings() {
     xcode.appName = getAppName();
     xcode.displayName = settings->settings().getApplicationName(ios.applicationName);
     xcode.bundleIdentifier = applicationId();
+    warnAppleIdentifier(BuildPlatform::IOS, true);
     xcode.version = appleVersion(ios.versionName);
     xcode.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(ios.buildNumber));
     xcode.teamId = ios.teamId;
