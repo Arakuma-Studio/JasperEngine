@@ -1927,6 +1927,11 @@ fs::path editor::Exporter::getAssetsSourceDir() const {
     return fs::weakly_canonical(assetsSrc, ec);
 }
 
+fs::path editor::Exporter::walkedProjectRoot() const {
+    std::error_code ec;
+    return exportfiles::longPath(fs::weakly_canonical(project->getProjectPath(), ec));
+}
+
 std::string editor::Exporter::getAppName() const {
     if (!fixedAppName.empty()) return fixedAppName;   // fixed at the start of the export
     if (!project || project->getName().empty()) {
@@ -4983,7 +4988,8 @@ bool editor::Exporter::copyAssets() {
         Out::info("The assets folder %s does not exist: the build ships no assets", FileUtils::pathToGenericUtf8(assetsSrc).c_str());
         return copyImportedAssets(assetsDst);
     }
-    const fs::path nativePluginsRoot = NativePlugins::root(project->getProjectPath()).lexically_normal();
+    const fs::path walkedProject = walkedProjectRoot();
+    const fs::path nativePluginsRoot = NativePlugins::root(walkedProject).lexically_normal();
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(assetsSrc);
 
     // build-size-tools R2: what is not shipped as itself, with its bytes (a folder: each file in it)
@@ -5147,9 +5153,13 @@ bool editor::Exporter::copyAssets() {
         }
 
         // The native plugins' sources and SDKs go into the platform projects (copyNativePlugins)
-        if (!NativePlugins::platformOf(project->getProjectPath(), entry.path()).empty() ||
+        if (!NativePlugins::platformOf(walkedProject, entry.path()).empty() ||
                 entry.path().lexically_normal() == nativePluginsRoot) {
-            return TreeStep::Skip;
+            // (an export of an older editor on Windows copied them here)
+            removeAllNoFollow(assetsDst / relPath, ec);
+            if (!ec) return TreeStep::Skip;
+            setError("Failed to remove " + FileUtils::pathToGenericUtf8(assetsDst / relPath) + ": " + ec.message());
+            return stop();
         }
 
         // T4 R53: a Terrain World ships cooked (world.bin, overview.jtile, its tiles at level 19)
@@ -5230,7 +5240,7 @@ bool editor::Exporter::copyAssets() {
 
         // Skip Lua sources already shipped in the lua tree, and editor scripts
         if (isLuaSourceFile(entry.path()) && luaCopiedSources.count(real)) return TreeStep::Skip;
-        if (isLuaSourceFile(entry.path()) && EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
+        if (isLuaSourceFile(entry.path()) && EditorScripts::isEditorOnlyScript(entry.path(), walkedProject)) return removeStale(assetsDst / relPath) ? TreeStep::Skip : stop();
 
         // A different file at a path the lua tree already has: Android merges both trees
         // into one assets root and fails on the duplicate, so only one of them can ship.
@@ -5857,6 +5867,7 @@ bool editor::Exporter::copyLua() {
     // same path; Android merges both trees into one and fails the build on duplicates.
     const bool luaRootIsAssetsRoot = (luaSrc == getAssetsSourceDir());
     const std::string luaRoot = project->getAssetRoots().luaDir;
+    const fs::path walkedProject = walkedProjectRoot();
 
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(luaSrc);
     bool failed = false;
@@ -5869,8 +5880,13 @@ bool editor::Exporter::copyLua() {
         if (isDirectory) return TreeStep::Enter;
 
         std::error_code ec;
-        if (!entry.is_regular_file(ec) || !luaTreeTakes(entry.path(), relPath, project->getProjectPath(), luaRootIsProjectRoot, luaRootIsAssetsRoot))
-            return TreeStep::Skip;
+        if (!entry.is_regular_file(ec)) return TreeStep::Skip;
+        if (!luaTreeTakes(entry.path(), relPath, walkedProject, luaRootIsProjectRoot, luaRootIsAssetsRoot)) {
+            // (an editor script that an export of an older editor on Windows copied here)
+            if (!isLuaSourceFile(entry.path()) || removeStale(luaDst / relPath)) return TreeStep::Skip;
+            failed = true;
+            return TreeStep::Stop;
+        }
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();
