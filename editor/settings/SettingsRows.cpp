@@ -1772,7 +1772,9 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.settings().getWebProjectSettings().scriptUrls; },
                             [](const std::string& v) { return v.find_first_of("<>\"") != std::string::npos ? std::string("is not a URL") : std::string(); }));
         add(boolField("web.viewport_fit_cover", "Page viewport-fit=cover: canvas under the notch, safe area from env().", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().viewportFitCover; }));
-        add(boolField("web.transparent_canvas", "The page shows through a background colour whose alpha is below 1 (web only).", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().transparentCanvas; }));
+        add(boolSetting("web.transparent_canvas", "The page shows through a background colour whose alpha is below 1 (web only).",
+                        [](Project& p) { return p.settings().getWebProjectSettings().transparentCanvas.value_or(false); },
+                        [](Project& p, bool v) { p.settings().getWebProjectSettings().transparentCanvas = v; }));
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));

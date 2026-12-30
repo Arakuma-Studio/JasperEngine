@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -320,8 +321,9 @@ namespace jasperengine::editor{
         // under a phone's notch and env(safe-area-inset-*) reports it (Screen.safeArea)
         bool viewportFitCover = true;
         // the page shows through where the scene's background colour has an alpha below 1; off, the
-        // game is as solid as on every other platform
-        bool transparentCanvas = false;
+        // game is as solid as on every other platform. Empty (off): a project made before the setting,
+        // which was see-through and whose developer has not chosen yet
+        std::optional<bool> transparentCanvas;
     };
 
     struct LinuxProjectSettings {

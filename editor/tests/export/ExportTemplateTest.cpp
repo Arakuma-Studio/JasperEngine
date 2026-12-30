@@ -113,9 +113,22 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "game", false));
-    EXPECT_TRUE(project.settings().getWebProjectSettings().transparentCanvas);
+    EXPECT_EQ(project.settings().getWebProjectSettings().transparentCanvas, std::optional<bool>(true));
     ASSERT_TRUE(project.saveProjectFile());
     EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("transparentCanvas: true"), std::string::npos);
+
+    // a project older than the setting stays without it when saved; a new one has it chosen
+    TestTempDir::write(dir / "older/project.yaml", "name: Older\nassetsDir: assets\nluaDir: scripts\n");
+    Project older;
+    older.setSkipProjectLock(true);
+    ASSERT_TRUE(older.loadProject(dir / "older", false));
+    ASSERT_TRUE(older.saveProjectFile());
+    EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("transparentCanvas"), std::string::npos);
+    Project created;
+    created.setSkipProjectLock(true);
+    ASSERT_TRUE(created.createProjectAt(dir / "created", "Created"));
+    ASSERT_TRUE(created.saveProjectFile());
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("transparentCanvas: false"), std::string::npos);
 }
 
 // A web build says that the page no longer shows through a scene made see-through, until the setting is on

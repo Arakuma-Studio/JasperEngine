@@ -6594,18 +6594,16 @@ const char* editor::Exporter::webNativeStub() {
 
 std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     std::string values;
-    if (web.transparentCanvas) values += "transparentCanvas: true";
+    if (web.transparentCanvas.value_or(false)) values += "transparentCanvas: true";
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
 }
 
 std::string editor::Exporter::webSolidCanvasNotice(const WebProjectSettings& web, const std::vector<std::string>& seeThroughScenes) {
-    if (web.transparentCanvas || seeThroughScenes.empty()) return "";
+    if (web.transparentCanvas.value_or(false) || seeThroughScenes.empty()) return "";
     std::string where;
     for (size_t i = 0; i < seeThroughScenes.size() && i < 3; i++) where += (i ? ", " : "") + ("'" + seeThroughScenes[i] + "'");
     if (seeThroughScenes.size() > 3) where += ", +" + std::to_string(seeThroughScenes.size() - 3) + " more";
-    return "The game's canvas is now solid on the web, as in Play: the page no longer shows through the background colour of " + where +
-           ", whose alpha is below 1. If the page should show through, turn on Project Settings > Player > Web > Transparent Canvas "
-           "(web.transparent_canvas); if not, set that alpha to 1.";
+    return "The page does not show through " + where + " (background alpha below 1): Transparent Canvas (web.transparent_canvas) is off.";
 }
 
 std::vector<std::string> editor::Exporter::webNativePluginFiles(const fs::path& webPluginsDir) {
