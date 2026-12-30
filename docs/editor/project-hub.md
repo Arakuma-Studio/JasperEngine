@@ -24,6 +24,10 @@ a project at the top. Missing projects are greyed with **Locate...** and **Remov
 Right-click: Show in Explorer/Finder, Remove from List, **Open Without Last Scene**. The list
 keeps 30 projects (pinned ones are never dropped); File > Recent Projects shows the first 10.
 
+**Remove from List** never touches the project's files. The project stays off the list, in other
+open editors too, until it is opened again. When it was the last opened project, the next start
+shows the Hub instead of opening it.
+
 Only an editor a person works in records recent projects and the last project. The command line
 (`export`, `check`, `publish`, ... save projects too), agents' editors (`jasperengine-editor mcp`,
 `--headless`) and benchmarks open, create and save projects without touching the list or the

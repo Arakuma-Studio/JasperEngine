@@ -338,6 +338,9 @@ namespace jasperengine::editor{
         // SHA-1 of project.yaml's text, with \n line endings, as this session last read or wrote it
         // (empty: neither yet)
         std::string projectFileSha1;
+        // The folder this session put in the recent projects: a save lists a project the first time
+        // only, never again one the user took off the list while it is open
+        std::filesystem::path recentProjectPath;
         uint64_t refusedProjectFileSaves = 0;
         // Scenes whose last saveScene the save gate refused (Save All goes on past them)
         std::unordered_set<uint32_t> refusedSaves;
