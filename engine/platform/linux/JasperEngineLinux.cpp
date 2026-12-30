@@ -17,6 +17,7 @@
 #include "Input.h"
 #include "PlatformConfig.h"
 #include "player/RunControl.h"
+#include "player/StartError.h"
 #include "util/FrameLimiter.h"
 
 #if defined(SOKOL_VULKAN)
@@ -121,7 +122,7 @@ bool selectVisual(XVisualInfo*& info) {
         display, WindowLinux::screen(), attributes, &count);
     if (!configs || count == 0) {
         if (configs) XFree(configs);
-        std::fprintf(stderr, "Error: No GLX framebuffer configuration available.\n");
+        player::StartError::addf("Error: No GLX framebuffer configuration available.");
         return false;
     }
     framebufferConfig = configs[0];
@@ -129,7 +130,7 @@ bool selectVisual(XVisualInfo*& info) {
 
     info = glXGetVisualFromFBConfig(display, framebufferConfig);
     if (!info) {
-        std::fprintf(stderr, "Error: No X visual for the GLX configuration.\n");
+        player::StartError::addf("Error: No X visual for the GLX configuration.");
         return false;
     }
     return true;
@@ -140,13 +141,13 @@ bool createContext() {
     const int screen = WindowLinux::screen();
 
     if (!hasGlxExtension(display, screen, "GLX_ARB_create_context")) {
-        std::fprintf(stderr, "Error: GLX_ARB_create_context is required.\n");
+        player::StartError::addf("Error: GLX_ARB_create_context is required.");
         return false;
     }
     auto createContextAttribs =
         glxProc<CreateContextAttribsProc>("glXCreateContextAttribsARB");
     if (!createContextAttribs) {
-        std::fprintf(stderr, "Error: GLX_ARB_create_context is required.\n");
+        player::StartError::addf("Error: GLX_ARB_create_context is required.");
         return false;
     }
 
@@ -154,7 +155,7 @@ bool createContext() {
     // An OpenGL ES 3.2 context (sokol's GLES3 backend on Linux assumes 3.1+), to run
     // the mobile/web shaders and code paths on a desktop (Mesa provides it)
     if (!hasGlxExtension(display, screen, "GLX_EXT_create_context_es2_profile")) {
-        std::fprintf(stderr, "Error: GLX_EXT_create_context_es2_profile is required.\n");
+        player::StartError::addf("Error: GLX_EXT_create_context_es2_profile is required.");
         return false;
     }
     static const int attributes[] = {
@@ -187,11 +188,11 @@ bool createContext() {
     if (glxContextError || !glContext) {
         if (glContext) glXDestroyContext(display, glContext);
         glContext = nullptr;
-        std::fprintf(stderr, "Error: Could not create an %s context.\n", contextName);
+        player::StartError::addf("Error: Could not create an %s context.", contextName);
         return false;
     }
     if (!glXMakeCurrent(display, WindowLinux::handle(), glContext)) {
-        std::fprintf(stderr, "Error: Could not activate the OpenGL context.\n");
+        player::StartError::addf("Error: Could not activate the OpenGL context.");
         glXDestroyContext(display, glContext);
         glContext = nullptr;
         return false;
@@ -380,6 +381,7 @@ int JasperEngineLinux::init(int argc, char **argv) {
 #else
     XVisualInfo* info = nullptr;
     if (!selectVisual(info)) {
+        player::StartError::setAdvice("Update the driver of the graphics card and try again.");
         WindowLinux::destroy();
         return -1;
     }
@@ -403,10 +405,12 @@ int JasperEngineLinux::init(int argc, char **argv) {
     }
 
     if (!createContext()) {
+        player::StartError::setAdvice("Update the driver of the graphics card and try again.");
         destroyContext();
         WindowLinux::destroy();
         return -1;
     }
+    player::StartError::started();
 
     XWindowAttributes attributes{};
     XGetWindowAttributes(WindowLinux::display(), WindowLinux::handle(), &attributes);
