@@ -77,7 +77,6 @@ step_editor() {
     fi
     configure_editor "$tests"
     cmake --build "$EDITOR_TREE" --target "${targets[@]}" ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"}
-    # (jasperengine-editor-cmd is EXCLUDE_FROM_ALL: installed because it was built above)
     rm -rf "$INSTALL"
     cmake --install "$EDITOR_TREE" --strip
     "$PY" tools/ci/check-notices.py --installed "$(ci_native "$INSTALL/bin")"
