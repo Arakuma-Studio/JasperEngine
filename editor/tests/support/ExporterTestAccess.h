@@ -322,6 +322,29 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the platforms (Engine::Platform) whose Terrain Quality an export of `mode` for `platform` ships
+        static std::vector<int> terrainPlatforms(Exporter& exporter, ExportMode mode, BuildPlatform platform) {
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            return exporter.terrainExportPlatforms();
+        }
+
+        // what a Compile build of `project` for `mode` warns of the modules its switches turn off, `scan` being its
+        // content and `archiveModules` those of the prebuilt engine library it links (none: it compiles the engine)
+        static std::vector<BuildWarning> switchedOffWarnings(Exporter& exporter, Project* project, const ModuleScan& scan, ExportMode mode,
+                                                             const std::vector<std::string>& archiveModules) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = mode;
+            exporter.resetResult();
+            exporter.prebuiltModules = archiveModules;
+            exporter.moduleUsageKnown = mode != ExportMode::SourceCode;
+            if (exporter.moduleUsageKnown) exporter.moduleUsage = ModuleUsageDetector::analyze(scan);
+            exporter.switchedOffContent = ModuleUsageDetector::switchedOffContent(scan, *project, *project);
+            exporter.warnSwitchedOffModules();
+            return exporter.getResult().warnings;
+        }
+
         // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the
         // export goes on, its error, and what its result says the check found
         static bool checkReleaseSymbols(Exporter& exporter, const std::vector<std::filesystem::path>& binaries, bool developmentBuild,

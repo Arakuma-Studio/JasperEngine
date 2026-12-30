@@ -564,8 +564,10 @@ metres; the scene's points per metre convert them.
   damaged file is refused: the surface reports Not baked and logs why.
 - Exported builds ship the baked files. The export check warns when a scene in the build has a
   surface that is not baked or is out of date.
-- **Include in Builds** off builds the game without Recast/Detour (`JASPERENGINE_NAVIGATION=OFF`):
-  navmesh bakes, queries and agents on navmeshes fail and log once; grids keep working.
+- **Include in Builds** off makes Compile and source builds without Recast/Detour
+  (`JASPERENGINE_NAVIGATION=OFF`): navmesh bakes, queries and agents on navmeshes fail and log once;
+  grids keep working. The build warns `W-MODULE-SWITCHED-OFF` with the scenes and prefabs that have a
+  NavMesh Surface. Prebuilt builds always have Recast/Detour.
 - Scenes without navigation components cost nothing: the navigation system does no work and
   allocates nothing.
 
