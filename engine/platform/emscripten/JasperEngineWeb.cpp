@@ -38,7 +38,7 @@
 
 std::string JasperEngineWeb::canvas;
 
-int JasperEngineWeb::syncWaitTime;
+double JasperEngineWeb::syncDueTime = 0.0;
 bool JasperEngineWeb::enabledIDB;
 bool JasperEngineWeb::loadedIDB;
 bool JasperEngineWeb::projectStarted = false;
@@ -54,6 +54,7 @@ unsigned int JasperEngineWeb::canvasButtonsDown = 0;
 int JasperEngineWeb::sampleCount = 0;
 
 bool JasperEngineWeb::quitRequested = false;
+uint32_t JasperEngineWeb::loopFrames = 0;
 
 bool JasperEngineWeb::pageHidden = false;
 bool JasperEngineWeb::adPlaying = false;
@@ -683,7 +684,31 @@ int JasperEngineWeb::init(int argc, char **argv){
         });
     });
 
-    syncWaitTime = 0;
+    // The browser may refuse a lock (Chrome does for a second after Esc) or fullscreen, by a promise
+    // Emscripten drops. A refused lock is asked again at the next click (mouse_callback). Emscripten
+    // has sized the canvas for a fullscreen before it asks: its fullscreenchange listener undoes it
+    EM_ASM({
+        var element = document.querySelector(UTF8ToString($0));
+        if (!element) return;
+        function handled(name, refused) {
+            var request = element[name];
+            if (!request) return;
+            element[name] = function() {
+                var asked = request.apply(this, arguments);
+                if (asked && asked.catch) asked.catch(function(e) {
+                    console.debug(name + ': ' + (e && e.message));
+                    refused();
+                });
+                return asked;
+            };
+        }
+        handled('requestPointerLock', function() {});
+        handled('requestFullscreen', function() {
+            if (!document.fullscreenElement) document.dispatchEvent(new Event('fullscreenchange'));
+        });
+    }, canvas.c_str());
+
+    syncDueTime = 0.0;
     enabledIDB = false;
     loadedIDB = false;
     EM_ASM(
@@ -733,6 +758,8 @@ int JasperEngineWeb::init(int argc, char **argv){
     JasperEngineWeb::screenWidth = sWidth;
     JasperEngineWeb::screenHeight = sHeight;
 
+    // the page's crash hooks tell a dead game from an error it survived by these frames
+    EM_ASM({ if (Module.jasperengineCrash) Module.jasperengineCrash.configure({ frames: $0 }); }, &loopFrames);
     emscripten_request_animation_frame_loop(renderLoop, 0);
 
     return 0;
@@ -819,7 +846,7 @@ EM_BOOL JasperEngineWeb::visibility_callback(int eventType, const EmscriptenVisi
 
     // A hidden tab may be closed without another frame: files written in the last half second
     // (and the settings the pause saved) go to IndexedDB now
-    if (pageHidden && syncWaitTime > 0)
+    if (pageHidden && syncDueTime > 0.0)
         syncFileSystemNow();
 
     return EM_FALSE;
@@ -946,8 +973,10 @@ std::string JasperEngineWeb::getUserDataPath(){
 }
 
 bool JasperEngineWeb::syncFileSystem(){
-    if (enabledIDB)
-        syncWaitTime = 500;
+    // real time, from the first write not stored yet: a paused game (time scale 0) stores too, and
+    // so does one that writes every frame
+    if (enabledIDB && syncDueTime <= 0.0)
+        syncDueTime = emscripten_get_now() + 500.0;
 
     return true;
 }
@@ -960,7 +989,7 @@ bool JasperEngineWeb::flushFileSystem(){
 }
 
 void JasperEngineWeb::syncFileSystemNow(){
-    syncWaitTime = 0;
+    syncDueTime = 0.0;
 
     // each sync numbered: SaveGame confirms a write only by a sync that started after it landed
     static uint32_t syncCount = 0;
@@ -1102,6 +1131,7 @@ void JasperEngineWeb::pollGamepads(){
 }
 
 EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
+    ++loopFrames;
     if (quitRequested) {
         // input events would reach destroyed scenes and a closed Lua state
         unregisterCallbacks();
@@ -1112,13 +1142,15 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         jasperengine::Engine::systemShutdown();
 
         // shutdown also writes files and this loop will not run again
-        if (syncWaitTime > 0)
+        if (syncDueTime > 0.0)
             syncFileSystemNow();
 
         // a page has no process exit code: the run's (R19) is logged for the browser gate
         const int exitCode = jasperengine::player::RunControl::finish();
         std::printf("JasperEngine exit code %d\n", exitCode);
         std::fflush(stdout);
+        // the loop ends here by intent
+        EM_ASM({ if (Module.jasperengineCrash) Module.jasperengineCrash.configure({ ended: true }); });
         return EM_FALSE;
     }
 
@@ -1213,13 +1245,8 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
     // the browser presents the canvas when this animation frame returns
     jasperengine::Engine::systemFramePresented();
 
-    if (syncWaitTime > 0) {
-		syncWaitTime -= (int)(jasperengine::Engine::getDeltatime()*1000);
-
-        if (syncWaitTime <= 0){
-            syncFileSystemNow();
-        }
-    }
+    if (syncDueTime > 0.0 && emscripten_get_now() >= syncDueTime)
+        syncFileSystemNow();
 
     return EM_TRUE;
 }

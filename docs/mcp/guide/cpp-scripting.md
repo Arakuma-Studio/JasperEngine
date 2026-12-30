@@ -191,7 +191,7 @@ bool pending = isInvoking();   // or isInvoking(id)
 The timers belong to the script: they keep running while it is disabled or its GameObject is
 inactive and are cancelled when the script is deleted (`~ScriptBase`: GameObject destroyed,
 scene unloaded, Play stop). Callbacks run on the main thread after `onUpdate` (with the Lua
-timers, in creation order, at most once a frame; a late repeat is rescheduled from now). A C++
+timers, in creation order; a frame longer than the interval calls a repeating one for each that ended). A C++
 exception a callback (timer or event) throws is caught: in the editor's Play it stops Play like a
 Lua error ("Script crash ... C++ exception <type>: <what>"), in a game it is logged and the game
 goes on (jasper://docs/crash-diagnostics, "A callback that fails"); on the Web it ends the game. Code that is not a script: `#include "Timer.h"`,

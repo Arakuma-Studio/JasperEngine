@@ -106,6 +106,7 @@ namespace {
     struct CraftsmanSettingsRestore {
         GamepadCursorSettings cursor = GamepadCursor::getDefaults();
         bool pauseOnFocusLoss = Engine::isPauseOnFocusLoss();
+        bool runInBackground = Engine::isRunInBackground();
         bool hitTriggers3D = Physics::getQueriesHitTriggers();
         bool hitTriggers2D = Physics2D::getQueriesHitTriggers();
         savegame::SaveSettings saveGame = savegame::settings();
@@ -129,6 +130,7 @@ namespace {
             Engine::setDevelopmentBuild(developmentBuild);
             GamepadCursor::setDefaults(cursor);
             Engine::setPauseOnFocusLoss(pauseOnFocusLoss);
+            Engine::setRunInBackgroundDefault(runInBackground);
             Physics::setQueriesHitTriggers(hitTriggers3D);
             Physics2D::setQueriesHitTriggers(hitTriggers2D);
             savegame::configure(saveGame);
@@ -138,6 +140,7 @@ namespace {
         static void reset() {
             GamepadCursor::setDefaults(GamepadCursorSettings());
             Engine::setPauseOnFocusLoss(false);
+            Engine::setRunInBackgroundDefault(true);
             Physics::setQueriesHitTriggers(true);
             Physics2D::setQueriesHitTriggers(true);
             savegame::configure(savegame::SaveSettings());
@@ -152,6 +155,7 @@ namespace {
         game.gamepadCursor.speed = 1500.0f;
         game.gamepadCursor.graphic = "ui/cursor.png";
         game.pauseOnFocusLoss = true;
+        game.runInBackground = false;
         game.queriesHitTriggers3D = false;
         game.queriesHitTriggers2D = false;
         game.saveGame.backups = 5;
@@ -377,6 +381,7 @@ TEST(GameConfig, CarriesTheCraftsmanSettings) {
     cursor.speed = 1500.0f;
     project.settings().setGamepadCursorSettings(cursor);
     project.settings().getPresentationSettings().pauseOnFocusLoss = true;
+    project.settings().getPresentationSettings().runInBackground = false;
     PhysicsQuerySettings queries;
     queries.hitTriggers3D = false;
     project.settings().setPhysicsQuerySettings(queries);
@@ -396,6 +401,7 @@ TEST(GameConfig, CarriesTheCraftsmanSettings) {
     const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_FLOAT_EQ(game.gamepadCursor.speed, 1500.0f);
     EXPECT_TRUE(game.pauseOnFocusLoss);
+    EXPECT_FALSE(game.runInBackground);
     EXPECT_FALSE(game.queriesHitTriggers3D);
     EXPECT_TRUE(game.queriesHitTriggers2D);
     EXPECT_EQ(game.saveGame.backups, 5);
@@ -420,6 +426,7 @@ TEST(GameConfig, ApplySettingsAppliesTheCraftsmanSettings) {
     EXPECT_FLOAT_EQ(GamepadCursor::getDefaults().speed, 1500.0f);
     EXPECT_EQ(GamepadCursor::getDefaults().graphic, "ui/cursor.png");
     EXPECT_TRUE(Engine::isPauseOnFocusLoss());
+    EXPECT_FALSE(Engine::isRunInBackground());
     EXPECT_FALSE(Physics::getQueriesHitTriggers());
     EXPECT_FALSE(Physics2D::getQueriesHitTriggers());
     EXPECT_EQ(savegame::settings().backups, 5);
@@ -431,6 +438,7 @@ TEST(GameConfig, ApplySettingsAppliesTheCraftsmanSettings) {
     player::applySettings(player::PlayerConfig());
     EXPECT_TRUE(GamepadCursor::getDefaults() == GamepadCursorSettings());
     EXPECT_FALSE(Engine::isPauseOnFocusLoss());
+    EXPECT_TRUE(Engine::isRunInBackground());
     EXPECT_TRUE(Physics::getQueriesHitTriggers());
     EXPECT_EQ(savegame::settings().backups, savegame::SaveSettings().backups);
 }

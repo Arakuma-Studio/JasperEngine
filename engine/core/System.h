@@ -372,6 +372,9 @@ namespace jasperengine {
         int getProcessorCount();
         // true only in the editor's Play mode
         virtual bool isEditor();
+        // whether a desktop game with Run In Background off pauses now, by the window's state as
+        // the engine has it: out of focus or out of sight. The editor: only a simulated loss
+        virtual bool isInBackground(bool focused, bool visible);
         virtual NetworkReachability getInternetReachability();
         // false where the device cannot vibrate; iOS ignores the length
         virtual bool vibrate(int milliseconds);
@@ -482,9 +485,16 @@ namespace jasperengine {
         // physical footprint, Web the WebAssembly heap (debug/ProcessMemory.cpp)
         virtual uint64_t getProcessMemoryBytes();
 
+        // What a getter is asked for
+        enum class SettingType { BOOL, INTEGER, LONG, FLOAT, DOUBLE, STRING };
+        // The stored value as the text the desktop stores: "true", "12", "0.5". Every typed getter
+        // converts that text with the same rule (System.cpp), so a platform that stores types
+        // overrides this and not them. False: the default, without a warning
+        virtual bool getStoredText(const char *key, SettingType wanted, std::string& text);
+
         virtual bool getBoolForKey(const char *key, bool defaultValue);
         virtual int getIntegerForKey(const char *key, int defaultValue);
-        virtual long getLongForKey(const char *key, long defaultValue);
+        virtual int64_t getLongForKey(const char *key, int64_t defaultValue);
         virtual float getFloatForKey(const char *key, float defaultValue);
         virtual double getDoubleForKey(const char *key, double defaultValue);
         virtual Data getDataForKey(const char *key, const Data& defaultValue);
@@ -492,7 +502,7 @@ namespace jasperengine {
 
         virtual void setBoolForKey(const char *key, bool value);
         virtual void setIntegerForKey(const char *key, int value);
-        virtual void setLongForKey(const char *key, long value);
+        virtual void setLongForKey(const char *key, int64_t value);
         virtual void setFloatForKey(const char *key, float value);
         virtual void setDoubleForKey(const char *key, double value);
         virtual void setDataForKey(const char *key, Data& value);

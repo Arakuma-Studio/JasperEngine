@@ -27,12 +27,7 @@ struct JniData{
     jobject userSettingsObjRef;
     jclass userSettingsClsRef;
 
-    jmethodID getBoolForKeyRef;
-    jmethodID getIntegerForKeyRef;
-    jmethodID getLongForKeyRef;
-    jmethodID getFloatForKeyRef;
-    jmethodID getDoubleForKeyRef;
-    jmethodID getStringForKeyRef;
+    jmethodID getTextForKeyRef;
 
     jmethodID setBoolForKeyRef;
     jmethodID setIntegerForKeyRef;

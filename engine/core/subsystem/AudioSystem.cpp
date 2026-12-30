@@ -1067,6 +1067,13 @@ std::string AudioSystem::getBackendName(){
     return name ? name : "";
 }
 
+namespace {
+
+    // the output after the OS stopped it (updateOutputDevice)
+    audio::OutputRecovery outputRecovery;
+
+}
+
 bool AudioSystem::init(){
     if (!inited) {
         // Opened once: without any backend every retry would probe all of them again, for each sound
@@ -1092,6 +1099,7 @@ bool AudioSystem::init(){
         const unsigned int rate = config.sampleRate > 0 ? (unsigned int)config.sampleRate : (unsigned int)SoLoud::Soloud::AUTO;
         SoLoud::result result = SoLoud::SO_NO_ERROR + 1;
 
+        outputRecovery.opening();
         outputAvailable = false;
         if (opened == AudioBackend::Deterministic) {
             result = soloud.init(flags, SoLoud::Soloud::NULLDRIVER, deterministicRate, deterministicChunk, deterministicChannels);
@@ -1852,7 +1860,6 @@ void AudioSystem::setPlatformPaused(bool paused){
 
 namespace {
 
-    audio::OutputRecovery outputRecovery;
     const audio::OutputDevice* testOutput = nullptr;
 
     constexpr audio::OutputDevice miniaudioOutput = {
@@ -1883,6 +1890,7 @@ void AudioSystem::onAppResumed(){
 
 void AudioSystem::setOutputDevice(const audio::OutputDevice* device){
     testOutput = device;
+    outputRecovery.reset();
 }
 
 void AudioSystem::updateOutputDevice(){
