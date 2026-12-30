@@ -217,6 +217,37 @@ void TileStreamer::startLoads(double now) {
     }
 }
 
+void TileStreamer::dropPage(uint32_t key, Record& record) {
+    record.page = false;
+    record.stale = false;
+    counters.residentPages--;
+    counters.gpuBytes -= record.gpuBytes;
+    record.gpuBytes = 0;
+    record.state = record.data ? TileState::CpuReady : TileState::Cold;
+    counters.evictedPages++;
+    events.push_back(TileStreamEvent{TileStreamEvent::Kind::PageEvicted, TileCoord::fromKey(key), ""});
+}
+
+void TileStreamer::dropData(uint32_t key, Record& record) {
+    counters.cpuBytes -= record.cpuBytes;
+    record.cpuBytes = 0;
+    record.data.reset();
+    record.state = TileState::Cold;
+    counters.evictedCpu++;
+    events.push_back(TileStreamEvent{TileStreamEvent::Kind::CpuEvicted, TileCoord::fromKey(key), ""});
+}
+
+void TileStreamer::releaseSpare(const std::function<bool(TileCoord)>& drawn) {
+    if (isFrozen) return;
+    for (auto& [key, record] : records) {
+        if (!record.data || record.wanted || record.pinned || record.focusTile) continue;
+        if (record.page && drawn(TileCoord::fromKey(key))) continue;
+        if (record.page) dropPage(key, record);
+        dropData(key, record);
+    }
+    recount();
+}
+
 void TileStreamer::evict() {
     // least recently wanted first; never the focus's tile, a pinned one or one wanted now
     auto victims = [&](bool pages) {
@@ -243,15 +274,7 @@ void TileStreamer::evict() {
     if (counters.residentPages > targetPages || counters.gpuBytes > targetBytes) {
         for (const auto& [age, key] : victims(true)) {
             if (counters.residentPages <= targetPages && counters.gpuBytes <= targetBytes) break;
-            Record& record = records[key];
-            record.page = false;
-            record.stale = false;
-            counters.residentPages--;
-            counters.gpuBytes -= record.gpuBytes;
-            record.gpuBytes = 0;
-            record.state = record.data ? TileState::CpuReady : TileState::Cold;
-            counters.evictedPages++;
-            events.push_back(TileStreamEvent{TileStreamEvent::Kind::PageEvicted, TileCoord::fromKey(key), ""});
+            dropPage(key, records[key]);
         }
     }
     // the pool shrank under the pages it holds: the farthest wanted ones go too, never the focus's
@@ -266,27 +289,13 @@ void TileStreamer::evict() {
         });
         for (const auto& [distance, key] : wantedPages) {
             if (counters.residentPages <= limits.poolSize) break;
-            Record& record = records[key];
-            record.page = false;
-            record.stale = false;
-            counters.residentPages--;
-            counters.gpuBytes -= record.gpuBytes;
-            record.gpuBytes = 0;
-            record.state = record.data ? TileState::CpuReady : TileState::Cold;
-            counters.evictedPages++;
-            events.push_back(TileStreamEvent{TileStreamEvent::Kind::PageEvicted, TileCoord::fromKey(key), ""});
+            dropPage(key, records[key]);
         }
     }
     if (counters.cpuBytes > limits.cpuCapBytes) {
         for (const auto& [age, key] : victims(false)) {
             if (counters.cpuBytes <= limits.cpuCapBytes) break;
-            Record& record = records[key];
-            counters.cpuBytes -= record.cpuBytes;
-            record.cpuBytes = 0;
-            record.data.reset();
-            record.state = TileState::Cold;
-            counters.evictedCpu++;
-            events.push_back(TileStreamEvent{TileStreamEvent::Kind::CpuEvicted, TileCoord::fromKey(key), ""});
+            dropData(key, records[key]);
         }
     }
 }

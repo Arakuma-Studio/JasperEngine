@@ -412,7 +412,7 @@ jobs:
     name: windows (engine-${{ matrix.backend }})
     needs: runners
     if: ${{ !inputs.dry_run }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)[format('nightly-windows-engine-{0}', matrix.backend)] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)[format('nightly-windows-engine-{0}', matrix.backend)] || 'windows-2022' }}
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -1392,7 +1392,7 @@ jobs:
     if: >-
       ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
       && (needs.release.result == 'success' || needs.release.outputs.editor_windows == 'success') }}
-    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-windows'] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-windows'] || 'windows-2022' }}
     timeout-minutes: 180
     defaults:
       run:

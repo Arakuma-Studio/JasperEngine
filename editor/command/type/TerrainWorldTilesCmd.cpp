@@ -8,6 +8,7 @@
 #include "Scene.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
+#include "diag/HangWatchdog.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
 #include "terrain/world/TerrainTileFormat.h"
@@ -23,6 +24,27 @@ namespace {
 
     std::string worldTileText(terraincore::TileCoord tile) {
         return "(" + std::to_string(tile.x) + ", " + std::to_string(tile.z) + ")";
+    }
+
+    // The running world of a scene that is not playing; null with why
+    TerrainWorldRuntime* editableWorld(editor::Project* project, uint32_t sceneId, Entity world, std::string& error) {
+        editor::SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+        TerrainWorldSystem* system = sceneProject && sceneProject->scene ? sceneProject->scene->findSystem<TerrainWorldSystem>().get() : nullptr;
+        if (!system) {
+            error = "The scene is not open.";
+            return nullptr;
+        }
+        std::string why;
+        TerrainWorldRuntime* runtime = system->ensureRuntime(world, &why);
+        if (!runtime) {
+            error = "\"" + sceneProject->scene->getEntityName(world) + "\" has no running Terrain World: " + why + ".";
+            return nullptr;
+        }
+        if (runtime->playing()) {
+            error = "A Terrain World's tiles change only outside Play: stop Play first.";
+            return nullptr;
+        }
+        return runtime;
     }
 
 }
@@ -202,22 +224,8 @@ bool editor::checkTerrainWorldTiles(TerrainWorldRuntime& runtime, const std::vec
 
 bool editor::editTerrainWorldTiles(Project* project, uint32_t sceneId, Entity world, const std::vector<terraincore::TileCoord>& tiles, bool remove, std::string& error,
                                    std::vector<terraincore::TileCoord>* changedOut) {
-    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
-    TerrainWorldSystem* system = sceneProject && sceneProject->scene ? sceneProject->scene->findSystem<TerrainWorldSystem>().get() : nullptr;
-    if (!system) {
-        error = "The scene is not open.";
-        return false;
-    }
-    std::string why;
-    TerrainWorldRuntime* runtime = system->ensureRuntime(world, &why);
-    if (!runtime) {
-        error = "\"" + sceneProject->scene->getEntityName(world) + "\" has no running Terrain World: " + why + ".";
-        return false;
-    }
-    if (runtime->playing()) {
-        error = "A Terrain World's tiles change only outside Play: stop Play first.";
-        return false;
-    }
+    TerrainWorldRuntime* runtime = editableWorld(project, sceneId, world, error);
+    if (!runtime) return false;
     std::vector<terraincore::TileCoord> changed;
     if (!checkTerrainWorldTiles(*runtime, tiles, remove, changed, error)) return false;
     // the history frees a command that failed: its reason comes back through this
@@ -242,5 +250,47 @@ bool editor::editTerrainWorldTiles(Project* project, uint32_t sceneId, Entity wo
         return false;
     }
     if (changedOut) *changedOut = changed;
+    return true;
+}
+
+std::vector<terraincore::TileCoord> editor::terrainWorldSeamTiles(TerrainWorldRuntime& runtime, const std::vector<terraincore::TileCoord>& tiles, int& errors) {
+    // it reads every tile on this thread: seconds in a world of thousands
+    const diag::BusyScope busy("Checking Terrain World seams");
+    return runtime.store().seamTiles(tiles.empty() ? runtime.occupancy().presentTiles() : tiles, errors);
+}
+
+bool editor::repairTerrainWorldSeams(Project* project, uint32_t sceneId, Entity world, const std::vector<terraincore::TileCoord>& tiles,
+                                     std::vector<terraincore::TileCoord>& repaired, int& samples, std::string& error) {
+    repaired.clear();
+    samples = 0;
+    TerrainWorldRuntime* runtime = editableWorld(project, sceneId, world, error);
+    if (!runtime) return false;
+    int errors = 0;
+    const std::vector<terraincore::TileCoord> found = terrainWorldSeamTiles(*runtime, tiles, errors);
+    if (found.empty()) return true;
+    // the repair writes the tile with the higher (x, z) of each pair: the neighbours are kept too
+    std::set<terraincore::TileCoord> keep;
+    for (const terraincore::TileCoord& tile : found) {
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                const terraincore::TileCoord beside(tile.x + dx, tile.z + dz);
+                if (beside.addressable() && runtime->present(beside)) keep.insert(beside);
+            }
+        }
+    }
+    const diag::BusyScope busy("Repairing Terrain World seams");
+    auto fixed = std::make_shared<int>(0);
+    auto change = [found, fixed](TerrainWorldRuntime& target, std::string&) {
+        for (const terraincore::TileCoord& tile : found) *fixed += target.store().seamErrors(tile, true);
+        return true;
+    };
+    auto* command = new TerrainWorldTilesCmd(project, sceneId, world, "Repair Seams", std::vector<terraincore::TileCoord>(keep.begin(), keep.end()), change);
+    command->setNoMerge();
+    if (!CommandHandle::get(sceneId)->addCommandNoMerge(command)) {
+        error = "The seams could not be repaired. Nothing was changed.";
+        return false;
+    }
+    repaired = found;
+    samples = *fixed;
     return true;
 }

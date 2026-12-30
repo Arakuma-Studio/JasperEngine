@@ -1293,8 +1293,9 @@ void checkScriptTool(const CallPtr& call) {
         lua_State* L = ProjectChecks::newIsolatedLuaState(project->getLuaPath(), ProjectChecks::engineLuaGlobals());
         // a game test file declares its cases with the Test API run_tests binds (#972)
         const fs::path testRoot = file.empty() ? fs::path() : ProjectChecks::gameTestRootOf(project->getProjectPath(), file);
-        const ProjectChecks::LuaScriptCheck check = testRoot.empty() ? ProjectChecks::checkLuaScript(code, name, L)
-                                                                     : ProjectChecks::checkGameTestScript(code, name, L, testRoot);
+        const ProjectChecks::LuaScriptCheck check = testRoot.empty()
+                                                        ? ProjectChecks::checkLuaScript(code, name, L, project->settings().getTargetPlatforms())
+                                                        : ProjectChecks::checkGameTestScript(code, name, L, testRoot);
         ProjectChecks::closeIsolatedLuaState(L);
         data["ok"] = check.findings.empty();
         data["findings"] = ProjectChecks::toJson(check.findings);

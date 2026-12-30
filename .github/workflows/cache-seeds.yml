@@ -1,0 +1,82 @@
+name: Cache seeds
+
+# Twice a day: uploads what Namespace's cache volumes hold as Actions-cache entries, for the lanes no run on main
+# saves one of, so that a job on GitHub's runners (a fork's pull request, a rerun) starts from the objects the
+# merge queue compiled instead of cold (docs/testing.md "Seeds"). Nothing is compiled here: each job mounts its
+# lane's volume without committing it, and ccache-save copies the newest files under the lane's cap, when the
+# lane's entry is missing or a day old and the repository's Actions cache has room (limit-gb). A fork's run reads
+# main's entries and never gets a Namespace machine or credential.
+on:
+  schedule:
+    - cron: '37 6,18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-seeds
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  runners:
+    name: Route the jobs
+    if: github.repository == 'Arakuma-Studio/JasperEngine' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      runs_on: ${{ steps.runners.outputs.runs_on }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/runners
+        id: runners
+        with:
+          workflow: cache-seeds
+          namespace: ${{ vars.NAMESPACE_RUNNERS }}
+
+  seed:
+    name: Seed ${{ matrix.lane }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)[format('seed-{0}', matrix.lane)] }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write  # ccache-save lists the entries, and deletes the lane's older one once the new one is there
+    strategy:
+      fail-fast: false
+      # one at a time, in this order: each counts what the ones before it saved. First the lanes a pull request
+      # waits for (Check), what they save first: Windows, whose cold editor takes a fork about 4 h; then the
+      # advisory ones
+      max-parallel: 1
+      matrix:
+        lane: [windows-editor, windows-engine-glcore, linux-clang, web, project-linux, android, asan-core, smoke, asan-editor]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # what the lane's key names its compiler by: the build image's tag, or Visual C++'s version
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+        if: startsWith(matrix.lane, 'windows-')
+        with:
+          arch: x64
+      - uses: ./.github/actions/image
+        id: image
+        if: ${{ !startsWith(matrix.lane, 'windows-') }}
+        with:
+          target: ${{ contains(fromJSON('["web","android"]'), matrix.lane) && matrix.lane || 'linux' }}
+      # ci.yml's caps (tools/ci/test_plan_lanes.py CacheSeeds). Off Namespace there is no volume: this restores
+      # the lane's entry and ccache-save finds nothing new to save
+      - uses: ./.github/actions/ccache-restore
+        with:
+          lane: ${{ matrix.lane }}
+          max-size: ${{ fromJSON('{"windows-editor":"0.95G","windows-engine-glcore":"1.6G","linux-clang":"0.6G","project-linux":"0.9G","web":"0.7G","android":"1.0G","asan-core":"1.0G","smoke":"0.5G","asan-editor":"2.2G"}')[matrix.lane] }}
+          volume-max-size: ${{ fromJSON('{"windows-editor":"5.0G","windows-engine-glcore":"5.5G","linux-clang":"3.0G","project-linux":"2.0G","web":"3.0G","android":"4.0G","asan-core":"4.0G","smoke":"6.0G","asan-editor":"6.5G"}')[matrix.lane] }}
+          toolchain: ${{ steps.image.outputs.tag }}
+      - uses: ./.github/actions/ccache-save
+        with:
+          lane: ${{ matrix.lane }}
+          prune: 'true'
+          advisory-seed: 'true'
+          limit-gb: ${{ vars.ACTIONS_CACHE_GB || '10' }}

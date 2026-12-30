@@ -173,7 +173,8 @@ namespace jasperengine{
         // A bake that cannot start (nothing collected, too large, unavailable) is the surface's
         // last result too; code: why (S75)
         bool bake(Entity surface, NavBakeMode mode, std::string& error, nav::NavBakeError* code = nullptr);
-        // Re-collects and rebuilds the tiles touching the world box (procedural levels)
+        // Re-collects and rebuilds the tiles touching the world box (procedural levels). While a bake
+        // of the surface runs the box is kept, merged with others, and rebuilt once that bake landed
         bool updateTiles(Entity surface, const AABB& worldBounds, std::string& error, nav::NavBakeError* code = nullptr);
         // A bake from start to finish on this thread (waiting for the jobs)
         NavBakeResult bakeNow(Entity surface, NavBakeMode mode);
@@ -431,6 +432,8 @@ namespace jasperengine{
         uint64_t randomSeed = DEFAULT_RANDOM_SEED;
 
         bool hasNavigationComponents() const;
+        // the surface's asked update: collects, and bakes the tiles its boxes meet or waits (T4 R25)
+        bool startUpdate(Entity surface, std::string& error, nav::NavBakeError* code);
         Runtime& rt();
         // the fixed tick's Follow steps of surfaces following a Terrain World's focus
         void followTerrainWorlds();
