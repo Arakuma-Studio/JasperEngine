@@ -1359,9 +1359,10 @@ jobs:
           lane: windows-editor-tests
           status: ${{ steps.editor-tests.outcome }}
           results: build/test-results-editor-tests
-      - name: Call CLI without an editor
+      # the zip users download, made from this build and unpacked: its command line and its GUI program
+      - name: The package starts
         if: matrix.part == 'editor' && env.MAIN_STAGE != 'true'
-        run: tools/ci/windows.sh check-cli
+        run: tools/ci/windows.sh check-package
       # Compile build of a fixture with the editor install already on disk (merged from the former
       # windows-compile job: avoids a second Windows VM, artifact transfer, and waiting on engine legs)
       - name: Compile build of post-processing
