@@ -5,10 +5,6 @@
 #include "texture/TerrainSliceCook.h"
 #include "terrain/TerrainMapPersistence.h"
 #include "util/SafeWrite.h"
-#include "component/Joint2DComponent.h"
-#include "component/Joint3DComponent.h"
-#include "component/Rigidbody2DComponent.h"
-#include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "Exporter.h"
 
@@ -1592,6 +1588,7 @@ void editor::Exporter::runExport() {
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    warnSwitchedOffModules();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
@@ -3284,30 +3281,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 lightBakePlan = cook::planLightBakes(bakeScenes);
             }
 
-            // A disabled backend silently drops its components from the build
-            auto warnDroppedPhysics = [&](const char* backend, auto usesBackend) {
-                std::string names;
-                for (const auto& sceneProject : scenes) {
-                    if (sceneProject.scene && usesBackend(sceneProject.scene)) {
-                        names += (names.empty() ? "" : ", ") + sceneProject.name;
-                    }
-                }
-                if (!names.empty()) {
-                    Out::warning("%s Physics is off, so its Rigidbodies and joints are left out of the build. Scenes using them: %s", backend, names.c_str());
-                }
-            };
-            if (!project->settings().isPhysics2DEnabled()) {
-                warnDroppedPhysics("2D", [](Scene* scene) {
-                    return scene->getComponentArray<Rigidbody2DComponent>()->size() > 0 || scene->getComponentArray<Joint2DComponent>()->size() > 0;
-                });
-            }
             // S19 R42, S75 R36: the build's navigation warnings and errors (never blocking)
             logNavigationPreflight(project);
-            if (!project->settings().isPhysics3DEnabled()) {
-                warnDroppedPhysics("3D", [](Scene* scene) {
-                    return scene->getComponentArray<RigidbodyComponent>()->size() > 0 || scene->getComponentArray<Joint3DComponent>()->size() > 0;
-                });
-            }
 
             // S04: the references of the build (its scenes, and the prefabs and materials they
             // use) that resolve to no asset, checked by checkMissingAssets()
@@ -3353,6 +3328,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // use any)
             moduleUsageKnown = false;
             scriptShaderNeeds.clear();
+            switchedOffContent.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
             tileRulesShipped.clear();
@@ -3421,6 +3397,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     importError = vertexColorProblems.front();
                     imported = false;
                 }
+                switchedOffContent = ModuleUsageDetector::switchedOffContent(shipped, *settings, *project);
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
@@ -5574,6 +5551,38 @@ void editor::Exporter::warnScriptShaderVariants() {
          "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
          "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
          "and stop (Stop records them in the warm-up list).");
+}
+
+void editor::Exporter::warnSwitchedOffModules() {
+    // (a prebuilt player has the modules the content uses whatever the switches say: it never comes here)
+    if (switchedOffContent.empty()) return;
+    struct Switch {
+        const char* module;
+        const char* text;
+        const char* remedy;
+    };
+    static const Switch switches[] = {
+        {"physics3d", "3D Physics is off (Project Settings > Physics), so this build leaves out the 3D bodies, joints and colliders of ",
+         "Play and a Prebuilt build do simulate them. Turn 3D Physics on, or remove those components."},
+        {"physics2d", "2D Physics is off (Project Settings > Physics 2D), so this build leaves out the 2D bodies, joints and colliders of ",
+         "Play and a Prebuilt build do simulate them. Turn 2D Physics on, or remove those components."},
+        {"navigation", "Include in Builds is off (Project Settings > Navigation), so this build leaves out the navmeshes of ",
+         "Agents walk on them in Play and in a Prebuilt build. Turn Include in Builds on, or remove the NavMesh Surfaces."}};
+    // a prebuilt engine library can hold a module the project turned off: nothing is lost then
+    const std::vector<std::string> shipped = compiledModules();
+    for (const Switch& off : switches) {
+        if (std::find(shipped.begin(), shipped.end(), off.module) != shipped.end()) continue;
+        constexpr size_t kNamed = 8;
+        std::string where;
+        size_t count = 0;
+        for (const ModuleEvidence& content : switchedOffContent) {
+            if (content.module != off.module) continue;
+            if (++count <= kNamed) where += (where.empty() ? "" : ", ") + content.where + " (" + content.what + ")";
+        }
+        if (count == 0) continue;
+        if (count > kNamed) where += ", +" + std::to_string(count - kNamed) + " more";
+        warn("W-MODULE-SWITCHED-OFF", off.text + where + ". " + off.remedy);
+    }
 }
 
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {

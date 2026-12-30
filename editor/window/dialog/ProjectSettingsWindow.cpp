@@ -3540,7 +3540,7 @@ void ProjectSettingsWindow::drawPhysicsSettings() {
                     m_physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
                 }
                 ImGui::Checkbox("##Physics3D", &m_physics3DEnabled);
-                endSettingsRow("Jolt-based 3D physics. When off, Jolt is left out of exported builds, along with any Rigidbodies and joints the scenes still use. Play always runs with both backends available.");
+                endSettingsRow("Jolt-based 3D physics. When off, Compile and source builds leave Jolt out, along with any Rigidbodies and joints the scenes still use, and the build warns of them. Play and Prebuilt builds always simulate what the scenes use.");
             }
             if (settingsui::beginRow("physics.queries_hit_triggers")) {
                 if (projectBeginSettingsRow("Queries Hit Triggers", !m_physicsQueries.hitTriggers3D)) {
@@ -3911,7 +3911,7 @@ void ProjectSettingsWindow::drawPhysics2DSettings() {
                     m_physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
                 }
                 ImGui::Checkbox("##Physics2D", &m_physics2DEnabled);
-                endSettingsRow("Box2D-based 2D physics. When off, Box2D is left out of exported builds, along with any Rigidbody 2D and joints the scenes still use. Play always runs with both backends available.");
+                endSettingsRow("Box2D-based 2D physics. When off, Compile and source builds leave Box2D out, along with any Rigidbody 2D and joints the scenes still use, and the build warns of them. Play and Prebuilt builds always simulate what the scenes use.");
             }
             if (settingsui::beginRow("physics2d.queries_hit_triggers")) {
                 if (projectBeginSettingsRow("Queries Hit Triggers", !m_physicsQueries.hitTriggers2D)) {
@@ -4126,8 +4126,9 @@ void ProjectSettingsWindow::drawNavigationSettings() {
                     m_navigation.includeInBuilds = true;
                 }
                 ImGui::Checkbox("##NavIncludeInBuilds", &m_navigation.includeInBuilds);
-                endSettingsRow("Recast/Detour in exported builds. Off strips the library: navmesh bakes, queries and agents "
-                    "on navmeshes fail (logged once); NavGrids keep working.");
+                endSettingsRow("Recast/Detour in Compile and source builds. Off strips the library: navmesh bakes, queries and agents "
+                    "on navmeshes fail (logged once), and the build warns of the scenes with one; NavGrids keep working. "
+                    "Prebuilt builds always have it.");
             }
             if (settingsui::beginRow("navigation.crowd_max_agents")) {
                 if (projectBeginSettingsRow("Crowd Max Agents", settings.crowdMaxAgents != defaults.crowdMaxAgents)) {

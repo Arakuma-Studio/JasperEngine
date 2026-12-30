@@ -128,6 +128,10 @@ namespace jasperengine::editor {
         // allows them (Exporter::settingsModules), and a line for each unknown id or switched-off module
         static void alwaysIncluded(ModuleScan& scan, const Project& settings, const Project& project);
         static ModuleUsage analyze(const ModuleScan& scan);
+        // Every scene and prefab with a component of a module its project switch turns off (3D Physics, 2D
+        // Physics, Navigation's Include in Builds), once a module with the first component as `what`.
+        // Scripts are not read: a C++ one can guard on the module's define
+        static std::vector<ModuleEvidence> switchedOffContent(const ModuleScan& scan, const Project& settings, const Project& project);
         // the same with another Lua API description (tests)
         static ModuleUsage analyze(const ModuleScan& scan, const mcp::Json& luaApi);
 
