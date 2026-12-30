@@ -771,7 +771,8 @@ the tool list), `first_call` (the first tool call, which waits for the project t
   0.36 h, the tests' own 0.31 h.
 - The load, in the Linux image on llvmpipe at 2 to 4 CPUs: 1.5 s, the same for `create` and a
   `tools/fixtures` copy; 0.6 s of it is the engine API the editor syncs into
-  `.jasperengine/engine-api` (3,554 files).
+  `.jasperengine/engine-api` (3,554 files then; fewer since it holds only the vendored libraries
+  scripts can include).
 - Fixture copies take milliseconds (23 s for the whole run): of the CI files, 343 start on `create`, 21
   on `pose-animation`, 15 on `html-ui`, none on `build/fixture-unity`; the largest `tools/fixtures`
   project is `reflection-parity` (14 MB, 2 files), the next 1.5 MB. A file's first test takes as long

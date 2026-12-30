@@ -794,6 +794,14 @@ namespace jasperengine::editor{
         void stopVertexAnimatorPreviews();
 
         void copyEngineApiToProject();
+        void syncEngineApi(const std::function<void()>& progress);
+        // whether the project's C++ or CMake names an engine library its scripts have no include
+        // directory for (util/EngineApiSync.h)
+        bool namesOtherEngineLibrary() const;
+        // the snapshot holds every vendored library, not only those (the last sync)
+        bool engineApiHasEveryLibrary = false;
+        // Play starts its build on a worker, the other C++ builds start on the main thread
+        std::mutex engineApiMutex;
 
         void registerSceneManager();
         // one scene of the project, as Play's SceneManager knows it (registerSceneManager)
