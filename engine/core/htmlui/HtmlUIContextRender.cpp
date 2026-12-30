@@ -13,6 +13,7 @@
 #include "RmlRenderer.h"
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "Log.h"
 #include "render/FramebufferRender.h"
 #include "render/SystemRender.h"
@@ -39,7 +40,7 @@ namespace {
         return false;
     }
 
-    // the project's count; 0 = Auto (autoSampleCount of the running platform)
+    // the project's count; 0 = Auto (autoSampleCount of Device::getQualityPlatform)
     int preferredSampleCount = 4;
 
     // 1, 2, 4 or 8 (another count goes to the one below it, at least 1); 0 stays 0
@@ -89,7 +90,7 @@ int HtmlUIContext::getSampleCountOverride() const{
 int HtmlUIContext::getRequestedSampleCount() const{
     if (sampleCountOverride > 0)
         return sampleCountOverride;
-    return preferredSampleCount > 0 ? preferredSampleCount : autoSampleCount(Engine::getPlatform());
+    return preferredSampleCount > 0 ? preferredSampleCount : autoSampleCount(Device::getQualityPlatform());
 }
 
 int HtmlUIContext::getSampleCount() const{

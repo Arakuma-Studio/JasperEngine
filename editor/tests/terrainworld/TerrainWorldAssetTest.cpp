@@ -8,6 +8,11 @@
 
 #include "asset/AssetType.h"
 #include "asset/AssetTypes.h"
+#include "Exporter.h"
+#include "Project.h"
+#include "Scene.h"
+#include "component/TerrainWorldComponent.h"
+#include "component/Transform.h"
 #include "cook/TerrainWorldCooker.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
@@ -15,17 +20,26 @@
 #include "terrainworld/TerrainWorldFiles.h"
 #include "util/AssetDatabase.h"
 
+#include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
+#include "support/TestTempDir.h"
+
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace TerrainWorldAssetTest_cpp {
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 using namespace jasperengine::terraincore;
+using jasperengine::test::TestTempDir;
 namespace fs = std::filesystem;
 
 namespace {
@@ -186,8 +200,8 @@ TEST(TerrainWorldCook, DeterministicPackAndSeamRepair) {
         ASSERT_TRUE(writeTileFile(folder, tile, error)) << error;
     }
     TerrainWorldCookReport first, second;
-    ASSERT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "out1" / "W.terrainworld", false, first, error)) << error;
-    ASSERT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "out2" / "W.terrainworld", false, second, error)) << error;
+    ASSERT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "out1" / "W.terrainworld", TerrainWorldWebLimits::None, first, error)) << error;
+    ASSERT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "out2" / "W.terrainworld", TerrainWorldWebLimits::None, second, error)) << error;
     EXPECT_EQ(first.tiles, 4);
     EXPECT_EQ(first.seamRepairs, 1) << "the lower (x, z) wins, reported once";
     EXPECT_FALSE(first.warnings.empty());
@@ -207,21 +221,91 @@ TEST(TerrainWorldCook, DeterministicPackAndSeamRepair) {
               TileError::None);
     EXPECT_EQ(repaired.sample(1, 10), 1000);
     // the source folder is untouched: the cook repairs a copy
-    EXPECT_GT(TerrainWorldCooker::cook(folder, dir.path / "out3" / "W.terrainworld", false, second, error), false);
+    EXPECT_GT(TerrainWorldCooker::cook(folder, dir.path / "out3" / "W.terrainworld", TerrainWorldWebLimits::None, second, error), false);
     EXPECT_EQ(second.seamRepairs, 1);
 }
 
+// R38: a web world past the limits starts, so a prebuilt web build says it and goes on (red before: not a
+// word), and the compiled export refuses it as it always has
 TEST(TerrainWorldCook, WebLimits) {
     TerrainWorldAssetScratchDir dir;
-    WorldManifest manifest = smallManifest(512);
+    WorldManifest manifest = smallManifest();
     std::string error;
-    const fs::path folder = dir.path / "Big.terrainworld";
-    ASSERT_TRUE(createWorldFolder(folder, manifest, {TileCoord(0, 0)}, error)) << error;
+    const int most = (WORLD_OVERVIEW_MAX_MOBILE - 1) / manifest.lattice.overviewStride;
+    const fs::path fits = dir.path / "Fits.terrainworld", wide = dir.path / "Wide.terrainworld";
+    ASSERT_TRUE(createWorldFolder(fits, manifest, {TileCoord(0, 0), TileCoord(most - 1, 0)}, error)) << error;
+    ASSERT_TRUE(createWorldFolder(wide, manifest, {TileCoord(0, 0), TileCoord(most, 0)}, error)) << error;
     TerrainWorldCookReport report;
-    EXPECT_FALSE(TerrainWorldCooker::cook(folder, dir.path / "web" / "Big.terrainworld", true, report, error));
-    EXPECT_NE(error.find("256"), std::string::npos) << error;
-    // desktop takes it
-    EXPECT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "desktop" / "Big.terrainworld", false, report, error)) << error;
+    for (const TerrainWorldWebLimits limits : {TerrainWorldWebLimits::None, TerrainWorldWebLimits::Warn, TerrainWorldWebLimits::Refuse}) {
+        EXPECT_TRUE(TerrainWorldCooker::cook(fits, dir.path / "out" / "Fits.terrainworld", limits, report, error)) << error;
+        EXPECT_TRUE(report.warnings.empty() && report.webLimits.empty());
+    }
+    const std::string said = "at most " + std::to_string(most) + " tiles a side; Wide.terrainworld spans " + std::to_string(most + 1);
+    EXPECT_TRUE(TerrainWorldCooker::cook(wide, dir.path / "warned" / "Wide.terrainworld", TerrainWorldWebLimits::Warn, report, error)) << error;
+    ASSERT_EQ(report.webLimits.size(), 1u);
+    EXPECT_NE(report.webLimits[0].find(said), std::string::npos) << report.webLimits[0];
+    EXPECT_TRUE(fs::exists(dir.path / "warned" / "Wide.terrainworld" / "world.bin"));
+    EXPECT_FALSE(TerrainWorldCooker::cook(wide, dir.path / "refused" / "Wide.terrainworld", TerrainWorldWebLimits::Refuse, report, error));
+    EXPECT_NE(error.find(said), std::string::npos) << error;
+    EXPECT_TRUE(TerrainWorldCooker::cook(wide, dir.path / "desktop" / "Wide.terrainworld", TerrainWorldWebLimits::None, report, error)) << error;
+    EXPECT_TRUE(report.webLimits.empty());
+
+    // the prebuilt export's result has it as a build warning
+    editor::test::ensureEngine();
+    TestTempDir game("terrain-world-web-limit");
+    TestTempDir::write(game / "game/project.yaml", "name: Worlds\nassetsDir: assets\nluaDir: scripts\n");
+    fs::create_directories(game / "game/assets");
+    fs::copy(wide, game / "game/assets/Wide.terrainworld", fs::copy_options::recursive);
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(game / "game", false));
+    for (const BuildPlatform platform : {BuildPlatform::Web, BuildPlatform::Android}) {
+        Exporter exporter;
+        std::vector<BuildWarning> warnings;
+        std::string failure;
+        EXPECT_TRUE(ExporterTestAccess::copyAssetsFor(exporter, &project, game / "export" / buildPlatformName(platform), ExportMode::Player, platform, {}, warnings, failure)) << failure;
+        EXPECT_EQ(std::count_if(warnings.begin(), warnings.end(), [&](const BuildWarning& warning) {
+            return warning.code == "W-TERRAIN-WORLD-WEB-LIMIT" && warning.message.find(said) != std::string::npos;
+        }), platform == BuildPlatform::Web ? 1 : 0) << buildPlatformName(platform);
+    }
+    editor::test::closeProject(project);
+}
+
+// Every platform runs every tile size. Red before: a build for the web or a phone refused the default 512 or
+// 1024, as their games did not start such a world
+TEST(TerrainWorldExport, EveryTileSizeShipsOnEveryPlatform) {
+    editor::test::ensureEngine();
+    TestTempDir dir("terrain-world-targets");
+    TestTempDir::write(dir / "game/project.yaml", "name: Worlds\nassetsDir: assets\nluaDir: scripts\n");
+    std::string error;
+    for (const int quads : {512, 1024}) {
+        WorldManifest manifest = smallManifest(quads);
+        ASSERT_TRUE(createWorldFolder(dir / "game/assets" / ("World" + std::to_string(quads) + ".terrainworld"), manifest, {TileCoord(0, 0)}, error)) << error;
+    }
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    const uint32_t id = project.createSceneNow("Main", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard);
+    SceneProject* sceneProject = project.getScene(id);
+    for (const char* name : {"World512.terrainworld", "World1024.terrainworld"}) {
+        const Entity world = sceneProject->scene->createEntity();
+        sceneProject->entities.push_back(world);
+        sceneProject->scene->addComponent<Transform>(world, Transform{});
+        TerrainWorldComponent component;
+        component.enabled = false;      // the reference is what ships; no runtime is made here
+        component.worldData = AssetRef(name);
+        sceneProject->scene->addComponent<TerrainWorldComponent>(world, component);
+    }
+    for (const auto& [mode, platform] : {std::pair{ExportMode::Player, BuildPlatform::Web}, {ExportMode::Web, BuildPlatform::Web}, {ExportMode::Player, BuildPlatform::Android},
+                                         {ExportMode::Player, BuildPlatform::IOS}, {ExportMode::Player, BuildPlatform::Windows}, {ExportMode::SourceCode, hostBuildPlatform()}}) {
+        Exporter exporter;
+        std::vector<BuildWarning> warnings;
+        std::string failure;
+        const fs::path target = dir / ("export" + std::to_string(static_cast<int>(mode)) + buildPlatformName(platform));
+        EXPECT_TRUE(ExporterTestAccess::copyAssetsFor(exporter, &project, target, mode, platform, {id}, warnings, failure)) << buildPlatformName(platform) << ": " << failure;
+        for (const BuildWarning& warning : warnings) EXPECT_EQ(warning.message.find(".terrainworld"), std::string::npos) << warning.message;
+    }
+    editor::test::closeProject(project);
 }
 
 }  // namespace TerrainWorldAssetTest_cpp

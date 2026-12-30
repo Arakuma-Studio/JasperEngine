@@ -19,17 +19,21 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 - `get_device_info`: `gpu`, `backend`, `vendor`, `memory_mb`, `cores`, `detected_tier`, `rule`
   (`device`, `name`, `family`, `vendor`, `heuristic`), `reason`, `tier`, `tier_applied`,
   `tier_source` (`none`, `simulated`, `set`, `detected`), `platform` (the family whose table
-  applies), `thermal_state`, `thermal_response`, `thermal_response_enabled`, `recovery_seconds`,
+  applies), `quality_platform` (the platform whose quality defaults apply), `thermal_state`, `thermal_response`, `thermal_response_enabled`, `recovery_seconds`,
   `low_memory_warnings`, `texture_mip_drop`, `applied_overrides` (`{setting, value | factor |
   extra_mips, source: tier | thermal | memory}`), `lod_bias`, `shadow_lod_bias`, `upload_budget_mb`,
   `deferred_uploads`, `playing`, `simulation`, `driver`, `quirks` (`{name, reason, source: rule |
   forced_on}`), `quirks_forced_off`. GPU quirks are driver workarounds that change how a frame is made,
   never what it shows; force one with `JASPERENGINE_GPU_QUIRKS=<name>:on|off` (an editor's environment)
   or a player's `--gpu-quirk`.
-- `set_device_simulation`: `tier` (`auto` applies none), `platform` (`auto` is `mobile` while the
-  Game view simulates a phone, else `desktop`), `thermal_state` (`device` is the machine's). It is
+- `set_device_simulation`: `tier` (`auto` applies none), `platform` (`windows`, `macos`,
+  `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this
+  computer, `mobile` the simulated phone's, else `android`), `thermal_state` (`device` is the machine's). It is
   an editor preference (not undoable), applied in Play. While playing it replies with
   `get_device_info`'s fields two frames later.
+
+A simulated platform also brings, with no tier, the quality the project gives it: shadows, Light Mode's
+Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSAA's Auto and 3D titles.
 
 ## Editing the table
 

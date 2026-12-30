@@ -99,11 +99,35 @@ time_since_start_ms, frame, last_frame_ms, play_state, scene, lua` (in a Lua pha
 `main_thread_cpu_ms` (the main thread's CPU time since its last beat, and whether that is computing
 or waiting), on Linux `main_thread` (its state, kernel wait and whether it masks the capture signal),
 `main_thread_syscall` and `main_thread_pc` (where it waits in the kernel, read from `/proc` without
-its help), `stack`, and what each job thread runs (the main thread: `no job`). The editor frame
+its help), `stack`, and what each job thread runs (the main thread: `no job`). `stall_ended: true`,
+only then present, says the main thread responded again before the stack was complete: the stall was
+real, but the stack may be from after it. The editor frame
 names its phases (`Frame Start`, `Scene Views`, `Main-Thread Tasks`, `Editor UI`, `Editor Render`,
 `Present/Wait`), so a stall outside every busy scope still has one. A stack capture the main thread
 does not answer in 250 ms is withdrawn and tried again on a later report (1, 2, 4 ... 16 reports
 apart while they keep timing out), never turned off for the session.
+
+**Android's headline.** Android keeps the first FATAL log line of a process as its abort message: the
+`Abort message:` of the tombstone and the title Play Console shows for a native crash. The engine's
+handler therefore logs one line that says the crash before the report's own lines:
+
+```text
+SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, shaders 3 pending 57 ready, Example GPU 1, OpenGL ES 3.2 driver 1.0
+```
+
+- The address only for a fault of the hardware: `abort()` and a signal sent by a process have none.
+  `frame 0`: none was drawn. `renderer not started`: it crashed before the GPU was set up.
+- An uncaught C++ exception has another headline, since Android's C++ runtime sets its message first:
+  `terminating due to uncaught exception of type std::runtime_error: <its text>`. That is the text as the
+  code wrote it, so do not put a player's data into an exception.
+- `shaders`: those compiling or being created at the last frame, and those created since the start.
+- The engine puts no scene name, tag or path in it. Those texts are the game's author's or its players',
+  and this line leaves the device with Android's report, whatever the player agreed to. They are in
+  `crash.txt`, which stays.
+- A message set before stays the headline: Android keeps the first, so the allocator's ("Scudo ERROR:
+  corrupted chunk header ...") or a library's failed `CHECK` is not hidden. So does a line the game itself
+  logged at the Fatal level: use Error for what the game survives.
+- `crash.txt` is unchanged, and has the same facts under their keys but the GPU and the shaders.
 
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
 start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it
@@ -123,7 +147,7 @@ signal while the exit runs ends the process at once.
   (writes `handled`). The Console gets the same line.
 - **The toast.** After the editor recovers from a stall, the footer shows `The editor was not
   responding for 7.4 s (Importing model.glb). Details saved.` for 8 s, with **Open** (at most
-  one per minute). The Console gets the line too.
+  one per minute). A click beside its buttons closes it and reaches nothing under it. The Console gets the line too.
 - **Preferences › Diagnostics**: Hang Watchdog (on), Report After (s) (3, 1–60), Interrupt
   Runaway Lua In Play After (s) (10, 0 = never), Show Crash Notice On Startup (on), **Open Crash
   Reports Folder**. They apply at OK, like every preference, and are not undo steps.
@@ -267,12 +291,18 @@ whole path once.
 ## The web
 
 `engine/platform/emscripten/crash_pre.js` is linked with `--pre-js`, so custom page shells keep
-it. The first fatal event (an abort, an uncaught error, an unhandled rejection) logs
-`JASPERENGINE CRASH: <message>`, the stack and the last 200 console lines with `console.error`,
-calls `window.jasperengine.onCrash(report)` when the page defines it (`report = {message, stack,
-logTail, buildHash, product, userAgent, time, journal}`, `journal` being `journal.txt`'s text read
-from the Gameplay Journal's ring in the wasm heap, also logged after the log tail), and shows "The
-game stopped working. [Reload]" unless Show Crash Overlay is off.
+it. The first fatal event logs `JASPERENGINE CRASH: <message>`, the stack and the last 200 console
+lines with `console.error`, calls `window.jasperengine.onCrash(report)` when the page defines it
+(`report = {message, stack, logTail, buildHash, product, userAgent, time, journal}`, `journal` being
+`journal.txt`'s text read from the Gameplay Journal's ring in the wasm heap, also logged after the
+log tail), and shows "The game stopped working. [Reload]" unless Show Crash Overlay is off.
+
+An event is fatal when the game is dead: an abort, a trap of the engine's wasm (a C++ crash), the end
+of an engine thread by an uncaught error, an uncaught error after which the main loop no longer runs,
+or an uncaught error of the engine while it loads. Any other uncaught error or unhandled rejection of
+the page (an ad or analytics script, a pointer lock or fullscreen the browser refused) is logged with
+`console.warn` ("an uncaught error on the page; the game goes on"), once per message, and does not
+call `onCrash`. A page that wants every error listens to `error` and `unhandledrejection` itself.
 
 ## Symbolication
 

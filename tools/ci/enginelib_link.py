@@ -830,4 +830,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    # Windows writes a pipe in its code page (cp1252), which has no character for much of what a build prints
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main(sys.argv[1:]))

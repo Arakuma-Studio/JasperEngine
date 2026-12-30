@@ -27,6 +27,7 @@
 #include "lua.hpp"
 #include "imgui.h"
 #include "font_awesome_names.h"
+#include "project/ProjectScripts.h"
 #include "project/ProjectSettings.h"
 
 #include <algorithm>
@@ -659,6 +660,7 @@ namespace {
         library.building = true;
         library.buildingStamp = stamp;
         const fs::path buildDir = dir / "build";
+        project->scripts().ensureEngineLibraryHeaders();
         library.generator->build(dir, buildDir, kit.cCompiler, kit.cxxCompiler, kit.generator, settings.buildJobs);
         auto generator = library.generator;
         auto poll = std::make_shared<std::function<void()>>();

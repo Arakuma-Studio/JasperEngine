@@ -431,49 +431,6 @@ namespace {
         return overrides;
     }
 
-    // The registry branch of a node with what the instance leaves out removed, every node's
-    // entity id replaced by the local id it is to take (or removed: a new one), and the
-    // registry ids in decode order. A nested root's children (the GameObjects this prefab
-    // adds to that nested instance) are left out: they come once the nested instance exists.
-    void prepareBranch(YAML::Node node, const std::function<bool(Entity)>& absent, const std::function<Entity(Entity)>& localId,
-            std::vector<Entity>& registryOrder, const std::string& prefabKey) {
-        const YAML::Node readNode = node;
-        const Entity registryEntity = editor::YamlNumbers::as<Entity>(readNode["entity"]);
-        registryOrder.push_back(registryEntity);
-        const Entity local = localId(registryEntity);
-        if (local != NULL_ENTITY) {
-            node["entity"] = local;
-        } else {
-            node.remove("entity");
-        }
-        node.remove("addedTo");
-        node.remove("childIndex");
-        const YAML::Node components = readNode["components"];
-        if (components && components.IsMap() && components[prefabKey]) {
-            // a nested prefab root brings its own GameObjects
-            node.remove("children");
-            node.remove("prefabInstance");
-            return;
-        }
-        const YAML::Node children = readNode["children"];
-        if (children && children.IsSequence()) {
-            YAML::Node kept(YAML::NodeType::Sequence);
-            for (YAML::Node child : children) {
-                const YAML::Node readChild = child;
-                if (!readChild.IsMap() || !readChild["entity"] || absent(editor::YamlNumbers::as<Entity>(readChild["entity"]))) {
-                    continue;
-                }
-                prepareBranch(child, absent, localId, registryOrder, prefabKey);
-                kept.push_back(child);
-            }
-            if (kept.size() > 0) {
-                node["children"] = kept;
-            } else {
-                node.remove("children");
-            }
-        }
-    }
-
 }
 
 // ---- Nested instances, stripped objects and the layers of nested data (PREFABS.md 17) ----

@@ -620,14 +620,13 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
             platformIcon = FileUtils::pathToGenericUtf8(project.settings().getWebProjectSettings().favicon);
             break;
     }
-    // the chains the platform's build follows (section 3: macOS, iOS and Windows skip the shared Player values)
-    const bool sharedChain = profile.platform == BuildPlatform::Android || profile.platform == BuildPlatform::Linux ||
-                             profile.platform == BuildPlatform::Web;
-    resolved["product_name"] = sharedChain ? chain({{profile.productName, "profile"}, {platformName, nameKey}, {app.name, "player.application_name"},
-                                                    {projectName, "Project Name"}})
-                                           : chain({{profile.productName, "profile"}, {platformName, nameKey}, {projectName, "Project Name"}});
+    // the chains the platform's build follows
+    resolved["product_name"] = chain({{profile.productName, "profile"}, {platformName, nameKey}, {app.name, "player.application_name"},
+                                      {projectName, "Project Name"}});
     if (profile.platform == BuildPlatform::MacOS || profile.platform == BuildPlatform::IOS)
-        resolved["identifier"] = chain({{profile.identifier, "profile"}, {platformId, idKey}, {fallbackId, "default"}});
+        resolved["identifier"] = chain({{profile.identifier, "profile"}, {platformId, idKey},
+                                        {app.identifierOnApple && app.identifier != ApplicationSettings{}.identifier ? app.identifier : "", "player.identifier"},
+                                        {fallbackId, "default"}});
     else if (profile.platform == BuildPlatform::Android)
         resolved["identifier"] = chain({{profile.identifier, "profile"}, {platformId, idKey}, {app.identifier, "player.identifier"},
                                         {ApplicationSettings{}.identifier, "default"}});
@@ -635,7 +634,7 @@ std::map<std::string, buildprofiles::ResolvedValue> buildprofiles::resolveIdenti
         resolved["identifier"] = chain({{profile.identifier, "profile"}, {app.identifier, "player.identifier"}, {ApplicationSettings{}.identifier, "default"}});
     const std::string androidVersion = project.settings().getApplicationVersion(project.settings().getAndroidProjectSettings().versionName);
     ResolvedValue version = profile.platform == BuildPlatform::MacOS || profile.platform == BuildPlatform::IOS
-        ? chain({{platformVersion, std::string(buildPlatformName(profile.platform)) + ".version_name"}, {"1.0", "default"}})
+        ? chain({{platformVersion, std::string(buildPlatformName(profile.platform)) + ".version_name"}, {app.version, "player.version"}, {"1.0", "default"}})
         : chain({{project.settings().getAndroidProjectSettings().versionName, "android.version_name"}, {app.version, "player.version"}, {androidVersion, "default"}});
     if (!profile.versionSuffix.empty() && profile.platform != BuildPlatform::MacOS && profile.platform != BuildPlatform::IOS &&
         profile.platform != BuildPlatform::Windows) {

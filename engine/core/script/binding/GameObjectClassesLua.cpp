@@ -1204,6 +1204,9 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("topClip",  &Camera::getTopClip, &Camera::setTopClip)
         .addProperty("aspect",  &Camera::getAspect, &Camera::setAspect)
         .addProperty("yfov",  &Camera::getYFov, &Camera::setYFov)
+        // what another screen shape keeps (FieldOfViewAxis.*), and the vertical angle it gives now
+        .addProperty("fovAxis",  &Camera::getFovAxis, &Camera::setFovAxis)
+        .addProperty("viewFov",  &Camera::getViewFov)
         .addProperty("type",  &Camera::getType, &Camera::setType)
         .addFunction("setType", &Camera::setType)
         .addProperty("target",  &Camera::getTarget, (void(Camera::*)(Vector3))&Camera::setTarget)
@@ -1257,6 +1260,13 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addFunction("getDistanceFromTarget", &Camera::getDistanceFromTarget)
         .addFunction("updateCamera", &Camera::updateCamera)
         .endClass();
+
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("FieldOfViewAxis")
+        .addVariable("VERTICAL", FieldOfViewAxis::VERTICAL)
+        .addVariable("HORIZONTAL", FieldOfViewAxis::HORIZONTAL)
+        .addVariable("BOTH", FieldOfViewAxis::BOTH)
+        .endNamespace();
 
     luabridge::getGlobalNamespace(L)
         .beginNamespace("CameraUpdateMode")

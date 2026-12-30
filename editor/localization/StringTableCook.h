@@ -10,7 +10,8 @@
 //   translation languages, the default first. A translation of a language outside a non-empty
 //   list is left out with W-L10N-LANGUAGE-DROPPED.
 // - Warnings, none blocking: W-L10N-UNKNOWN-KEY (an HTML data-l10n-* or a Text localizationKey no table
-//   has), W-L10N-UNTRANSLATED (per shipped language, the count), W-L10N-STALE, W-L10N-BAD-MESSAGE.
+//   has), W-L10N-UNTRANSLATED (per shipped language, the count), W-L10N-STALE, W-L10N-BAD-MESSAGE,
+//   W-L10N-MISSING-GLYPHS (per shipped language, characters no font of the game has: LanguageFontCheck.h).
 //   Two keys of one table with one hash are an export error naming both.
 // - Thread-safety: reads and writes files; no editor state but the arguments.
 
@@ -70,10 +71,10 @@ namespace jasperengine::editor {
             size_t bytes = 0;
         };
         // `seed` changes the key hashes (tests force a collision with it); `onlyNamespaces`: the
-        // tables a bundle holds (content-bundles R48), null every one
+        // tables a bundle holds (content-bundles R48), null every one; `defaultFont`: ui.default_font
         CookResult cookLocalization(const std::filesystem::path& projectPath, const LocalizationSettings& settings,
                                     const std::filesystem::path& assetsOut, uint64_t seed = 0,
-                                    const std::set<std::string>* onlyNamespaces = nullptr);
+                                    const std::set<std::string>* onlyNamespaces = nullptr, const std::string& defaultFont = {});
 
         // the editor's Localization from the project's tables (open, Play, after an edit)
         void refreshEditorLocalization(Project* project);

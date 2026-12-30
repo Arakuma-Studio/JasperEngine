@@ -13,6 +13,8 @@
 #include "util/FileUtils.h"
 #include "util/SystemFonts.h"
 #include "util/SafeWrite.h"
+#include "Engine.h"
+#include "device/DeviceTypes.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "htmlui/VideoImporter.h"
 #include "texture/TextureCookQueue.h"
@@ -531,7 +533,16 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (gameNode["event_lines"]) gameViewSettings.eventLines = gameNode["event_lines"].as<bool>();
                 if (gameNode["atmosphere_quality"]) gameViewSettings.atmosphereQuality = std::clamp(gameNode["atmosphere_quality"].as<int>(), -1, 3);
                 if (gameNode["device_tier"]) gameViewSettings.deviceTier = std::clamp(gameNode["device_tier"].as<int>(), -1, 3);
-                if (gameNode["device_platform"]) gameViewSettings.devicePlatform = std::clamp(gameNode["device_platform"].as<int>(), -1, 2);
+                if (gameNode["simulated_platform"]) {
+                    jasperengine::Platform platform;
+                    if (DeviceNames::platformFromName(gameNode["simulated_platform"].as<std::string>().c_str(), platform)) gameViewSettings.devicePlatform = (int)platform;
+                } else if (gameNode["device_platform"]) {
+                    // before the platforms were told apart: 0 Desktop, 1 Mobile, 2 Web
+                    const int family = gameNode["device_platform"].as<int>();
+                    if (family == 0) gameViewSettings.devicePlatform = (int)Engine::getPlatform();
+                    else if (family == 1) gameViewSettings.devicePlatform = (int)jasperengine::Platform::Android;
+                    else if (family == 2) gameViewSettings.devicePlatform = (int)jasperengine::Platform::Web;
+                }
                 if (gameNode["device"]) gameViewSettings.device = gameNode["device"].as<std::string>();
                 if (gameNode["orientation"]) gameViewSettings.orientation = gameNode["orientation"].as<int>();
                 if (gameNode["language"]) gameViewSettings.language = gameNode["language"].as<std::string>();
@@ -890,7 +901,7 @@ bool AppSettings::saveSettings() {
         if (gameViewSettings.eventLines) gameNode["event_lines"] = true;
         gameNode["atmosphere_quality"] = gameViewSettings.atmosphereQuality;
         if (gameViewSettings.deviceTier >= 0) gameNode["device_tier"] = gameViewSettings.deviceTier;
-        if (gameViewSettings.devicePlatform >= 0) gameNode["device_platform"] = gameViewSettings.devicePlatform;
+        if (gameViewSettings.devicePlatform >= 0) gameNode["simulated_platform"] = DeviceNames::platform((jasperengine::Platform)gameViewSettings.devicePlatform);
         if (!gameViewSettings.device.empty()) gameNode["device"] = gameViewSettings.device;
         if (gameViewSettings.orientation != GameViewSettings{}.orientation) gameNode["orientation"] = gameViewSettings.orientation;
         if (!gameViewSettings.language.empty()) gameNode["language"] = gameViewSettings.language;
@@ -1096,13 +1107,12 @@ bool AppSettings::writeMerged() {
             }
         }
     }
-    // recent projects: an ordered union, this process's records first
-    std::vector<hub::RecentProject> recent = hub::recent::fromYaml(settingsData["recent_projects"]);
-    for (hub::RecentProject& other : hub::recent::fromYaml(current["recent_projects"])) {
-        const bool seen = std::any_of(recent.begin(), recent.end(), [&](const hub::RecentProject& p) { return p.path == other.path; });
-        if (!seen) recent.push_back(std::move(other));
-    }
-    hub::recent::enforceCap(recent);
+    // recent projects: both editors' changes since this one last read the file. A file without the
+    // list (deleted, or set aside as unreadable) removed nothing.
+    const std::vector<hub::RecentProject> base = hub::recent::fromYaml(loadedSettings["recent_projects"]);
+    const std::vector<hub::RecentProject> theirs =
+        current.IsMap() && current["recent_projects"] ? hub::recent::fromYaml(current["recent_projects"]) : base;
+    const std::vector<hub::RecentProject> recent = hub::recent::merge(base, hub::recent::fromYaml(settingsData["recent_projects"]), theirs);
     merged["recent_projects"] = hub::recent::toYaml(recent);
 
     io::AtomicWriteOptions options;
@@ -1211,6 +1221,10 @@ const std::vector<hub::RecentProject>& AppSettings::getRecentProjectRecords() {
 }
 
 void AppSettings::setRecentProjectRecords(const std::vector<hub::RecentProject>& records) {
+    // the last project, taken off the list: the next start would open it and list it again
+    if (hub::recent::contains(recentProjects, lastProjectPath) && !hub::recent::contains(records, lastProjectPath)) {
+        lastProjectPath.clear();
+    }
     recentProjects = records;
     hub::recent::enforceCap(recentProjects);
     saveSettings();

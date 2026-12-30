@@ -9,12 +9,14 @@
 #include "component/TilemapLayerComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "sprite/SpriteSkinning.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #if JASPERENGINE_VOXEL
 #include "subsystem/VoxelSystem.h"
 #endif
 #include "component/Transform.h"
 #include "model/ModelCpuData.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "component/UIDocumentComponent.h"
 #include "component/ButtonComponent.h"
@@ -513,7 +515,7 @@ namespace {
             if (camera.type == CameraType::CAMERA_PERSPECTIVE){
                 const Vector3 forward = cameraRotation * Vector3(0.0f, 0.0f, -1.0f);
                 const float depth = std::max(1e-4f, (worldPosition - cameraPosition).dotProduct(forward));
-                viewport = depth * 2.0f * std::tan(camera.yfov * 0.5f);
+                viewport = depth * 2.0f * std::tan(viewVerticalFov(camera) * 0.5f);
             }else{
                 viewport = std::fabs(camera.topClip - camera.bottomClip);
             }
@@ -4234,7 +4236,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.postColor = postColorVariants;
     environment.litQualityHigh = QualityResolver::litQuality(scene->getLitQuality()) == LitQuality::HIGH;
     environment.pbrTier = MaterialPbr::getRuntimeTier();
-    environment.terrainTier = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Engine::getPlatform()));
+    environment.terrainTier = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
     environment.terrainShippedMask = terraincore::TerrainQualitySettings::getShippedMask();
     environment.terrainDebugView = static_cast<int>(terraincore::TerrainQualitySettings::getDebugView());
     {
@@ -11786,7 +11788,7 @@ RenderSystem::LodView RenderSystem::computeLodView(const CameraComponent& camera
     view.fadeDuration = scene->getMeshLodCrossFadeDuration();
     view.origin = cameraTransform.worldPosition;
     if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-        view.perUnit = 2.0f * std::tan(camera.yfov * 0.5f) / viewHeight;
+        view.perUnit = 2.0f * std::tan(viewVerticalFov(camera) * 0.5f) / viewHeight;
     }else{
         view.constant = std::abs(camera.topClip - camera.bottomClip) / viewHeight;
     }
@@ -17982,7 +17984,7 @@ float RenderSystem::computePointsScale(const CameraComponent& camera, float view
     }
 
     if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-        float tanHalfFov = tanf(camera.yfov * 0.5f);
+        float tanHalfFov = tanf(viewVerticalFov(camera) * 0.5f);
         if (tanHalfFov <= 0.0f){
             return 1.0f;
         }
@@ -18678,7 +18680,7 @@ void RenderSystem::composeCameraMatrices(const CameraComponent& camera, const Tr
         out.projection = Matrix4::orthoMatrix(leftClip, rightClip, bottomClip, topClip, camera.nearClip, camera.farClip);
     }else if (camera.type == CameraType::CAMERA_PERSPECTIVE){
         const Vector2 nearFar = getCameraNearFar(camera);
-        out.projection = Matrix4::perspectiveMatrix(camera.yfov, camera.aspect, nearFar.x, nearFar.y);
+        out.projection = Matrix4::perspectiveMatrix(viewVerticalFov(camera), camera.aspect, nearFar.x, nearFar.y);
     }else{
         out.projection = camera.projectionMatrix;
     }
@@ -18814,7 +18816,7 @@ RenderSystem::ReflectionViewer RenderSystem::ReflectionViewer::of(const CameraCo
     // the eye in world space, from the view matrix (whatever the camera's transform holds)
     viewer.eye = camera.viewMatrix.inverse() * Vector3(0.0f, 0.0f, 0.0f);
     viewer.type = camera.type;
-    viewer.yfov = camera.yfov;
+    viewer.yfov = viewVerticalFov(camera);
     viewer.aspect = camera.aspect;
     viewer.nearClip = camera.nearClip;
     viewer.farClip = camera.farClip;
@@ -19666,6 +19668,11 @@ void RenderSystem::updateCameraSizeForCanvas(Entity entity, float canvasWidth, f
                 camera.needUpdate = true;
             }
         }
+
+        // the canvas the project is designed for can change while the camera's aspect stays
+        if (camera.fovAxis != FieldOfViewAxis::VERTICAL && camera.type == CameraType::CAMERA_PERSPECTIVE &&
+            std::fabs(camera.projectionMatrix[1][1] * std::tan(viewVerticalFov(camera) * 0.5f) - 1.0f) > 1e-5f)
+            camera.needUpdate = true;
     }
 }
 

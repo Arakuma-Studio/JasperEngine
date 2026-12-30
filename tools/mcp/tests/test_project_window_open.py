@@ -430,6 +430,7 @@ async def folder_clicks(slow_ms: int, apart_ms: int, label: str) -> bool:
         rect = await ui.wait_probe("project.file.Folder")
         await ui.move(centre(ui, rect))
         await ui_input.input_ready(ed)
+        await ui.uncovered(centre(ui, rect))
         ui.xdo("click", "--repeat", "2", "--delay", str(apart_ms), "1")
         opened = ui_input.project_folder_open(ed, "Folder")
         # (frames: each takes slow_ms; a double click opens the folder in the frame that takes it)

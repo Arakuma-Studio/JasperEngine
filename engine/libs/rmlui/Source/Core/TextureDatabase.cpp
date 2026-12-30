@@ -48,20 +48,31 @@ auto CallbackTextureDatabase::EnsureLoaded(RenderManager* render_manager, Render
 	-> CallbackTextureEntry&
 {
 	CallbackTextureEntry& data = texture_list[callback_index];
-	if (!data.texture_handle && !data.load_failed)
+	// (an entry without its callback is being generated: a callback that asks for its own texture finds none yet)
+	if (data.texture_handle || data.load_failed || !data.callback)
+		return data;
+
+	// Fork (FX-NTEX): the callback may make or load other callback textures, which moves the entries when the list grows:
+	// nothing of the entry is used while it runs, neither the callback itself nor what it writes its result to.
+	CallbackTextureFunction callback = std::move(data.callback);
+	data.callback = nullptr;
+	TextureHandle texture_handle = {};
+	Vector2i dimensions;
+
+	// Fork (P7-F2): drawn into layers the size of the viewport, whichever layer is the top one now.
+	render_manager->BeginTextureGeneration();
+	const bool generated = callback(CallbackTextureInterface(*render_manager, *render_interface, texture_handle, dimensions));
+	render_manager->EndTextureGeneration();
+
+	CallbackTextureEntry& result = texture_list[callback_index];
+	result.callback = std::move(callback);
+	result.load_failed = !generated;
+	if (generated)
 	{
-		// Fork (P7-F2): drawn into layers the size of the viewport, whichever layer is the top one now.
-		render_manager->BeginTextureGeneration();
-		const bool generated = data.callback(CallbackTextureInterface(*render_manager, *render_interface, data.texture_handle, data.dimensions));
-		render_manager->EndTextureGeneration();
-		if (!generated)
-		{
-			data.load_failed = true;
-			data.texture_handle = {};
-			data.dimensions = {};
-		}
+		result.texture_handle = texture_handle;
+		result.dimensions = dimensions;
 	}
-	return data;
+	return result;
 }
 
 size_t CallbackTextureDatabase::size() const

@@ -45,6 +45,10 @@ namespace SoLoud
     int miniaudio_capture_open(const char *, unsigned int, captureCallback, void *, unsigned int *) { return CAPTURE_NOT_IMPLEMENTED; }
     int miniaudio_capture_lost() { return 0; }
     void miniaudio_capture_close() {}
+    // JasperEngine patch: the playback device (soloud.h)
+    int miniaudio_playback_stopped() { return 0; }
+    int miniaudio_playback_start() { return 0; }
+    int miniaudio_playback_reopen() { return 0; }
 }
 
 #else
@@ -62,6 +66,8 @@ namespace SoLoud
 namespace SoLoud
 {
     ma_device gDevice;
+    // JasperEngine patch: what miniaudio_playback_reopen opens it with again
+    static ma_device_config gPlaybackConfig;
 
     void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
     {
@@ -132,9 +138,25 @@ namespace SoLoud
 
         aSoloud->mBackendCleanupFunc = soloud_miniaudio_deinit;
 
+        // JasperEngine patch: the rate and channels Soloud mixes at from here
+        gPlaybackConfig = config;
+        gPlaybackConfig.sampleRate = gDevice.sampleRate;
+        gPlaybackConfig.playback.channels = gDevice.playback.channels;
+
         ma_device_start(&gDevice);
         aSoloud->mBackendString = "MiniAudio";
         return 0;
+    }
+
+    // JasperEngine patch: the playback device after the OS stopped it (soloud.h)
+    int miniaudio_playback_stopped()
+    {
+        return ma_device_get_state(&gDevice) == ma_device_state_stopped ? 1 : 0;
+    }
+
+    int miniaudio_playback_start()
+    {
+        return ma_device_start(&gDevice) == MA_SUCCESS ? 1 : 0;
     }
 
     // JasperEngine patch: one capture device (soloud.h), on a context of its own so the playback
@@ -208,6 +230,22 @@ namespace SoLoud
         gCaptureCallback = NULL;
         gCaptureUserData = NULL;
         gCaptureClosing = 0;
+    }
+
+    int miniaudio_playback_reopen()
+    {
+        if (gCaptureOpen)
+            gCaptureLost = 1;
+        SoLoud::Soloud *soloud = (SoLoud::Soloud *)gPlaybackConfig.pUserData;
+        // no callback runs after this: the mixer's state stays as it is
+        soloud_miniaudio_deinit(soloud);
+        if (ma_device_init(soloud_miniaudio_context(soloud->mIosSessionCategory), &gPlaybackConfig, &gDevice) != MA_SUCCESS)
+        {
+            soloud_miniaudio_uninit_context();
+            return 0;
+        }
+        soloud->mBackendLatencyFrames = gDevice.playback.internalPeriodSizeInFrames * gDevice.playback.internalPeriods;
+        return 1;
     }
 
     int miniaudio_capture_open(const char *aDevice, unsigned int aSamplerate, captureCallback aCallback, void *aUserData,

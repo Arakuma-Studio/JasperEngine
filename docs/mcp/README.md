@@ -209,7 +209,9 @@ Agents edit code with their own tools, not through MCP file tools:
 - `editor_status` returns the project's absolute path (`project.path`).
 - The engine API is in `.jasperengine/engine-api/`: C++ headers, and Lua API stubs (LuaLS
   annotations) in `.jasperengine/engine-api/lua/`, written whenever the editor creates or
-  opens a project. lua-language-server reads the generated `.luarc.json` (whose
+  opens a project. Of the vendored libraries (`libs/`) it holds those C++ scripts have an include
+  directory for; it holds all of them when a C++ or CMake file of the project names another one
+  (`#include "libs/stb/stb_image.h"`, `${JASPERENGINE_API_DIR}`). lua-language-server reads the generated `.luarc.json` (whose
   `workspace.library` is the stubs folder, and `runtime.plugin` the plugin that checks
   assignments such as `Engine.timeScale = 0.5`); clangd reads the generated `.clangd`, which points
   it at `.jasperengine/clangd/compile_commands.json`. A Lua script whose module is declared

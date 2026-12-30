@@ -225,11 +225,37 @@ std::string editor::Exporter::applicationIdOf(const Project& project, BuildPlatf
         const std::string id = project.settings().getApplicationIdentifier(project.settings().getAndroidProjectSettings().packageName);
         return id.empty() ? "com.jasperengine." + appName : id;
     }
-    if (platform == BuildPlatform::IOS) {
-        const IOSProjectSettings& ios = project.settings().getIOSProjectSettings();
-        return ios.bundleIdentifier.empty() ? "com.jasperengine." + appName : ios.bundleIdentifier;
-    }
+    if (platform == BuildPlatform::IOS) return appleIdentifiersOf(project, platform, appName).prebuilt;
     return "";
+}
+
+Exporter::AppleIdentifiers editor::Exporter::appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName) {
+    const ProjectSettings& settings = project.settings();
+    const std::string own = platform == BuildPlatform::IOS ? settings.getIOSProjectSettings().bundleIdentifier : settings.getMacOSProjectSettings().bundleIdentifier;
+    AppleIdentifiers ids;
+    ids.source = settings.getApplicationIdentifier(own);
+    ids.placeholder = ids.source == ApplicationSettings{}.identifier;
+    const bool shared = settings.getApplicationSettings().identifierOnApple && !ids.placeholder;
+    ids.prebuilt = !own.empty() || shared ? ids.source : "com.jasperengine." + appName;
+    return ids;
+}
+
+void editor::Exporter::warnAppleIdentifier(BuildPlatform platform, bool prebuilt) {
+    const AppleIdentifiers ids = appleIdentifiersOf(*settings, platform, getAppName());
+    if (ids.prebuilt == ids.source && !ids.placeholder) return;
+    const std::string title = platform == BuildPlatform::IOS ? "iOS" : "macOS";
+    const std::string& mine = prebuilt ? ids.prebuilt : ids.source;
+    const std::string both = title + ": this " + (prebuilt ? "prebuilt build" : "source export") + " is the app " + mine;
+    const std::string other = std::string(prebuilt ? "a source export" : "a prebuilt build") + " of this project is " + (prebuilt ? ids.source : ids.prebuilt);
+    const std::string keep = "Project Settings > " + title + " > Bundle Identifier";
+    if (ids.placeholder) {
+        warn("W-APPLE-IDENTIFIER-PLACEHOLDER", both + (ids.prebuilt == ids.source ? "" : ", and " + other) + ": Player > Application Identifier still has its placeholder, " +
+             ids.source + ". Set your own there before the game first ships; if it is out already, keep its identifier in " + keep);
+        return;
+    }
+    warn("W-APPLE-IDENTIFIER", both + ", and " + other + ". Phones and stores take another identifier for another app, which has none of the first one's saves. To stay " +
+         mine + " whatever the build method, set " + keep + " to it" +
+         (prebuilt ? "; for a game that has not shipped, turn on Player > Use Identifier on iOS and macOS" : ""));
 }
 
 std::string editor::Exporter::applicationId() const {
@@ -722,6 +748,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     resolveShaderKeys();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
+    warnAssetNameSpelling();
     if (cancelled()) return false;
     if (!copyLua()) return false;
     if (!checkHtmlUIReferences()) return false;
@@ -1235,12 +1262,7 @@ bool editor::Exporter::finalizeWindows() {
     // the icon and version resources: patched on a Windows host; elsewhere the engine's icon
     // stays in the file (the window and taskbar take icon.png at runtime)
     std::string error;
-    platform::WindowsVersionInfo info;
-    const WindowsProjectSettings& windows = settings->settings().getWindowsProjectSettings();
-    info.productName = windows.productName.empty() ? project->getName() : windows.productName;
-    info.companyName = windows.companyName;
-    info.fileVersion = windows.fileVersion;
-    info.productVersion = windows.productVersion;
+    const platform::WindowsVersionInfo info = windowsVersionInfo();
     fs::path icon = settings->settings().getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     if (platform::canPatchExecutableResources()) {
@@ -1256,6 +1278,24 @@ bool editor::Exporter::finalizeWindows() {
     result.executable = stagingDir / app;
     result.artifacts = {stagingDir / app};
     return true;
+}
+
+platform::WindowsVersionInfo editor::Exporter::windowsVersionInfo() const {
+    const ProjectSettings& values = settings->settings();
+    const WindowsProjectSettings& windows = values.getWindowsProjectSettings();
+    return {values.getApplicationName(windows.productName), windows.companyName, values.getApplicationFileVersion(windows.fileVersion),
+            values.getApplicationFileVersion(windows.productVersion)};
+}
+
+std::string editor::Exporter::appleVersion(const std::string& versionName) {
+    const ProjectSettings& values = settings->settings();
+    const std::string version = ProjectSettings::toAppleVersion(values.getApplicationVersion(versionName));
+    // an app shipped by an editor that wrote 1.0 whatever Player > Version said
+    if (versionName.empty() && version.rfind("0", 0) == 0)
+        warn("W-APPLE-VERSION-BELOW-1", "This build's version is " + version + " (Player > Version). Earlier editors shipped it as 1.0 when Version Name was empty, "
+             "and the App Store takes no lower version for the same app: if a 1.0 is out, set Project Settings > " +
+             std::string(config.platform == BuildPlatform::IOS ? "iOS" : "macOS") + " > Version Name to a higher one");
+    return version;
 }
 
 std::string editor::Exporter::windowsSigningBlocker() const {
@@ -1309,11 +1349,12 @@ bool editor::Exporter::finalizeMacOS() {
     const fs::path bundle = stagingDir / (app + ".app");
     platform::MacBundleSettings macBundle;
     const MacOSProjectSettings& mac = settings->settings().getMacOSProjectSettings();
-    macBundle.bundleName = mac.applicationName.empty() ? project->getName() : mac.applicationName;
+    macBundle.bundleName = settings->settings().getApplicationName(mac.applicationName);
     macBundle.executable = app;
-    macBundle.bundleIdentifier = mac.bundleIdentifier.empty() ? "com.jasperengine." + app : mac.bundleIdentifier;
-    macBundle.version = mac.versionName.empty() ? "1.0" : mac.versionName;
-    macBundle.build = mac.buildNumber.empty() ? "1" : mac.buildNumber;
+    macBundle.bundleIdentifier = appleIdentifiersOf(*settings, BuildPlatform::MacOS, app).prebuilt;
+    warnAppleIdentifier(BuildPlatform::MacOS, true);
+    macBundle.version = appleVersion(mac.versionName);
+    macBundle.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(mac.buildNumber));
     macBundle.highDpi = mac.highDpi;
     fs::path icon = mac.icon.empty() ? settings->settings().getWindowIcon() : mac.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
@@ -1580,22 +1621,30 @@ bool editor::Exporter::finalizeAndroid() {
     return true;
 }
 
-bool editor::Exporter::finalizeIOS() {
-    setProgressRaw("Writing the Xcode project...", 0.9f);
+platform::IosProjectSettings editor::Exporter::iosProjectSettings() {
     platform::IosProjectSettings xcode;
     const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     xcode.appName = getAppName();
-    xcode.displayName = ios.applicationName.empty() ? project->getName() : ios.applicationName;
+    xcode.displayName = settings->settings().getApplicationName(ios.applicationName);
     xcode.bundleIdentifier = applicationId();
-    xcode.version = ios.versionName.empty() ? "1.0" : ios.versionName;
-    xcode.build = ios.buildNumber.empty() ? "1" : ios.buildNumber;
+    warnAppleIdentifier(BuildPlatform::IOS, true);
+    xcode.version = appleVersion(ios.versionName);
+    xcode.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(ios.buildNumber));
     xcode.teamId = ios.teamId;
     xcode.exportMethod = ios.exportMethod;
     xcode.hideStatusBar = ios.hideStatusBar;
+    xcode.hideHomeIndicator = ios.hideHomeIndicator;
+    xcode.highRefreshRate = ios.supportsHighRefreshRate;
     xcode.presentation = settings->settings().getPresentationSettings();
     fs::path icon = ios.icon.empty() ? settings->settings().getWindowIcon() : ios.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     xcode.iconPng = icon;
+    return xcode;
+}
+
+bool editor::Exporter::finalizeIOS() {
+    setProgressRaw("Writing the Xcode project...", 0.9f);
+    platform::IosProjectSettings xcode = iosProjectSettings();
     xcode.runtimeDir = player->dir / "ios";
     xcode.projectDir = stagingDir / getAppName();
     xcode.simulator = config.iosSimulator;

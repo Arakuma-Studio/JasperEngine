@@ -55,6 +55,7 @@ namespace jasperengine::editor {
         uint32_t sceneId = 0;
         Entity source = NULL_ENTITY;
         std::string name;
+        int tileQuads = 0;      // 0: from the Terrain (planTerrainConversion)
         std::string error;
         std::function<void()> cancel;
     };

@@ -1827,8 +1827,8 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
                      "`GameObject.destroy`). A prefab loaded only by path (`PrefabAsset::load`) must be in `standalonePrefabs` "
                      "(Assets > Prefabs) or the build lacks it.\n\n";
     agentsContent += "## Physics backends\n\n";
-    agentsContent += "Project Settings > Physics > 3D Physics and Physics 2D > 2D Physics only change the export, which drops a disabled "
-                     "backend: code that must build either way guards on `JASPERENGINE_PHYSICS_2D` / `JASPERENGINE_PHYSICS_3D`.\n";
+    agentsContent += "Project Settings > Physics > 3D Physics and Physics 2D > 2D Physics only change Compile and source builds, which drop a "
+                     "disabled backend: code that must build either way guards on `JASPERENGINE_PHYSICS_2D` / `JASPERENGINE_PHYSICS_3D`.\n";
 
     FileUtils::writeIfChanged(agentsFile, withAgentsMarker(agentsContent));
     writeClaudeFile(projectPath);

@@ -97,10 +97,20 @@ A surface bakes a Terrain World from its tiles, one height lattice per tile at t
 spacing (coarser when the voxels are larger), with each tile's holes left out. Tiles that are not in
 memory are loaded by the World's streamer while the bake shows Baking. A surface without a Volume is
 refused on a World of more than 64 tiles: set **Collect Objects** to Volume, or turn on **Follow
-Terrain World Focus**. With Follow on, the surface bakes the tiles within **Radius** (128 m by
-default) of the World's focus (its Focus GameObject, else its camera) and, in play, rebakes with
+Terrain World Focus**. A surface added in the editor to a scene with a Terrain World starts with it on
+(one a script makes starts with it off). With Follow on, the surface bakes the tiles within **Radius** (80 m on a
+surface added in the editor or by an agent, 128 m on one a script makes unless it sets `followRadius`) of the World's focus (its Focus GameObject, else its camera) and, in play, rebakes with
 `updateTiles` once the focus has moved a quarter of a tile, dropping tiles beyond Radius plus half a
-tile; agents keep walking meanwhile. A single-threaded web build follows only when a script sets
+tile; agents keep walking meanwhile.
+
+One navmesh cannot always hold whole World tiles: tiles of 512 m at the default voxel size are too
+large. The surface then bakes only the navmesh tiles within Radius and a margin, and brings the next
+ones in each time the focus has moved a quarter of the Radius; tiles that stay are not baked again.
+The settings alone decide this (Radius, Voxel Size, Tile Size and the World's tile size), so it is the
+same on every platform and never changes during a walk; the Inspector says when it applies. A Radius
+too large even for that is refused, with the largest Radius and the smallest Voxel Size that fit.
+
+A single-threaded web build follows only when a script sets
 `NavMeshSurface.followTerrainWorldFocus`.
 
 ### Runtime carving
@@ -564,8 +574,10 @@ metres; the scene's points per metre convert them.
   damaged file is refused: the surface reports Not baked and logs why.
 - Exported builds ship the baked files. The export check warns when a scene in the build has a
   surface that is not baked or is out of date.
-- **Include in Builds** off builds the game without Recast/Detour (`JASPERENGINE_NAVIGATION=OFF`):
-  navmesh bakes, queries and agents on navmeshes fail and log once; grids keep working.
+- **Include in Builds** off makes Compile and source builds without Recast/Detour
+  (`JASPERENGINE_NAVIGATION=OFF`): navmesh bakes, queries and agents on navmeshes fail and log once;
+  grids keep working. The build warns `W-MODULE-SWITCHED-OFF` with the scenes and prefabs that have a
+  NavMesh Surface. Prebuilt builds always have Recast/Detour.
 - Scenes without navigation components cost nothing: the navigation system does no work and
   allocates nothing.
 

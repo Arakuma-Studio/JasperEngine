@@ -30,8 +30,12 @@
 #   tools/ci/windows.sh compile-smoke <project-dir> [backend]  a Compile build of the project with MSVC,
 #                                                  as Build with Method Compile makes it (tools/ci/compile-smoke.sh)
 #   tools/ci/windows.sh package <version>          dist/JasperEngine-<version>-windows-x64.zip of instdir/bin
-#   tools/ci/windows.sh check-cli [zip]            tools/ci/check-call-cli.py on jasperengine-editor-cmd.exe of
-#                                                  instdir/, or of that zip unpacked
+#   tools/ci/windows.sh check-package [zip]        that zip, or without one a zip of instdir/bin made as package
+#                                                  makes it, unpacked: tools/ci/check-call-cli.py and
+#                                                  check-console-launcher.py on its
+#                                                  jasperengine-editor-cmd.exe, and jasperengine-editor.exe starts
+#                                                  and closes (tools/ci/check-editor-start.py; a runner has no
+#                                                  OpenGL driver, so there the start ends at the OpenGL context)
 #
 # Trees: build/windows/editor, build/windows/engine-<backend>. Logs: build/test-results/windows-<step>.log
 # (windows-engine-<backend>.log). JASPERENGINE_VERSION, JOBS, WERROR=1 and ccache on PATH as in
@@ -77,7 +81,6 @@ step_editor() {
     fi
     configure_editor "$tests"
     cmake --build "$EDITOR_TREE" --target "${targets[@]}" ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"}
-    # (jasperengine-editor-cmd is EXCLUDE_FROM_ALL: installed because it was built above)
     rm -rf "$INSTALL"
     cmake --install "$EDITOR_TREE" --strip
     "$PY" tools/ci/check-notices.py --installed "$(ci_native "$INSTALL/bin")"
@@ -186,15 +189,23 @@ step_package() {
     ci_zip_dir "$INSTALL/bin" "$zip"
 }
 
-step_check_cli() {
-    local where="$INSTALL"
-    if [[ -n "${1:-}" ]]; then
-        [[ -f "$1" ]] || ci_usage "no zip at $1"
-        where="$ROOT/build/windows/check-cli"
-        rm -rf "$where" && mkdir -p "$where"
-        "$PY" -I -m zipfile -e "$(ci_native "$1")" "$(ci_native "$where")"
+step_check_package() {
+    # (a folder with a space in its name, as users have)
+    local where="$ROOT/build/windows/check package" zip="${1:-}" status=0
+    rm -rf "$where" && mkdir -p "$where"
+    if [[ -n "$zip" ]]; then
+        [[ -f "$zip" ]] || ci_usage "no zip at $zip"
+    else
+        [[ -f "$INSTALL/bin/jasperengine-editor.exe" ]] || { echo "no editor in $INSTALL: run tools/ci/windows.sh editor first" >&2; exit 1; }
+        zip="$where/editor.zip"
+        ci_zip_dir "$INSTALL/bin" "$zip"
     fi
-    "$PY" tools/ci/check-call-cli.py "$(ci_native "$where")"
+    "$PY" -I -m zipfile -e "$(ci_native "$zip")" "$(ci_native "$where/editor")"
+    "$PY" tools/ci/check-call-cli.py "$(ci_native "$where/editor/jasperengine-editor-cmd.exe")" || status=1
+    "$PY" -I tools/ci/check-console-launcher.py "$(ci_native "$where/editor/jasperengine-editor-cmd.exe")" || status=1
+    "$PY" -I tools/ci/check-editor-start.py --allow-no-opengl "$(ci_native "$where/editor/jasperengine-editor.exe")" || status=1
+    rm -rf "$where"
+    return "$status"
 }
 
 [[ $# -ge 1 ]] || usage
@@ -217,6 +228,6 @@ case "$STEP" in
         export CI_LOG_COMMAND
         tools/ci/compile-smoke.sh "$INSTALL/bin/jasperengine-editor-cmd.exe" windows "$@" ;;
     package) [[ $# == 1 ]] || usage; ci_logged windows-package step_package "$1" ;;
-    check-cli) [[ $# -le 1 ]] || usage; ci_logged windows-check-cli step_check_cli "${1:-}" ;;
+    check-package) [[ $# -le 1 ]] || usage; ci_logged windows-check-package step_check_package "${1:-}" ;;
     *) usage ;;
 esac

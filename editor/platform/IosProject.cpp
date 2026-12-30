@@ -122,6 +122,8 @@ std::string fillIosTemplate(std::string text, const IosProjectSettings& s) {
     replaceAll(text, "{{BUILD}}", s.build);
     replaceAll(text, "{{TEAM_ID}}", s.teamId);
     replaceAll(text, "{{STATUS_BAR_HIDDEN}}", s.hideStatusBar ? "<true/>" : "<false/>");
+    replaceAll(text, "{{HOME_INDICATOR_HIDDEN}}", s.hideHomeIndicator ? "<true/>" : "<false/>");
+    replaceAll(text, "{{HIGH_REFRESH_RATE}}", s.highRefreshRate ? "<true/>" : "<false/>");
     return text;
 }
 

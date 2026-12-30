@@ -338,6 +338,9 @@ namespace jasperengine::editor{
         // SHA-1 of project.yaml's text, with \n line endings, as this session last read or wrote it
         // (empty: neither yet)
         std::string projectFileSha1;
+        // The folder this session put in the recent projects: a save lists a project the first time
+        // only, never again one the user took off the list while it is open
+        std::filesystem::path recentProjectPath;
         uint64_t refusedProjectFileSaves = 0;
         // Scenes whose last saveScene the save gate refused (Save All goes on past them)
         std::unordered_set<uint32_t> refusedSaves;
@@ -728,6 +731,8 @@ namespace jasperengine::editor{
         T* findScene(uint32_t sceneId) const;
 
         void resetEngineConfigs(bool executeViewChanged);
+        // Play: the project's texture and voxel settings of the platform whose quality is in effect
+        void applyPlatformSettings();
         void resetConfigs();
         // The Prefab Mode stages and the scenes, each with its Scene and SceneRender
         void deleteScenes();
@@ -794,6 +799,14 @@ namespace jasperengine::editor{
         void stopVertexAnimatorPreviews();
 
         void copyEngineApiToProject();
+        void syncEngineApi(const std::function<void()>& progress);
+        // whether the project's C++ or CMake names an engine library its scripts have no include
+        // directory for (util/EngineApiSync.h)
+        bool namesOtherEngineLibrary() const;
+        // the snapshot holds every vendored library, not only those (the last sync)
+        bool engineApiHasEveryLibrary = false;
+        // Play starts its build on a worker, the other C++ builds start on the main thread
+        std::mutex engineApiMutex;
 
         void registerSceneManager();
         // one scene of the project, as Play's SceneManager knows it (registerSceneManager)

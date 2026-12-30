@@ -365,10 +365,10 @@ implementer copies something, in which case the normal rule applies.
 
   | | Desktop | Android, iOS | Web |
   |---|---|---|---|
-  | Largest `tileQuads` | 1024 | 512 | 256 |
+  | Largest `tileQuads` | 1024 | 1024 | 1024 |
   | Pool (resident pages, default) | 64 | 20 | 16 |
-  | Page GPU memory cap | 128 MiB | 32 MiB | 16 MiB |
-  | CPU tile memory cap | 96 MiB | 32 MiB | 16 MiB |
+  | Page GPU memory cap | 128 MiB | 32 MiB, or 16 tiles' | 16 MiB, or 16 tiles' |
+  | CPU tile memory cap | 96 MiB | 32 MiB, or 16 tiles' | 16 MiB, or 16 tiles' |
   | Near tiles drawn per view D | 16 | 6 | 6 |
   | Upload per frame | 8 MiB | 2 MiB | 2 MiB |
   | In-flight loads | 4 | 2 | 2 (1 single-thread) |
@@ -379,7 +379,9 @@ implementer copies something, in which case the normal rule applies.
   Per tile (*calc*; N = 512, blend at N/2): height 515² x 2 = 0.51 MiB GPU and CPU; blend ≤ 3 x 257² x 4
   = 0.76 MiB GPU. N = 256: 0.13 and 0.19 MiB. Overview at 64 x 64 tiles, A = 16: 2.0 MiB height,
   4.0 MiB macro, plus a 2.0 MiB CPU copy. A world over its budget degrades to overview tiles, never to a
-  failure.
+  failure. The caps rise to 16 of the world's tiles when those are larger than the platform's cap holds, up to
+  the desktop's caps, with room in memory for two more on their way in (`fitWorldBudget`). A low-memory
+  warning frees the tiles that are neither wanted nor drawn; the caps stay.
 - **R35 Main-thread bound.** The sum of the world's pump, selection and upload work on the main thread
   (profiler scope `TerrainWorld`) is ≤ 2 ms per frame on desktop hardware and ≤ 3 ms on mobile and web
   (web single-thread adds the 4 ms pump, a single job overshooting it by at most 4 ms). Measured on this
@@ -398,9 +400,9 @@ implementer copies something, in which case the normal rule applies.
 
 - **R38 Web.** Stated plainly: the web player downloads `content.jpak` whole and keeps it in the heap
   (`S30:326`), so **streaming saves no download and no compressed bytes on the web; it saves decompressed
-  CPU memory and GPU memory only**. So web limits are firm: `tileQuads` ≤ 256, overview side ≤ 2,049
+  CPU memory and GPU memory only**. So web limits are firm: overview side ≤ 2,049
   (so ≤ 128 tiles a side), and the world's compressed tiles ≤ 96 MiB, warned from 64 MiB and refused by the
-  export above that. At about 80 KB a tile (*assumed*; AC30 measures it) that is roughly 1,200 tiles,
+  compiled export above that (a prebuilt player's export warns: such a world starts). At about 80 KB a tile (*assumed*; AC30 measures it) that is roughly 1,200 tiles,
   about 35 x 35 tiles, 9 km a side at 1 m. Single-thread works (AC21), with loads spread by the 4 ms pump.
 - **R39 Backends and targets.** Everything works on GL 3.3, GLES3/WebGL2, Metal, D3D11, Vulkan and on
   all six targets, with no compute, SSBO, bindless, indirect draw, integer texture or base instance.
@@ -794,7 +796,7 @@ Unit suites: `jasperengine-core-tests` (`engine/tests/core/terrain/`, GPU in `en
 | AC27 | R28-R30 | `test_terrain_world.py::test_brush_across_border`: `sculpt_terrain` and `edit_terrain` strokes over a border and off the grid: new tile, `sample_terrain` equal on both sides, one undo restores files bytes-identical and removes the tile. `TiledMapStore.LargeEditSnapshots`, `DryRunPredictsNoUndo`. |
 | AC28 | R31 | `TerrainWorldAsset.AtomicFlush` (kill between write and rename leaves the old file), `FlushesBeforePlay`, `ExternalChangeReloads`, no echo through the S05 ledger; `PlayNeverWrites`. `RuntimeEditPinnedAndCapped`. |
 | AC29 | R32, R33 | `TerrainWorldImport.SlicesExactly`: 2,049² RAW: reassembled samples equal, RAM by `AllocationCounter` bounded by two tile rows; cancel leaves the folder untouched. `TerrainWorldConvert.SurfaceMatches`: heights sampled before and after within one quantum at 1,000 points; source disabled; undo restores. |
-| AC30 | R38, R34 | `TerrainTileFormat.CompressedSizeBudget`: fixture tile N = 256 ≤ 120 KB (prints the real figure); `TerrainWorldCook.WebLimits`: over 96 MiB, N = 512 refused for the web with the limit named. |
+| AC30 | R38, R34 | `TerrainTileFormat.CompressedSizeBudget`: fixture tile N = 256 ≤ 120 KB (prints the real figure); `TerrainWorldCook.WebLimits`: over 128 tiles a side, refused by the compiled web export and warned by the prebuilt one, with the limit named; `TerrainWorldExport.EveryTileSizeShipsOnEveryPlatform`; `TerrainWorldData.CapsHoldTheTilesRoundACamera`. |
 | AC31 | R49 | `TerrainTileFormat.RoundTrip`, `DeterministicBytes`, `PreservesUnknownSections`, `RefusesNewerMajor`, `RejectsCorrupt` (1,000 mutated inputs under ASan: `Error`, no crash), `MigratesV1Fixture` once a v2 exists, else the table is tested with a synthetic step. |
 | AC32 | R48, R50 | `AssetTypes.TerrainWorldIsOneAsset`: no `.meta` per tile, no tile tracked, in-file GUID found, moved folder keeps GUID; `VersionControlMetadataTest` gains `*.jtile`; `TerrainWorldAsset.TileListIsFiles`: tiles added on two simulated branches merge with no manifest change. |
 | AC33 | R51 | `TerrainWorldAsset.SeamCheckAndRepair`: a hand-corrupted border: `seam_errors` 1, repair picks the lower (x, z), then 0; cook repairs a copy. |
@@ -906,7 +908,8 @@ Recorded while implementing (`terrain/t4-worlds`). The code is what holds; each 
 - **R20, D16, AC24: collision is one static compound on the World's own Rigidbody.** Chunks are built on Background jobs as specified, but instead of a body per chunk added with `AddBodiesPrepare`/`AddBodiesFinalize`, every coarse tile and fine chunk is a child of one `StaticCompoundShape` set with `PhysicsSystem::setPrebuiltBodyShape3D` (Jolt `SetShape`) in the pump, at most once per pump that changed something. Contacts so report the World's Rigidbody with its layer, mask, friction and listeners, a coarse tile and its fine chunks swap in one shape before the next step (R22), and no per-chunk body exists. AC24's `BatchAddsOnly` becomes "no AddBody per chunk; one shape swap per changed pump" (`TerrainWorldCollision::shapeSwaps`).
 - **R13, D6: pages are immutable images on every backend, Vulkan included.** No pool of reused `stream_update` images; a page that cannot be made is refused, counted in `upload_retries`, and goes again next frame. On Vulkan creating an image with data waits for the queue, a hitch per tile upload that the spec's pool avoided; not measured here (lavapipe).
 - **D14: no near-to-far fade, and the overview draws with the near tiles' variant.** Near draws read no macro colour in the vertex stage and the fragment stage is unchanged. An overview draw binds black blend maps (every layer at weight 0, the base layer only), the overview's macro texture where the base colour map goes, and its own UVs (`terrainWorldOverview()`), on the same shader as the near tiles: no second, Low-tier pipeline per pass. Its fragment cost is that of the terrain's tier, not Low's.
-- **R17: a tile decodes in one Background job,** not one per section. At N = 256 a tile is one zstd frame per section of under 0.2 MiB.
+- **R17: a tile decodes in one Background job,** not one per section. With no workers there are no jobs to spread it over: the pump decodes a section at a time
+  (`TileDecoder`), up to 4 ms a frame past the section it is in.
 - **R12, D3: the normal's deltas are held inside the page symmetrically.** A vertex `d` samples from the page's edge reads at most `d` samples either way, so a vertex on a border reads its two neighbours on both tiles alike (`WorldLattice.BorderNormalsMatch`); interior vertices read the spec's delta.
 - **R32: the import's temp folder is a stash under `.jasperengine/trash/terrain-world-import/`, not a sibling of the world's folder,** so the
   asset database never sees half an import. The job writes every tile it changes there, whole (the covered tiles and the present tiles round
@@ -918,6 +921,15 @@ Recorded while implementing (`terrain/t4-worlds`). The code is what holds; each 
 - **R25: tiles not in memory are demanded, and the collection is retried until they are in,** rather than loaded by a job the bake waits on. S19's collection is a main-thread snapshot that hashes every tile's inputs before a job runs, so a tile's samples must be there when it runs. `NavBakeCollector` holds the tiles in memory by shared reference in the surface's context, demands the rest from the streamer (its AssetIOService jobs read them) and fails with `pendingTiles`; `NavigationSystem` reports the surface Baking and collects again at each `processBakes` until every tile is in. No main-thread read, no job holds the runtime, and single-threaded web needs no worker to wait on. `bakeNow` pumps the World while it waits (60 s at most). The stale-tile check (`countDirtyTiles`) answers -1 until a World's tiles are in memory.
 - **R25: a tile's lattice reads the tile's samples in place.** `NavTerrainInput` gains a centre (a World's tiles share the World's `toNav`, so neighbours' border samples are the same nav points, bit for bit) and a 16-bit view of the tile's heights with the tile held by `shared_ptr`. Its sample step is the smallest power of two whose spacing reaches the voxel size (addTerrainLattice's one sample per voxel), so borders stay on shared samples. Lattices of other terrains hash as before.
 - **R25: Follow follows the first Terrain World** (entity order) whose runtime runs; other Worlds a surface collects follow the Volume and 64-tile rules. Its focus is the World's Focus GameObject, else its camera, else a script's focus. The first bake round the focus is a Dirty bake (only tiles whose inputs differ from the loaded navmesh), then each step is an `updateTiles` over the box of the World tiles that come and go. A navmesh made by a Follow bake reserves a tile pool for the whole region (`NavBakeInput::reserveTiles`), so steps replace tiles in place and never rebuild the navmesh under its agents. The field is ignored on single-threaded web unless `NavMeshSurface.followTerrainWorldFocus` was set by a script.
+- **R25: Follow bakes only the navmesh tiles within Radius where whole World tiles do not fit one navmesh.** The default surface on a default
+  World (0.167 m voxels, 512 m tiles) was refused on every platform, since the pool must hold every World tile the Radius can touch.
+  `planFollow` decides from the settings alone, with the Inspector's tile size and not a web player's; where whole tiles fit, nothing changed.
+  The square it bakes has a margin of a quarter of the Radius (a navmesh tile at least) and moves once the focus has gone that far, so the
+  Radius is covered whenever a step starts; `NavBakeInput::keep` holds the tiles a step leaves as they are.
+  A surface added in the editor starts with a Radius of 80 m: at most 400 tiles on a default World, within the 512 of S75's mobile and web
+  budget (128 m bakes 961). The component's default stays 128 m, which is what a surface saved without the field reads.
+- **R25: a script's `updateTiles` keeps a Follow surface's region.** It took the region round the focus of that moment as baked, though it had
+  rebuilt only its box, so World tiles that had just come within the Radius never got a navmesh.
 - **R25 against S19's code: `updateTiles` kept baked tiles outside the grid of what it collected again,** so a navmesh tile whose World tile left a Follow region would have stayed. `updateTiles` now also drops baked tiles that meet its box outside that grid (they have no input any more).
 - **R26: S18's water fill on a World reads the world's own sample lattice** (samples at `s * spacing`) rather than texel centres, on the spline's
   Background job through a `TerrainWorldHeightReader` (the tiles in memory, the rest read from the source on the job), so the runtime may go
@@ -956,3 +968,5 @@ Recorded while implementing (`terrain/t4-worlds`). The code is what holds; each 
   far samples made it answer 8 for every chunk that was not flat, which is what the colliders were tested with. With
   the bits it means once the pass is clamped, the crate at the four-chunk corner of that test never settles. Both
   builders (`TerrainWorldCollision`, Physics Placement's `addWorldChunks`) take `TerrainWorldCollision::CHUNK_BITS_PER_SAMPLE`.
+- **R34, R38: no platform has a Tile Size limit.** 512 on phones and 256 on the web kept the default world out of the web. Measured in an exported 4 km world with
+  nine layers and holes, tiles of 1024, the camera at up to 80 m/s: a peak of 78 MiB on the GPU, and of 181 MiB of the web's 256 MiB starting heap.

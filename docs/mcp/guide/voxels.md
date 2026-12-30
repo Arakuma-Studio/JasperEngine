@@ -123,14 +123,17 @@ larger dig at the mouth.
 
 ## Budgets
 
-| Target | Max dimension | CPU memory, all volumes | Mesh memory | Runtime edit per call |
-|---|---|---|---|---|
-| Desktop | 1024 | 256 MiB | 128 MiB | High 2 M samples |
-| Mobile | 512 | 64 MiB | 32 MiB | Low 256 k |
-| Web | 256 | 32 MiB | 24 MiB | Low 256 k |
+| Target | Max dimension | CPU memory, all volumes | Mesh memory |
+|---|---|---|---|
+| Desktop, iOS | 1024 | 256 MiB | 128 MiB |
+| Android | 1024 | 64 MiB | 32 MiB |
+| Web | 1024 | 32 MiB | 24 MiB |
+
+In Play one edit covers at most 2,000,000 samples on every target. Split a very large one over a few frames.
 
 `over_budget_targets` on `create` and `budgets` in `sample_voxels {mode: "stats"}` compare a volume against
-them. A dimension over a target's limit fails its export.
+them. A dimension over the limit fails the export. A volume whose file in the build is heavier than the target's CPU
+memory gives the warning `W-VOXEL-MEMORY`: the game will not show it.
 
 ## Errors
 

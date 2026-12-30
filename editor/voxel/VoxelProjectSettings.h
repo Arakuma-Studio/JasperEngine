@@ -4,8 +4,7 @@
 #pragma once
 
 // Project Settings > Voxels (docs/specs/T6-voxel-volumes.md R7): what a project lowers of each
-// target's limits, and the limits per target. subsystem/VoxelSystem.h knows only the platform it was
-// built for, and an export looks at another one's.
+// target's limits, and the limits an export checks per target.
 
 #include "ShippingTypes.h"
 #include "voxel/VoxelTypes.h"
@@ -43,7 +42,8 @@ namespace jasperengine::editor {
     VoxelLimits voxelTargetLimits(BuildPlatform target);
     // `limits` with what the settings lower
     VoxelLimits lowerVoxelLimits(const VoxelLimits& limits, const VoxelProjectSettings& settings);
-    // what the running editor uses: the settings over this platform's limits
+    // what the running editor uses: the settings over the limits of this platform, or of the one
+    // Play simulates (Project::applyDeviceSimulation)
     void applyVoxelProjectSettings(const VoxelProjectSettings& settings);
 
     // "" when the volume fits. Names the volume, the axis and the target (R7, AC6).

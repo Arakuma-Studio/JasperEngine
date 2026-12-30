@@ -24,6 +24,10 @@ namespace SoLoud{
 	class AudioSource;
 }
 
+namespace jasperengine::audio{
+	struct OutputDevice;
+}
+
 namespace jasperengine{
 
 	class Scene;
@@ -491,6 +495,16 @@ namespace jasperengine{
 		// the platform's (Engine::applyPause: the app in the background): the Master bus too, on its
 		// own flag, so returning from the background leaves the game's pauseAll in place
 		static void setPlatformPaused(bool paused);
+		// The OS took the output (iOS: a call, an alarm, Siri), then gave it back. Any thread
+		static void onOutputInterruption(bool began);
+		// the output's device is dead (iOS restarted its media services): a new one opens. Any thread
+		static void onOutputLost();
+		// the app is back: an output found stopped starts again (audio/OutputRecovery.h)
+		static void onAppResumed();
+		// each frame of the game, paused by the game or not
+		static void updateOutputDevice();
+		// a test's output in place of the device's, nothing asked of it yet; nullptr: the device
+		static void setOutputDevice(const audio::OutputDevice* device);
 		static void checkActive();
 
 		// AudioListener.volume (SoLoud's global volume, outside the mixer)

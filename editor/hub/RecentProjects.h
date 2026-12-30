@@ -35,6 +35,11 @@ namespace jasperengine::editor::hub {
         constexpr size_t kCap = 30;
         constexpr size_t kMenuCount = 10;
 
+        // one project folder spelled two ways: a trailing separator, "." parts, backslashes on Windows, letter
+        // case on Windows and macOS (lexical: a missing project compares too)
+        bool samePath(const std::filesystem::path& a, const std::filesystem::path& b);
+        bool contains(const std::vector<RecentProject>& projects, const std::filesystem::path& path);
+
         std::vector<RecentProject> fromYaml(const YAML::Node& node);
         YAML::Node toYaml(const std::vector<RecentProject>& projects);
 
@@ -47,6 +52,11 @@ namespace jasperengine::editor::hub {
         void relocate(std::vector<RecentProject>& projects, const std::filesystem::path& from, const std::filesystem::path& to);
         // the cap: unpinned records past it go, the least recently opened first
         void enforceCap(std::vector<RecentProject>& projects);
+        // Two editors' changes to one list: `base` is what this editor last read or wrote, `mine` its list now,
+        // `theirs` the file's. A project either one removed since `base` stays removed, unless the other
+        // changed its record (opened it again); this editor's own removal always holds.
+        std::vector<RecentProject> merge(const std::vector<RecentProject>& base, const std::vector<RecentProject>& mine,
+                                         const std::vector<RecentProject>& theirs);
 
         enum class Sort : uint8_t { LastOpened, Name };
         // pinned first, then by the sort; `filter` keeps names or paths containing it (any case)

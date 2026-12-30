@@ -229,6 +229,7 @@ int Engine::canvasHeight;
 
 int Engine::preferredCanvasWidth;
 int Engine::preferredCanvasHeight;
+float Engine::designAspect = 0.0f;
 
 Rect Engine::viewRect;
 
@@ -728,8 +729,10 @@ Scene* Engine::getLastScene(){
 bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     if (paused || simulationHeld || gameEventsPaused) return false;
     // a hit-stop freezes the game timers with the game delta
-    scheduler.advance(TimeDomain::Game, frameTime * timeScale * pixelart::HitStop::getWorldFactor());
-    scheduler.advance(TimeDomain::Unscaled, frameTime);
+    // (a fast time scale makes a long game delta of a short frame: no stall)
+    const bool stalled = frameTime > RepeatPace::STALL_SECONDS;
+    scheduler.advance(TimeDomain::Game, frameTime * timeScale * pixelart::HitStop::getWorldFactor(), stalled);
+    scheduler.advance(TimeDomain::Unscaled, frameTime, stalled);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
 }
@@ -834,6 +837,18 @@ int Engine::getPreferredCanvasWidth(){
 
 int Engine::getPreferredCanvasHeight(){
     return Engine::preferredCanvasHeight;
+}
+
+float Engine::getDesignAspect(){
+    if (designAspect > 0.0f)
+        return designAspect;
+    if (preferredCanvasWidth <= 0 || preferredCanvasHeight <= 0)
+        return 0.0f;
+    return (float)preferredCanvasWidth / (float)preferredCanvasHeight;
+}
+
+void Engine::setDesignAspect(float aspect){
+    designAspect = aspect;
 }
 
 Rect Engine::getViewRect(){
@@ -1011,7 +1026,7 @@ bool Engine::isTextureFormatSupported(const std::string& format){
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
                                 const TexturePlatformDefaults& web){
-    const Platform platform = getPlatform();
+    const Platform platform = Device::getQualityPlatform();
     const TexturePlatformDefaults& chosen = (platform == Platform::iOS || platform == Platform::Android) ? mobile
                                           : platform == Platform::Web ? web : desktop;
     setTextureQuality(chosen.quality);
@@ -1292,7 +1307,7 @@ AtmosphereQuality Engine::getAtmosphereQualityDefault(Platform platform){
 }
 
 AtmosphereQuality Engine::getAtmosphereQualityDefault(){
-    return getAtmosphereQualityDefault(getPlatform());
+    return getAtmosphereQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::setAtmosphereQuality(AtmosphereQuality quality){
@@ -1337,7 +1352,7 @@ void Engine::setFoliageQuality(FoliageQuality quality){
 }
 
 FoliageQuality Engine::getFoliageQuality(){
-    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(getPlatform());
+    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::resetFoliageQuality(){
@@ -1375,7 +1390,7 @@ float Engine::getFoliageDistanceScaleDefault(Platform platform){
 }
 
 float Engine::getFoliageDistanceScaleDefault(){
-    return getFoliageDistanceScaleDefault(getPlatform());
+    return getFoliageDistanceScaleDefault(Device::getQualityPlatform());
 }
 
 void Engine::setFoliageDistanceScale(float scale){
@@ -2606,6 +2621,10 @@ void Engine::systemViewLoaded(){
     // gles3 player runs on an OpenGL ES context)
     Log::print("Graphics: %s; %s; %s", SystemRender::getBackendName(), SystemRender::getApiVersion().c_str(),
               SystemRender::getDeviceName().c_str());
+    {
+        const std::string driver = SystemRender::getDriverVersion();
+        diag::crash::setGpu(SystemRender::getDeviceName(), driver.empty() ? SystemRender::getApiVersion() : driver);
+    }
     // the GPU's tier (spec S56 R2), logged with its reason; a player applies it from here
     Device::detect();
     {
@@ -3343,6 +3362,7 @@ void Engine::runFrame(bool draw){
 #endif
     // after the scenes, so a voice, what started it and the frame's mix are on the same sample
     AudioSystem::pumpDeterministic(unscaledDeltatime);
+    AudioSystem::updateOutputDevice();
 
     // the debug overlay updates on its own clock: also while the time scale is 0 or the
     // editor holds the game, so it stays usable on a frozen game
@@ -3861,6 +3881,7 @@ void Engine::systemResume(){
     if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::Resume));
     osPaused = false;
     applyPause();
+    AudioSystem::onAppResumed();
     Input::pauseSensors(false);
     // coming back: the resume goes first (OnApplicationPause(false), then OnApplicationFocus(true))
     if (focusGainWhilePaused){
