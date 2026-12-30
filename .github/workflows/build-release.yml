@@ -471,7 +471,10 @@ jobs:
     needs: [players-linux, players-web, players-android, players-windows, players-apple]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # It downloads 17.6 GB of player archives, then 32 GB of engine library archives: 5 to 7 min on five nights of
+    # late December, 7 to 10 min the job. On 12-29 and 12-30 a file came at 8 to 11 MB/s (18 to 37 before), and 15 min
+    # cut the job with only the two 6.7 GB macOS archives still to come: about 22 min at that speed. Twice that (#1756)
+    timeout-minutes: 45
     env:
       JASPER_CI_REPRO: python3 tools/ci/check_enginelib.py --android-abis "arm64-v8a armeabi-v7a x86_64" <player and engine library archives> && python3 tools/players/write_hashes.py <player and engine library archives> --version ${{ inputs.version }}
     steps:
