@@ -143,12 +143,12 @@ extern "C" {
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
     }
 
-    // files another tab stored were loaded; sameGame: a tab of this game
+    // files another tab of this game stored were loaded
     EMSCRIPTEN_KEEPALIVE
-    void jasper_web_user_data_loaded(int sameGame) {
+    void jasper_web_user_data_loaded() {
         if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
             saves->filesChanged();
-        if (sameGame && JasperEngineWeb::hasProjectStarted())
+        if (JasperEngineWeb::hasProjectStarted())
             jasperengine::Engine::systemUserDataChanged();
     }
 
@@ -731,8 +731,8 @@ int JasperEngineWeb::init(int argc, char **argv){
 	);
     // user_data.js restores and stores the folder: tabs of one site keep each other's files
     EM_ASM({
-        Module.jasperengineUserData.restore(UTF8ToString($0), function(sameGame) {
-            ccall('jasper_web_user_data_loaded', null, ['number'], [sameGame ? 1 : 0]);
+        Module.jasperengineUserData.restore(UTF8ToString($0), function() {
+            ccall('jasper_web_user_data_loaded', null);
         }, function(err) {
             ccall('syncfs_enable_callback', null, ['string'], [err ? (err.message || String(err)) : ""]);
         });

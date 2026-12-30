@@ -4037,7 +4037,7 @@ void Engine::systemUserDataChanged(){
     if (!warned){
         warned = true;
         Log::warn("The game is open in another tab too, which stored files under data://: this tab has loaded them "
-                  "(Engine.onUserDataChanged). Of a file both tabs write, the last one written stays; saves are all kept.");
+                  "(Engine.onUserDataChanged). Of a file both tabs write, the last one stored stays; saves are all kept.");
     }
     Engine::onUserDataChanged.call();
 }

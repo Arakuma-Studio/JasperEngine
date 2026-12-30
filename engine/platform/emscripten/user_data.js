@@ -1,31 +1,39 @@
 // The user data folder of a web game (/datafs) in IndexedDB, linked with --pre-js. The database is
 // Emscripten's IDBFS one (same names, same entries), but a store writes what this tab changed instead
 // of making the database equal to this tab's memory, so tabs of one site keep each other's files:
-//  - a tab stores the files it wrote and deletes those it had itself and removed, a file only while
-//    the stored one is still the one this tab last loaded or stored;
-//  - each store first loads what other tabs stored; a file changed on both sides is the last writer's,
-//    but a save (slot.gN.jsave) never replaces another: this tab's takes the next free number;
+//  - a tab stores the files it wrote, the last one stored stays. Two saves do not have one name: on the
+//    web a generation is the time of the write (nextWebGeneration, SaveGameStore.cpp). Should it happen
+//    all the same, the stored one stays and the other tab is told that its save is not stored;
+//  - it deletes the files it had itself and removed, only while the stored one is still the one it knows,
+//    and tells the other tabs, which let go of that very file too. A file that is only missing (a tab with
+//    an older build stored without it, the site's data was cleared) is stored again;
+//  - it loads what other tabs of this game stored, before each store and when it is shown again;
 //  - one readwrite transaction does all of it, and the browser runs those of a site one at a time.
 (function () {
   var M = typeof Module != "undefined" ? Module : {}, ROOT = "/datafs", FILES = "FILE_DATA";
-  var known = {};            // path -> time of the stored file as this tab last loaded or stored it (a folder: 0)
+  var known = {};            // file -> time of the stored one as this tab last loaded or stored it
+  var folders = {};          // folder -> time of its stored entry
+  var sending = {};          // file -> time of the one that a transaction of this tab is storing
+  var gone = {};             // file -> time of the one another tab said it deletes
+  var news = {};             // files a tab of this game stored meanwhile
+  var unusable = {};         // file -> time of the one that could not be loaded or stored: said once
+  var refused = null;        // a save that is not stored, until a store with somebody waiting has said so
   var running = null, waiting = [], channel = null, game = "", onLoaded = null;
-  var sameGame = false;      // another tab of this game stored something since this tab last loaded
 
-  function isFolder(path) { return FS.isDir(FS.lstat(path).mode); }
+  // the time of a file in memory, 0 for a folder
   function modified(path) {
     try { var stat = FS.lstat(path); return FS.isDir(stat.mode) ? 0 : stat.mtime.getTime(); } catch (e) { return undefined; }
   }
-  // path -> time of every file and folder in memory
+  // path -> modified(path) of everything in memory
   function scan() {
-    var out = {}, folders = [ROOT];
-    while (folders.length) {
-      var folder = folders.pop();
+    var out = {}, open = [ROOT];
+    while (open.length) {
+      var folder = open.pop();
       FS.readdir(folder).forEach(function (name) {
         if (name == "." || name == "..") return;
         var path = folder + "/" + name;
         out[path] = modified(path);
-        if (isFolder(path)) folders.push(path);
+        if (out[path] === 0) open.push(path);
       });
     }
     return out;
@@ -36,168 +44,204 @@
     return value;
   }
   function load(path, value) {
-    if (FS.isDir(value.mode)) FS.mkdirTree(path);
-    else {
+    if (FS.isDir(value.mode)) {
+      FS.mkdirTree(path);
+      folders[path] = value.timestamp.getTime();
+    } else {
       FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
       FS.writeFile(path, value.contents);
       FS.utime(path, value.timestamp, value.timestamp);
+      known[path] = modified(path);
     }
     FS.chmod(path, value.mode);
   }
-  var SAVE = /^(.*\/saves\/.*\.g)(\d+)(\.jsave)$/;
-  // this tab's save under the slot's next number that is free here and in `taken`
-  function renumber(path, taken) {
-    var parts = SAVE.exec(path), number = Number(parts[2]), names = Object.assign({}, taken, scan());
-    Object.keys(names).forEach(function (other) {
-      var match = SAVE.exec(other);
-      if (match && match[1] == parts[1]) number = Math.max(number, Number(match[2]));
-    });
-    var next = parts[1] + (number + 1) + parts[3];
-    FS.rename(path, next);
-    return next;
+  // the folders a path is in, the data folder itself not
+  function parents(path) {
+    var out = [];
+    for (var end = path.lastIndexOf("/"); end > ROOT.length; end = path.lastIndexOf("/", end - 1)) out.push(path.slice(0, end));
+    return out;
+  }
+  function isSave(path) { return /\.jsave$/.test(path); }
+  function warn(path, time, what) {
+    if (unusable[path] === time) return;
+    unusable[path] = time;
+    console.warn("data:/" + path.slice(ROOT.length) + " " + what);
+  }
+  // what this game can need of the files another tab stored: not another game's, nor what it can download or make again
+  function wanted(path) {
+    return path.indexOf(ROOT + "/" + game + "/") === 0 || (news[path] && !/^\/datafs\/(bundles|\.cache)\//.test(path));
   }
 
-  // One store. `closing`: the page is being hidden or closed and may not live to see an answer
   function store(job) {
+    job.reading = true;
     IDBFS.getDB(ROOT, function (error, db) {
       if (error) return finish(job, error);
-      var tx, files, written = {}, removed = [], loaded = [], here;
+      var tx, files, here, stored = {}, written = {}, removed = [], dropped = [], loaded = [];
       try {
-        tx = db.transaction([FILES], "readwrite");
+        tx = job.tx = db.transaction([FILES], "readwrite");
       } catch (e) {
-        return finish(job, e);
+        // the browser closed the connection (the site's data was cleared): once more with a new one
+        if (job.reopened || !IDBFS.dbs[ROOT]) return finish(job, e);
+        job.reopened = true;
+        delete IDBFS.dbs[ROOT];
+        return store(job);
       }
       files = tx.objectStore(FILES);
-      job.tx = tx;
-      job.written = written;
+      // Chrome can close the connection without a word to a transaction that had just begun: it starts again
+      db.onclose = function () {
+        if (IDBFS.dbs[ROOT] === db) delete IDBFS.dbs[ROOT];
+        if (running && running.db === db) store(running);
+      };
+      job.db = db;
       // a request that fails (a full quota) aborts the whole store: nothing counts as stored
       tx.onabort = function () {
-        finish(job, job.failure || tx.error || new Error("the store was aborted"));
+        if (job.tx !== tx) return;
+        Object.keys(written).forEach(function (path) { delete sending[path]; });
+        if (!job.again) return finish(job, job.failure || tx.error || new Error("the store was aborted"));
+        job.again = false;
+        store(job);
       };
-      function put(path) {
-        written[path] = modified(path);
-        return files.put(entry(path), path);
-      }
       tx.oncomplete = function () {
-        Object.keys(written).forEach(function (path) { known[path] = written[path]; });
-        removed.forEach(function (path) { delete known[path]; });
-        var changed = false;
-        loaded.forEach(function (item) {
-          // written by the game since this store began: the next store decides
-          if (modified(item.path) !== here[item.path]) return;
-          changed = true;
-          if (item.value) {
-            load(item.path, item.value);
-            known[item.path] = modified(item.path);
-          } else {
-            FS.unlink(item.path);
-            delete known[item.path];
-          }
-        });
-        if (channel && (removed.length || Object.keys(written).length)) channel.postMessage({ game: game });
-        if (changed) {
-          var same = sameGame || loaded.some(function (item) { return item.path.indexOf(ROOT + "/" + game + "/") === 0; });
-          sameGame = false;
-          onLoaded(same);
-        }
-        finish(job, null);
+        if (job.tx !== tx) return;
+        var failure = null;
+        try { settle(); } catch (e) { failure = e; }
+        finish(job, failure);
       };
-
-      if (job.closing) {
-        // no answer is waited for: `add` refuses a save another tab stored under the same number
-        here = scan();
-        var before = Object.assign({}, known, job.issued), refused = false, checks = 0;
-        Object.keys(here).forEach(function (path) {
-          if (here[path] === before[path]) return;
-          if (!SAVE.test(path)) return void put(path);
-          var time = here[path];
-          files.add(entry(path), path).onerror = function (event) {
-            event.preventDefault();
-            event.stopPropagation();
-            delete written[path];
-            refused = true;
-          };
-          written[path] = time;
-        });
-        Object.keys(before).forEach(function (path) {
-          if (path in here || !before[path]) return;
-          checks++;
-          files.index("timestamp").openKeyCursor(IDBKeyRange.only(new Date(before[path]))).onsuccess = function (event) {
-            var cursor = event.target.result;
-            if (cursor && cursor.primaryKey !== path) return cursor.continue();
-            if (cursor) { files.delete(path); removed.push(path); }
-            if (--checks === 0 && tx.commit) tx.commit();
-          };
-        });
-        if (!checks && tx.commit) tx.commit();
-        job.after = function () { if (refused) M.jasperengineUserData.store(function () {}); };
-        return;
-      }
-
-      var stored = {};
-      job.reading = true;
-      files.index("timestamp").openKeyCursor().onsuccess = function (event) {
-        var cursor = event.target.result;
-        if (cursor) {
-          stored[cursor.primaryKey] = cursor.key.getTime();
-          return cursor.continue();
-        }
-        job.reading = false;
-        try { merge(); } catch (e) {
+      function attempt(step) {
+        try { step(); } catch (e) {
           job.failure = e;
           tx.abort();
         }
-      };
-      function pull(path) {
-        files.get(path).onsuccess = function (event) { loaded.push({ path: path, value: event.target.result }); };
       }
-      function merge() {
+      files.index("timestamp").openKeyCursor().onsuccess = function (event) {
+        var cursor = event.target.result;
+        if (!cursor) return attempt(compare);
+        stored[cursor.primaryKey] = cursor.key.getTime();
+        cursor.continue();
+      };
+
+      // this tab's removals and what to load; then the kind of each stored entry a file of this tab would go
+      // under or replace, where this tab does not know it
+      function compare() {
         here = scan();
-        Object.keys(stored).forEach(function (path) {
-          if (!(path in here) && known[path] === 0) return;        // a folder: below
-          if (here[path] === 0) return void (known[path] = 0);
-          if (stored[path] === known[path]) return;
-          // another tab stored it
-          if (path in here && here[path] !== known[path]) {
-            if (!SAVE.test(path)) return;                          // the last writer's: put below
-            var moved = renumber(path, stored);
-            here[moved] = here[path];
-            delete here[path];
-          }
-          pull(path);
-        });
-        Object.keys(here).forEach(function (path) {
-          if (here[path] === 0) {
-            if (!(path in stored)) put(path);
-          } else if (here[path] !== known[path]) {
-            put(path);
-          } else if (!(path in stored)) {
-            loaded.push({ path: path, value: null });              // another tab deleted it
-          }
-        });
         Object.keys(known).forEach(function (path) {
-          if (path in here) return;
-          if (known[path] === 0) {
-            var used = Object.keys(stored).some(function (other) {
-              return other.indexOf(path + "/") === 0 && (other in here || stored[other] !== known[other]);
-            });
-            if (used) return;
-          } else if (stored[path] !== known[path]) {
-            return;                                                // a newer one was stored since, or it is gone
-          }
-          files.delete(path);
-          removed.push(path);
+          var same = stored[path] === known[path], told = gone[path] === known[path] && here[path] === known[path];
+          if (told && (same || !(path in stored))) dropped.push(path);
+          if ((told || !here[path]) && same) remove(path, known[path]);
         });
+        Object.keys(folders).sort().reverse().forEach(function (path) {
+          if (here[path] !== 0 && path in stored && !hasFiles(path)) remove(path);
+        });
+        if (typeof document == "undefined" || !document.hidden) Object.keys(stored).forEach(function (path) {
+          var time = stored[path], changed = here[path] && here[path] !== known[path];
+          if (changed || time === known[path] || time === folders[path] || time === unusable[path] || !wanted(path)) return;
+          read(path, function (value) { loaded.push({ path: path, value: value }); });
+        });
+        var puts = Object.keys(here).filter(function (path) {
+          if (here[path] === 0) return !(path in stored);
+          if (isSave(path) && here[path] !== known[path] && path in stored) {
+            refused = refusal(path, "is not stored: another tab stored another save under this name");
+            read(path, function (value) { loaded.push({ path: path, value: value }); });
+            return false;
+          }
+          if (here[path] === stored[path]) known[path] = here[path];
+          return here[path] !== known[path] || (!(path in stored) && gone[path] !== known[path]);
+        }).sort();
+        var asked = {}, open = 1;
+        function answered() { if (--open === 0) attempt(function () { write(puts); }); }
+        puts.forEach(function (path) {
+          parents(path).concat(path).forEach(function (at) {
+            if (!(at in stored) || asked[at] || stored[at] === known[at] || stored[at] === folders[at]) return;
+            asked[at] = true;
+            open++;
+            read(at, function (value) {
+              if (value && FS.isDir(value.mode)) folders[at] = stored[at];
+              answered();
+            });
+          });
+        });
+        answered();
+      }
+      // the entry, or null when the browser cannot read it, which must not end the store
+      function read(path, done) {
+        var request = files.get(path);
+        request.onsuccess = function () { done(request.result); };
+        request.onerror = function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          done(null);
+        };
+      }
+      function refusal(path, what) { return Object.assign(new Error(path + " " + what), { name: "ConstraintError" }); }
+      function hasFiles(folder) {
+        return Object.keys(stored).some(function (path) { return path.indexOf(folder + "/") === 0; });
+      }
+      function isStoredFolder(path) { return path in stored && folders[path] === stored[path]; }
+      // The word goes out before the transaction ends: the next one of another tab then finds it
+      function remove(path, time) {
+        files.delete(path);
+        delete stored[path];
+        removed.push(path);
+        if (channel && time) channel.postMessage({ gone: path, time: time });
+      }
+      function write(puts) {
+        puts.forEach(function (path) {
+          // a file and a folder of one name would stop Emscripten's own restore, in every game of the site
+          var clash = parents(path).filter(function (at) { return at in stored && !isStoredFolder(at); })[0];
+          if (!clash && here[path] && (isStoredFolder(path) || hasFiles(path))) clash = path;
+          if (clash) {
+            var what = "is not stored: another tab or game of this site has a " + (clash === path ? "folder" : "file") + " data:/" + clash.slice(ROOT.length);
+            warn(path, here[path], what);
+            if (isSave(path)) refused = refusal(path, what);
+            return;
+          }
+          var value = entry(path);
+          files.put(value, path);
+          written[path] = stored[path] = value.timestamp.getTime();
+          if (here[path] === 0) folders[path] = stored[path];
+          else sending[path] = stored[path];
+        });
+        job.reading = false;
+      }
+      function settle() {
+        var changed = false;
+        Object.keys(written).forEach(function (path) {
+          if (here[path]) known[path] = written[path];
+          delete sending[path];
+        });
+        removed.forEach(function (path) {
+          delete known[path];
+          delete folders[path];
+        });
+        if (channel && (removed.length || Object.keys(written).length)) channel.postMessage({ game: game, stored: Object.keys(written) });
+        // what the game wrote since this store began is not touched: the next store decides
+        dropped.forEach(function (path) {
+          if (modified(path) !== here[path]) return;
+          FS.unlink(path);
+          delete known[path];
+          changed = true;
+        });
+        loaded.forEach(function (item) {
+          var path = item.path;
+          if (modified(path) !== here[path]) return;
+          try {
+            load(path, item.value);
+            if (path in known) changed = true;
+          } catch (e) { warn(path, stored[path], "is not loaded (" + (e.message || e) + "); it stays stored"); }
+        });
+        if (changed) onLoaded();
       }
     });
   }
 
   function finish(job, error) {
-    if (job.over) return;
-    job.over = true;
-    if (running === job) running = null;
-    job.done.forEach(function (done) { done(error); });
-    if (job.after) job.after();
+    var told = job.done.filter(Boolean);
+    running = null;
+    if (told.length) {
+      error = error || refused;
+      refused = null;
+    }
+    told.forEach(function (done) { done(error); });
     if (!running && waiting.length) {
       running = { done: waiting };
       waiting = [];
@@ -206,67 +250,98 @@
   }
 
   M.jasperengineUserData = {
-    // The stored files into memory, once, at the start. `loaded(sameGame)` runs whenever a later
-    // store found files of another tab and loaded them; sameGame: a tab of this game (gameId)
+    // The stored files into memory, once, at the start. `loaded()` runs whenever a later store
+    // loaded files another tab of this game (gameId) stored
     restore: function (gameId, loaded, done) {
       game = gameId;
       onLoaded = loaded;
+      var ready = false;
+      if (typeof BroadcastChannel != "undefined") {
+        channel = new BroadcastChannel("jasperengine-user-data");
+        channel.onmessage = function (event) {
+          var data = event.data || {};
+          if (data.gone) return void (gone[data.gone] = data.time);
+          if (data.game === game) (data.stored || []).forEach(function (path) { news[path] = true; });
+          // a hidden tab loads it when it is shown again: a browser may freeze it, and a frozen
+          // tab with an open transaction would hold back every other tab's stores
+          if (ready && (typeof document == "undefined" || !document.hidden)) M.jasperengineUserData.store(null);
+        };
+      }
+      function end(error) {
+        ready = !error;
+        if (done) done(error);
+        done = null;
+      }
       IDBFS.getDB(ROOT, function (error, db) {
-        if (error) return done(error);
+        if (error) return end(error);
         try {
-          var tx = db.transaction([FILES], "readonly");
-          tx.onabort = function () {
-            if (done) done(tx.error || new Error("the restore was aborted"));
-            done = null;
-          };
-          tx.objectStore(FILES).openCursor().onsuccess = function (event) {
-            var cursor = event.target.result;
-            if (!cursor) return;
-            load(cursor.key, cursor.value);
-            known[cursor.key] = modified(cursor.key);
-            cursor.continue();
-          };
-          tx.oncomplete = function () {
-            if (typeof BroadcastChannel != "undefined") {
-              channel = new BroadcastChannel("jasperengine-user-data");
-              channel.onmessage = function (event) {
-                if (event.data && event.data.game === game) sameGame = true;
-                // a hidden tab loads it when it is shown again: a browser may freeze it, and a frozen
-                // tab with an open transaction would hold back every other tab's stores
-                if (typeof document == "undefined" || !document.hidden) M.jasperengineUserData.store(function () {});
+          var tx = db.transaction([FILES], "readonly"), files = tx.objectStore(FILES), isParent = {};
+          tx.onabort = function () { end(tx.error || new Error("the restore was aborted")); };
+          tx.oncomplete = function () { end(null); };
+          files.getAllKeys().onsuccess = function (event) {
+            var paths = event.target.result;
+            paths.forEach(function (path) { parents(path).forEach(function (at) { isParent[at] = true; }); });
+            // one after the other: all at once would hold every file twice
+            (function next(i) {
+              if (i === paths.length) return;
+              var path = paths[i], request = files.get(path);
+              function skip(time, why) { warn(path, time, "is not loaded (" + why + "); it stays stored"); }
+              request.onsuccess = function () {
+                var value = request.result;
+                try {
+                  if (isParent[path] && !FS.isDir(value.mode)) skip(value.timestamp.getTime(), "a folder has the same name");
+                  else load(path, value);
+                } catch (e) { skip(value && value.timestamp && value.timestamp.getTime(), e.message || e); }
+                next(i + 1);
               };
-            }
-            if (done) done(null);
-            done = null;
+              request.onerror = function (event) {
+                event.preventDefault();
+                skip(0, request.error.message);
+                next(i + 1);
+              };
+            })(0);
           };
-        } catch (e) {
-          if (done) done(e);
-          done = null;
-        }
+        } catch (e) { end(e); }
       });
     },
-    // This tab's changes into IndexedDB, and other tabs' into memory; done(error)
+    // This tab's changes into IndexedDB, and other tabs' into memory; done(error), or null
     store: function (done) {
       if (running) return void waiting.push(done);
       running = { done: [done] };
       store(running);
     },
-    // The page is being hidden or closed: what is not stored yet goes now, without waiting for an
-    // answer. A store that is still reading has written nothing: this one takes its place
+    // The page is being hidden or closed and may not live to see an answer: what surely has a place (a
+    // file stored before, a save) goes at once, then a store does the rest and has the answer
     storeClosing: function (done) {
-      var job = { closing: true, done: done ? [done] : [], issued: {} };
       if (running && running.reading) {
-        running.over = true;
-        running.tx.abort();
-        job.done = running.done.concat(waiting, job.done);
-      } else if (running) {
-        job.issued = running.written || {};
-        if (running.tx && running.tx.commit) try { running.tx.commit(); } catch (e) {}
-        job.done = waiting.concat(job.done);
-      }
-      waiting = [];
-      running = job;
-      store(job);
+        // it has written nothing yet: it starts again, after the write below
+        if (running.tx && !running.again) {
+          running.again = true;
+          try { running.tx.abort(); } catch (e) {}                 // its connection was closed
+        }
+        running.done = running.done.concat(waiting, done);
+        waiting = [];
+      } else if (running && running.tx.commit) try { running.tx.commit(); } catch (e) {}
+      IDBFS.getDB(ROOT, function (error, db) {
+        if (!error) try {
+          var tx = db.transaction([FILES], "readwrite"), here = scan(), files = tx.objectStore(FILES), sent = [];
+          Object.keys(here).forEach(function (path) {
+            if (!here[path] || here[path] === known[path] || here[path] === sending[path]) return;
+            if (path in known) files.put(entry(path), path);
+            else if (isSave(path) && parents(path)[0] in folders) files.add(entry(path), path);
+            else return;
+            sent.push(path);
+            sending[path] = here[path];
+          });
+          tx.onabort = function () { sent.forEach(function (path) { delete sending[path]; }); };
+          tx.oncomplete = function () {
+            sent.forEach(function (path) { known[path] = here[path]; });
+            tx.onabort();
+          };
+          if (tx.commit) tx.commit();
+        } catch (e) {}                                             // the store below says what failed
+      });
+      if (!running || running.done.indexOf(done) < 0) M.jasperengineUserData.store(done);
     },
     busy: function () { return !!running; }
   };

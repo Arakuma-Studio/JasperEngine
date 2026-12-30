@@ -5,7 +5,8 @@
   "console": [
     {"text": "savegame: written", "level": "log"},
     {"text": "savegame: big ok", "level": "log"},
-    {"text": "savegame: read ok gen 1", "level": "log"}
+    {"text": "savegame: read ok gen 1", "level": "log"},
+    {"text": "savegame: the generation is its time", "level": "log"}
   ],
   "ordered": true
 }
