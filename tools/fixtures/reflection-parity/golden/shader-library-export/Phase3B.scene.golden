@@ -106,6 +106,8 @@ shaderKeys:
   - type: depth
     properties: 268288
   - type: blit
+  - type: blit
+    properties: 4096
   - type: shadowcache
   - type: mesh
     properties: 65

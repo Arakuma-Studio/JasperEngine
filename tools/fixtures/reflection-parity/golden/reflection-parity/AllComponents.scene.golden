@@ -75,6 +75,8 @@ shaderKeys:
     properties: 9
   - type: shadow2d
   - type: blit
+  - type: blit
+    properties: 4096
   - type: htmlui
   - type: htmlui
     properties: 1

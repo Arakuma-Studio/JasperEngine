@@ -74,6 +74,8 @@ shaderKeys:
   - type: sky
   - type: depth
   - type: blit
+  - type: blit
+    properties: 4096
   - type: mesh
     properties: 33554433
     customShader: library:outline#BLEND_NONE,DISTANCE_SCALE,WIDTH_MODE_WORLD

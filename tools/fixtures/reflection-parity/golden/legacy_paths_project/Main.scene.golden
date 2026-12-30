@@ -48,6 +48,8 @@ shaderKeys:
   - type: mesh
     properties: 2267776286728
   - type: blit
+  - type: blit
+    properties: 4096
 prefabs:
   - path: prefabs/Lamp.prefab
     guid: 30aeaad93c80be96b89030fe283e7a8b

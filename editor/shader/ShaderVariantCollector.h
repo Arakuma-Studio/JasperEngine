@@ -84,8 +84,9 @@ namespace jasperengine::editor {
     // (a script sets either) both states of each are collected.
     //
     // The post-processing colour (phase 4, one global variant bit of mesh, points, lines and
-    // sky variants) follows the scene's PostProcessingSettings; with scriptsSetPostProcessing
-    // (a project script mentions postProcessing) both states are collected. The uber pass's
+    // sky variants) follows the scene's PostProcessingSettings, at any render scale; with
+    // scriptsSetPostProcessing (a project script mentions postProcessing) both states are
+    // collected (postColorStates). The uber pass's
     // variants (BLIT features) and the bloom chain's programs: the scene settings', and with
     // scripts setting post-processing the plausible ones (plausibleUberFeatures); any other a
     // script reaches compiles at runtime.
@@ -157,8 +158,14 @@ namespace jasperengine::editor {
         // getScriptableEffectFields) (every
         // combination when they name up to 4, else each flipped alone over the scene's), or each
         // switch flipped alone when they name none. Returns non-zero BLIT feature sets.
+        // Each at the settings' render scale and at a lowered one, always: a tier, heat, a script no
+        // scan follows or a native plugin can lower it, and a game without the variant of the uber
+        // pass it then needs shows nothing or loses its grade
         static std::set<uint32_t> plausibleUberFeatures(const PostProcessingSettings& settings, bool scriptsSetPostProcessing,
                                                         const std::vector<std::string>& namedFields);
+        // Whether the scene's shaders apply the post-processing colour: as its settings say, and as
+        // at a lowered render scale, where the uber pass takes the grade; both when scripts set them
+        static std::vector<bool> postColorStates(const PostProcessingSettings& settings, bool scriptsSetPostProcessing);
 
         // The FBX models whose import is not there yet, met by the reads since the last call: each
         // the editor's import gate has queued is pending (its variants are known once it lands: read

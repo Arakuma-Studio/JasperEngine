@@ -36,6 +36,8 @@ sceneType: scene_3d
 mainCamera: 1000
 shaderKeys:
   - type: blit
+  - type: blit
+    properties: 4096
   - type: particles
     properties: 8
   - type: particles

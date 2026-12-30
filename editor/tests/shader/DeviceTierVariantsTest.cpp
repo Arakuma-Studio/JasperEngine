@@ -74,10 +74,9 @@ TEST_F(DeviceTierVariants, ReachableTiersShipTheirVariants){
     sphere.createSphere(1.0f, 24, 12);
     scene.setSSAOEnabled(true);
 
-    // the defaults, no tier can change anything: the scene's own variants, no upscale
+    // the defaults, no tier can change anything: the scene's own variants
     QualityResolver::setSettings(DeviceSettings());
     const std::set<ShaderKey> plain = collectTierKeys(scene);
-    EXPECT_FALSE(hasUpscale(plain));
 
     // the Recommended tiers: Low's half render scale and Medium's 0.85 need the upscale, and Low's
     // SSAO off adds the meshes' variants without it
@@ -229,18 +228,46 @@ TEST_F(DeviceTierVariants, AlwaysOnCavityKeepsOrdinaryDepthOnlyWhenCortaoCanRun)
     EXPECT_EQ(tierVariantProperties(keys, ShaderType::DEPTH), both) << "scripts alone can select CORTAO";
 }
 
-TEST_F(DeviceTierVariants, ThermalStepsOfTheFamiliesThatRespond){
-    Scene scene;
-    Primitive sphere(&scene);
+// Whatever lowers the render scale at runtime finds its variants in the build: the upscale, and with
+// a grade or vignette the uber pass that takes them from the scene's shaders, which then draw without.
+// A script the scan does not follow, C++ or a native plugin may, so nothing in the project has to say so
+TEST_F(DeviceTierVariants, ALoweredRenderScaleAlwaysHasItsVariants){
+    Scene plain;
+    Primitive sphere(&plain);
     sphere.createSphere(1.0f, 24, 12);
+    Scene graded;
+    Primitive cube(&graded);
+    cube.createBox(1.0f, 1.0f, 1.0f);
+    PostProcessingSettings vignette;
+    vignette.vignetteEnabled = true;
+    vignette.vignetteIntensity = 0.5f;
+    graded.setPostProcessing(vignette);
 
-    // no tier lowers the scale, but a Serious thermal step on mobile scales by 0.8
-    DeviceSettings settings;
-    QualityResolver::setSettings(settings);
-    EXPECT_FALSE(hasUpscale(collectTierKeys(scene)));
-    settings.thermalResponse[(size_t)DevicePlatformGroup::Mobile] = true;
-    QualityResolver::setSettings(settings);
-    EXPECT_TRUE(hasUpscale(collectTierKeys(scene))) << "the thermal response's scale needs the upscale too";
+    const auto meshPostColor = [](const std::set<ShaderKey>& keys, bool on){
+        for (const ShaderKey& key : keys){
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH &&
+                    ((ShaderPool::getPropertiesFromKey(key) & ShaderPool::getPostColorProperty(ShaderType::MESH)) != 0) == on)
+                return true;
+        }
+        return false;
+    };
+
+    DeviceSettings thermalOnly;
+    thermalOnly.thermalResponse[(size_t)DevicePlatformGroup::Mobile] = true;
+    DeviceSettings anotherPlatform;
+    anotherPlatform.tier(DevicePlatformGroup::Web, DeviceTier::Low).set(DeviceOverride::RenderScale, 0.6f);
+    const std::pair<const char*, DeviceSettings> projects[] = {
+        {"nothing set", DeviceSettings()}, {"only the thermal response", thermalOnly}, {"a cell of one platform", anotherPlatform}};
+    for (const auto& [name, settings] : projects){
+        SCOPED_TRACE(name);
+        QualityResolver::setSettings(settings);
+        QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
+        EXPECT_TRUE(hasUpscale(collectTierKeys(plain)));
+        const std::set<ShaderKey> keys = collectTierKeys(graded);
+        EXPECT_TRUE(keys.count(ShaderPool::getShaderKey(ShaderType::BLIT, UBER_VIGNETTE))) << "the uber pass takes the vignette";
+        EXPECT_TRUE(meshPostColor(keys, true)) << "at full scale the meshes apply it";
+        EXPECT_TRUE(meshPostColor(keys, false)) << "at a lowered one they do not";
+    }
 }
 
 // scene-rendering-controls R3: a Post-processing Volume's profile turns its effects on in the
