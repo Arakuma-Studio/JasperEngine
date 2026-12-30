@@ -493,11 +493,13 @@ namespace jasperengine::editor {
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
         ModuleUsage moduleUsage;
         bool moduleUsageKnown = false;
-        // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
-        // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
+        // what in the shipped scripts can ask for a shader variant the export did not cook
+        // (ModuleUsage's runtimeshaders evidence)
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // the variants the build would ship if Build Settings > Shaders did not exclude them
+        std::set<ShaderKey> excludedShaderKeys;
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -646,6 +648,10 @@ namespace jasperengine::editor {
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
+        // the first places of scriptShaderNeeds, as a message names them
+        std::string scriptShaderPlaces() const;
+        // the result's note on what the runtime shader compiler builds on the player's device
+        void noteDeviceShaders(bool prebuilt);
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml

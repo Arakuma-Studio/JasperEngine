@@ -754,6 +754,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!checkMissingAssets()) return false;
     if (selectPlayer && !selectPlayerVariant()) return false;
     resolveShaderKeys();
+    noteDeviceShaders(true);
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();

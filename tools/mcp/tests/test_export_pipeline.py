@@ -242,9 +242,17 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
             ed.check_in(part, message, f"the warning names {part}")
     ed.check_in("graphics.runtime_shaders", job.get("next", ""), "next names the setting")
 
+    # on, the device compiles them: the result's note lists what, and what Build Settings excludes too
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": True})
+    listed = (await ed.call("get_build_info", include_shaders=True))["shaders"]
+    excluded = next(s for s in listed if s["from_scenes"] and s["name"].lower().startswith("mesh"))
+    await ed.call("edit_build_shaders", exclude=[excluded["key"]])
     job = await source_export(ed, ed.scratch.root / "export-shaders-on")
+    await ed.call("edit_build_shaders", remove=[excluded["key"]])
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
+    note = next((n for n in job["result"].get("notes", []) if "device compiles" in n), "")
+    ed.check_in("Hud.lua", note, f"the note names the script: {job['result'].get('notes')}")
+    ed.check_in(excluded["name"], note, "and the excluded variant the scene uses")
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     ed.check(code not in warning_codes(job), f"the setting on: no warning: {job['result'].get('warnings')}")
     (ed.project / "Hud.lua").unlink()

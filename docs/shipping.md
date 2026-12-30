@@ -99,8 +99,11 @@ something missing.
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
   "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
   the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
-  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
-  draws to load (their objects name the variants they load with), then warns naming what is still
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them.
+  With the compiler in the game, the result's notes list what the player's device has to compile while
+  the game runs (those places, and the variants Build Settings > Shaders excludes though the scenes use
+  them): such an object is missing until its shader is ready. In the editor a
+  build first waits, up to 60 s, for the scenes it draws to load (their objects name the variants they load with), then warns naming what is still
   loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
   variants come from its content, as a closed scene's do, which names the same set.
 - **A scene never saved**, or one with unsaved changes, ships as the editor holds it (`W-SCENE-UNSAVED`;
