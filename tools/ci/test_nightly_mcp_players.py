@@ -289,6 +289,28 @@ class ShardExitTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.editor_env(), [])
 
+    def test_a_nightly_shard_that_compiled_the_engine_records_no_seconds(self):
+        shutil.copy2(HERE / "mcp_timings.py", self.repo / "tools/ci/mcp_timings.py")
+        (self.repo / "tools/mcp").mkdir()
+        shutil.copy2(ROOT / "tools/mcp/shard.py", self.repo / "tools/mcp/shard.py")
+        (self.repo / "tools/build.sh").write_text("#!/bin/bash\necho '{}' > build/test-results/mcp-test-seconds.json\n")
+        fetched = '{"archives": {"a": "a.zip"}, "engine_libs": {"a": "a"}, "why": ""}'
+        results = self.repo / "build/test-results"
+        for release, status, lane, kept in ((True, fetched, "1", True), (True, '{"archives": {}, "why": "gone"}', "1", False),
+                                            (False, "", "1", False), (False, "", "0", True)):
+            shutil.rmtree(results, ignore_errors=True)
+            (self.repo / "tools/ci/nightly-mcp-players.sh").write_text(
+                f"#!/bin/bash\nmkdir -p \"${{@: -1}}\"\necho '{status}' > \"${{@: -1}}/status.json\"\n")
+            # (the gate runs after the fetcher ended: the stub build waits for its file)
+            wait = "until [[ -f build/mcp-release-players/status.json ]]; do sleep 0.05; done\n" if release else ""
+            (self.repo / "tools/build.sh").write_text(
+                f"#!/bin/bash\n{wait}echo '{{}}' > build/test-results/mcp-test-seconds.json\n")
+            shutil.rmtree(self.repo / "build/mcp-release-players", ignore_errors=True)
+            p = self.shard(release=release, MCP_WEB_BUILD=lane)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(sorted(f.name for f in results.glob("*seconds*")),
+                             ["mcp-test-seconds.json" if kept else "mcp-test-seconds-cold.json"], (release, status, lane, p.stdout))
+
     def test_a_passed_shard_passes_and_stops_a_fetcher_still_waiting(self):
         os.mkfifo(self.repo / "shard-open")
         os.mkfifo(self.repo / "fetch-ready")

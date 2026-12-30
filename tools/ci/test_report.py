@@ -799,6 +799,28 @@ class CollectTest(unittest.TestCase):
         data = report.collect("unit", self.results, self.results / "ci-report" / "unit.json", self.env("cancelled", UNIT_REPRO))
         self.assertEqual(titles(data["failures"]), ["cancelled (a job timeout, or the run was cancelled) before any test ran"])
 
+    def test_cancelled_mcp_shard_reports_what_had_run(self):
+        # run 52439718866's shard 7: 506 tests, one of them failed, reported as "before any test ran"
+        (self.results / "mcp-shard-10.log").write_text(textwrap.dedent("""\
+            $ tools/ci/mcp_shard.sh 10 build/ci-plan
+            run_tests: plan build/ci-shard/plan-10.json: 9 chunk(s) of 9 file(s), 61 test(s)
+            == test_undo.py [chunk 1/1]
+            PASS test_undo.py::test_a (1.0s)
+            == test_fluid_inspector.py [chunk 1/1]
+            FAIL test_fluid_inspector.py::test_bloom (2.3s)
+                 TestFailure: the group checkbox turns bloom off
+            PASS test_fluid_inspector.py::test_c (1.0s)
+            """))
+        env = self.env("cancelled", NIGHTLY_MCP_REPRO) | {"JASPER_CI_STARTED": "1000"}
+        with mock.patch.object(report.time, "time", return_value=11800):
+            data = report.collect("mcp-10", self.results, self.results / "ci-report" / "mcp-10.json", env)
+        self.assertEqual(data["failures"][0]["title"], "cancelled after 180 min (a job timeout, or the run was cancelled) "
+                                                       "after 3 MCP tests, the last file to end test_fluid_inspector.py; "
+                                                       "failed: test_fluid_inspector.py::test_bloom")
+        # the nightly keeps that log
+        _, step = workflow_step("nightly.yml", "mcp", "MCP shard ${{ matrix.shard }}")
+        self.assertIn('run: tools/ci/logged.sh "mcp-shard-$SHARD" "$JASPER_CI_REPRO"', step)
+
     def test_failure_with_nothing_is_infra(self):
         data = report.collect("windows", self.results, self.results / "ci-report" / "windows.json",
                               self.env("failure", "tools/ci/windows.sh editor"))

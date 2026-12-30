@@ -4,6 +4,8 @@ and their refit from CI's own runs (.github/workflows/mcp-timings-refit.yml, dai
     python3 tools/ci/mcp_timings.py fetch --repo OWNER/NAME --runs 20 --out DIR    # needs gh
     python3 tools/ci/mcp_timings.py refit --results DIR [--timings tools/mcp/ci-timings.json] [--write]
     python3 tools/ci/mcp_timings.py check [--timings tools/mcp/ci-timings.json]
+    python3 tools/ci/mcp_timings.py nightly-shard --seconds mcp-test-seconds.json [--players DIR]
+    python3 tools/ci/mcp_timings.py nightly-merge --shards DIR --previous FILE --out FILE [--github-output FILE]
 
 fetch: the `mcp.json` of every `test-results-mcp-<k>` artifact of the newest ci.yml runs of this
 repository's own branches (pull_request, merge_group, workflow_dispatch; not a fork's, not the
@@ -29,6 +31,15 @@ bad input. --write rewrites the file only when an entry changed.
 
 check: the file is there, parses, and names only files of tools/mcp/tests (tools/ci/test_mcp_timings.py
 runs it in the lint lane).
+
+nightly-shard (tools/ci/mcp_shard.sh, after a nightly shard's tests): renames the shard's seconds to
+<name>-cold.json when it had no player runtime or no engine library of a release (DIR, tools/ci/nightly-mcp-
+players.sh's; none given: the run named no release). Such a shard compiled the engine beside its tests, and says
+nothing of a usual night (test_lifecycle_export.py: 6,020 s in run 52287345682, 108 s the next night).
+nightly-merge (nightly.yml mcp-timings): the shards' seconds over the previous night's. The cold ones are left out:
+the plan made from them gave the next night 7 shards of 137 min, and one ran into its 180 (run 52439718866). It
+writes merged=true|false to the GitHub output: false when every shard was cold and the previous seconds stay.
+Exit 1 when no shard wrote any.
 
 How tools/mcp/shard.py reads the file: docs/testing.md, "How the MCP shards are balanced".
 """
@@ -314,6 +325,39 @@ def problems(data: dict, tests_dir: Path | None = None) -> list[str]:
     return out
 
 
+# ----------------------------------------------------------------------------------- the nightly's seconds
+
+COLD = "-cold.json"
+
+
+def cold_shard(players: Path | None) -> str:
+    """Why a nightly shard compiled the engine itself ("": it did not): no release named, or its fetcher ended
+    without the runtime or the engine library. A fetcher still running when the tests ended held nobody up."""
+    if players is None:
+        return "the run named no release to take the player runtimes from"
+    try:
+        status = json.loads((players / "status.json").read_text())
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError) as e:
+        return f"{players / 'status.json'} does not read ({e})"
+    missing = [what for key, what in (("archives", "player runtime"), ("engine_libs", "engine library"))
+               if not (isinstance(status, dict) and status.get(key))]
+    return f"no {' and no '.join(missing)} of the release came: {status.get('why', '')}" if missing else ""
+
+
+def nightly_merge(shards: Path, previous: Path) -> tuple[dict | None, str]:
+    """The night's seconds over the previous ones, None when there are none to take; and a line about it."""
+    warm = sorted(shards.glob("*/mcp-test-seconds.json"))
+    cold = sorted(shards.glob(f"*/mcp-test-seconds{COLD}"))
+    merged = json.loads(previous.read_text()) if warm and previous.is_file() else {}
+    for path in warm:
+        merged.update(json.loads(path.read_text()))
+    left = f"; {len(cold)} shard(s) left out, which compiled the engine beside their tests" if cold else ""
+    return merged or None, f"{len(merged)} tests timed ({len(warm)} shards{left})" if merged else \
+        f"no shard to time the tests by{left}"
+
+
 # ---------------------------------------------------------------------------------------- command line
 
 def main(argv: list[str]) -> int:
@@ -329,8 +373,33 @@ def main(argv: list[str]) -> int:
     r.add_argument("--write", action="store_true", help="rewrite --timings when an entry changed")
     c = sub.add_parser("check", help="the committed file parses and names only test files that exist")
     c.add_argument("--timings", type=Path, default=TIMINGS)
+    n = sub.add_parser("nightly-shard", help="set a nightly shard's seconds apart when it compiled the engine itself")
+    n.add_argument("--seconds", type=Path, required=True)
+    n.add_argument("--players", type=Path)
+    m = sub.add_parser("nightly-merge", help="the nightly shards' seconds over the previous night's")
+    m.add_argument("--shards", type=Path, required=True)
+    m.add_argument("--previous", type=Path, required=True)
+    m.add_argument("--out", type=Path, required=True)
+    m.add_argument("--github-output", type=Path)
     args = ap.parse_args(argv)
 
+    if args.cmd == "nightly-shard":
+        why = cold_shard(args.players)
+        if why and args.seconds.is_file():
+            os.replace(args.seconds, args.seconds.with_name(args.seconds.stem + COLD))
+            print(f"mcp_timings: this shard's seconds are not recorded, as it compiled the engine beside its tests: {why}")
+        return 0
+    if args.cmd == "nightly-merge":
+        merged, line = nightly_merge(args.shards, args.previous)
+        cold_only = merged is None and any(args.shards.glob(f"*/mcp-test-seconds{COLD}"))
+        print(line if merged or cold_only else "::error::no shard wrote mcp-test-seconds.json")
+        if merged:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(merged, indent=1, sort_keys=True) + "\n")
+        if args.github_output:
+            with args.github_output.open("a") as f:
+                f.write(f"merged={'true' if merged else 'false'}\n")
+        return 0 if merged or cold_only else 1
     if args.cmd == "fetch":
         if not args.repo:
             print("mcp_timings: --repo OWNER/NAME (or GITHUB_REPOSITORY)", file=sys.stderr)

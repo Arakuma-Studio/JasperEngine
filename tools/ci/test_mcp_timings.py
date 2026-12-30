@@ -3,7 +3,8 @@
 On synthetic CI results and scratch test files: the robust median (an outlier dropped, one sample not
 enough), the band (a small move kept, a large one taken, a test count change taken), a file gone from
 the suite dropped, a TESTS_INDEPENDENT file timed per test, a crashed chunk's partial file left out,
-which runs fetch takes (no fork, no nightly), the file's layout and tools/mcp/shard.py reading it back,
+which runs fetch takes (no fork, no nightly), the nightly's shards that compiled the engine themselves left out
+of its seconds, the file's layout and tools/mcp/shard.py reading it back,
 and the check of the committed file.
 """
 
@@ -195,6 +196,62 @@ class CommandLine(Base):
         with redirect_stdout(io.StringIO()) as out:
             code = mt.main(["check"])
         self.assertEqual(code, 0, out.getvalue())
+
+
+class Nightly(Base):
+    """The nightly's own seconds. In run 52287345682 no shard got the release's players (its decide job had been
+    cancelled), each compiled the engine beside its tests, and the next night was planned by those seconds."""
+
+    def run_main(self, *args: str) -> tuple[int, str]:
+        with redirect_stdout(io.StringIO()) as out:
+            code = mt.main(list(args))
+        return code, out.getvalue()
+
+    def shard(self, name: str, seconds: dict, status: dict | None = None, players: bool = True) -> str:
+        folder = self.tmp / "shards" / f"test-results-mcp-{name}"
+        folder.mkdir(parents=True)
+        (folder / "mcp-test-seconds.json").write_text(json.dumps(seconds))
+        fetched = self.tmp / f"players-{name}"
+        fetched.mkdir()
+        if status is not None:
+            (fetched / "status.json").write_text(json.dumps(status))
+        code, out = self.run_main("nightly-shard", "--seconds", str(folder / "mcp-test-seconds.json"),
+                                  *(["--players", str(fetched)] if players else []))
+        self.assertEqual(code, 0)
+        return out
+
+    def merge(self) -> tuple[int, str, dict | None, str]:
+        old, out, github = self.tmp / "old.json", self.tmp / "new.json", self.tmp / "output"
+        old.write_text(json.dumps({"test_a.py::x": 10.0, "test_b.py::x": 20.0}))
+        for stale in (out, github):
+            stale.unlink(missing_ok=True)
+        code, text = self.run_main("nightly-merge", "--shards", str(self.tmp / "shards"), "--previous", str(old),
+                                   "--out", str(out), "--github-output", str(github))
+        return code, text, json.loads(out.read_text()) if out.exists() else None, github.read_text()
+
+    def test_a_shard_that_compiled_the_engine_is_left_out(self):
+        whole = {"archives": {"linux-x64-glcore-release": "a.zip"}, "engine_libs": {"linux-x64-glcore-release": "e"}, "why": ""}
+        self.assertEqual(self.shard("1", {"test_a.py::x": 11.0}, whole), "")
+        self.assertIn("no engine library of the release came: it did not unpack",
+                      self.shard("2", {"test_b.py::x": 6020.0}, {**whole, "engine_libs": {}, "why": "it did not unpack"}))
+        # (the fetcher still ran when the shard's tests ended: none of them needed the release)
+        self.assertEqual(self.shard("3", {"test_c.py::x": 5.0}), "")
+        code, text, merged, github = self.merge()
+        self.assertEqual((code, merged), (0, {"test_a.py::x": 11.0, "test_b.py::x": 20.0, "test_c.py::x": 5.0}))
+        self.assertIn("3 tests timed (2 shards; 1 shard(s) left out", text)
+        self.assertEqual(github, "merged=true\n")
+
+    def test_a_night_without_a_release_keeps_the_seconds_before_it(self):
+        self.assertIn("the run named no release", self.shard("1", {"test_a.py::x": 6020.0}, players=False))
+        code, text, merged, github = self.merge()
+        self.assertEqual((code, merged, github), (0, None, "merged=false\n"))
+        self.assertIn("no shard to time the tests by; 1 shard(s) left out", text)
+
+    def test_no_seconds_at_all_is_an_error(self):
+        (self.tmp / "shards").mkdir()
+        code, text, merged, github = self.merge()
+        self.assertEqual((code, merged, github), (1, None, "merged=false\n"))
+        self.assertIn("::error::no shard wrote", text)
 
 
 if __name__ == "__main__":
