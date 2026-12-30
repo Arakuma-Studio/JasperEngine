@@ -4,7 +4,8 @@ Pixel Scale 1x the Game view shows the 320x180 base image pixel for pixel as a C
 it (S41 AC4's method): the scene's background with the 16x16 player blitted at its position.
 
 A new project (mcp --create or any built-in template) starts its scenes with the 2D sweeps Continuous Chains
-and Continuous Pairs on; an old project keeps them off (docs/specs/physics2d-new-scene-defaults.md).
+and Continuous Pairs on; an old project keeps them off (docs/specs/physics2d-new-scene-defaults.md). The
+scene every built-in template starts with has no Scene Check finding.
 """
 
 from __future__ import annotations
@@ -96,6 +97,14 @@ async def check_project(ed: Editor, what: str, on: bool) -> None:
     ed.check_eq(await sweeps(ed, made), [on, on], f"{what}: a scene made in it")
 
 
+async def check_scene_is_clean(ed: Editor, what: str) -> None:
+    # its UI is whole at 20:9 (a phone's cutout included), 16:9 and 4:3 too
+    report = await ed.call("check_level")
+    shapes = [rule["status"] for rule in report["rules"] if rule["rule"] == "screen_shapes"]
+    ed.check_eq(shapes, ["PASS"], f"{what}: Screen Shapes ran: {report['findings']}")
+    ed.check_eq(report["findings"], [], f"{what}: a new project starts without a Scene Check finding")
+
+
 async def runtime_scene_sweeps(ed: Editor) -> list:
     # a scene a game script makes in Play (Lua Scene())
     await ed.call("play", action="start", fixed_fps=60, auto_pause=True)
@@ -123,6 +132,7 @@ async def test_new_projects_start_their_scenes_with_both_sweeps(ed: Editor):
         target = ed.scratch.root / f"FromTemplate-{template}"
         await ed.call("create_project", path=str(target), name=f"From {template}", template=template, unsaved="discard")
         await open_at(ed, target)
+        await check_scene_is_clean(ed, f"template {template}")
         await check_project(ed, f"template {template}", True)
 
     old = ed.scratch.root / "OldProject"
