@@ -26,7 +26,7 @@ def main():
     if os.name == "nt":
         modes.extend(["pure_call", "recursive_abort", "cached_thread_name"])
     else:
-        modes.extend(["bus", "chain", "chain_after_return", "recursive_chain", "recursive_chain_return"])
+        modes.extend(["headline_fault", "bus", "chain", "chain_after_return", "recursive_chain", "recursive_chain_return"])
     if sys.platform.startswith("linux"):
         # every other thread's stack after the report ("threads:"); heap_smash needs glibc's
         # allocator (ASan's replaces it and does not abort on the smashed links)
@@ -62,6 +62,13 @@ def main():
                 assert " report=" not in result.stderr, result.stderr
                 assert not files, "the recursive test faults before opening its report"
                 print(f"PASS native crash: {mode} (immediate termination)")
+                continue
+            if mode == "headline_fault":
+                # the log is the first thing after crash.txt has its header: the next start knows it was a crash
+                assert result.returncode in (-signal.SIGSEGV, 77), (mode, result.returncode, result.stderr)
+                assert len(files) == 1, (mode, "no crash.txt", result.stderr[-5000:])
+                assert re.match(r"JasperEngine crash report v1\nproduct: .*\n(?s:.*)session: .+\n", files[0].read_text()), files[0].read_text()
+                print(f"PASS native crash: {mode}")
                 continue
             assert len(files) == 1, (mode, result.returncode, result.stderr[-5000:])
             report = files[0].read_text()
@@ -102,6 +109,7 @@ def main():
                         assert reported_signal in fatal_signals, (mode, report)
                         exit_signal = reported_signal
                     assert result.returncode in (-exit_signal, 77), (mode, result.returncode, result.stderr)
+                    headline(mode, Path(root) / "headline.txt", report)
                 for key in ("product", "version", "build_id", "platform", "backend", "reason", "fault_address",
                             "thread", "pc", "sp", "time_since_start_ms", "session", "time_utc", "frame"):
                     assert re.search(r"^" + key + ": .+", report, re.M), (mode, key, report)
@@ -135,6 +143,21 @@ def main():
                     assert "debugSegv" in named.stdout or mode not in ("segv", "worker_segv", "guard_worker"), named.stdout
             print(f"PASS native crash: {mode}")
     return 0
+
+
+def headline(mode, path, report):
+    """what an Android crash logs first: once, one line, saying what crash.txt says, and a fault's address
+    only for the kernel's own faults (raise() and abort() have none)"""
+    lines = path.read_text().splitlines()
+    assert len(lines) == 1, (mode, lines)
+    field = dict(re.findall(r"^(reason|fault_address|thread_name|si_code|time_since_start_ms): (.*)$", report, re.M))
+    fault = int(field["si_code"]) > 0 and int(field["si_code"]) != 0x80 and not field["reason"].startswith("SIGABRT")
+    at = f" at {field['fault_address']}" if fault else ""
+    expected = (re.escape(f"{field['reason'][:200]}{at}, thread {field['thread_name']}, up ") + r"(\d+)\.(\d)" +
+                re.escape(" s, frame 1234, shaders 3 pending 57 ready, Test GPU 650, OpenGL ES 3.2 driver 1.0"))
+    said = re.fullmatch(expected, lines[0])
+    assert said, (mode, lines[0], expected)
+    assert abs(int(said[1]) * 1000 + int(said[2]) * 100 - int(field["time_since_start_ms"])) <= 1500, (mode, lines[0], report)
 
 
 def other_threads(args, mode, crash_file, report, took):
