@@ -83,6 +83,9 @@ namespace jasperengine {
         // Unicode's Default_Ignorable_Code_Point (DerivedCoreProperties.txt, Unicode 15.1):
         // invisible, zero advance (HarfBuzz hides them in any face that has a space glyph)
         static bool isDefaultIgnorable(uint32_t codepoint);
+        // characters and their code points for a message: "'Ó' (U+00D3), 'Ñ' (U+00D1)", past `limit`
+        // (0: all of them) ", and N more"
+        static std::string describeCodepoints(const std::vector<uint32_t>& codepoints, size_t limit = 0);
         // invalid sequences become U+FFFD
         static void decodeUtf8(const char* text, size_t length, std::vector<uint32_t>& codepoints);
     };
