@@ -1882,8 +1882,9 @@ co:cancel(); co:isActive(); Timer.cancelAll(self)
 - Options: `owner` (a script instance, `self`: cancelled when that script goes away), `clock`
   (`"game"`: scaled by `Time.timeScale`, the default; `"unscaled"`; `"real"`), `unscaled = true`
   (the same as `clock = "unscaled"`), `count` (every: how many calls), `delay` (every: the first
-  call's delay, the interval by default), `catchUp` (every: after a stall, up to 8 missed periods
-  at once; by default a repeat fires at most once a frame and keeps its phase).
+  call's delay, the interval by default), `catchUp` (every: the periods a slow frame missed. By
+  default it makes them up, so the rate is the same at any frame rate; an interval under 1/60 s runs
+  once a frame at 60 fps. `true` runs up to 8 at once, after a stall too; `false` one a frame).
 - The callback gets the timer; a repeating one returning `false` stops (`isDone()` then true).
 - A timer: `cancel()` (true when it stopped it), `isActive()`, `isDone()`, read-only `id`,
   `remaining` (seconds to the next call, 0 when done), `interval` (0 for a one-shot), `unscaled`;
@@ -2200,7 +2201,7 @@ end
 | `self:stopCoroutine(co)` / `self:stopCoroutine("method")` | stops that coroutine (it must be this script's) / every coroutine of this script started with that method name; ended or unknown: nothing |
 | `self:stopAllCoroutines()` | every coroutine this script started (no other script's) |
 | `self:invoke(fn, delay [, unscaled])` / `self:invoke("method", delay [, unscaled])` | calls `fn()` / `self:method()` once after `delay` seconds; returns a `Timer`. A missing method is logged once when it fires |
-| `self:invokeRepeating(fnOrName, delay, interval [, unscaled])` | first after `delay`, then every `interval` (> 0) seconds |
+| `self:invokeRepeating(fnOrName, delay, interval [, unscaled])` | first after `delay`, then every `interval` (> 0) seconds, as often on a slow device: a frame longer than `interval` calls it once for each that ended (a loop with `Coroutine.wait` resumes at most once a frame, so it slows down) |
 | `self:cancelInvoke([timerOrName])` | no argument: every timer of this script; a method name: its timers; a Timer: that one |
 | `self:isInvoking([timerOrName])` | a matching timer is pending |
 

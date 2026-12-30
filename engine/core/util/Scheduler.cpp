@@ -24,7 +24,6 @@ namespace je_scheduler {
     constexpr int kSlotBits = 24;
     constexpr uint64_t kSlotMask = (1ull << kSlotBits) - 1;
     constexpr uint64_t kHandleGenerationMask = (1ull << 40) - 1;
-    constexpr int kMaxCatchUp = 8;
 
     uint64_t generationOf(uint64_t state) {
         return state >> kGenerationShift;
@@ -59,7 +58,7 @@ struct Scheduler::Slot {
     uint32_t remaining = 0;     // runs left for a counted repeat
     bool repeating = false;
     bool counted = false;
-    bool catchUp = false;
+    std::optional<bool> catchUp;
     bool inUse = false;
     bool queued = false;        // in a heap or the inbox
     TimeDomain domain = TimeDomain::Game;
@@ -67,6 +66,25 @@ struct Scheduler::Slot {
     uint64_t seq = 0;
     const char* debugName = nullptr;
 };
+
+// ------------------------------------------------------------ repeats
+
+void RepeatPace::advance(double delta, bool isStall) {
+    constexpr double FRAMES_PER_SECOND = 60.0;
+    stalled = isStall;
+    // 60 frames a second or more: nothing to make up, nor kept for later
+    behind = std::max(0.0, behind + std::max(0.0, delta) * FRAMES_PER_SECOND - 1.0);
+    const double whole = std::min(std::floor(behind + 1e-6), static_cast<double>(MAX_RUNS));
+    extra = static_cast<int>(whole);
+    behind = std::clamp(behind - whole, 0.0, 1.0);
+}
+
+int RepeatPace::runs(double period, uint64_t elapsed) const {
+    if (stalled) return 1;
+    const bool everyFrame = period < 1.0 / 60.0 - 1e-6;
+    const int most = everyFrame ? std::min(1 + extra, MAX_RUNS) : MAX_RUNS;
+    return static_cast<int>(std::min<uint64_t>(std::max<uint64_t>(elapsed, 1), static_cast<uint64_t>(most)));
+}
 
 // ------------------------------------------------------------ names
 
@@ -283,7 +301,7 @@ TimerHandle Scheduler::post(Task task, TimerOpts opts) {
     slot.period = 0.0;
     slot.repeating = false;
     slot.counted = false;
-    slot.catchUp = false;
+    slot.catchUp.reset();
     slot.domain = TimeDomain::Real;
     slot.ownerKey = opts.ownerKey;
     slot.debugName = opts.debugName ? opts.debugName : "main-thread task";
@@ -388,7 +406,12 @@ size_t Scheduler::cancelOwner(uint64_t ownerKey) {
 }
 
 void Scheduler::advance(TimeDomain domain, double delta) {
+    advance(domain, delta, delta > RepeatPace::STALL_SECONDS);
+}
+
+void Scheduler::advance(TimeDomain domain, double delta, bool stalled) {
     if (delta > 0.0) time[static_cast<size_t>(domain)] += delta;
+    pace[static_cast<size_t>(domain)].advance(delta, stalled);
 }
 
 double Scheduler::now(TimeDomain domain) const {
@@ -455,12 +478,17 @@ size_t Scheduler::process(TimeDomain domain) {
             deferred.push_back(entry);
             continue;
         }
-        // periods that elapsed: one run (up to 8 with catchUp), the next due keeps the phase
+        // the periods that ended: the next due keeps the phase, whatever is run of them
         uint64_t missed = 1;
         if (slot.repeating) {
             missed = static_cast<uint64_t>(std::floor((nowTime - slot.due) / slot.period)) + 1;
         }
-        int runs = slot.catchUp ? static_cast<int>(std::min<uint64_t>(missed, je_scheduler::kMaxCatchUp)) : 1;
+        int runs = 1;
+        if (!slot.catchUp.has_value()) {
+            runs = pace[static_cast<size_t>(domain)].runs(slot.period, missed);
+        } else if (*slot.catchUp) {
+            runs = static_cast<int>(std::min<uint64_t>(missed, RepeatPace::MAX_RUNS));
+        }
         bool keep = true;
         while (runs-- > 0 && keep) {
             keep = runSlot(entry.slot, slot, guarded);
