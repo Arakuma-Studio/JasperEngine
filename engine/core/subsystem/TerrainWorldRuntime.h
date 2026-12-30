@@ -32,6 +32,7 @@
 
 namespace jasperengine {
 
+    enum class Platform;
     class Scene;
     class TerrainWorldCollision;
     class TerrainWorldRender;
@@ -70,7 +71,9 @@ namespace jasperengine {
     JASPERENGINE_API std::string terrainWorldTreeName(terraincore::TileCoord tile);
     // zstd's decompressor: every player has it (D7)
     JASPERENGINE_API terraincore::TileCodec terrainWorldDecodeCodec();
-    // R34's defaults for the platform this build runs on
+    // R34's defaults for a platform, and for the one this build runs on (editing uses those: a
+    // Terrain World's own runtime follows a simulated platform in Play, platformBudget())
+    JASPERENGINE_API terraincore::WorldPlatformBudget terrainWorldPlatformBudget(Platform platform);
     JASPERENGINE_API terraincore::WorldPlatformBudget terrainWorldPlatformBudget();
 
     enum class TerrainWorldReadyLevel : uint8_t { Render, Collision };
@@ -169,6 +172,8 @@ namespace jasperengine {
         // bumped when the overview's samples or colours change: render makes its textures again
         uint32_t overviewRevision() const { return overviewRev; }
         bool playing() const { return isPlaying; }
+        // the budgets in effect here: a played world's follow the platform simulated in the Game view
+        terraincore::WorldPlatformBudget platformBudget() const;
         TerrainWorldSource& source() { return *worldSource; }
 
         // D9: the pump, once a frame, paused or not

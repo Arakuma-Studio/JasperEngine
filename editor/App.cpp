@@ -4274,6 +4274,10 @@ void editor::App::applyPlayViewSize() {
     Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
 }
 
+DeviceSimulation editor::App::getDeviceSimulation() const {
+    return gameWindow ? gameWindow->getDeviceSimulation() : DeviceSimulation();
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };
@@ -5302,7 +5306,7 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
         sceneProject.scene->getSystem<RenderSystem>()->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
     // and with the Game view's simulated Device Tier, platform family and thermal state (Play
     // stop ends it: Engine::resetApplicationState)
-    Device::setSimulation(gameWindow->getDeviceSimulation());
+    project.applyDeviceSimulation(gameWindow->getDeviceSimulation());
 
     bool viewChanged = activateRunningGame(sceneProject);
 

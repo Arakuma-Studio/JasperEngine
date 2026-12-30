@@ -39,7 +39,8 @@ wider.
 | Target | Max dimension | CPU memory, all volumes | Mesh memory | Auto quality |
 |---|---|---|---|---|
 | Windows, Linux, macOS | 1024 | 256 MiB | 128 MiB | High |
-| Android, iOS | 512 | 64 MiB | 32 MiB | Low |
+| Android | 512 | 64 MiB | 32 MiB | Low |
+| iOS | 1024 (512 to export) | 256 MiB | 128 MiB | High |
 | HTML5 | 256 | 32 MiB | 24 MiB | Low |
 
 **Project Settings > Voxels** can lower them. An export fails naming the volume and the target when a dimension

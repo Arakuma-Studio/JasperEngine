@@ -1011,7 +1011,7 @@ bool Engine::isTextureFormatSupported(const std::string& format){
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
                                 const TexturePlatformDefaults& web){
-    const Platform platform = getPlatform();
+    const Platform platform = Device::getQualityPlatform();
     const TexturePlatformDefaults& chosen = (platform == Platform::iOS || platform == Platform::Android) ? mobile
                                           : platform == Platform::Web ? web : desktop;
     setTextureQuality(chosen.quality);

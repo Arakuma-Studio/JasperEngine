@@ -4,17 +4,15 @@
 #include "NavTypes.h"
 #include "NavHash.h"
 
+#include "Engine.h"
 #include "Log.h"
+#include "device/Device.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <mutex>
 #include <set>
-
-#if defined(__APPLE__)
-    #include <TargetConditionals.h>
-#endif
 
 using namespace jasperengine;
 using namespace jasperengine::nav;
@@ -128,15 +126,15 @@ int NavigationSettings::findArea(const std::string& name) const {
     return -1;
 }
 
-int NavigationSettings::effectiveCarveTilesPerTick() const {
+int NavigationSettings::effectiveCarveTilesPerTick(Platform platform) const {
     if (carveTilesPerTick > 0)
         return std::min(carveTilesPerTick, 64);
     // Auto: the tile builds a frame of the platform affords next to everything else (spec S74 R14)
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-    return 2;
-#else
-    return 4;
-#endif
+    return platform == Platform::Android || platform == Platform::iOS || platform == Platform::Web ? 2 : 4;
+}
+
+int NavigationSettings::effectiveCarveTilesPerTick() const {
+    return effectiveCarveTilesPerTick(Device::getQualityPlatform());
 }
 
 void NavigationSettings::sanitize() {

@@ -75,20 +75,24 @@ namespace {
     VoxelLimits limitsOverride;
 }
 
-VoxelLimits jasperengine::voxelPlatformLimits(){
+VoxelLimits jasperengine::voxelPlatformLimits(Platform platform){
     VoxelLimits limits;
-#if defined(__EMSCRIPTEN__)
-    limits.maxDimension = 256;
-    limits.cpuBudget = 32 * 1024 * 1024;
-    limits.meshBudget = 24 * 1024 * 1024;
-    limits.autoTier = VoxelTier::Low;
-#elif defined(__ANDROID__) || (defined(__APPLE__) && defined(JE_PLATFORM_IOS))
-    limits.maxDimension = 512;
-    limits.cpuBudget = 64 * 1024 * 1024;
-    limits.meshBudget = 32 * 1024 * 1024;
-    limits.autoTier = VoxelTier::Low;
-#endif
+    if (platform == Platform::Web){
+        limits.maxDimension = 256;
+        limits.cpuBudget = 32 * 1024 * 1024;
+        limits.meshBudget = 24 * 1024 * 1024;
+        limits.autoTier = VoxelTier::Low;
+    }else if (platform == Platform::Android){
+        limits.maxDimension = 512;
+        limits.cpuBudget = 64 * 1024 * 1024;
+        limits.meshBudget = 32 * 1024 * 1024;
+        limits.autoTier = VoxelTier::Low;
+    }
     return limits;
+}
+
+VoxelLimits jasperengine::voxelPlatformLimits(){
+    return voxelPlatformLimits(Device::getQualityPlatform());
 }
 
 void jasperengine::setVoxelLimitsOverride(const VoxelLimits& limits){
