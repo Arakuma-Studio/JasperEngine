@@ -593,6 +593,31 @@ TEST(Publishing, PrepareCopiesACompileBuildsSymbols) {
     EXPECT_TRUE(hasFinding(result.warnings, "W-BUILD-SYMBOLS")) << join(result.warnings);
 }
 
+// the developer tried the build in its folder: the release has none of those saves, the build keeps them
+TEST(Publishing, PrepareLeavesOutTheSavesOfWhoeverPlayedTheBuild) {
+    TestTempDir dir("release-played");
+    const fs::path build = dir / "Game/build/linux";
+    writeLinuxBuild(build);
+    const std::vector<std::string> played = {"saves/hero-1.g3.jsave", "UserSettings.xml", ".jasperengine-saves.json", "replaced-saves-1/saves/a.g1.jsave"};
+    for (const std::string& file : played) TestTempDir::write(build / file, "x");
+    TestTempDir::write(build / "readme.txt", "ships");
+    PrepareRequest request;
+    request.projectDir = dir / "Game";
+    request.projectName = "Game";
+    request.config = linuxConfig("build/linux");
+    request.release = "1.0.0";
+    PrepareResult result;
+    std::vector<std::string> problems;
+    ASSERT_TRUE(prepareRelease(request, {}, result, problems)) << join(problems);
+    for (const std::string& file : played) {
+        EXPECT_FALSE(fs::exists(result.releaseDir / "content/linux" / file)) << file;
+        EXPECT_TRUE(fs::exists(build / file)) << file;
+    }
+    EXPECT_TRUE(fs::exists(result.releaseDir / "content/linux/readme.txt"));
+    EXPECT_TRUE(hasFinding(result.warnings, "W-PLAYER-DATA: linux")) << join(result.warnings);
+    EXPECT_TRUE(verifyRelease(result.releaseDir, problems)) << join(problems);
+}
+
 TEST(Publishing, PrepareVerifyAndTamper) {
     TestTempDir dir("release");
     const fs::path project = dir / "Game";

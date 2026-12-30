@@ -241,7 +241,8 @@ vocabulary follow it. No code from either.
 - **R18 File.** Little-endian. Header: magic `JSAV\r\n\x1A\n` (8 bytes; a text-mode copy or a
   truncated download breaks it), format version `u16` (1), flags `u16` (0), header size `u32`,
   generation `u64`, saved-at `i64` (Unix milliseconds, UTC), data version `u32`, section count `u32`,
-  metadata size `u32`, metadata (a JLV1 table `{meta, requires, engine = "<version>", platform}`).
+  metadata size `u32`, metadata (a JLV1 table `{meta, requires, engine = "<version>", platform, game}`; `game`,
+  on desktops, is the data folder's id, and readers skip a key they do not know).
   Sections: name length `u16`, name, payload length `u32`, payload (one JLV1 value). Footer: XXH3-64
   (seed 0) of every byte before it, then `JSAVEND\n`. Readers check the footer before parsing.
 - **R19 Caps before allocation.** A reader refuses, before allocating: files above 64 MiB, header size

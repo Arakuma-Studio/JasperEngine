@@ -8,10 +8,11 @@
 // in, a compiled game in a per-user folder named after its id: a game that changes its build method
 // looks in the other place, and the saves are never changed or deleted where they were.
 //
-// Both places can hold progress. What each held when the game last chose is recorded in the per-user
-// folder (RECORD_FILE), so the side that changed since is the later one: no clock is asked. Dates are the
-// last resort, only for saves whose times hold together (Snapshot::timesSound), and when nothing
-// decides, the build method's own folder stays and the log names both.
+// Both places can hold progress. A compiled game with slots of its own keeps them; the other folder's
+// take their place only on proof, never by a time: the record (RECORD_FILE, in the per-user folder) says a
+// prebuilt build of this engine chose the game's folder, it was saved in since, and here nobody saved. A
+// prebuilt player only chooses which folder it reads: there the times in the slots may decide, when they
+// hold together (Side::timesSound), and otherwise it stays where it was and the log names both.
 
 #include "Export.h"
 
@@ -24,19 +25,25 @@ namespace jasperengine::userdata {
 
     struct Places {
         Method method = Method::Prebuilt;
+        // The game's id (PlatformConfig::userDataId), which its slots name
+        std::string id;
         // The per-user folder; empty: the game has no id (engine tests, a project run from outside the editor)
         std::filesystem::path perUser;
         // The folder the game is started in, and what data:// is called there
         std::filesystem::path start = ".";
-        // The folder that holds the game (beside a macOS .app): saves there are this game's. Those of
-        // another start folder (a home folder) may be another game's, and never replace any
+        // The folder that holds the game (beside a macOS .app): saves there are this game's. In another
+        // start folder (a home folder) only the slots that name this game are
         std::filesystem::path game;
     };
 
     // What data:// is, before anything reads it: copies the saves a compiled game's prebuilt builds left
-    // and records the choice (under a lock another starting copy of the game waits for)
+    // and records the choice (under a lock another starting copy of the game waits for). Logs nothing:
+    // report() does
     JASPERENGINE_API std::filesystem::path open(const Places& places);
-    // The same answer without a copy, a record or a log line (the editor's run_build)
+    // Logs what open() and requested() had to say: the platform calls it once the log has its file
+    // (System::installLogSinks), a file that is asked for does too
+    JASPERENGINE_API void report();
+    // open()'s answer without a copy, a record or a log line (the editor's run_build)
     JASPERENGINE_API std::filesystem::path inspect(const Places& places);
     // The per-user data folder of a desktop game with that id (UTF-8): %APPDATA%\<id>,
     // ~/Library/Application Support/<id>, FileUtils::xdgDataFolder(<id>); "" elsewhere or without a home
@@ -51,12 +58,15 @@ namespace jasperengine::userdata {
     JASPERENGINE_API std::filesystem::path requested(const std::string& relative, const std::filesystem::path& inDataFolder);
     // The same for an absolute path inside the data folder (System.getUserDataPath() .. "/save.json")
     JASPERENGINE_API std::string requestedAbsolute(const std::string& systemPath);
+    // Whether that name directly below data:// is a player's saves or what open() keeps beside them: in a
+    // build's folder, somebody played there (a release leaves it out)
+    JASPERENGINE_API bool isPlayerData(const std::string& name);
     // Tests: open() was never called
     JASPERENGINE_API void forget();
 
     // <per-user folder>/...
     constexpr const char* RECORD_FILE = ".jasperengine-saves.json";
-    // written by older engines too: the start folder's UserSettings.xml was looked for once
+    // every compiled build makes it, those of older engines too: UserSettings.xml was looked for once
     constexpr const char* SETTINGS_MARKER = ".jasperengine-migrated";
     // saves that later ones took the place of: "replaced-saves-1", "-2", ... laid out as the data folder
     constexpr const char* REPLACED_PREFIX = "replaced-saves-";

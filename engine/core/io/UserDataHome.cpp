@@ -23,7 +23,6 @@
 #include <fstream>
 #include <map>
 #include <mutex>
-#include <optional>
 #include <set>
 #include <system_error>
 #include <vector>
@@ -49,8 +48,32 @@ namespace {
 
     constexpr const char* SAVES = "saves";
     constexpr const char* SETTINGS = "UserSettings.xml";
-    constexpr const char* STAGING = ".saves-incoming";
+    // the copy of the other folder's slots: being made, and complete (open() goes on from it)
+    constexpr const char* INCOMING = ".saves-incoming";
+    constexpr const char* READY = ".saves-ready";
     constexpr const char* LOCK_FILE = ".jasperengine-saves.lock";
+
+    // Lines for the log. None is written where it arises: open() runs before the log has its file, and a
+    // listener may ask for a data:// file, which waits for whatever the line was logged under
+    enum class Level { Info, Warning, Error };
+
+    struct Lines {
+        std::mutex mutex;
+        std::vector<std::pair<Level, std::string>> waiting;
+    };
+
+    std::atomic<bool> linesWait{false};
+
+    Lines& lines(){
+        static Lines* state = new Lines();
+        return *state;
+    }
+
+    void say(Level level, std::string text){
+        std::scoped_lock lock(lines().mutex);
+        lines().waiting.emplace_back(level, std::move(text));
+        linesWait.store(true, std::memory_order_release);
+    }
 
     std::string homeUtf8(const fs::path& path){
         const std::u8string text = path.generic_u8string();
@@ -88,40 +111,32 @@ namespace {
         return out;
     }
 
-    // What tells two versions of a file apart: its size and a hash of its ends (all of a small file). A
-    // save file's end is its own checksum, so it is read as cheaply whatever its size
-    std::string fileDigest(const fs::path& file){
-        constexpr uint64_t END_BYTES = 1u << 20;
+    // What tells two versions of a slot file apart: its size and its end, which holds its checksum
+    std::string slotDigest(const fs::path& file){
+        constexpr uint64_t END_BYTES = 256;
         std::error_code ec;
         const uint64_t size = fs::file_size(file, ec);
         std::ifstream in(file, std::ios::binary);
         if (ec || !in) return "unreadable";
         std::string bytes(static_cast<size_t>(std::min(size, END_BYTES)), '\0');
+        in.seekg(static_cast<std::streamoff>(size - bytes.size()));
         in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        if (size > END_BYTES){
-            std::string tail(static_cast<size_t>(std::min(size - END_BYTES, END_BYTES)), '\0');
-            in.seekg(static_cast<std::streamoff>(size - tail.size()));
-            in.read(tail.data(), static_cast<std::streamsize>(tail.size()));
-            bytes += tail;
-        }
         if (!in) return "unreadable";
         return std::to_string(size) + "-" + homeHex(hashContent64(bytes.data(), bytes.size(), 0));
     }
 
-    using Items = std::map<std::string, std::string>;   // path below the data folder -> digest
+    using Slots = std::map<std::string, std::string>;   // file name in saves/ -> digest
 
-    // What a folder holds of a player's data
-    struct Snapshot {
-        Items items;
-        bool slots = false;             // a SaveGame slot whose header reads
+    // The player's data in a folder
+    struct Side {
+        Slots slots;                    // empty when no slot's header reads
         bool settings = false;
+        bool unproven = false;          // slots left out: nothing in them says they are this game's
         // The newest time in a slot's header, and whether the times can be believed: every slot has one,
         // none is from before the engine had slots nor from tomorrow, and no generation is older than the
         // one before it (a clock that was set back)
         int64_t newestMs = 0;
         bool timesSound = false;
-
-        bool any() const { return !items.empty(); }
     };
 
     int64_t nowMs(){
@@ -129,14 +144,14 @@ namespace {
         return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
     }
 
-    // `files`: the names of the game's own files to look at too (nothing tells them from the game's content)
-    Snapshot take(const fs::path& folder, const std::set<std::string>& files = {}){
+    // With `provenId`, only the slots that name that game (a folder other games may save in too)
+    Side look(const fs::path& folder, const std::string* provenId = nullptr){
         constexpr int64_t FIRST_SLOTS_MS = 1767225600000;   // 2026-01-01
         constexpr int64_t DAY_MS = 24ll * 3600 * 1000;
-        Snapshot out;
+        Side out;
         std::error_code ec;
         std::map<std::string, std::map<uint64_t, int64_t>> times;
-        bool sound = true;
+        bool sound = true, readable = false;
         for (fs::directory_iterator it(folder / SAVES, ec), end; !ec && it != end; it.increment(ec)){
             const std::string name = homeUtf8(it->path().filename());
             std::string slot;
@@ -144,24 +159,28 @@ namespace {
             bool corrupt = false;
             std::error_code typeError;
             if (!savegame::parseSlotFileName(name, slot, generation, corrupt) || !it->is_regular_file(typeError)) continue;
-            out.items[std::string(SAVES) + "/" + name] = fileDigest(it->path());
-            if (corrupt) continue;
             std::string head(savegame::MAX_HEADER_BYTES, '\0');
             std::ifstream in(it->path(), std::ios::binary);
             in.read(head.data(), static_cast<std::streamsize>(head.size()));
             head.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
             savegame::SaveFile header;
             savegame::SaveError error;
-            if (!savegame::parseSaveHeader(head, header, error)){
-                // a newer engine's file is a save this one cannot date; a damaged one is no save
-                if (error.code == savegame::SaveErrorCode::NewerFormat){
-                    out.slots = true;
-                    sound = false;
+            const bool parsed = !corrupt && savegame::parseSaveHeader(head, header, error);
+            // a newer engine's file is a save this one cannot date; a damaged one is no save
+            const bool newer = !corrupt && !parsed && error.code == savegame::SaveErrorCode::NewerFormat;
+            if (provenId){
+                savegame::SaveMetadata metadata;
+                std::string game;
+                if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, game);
+                if (game.empty() || game != *provenId){
+                    out.unproven = out.unproven || parsed || newer;
+                    continue;
                 }
-                continue;
             }
-            out.slots = true;
-            times[slot][generation] = header.savedAtMs;
+            out.slots[name] = slotDigest(it->path());
+            readable = readable || parsed || newer;
+            if (newer) sound = false;
+            if (parsed) times[slot][generation] = header.savedAtMs;
         }
         const int64_t now = nowMs();
         for (const auto& [slot, generations] : times){
@@ -172,245 +191,239 @@ namespace {
                 out.newestMs = std::max(out.newestMs, savedAt);
             }
         }
-        out.timesSound = sound && out.slots;
-        if (fs::is_regular_file(folder / SETTINGS, ec)){
-            out.settings = true;
-            out.items[SETTINGS] = fileDigest(folder / SETTINGS);
-        }
-        for (const std::string& file : files)
-            if (fs::is_regular_file(folder / homePath(file), ec)) out.items[file] = fileDigest(folder / homePath(file));
-        // damaged slot files alone are nothing to go by
-        if (!out.slots && !out.settings && std::all_of(out.items.begin(), out.items.end(), [](const auto& item) {
-                return item.first.rfind("saves/", 0) == 0;
-            }))
-            out.items.clear();
+        out.timesSound = sound && readable;
+        // damaged files alone are nothing to go by
+        if (!readable) out.slots.clear();
+        out.settings = fs::is_regular_file(folder / SETTINGS, ec);
         return out;
     }
 
     // Names below data:// the engine writes, and those of a build's own content, which a start folder
-    // that is the game's folder holds too: never a file the game saved
+    // that is the game's folder holds too: never a file the game saved. In saves/ only the slots are the
+    // engine's: a game may well keep data://saves/slot1.json
     bool reservedName(const std::string& relative){
         static const std::set<std::string> names = {
-            SAVES, SETTINGS, "UserSettings.xml.corrupt", "logs", "crash", "bundles", ".cache", "shadercache", "pipelinecache",
-            ".jasper-test-runs", ".jasper-test-results", STAGING, LOCK_FILE, RECORD_FILE, SETTINGS_MARKER,
+            SETTINGS, "UserSettings.xml.corrupt", "logs", "crash", "bundles", ".cache", "shadercache", "pipelinecache",
+            ".jasper-test-runs", ".jasper-test-results", INCOMING, READY, LOCK_FILE, RECORD_FILE, SETTINGS_MARKER,
             "assets", "lua", "scenes", "prefabs", "shaders", "l10n", "licenses", "game.json", "content-manifest.json",
             "content.jpak", "resources.pak", "icon.png",
         };
-        const std::string first = relative.substr(0, relative.find('/'));
-        return first.empty() || first == "." || first == ".." || names.count(first) || first.rfind(REPLACED_PREFIX, 0) == 0 ||
-               io::isTemporarySiblingName(first);
+        const size_t slash = relative.find('/');
+        const std::string first = relative.substr(0, slash);
+        if (io::isTemporarySiblingName(relative.substr(relative.rfind('/') + 1))) return true;
+        if (first == SAVES && slash != std::string::npos){
+            std::string slot;
+            uint64_t generation = 0;
+            bool corrupt = false;
+            return savegame::parseSlotFileName(std::string_view(relative).substr(slash + 1), slot, generation, corrupt);
+        }
+        return first.empty() || first == "." || first == ".." || names.count(first) || first.rfind(REPLACED_PREFIX, 0) == 0;
     }
 
-    // The files a game wrote itself into its per-user folder, which nothing else shares
-    std::set<std::string> ownFiles(const fs::path& perUser){
-        constexpr size_t MOST = 4096;
-        std::set<std::string> out;
+    // The files the game wrote itself below `folder` of `root`, by their path below `root`, until `visit`
+    // returns false
+    template<typename Visit>
+    void eachOwnFile(const fs::path& root, const fs::path& folder, Visit&& visit){
         std::error_code ec;
-        for (fs::recursive_directory_iterator it(perUser, ec), end; !ec && it != end && out.size() < MOST; it.increment(ec)){
-            const std::string relative = homeUtf8(it->path().lexically_relative(perUser));
+        for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)){
+            const std::string relative = homeUtf8(it->path().lexically_relative(root));
             std::error_code typeError;
             if (reservedName(relative)){
                 if (it->is_directory(typeError)) it.disable_recursion_pending();
-                continue;
-            }
-            if (it->is_regular_file(typeError) && !io::isTemporarySiblingName(homeUtf8(it->path().filename()))) out.insert(relative);
+            } else if (it->is_regular_file(typeError) && !visit(relative)) return;
         }
-        return out;
     }
 
     // ---- the record
 
+    enum class Chosen { No, Start, PerUser };
+
+    // One start folder: which side data:// was when both could have been it, and what each held then
     struct SourceRecord {
-        bool perUserWins = true;        // what was chosen when both were as recorded
-        Items source;                   // the start folder's side then
-        Items own;                      // the per-user folder's
-        std::set<std::string> files;    // the game's own files that are settled: copied, or replaced by the game
+        Chosen chosen = Chosen::No;
+        Slots source, own;
+        std::set<std::string> files;    // the game's own files that were looked for there: never copied again
     };
 
-    struct Record {
-        std::map<std::string, SourceRecord> sources;    // by homeKey
-        // a replacement that began: the source, and the folder that takes what was there
-        std::string replacingWith, replacedInto;
-    };
+    using Record = std::map<std::string, SourceRecord>;     // by homeKey
 
     Record readRecord(const fs::path& perUser){
         Record out;
         std::string text;
-        if (perUser.empty() || !homeRead(perUser / RECORD_FILE, text)) return out;
+        if (!homeRead(perUser / RECORD_FILE, text)) return out;
         const nlohmann::json in = nlohmann::json::parse(text, nullptr, false);
         if (!in.is_object()) return out;
         try {
             const nlohmann::json sources = in.value("sources", nlohmann::json::object());
             for (const auto& [key, value] : sources.items()){
                 SourceRecord source;
-                source.perUserWins = value.value("chosen", std::string("user")) != "start";
-                source.source = value.value("source", Items());
-                source.own = value.value("own", Items());
+                const std::string chosen = value.value("chosen", std::string());
+                source.chosen = chosen == "user" ? Chosen::PerUser : chosen == "start" ? Chosen::Start : Chosen::No;
+                source.source = value.value("source", Slots());
+                source.own = value.value("own", Slots());
                 source.files = value.value("files", std::set<std::string>());
-                out.sources[key] = std::move(source);
+                out[key] = std::move(source);
             }
-            out.replacingWith = in.value("replacingWith", std::string());
-            out.replacedInto = in.value("replacedInto", std::string());
         } catch (const nlohmann::json::exception&) {
             return Record();
         }
         return out;
     }
 
-    bool writeRecord(const fs::path& perUser, const Record& record){
+    void writeRecord(const fs::path& perUser, const Record& record){
         nlohmann::json sources = nlohmann::json::object();
-        for (const auto& [key, source] : record.sources)
-            sources[key] = {{"chosen", source.perUserWins ? "user" : "start"}, {"source", source.source}, {"own", source.own}, {"files", source.files}};
-        nlohmann::json out = {{"version", 1}, {"sources", sources}};
-        if (!record.replacingWith.empty()){
-            out["replacingWith"] = record.replacingWith;
-            out["replacedInto"] = record.replacedInto;
+        for (const auto& [key, source] : record){
+            sources[key] = {{"source", source.source}, {"own", source.own}, {"files", source.files}};
+            if (source.chosen != Chosen::No) sources[key]["chosen"] = source.chosen == Chosen::PerUser ? "user" : "start";
         }
+        const nlohmann::json out = {{"version", 1}, {"sources", sources}};
         // (a path that is not UTF-8 is written with replacement characters, and then matches no folder)
         io::AtomicWriteOptions options;
         options.skipIfUnchanged = true;
         const io::WriteResult written = io::writeFileAtomic(
             perUser / RECORD_FILE, out.dump(1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n", options);
-        if (!written.ok()) Log::warn("Saves: %s", written.message.c_str());
-        return written.ok();
-    }
-
-    // ---- which side is later
-
-    enum class Later { Source, PerUser, Unknown };
-
-    // The start folder's side: of the game's own files only the settled ones count (the others were
-    // never compared)
-    bool sourceChangedSince(const Snapshot& now, const SourceRecord& record){
-        const auto counted = [&](const Items& of) {
-            Items out;
-            for (const auto& item : of)
-                if (record.files.count(item.first) || item.first == SETTINGS || item.first.rfind("saves/", 0) == 0) out.insert(item);
-            return out;
-        };
-        return counted(now.items) != counted(record.source);
-    }
-
-    // Everything of `part` is in `whole` as it is: `whole` came after it
-    bool holdsAll(const Snapshot& whole, const Snapshot& part){
-        return part.any() && std::all_of(part.items.begin(), part.items.end(), [&](const auto& item) {
-            const auto found = whole.items.find(item.first);
-            return found != whole.items.end() && found->second == item.second;
-        });
-    }
-
-    Later laterByContent(const Snapshot& source, const Snapshot& own){
-        // slots before settings: a game that saves in slots has its progress there
-        if (source.slots != own.slots) return own.slots ? Later::PerUser : Later::Source;
-        if (holdsAll(own, source)) return Later::PerUser;
-        if (holdsAll(source, own)) return Later::Source;
-        return Later::Unknown;
-    }
-
-    Later laterByTime(const Snapshot& source, const Snapshot& own){
-        if (!source.timesSound || !own.timesSound || source.newestMs == own.newestMs) return Later::Unknown;
-        return source.newestMs > own.newestMs ? Later::Source : Later::PerUser;
-    }
-
-    Later laterSide(const Snapshot& source, const Snapshot& own, const SourceRecord* record){
-        if (record){
-            const bool sourceChanged = sourceChangedSince(source, *record);
-            const bool ownChanged = own.items != record->own;
-            if (!sourceChanged && (ownChanged || record->perUserWins)) return Later::PerUser;
-            // the start folder was the choice, and nobody saved since: what decided then decides now
-            if (!sourceChanged) return laterByTime(source, own);
-            if (!ownChanged || !own.any()) return Later::Source;
-        } else {
-            const Later content = laterByContent(source, own);
-            if (content != Later::Unknown) return content;
-        }
-        return laterByTime(source, own);
+        if (!written.ok()) say(Level::Warning, "Saves: " + written.message);
     }
 
     // ---- the choice
 
+    // Every slot file of `part` is in `whole` as it is: `whole` came after it
+    bool holdsAll(const Side& whole, const Side& part){
+        return std::all_of(part.slots.begin(), part.slots.end(), [&](const auto& slot) {
+            const auto found = whole.slots.find(slot.first);
+            return found != whole.slots.end() && found->second == slot.second;
+        });
+    }
+
+    enum class Later { First, Second, Unknown };
+
+    Later laterByTime(const Side& first, const Side& second){
+        if (!first.timesSound || !second.timesSound || first.newestMs == second.newestMs) return Later::Unknown;
+        return first.newestMs > second.newestMs ? Later::First : Later::Second;
+    }
+
     struct Choice {
         bool perUser = false;
-        // copy this folder's saves into the per-user folder first; `replace`: in place of what is there
+        // copy these slots of this folder into the per-user folder first
         fs::path adopt;
-        bool replace = false;
-        // remember it for this folder
-        fs::path remember;
-        std::string note;       // for the log
-        bool warn = false;
+        Slots adopted;
+        // the start folders whose choice is settled, and how
+        std::vector<std::pair<fs::path, Chosen>> remember;
+        std::vector<std::pair<Level, std::string>> notes;
     };
 
-    std::string bothKept(const fs::path& used, const fs::path& other, const char* why){
+    std::string otherStays(const fs::path& used, const fs::path& other, const char* why){
         return "Saves: using " + homeUtf8(used) + "; " + homeUtf8(other) + " has saves too (" + why + "), which stay as they are";
     }
 
-    Choice choosePrebuilt(const Places& places, const Record& record, const Snapshot& own, const std::set<std::string>& files){
+    const SourceRecord& recordOf(const Record& record, const fs::path& folder){
+        static const SourceRecord none;
+        const auto found = record.find(homeKey(folder));
+        return found == record.end() ? none : found->second;
+    }
+
+    // Reading only: a wrong answer here hides saves, and never replaces any
+    Choice choosePrebuilt(const Places& places, const Record& record){
         Choice choice;
-        const auto known = record.sources.find(homeKey(places.start));
-        if (!own.any() && known == record.sources.end()) return choice;
-        const Snapshot source = take(places.start, files);
-        choice.perUser = true;
-        if (!source.any()){
-            choice.note = "Saves: using " + homeUtf8(places.perUser) + ", where another build of this game saved";
+        const SourceRecord& known = recordOf(record, places.start);
+        const bool gameFolder = sameFolder(places.start, places.game);
+        const Side source = look(places.start, gameFolder ? nullptr : &places.id);
+        if (known.chosen == Chosen::PerUser){
+            choice.perUser = true;
+            if (gameFolder && source.slots != known.source && !source.slots.empty())
+                choice.notes.emplace_back(Level::Info, otherStays(places.perUser, places.start, "changed since the game moved here"));
             return choice;
         }
-        const bool gameFolder = sameFolder(places.start, places.game);
-        // a folder that may be another game's: what changed in it since says nothing about this game
-        if (known != record.sources.end() && !gameFolder && known->second.perUserWins) return choice;
-        const Later later = laterSide(source, own, known == record.sources.end() ? nullptr : &known->second);
-        choice.perUser = later == Later::PerUser;
-        choice.remember = places.start;
-        const bool chosenBefore = known != record.sources.end() && !known->second.perUserWins && !choice.perUser;
-        if (!chosenBefore && (known == record.sources.end() || later == Later::Unknown)){
-            choice.warn = later == Later::Unknown;
-            choice.note = bothKept(choice.perUser ? places.perUser : places.start, choice.perUser ? places.start : places.perUser,
-                                   later == Later::Unknown ? "nothing tells which are the later ones" : "older ones");
+        const Side own = look(places.perUser);
+        const auto settle = [&](Chosen side) {
+            choice.perUser = side == Chosen::PerUser;
+            choice.remember.emplace_back(places.start, side);
+        };
+        if (known.chosen == Chosen::Start){
+            // a compiled build took them over, or saved since and nobody here
+            if ((!source.slots.empty() && holdsAll(own, source)) || (own.slots != known.own && source.slots == known.source)) settle(Chosen::PerUser);
+            return choice;
         }
+        if (own.slots.empty()){
+            // a game without slots: its settings and files. Two versions of one have no time inside
+            if (!source.slots.empty() || source.unproven) return choice;
+            bool something = own.settings, both = own.settings && source.settings;
+            std::error_code ec;
+            eachOwnFile(places.perUser, places.perUser, [&](const std::string& file) {
+                something = true;
+                both = both || fs::exists(places.start / homePath(file), ec);
+                return !both;
+            });
+            if (both) choice.notes.emplace_back(Level::Warning, otherStays(places.start, places.perUser, "nothing tells which are the later ones"));
+            else if (something) settle(Chosen::PerUser);
+            return choice;
+        }
+        if (source.unproven){
+            choice.notes.emplace_back(Level::Info, otherStays(places.start, places.perUser, "those of the start folder may be another game's"));
+            return choice;
+        }
+        if (holdsAll(own, source)){
+            settle(Chosen::PerUser);
+            return choice;
+        }
+        const Later later = holdsAll(source, own) ? Later::First : laterByTime(source, own);
+        if (later == Later::Unknown){
+            // not remembered: this is no choice a compiled build may act on
+            choice.notes.emplace_back(Level::Warning, otherStays(places.start, places.perUser, "nothing tells which are the later ones"));
+            return choice;
+        }
+        settle(later == Later::First ? Chosen::Start : Chosen::PerUser);
+        choice.notes.emplace_back(Level::Info, otherStays(later == Later::First ? places.start : places.perUser,
+                                                          later == Later::First ? places.perUser : places.start, "older ones"));
         return choice;
     }
 
-    Choice chooseCompiled(const Places& places, const Record& record, const Snapshot& own, const std::set<std::string>& files){
+    Choice chooseCompiled(const Places& places, const Record& record){
         Choice choice;
         choice.perUser = true;
         const bool startIsGame = sameFolder(places.start, places.game);
-        const Snapshot start = take(places.start, files);
-        const Snapshot game = startIsGame || places.game.empty() ? Snapshot() : take(places.game, files);
-        const bool settingsLookedFor = fs::exists(places.perUser / SETTINGS_MARKER);
-        const auto worthTaking = [&](const Snapshot& from) { return from.slots || (from.settings && !own.settings && !settingsLookedFor); };
+        const Side start = look(places.start, startIsGame ? nullptr : &places.id);
+        const Side game = startIsGame ? start : places.game.empty() ? Side() : look(places.game);
+        if (!startIsGame && start.unproven)
+            choice.notes.emplace_back(Level::Info, "Saves: " + homeUtf8(places.start) + " has saves nothing says are this game's: left alone");
+        const SourceRecord& knownGame = recordOf(record, places.game);
+        if (start.slots.empty() && game.slots.empty() && (knownGame.chosen != Chosen::No || places.game.empty())) return choice;
 
-        // nothing of the player's here yet, and no folder was taken from before (a player who deleted
-        // everything keeps nothing): what a prebuilt build saw
-        if (!own.slots && record.sources.empty()){
-            const bool fromStart = worthTaking(start), fromGame = worthTaking(game);
-            if (!fromStart && !fromGame) return choice;
-            const bool takeGame = fromGame && (!fromStart || laterSide(start, game, nullptr) == Later::PerUser);
-            choice.adopt = takeGame ? places.game : places.start;
-            choice.remember = choice.adopt;
-            if (fromStart && fromGame && start.items != game.items){
+        const Side own = look(places.perUser);
+        const auto adopt = [&](const fs::path& folder, const Side& side) {
+            choice.adopt = folder;
+            choice.adopted = side.slots;
+            choice.remember.emplace_back(folder, Chosen::PerUser);
+        };
+        if (own.slots.empty()){
+            // (a folder that is settled is not taken again: a player who deleted everything keeps nothing)
+            const bool fromStart = !start.slots.empty() && recordOf(record, places.start).chosen != Chosen::PerUser;
+            const bool fromGame = !startIsGame && !game.slots.empty() && knownGame.chosen != Chosen::PerUser;
+            if (fromStart && fromGame){
+                const bool takeGame = laterByTime(start, game) == Later::Second;
+                adopt(takeGame ? places.game : places.start, takeGame ? game : start);
                 const fs::path& other = takeGame ? places.start : places.game;
-                choice.warn = laterByContent(start, game) == Later::Unknown && laterByTime(start, game) == Later::Unknown;
-                choice.note = "Saves: " + homeUtf8(other) + " has saves too, which stay as they are";
-            }
+                choice.remember.emplace_back(other, Chosen::PerUser);
+                if (start.slots != game.slots) choice.notes.emplace_back(Level::Warning, otherStays(places.perUser, other, "from another start folder"));
+            } else if (fromStart) adopt(places.start, start);
+            else if (fromGame) adopt(places.game, game);
             return choice;
         }
-
-        const bool ownFolder = startIsGame || game.any();
-        const fs::path& from = startIsGame || !game.any() ? places.start : places.game;
-        const Snapshot& source = startIsGame || !game.any() ? start : game;
-        if (!source.any()) return choice;
-        const auto known = record.sources.find(homeKey(from));
-        const SourceRecord* knownRecord = known == record.sources.end() ? nullptr : &known->second;
-        if (!ownFolder && knownRecord) return choice;
-        choice.remember = from;
-        const Later later = laterSide(source, own, knownRecord);
-        if (ownFolder && later == Later::Source && (source.slots || !own.slots) && (source.slots || knownRecord)){
-            choice.adopt = from;
-            choice.replace = own.any();
+        if (places.game.empty()) return choice;
+        // (nothing there counts too: saves that appear in the game's folder later came with a copy of it)
+        if (holdsAll(own, game)){
+            if (knownGame.chosen != Chosen::PerUser) choice.remember.emplace_back(places.game, Chosen::PerUser);
             return choice;
         }
-        if (source.items == own.items || later == Later::PerUser) return choice;
-        choice.warn = true;
-        choice.note = bothKept(places.perUser, from, ownFolder ? "nothing tells which are the later ones" : "perhaps of another game");
+        // The one case that replaces saves: a prebuilt build of this engine chose the game's folder, it
+        // was saved in since, and here nobody saved. Never by a time: a copy of the game can bring
+        // somebody else's saves in its folder
+        if (knownGame.chosen == Chosen::Start && game.slots != knownGame.source && own.slots == knownGame.own){
+            adopt(places.game, game);
+            return choice;
+        }
+        if (knownGame.chosen == Chosen::No || game.slots != knownGame.source)
+            choice.notes.emplace_back(Level::Warning, otherStays(places.perUser, places.game, "nothing proves they are later ones"));
         return choice;
     }
 
@@ -446,115 +459,78 @@ namespace {
         return false;
     }
 
-    std::string freeReplacedName(const fs::path& perUser){
+    fs::path freeReplacedFolder(const fs::path& perUser){
         std::error_code ec;
         for (int number = 1;; number++){
-            const std::string name = REPLACED_PREFIX + std::to_string(number);
-            if (!fs::exists(perUser / name, ec)) return name;
+            const fs::path folder = perUser / (REPLACED_PREFIX + std::to_string(number));
+            if (!fs::exists(folder, ec)) return folder;
         }
     }
 
-    // The source's slot files as the per-user folder's saves/, in one rename: a stop before it leaves
-    // what was there. What was there goes into `replaced` (a folder of the per-user one), when there is any
-    bool takeSlots(const fs::path& source, const Snapshot& from, const fs::path& perUser, const fs::path& replaced, std::string& error){
+    // A start that was cut off between the two renames of takeSaves: the new saves/ is complete
+    void finishTaking(const fs::path& perUser){
         std::error_code ec;
-        const fs::path staging = perUser / STAGING, target = perUser / SAVES;
-        fs::remove_all(staging, ec);
-        for (const auto& [name, digest] : from.items){
-            if (name.rfind("saves/", 0) != 0) continue;
-            if (!copyInto(source / homePath(name), staging / homePath(name).filename(), error)){
-                fs::remove_all(staging, ec);
-                return false;
-            }
+        const fs::path ready = perUser / READY;
+        if (!fs::exists(ready, ec)) return;
+        std::string error;
+        // before the first of them, nothing happened yet, and the choice is made anew
+        if (fs::exists(perUser / SAVES, ec)) fs::remove_all(ready, ec);
+        else if (!renameInto(ready, perUser / SAVES, error)) say(Level::Error, "Saves: " + error);
+    }
+
+    // The other folder's slots, and the settings when they are wanted, become the per-user folder's. What
+    // was there goes to `replaced`; the files the game keeps in saves/ itself stay in it
+    bool takeSaves(const Choice& choice, const fs::path& perUser, const fs::path& replaced, bool settings, std::string& error){
+        std::error_code ec;
+        if (settings){
+            if (fs::exists(perUser / SETTINGS, ec) && !copyInto(perUser / SETTINGS, replaced / SETTINGS, error)) return false;
+            if (!copyInto(choice.adopt / SETTINGS, perUser / SETTINGS, error)) return false;
         }
-        if (fs::exists(target, ec) && !fs::remove(target, ec)){     // (removes an empty folder only)
-            // (without `replaced`: files that are no readable slot)
-            const fs::path to = (replaced.empty() ? perUser / freeReplacedName(perUser) : replaced) / SAVES;
-            fs::create_directories(to.parent_path(), ec);
-            if (!renameInto(target, to, error)){
-                fs::remove_all(staging, ec);
-                return false;
-            }
-            if (renameInto(staging, target, error)) return true;
-            std::string back;
-            renameInto(to, target, back);
+        const fs::path incoming = perUser / INCOMING, ready = perUser / READY, target = perUser / SAVES;
+        fs::remove_all(incoming, ec);
+        bool good = true;
+        for (const auto& [name, digest] : choice.adopted)
+            good = good && copyInto(choice.adopt / SAVES / homePath(name), incoming / homePath(name), error);
+        eachOwnFile(perUser, target, [&](const std::string& file) {
+            const fs::path below = homePath(file).lexically_relative(SAVES);
+            return good = good && copyInto(target / below, incoming / below, error);
+        });
+        if (!good || !renameInto(incoming, ready, error)){
+            fs::remove_all(incoming, ec);
             return false;
         }
-        return renameInto(staging, target, error);
-    }
-
-    void rememberSource(Record& record, const Places& places, const fs::path& from, bool perUserWins){
-        SourceRecord& entry = record.sources[homeKey(from)];
-        entry.perUserWins = perUserWins;
-        const std::set<std::string> own = ownFiles(places.perUser);
-        std::error_code ec;
-        for (const std::string& file : own)
-            if (fs::is_regular_file(from / homePath(file), ec)) entry.files.insert(file);
-        entry.source = take(from, entry.files).items;
-        entry.own = take(places.perUser, own).items;
-    }
-
-    // Nothing was in the per-user folder
-    bool adoptFirst(const Places& places, const fs::path& from, bool settingsToo, std::string& error){
-        const Snapshot source = take(from);
-        if (source.slots && !takeSlots(from, source, places.perUser, {}, error)) return false;
-        std::error_code ec;
-        return !settingsToo || !source.settings || fs::exists(places.perUser / SETTINGS, ec) ||
-               copyInto(from / SETTINGS, places.perUser / SETTINGS, error);
-    }
-
-    // The source's data in place of what the per-user folder has, which moves to replaced-saves-N. The
-    // record says it began, so a stop anywhere goes on at the next start (every step can be repeated)
-    bool replaceWith(const Places& places, const fs::path& from, Record& record, std::string& error){
-        std::set<std::string> files;
-        if (const auto known = record.sources.find(homeKey(from)); known != record.sources.end()) files = known->second.files;
-        const Snapshot source = take(from, files);
-        if (record.replacingWith.empty()){
-            record.replacingWith = homeKey(from);
-            record.replacedInto = freeReplacedName(places.perUser);
-            if (!writeRecord(places.perUser, record)){
-                record.replacingWith.clear();
-                error = "cannot write " + homeUtf8(places.perUser / RECORD_FILE);
+        // (remove takes an empty folder only)
+        if (fs::exists(target, ec) && !fs::remove(target, ec)){
+            fs::create_directories(replaced, ec);
+            if (!renameInto(target, replaced / SAVES, error)){
+                fs::remove_all(ready, ec);
                 return false;
             }
         }
-        const fs::path replaced = places.perUser / record.replacedInto;
-        const Snapshot own = take(places.perUser, files);
-        std::error_code ec;
-        for (const auto& [name, digest] : source.items){
-            if (name.rfind("saves/", 0) == 0) continue;
-            const auto here = own.items.find(name);
-            if (here != own.items.end() && here->second == digest) continue;
-            const fs::path relative = homePath(name);
-            if (here != own.items.end() && !fs::exists(replaced / relative, ec) &&
-                !copyInto(places.perUser / relative, replaced / relative, error))
-                return false;
-            if (!copyInto(from / relative, places.perUser / relative, error)) return false;
-        }
-        const auto slotsOf = [](const Snapshot& of) {
-            Items out;
-            for (const auto& item : of.items) if (item.first.rfind("saves/", 0) == 0) out.insert(item);
-            return out;
-        };
-        return !source.slots || slotsOf(source) == slotsOf(own) || takeSlots(from, source, places.perUser, replaced, error);
+        if (renameInto(ready, target, error)) return true;
+        std::string back;
+        if (fs::exists(replaced / SAVES, ec) && renameInto(replaced / SAVES, target, back)) fs::remove_all(ready, ec);
+        return false;
     }
 
-    // A replacement the last start did not finish
-    void finishReplacement(const Places& places, Record& record){
-        if (record.replacingWith.empty()) return;
-        const fs::path from = homePath(record.replacingWith);
-        std::string error;
+    // A compiled game's first start: the settings alone, once, whatever became of the slots. Returns the
+    // folder they came from
+    fs::path takeSettingsOnce(const Places& places, const fs::path& adopted){
         std::error_code ec;
-        if (take(from).any() && replaceWith(places, from, record, error)){
-            rememberSource(record, places, from, true);
-        } else {
-            // the source is gone, or the copy fails again: what was here comes back, and the choice is made anew
-            const fs::path aside = places.perUser / record.replacedInto / SAVES;
-            if (!fs::exists(places.perUser / SAVES, ec) && fs::exists(aside, ec)) renameInto(aside, places.perUser / SAVES, error);
+        fs::path taken;
+        if (fs::exists(places.perUser / SETTINGS_MARKER, ec)) return taken;
+        for (const fs::path& from : {adopted, places.start, places.game}){
+            if (from.empty() || fs::exists(places.perUser / SETTINGS, ec) || !fs::is_regular_file(from / SETTINGS, ec)) continue;
+            std::string error;
+            if (!copyInto(from / SETTINGS, places.perUser / SETTINGS, error)){
+                say(Level::Error, "UserSettings: " + error + "; trying again at the next start");
+                return taken;
+            }
+            say(Level::Info, "UserSettings: copied those of " + homeUtf8(from) + " to " + homeUtf8(places.perUser));
+            taken = from;
         }
-        record.replacingWith.clear();
-        record.replacedInto.clear();
-        writeRecord(places.perUser, record);
+        io::writeFileAtomic(places.perUser / SETTINGS_MARKER, "./UserSettings.xml of older builds was looked for once\n");
+        return taken;
     }
 
     // ---- the running game's folder
@@ -563,9 +539,9 @@ namespace {
         std::mutex mutex;
         fs::path perUser;
         std::string prefix;             // of an absolute path inside it
-        std::vector<fs::path> sources;
+        fs::path source;                // the game's own folder, when it is another
+        std::string sourceKey;
         std::set<std::string> asked;
-        Places places;
         Record record;
     };
 
@@ -577,35 +553,30 @@ namespace {
         return *state;
     }
 
+    // The game's own files are followed from its own folder only: nothing in a file of another start
+    // folder says which game wrote it
     void armRequests(const Places& places, const Record& record){
+        if (places.game.empty() || sameFolder(places.game, places.perUser)) return;
         Running& state = running();
         std::scoped_lock lock(state.mutex);
-        state.places = places;
         state.record = record;
         state.perUser = places.perUser;
         state.prefix = homeUtf8(places.perUser) + "/";
         state.asked.clear();
-        state.sources.clear();
-        for (const fs::path& folder : {places.start, places.game}){
-            if (folder.empty() || sameFolder(folder, places.perUser)) continue;
-            // by its absolute path: the game may change its working directory
-            const fs::path absolute = homePath(homeKey(folder));
-            // a volume's root (what macOS starts an app in) is no folder a game wrote files into
-            if (absolute == absolute.root_path()) continue;
-            if (std::find(state.sources.begin(), state.sources.end(), absolute) == state.sources.end()) state.sources.push_back(absolute);
-        }
-        lookElsewhere.store(!state.sources.empty(), std::memory_order_release);
-    }
-
-    Choice choose(const Places& places, const Record& record){
-        std::set<std::string> files = ownFiles(places.perUser);
-        for (const auto& [key, source] : record.sources) files.insert(source.files.begin(), source.files.end());
-        const Snapshot own = take(places.perUser, files);
-        return places.method == Method::Compiled ? chooseCompiled(places, record, own, files) : choosePrebuilt(places, record, own, files);
+        // by its absolute path: the game may change its working directory
+        state.sourceKey = homeKey(places.game);
+        state.source = homePath(state.sourceKey);
+        lookElsewhere.store(true, std::memory_order_release);
     }
 
     bool usable(const Places& places){
         return !places.perUser.empty() && !sameFolder(places.start, places.perUser);
+    }
+
+    // Whether a game of this engine saved there: a name alone can be another program's folder
+    bool engineFolder(const fs::path& perUser){
+        std::error_code ec;
+        return fs::exists(perUser / SETTINGS_MARKER, ec) || fs::exists(perUser / RECORD_FILE, ec);
     }
 
     // The folder of the running executable; a macOS .app's is the one that holds the .app
@@ -633,12 +604,25 @@ namespace {
 
 }
 
+void report(){
+    if (!linesWait.load(std::memory_order_acquire)) return;
+    std::vector<std::pair<Level, std::string>> now;
+    {
+        std::scoped_lock lock(lines().mutex);
+        now.swap(lines().waiting);
+        linesWait.store(false, std::memory_order_release);
+    }
+    for (const auto& [level, text] : now){
+        if (level == Level::Error) Log::error("%s", text.c_str());
+        else if (level == Level::Warning) Log::warn("%s", text.c_str());
+        else Log::print("%s", text.c_str());
+    }
+}
+
 std::filesystem::path inspect(const Places& places){
     if (!usable(places)) return places.start;
-    std::error_code ec;
-    if (places.method == Method::Compiled || !fs::is_directory(places.perUser, ec))
-        return places.method == Method::Compiled ? places.perUser : places.start;
-    return choose(places, readRecord(places.perUser)).perUser ? places.perUser : places.start;
+    if (places.method == Method::Compiled) return places.perUser;
+    return engineFolder(places.perUser) && choosePrebuilt(places, readRecord(places.perUser)).perUser ? places.perUser : places.start;
 }
 
 std::filesystem::path open(const Places& places){
@@ -649,51 +633,53 @@ std::filesystem::path open(const Places& places){
     if (compiled){
         fs::create_directories(places.perUser, ec);
         if (!fs::is_directory(places.perUser, ec)){
-            Log::error("Cannot create the user data folder %s; saving next to the game instead", homeUtf8(places.perUser).c_str());
+            say(Level::Error, "Cannot create the user data folder " + homeUtf8(places.perUser) + "; saving next to the game instead");
             return places.start;
         }
-    } else if (!fs::is_directory(places.perUser, ec)){
+    } else if (!engineFolder(places.perUser)){
         return places.start;
     }
 
     // two copies of the game starting at once; a volume without locks goes on
     io::ScopedFileLock lock(places.perUser / LOCK_FILE);
+    finishTaking(places.perUser);
     Record record = readRecord(places.perUser);
-    finishReplacement(places, record);
-    const Choice choice = choose(places, record);
-    if (!choice.note.empty()){
-        if (choice.warn) Log::warn("%s", choice.note.c_str());
-        else Log::print("%s", choice.note.c_str());
-    }
+    Choice choice = compiled ? chooseCompiled(places, record) : choosePrebuilt(places, record);
+    for (const auto& [level, text] : choice.notes) say(level, text);
 
     if (!choice.adopt.empty()){
+        const fs::path replaced = freeReplacedFolder(places.perUser);
+        // replacing: the settings go with the slots
+        const bool settings = recordOf(record, choice.adopt).chosen == Chosen::Start && fs::is_regular_file(choice.adopt / SETTINGS, ec);
         std::string error;
-        const bool settingsToo = !fs::exists(places.perUser / SETTINGS_MARKER, ec);
-        const bool taken = choice.replace ? replaceWith(places, choice.adopt, record, error)
-                                          : adoptFirst(places, choice.adopt, settingsToo, error);
-        if (!taken){
+        if (!takeSaves(choice, places.perUser, replaced, settings, error)){
             // never a start without the progress there is: the old folder until a copy works
-            Log::error("Saves: cannot copy the saves of %s to %s (%s); using them where they are, and trying again at the next start",
-                       homeUtf8(choice.adopt).c_str(), homeUtf8(places.perUser).c_str(), error.c_str());
+            say(Level::Error, "Saves: cannot copy the saves of " + homeUtf8(choice.adopt) + " to " + homeUtf8(places.perUser) + " (" + error +
+                              "); using them where they are, and trying again at the next start");
             return choice.adopt;
         }
-        if (choice.replace)
-            Log::print("Saves: %s has the later saves, copied to %s; the ones that were there are in %s", homeUtf8(choice.adopt).c_str(),
-                       homeUtf8(places.perUser).c_str(), record.replacedInto.c_str());
-        else
-            Log::print("Saves: copied the saves of %s to %s", homeUtf8(choice.adopt).c_str(), homeUtf8(places.perUser).c_str());
-        record.replacingWith.clear();
-        record.replacedInto.clear();
+        say(Level::Info, "Saves: copied the saves of " + homeUtf8(choice.adopt) + " to " + homeUtf8(places.perUser) +
+                         (fs::exists(replaced, ec) ? "; what was there is in " + homeUtf8(replaced.filename()) : std::string()));
     }
-    if (!choice.remember.empty()){
-        rememberSource(record, places, choice.remember, choice.perUser);
-        writeRecord(places.perUser, record);
+    const auto lookAt = [&](const fs::path& folder) { return look(folder, sameFolder(folder, places.game) ? nullptr : &places.id); };
+    if (const fs::path from = compiled ? takeSettingsOnce(places, choice.adopt) : fs::path(); !from.empty())
+        // (a game without slots moved with them)
+        if (const Side side = lookAt(from); side.slots.empty() && !side.unproven) choice.remember.emplace_back(from, Chosen::PerUser);
+    for (const auto& [folder, chosen] : choice.remember){
+        SourceRecord& entry = record[homeKey(folder)];
+        entry.chosen = chosen;
+        entry.source = lookAt(folder).slots;
+        entry.own = look(places.perUser).slots;
     }
-    if (compiled && !fs::exists(places.perUser / SETTINGS_MARKER, ec))
-        io::writeFileAtomic(places.perUser / SETTINGS_MARKER, "./UserSettings.xml of older builds was looked for once\n");
+    if (!choice.remember.empty()) writeRecord(places.perUser, record);
     if (!choice.perUser) return places.start;
     armRequests(places, record);
     return places.perUser;
+}
+
+bool isPlayerData(const std::string& name){
+    return name == SAVES || name == SETTINGS || name == INCOMING || name == READY || name.rfind(".jasperengine-", 0) == 0 ||
+           name.rfind(REPLACED_PREFIX, 0) == 0;
 }
 
 std::string perUserFolder(const std::string& id){
@@ -713,11 +699,14 @@ std::string perUserFolder(const std::string& id){
 }
 
 std::string openForGame(const std::string& compiledId, std::string (*folderOf)(const std::string& id)){
+    // saves name the game that wrote them (SaveGameStore)
+    if (!compiledId.empty()) platformConfig().userDataId = compiledId;
     Places places;
     places.method = compiledId.empty() ? Method::Prebuilt : Method::Compiled;
     const std::string& id = compiledId.empty() ? platformConfig().userDataId : compiledId;
     // "." and ".." name no folder of the game's own
     if (id.find_first_not_of('.') == std::string::npos) return ".";
+    places.id = id;
     const std::string folder = folderOf(id);
     if (folder.empty()) return ".";
     places.perUser = homePath(folder);
@@ -726,67 +715,63 @@ std::string openForGame(const std::string& compiledId, std::string (*folderOf)(c
     return chosen == places.perUser ? folder : homeUtf8(chosen);
 }
 
-std::filesystem::path requested(const std::string& relative, const std::filesystem::path& inDataFolder){
-    if (!lookElsewhere.load(std::memory_order_acquire) || reservedName(relative)) return inDataFolder;
-    Running& state = running();
-    std::scoped_lock lock(state.mutex);
-    if (state.asked.count(relative)) return inDataFolder;
-    const fs::path name = homePath(relative);
-    std::error_code ec;
-    for (const fs::path& source : state.sources){
-        const std::string key = homeUtf8(source);
-        const auto known = state.record.sources.find(key);
-        const auto settled = [&](const std::string& file) { return known != state.record.sources.end() && known->second.files.count(file) != 0; };
+namespace {
+
+    fs::path requestedLocked(Running& state, const std::string& relative, const fs::path& inDataFolder){
+        if (!state.asked.insert(relative).second) return inDataFolder;
+        std::error_code ec;
+        const fs::path named = state.source / homePath(relative);
         std::vector<std::string> files;
-        if (fs::is_regular_file(source / name, ec)) files.push_back(relative);
-        else if (fs::is_directory(source / name, ec))
-            // a folder the game lists: the files in it
-            for (fs::directory_iterator it(source / name, ec), end; !ec && it != end; it.increment(ec)){
-                std::error_code typeError;
-                if (it->is_regular_file(typeError)) files.push_back(relative + "/" + homeUtf8(it->path().filename()));
-            }
-        std::set<std::string> copied;
+        if (fs::is_regular_file(named, ec)) files.push_back(relative);
+        // a folder the game lists: everything of its own in it
+        else if (fs::is_directory(named, ec)) eachOwnFile(state.source, named, [&](const std::string& file) {
+            files.push_back(file);
+            return true;
+        });
+        SourceRecord entry;
+        if (const auto known = state.record.find(state.sourceKey); known != state.record.end()) entry = known->second;
+        const size_t settled = entry.files.size();
+        fs::path used = inDataFolder;
         for (const std::string& file : files){
+            // looked for once: one the game deleted since stays deleted
+            if (entry.files.count(file)) continue;
             const fs::path target = state.perUser / homePath(file);
-            // settled: copied once (one the game deleted since stays deleted)
-            if (settled(file) || state.asked.count(file)) continue;
             if (!fs::exists(target, ec)){
                 std::string error;
-                if (!copyInto(source / homePath(file), target, error)){
-                    Log::error("Saves: cannot copy %s of %s to %s (%s); using it where it is", file.c_str(), key.c_str(),
-                               homeUtf8(state.perUser).c_str(), error.c_str());
-                    if (file == relative) return source / name;
+                if (!copyInto(state.source / homePath(file), target, error)){
+                    say(Level::Error, "Saves: cannot copy " + file + " of " + state.sourceKey + " to " + homeUtf8(state.perUser) + " (" + error +
+                                      "); trying again at the next start");
+                    if (file == relative) used = named;
                     continue;
                 }
-                Log::print("Saves: copied %s of %s to %s", file.c_str(), key.c_str(), homeUtf8(state.perUser).c_str());
+                say(Level::Info, "Saves: copied " + file + " of " + state.sourceKey + " to " + homeUtf8(state.perUser));
             }
-            copied.insert(file);
+            entry.files.insert(file);
         }
-        if (!copied.empty()){
-            // only these files are settled: what the record says of the slots stays as it was
-            const bool first = known == state.record.sources.end();
-            SourceRecord& entry = state.record.sources[key];
-            if (first){
-                entry.source = take(source).items;
-                // what this session changed already is not known: a digest no file has, so the per-user
-                // side counts as changed
-                entry.own["?"] = "?";
-            }
-            for (const std::string& file : copied){
-                entry.files.insert(file);
-                entry.source[file] = fileDigest(source / homePath(file));
-                entry.own[file] = fileDigest(state.perUser / homePath(file));
-            }
-            state.asked.insert(copied.begin(), copied.end());
-            writeRecord(state.perUser, state.record);
-        }
-        if (!files.empty()) break;
+        if (entry.files.size() == settled) return used;
+        // the game's files are here now: so is the game, unless there are slots nothing decided about
+        if (entry.chosen == Chosen::No && look(state.source).slots.empty()) entry.chosen = Chosen::PerUser;
+        state.record[state.sourceKey] = std::move(entry);
+        writeRecord(state.perUser, state.record);
+        return used;
     }
-    state.asked.insert(relative);
-    return inDataFolder;
+
+}
+
+std::filesystem::path requested(const std::string& relative, const std::filesystem::path& inDataFolder){
+    if (!lookElsewhere.load(std::memory_order_acquire) || reservedName(relative)) return inDataFolder;
+    fs::path used;
+    {
+        Running& state = running();
+        std::scoped_lock lock(state.mutex);
+        used = requestedLocked(state, relative, inDataFolder);
+    }
+    report();
+    return used;
 }
 
 std::string requestedAbsolute(const std::string& systemPath){
+    report();
     if (!lookElsewhere.load(std::memory_order_acquire)) return systemPath;
     std::string relative;
     {
@@ -809,7 +794,6 @@ void forget(){
     lookElsewhere.store(false, std::memory_order_release);
     Running& state = running();
     std::scoped_lock lock(state.mutex);
-    state.sources.clear();
     state.asked.clear();
     state.record = Record();
 }

@@ -950,6 +950,7 @@ jasperengine-editor publish deck-rollback
   `apksigner verify`, unsigned macOS arm64 code), copies it into
   `<releasesDir>/<release>/content/<target>`, moves debug symbols to `symbols/<target>` (`.pdb`,
   `.dSYM`, and on Linux the DWARF split off with `objcopy`/`strip` when binutils is installed),
+  leaves out the saves of whoever played the build in its folder (`W-PLAYER-DATA`, [saved-data.md](saved-data.md)),
   checks again and writes `release.json`. A release name is used once.
 
   Release builds of either method already ship stripped. A prebuilt player's symbols come from
