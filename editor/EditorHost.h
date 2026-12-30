@@ -16,6 +16,7 @@
 
 namespace jasperengine {
     class Scheduler;
+    struct DeviceSimulation;
 }
 
 namespace jasperengine::editor {
@@ -107,6 +108,8 @@ namespace jasperengine::editor {
         // tab's size): Play's scripts read the screen before the game's first frame, as an exported
         // game knows its window before any scene loads.
         virtual void applyPlayViewSize();
+        // The device the Game view simulates in Play: none without a Game view
+        virtual DeviceSimulation getDeviceSimulation() const;
         // Why a human action can't start now because background work holds what it needs
         // (an MCP agent's export or C++ script build job); empty when it can.
         // action: "play" or "export".

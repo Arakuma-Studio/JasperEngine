@@ -6,6 +6,7 @@
 #include "Engine.h"
 #include "Scene.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "io/AssetIOService.h"
 #include "io/FileData.h"
 #include "physics/TerrainWorldCollision.h"
@@ -215,18 +216,23 @@ terraincore::TileCodec jasperengine::terrainWorldDecodeCodec() {
 
 // The editor's export and dialogs answer the same for a build's platform (terrainWorldPlatformOf,
 // editor/cook/TerrainWorldCooker.cpp): change both together
-terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {
-#if defined(__EMSCRIPTEN__)
+terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget(Platform platform) {
+    switch (platform) {
+        case Platform::Web:
 #if defined(__EMSCRIPTEN_PTHREADS__)
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Web);
+            return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Web);
 #else
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::WebSingleThread);
+            // simulated too: the build every web export has
+            return terraincore::worldPlatformBudget(terraincore::WorldPlatform::WebSingleThread);
 #endif
-#elif defined(__ANDROID__) || (defined(__APPLE__) && defined(JASPERENGINE_IOS))
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Mobile);
-#else
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Desktop);
-#endif
+        case Platform::Android: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Mobile);
+        case Platform::iOS: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::IOS);
+        default: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Desktop);
+    }
+}
+
+terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {
+    return terrainWorldPlatformBudget(Engine::getPlatform());
 }
 
 const char* jasperengine::terrainWorldPointStateName(TerrainWorldPointState state) {
@@ -267,6 +273,10 @@ TerrainWorldRuntime::~TerrainWorldRuntime() {
     }
 }
 
+terraincore::WorldPlatformBudget TerrainWorldRuntime::platformBudget() const {
+    return terrainWorldPlatformBudget(isPlaying ? Device::getQualityPlatform() : Engine::getPlatform());
+}
+
 bool TerrainWorldRuntime::start(std::string& error) {
     if (!worldSource) {
         error = "the Terrain World has no data";
@@ -278,7 +288,7 @@ bool TerrainWorldRuntime::start(std::string& error) {
         error = why;
         return false;
     }
-    const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
+    const terraincore::WorldPlatformBudget budget = platformBudget();
     if (worldManifest.lattice.tileQuads > budget.maxTileQuads) {
         error = "tile_quads " + std::to_string(worldManifest.lattice.tileQuads) + " is past this platform's limit of " + std::to_string(budget.maxTileQuads);
         return false;
@@ -308,7 +318,7 @@ bool TerrainWorldRuntime::start(std::string& error) {
 
 void TerrainWorldRuntime::applySettings(int poolSize, float lodDistance, float uploadBudgetMiB, int maxNearTiles) {
     if (!streamer) return;
-    const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
+    const terraincore::WorldPlatformBudget budget = platformBudget();
     terraincore::StreamBudgets& limits = streamer->budgets();
     limits.poolSize = poolSize > 0 ? poolSize : budget.poolSize;
     limits.lodDistance = lodDistance > 0.0f ? lodDistance : budget.lodDistance;
