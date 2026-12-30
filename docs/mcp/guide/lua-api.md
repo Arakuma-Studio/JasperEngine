@@ -3185,7 +3185,8 @@ end
 rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `rightClip`,
 `bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`
 (the vertical field of view in degrees, the default angle unit; MCP's and the scene's `camera.yfov` is radians:
-0.75 there is 43 here),
+0.75 there is 43 here), `fovAxis` (`FieldOfViewAxis.VERTICAL` / `HORIZONTAL` / `BOTH`: what a screen of another
+shape than the project's canvas keeps), `viewFov` (read-only: the vertical angle that gives now),
 `target` (Vector3), `useTarget`, `up` (Vector3), `autoResize`, `orthographicSize` (Unity's Size: half the view's
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
@@ -4763,6 +4764,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |
 | `ShadowCaster2DShape` | `AUTO_QUAD`, `POLYGON` |
 | `TransparencyMode` | `SORTED`, `ORDER_INDEPENDENT` |
+| `FieldOfViewAxis` | `VERTICAL`, `HORIZONTAL`, `BOTH` (`Camera.fovAxis`) |
 | `CameraUpdateMode` | `EVERY_FRAME`, `WHEN_VISIBLE`, `INTERVAL`, `VIA_SCRIPTING` (`Camera.updateMode`) |
 | `ShadingModel` | `STANDARD`, `HAIR` |
 | `VertexColorUse` | `TINT`, `MASKS`, `OFF` (`Material.vertexColorUse`) |

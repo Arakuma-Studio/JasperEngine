@@ -229,6 +229,7 @@ int Engine::canvasHeight;
 
 int Engine::preferredCanvasWidth;
 int Engine::preferredCanvasHeight;
+float Engine::designAspect = 0.0f;
 
 Rect Engine::viewRect;
 
@@ -836,6 +837,18 @@ int Engine::getPreferredCanvasHeight(){
     return Engine::preferredCanvasHeight;
 }
 
+float Engine::getDesignAspect(){
+    if (designAspect > 0.0f)
+        return designAspect;
+    if (preferredCanvasWidth <= 0 || preferredCanvasHeight <= 0)
+        return 0.0f;
+    return (float)preferredCanvasWidth / (float)preferredCanvasHeight;
+}
+
+void Engine::setDesignAspect(float aspect){
+    designAspect = aspect;
+}
+
 Rect Engine::getViewRect(){
     return viewRect;
 }
@@ -1011,7 +1024,7 @@ bool Engine::isTextureFormatSupported(const std::string& format){
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
                                 const TexturePlatformDefaults& web){
-    const Platform platform = getPlatform();
+    const Platform platform = Device::getQualityPlatform();
     const TexturePlatformDefaults& chosen = (platform == Platform::iOS || platform == Platform::Android) ? mobile
                                           : platform == Platform::Web ? web : desktop;
     setTextureQuality(chosen.quality);
