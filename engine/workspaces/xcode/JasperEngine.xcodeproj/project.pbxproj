@@ -705,6 +705,7 @@
 		714741FD2B029F7D00C891FF /* TextureDataPool.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 714741FA2B029F7D00C891FF /* TextureDataPool.cpp */; };
 		7151E7962D2E009E00FC3F38 /* constants.h in Headers */ = {isa = PBXBuildFile; fileRef = 7151E7952D2E009E00FC3F38 /* constants.h */; };
 		7151E79F2D2E01CB00FC3F38 /* PlaneShape.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7151E79C2D2E01CB00FC3F38 /* PlaneShape.cpp */; };
+		524D4C55A5E64DD7F20E7533 /* ElementReleaseDeferral.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55C571253E0D059C59 /* ElementReleaseDeferral.cpp */; };
 		7151E7A02D2E01CB00FC3F38 /* EmptyShape.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7151E79A2D2E01CB00FC3F38 /* EmptyShape.cpp */; };
 		7151E7A12D2E01CB00FC3F38 /* TaperedCylinderShape.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7151E79E2D2E01CB00FC3F38 /* TaperedCylinderShape.cpp */; };
 		7151E7A22D2E01CB00FC3F38 /* PlaneShape.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7151E79C2D2E01CB00FC3F38 /* PlaneShape.cpp */; };
@@ -2089,6 +2090,7 @@
 		48544D4C000000000000005B /* ComputeProperty.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C000000000000005A /* ComputeProperty.cpp */; };
 		48544D4C000000000000005C /* ComputeProperty.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C000000000000005A /* ComputeProperty.cpp */; };
 		48544D4C000000000000005E /* ComputedValues.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C000000000000005D /* ComputedValues.cpp */; };
+		524D4C55CA7409B3B6B2834D /* ElementReleaseDeferral.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55C571253E0D059C59 /* ElementReleaseDeferral.cpp */; };
 		48544D4C000000000000005F /* ComputedValues.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C000000000000005D /* ComputedValues.cpp */; };
 		48544D4C0000000000000061 /* Context.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C0000000000000060 /* Context.cpp */; };
 		48544D4C0000000000000062 /* Context.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 48544D4C0000000000000060 /* Context.cpp */; };
@@ -7719,6 +7721,7 @@
 		71BE61BA25B1DA3E006D6E02 /* stb_truetype.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = stb_truetype.c; sourceTree = "<group>"; };
 		71BE61BB25B1DA3E006D6E02 /* stb_image.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = stb_image.c; sourceTree = "<group>"; };
 		71BE61BD25B1DA3E006D6E02 /* stb_image_write.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = stb_image_write.h; sourceTree = "<group>"; };
+		524D4C55C571253E0D059C59 /* ElementReleaseDeferral.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ElementReleaseDeferral.cpp; sourceTree = "<group>"; };
 		71BE61BE25B1DA3E006D6E02 /* stb_rect_pack.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = stb_rect_pack.h; sourceTree = "<group>"; };
 		71BE61C025B1DA3E006D6E02 /* stb_image.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = stb_image.h; sourceTree = "<group>"; };
 		71BE61C125B1DA3E006D6E02 /* stb_truetype.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = stb_truetype.h; sourceTree = "<group>"; };
@@ -16175,6 +16178,7 @@
 				48544D4C00000000000000C9 /* ElementMeta.cpp */,
 				48544D4C00000000000000CC /* ElementScroll.cpp */,
 				48544D4C00000000000000CF /* ElementStyle.cpp */,
+				524D4C55C571253E0D059C59 /* ElementReleaseDeferral.cpp */,
 				48544D4C00000000000000D2 /* ElementText.cpp */,
 				48544D4C00000000000000D5 /* ElementUtilities.cpp */,
 				48544D4C00000000000000D8 /* Event.cpp */,
@@ -23589,6 +23593,7 @@
 				48544D4C00000000000001A5 /* Template.cpp in Sources */,
 				48544D4C00000000000001A8 /* TemplateCache.cpp in Sources */,
 				48544D4C00000000000001AB /* Texture.cpp in Sources */,
+				524D4C55A5E64DD7F20E7533 /* ElementReleaseDeferral.cpp in Sources */,
 				48544D4C00000000000001AE /* TextureDatabase.cpp in Sources */,
 				48544D4C00000000000001B1 /* TextureLayout.cpp in Sources */,
 				48544D4C00000000000001B4 /* TextureLayoutRectangle.cpp in Sources */,
@@ -23885,6 +23890,7 @@
 				524D4C551C2A0E5F6678CAAE /* PropertyParserAspectRatio.cpp in Sources */,
 				524D4C5536DFB9FB3027647B /* LogicalProperties.cpp in Sources */,
 				524D4C55058C30DA5BAF1E1C /* ElementStyleValues.cpp in Sources */,
+				524D4C55CA7409B3B6B2834D /* ElementReleaseDeferral.cpp in Sources */,
 				524D4C55DCBC7A23D237FC3B /* ColorSpaces.cpp in Sources */,
 				524D4C5586DFC2EA6BF35A73 /* ShorthandAnimation.cpp in Sources */,
 				524D4C5565FAFDAB83B6E72D /* IndividualTransforms.cpp in Sources */,
