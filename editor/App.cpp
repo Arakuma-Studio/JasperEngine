@@ -2290,6 +2290,12 @@ void editor::App::showHangToast(){
         if (ImGui::SmallButton(ICON_FA_XMARK "##CloseHangToast")) {
             EditorDiagnostics::closeToast();
         }
+        // It lies over a panel's controls: a click beside its buttons closes it, so the next one reaches them. The click
+        // does not go through, for it would change a control the user cannot see.
+        const auto& clicked = ImGui::GetIO().MouseClicked;
+        if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && std::any_of(std::begin(clicked), std::end(clicked), [](bool down) { return down; })) {
+            EditorDiagnostics::closeToast();
+        }
     }
     ImGui::End();
 }

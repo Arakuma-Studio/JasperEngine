@@ -123,7 +123,7 @@ signal while the exit runs ends the process at once.
   (writes `handled`). The Console gets the same line.
 - **The toast.** After the editor recovers from a stall, the footer shows `The editor was not
   responding for 7.4 s (Importing model.glb). Details saved.` for 8 s, with **Open** (at most
-  one per minute). The Console gets the line too.
+  one per minute). A click beside its buttons closes it and reaches nothing under it. The Console gets the line too.
 - **Preferences › Diagnostics**: Hang Watchdog (on), Report After (s) (3, 1–60), Interrupt
   Runaway Lua In Play After (s) (10, 0 = never), Show Crash Notice On Startup (on), **Open Crash
   Reports Folder**. They apply at OK, like every preference, and are not undo steps.
