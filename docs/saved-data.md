@@ -169,8 +169,12 @@ both tabs write, the last one stored stays, file by file: keep data that belongs
 the player ends up with one tab's `world.json` and the other's `player.json`. A deleted file goes from the
 other tabs too; one that only went missing (the site's data was cleared, or a tab with an older build
 stored without it) is stored again by a tab that still has it. `Engine.onUserDataChanged` runs, and the
-Console warns once, when a tab loaded what another tab of the game stored: read a slot again there before
-writing over it.
+Console warns once, when a tab loaded what another tab of the game stored: read a slot again there, every
+namespace of it that the game keeps in memory, before writing over it. A write of one namespace leaves the
+others as the other tab saved them. While the clock was ahead for one of two saves (set wrong once, or set
+back between them) and the second tab saves before it has loaded the first one's, the save with the higher
+time is the newest and the other one a backup (`SaveGame.getBackups`). A player who clears the site's data
+closes the game's tabs first, else an open one stores its files again.
 
 - **Web**: a write lands in memory, then the store asks the browser to store it; `onComplete`
   fires once IndexedDB has it. A full site storage completes it with code `quota` (*free space in
@@ -179,7 +183,7 @@ writing over it.
   the session. The first write asks the browser to keep the site's data
   (`navigator.storage.persist()`); browsers may still evict a site nobody visits (Safari after 7
   days). Save while the game runs, not when it closes: a browser may drop what is written at that very
-  moment (Firefox and Safari do). `SaveGame.storage()` returns `{used, quota}` from `navigator.storage.estimate()`.
+  moment (Firefox and WebKit, the engine of Safari, do). `SaveGame.storage()` returns `{used, quota}` from `navigator.storage.estimate()`.
 - **Android, iOS**: the pause flush is synchronous; a write from `onPause` is flushed by the pause
   path. `SaveGame.storage()` returns the volume's free space (`free`) and `quota = -1`.
 

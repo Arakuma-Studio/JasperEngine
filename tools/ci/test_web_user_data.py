@@ -25,13 +25,15 @@ const failure = (name) => Object.assign(new Error(name), { name });
 // one database: path -> entry; one readwrite transaction at a time, requests answered in later ticks
 const database = new Map(), order = [], unreadable = new Set();
 let quota = Infinity, connection = 1;
+let committed = () => {}, reads = () => {};      // a test looks, or does something, at that moment
 // the player clears the site's data: the browser closes the open connections, and as Chrome can do, says
 // nothing to a transaction that had just begun
 const connections = [];
 const clearSite = () => {
   database.clear(); connection++;
   order.splice(0).forEach((tx) => { tx.over = true; });
-  setImmediate(() => connections.splice(0).forEach((db) => db.onclose && db.onclose()));
+  const closed = connections.splice(0);
+  setImmediate(() => closed.forEach((db) => db.onclose && db.onclose()));
 };
 class Transaction {
   constructor(page) { this.page = page; this.work = new Map(); this.queue = []; order.push(this); setImmediate(() => pump()); }
@@ -60,7 +62,7 @@ class Transaction {
     const rows = () => [...this.view()].sort((a, b) => a[0] < b[0] ? -1 : 1);
     const keys = (only) => () => rows().filter((row) => !only || +row[1].timestamp == +only).map((row) => ({ primaryKey: row[0], key: row[1].timestamp }));
     return {
-      get: (path) => request((r) => unreadable.has(path) ? fail(r, "DataError") : answer(r, this.view().get(path))),
+      get: (path) => request((r) => reads(path) || unreadable.has(path) ? fail(r, "DataError") : answer(r, this.view().get(path))),
       getAllKeys: () => request((r) => answer(r, rows().map((row) => row[0]))),
       put: (value, path) => request(() => this.work.set(path, value)),
       delete: (path) => request(() => this.work.set(path, null)),
@@ -78,18 +80,23 @@ class Transaction {
     setImmediate(() => { this.tell(this.onabort); pump(); });
   }
 }
+const size = (entries) => [...entries.values()].reduce((sum, value) => sum + (value.contents || "").length, 0);
 function pump() {
   const tx = order[0];
   if (!tx) return;
   if (tx.page.dead && !tx.committed) return tx.abort();
+  if (tx.page.unheard) return setImmediate(pump);
   const next = tx.queue.shift();
   if (next) { next(); return setImmediate(pump); }
-  const size = [...tx.view().values()].reduce((n, v) => n + (v.contents ? v.contents.length : 0), 0);
-  if (size > quota) { tx.error = failure("QuotaExceededError"); return tx.abort(); }
+  const full = size(tx.view()) > quota;
+  if (tx.work.size && full) { tx.error = failure("QuotaExceededError"); return tx.abort(); }
   tx.work.forEach((v, k) => v ? database.set(k, v) : database.delete(k));
   tx.over = true;
   order.shift();
-  tx.tell(tx.oncomplete);
+  committed();
+  // the page hears of it a moment later: it can die before that, and another page's transaction can begin
+  tx.page.unheard = (tx.page.unheard || 0) + 1;
+  setImmediate(() => { tx.page.unheard--; tx.tell(tx.oncomplete); });
   setImmediate(pump);
 }
 
@@ -130,7 +137,7 @@ function tab(broadcast = true, game = "game") {
     cb(null, IDBFS.dbs[name]);
   } };
   new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", source)(
-    Module, FS, IDBFS, broadcast ? Channel : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) });
+    Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) });
   const api = Module.jasperengineUserData;
   let events = 0;
   const answer = (start) => Promise.race([new Promise((r) => start((e) => r(e ? e.name : "stored"))), new Promise((r) => setTimeout(() => r("never answered"), 500))]);
@@ -147,7 +154,9 @@ function tab(broadcast = true, game = "game") {
     files: () => Object.fromEntries([...nodes].filter(([, n]) => n.contents !== undefined).map(([k, n]) => [k.slice(8), n.contents])),
   };
 }
-const settle = () => new Promise((r) => setTimeout(r, 60));
+const tick = () => new Promise(setImmediate);
+// until every store and message has ended
+const settle = async () => { for (let quiet = 0; quiet < 12; quiet = order.length ? 0 : quiet + 1) await tick(); };
 const stored = () => Object.fromEntries([...database].filter(([, v]) => v.contents !== undefined).map(([k, v]) => [k.slice(8), v.contents]).sort());
 const put = (name, contents) => database.set("/datafs/" + name, contents === null ? { timestamp: now(), mode: FOLDER } : { timestamp: now(), mode: 33206, contents });
 const slot = (n, name = "slot1") => "game/saves/" + name + ".g" + n + ".jsave";
@@ -163,7 +172,103 @@ async function pair(broadcast) {
   await a.open(); await b.open();
   return [a, b];
 }
+// three generations of slot1, and two tabs that have loaded them
+async function three() {
+  const first = tab();
+  await first.open();
+  for (const n of [1, 2, 3]) first.write(slot(n), "good " + n);
+  await first.store(); await first.close();
+  const a = tab(), b = tab();
+  await a.open(); await b.open();
+  return [a, b];
+}
+const forget = () => { committed = () => {}; database.clear(); channels.length = order.length = 0; quota = Infinity; };
 async function nextStart() { const next = tab(); return { start: await next.open(), files: next.files(), warnings: next.warnings }; }
+async function history(seed, log) {
+  // Park-Miller, warmed up: seeds next to each other differ
+  let random = seed * 7919 + 1;
+  const below = (n) => (random = random * 48271 % 2147483647) % n;
+  below(2); below(2);
+  forget(); connections.length = 0; late = null;
+  const cleared = below(8) === 0, name = /^game\/saves\/(s\d)\.g(\d+)\.jsave$/;
+  const generations = (files, s) => Object.keys(files).map((path) => path.match(name)).filter((m) => m && m[1] === s).map((m) => +m[2]).sort((a, b) => a - b);
+  // slot -> the last save a tab was told is stored; slot -> the newest generation a tab deleted
+  const latest = {}, nthOf = {}, deletedTo = {}, deleted = [];
+  const wrong = [], answers = [], tabs = [];
+  let time = 1767132000, digits = 0, count = 0;
+  const open = async () => {
+    const t = Object.assign(tab(), { digits: digits++, highest: 0, untold: [] });
+    const start = await t.open();
+    if (start !== "stored") wrong.push("a start: " + start);
+    tabs.push(t); log.push("open " + t.digits);
+  };
+  const store = (t) => {
+    const how = t.page.hidden ? "hide" : "store", covers = t.untold;
+    t.untold = []; log.push(t.digits + " " + how);
+    const answer = { t, how, came: false };
+    answers.push(answer);
+    t[how]().then((told) => {
+      answer.came = true;
+      if (told === "stored") covers.forEach((note) => note());
+      else if (!t.page.dead && told !== "QuotaExceededError" && !(cleared && told !== "ConstraintError" && told !== "never answered")) wrong.push(t.digits + " " + how + ": " + told);
+    });
+  };
+  // SaveGameStore: a number above every known one, Backups Kept 2
+  const save = (t, s) => {
+    const known = generations(t.files(), s), number = Math.max(time += 1 + below(3) * below(400), Math.floor(Math.max(t.highest, ...known) / 1000) + 1) * 1000 + t.digits;
+    const nth = ++count;
+    t.highest = number; nthOf[number] = nth;
+    t.write(slot(number, s), "x".repeat(5 + below(30)));
+    known.slice(0, -2).forEach((old) => t.remove(slot(old, s)));
+    t.untold.push(() => { if (!latest[s] || latest[s].nth < nth) latest[s] = { nth, number }; });
+    log.push(t.digits + " save " + s + " " + number);
+  };
+  const remove = (t, s) => {
+    const known = generations(t.files(), s);
+    t.highest = Math.max(t.highest, ...known);
+    deletedTo[s] = Math.max(deletedTo[s] || 0, ...known);
+    known.forEach((n) => t.remove(slot(n, s)));
+    t.untold.push(() => known.forEach((n) => deleted.push({ t, path: slot(n, s) })));
+    log.push(t.digits + " delete " + s + " " + known);
+  };
+  // at every moment: the slot has the last save a tab was told is stored, or a later one
+  committed = () => {
+    const files = stored();
+    for (const [s, last] of cleared ? [] : Object.entries(latest)) {
+      const newest = generations(files, s).pop();
+      if (!(nthOf[newest] >= last.nth) && last.number > (deletedTo[s] || 0)) wrong.push(s + " " + last.number + " was told stored, the newest is " + newest);
+    }
+  };
+  const leave = (t) => { tabs.splice(tabs.indexOf(t), 1); channels.splice(channels.findIndex((c) => c.page === t.page), 1); };
+  const words = () => { const send = late || []; late = null; send.forEach((f) => f()); };
+  await open();
+  for (let step = 8 + below(25); step > 0; step--) {
+    const t = tabs[below(tabs.length)], s = "s" + (1 + below(2)), what = below(25);
+    if (!t) await open();
+    else if (what < 7) { save(t, s); if (below(4)) store(t); }
+    else if (what < 9) { remove(t, s); if (below(3)) save(t, s); store(t); }
+    else if (what < 11) { if (tabs.length < 3) await open(); }
+    else if (what < 13) { t.page.hidden = true; store(t); }
+    else if (what < 15) { t.page.hidden = false; store(t); }
+    else if (what < 16) { log.push(t.digits + " closes"); t.close(); leave(t); }
+    else if (what < 17) { log.push(t.digits + " dies"); t.page.dead = true; leave(t); }
+    else if (what < 18) { log.push(late ? "words arrive" : "words wait"); if (late) words(); else late = []; }
+    else if (what < 21) { quota = quota === Infinity ? size(database) + below(40) : Infinity; log.push("quota " + quota); }
+    else if (what < 22 && cleared) { log.push("site data cleared"); clearSite(); }
+    else for (let n = below(60); n > 0; n--) await tick();
+  }
+  words(); quota = Infinity;
+  await settle();
+  tabs.forEach((t) => { t.page.hidden = false; });
+  for (const t of [...tabs, ...tabs]) { store(t); await settle(); }
+  answers.forEach(({ t, how, came }) => { if (!came && !t.page.dead) wrong.push(t.digits + " " + how + " was never answered"); });
+  const files = stored();
+  if (cleared) return wrong;                // what no open tab held is gone
+  deleted.forEach(({ t, path }) => { if (path in files && tabs.includes(t)) wrong.push(path + " was deleted"); });
+  for (const s of ["s1", "s2"]) for (const t of tabs)
+    if (String(generations(t.files(), s)) !== String(generations(files, s))) wrong.push(t.digits + " has " + s + " " + generations(t.files(), s) + ", stored is " + generations(files, s));
+  return wrong;
+}
 const cases = {
   // the older tab stores something of its own after the newer one saved
   async older_tab_keeps_newer(broadcast) {
@@ -309,10 +414,102 @@ const cases = {
     }
     return out;
   },
+  // the storage is full: three saves that prune, or New Game, fail in one tab; then the other stores a small file
+  async full_beside_another_tab() {
+    const out = [];
+    for (const newGame of [false, true]) {
+      const [a, b] = await three(), told = [];
+      quota = 60;
+      for (const n of [1, 2, 3]) {
+        a.remove(slot(n));
+        if (newGame && n < 3) continue;
+        a.write(slot(900 + n), "x".repeat(70));
+        told.push(await a.store());
+      }
+      b.write("options.json", "volume");
+      told.push(await b.store());
+      const between = stored(), kept = b.files();
+      quota = Infinity;
+      // a tab with an older build stored without one of them: that word meant nothing
+      database.delete("/datafs/" + slot(3)); await b.store();
+      const again = stored();
+      told.push(await a.store()); await settle(); await b.store(); await settle();
+      out.push({ told, between, kept, again, then: Object.keys(stored()), b: Object.keys(b.files()) });
+      forget();
+    }
+    return out;
+  },
+  // while a store reads, the game saves again and prunes what that store was to write (another game made the
+  // folder, so the store asks what it is first)
+  async pruned_during_a_store() {
+    const x = tab(true, "x"), y = tab(true, "y");
+    await x.open(); await y.open();
+    x.write("shared/x.json", "x"); await x.store(); await settle();
+    y.write("shared/slot1.g4.jsave", "4");
+    reads = () => { reads = () => {}; y.remove("shared/slot1.g4.jsave"); y.write("shared/slot1.g5.jsave", "5"); };
+    return { told: await y.store(), stored: stored() };
+  },
+  // a tab stored a file again that an older build had dropped; then another tab's delete of it fails
+  async failed_delete_of_a_file_stored_again() {
+    const [a, b] = await three();
+    database.delete("/datafs/" + slot(1)); b.write("options.json", "volume"); await b.store(); await settle();
+    await new Promise((r) => setTimeout(r, 5));
+    quota = 60; a.remove(slot(1)); a.write(slot(901), "x".repeat(70));
+    const told = await a.store(); await settle();
+    await b.store();
+    return { told, stored: Object.keys(stored()) };
+  },
+  // the page dies at every step of a store that saves and deletes; `held`: its words arrive after the other
+  // tab has stored
+  async dies_in_a_store() {
+    const out = [];
+    for (const held of [false, true]) for (let steps = 0; steps < 20; steps++) {
+      const [a, b] = await three();
+      for (const n of [1, 2, 3]) a.remove(slot(n));
+      a.write(slot(900), "new game");
+      if (held) late = [];
+      a.store();
+      for (let i = 0; i < steps; i++) await tick();
+      a.page.dead = true;
+      if (!held) await settle();
+      await b.store();
+      if (held) { const words = late; late = null; words.forEach((send) => send()); }
+      await settle(); await b.store(); await settle();
+      out.push(Object.keys(stored()));
+      forget();
+    }
+    return out;
+  },
+  // the other tab stored the file again because the word had not arrived; the deleting tab closed or stays
+  async stored_again_after_a_delete() {
+    const out = [];
+    for (const stays of [false, true]) {
+      const [a, b] = await three(), c = tab();
+      a.remove(slot(1)); late = [];
+      await a.store(); await b.store(); await c.open();
+      const words = late;
+      if (stays) { late = null; await a.store(); } else { await a.close(); late = null; words.forEach((send) => send()); }
+      await settle(); await b.store(); await settle(); await c.store(); await settle();
+      out.push({ stored: Object.keys(stored()), b: Object.keys(b.files()), c: Object.keys(c.files()) });
+      forget();
+    }
+    return out;
+  },
+  // seed, count: random histories of up to three tabs that save, prune, delete, hide, close and die, with a storage
+  // that is full, words that arrive late and site data that is cleared
+  async random(seed, count) {
+    const failed = [];
+    for (let i = 0; i < count; i++) {
+      const at = seed + i, log = [];
+      const wrong = await history(at, log).catch((e) => [e.message]);
+      if (wrong.length) failed.push("seed " + at + ": " + wrong.join("; ") + " after " + log.join(", "));
+    }
+    return failed;
+  },
   // game x stores the file "save", game y the folder "save"
   async file_and_folder(broadcast) {
-    const x = tab(broadcast, "x"), y = tab(broadcast, "y"), told = [];
-    await x.open(); await y.open();
+    const x = tab(broadcast, "x"), y = tab(broadcast, "y"), other = tab(broadcast, "y"), told = [];
+    await x.open(); await y.open(); await other.open();
     x.write("save", "x"); y.write("save/slot1.json", "y"); y.write("other.json", "y");
     told.push(await x.store(), await y.store()); await settle();
     x.write("x.json", "x"); y.write("save/slot2.json", "y");
@@ -320,10 +517,12 @@ const cases = {
     // the other way round, a save at the place of another game's file, and a page that closes
     x.write("y", "x"); await x.store();
     y.write("y/saves/slot1.g9.jsave", "y"); y.write("later.json", "y");
+    // a store that nobody waits for finds the save first
+    other.write("y.json", "y"); await other.store(); await settle();
     const refused = await y.store();
-    y.write("late.json/a", "y"); await y.store();
+    y.write("late.json/a", "y"); const then = await y.store();
     x.write("late.json", "x"); await x.close();
-    return { told, refused, warnings: y.warnings, stored: stored(), next: await nextStart() };
+    return { told, refused, then, warnings: y.warnings, stored: stored(), next: await nextStart() };
   },
   // such a pair, and an entry the browser cannot read, are in the database already
   async restore_goes_on(broadcast) {
@@ -352,15 +551,15 @@ const cases = {
     return { a: Object.keys(a.files()), events: a.events(), stored: Object.keys(stored()) };
   },
 };
-cases[process.argv[2]](process.argv[3] == "1").then((out) => process.stdout.write(JSON.stringify(out), () => process.exit(0)));
+cases[process.argv[2]](...process.argv.slice(3).map(JSON.parse)).then((out) => process.stdout.write(JSON.stringify(out), () => process.exit(0)));
 """
 
 
-def run(case, broadcast):
+def run(case, *arguments):
     node = shutil.which("node") or shutil.which("nodejs")
     if not node:
         raise AssertionError("node is not on PATH: the lint lane's runner has it (install nodejs locally)")
-    out = subprocess.run([node, "-e", HARNESS, SCRIPT, case, "1" if broadcast else "0"], capture_output=True, text=True, timeout=30)
+    out = subprocess.run([node, "-e", HARNESS, SCRIPT, case, *map(json.dumps, arguments)], capture_output=True, text=True, timeout=30)
     if out.returncode != 0 or not out.stdout:
         raise AssertionError(f"{case}: {out.stderr[-2000:] or 'no answer: a store never ended'}")
     return json.loads(out.stdout)
@@ -462,11 +661,47 @@ class WebUserData(unittest.TestCase):
                 self.assertIn(slot(number), one["stored"])
             self.assertEqual(out[0]["then"], len(OLD))
 
+    def test_a_store_that_failed_deletes_nothing_in_another_tab(self):
+        good = {slot(number): f"good {number}" for number in (1, 2, 3)}
+        saves, new_game = run("full_beside_another_tab")
+        for out, failed in ((saves, 3), (new_game, 1)):
+            self.assertEqual(out["told"], ["QuotaExceededError"] * failed + ["stored"] * 2)
+            for files in (out["between"], out["kept"], out["again"]):
+                self.assertEqual(files, {**good, "options.json": "volume"})
+            self.assertEqual(sorted(out["b"]), sorted(out["then"]))
+        self.assertEqual(sorted(saves["then"]), sorted([slot(901), slot(902), slot(903), "options.json"]))
+        self.assertEqual(sorted(new_game["then"]), sorted([slot(903), "options.json"]))
+
+    def test_a_delete_that_failed_leaves_a_file_another_tab_stored_again(self):
+        out = run("failed_delete_of_a_file_stored_again")
+        self.assertEqual(out["told"], "QuotaExceededError")
+        self.assertIn(slot(1), out["stored"])
+
+    def test_a_save_pruned_while_a_store_reads_does_not_stop_it(self):
+        out = run("pruned_during_a_store")
+        self.assertEqual(out, {"told": "stored", "stored": {"shared/x.json": "x", "shared/slot1.g5.jsave": "5"}})
+
+    def test_a_page_that_dies_in_a_store_has_stored_all_of_it_or_nothing(self):
+        out = run("dies_in_a_store")
+        before, after = [slot(1), slot(2), slot(3)], [slot(900)]
+        for files in out:
+            self.assertIn(files, (before, after))
+        for half in (out[:20], out[20:]):
+            self.assertEqual((half[0], half[-1]), (before, after))
+
+    def test_a_deleted_file_that_another_tab_stored_again_goes(self):
+        for out in run("stored_again_after_a_delete"):
+            for files in out.values():
+                self.assertEqual(sorted(files), [slot(2), slot(3)])
+
+    def test_random_histories_lose_no_save_and_return_none(self):
+        self.assertEqual(run("random", 1, 2000), [])
+
     def test_a_file_and_a_folder_of_one_name_are_never_both_stored(self):
         for out in self.each("file_and_folder"):
             self.assertEqual(out["told"], ["stored"] * 4)
-            self.assertEqual(out["refused"], "ConstraintError")
-            self.assertEqual(out["stored"], {"save": "x", "x.json": "x", "other.json": "y", "y": "x", "later.json": "y", "late.json/a": "y"})
+            self.assertEqual([out["refused"], out["then"]], ["ConstraintError", "stored"])
+            self.assertEqual(out["stored"], {"save": "x", "x.json": "x", "other.json": "y", "y": "x", "later.json": "y", "late.json/a": "y", "y.json": "y"})
             self.assertEqual(out["next"]["start"], "stored")
             self.assertEqual(out["next"]["files"], out["stored"])
             self.assertEqual(sum("save/slot1.json is not stored" in text for text in out["warnings"]), 1)

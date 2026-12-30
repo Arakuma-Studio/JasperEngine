@@ -748,6 +748,14 @@ TEST_F(SaveGameWebNumberTest, ASaveIsAboveTheHighNumberOfAnotherTab){
     fs::copy_file(there / savegame::slotFileName("slot1", other), here / savegame::slotFileName("slot1", other));
     store.filesChanged();
     EXPECT_EQ(readJson("slot1"), R"({"tab":"other"})");
+    // the later save, with the lower number, is a backup
+    std::vector<savegame::BackupInfo> backups;
+    ASSERT_TRUE(store.backups("slot1", backups).ok());
+    ASSERT_EQ(backups.size(), 2u);
+    EXPECT_TRUE(backups[0].generation == other && backups[1].valid);
+    savegame::SlotData backup;
+    ASSERT_TRUE(store.readSlot("slot1", backup, backups[1].generation).ok());
+    ASSERT_EQ(backup.sections.size(), 1u);
     EXPECT_GT(save(R"({"tab":"this, later"})"), other);
     EXPECT_EQ(newestAfterStart(here), R"({"tab":"this, later"})");
 }
