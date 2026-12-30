@@ -4671,6 +4671,14 @@ void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settin
     }
 }
 
+const std::string& editor::ProjectSettings::getSaveFolderId() const{
+    return impl->saveFolderId;
+}
+
+void editor::ProjectSettings::setSaveFolderId(const std::string& id){
+    impl->saveFolderId = id;
+}
+
 const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
     return impl->shaderCreationSettings;
 }
@@ -7974,6 +7982,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setVfxReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     facade().shaders().setShaderCreationSettings(ShaderCreationProjectSettings());
     facade().settings().setSaveGameSettings(SaveGameSettings());
+    facade().settings().setSaveFolderId("");
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
     windowHeight = ProjectSettings::defaultWindowHeight;
@@ -8969,6 +8978,65 @@ void editor::Project::keepProjectFile() {
     if (!impl->projectPath.empty()) {
         impl->projectFileSha1 = projectYamlFileSha1(impl->projectPath / "project.yaml");
     }
+}
+
+namespace {
+
+    // project.yaml's text with saveGame.folderId, every other byte as it was; empty when the file has a
+    // form (a flow map) one line cannot be added to
+    std::string withSaveFolderId(const std::string& text, const std::string& id) {
+        const std::string value = "folderId: \"" + id + "\"\n";
+        const std::string key = "saveGame:";
+        std::string out = text;
+        if (!out.empty() && out.back() != '\n') out += '\n';
+        size_t at = out.compare(0, key.size(), key) == 0 ? 0 : out.find("\n" + key);
+        if (at == std::string::npos) {
+            out += key + "\n  " + value;
+        } else {
+            at = out.find('\n', at == 0 ? 0 : at + 1) + 1;
+            const size_t indent = out.find_first_not_of(' ', at);
+            out.insert(at, (indent == std::string::npos || indent == at ? std::string("  ") : out.substr(at, indent - at)) + value);
+        }
+        try {
+            const YAML::Node before = YAML::Load(text);
+            const YAML::Node after = YAML::Load(out);
+            const size_t added = before["saveGame"] ? 0 : 1;
+            const size_t settings = before["saveGame"] && before["saveGame"].IsMap() ? before["saveGame"].size() : 0;
+            if (after.IsMap() && after.size() == before.size() + added && after["saveGame"].IsMap() &&
+                after["saveGame"].size() == settings + 1 && after["saveGame"]["folderId"].as<std::string>("") == id) return out;
+        } catch (const YAML::Exception&) {
+        }
+        return std::string();
+    }
+
+}
+
+bool editor::Project::storeSaveFolderId(const std::string& id) {
+    settings().setSaveFolderId(id);
+    if (impl->projectPath.empty() || impl->settingsSnapshot) return false;
+    const fs::path file = impl->projectPath / "project.yaml";
+    const std::string kept = "The save folder \"" + id + "\" is not in project.yaml yet, so a later change of the identifier or the name "
+                             "would give the game another one: save the project (File > Save Project). ";
+    std::string text;
+    if (isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) {
+        Out::warning("%s", (kept + "Another program changed the file, or it cannot be read.").c_str());
+        return false;
+    }
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    text = withSaveFolderId(text, id);
+    if (text.empty()) {
+        Out::warning("%s", (kept + "Its saveGame is not a block of lines.").c_str());
+        return false;
+    }
+    // the editor's own project.yaml, as saveProjectFile writes it
+    safewrite::EditorInternal ownProjectFile(file);
+    const io::WriteResult written = DocumentFiles::write(file, FileUtils::withLineEndings(file, text));
+    if (!written.ok()) {
+        Out::warning("%s", (kept + written.message).c_str());
+        return false;
+    }
+    impl->projectFileSha1 = projectYamlSha1(text);
+    return true;
 }
 
 bool editor::Project::Impl::refuseReplacedProjectFile() {

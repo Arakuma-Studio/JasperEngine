@@ -307,6 +307,7 @@ namespace {
         platform.title = game.title;
         platform.appId = game.appId.empty() ? game.name : game.appId;
         platform.storageId = game.storageId;
+        platform.userDataId = game.userDataId;
         if (!game.icon.empty() && contentExists(game.icon) && !platform.contentRoot.empty())
             platform.iconPath = platform.contentRoot + "/" + game.icon;
         platform.logLevel = game.logLevel;

@@ -16,7 +16,7 @@
 #include "D3D11Context.h"
 #endif
 
-#include "io/FileUtils.h"
+#include "io/UserDataHome.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -200,26 +200,18 @@ std::string SystemWin::getAssetPath() {
 #endif
 }
 
-// An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as Program Files
-// is not writable: %APPDATA%\<identifier>. Other builds (a project run from outside the editor,
-// engine tests) keep the working directory.
+// Where data:// is (io/UserDataHome.h): a Compile build of the editor (the Exporter defines
+// JASPERENGINE_APP_IDENTIFIER) saves per user (%APPDATA%\<identifier>), as the install folder may not
+// be writable; a prebuilt player in the folder it is started in, unless a compiled build of the game
+// saved per user last.
+// Other builds (a project run from outside the editor, engine tests) keep the working directory.
 std::string SystemWin::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = []() {
-        wchar_t* appData = nullptr;
-        size_t appDataLength = 0;
-        std::string base;
-        if (_wdupenv_s(&appData, &appDataLength, L"APPDATA") == 0 && appData && appData[0])
-            base = winWideToUtf8(appData, static_cast<int>(wcslen(appData)));
-        free(appData);
-        if (base.empty()) return std::string(".");
-        const std::string dir = base + "\\" + JASPERENGINE_APP_IDENTIFIER;
-        return FileUtils::prepareUserDataFolder(dir) ? dir : std::string(".");
-    }();
-    return path;
+    static const std::string path = userdata::openForGame(JASPERENGINE_APP_IDENTIFIER);
 #else
-    return ".";
+    static const std::string path = userdata::openForGame("");
 #endif
+    return path;
 }
 
 // Engine paths are UTF-8; fopen would read them in the ANSI code page (a user folder named

@@ -1295,6 +1295,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/bundle/LuaAst.cpp
     ${EDITOR_DIR}/bundle/LuaApiScan.cpp
     ${EDITOR_DIR}/bundle/LuaPathPatterns.cpp
+    ${EDITOR_DIR}/export/SaveFolderScan.cpp
     ${EDITOR_DIR}/util/Prefab.cpp
     ${EDITOR_DIR}/util/ScriptOverrideNames.cpp
     ${EDITOR_DIR}/util/ProjectUtils.cpp

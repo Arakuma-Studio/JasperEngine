@@ -73,6 +73,7 @@
 #include "EditorHost.h"
 #include "Generator.h"
 #include "Out.h"
+#include "SaveGameSettings.h"
 #include "App.h"
 #include "util/Sha256.h"
 #include "Stream.h"
@@ -113,6 +114,7 @@
 #include "export/AndroidNativeBuild.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
+#include "export/SaveFolderScan.h"
 #include "export/SizeBudget.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "sprite/SpriteAtlasBuilder.h"
@@ -370,6 +372,12 @@ namespace {
             }
         }
         return out;
+    }
+
+    // The save folder the names of the project give, before a desktop build stored one
+    std::string saveFolderOfNames(const editor::Project& settings, const std::string& projectName) {
+        const std::string identifier = settings.settings().getApplicationIdentifier();
+        return toStorageId(identifier != editor::ApplicationSettings{}.identifier ? identifier : projectName);
     }
 
     std::string escapeXmlAttribute(const std::string& value) {
@@ -1219,7 +1227,25 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
     return progress.finished && !progress.failed;
 }
 
+void editor::Exporter::keepSaveFolder() {
+    const bool desktop = config.mode == ExportMode::Desktop || config.mode == ExportMode::SourceCode ||
+                         (config.mode == ExportMode::Player && isDesktopPlatform(config.platform));
+    // a project never saved has no name of its own yet
+    if (!project || !desktop || project->isTempProject()) return;
+    const std::string id = saveFolderOfNames(*project, project->getName());
+    if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
+        if (stored != id)
+            Out::info("Players' saves stay in the folder \"%s\" (saveGame.folderId in project.yaml), though the project's names say \"%s\" now. "
+                      "If this project began as a copy of another game, delete that line before you release it.", stored.c_str(), id.c_str());
+        return;
+    }
+    if (isSaveFolderId(id) && project->storeSaveFolderId(id))
+        Out::info("Players' saves stay in the folder \"%s\" from this build on, whatever the identifier or the name becomes: "
+                  "project.yaml keeps it (saveGame.folderId). Commit the file.", id.c_str());
+}
+
 bool editor::Exporter::prepareBuildProfile() {
+    keepSaveFolder();
     // the build reads the project's shaders from the disk as they are now: a file changed a moment ago
     // (or with Auto Refresh off) has not been reloaded
     ShaderManifests::clearForks();
@@ -1297,8 +1323,8 @@ bool editor::Exporter::prepareNativePlugins() {
 }
 
 std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
-    const std::string identifier = settings.settings().getApplicationIdentifier();
-    return toStorageId(identifier != ApplicationSettings{}.identifier ? identifier : projectName);
+    const std::string& stored = settings.settings().getSaveFolderId();
+    return stored.empty() ? saveFolderOfNames(settings, projectName) : stored;
 }
 
 bool editor::Exporter::prepareBuildProfileSettings() {
@@ -1597,6 +1623,9 @@ void editor::Exporter::runExport() {
     // Lua before assets, which skips the sources the lua tree took
     if (!copyLua()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
+    // a compiled desktop game brings over what its prebuilt builds saved in the game's folder (io/UserDataHome.h)
+    if (isDesktopPlatform(config.platform))
+        if (const std::string said = saveFolderWarning(saveFolderRawUses(getExportProjectRoot() / "lua")); !said.empty()) warn("W-SAVE-RAW-IO", said);
     if (!checkHtmlUIReferences()) return;
     checkSoundEventClips();
     if (isCancelled()) { setError("Build cancelled"); return; }

@@ -139,11 +139,52 @@ written before the app paused (2 s)*).
 | Where | Folder |
 |---|---|
 | Editor (Play) | `<project>/.jasperengine/user/rundata/saves/` |
-| Desktop, Compile builds | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is the Application Identifier, else the project's name) |
-| Desktop, prebuilt players | `saves/` in the working directory the player is started in (`data://` is `.`: the runtime is the same for every game, so it has no identifier to name a folder after). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
+| Desktop, Compile builds | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is below) |
+| Desktop, prebuilt players | `saves/` in the working directory the player is started in (`data://` is `.`), until a compiled build of the game saved on that computer (below). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
 | Android | the app's internal files, `saves/` |
 | iOS | Documents/`saves/` (backed up by iOS) |
 | Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
+
+### The name of a desktop game's folder
+
+The first desktop build stores the folder's name in `project.yaml` (`saveGame.folderId`), and every later build
+uses it: a new Application Identifier, bundle identifier, Product Name, project name or build method never moves
+the players' saves. Commit the file. The stored name is the one builds had until then, the Application
+Identifier, else the project's name (other characters than letters, digits, `.` and `-` as `_XX`), so a
+released game keeps its folder.
+
+- The build writes that value alone, none of the project's unsaved changes. When it cannot (another program
+  changed the file), it warns, and the next save of the project stores it.
+- A Build Profile with an Identifier of its own (a demo) is another game: its folder has that identifier's name.
+- A project made from a template of yours starts without one. **A folder copied by hand, or with Save Project As,
+  keeps it**: for another game, delete the line before its first release. The build log says when the
+  stored name is not the one the project's names give.
+
+### A desktop game that changes its build method
+
+Adding the first C++ script turns a prebuilt build into a compiled one, whose data folder is another. The
+player keeps the progress made last, whichever way the build method changes:
+
+- **Prebuilt to compiled**: the compiled build copies the saves (`saves/`, and `UserSettings.xml` once)
+  from the folder it is started in, or else from the game's own folder, the first time it finds none of
+  its own.
+- **Back to prebuilt**: `game.json` names the same per-user folder (`userData.id`), and the prebuilt player
+  stays with it once the compiled build has saved there.
+- **Both have saves**: the per-user folder's `.jasperengine-saves.json` records what each side held at the
+  last choice, so the side that changed since is the later one. When both did, or an older engine's builds left
+  no record, the times inside the slots decide, but only times that hold together: every slot has one, none
+  is in the future, and no generation is older than the one before it. When they do not, each build method
+  keeps its own folder and the log names both.
+- **Nothing is deleted.** The old folder is only read. Saves of the per-user folder that later ones replace
+  are moved to `replaced-saves-1/` (then `-2`...) beside them. Only the folder that holds the game can
+  replace saves: another start folder (a home folder) may hold another game's.
+- A copy that fails (a full disk) leaves the game running on the old folder, and the next start tries again.
+- **Files the game writes itself** (`data://save.json`) are copied when the game first asks for them by a
+  `data://` path, or by a path `System.getUserDataPath()` begins that an engine function gets. Two versions
+  of such a file, and of `UserSettings.xml`, have no time inside: without a record, each build method keeps
+  its own. Lua's `io` and `os` functions do not ask the engine: a compiled desktop build warns
+  `W-SAVE-RAW-IO`, naming each script and line that uses `System.getUserDataPath()`, when a script calls them.
+- Logs, crash reports, caches and downloaded bundles stay where they were made.
 
 Downloaded [content bundles](content-bundles.md) go to `data://bundles/` of the same folder
 ([specs/content-bundles.md](specs/content-bundles.md) R15): on Android the app's internal files

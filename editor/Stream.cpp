@@ -3691,7 +3691,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->shaders().getShaderCreationSettings(), reflect::EncodeContext{});
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
         // Player > Saved Data: the values away from their defaults, by its reflection table
-        const YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
+        YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
+        if (!project->settings().getSaveFolderId().empty()) saveGameNode["folderId"] = project->settings().getSaveFolderId();
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
     }
 
@@ -4999,14 +5000,22 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     {
         SaveGameSettings saveGame;
+        std::string saveFolderId;
         if (node["saveGame"] && node["saveGame"].IsMap()){
             reflect::DecodeContext ctx;
             ctx.component = "saveGame";
             reflect::decode(reflect::saveGameSettingsStruct(), node["saveGame"], &saveGame, ctx);
             saveGame.clamp();
+            if (node["saveGame"]["folderId"]) saveFolderId = node["saveGame"]["folderId"].as<std::string>("");
+            if (!saveFolderId.empty() && !isSaveFolderId(saveFolderId)) {
+                Out::warning("project.yaml: saveGame.folderId \"%s\" is no folder name (letters, digits, . - _): the next desktop build stores one",
+                             saveFolderId.c_str());
+                saveFolderId.clear();
+            }
         }
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
+        project->settings().setSaveFolderId(saveFolderId);
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

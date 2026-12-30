@@ -854,6 +854,8 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
     if (profile->development) snapshot->settings().setDevelopmentBuild(*profile->development);
     for (const auto& [key, value] : profile->overrides)
         if (!apply(key, value)) return nullptr;
+    // a game with an identifier of its own (a demo) keeps its saves in a folder of its own
+    if (buildprofiles::overriddenKeys(*profile).count("player.identifier")) snapshot->settings().setSaveFolderId("");
     for (const BuildWarning& finding : buildprofiles::storeFindings(*snapshot, *profile)) warnings.push_back(finding);
     return snapshot;
 }

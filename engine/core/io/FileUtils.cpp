@@ -245,7 +245,7 @@ bool FileUtils::resolve(const std::string& path, bool forWrite, std::string& nor
                 return false;
             }
             normalized = path;
-            systemPath = path;
+            systemPath = FileData::getSystemPath(path);
             return true;
         }
         std::string joined;
@@ -492,33 +492,4 @@ std::string FileUtils::xdgDataFolder(const std::string& identifier){
     (void)identifier;
     return "";
 #endif
-}
-
-bool FileUtils::prepareUserDataFolder(const std::string& systemDir){
-    const fs::path dir = pathFromUtf8(systemDir);
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (!fs::is_directory(dir, ec)){
-        Log::error("Cannot create the user data folder %s; saving next to the game instead", systemDir.c_str());
-        return false;
-    }
-    // older builds saved in the working directory (the install folder): copied once, on the
-    // first run with this folder (a marker says it was tried), so a reset or a deleted file
-    // later never brings those old values back
-    const fs::path marker = dir / ".jasperengine-migrated";
-    if (fs::exists(marker, ec)) return true;
-    const fs::path old = fs::path(".") / "UserSettings.xml";
-    const fs::path current = dir / "UserSettings.xml";
-    if (!fs::exists(current, ec) && fs::is_regular_file(old, ec) && !fs::equivalent(old, current, ec)){
-        fs::copy_file(old, current, ec);
-        if (ec)
-            Log::error("Cannot copy ./UserSettings.xml to %s: %s", systemDir.c_str(), ec.message().c_str());
-        else
-            Log::print("UserSettings: copied ./UserSettings.xml of an older build to %s", systemDir.c_str());
-    }
-    if (FILE* file = openFile(marker, "wb")){
-        std::fputs("./UserSettings.xml of older builds was looked for once; see FileUtils::prepareUserDataFolder\n", file);
-        std::fclose(file);
-    }
-    return true;
 }

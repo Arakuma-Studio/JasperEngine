@@ -82,6 +82,9 @@ namespace jasperengine::player {
         bool pauseOnFocusLoss = false;
         std::string icon;                  // content-relative PNG ("icon.png"), the window icon
         std::string storageId;
+        // The per-user data folder's name on desktops, the one a Compile build of the game uses
+        // (Exporter::desktopDataIdentifier); "" in a game.json of an older editor
+        std::string userDataId;
 
         // canvas
         unsigned int canvasWidth = 1000;

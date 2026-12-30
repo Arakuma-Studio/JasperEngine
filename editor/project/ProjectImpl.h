@@ -309,6 +309,7 @@ namespace jasperengine::editor{
         float vfxReduceFlashing = 1.0f;
         ShaderCreationProjectSettings shaderCreationSettings;
         SaveGameSettings saveGameSettings;
+        std::string saveFolderId;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
         std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
