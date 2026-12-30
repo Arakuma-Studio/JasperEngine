@@ -27,7 +27,13 @@
 #include "save/SaveGameStore.h"
 #include "subsystem/GamepadCursor.h"
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <regex>
+#include <sstream>
 #include <string>
+#include <vector>
 
 #include "yaml-cpp/yaml.h"
 #include "SaveGameSettings.h"
@@ -48,6 +54,35 @@ namespace {
         std::string error;
         EXPECT_TRUE(player::PlayerConfig::fromJson(nlohmann::json::parse(game.toJson().dump()), read, error)) << error;
         return read;
+    }
+
+    // a source file without its line comments
+    std::string sourceText(const std::filesystem::path& path) {
+        std::ifstream in(path, std::ios::binary);
+        EXPECT_TRUE(in.is_open()) << path;
+        std::string text, line;
+        while (std::getline(in, line)) text += line.substr(0, line.find("//")) + "\n";
+        return text;
+    }
+
+    // the data members a struct's body declares (`int a = 1;`, `Info a, b;`, `std::array<int, 6> a{};`)
+    std::vector<std::string> memberNames(const std::string& body) {
+        const std::regex declared("(\\w+)\\s*(,|$)");
+        std::vector<std::string> names;
+        std::stringstream statements(body.substr(body.find('{') + 1));
+        std::string statement;
+        while (std::getline(statements, statement, ';')) {
+            if (std::regex_search(statement, std::regex("\\b(enum|static)\\b"))) continue;
+            statement = statement.substr(0, statement.find_first_of("={"));
+            // (template arguments, inner ones first: their commas separate no members)
+            for (std::string before; before != statement;) {
+                before = statement;
+                statement = std::regex_replace(statement, std::regex("<[^<>]*>"), "");
+            }
+            for (std::sregex_iterator it(statement.begin(), statement.end(), declared), last; it != last; ++it)
+                names.push_back((*it)[1]);
+        }
+        return names;
     }
 
     // the engine state the Project setters change, put back after a test
@@ -131,6 +166,7 @@ namespace {
 TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     GameSettingsRestore restore;
     Project project;
+    project.settings().setUIDefaultFont("fonts/Title.ttf");
     DrawSubmissionSettings draw;
     draw.gpuInstancing = false;
     project.settings().setDrawSubmissionSettings(draw);
@@ -195,6 +231,28 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     EXPECT_TRUE(game.allowInsecureHttp);
     // a source export's native plugins go per target: none here
     EXPECT_TRUE(game.nativePlatformOnly.empty());
+    EXPECT_EQ(game.uiDefaultFont, "fonts/Title.ttf") << "Project Settings > UI > Default Font";
+    project.settings().setUIDefaultFont("");
+    EXPECT_FALSE(editor::cook::makeGameConfig(project, target).toJson().contains("ui")) << "no Default Font: the config it had";
+}
+
+// A PlayerConfig field nobody fills is a Project Setting that works in the editor and Play and in no
+// exported game, which no test of the known fields sees: every member must be assigned where an export
+// makes its game.json
+TEST(GameConfig, EveryPlayerConfigFieldIsFilledByTheExport) {
+    const std::filesystem::path root = std::filesystem::path(JASPER_TEST_SOURCE_DIR) / ".." / "..";
+    const std::string header = sourceText(root / "engine/core/player/PlayerConfig.h");
+    const std::string exporters = sourceText(root / "editor/cook/GameConfig.cpp") + sourceText(root / "editor/ExporterPrebuilt.cpp");
+    const size_t begin = header.find("PlayerConfig {"), end = header.find("PlayerConfig();");
+    ASSERT_NE(begin, std::string::npos);
+    ASSERT_NE(end, std::string::npos);
+    const std::vector<std::string> fields = memberNames(header.substr(begin, end - begin));
+    ASSERT_GT(fields.size(), 100u) << "the header's members were not read";
+    for (const char* known : {"name", "scenes", "uiDefaultFont", "windowsApp", "applyUpdates"})
+        EXPECT_EQ(std::count(fields.begin(), fields.end(), known), 1) << known;
+    for (const std::string& field : fields)
+        EXPECT_TRUE(std::regex_search(exporters, std::regex("\\bgame\\." + field + "(\\.push_back\\(|(\\.\\w+|\\[[^\\]]+\\])*\\s*=[^=])")))
+            << "PlayerConfig::" << field << " is filled by neither makeGameConfig nor Exporter::fillGameConfig";
 }
 
 // script-debugging R16 (AC6): Debug Draw and Log Events reach a game; their defaults are not written
