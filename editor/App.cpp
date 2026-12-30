@@ -2290,6 +2290,12 @@ void editor::App::showHangToast(){
         if (ImGui::SmallButton(ICON_FA_XMARK "##CloseHangToast")) {
             EditorDiagnostics::closeToast();
         }
+        // It lies over a panel's controls: a click beside its buttons closes it, so the next one reaches them. The click
+        // does not go through, for it would change a control the user cannot see.
+        const auto& clicked = ImGui::GetIO().MouseClicked;
+        if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && std::any_of(std::begin(clicked), std::end(clicked), [](bool down) { return down; })) {
+            EditorDiagnostics::closeToast();
+        }
     }
     ImGui::End();
 }
@@ -4501,6 +4507,8 @@ void editor::App::updateHubCreation() {
             // the template's project, renamed, saved, with the VCS files (R18; loadProject copied
             // the engine API in)
             project.setName(done.name);
+            // never shipped: Player's identifier on iOS and macOS too (a template may be older than the setting)
+            project.settings().getApplicationSettings().identifierOnApple = true;
             // S42 R21: the New Project form's Base Resolution of a pixel-art template
             if (done.info.pixelArt && done.info.baseWidth > 0 && done.info.baseHeight > 0) {
                 project.settings().setCanvasSize(done.info.baseWidth, done.info.baseHeight);

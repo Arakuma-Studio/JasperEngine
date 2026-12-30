@@ -438,3 +438,37 @@ TEST_F(CompatSvgElementTest, ContextsDoNotShareCacheEntries){
     EXPECT_EQ(drawsOf(Rml::Vector2i(24, 24)).size(), 1u);
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "[HTML UI]"), 0u);
 }
+
+TEST_F(CompatSvgElementTest, ContextsDoNotShareSvgDecorators){
+    // the same decorator: svg() in two contexts: each has its own render manager's geometry and
+    // texture, and the second still draws when the context that was there first is gone
+    const std::string style = "#icon { width: 40px; height: 20px; decorator: svg('svg/mixed.svg'); }";
+    const std::string otherName = name + "-svg-first";
+    RuntimeRecording otherRecording;
+    Rml::Context* other = Rml::CreateContext(otherName, Rml::Vector2i(200, 200), &otherRecording);
+    ASSERT_NE(other, nullptr);
+    Rml::ElementDocument* first = other->LoadDocumentFromMemory(
+        "<rml><head><style>body { display: block; width: 200px; height: 200px; } div { display: block; } " + style +
+        "</style></head><body><div id='icon'></div></body></rml>", "compat/runtime/other.rml");
+    EXPECT_NE(first, nullptr);
+    if (first)
+        first->Show();
+    other->Update();
+    otherRecording.beginFrame();
+    other->Render();
+    EXPECT_EQ(otherRecording.getDraws().size(), 1u);
+
+    EXPECT_NE(show("<div id='icon'></div>", style), nullptr);
+    EXPECT_EQ(drawsOf(Rml::Vector2i(40, 20)).size(), 1u);
+
+    other->UnloadAllDocuments();
+    other->Update();
+    Rml::RemoveContext(otherName);
+    Rml::ReleaseTextures(&otherRecording);
+    Rml::ReleaseRenderManagers();
+    EXPECT_EQ(otherRecording.getLiveGeometryCount(), 0u);
+    EXPECT_EQ(otherRecording.getLiveTextureCount(), 0u);
+    frame();
+    EXPECT_EQ(drawsOf(Rml::Vector2i(40, 20)).size(), 1u);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "[HTML UI]"), 0u);
+}

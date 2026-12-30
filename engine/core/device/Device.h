@@ -15,6 +15,8 @@
 
 namespace jasperengine {
 
+    enum class Platform;
+
     // What detection reads (R2): the renderer and backend names, the platform (Engine::Platform
     // as an int), physical memory in MiB (0 unknown) and logical processors
     struct DeviceSpecs {
@@ -42,9 +44,10 @@ namespace jasperengine {
     // replaces what the device says
     struct DeviceSimulation {
         std::optional<DeviceTier> tier;
-        std::optional<DevicePlatformGroup> group;
+        // whose quality defaults and device tier table apply (Device::getQualityPlatform)
+        std::optional<Platform> platform;
         std::optional<ThermalState> thermal;
-        bool operator==(const DeviceSimulation& other) const{ return tier == other.tier && group == other.group && thermal == other.thermal; }
+        bool operator==(const DeviceSimulation& other) const{ return tier == other.tier && platform == other.platform && thermal == other.thermal; }
         bool operator!=(const DeviceSimulation& other) const{ return !(*this == other); }
     };
 
@@ -112,6 +115,10 @@ namespace jasperengine {
 
         static void setSimulation(const DeviceSimulation& simulation);
         static const DeviceSimulation& getSimulation();
+        // the platform the per-platform quality defaults (shadows, lighting, foliage, fog, materials,
+        // terrain, HTML UI samples) are read for: the simulated one, else the running one. Shader
+        // languages, file paths and GPU detection are the machine's: Engine::getPlatform
+        static Platform getQualityPlatform();
         // Play stop: no set tier, no simulation, the thermal and memory response at rest
         static void resetSession();
 

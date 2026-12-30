@@ -13,6 +13,8 @@
 #include "util/FileUtils.h"
 #include "util/SystemFonts.h"
 #include "util/SafeWrite.h"
+#include "Engine.h"
+#include "device/DeviceTypes.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "htmlui/VideoImporter.h"
 #include "texture/TextureCookQueue.h"
@@ -532,7 +534,16 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (gameNode["play_as_release"]) gameViewSettings.playAsRelease = gameNode["play_as_release"].as<bool>();
                 if (gameNode["atmosphere_quality"]) gameViewSettings.atmosphereQuality = std::clamp(gameNode["atmosphere_quality"].as<int>(), -1, 3);
                 if (gameNode["device_tier"]) gameViewSettings.deviceTier = std::clamp(gameNode["device_tier"].as<int>(), -1, 3);
-                if (gameNode["device_platform"]) gameViewSettings.devicePlatform = std::clamp(gameNode["device_platform"].as<int>(), -1, 2);
+                if (gameNode["simulated_platform"]) {
+                    jasperengine::Platform platform;
+                    if (DeviceNames::platformFromName(gameNode["simulated_platform"].as<std::string>().c_str(), platform)) gameViewSettings.devicePlatform = (int)platform;
+                } else if (gameNode["device_platform"]) {
+                    // before the platforms were told apart: 0 Desktop, 1 Mobile, 2 Web
+                    const int family = gameNode["device_platform"].as<int>();
+                    if (family == 0) gameViewSettings.devicePlatform = (int)Engine::getPlatform();
+                    else if (family == 1) gameViewSettings.devicePlatform = (int)jasperengine::Platform::Android;
+                    else if (family == 2) gameViewSettings.devicePlatform = (int)jasperengine::Platform::Web;
+                }
                 if (gameNode["device"]) gameViewSettings.device = gameNode["device"].as<std::string>();
                 if (gameNode["orientation"]) gameViewSettings.orientation = gameNode["orientation"].as<int>();
                 if (gameNode["language"]) gameViewSettings.language = gameNode["language"].as<std::string>();
@@ -892,7 +903,7 @@ bool AppSettings::saveSettings() {
         if (gameViewSettings.playAsRelease) gameNode["play_as_release"] = true;
         gameNode["atmosphere_quality"] = gameViewSettings.atmosphereQuality;
         if (gameViewSettings.deviceTier >= 0) gameNode["device_tier"] = gameViewSettings.deviceTier;
-        if (gameViewSettings.devicePlatform >= 0) gameNode["device_platform"] = gameViewSettings.devicePlatform;
+        if (gameViewSettings.devicePlatform >= 0) gameNode["simulated_platform"] = DeviceNames::platform((jasperengine::Platform)gameViewSettings.devicePlatform);
         if (!gameViewSettings.device.empty()) gameNode["device"] = gameViewSettings.device;
         if (gameViewSettings.orientation != GameViewSettings{}.orientation) gameNode["orientation"] = gameViewSettings.orientation;
         if (!gameViewSettings.language.empty()) gameNode["language"] = gameViewSettings.language;
