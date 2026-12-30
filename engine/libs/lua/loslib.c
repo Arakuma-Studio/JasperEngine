@@ -30,15 +30,10 @@
 */
 #if !defined(LUA_STRFTIMEOPTIONS)	/* { */
 
-#if defined(LUA_USE_WINDOWS)
-#define LUA_STRFTIMEOPTIONS  "aAbBcdHIjmMpSUwWxXyYzZ%" \
-    "||" "#c#x#d#H#I#j#m#M#S#U#w#W#y#Y"  /* two-char options */
-#elif defined(LUA_USE_C89)  /* ANSI C 89 (only 1-char options) */
-#define LUA_STRFTIMEOPTIONS  "aAbBcdHIjmMpSUwWxXyYZ%"
-#else  /* C99 specification */
+/* JasperEngine (PATCHES.md 7): one list on every system, C99's and Windows' '#' */
 #define LUA_STRFTIMEOPTIONS  "aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%" \
-    "||" "EcECExEXEyEY" "OdOeOHOIOmOMOSOuOUOVOwOWOy"  /* two-char options */
-#endif
+    "||" "EcECExEXEyEY" "OdOeOHOIOmOMOSOuOUOVOwOWOy" \
+    "#c#x#d#H#I#j#m#M#S#U#w#W#y#Y"  /* two-char options */
 
 #endif					/* } */
 /* }================================================================== */
@@ -185,10 +180,57 @@ static int os_getenv (lua_State *L) {
 }
 
 
+/* JasperEngine (PATCHES.md 6): real time on every system, not clock() { */
+#if defined(_WIN32)
+
+#include <windows.h>
+
+static INIT_ONCE clockonce = INIT_ONCE_STATIC_INIT;
+static LARGE_INTEGER clockstart;
+
+static BOOL CALLBACK startclock (PINIT_ONCE once, PVOID param, PVOID *ctx) {
+  (void)once; (void)param; (void)ctx;
+  return QueryPerformanceCounter(&clockstart);
+}
+
+#define l_startclock()	InitOnceExecuteOnce(&clockonce, startclock, NULL, NULL)
+
+static lua_Number l_realclock (void) {
+  LARGE_INTEGER now, frequency;
+  QueryPerformanceFrequency(&frequency);
+  QueryPerformanceCounter(&now);
+  return (lua_Number)(now.QuadPart - clockstart.QuadPart) /
+         (lua_Number)frequency.QuadPart;
+}
+
+#else
+
+#include <pthread.h>
+
+static pthread_once_t clockonce = PTHREAD_ONCE_INIT;
+static struct timespec clockstart;
+
+static void startclock (void) {
+  clock_gettime(CLOCK_MONOTONIC, &clockstart);
+}
+
+#define l_startclock()	pthread_once(&clockonce, startclock)
+
+static lua_Number l_realclock (void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (lua_Number)(now.tv_sec - clockstart.tv_sec) +
+         (lua_Number)(now.tv_nsec - clockstart.tv_nsec) / (lua_Number)1e9;
+}
+
+#endif
+
+
 static int os_clock (lua_State *L) {
-  lua_pushnumber(L, ((lua_Number)clock())/(lua_Number)CLOCKS_PER_SEC);
+  lua_pushnumber(L, l_realclock());
   return 1;
 }
+/* } */
 
 
 /*
@@ -301,6 +343,29 @@ static time_t l_checktime (lua_State *L, int arg) {
 #define SIZETIMEFMT	250
 
 
+/* JasperEngine (PATCHES.md 7): Windows' '#' options where strftime has none */
+static size_t l_strftime (char *buff, size_t size, const char *cc,
+                          const struct tm *stm) {
+#if !defined(_WIN32)
+  if (cc[1] == '#') {
+    char plain[3];
+    size_t len, zeros = 0;
+    if (cc[2] == 'c')
+      return strftime(buff, size, "%A, %B %d, %Y %H:%M:%S", stm);
+    if (cc[2] == 'x')
+      return strftime(buff, size, "%A, %B %d, %Y", stm);
+    plain[0] = '%'; plain[1] = cc[2]; plain[2] = '\0';
+    len = strftime(buff, size, plain, stm);
+    while (zeros + 1 < len && buff[zeros] == '0')
+      zeros++;  /* the number without its leading zeros */
+    memmove(buff, buff + zeros, len - zeros);
+    return len - zeros;
+  }
+#endif
+  return strftime(buff, size, cc, stm);
+}
+
+
 static int os_date (lua_State *L) {
   size_t slen;
   const char *s = luaL_optlstring(L, 1, "%c", &slen);
@@ -333,7 +398,7 @@ static int os_date (lua_State *L) {
         char *buff = luaL_prepbuffsize(&b, SIZETIMEFMT);
         s++;  /* skip '%' */
         s = checkoption(L, s, se - s, cc + 1);  /* copy specifier to 'cc' */
-        reslen = strftime(buff, SIZETIMEFMT, cc, stm);
+        reslen = l_strftime(buff, SIZETIMEFMT, cc, stm);
         luaL_addsize(&b, reslen);
       }
     }
@@ -424,6 +489,7 @@ static const luaL_Reg syslib[] = {
 
 
 LUAMOD_API int luaopen_os (lua_State *L) {
+  l_startclock();  /* JasperEngine (PATCHES.md 6) */
   luaL_newlib(L, syslib);
   return 1;
 }

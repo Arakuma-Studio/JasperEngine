@@ -829,9 +829,11 @@ async def test_short_right_click_still_opens_a_menu(ed: Editor):
     await ed.call("edit_tilemap", scene=sid, entity=L["Ground"], ops=[{"op": "set", "cells": [[8, 11, 1]]}])
     await tool(ed, "Paint")
     steps = len(await l_undo_names(ed))
-    await ui(ed).move(await lcell(ed, 8, 11))
+    cell = await lcell(ed, 8, 11)
+    await ui(ed).move(cell)
     opened = []
     for _ in range(3):
+        await ui(ed).uncovered(cell)
         # press and release in one go: a click, as quick as a person's
         ui(ed).xdo("click", "3")
         await ui_input.frames(ed, 6)

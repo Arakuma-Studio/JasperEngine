@@ -60,7 +60,8 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   locked, and the message says so.
   On a network share without file locks the editor warns once and opens the project unlocked.
 - **Editor settings are shared safely.** Two editors saving the global `settings.yaml` merge
-  their changes (each writes only the settings it changed; recent projects are merged). A
+  their changes (each writes only the settings it changed; recent projects are merged: one
+  added in either editor is listed, one removed in either is not). A
   settings file that cannot be read is set aside as `settings.yaml.corrupt-<date>` instead of
   being overwritten.
 - **Interrupted saves are kept.** When a project opens, temporary files left by a session that

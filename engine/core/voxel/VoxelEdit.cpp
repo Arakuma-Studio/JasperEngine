@@ -36,6 +36,10 @@ namespace {
     bool finite(const Vec3d& v) { return finite(v.x) && finite(v.y) && finite(v.z); }
     bool finite(const Quatd& q) { return finite(q.w) && finite(q.x) && finite(q.y) && finite(q.z); }
 
+    constexpr double BLOCK_MIDDLE = (BLOCK_SIZE - 1) * 0.5;
+    // half a block's diagonal, 12.99 voxels, and room for rounding
+    constexpr double BLOCK_REACH = 13.1;
+
     // The shape's distance in voxels at a position in voxels
     class ShapeField {
     public:
@@ -79,6 +83,21 @@ namespace {
                     return fieldDistance(p);
             }
             return outsideDistance;
+        }
+
+        // The distances of a whole block lie within its centre's -/+ BLOCK_REACH: these fields change by at most
+        // one voxel a voxel. False where that does not hold: a sampled field, a rotation that is not a unit one
+        bool blockDistance(int ox, int oy, int oz, double& low, double& high) const {
+            if (shape.kind == ShapeKind::Mesh || shape.kind == ShapeKind::Stamp) return false;
+            if (shape.kind == ShapeKind::Box) {
+                const Quatd& q = shape.rotation;
+                const double norm = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
+                if (std::fabs(norm - 1.0) > 1e-4) return false;
+            }
+            const double middle = distance(ox + BLOCK_MIDDLE, oy + BLOCK_MIDDLE, oz + BLOCK_MIDDLE);
+            low = middle - BLOCK_REACH;
+            high = middle + BLOCK_REACH;
+            return true;
         }
 
         // The width a falloff of 1 reaches inward (R26)
@@ -270,10 +289,15 @@ namespace {
         }
         void offer(int x, int y, int z) {
             if (wanted <= 0) return;
-            if (cells.empty()) cells.resize(static_cast<size_t>(side * side * side));
-            const int cx = cellOf(x, bounds.min.x, bounds.max.x);
-            const int cy = cellOf(y, bounds.min.y, bounds.max.y);
-            const int cz = cellOf(z, bounds.min.z, bounds.max.z);
+            if (cells.empty()) {
+                cells.resize(static_cast<size_t>(side * side * side));
+                fillCells(columns[0], bounds.min.x, bounds.max.x);
+                fillCells(columns[1], bounds.min.y, bounds.max.y);
+                fillCells(columns[2], bounds.min.z, bounds.max.z);
+            }
+            const int cx = columnOf(columns[0], x, bounds.min.x, bounds.max.x);
+            const int cy = columnOf(columns[1], y, bounds.min.y, bounds.max.y);
+            const int cz = columnOf(columns[2], z, bounds.min.z, bounds.max.z);
             Cell& cell = cells[static_cast<size_t>(cx + side * (cy + side * cz))];
             const uint32_t score = mixPosition(hashSeed, x, y, z);
             if (!cell.used || score < cell.score || (score == cell.score && (z < cell.position.z || y < cell.position.y || x < cell.position.x))) {
@@ -300,11 +324,19 @@ namespace {
             int cell = static_cast<int>((static_cast<int64_t>(value - low) * side) / span);
             return cell < 0 ? 0 : (cell >= side ? side - 1 : cell);
         }
+        // cellOf of every position inside the box: a big dig offers a million samples
+        void fillCells(std::vector<int>& column, int low, int high) const {
+            for (int value = low; value <= high; value++) column.push_back(cellOf(value, low, high));
+        }
+        int columnOf(const std::vector<int>& column, int value, int low, int high) const {
+            return value >= low && value <= high ? column[static_cast<size_t>(value - low)] : cellOf(value, low, high);
+        }
         int wanted = 0;
         int side = 1;
         uint64_t hashSeed = 0;
         IntBox bounds;
         std::vector<Cell> cells;
+        std::vector<int> columns[3];
     };
 
     // The call's writes, committed together or not at all. std::map allocates nothing until written.
@@ -328,14 +360,6 @@ namespace {
             }
             return cursor.sdfAt(sampleIndex(x & 15, y & 15, z & 15));
         }
-        uint16_t materialAtLevel0(int x, int y, int z) {
-            const BlockKey key{0, x >> BLOCK_SHIFT, y >> BLOCK_SHIFT, z >> BLOCK_SHIFT};
-            if (key != cursorKey) {
-                cursorKey = key;
-                cursor = read(key);
-            }
-            return cursor.materialAt(sampleIndex(x & 15, y & 15, z & 15));
-        }
         void forgetCursor() {
             cursorKey = BlockKey{-1, 0, 0, 0};
             cursor = BlockContent();
@@ -349,6 +373,18 @@ namespace {
         BlockContent cursor;
     };
 
+    // sum += value, `times` times, to the last bit
+    void addTimes(double& sum, double value, int times) {
+        if (static_cast<double>(static_cast<float>(value)) == value) {
+            // 24 significant bits: every partial sum of an edit is exact, and so is the product
+            sum += value * times;
+            return;
+        }
+        for (int i = 0; i < times; i++) sum += value;
+    }
+
+    int dominantSlot(uint16_t material) { return materialWeightB(material) > 127 ? materialSlotB(material) : materialSlotA(material); }
+
     void noteRemovedOrAdded(const Store& store, EditResult& result, DebrisLattice& debris, int x, int y, int z, int16_t before, int16_t after, uint16_t material) {
         if ((before < 0) == (after < 0)) return;
         const double voxelSize = store.desc().voxelSize;
@@ -356,11 +392,80 @@ namespace {
         result.surfaceVoxelsChanged++;
         if (before < 0) {
             result.removedVolume += cubic;
-            const int dominant = materialWeightB(material) > 127 ? materialSlotB(material) : materialSlotA(material);
-            result.removedByMaterial[static_cast<size_t>(dominant)] += cubic;
+            result.removedByMaterial[static_cast<size_t>(dominantSlot(material))] += cubic;
             debris.offer(x, y, z);
         } else {
             result.addedVolume += cubic;
+        }
+    }
+
+    // What dig, add and paint make of one sample at distance s of the shape
+    struct PointwiseKernel {
+        const EditOp& op;
+        double k;            // the blend, in voxels
+        double width;        // the falloff, in voxels
+        bool writesMaterial;
+
+        void apply(double s, int16_t beforeSdf, uint16_t beforeMaterial, int16_t& afterSdf, uint16_t& afterMaterial) const {
+            afterSdf = beforeSdf;
+            afterMaterial = beforeMaterial;
+            switch (op.kind) {
+                case EditKind::Dig:
+                    afterSdf = encodeSdf(-smoothMin(-decodeSdf(beforeSdf), s, k));
+                    break;
+                case EditKind::Add:
+                    afterSdf = encodeSdf(smoothMin(decodeSdf(beforeSdf), s, k));
+                    if (writesMaterial && afterSdf != beforeSdf) afterMaterial = paintedSample(beforeMaterial, op.material, op.weight, 1.0);
+                    break;
+                case EditKind::Paint:
+                    if (s <= 0.0) afterMaterial = paintedSample(beforeMaterial, op.material, op.weight, falloffFactor(-s, width));
+                    break;
+                case EditKind::Smooth:
+                    break;
+            }
+        }
+        // from this distance on, no sample changes
+        double farDistance() const { return op.kind == EditKind::Paint ? 0.0 : SDF_BAND_VOXELS + k; }
+        // down from this one, a sample's result no longer depends on the distance
+        double deepDistance() const { return op.kind == EditKind::Paint ? -width : -(SDF_BAND_VOXELS + k); }
+    };
+
+    // -32768 is no distance encodeSdf makes, but a file can hold it, and an op writes it back as -32767
+    bool holdsRawMinimum(const BlockContent& content) {
+        if (content.sdfIsUniform()) return content.sdfValueIfUniform() < -SDF_MAX;
+        const int16_t* sdf = content.data->sdf();
+        int16_t lowest = 0;
+        for (int i = 0; i < BLOCK_SAMPLES; i++) lowest = std::min(lowest, sdf[i]);
+        return lowest < -SDF_MAX;
+    }
+
+    // A uniform block deep inside the shape: its 4096 samples all make the same step
+    void applyWholeBlock(Transaction& transaction, const BlockKey& key, const BlockContent& old, int16_t afterSdf, uint16_t afterMaterial, EditResult& result, DebrisLattice& debris) {
+        const int16_t beforeSdf = old.sdfUniform;
+        const uint16_t beforeMaterial = old.materialUniform;
+        if (afterSdf == beforeSdf && afterMaterial == beforeMaterial) return;
+        const int ox = key.x << BLOCK_SHIFT, oy = key.y << BLOCK_SHIFT, oz = key.z << BLOCK_SHIFT;
+        BlockContent content;
+        content.sdfUniform = afterSdf;
+        content.materialUniform = afterMaterial;
+        transaction.write(key, std::move(content));
+        result.voxelsChanged += BLOCK_SAMPLES;
+        result.changedVoxels.include(Int3{ox, oy, oz});
+        result.changedVoxels.include(Int3{ox + BLOCK_SIZE - 1, oy + BLOCK_SIZE - 1, oz + BLOCK_SIZE - 1});
+        if ((beforeSdf < 0) == (afterSdf < 0)) return;
+        const double voxelSize = transaction.store.desc().voxelSize;
+        const double cubic = voxelSize * voxelSize * voxelSize;
+        result.surfaceVoxelsChanged += BLOCK_SAMPLES;
+        if (beforeSdf >= 0) {
+            addTimes(result.addedVolume, cubic, BLOCK_SAMPLES);
+            return;
+        }
+        addTimes(result.removedVolume, cubic, BLOCK_SAMPLES);
+        addTimes(result.removedByMaterial[static_cast<size_t>(dominantSlot(beforeMaterial))], cubic, BLOCK_SAMPLES);
+        for (int z = oz; z < oz + BLOCK_SIZE; z++) {
+            for (int y = oy; y < oy + BLOCK_SIZE; y++) {
+                for (int x = ox; x < ox + BLOCK_SIZE; x++) debris.offer(x, y, z);
+            }
         }
     }
 
@@ -371,11 +476,18 @@ namespace {
         const double k = op.blend / voxelSize;
         const bool writesMaterial = op.material >= 0;
         const double width = op.falloff * field.characteristicRadius();
+        const PointwiseKernel kernel{op, k, width, writesMaterial};
         for (int bz = box.min.z >> BLOCK_SHIFT; bz <= (box.max.z >> BLOCK_SHIFT); bz++) {
             for (int by = box.min.y >> BLOCK_SHIFT; by <= (box.max.y >> BLOCK_SHIFT); by++) {
                 for (int bx = box.min.x >> BLOCK_SHIFT; bx <= (box.max.x >> BLOCK_SHIFT); bx++) {
                     const BlockKey key{0, bx, by, bz};
+                    double nearest = 0.0, deepest = 0.0;
+                    const bool bounded = field.blockDistance(bx << BLOCK_SHIFT, by << BLOCK_SHIFT, bz << BLOCK_SHIFT, nearest, deepest);
+                    const bool beyond = bounded && nearest > kernel.farDistance();
+                    if (beyond && op.kind == EditKind::Paint) continue;
                     const BlockContent old = transaction.read(key);
+                    if (beyond && !holdsRawMinimum(old)) continue;
+                    const bool deep = bounded && deepest < kernel.deepDistance();
                     // R30: nothing to do in a block already all of what the op makes
                     if (old.sdfIsUniform()) {
                         const int16_t value = old.sdfValueIfUniform();
@@ -390,30 +502,25 @@ namespace {
                     const int z0 = std::max(box.min.z, oz) - oz, z1 = std::min(box.max.z, oz + BLOCK_SIZE - 1) - oz;
                     const int y0 = std::max(box.min.y, oy) - oy, y1 = std::min(box.max.y, oy + BLOCK_SIZE - 1) - oy;
                     const int x0 = std::max(box.min.x, ox) - ox, x1 = std::min(box.max.x, ox + BLOCK_SIZE - 1) - ox;
+                    if (deep && old.isFullyUniform() && insideBox(box, ox, oy, oz) && insideBox(box, ox + BLOCK_SIZE - 1, oy + BLOCK_SIZE - 1, oz + BLOCK_SIZE - 1)
+                        && insideBox(editable, ox, oy, oz) && insideBox(editable, ox + BLOCK_SIZE - 1, oy + BLOCK_SIZE - 1, oz + BLOCK_SIZE - 1)) {
+                        int16_t afterSdf;
+                        uint16_t afterMaterial;
+                        kernel.apply(deepest, old.sdfUniform, old.materialUniform, afterSdf, afterMaterial);
+                        applyWholeBlock(transaction, key, old, afterSdf, afterMaterial, result, debris);
+                        continue;
+                    }
                     for (int z = z0; z <= z1; z++) {
                         for (int y = y0; y <= y1; y++) {
                             for (int x = x0; x <= x1; x++) {
                                 const int index = sampleIndex(x, y, z);
                                 const int px = ox + x, py = oy + y, pz = oz + z;
-                                const double s = field.distance(px, py, pz);
+                                const double s = deep ? deepest : field.distance(px, py, pz);
                                 const int16_t beforeSdf = old.sdfAt(index);
                                 const uint16_t beforeMaterial = old.materialAt(index);
-                                int16_t afterSdf = beforeSdf;
-                                uint16_t afterMaterial = beforeMaterial;
-                                switch (op.kind) {
-                                    case EditKind::Dig:
-                                        afterSdf = encodeSdf(-smoothMin(-decodeSdf(beforeSdf), s, k));
-                                        break;
-                                    case EditKind::Add:
-                                        afterSdf = encodeSdf(smoothMin(decodeSdf(beforeSdf), s, k));
-                                        if (writesMaterial && afterSdf != beforeSdf) afterMaterial = paintedSample(beforeMaterial, op.material, op.weight, 1.0);
-                                        break;
-                                    case EditKind::Paint:
-                                        if (s <= 0.0) afterMaterial = paintedSample(beforeMaterial, op.material, op.weight, falloffFactor(-s, width));
-                                        break;
-                                    case EditKind::Smooth:
-                                        break;
-                                }
+                                int16_t afterSdf;
+                                uint16_t afterMaterial;
+                                kernel.apply(s, beforeSdf, beforeMaterial, afterSdf, afterMaterial);
                                 if (afterSdf == beforeSdf && afterMaterial == beforeMaterial) continue;
                                 if (!insideBox(editable, px, py, pz)) {
                                     result.clampedVoxels++;
@@ -531,6 +638,12 @@ namespace {
         }
     }
 
+    // The first position of a level's grid at or after `low` inside a level 0 block
+    int firstOnGrid(int low, int block, int level) {
+        const int start = std::max(low, block << BLOCK_SHIFT);
+        return ((start + (1 << level) - 1) >> level) << level;
+    }
+
     // R5: every coarser level gets the touched positions by copying, never by averaging
     void propagateLevels(Transaction& transaction, const IntBox& changed) {
         const Store& store = transaction.store;
@@ -553,23 +666,39 @@ namespace {
                         bool changedBlock = false;
                         const int ox = bx << shift, oy = by << shift, oz = bz << shift;
                         const int span = BLOCK_SIZE << level;
-                        for (int z = std::max(first.z, oz); z <= changed.max.z && z < oz + span; z += step) {
-                            for (int y = std::max(first.y, oy); y <= changed.max.y && y < oy + span; y += step) {
-                                for (int x = std::max(first.x, ox); x <= changed.max.x && x < ox + span; x += step) {
-                                    const int index = sampleIndex((x - ox) >> level, (y - oy) >> level, (z - oz) >> level);
-                                    const int16_t valueSdf = transaction.sdfAtLevel0(x, y, z);
-                                    const uint16_t valueMaterial = transaction.materialAtLevel0(x, y, z);
-                                    if (old.sdfAt(index) == valueSdf && old.materialAt(index) == valueMaterial) continue;
-                                    if (!loaded) {
-                                        for (int i = 0; i < BLOCK_SAMPLES; i++) {
-                                            sdf[i] = old.sdfAt(i);
-                                            material[i] = old.materialAt(i);
+                        const Int3 low{std::max(first.x, ox), std::max(first.y, oy), std::max(first.z, oz)};
+                        const Int3 high{std::min(changed.max.x, ox + span - 1), std::min(changed.max.y, oy + span - 1), std::min(changed.max.z, oz + span - 1)};
+                        // by level 0 block, each read once: an untouched one may be made anew by its base on every read
+                        for (int sz = low.z >> BLOCK_SHIFT; sz <= (high.z >> BLOCK_SHIFT); sz++) {
+                            for (int sy = low.y >> BLOCK_SHIFT; sy <= (high.y >> BLOCK_SHIFT); sy++) {
+                                for (int sx = low.x >> BLOCK_SHIFT; sx <= (high.x >> BLOCK_SHIFT); sx++) {
+                                    const Int3 from{firstOnGrid(low.x, sx, level), firstOnGrid(low.y, sy, level), firstOnGrid(low.z, sz, level)};
+                                    const Int3 to{std::min(high.x, (sx << BLOCK_SHIFT) + BLOCK_SIZE - 1), std::min(high.y, (sy << BLOCK_SHIFT) + BLOCK_SIZE - 1),
+                                                  std::min(high.z, (sz << BLOCK_SHIFT) + BLOCK_SIZE - 1)};
+                                    if (from.x > to.x || from.y > to.y || from.z > to.z) continue;
+                                    const BlockContent source = transaction.read(BlockKey{0, sx, sy, sz});
+                                    if (source.isFullyUniform() && old.isFullyUniform() && source.sdfUniform == old.sdfUniform && source.materialUniform == old.materialUniform) continue;
+                                    for (int z = from.z; z <= to.z; z += step) {
+                                        for (int y = from.y; y <= to.y; y += step) {
+                                            for (int x = from.x; x <= to.x; x += step) {
+                                                const int index = sampleIndex((x - ox) >> level, (y - oy) >> level, (z - oz) >> level);
+                                                const int sourceIndex = sampleIndex(x & 15, y & 15, z & 15);
+                                                const int16_t valueSdf = source.sdfAt(sourceIndex);
+                                                const uint16_t valueMaterial = source.materialAt(sourceIndex);
+                                                if (old.sdfAt(index) == valueSdf && old.materialAt(index) == valueMaterial) continue;
+                                                if (!loaded) {
+                                                    for (int i = 0; i < BLOCK_SAMPLES; i++) {
+                                                        sdf[i] = old.sdfAt(i);
+                                                        material[i] = old.materialAt(i);
+                                                    }
+                                                    loaded = true;
+                                                }
+                                                sdf[index] = valueSdf;
+                                                material[index] = valueMaterial;
+                                                changedBlock = true;
+                                            }
                                         }
-                                        loaded = true;
                                     }
-                                    sdf[index] = valueSdf;
-                                    material[index] = valueMaterial;
-                                    changedBlock = true;
                                 }
                             }
                         }
@@ -657,6 +786,7 @@ EditResult jasperengine::voxel::applyEdit(Store& store, std::span<const EditOp> 
         if (error != EditError::None) {
             result.ok = false;
             result.error = error;
+            result.samplesAsked = budgetUsed;
             return result;
         }
     }

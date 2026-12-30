@@ -32,6 +32,8 @@ namespace jasperengine::editor::platform {
         std::string teamId;
         std::string exportMethod = "development";
         bool hideStatusBar = true;
+        bool hideHomeIndicator = true;        // JasperHideHomeIndicator, which the player's ViewController reads
+        bool highRefreshRate = true;          // CADisableMinimumFrameDurationOnPhone: 120 Hz when the game asks for it
         // Player > Resolution and Presentation: the Info.plist's supported orientations
         PresentationSettings presentation;
         std::filesystem::path iconPng;
