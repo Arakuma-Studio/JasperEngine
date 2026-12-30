@@ -1519,7 +1519,7 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
-        add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
+        add(boolField("player.async_loading", "Load scenes, models, textures and sounds in the background, in Play and exported games; off: the game pauses for each load.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
         // ---- threading (Project Settings > Player > Threading)
         {

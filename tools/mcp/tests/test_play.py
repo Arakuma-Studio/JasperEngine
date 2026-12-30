@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import time
+import wave
 
 import harness
 from harness import Editor, skip
@@ -13,6 +14,14 @@ from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Play Contracts"}
 CI = True
+
+
+def write_tone(path):
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(44100)
+        out.writeframes(b"\x00\x10\x00\xf0" * 22050)
 
 
 async def test_console_cursor_and_filters(ed: Editor):
@@ -149,6 +158,27 @@ async def test_wait_game_seconds_time_scale_zero(ed: Editor):
         ed.check_eq(timed["reason"], "game_seconds", "with the time scale back the wait runs its game time")
     finally:
         await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+
+
+async def test_play_loads_as_the_exported_game(ed: Editor):
+    """Play loads assets in the call or in the background as Project Settings > Player > Async Loading
+    says, which a new project has on; the editor's own loads always go in the background."""
+    settings = (await ed.call("get_project_settings", keys=["player.async_loading"]))["settings"]
+    ed.check_eq(settings["player.async_loading"], True, "a new project loads in the background")
+    probe = ("local a = AudioSource(Engine.scene); a:loadSound('%s'); "
+             "return Engine.asyncLoading, a.loadState == AudioLoadState.Loaded")
+    for on in (False, True):
+        # a file each: the second Play finds the first one's sound loaded
+        write_tone(ed.project / f"assets/tone-{on}.wav")
+        await ed.call("set_project_settings", values={"player.async_loading": on})
+        await ed.call("play", action="start", auto_pause=True, fixed_fps=60)
+        try:
+            loaded = (await ed.call("eval_lua", code=probe % f"tone-{on}.wav"))["values"]
+            ed.check_eq(loaded, [on, not on], f"Async Loading {on}: [Engine.asyncLoading, loaded in the call]")
+        finally:
+            await ed.call("play", action="stop", auto_pause=False, fixed_fps=0)
+        edit = await ed.call("eval_lua", code="return Engine.asyncLoading", allow_edit_mode=True)
+        ed.check_eq(edit["values"], [True], "editing loads in the background")
 
 
 async def test_stop_restores_scene(ed: Editor):

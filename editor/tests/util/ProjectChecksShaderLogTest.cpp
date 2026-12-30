@@ -14,6 +14,7 @@
 #include "AppSettings.h"
 #include "Engine.h"
 #include "Project.h"
+#include "io/StrippedAssets.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderManifest.h"
@@ -32,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace ProjectChecksShaderLogTest_cpp {
@@ -66,6 +68,29 @@ TEST(ProjectChecksShaderLog, CustomShaderWithoutProjectNamesTheFix){
         EXPECT_NE(what.find("open the project"), std::string::npos) << what;
         EXPECT_NE(what.find("check_shader"), std::string::npos) << what;
     }
+}
+
+// Play with the project's Async Loading off loads assets in the call, but compiles no shader there: the
+// exported game has them compiled
+TEST(ProjectChecksShaderLog, PlayCompilesShadersInTheBackground){
+    const bool wasAsync = Engine::isAsyncLoading();
+    const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader("shaders/InPlay"));
+    ShaderBuilder builder;
+    Engine::setAsyncLoading(false);
+    Engine::setAsyncLoadingOutsideGame(true);
+    {
+        const StrippedAssets::GameScope game;
+        EXPECT_EQ(builder.buildShader(key, nullptr).state, ResourceLoadState::Loading);
+        // (no project to read it from: it ends failed, on its worker)
+        ResourceLoadState state = ResourceLoadState::Loading;
+        while (state == ResourceLoadState::Loading) {
+            std::this_thread::yield();
+            state = builder.buildShader(key, nullptr).state;
+        }
+        EXPECT_EQ(state, ResourceLoadState::Failed);
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
+    Engine::setAsyncLoading(wasAsync);
 }
 
 // ---- forks of the library shaders on a headless project

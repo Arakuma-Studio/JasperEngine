@@ -37,7 +37,7 @@
 
 using namespace jasperengine;
 
-std::unordered_map<std::string, TextureDataPool::PendingTexture> TextureDataPool::pendingBuilds;
+TextureDataPool::PendingBuilds TextureDataPool::pendingBuilds;
 std::unordered_map<std::string, TextureDataPool::PendingTexture> TextureDataPool::backgroundBuilds;
 std::vector<std::shared_ptr<TextureDataPool::BasisJob>> TextureDataPool::basisJobs;
 std::unordered_map<std::string, std::function<TextureData()>> TextureDataPool::generators;
@@ -891,6 +891,11 @@ TextureLoadResult TextureDataPool::loadFromFile(const std::string& id, const std
             shared = shareDecoded(loadTextureInternal(id, paths, numFaces, fixAlphaBorder, false, cooked));
             setEntry(id, shared);
             noteResident(id, *shared, !cooked.empty());
+            {
+                // a load of it that began in the background, before async loading was turned off
+                std::lock_guard<std::mutex> lock(cacheMutex);
+                if (auto pending = pendingBuilds.find(id); pending != pendingBuilds.end()) stopPending(pending);
+            }
 
             result.state = ResourceLoadState::Finished;
             result.data = shared;
@@ -1930,6 +1935,23 @@ void TextureDataPool::markSceneSwitch() {
     requestEpoch++;
 }
 
+TextureDataPool::PendingBuilds::iterator TextureDataPool::stopPending(PendingBuilds::iterator it) {
+    PendingTexture& pending = it->second;
+    if (pending.generated){
+        // one job, nothing it depends on
+        if (pending.task.cancel())
+            return pendingBuilds.erase(it);
+    }else{
+        // the queued reads go (their decodes with them); a decode running ends, and the job
+        // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
+        pending.cancel.cancel();
+        if (pending.buildId != 0)
+            ResourceProgress::failBuild(pending.buildId);
+    }
+    stoppedBuilds.emplace_back(it->first, std::move(pending));
+    return pendingBuilds.erase(it);
+}
+
 size_t TextureDataPool::cancelUnaskedLoads() {
     std::lock_guard<std::mutex> lock(cacheMutex);
     // never waits: a queued load never runs; a running one ends on its worker and update() lets its
@@ -1942,21 +1964,7 @@ size_t TextureDataPool::cancelUnaskedLoads() {
             continue;
         }
         stopped++;
-        if (pending.generated){
-            // one job, nothing it depends on
-            if (pending.task.cancel()){
-                it = pendingBuilds.erase(it);
-                continue;
-            }
-        }else{
-            // the queued reads go (their decodes with them); a decode running ends, and the job
-            // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
-            pending.cancel.cancel();
-            if (pending.buildId != 0)
-                ResourceProgress::failBuild(pending.buildId);
-        }
-        stoppedBuilds.emplace_back(it->first, std::move(pending));
-        it = pendingBuilds.erase(it);
+        it = stopPending(it);
     }
     // a first load's main-thread transcode nobody waits for any more (a replacing one belongs to the
     // shown texture of its pool entry)

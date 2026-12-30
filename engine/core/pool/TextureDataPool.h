@@ -132,7 +132,8 @@ namespace jasperengine{
         static void setEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data);
         static std::atomic<uint32_t> replaceEpoch;
 
-        static std::unordered_map<std::string, PendingTexture> pendingBuilds;
+        using PendingBuilds = std::unordered_map<std::string, PendingTexture>;
+        static PendingBuilds pendingBuilds;
         // loads that finish in update(): the rest of a progressive load, budget and quality
         // reloads (their result replaces the entry, never shown half-loaded)
         static std::unordered_map<std::string, PendingTexture> backgroundBuilds;
@@ -144,6 +145,9 @@ namespace jasperengine{
         static uint64_t requestEpoch;
         // the first loads cancelUnaskedLoads stopped that still run on a worker (update() drops them)
         static std::vector<std::pair<std::string, PendingTexture>> stoppedBuilds;
+        // a first load nobody will take: out of the pending ones without waiting for it (cacheMutex
+        // held); the next one
+        static PendingBuilds::iterator stopPending(PendingBuilds::iterator it);
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);
 

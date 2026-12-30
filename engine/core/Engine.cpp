@@ -123,6 +123,7 @@
 #include "media/MediaCache.h"
 #include "thread/MainThreadQueue.h"
 #include "io/AssetIOService.h"
+#include "io/StrippedAssets.h"
 #include "jobs/JobSystem.h"
 #include "memory/Arena.h"
 #include "model/ModelCpuData.h"
@@ -352,6 +353,7 @@ FramePacing Engine::framePacing;
 int Engine::lastOrientation = 0;
 double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
+std::atomic<bool> Engine::asyncLoadingOutsideGame = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
 bool Engine::playAsRelease = false;
@@ -1760,7 +1762,15 @@ void Engine::setAsyncLoading(bool enable){
 }
 
 bool Engine::isAsyncLoading(){
-    return asyncLoading;
+    return asyncLoading || (asyncLoadingOutsideGame && !StrippedAssets::inGameScope());
+}
+
+void Engine::setAsyncLoadingOutsideGame(bool enable){
+    asyncLoadingOutsideGame = enable;
+}
+
+bool Engine::isAsyncLoadingOutsideGame(){
+    return asyncLoadingOutsideGame;
 }
 
 namespace {
