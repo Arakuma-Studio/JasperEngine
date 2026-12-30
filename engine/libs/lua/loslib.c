@@ -30,15 +30,10 @@
 */
 #if !defined(LUA_STRFTIMEOPTIONS)	/* { */
 
-#if defined(LUA_USE_WINDOWS)
-#define LUA_STRFTIMEOPTIONS  "aAbBcdHIjmMpSUwWxXyYzZ%" \
-    "||" "#c#x#d#H#I#j#m#M#S#U#w#W#y#Y"  /* two-char options */
-#elif defined(LUA_USE_C89)  /* ANSI C 89 (only 1-char options) */
-#define LUA_STRFTIMEOPTIONS  "aAbBcdHIjmMpSUwWxXyYZ%"
-#else  /* C99 specification */
+/* JasperEngine (PATCHES.md 7): one list on every system, C99's and Windows' '#' */
 #define LUA_STRFTIMEOPTIONS  "aAbBcCdDeFgGhHIjmMnprRStTuUVwWxXyYzZ%" \
-    "||" "EcECExEXEyEY" "OdOeOHOIOmOMOSOuOUOVOwOWOy"  /* two-char options */
-#endif
+    "||" "EcECExEXEyEY" "OdOeOHOIOmOMOSOuOUOVOwOWOy" \
+    "#c#x#d#H#I#j#m#M#S#U#w#W#y#Y"  /* two-char options */
 
 #endif					/* } */
 /* }================================================================== */
@@ -348,6 +343,29 @@ static time_t l_checktime (lua_State *L, int arg) {
 #define SIZETIMEFMT	250
 
 
+/* JasperEngine (PATCHES.md 7): Windows' '#' options where strftime has none */
+static size_t l_strftime (char *buff, size_t size, const char *cc,
+                          const struct tm *stm) {
+#if !defined(_WIN32)
+  if (cc[1] == '#') {
+    char plain[3];
+    size_t len, zeros = 0;
+    if (cc[2] == 'c')
+      return strftime(buff, size, "%A, %B %d, %Y %H:%M:%S", stm);
+    if (cc[2] == 'x')
+      return strftime(buff, size, "%A, %B %d, %Y", stm);
+    plain[0] = '%'; plain[1] = cc[2]; plain[2] = '\0';
+    len = strftime(buff, size, plain, stm);
+    while (zeros + 1 < len && buff[zeros] == '0')
+      zeros++;  /* the number without its leading zeros */
+    memmove(buff, buff + zeros, len - zeros);
+    return len - zeros;
+  }
+#endif
+  return strftime(buff, size, cc, stm);
+}
+
+
 static int os_date (lua_State *L) {
   size_t slen;
   const char *s = luaL_optlstring(L, 1, "%c", &slen);
@@ -380,7 +398,7 @@ static int os_date (lua_State *L) {
         char *buff = luaL_prepbuffsize(&b, SIZETIMEFMT);
         s++;  /* skip '%' */
         s = checkoption(L, s, se - s, cc + 1);  /* copy specifier to 'cc' */
-        reslen = strftime(buff, SIZETIMEFMT, cc, stm);
+        reslen = l_strftime(buff, SIZETIMEFMT, cc, stm);
         luaL_addsize(&b, reslen);
       }
     }
