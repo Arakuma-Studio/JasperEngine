@@ -129,6 +129,7 @@
 #include "render/SSAOFrameStats.h"
 #include "render/SSAOViews.h"
 #include "render/SystemRender.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "window/profiler/FrameDebuggerWindow.h"
 #include "util/EntityClipboard.h"
@@ -5712,7 +5713,7 @@ void editor::InspectorWindow::drawTerrainQualitySection(ComponentType cpType, Sc
     RowSettings qualitySettings;
     qualitySettings.enumEntries = enumEntries(reflect::enums::kTerrainQualitySetting);
     static std::string autoLabel;
-    autoLabel = std::string("Auto (Project: ") + terraincore::terrainQualityName(terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Engine::getPlatform()))) + ")";
+    autoLabel = std::string("Auto (Project: ") + terraincore::terrainQualityName(terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Device::getQualityPlatform()))) + ")";
     if (!qualitySettings.enumEntries->empty()){
         qualitySettings.enumEntries->front().name = autoLabel.c_str();
     }

@@ -40,7 +40,7 @@ LightingTier LightingTiers::getTier(){
     // editor); DeviceTier and LightingTier share their order
     if (Device::isTierApplied())
         return static_cast<LightingTier>(std::clamp(static_cast<int>(Device::getTier()), 0, 3));
-    return defaultTier(static_cast<int>(Engine::getPlatform()));
+    return defaultTier(static_cast<int>(Device::getQualityPlatform()));
 }
 
 void LightingTiers::setTier(LightingTier tier){

@@ -646,6 +646,9 @@ namespace SoLoud
 	// next frame written is number aFramesWritten; both times on one clock. 0 for a senseless one
 	double miniaudio_timestamp_latency(long long aFramesWritten, long long aFramePosition, long long aPresentedNs,
 	                                   long long aNowNs, unsigned int aSamplerate);
+	// closes it and opens another in its place, stopped, that the same Soloud mixes for at the same rate
+	// and channels; 1 when it is open. An open capture device is reported lost (it died with the first)
+	int miniaudio_playback_reopen();
 };
 
 #endif

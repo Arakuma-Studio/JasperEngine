@@ -3439,6 +3439,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
         if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
+        // a key of the root: an editor from before it keeps what it does not know there, not what is inside
+        // `application`, and without it the project would ship as an older one's app
+        if (application.identifierOnApple) root["appleUsesPlayerIdentifier"] = true;
     }
 
     // The platform nodes below only carry overrides; an omitted key inherits
@@ -4706,6 +4709,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
     }
 
+    if (node["appleUsesPlayerIdentifier"].IsDefined())
+        project->settings().getApplicationSettings().identifierOnApple = YamlNumbers::as<bool>(node["appleUsesPlayerIdentifier"]);
     if (node["application"] && node["application"].IsMap()) {
         const YAML::Node& applicationNode = node["application"];
         ApplicationSettings& application = project->settings().getApplicationSettings();

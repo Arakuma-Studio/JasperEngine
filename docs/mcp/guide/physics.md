@@ -257,7 +257,8 @@ Max Body Pairs, Max Contact Constraints (8192 each, about 3.6 MB per world; `set
 console names the setting (once per scene); scenes made after a change use it.
 
 The project settings `physics.enabled` (3D, Jolt) and `physics2d.enabled` (2D, Box2D) switch a
-backend off for exports: its bodies and joints are left out of the build. C++ code that must
+backend off in Compile and source builds, which leave its bodies and joints out and warn
+`W-MODULE-SWITCHED-OFF`; Play and Prebuilt builds still simulate them. C++ code that must
 build either way guards on `JASPERENGINE_PHYSICS_3D` / `JASPERENGINE_PHYSICS_2D`.
 
 ## World settings

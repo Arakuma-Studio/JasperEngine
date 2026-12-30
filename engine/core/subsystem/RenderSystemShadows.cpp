@@ -13,6 +13,7 @@
 #include "component/TerrainComponent.h"
 #include "RenderSystemShared.h"
 #include "render/SystemRender.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "Scene.h"
 #include "Engine.h"
@@ -113,7 +114,7 @@ void RenderSystem::updateShadowTier(){
         case ShadowQuality::ULTRA: shadowTier = ShadowTier::ULTRA; break;
         case ShadowQuality::NONE:
         case ShadowQuality::AUTO:
-            shadowTier = ShadowTiers::getPlatformTier(static_cast<int>(Engine::getPlatform()));
+            shadowTier = ShadowTiers::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
             break;
     }
     // the device tier's cap (and a Critical thermal step's, the tier below's)

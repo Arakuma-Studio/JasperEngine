@@ -46,6 +46,7 @@ namespace jasperengine {
             int fd = -1;
             std::string name;
             std::string guid;
+            unsigned int vendor = 0;
             std::array<unsigned char, ABS_CNT> axisMap{};
             // js_event.number is a device index, not an input code; the kernel
             // reports the code each index stands for.

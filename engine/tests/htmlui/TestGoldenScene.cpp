@@ -9,7 +9,9 @@
 
 #include "TestGoldenCommon.h"
 
+#include "Engine.h"
 #include "HtmlUI.h"
+#include "device/Device.h"
 #include "HtmlUIContext.h"
 #include "RmlRenderer.h"
 #include "Input.h"
@@ -591,6 +593,15 @@ TEST(HtmlUIContext, AutoSampleCountPerPlatform){
     const int initial = UIDocumentSystem::getPreferredSampleCount();
     UIDocumentSystem::setPreferredSampleCount(0);
     EXPECT_EQ(context.getRequestedSampleCount(), HtmlUIContext::autoSampleCount(Engine::getPlatform()));
+    // the Game view simulating a platform takes that platform's
+    DeviceSimulation simulation;
+    simulation.platform = Platform::Android;
+    Device::setSimulation(simulation);
+    EXPECT_EQ(context.getRequestedSampleCount(), 1);
+    simulation.platform = Platform::Windows;
+    Device::setSimulation(simulation);
+    EXPECT_EQ(context.getRequestedSampleCount(), 4);
+    Device::resetSession();
     context.setSampleCountOverride(2);
     EXPECT_EQ(context.getRequestedSampleCount(), 2);
     context.setSampleCountOverride(3);

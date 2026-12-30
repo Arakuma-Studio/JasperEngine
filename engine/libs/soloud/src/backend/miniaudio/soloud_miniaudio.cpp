@@ -61,6 +61,7 @@ namespace SoLoud
     int miniaudio_playback_stopped() { return 0; }
     int miniaudio_playback_start() { return 0; }
     double miniaudio_playback_measured_latency() { return 0.0; }
+    int miniaudio_playback_reopen() { return 0; }
 }
 
 #else
@@ -79,6 +80,8 @@ namespace SoLoud
 namespace SoLoud
 {
     ma_device gDevice;
+    // JasperEngine patch: what miniaudio_playback_reopen opens it with again
+    static ma_device_config gPlaybackConfig;
 
     // JasperEngine patch: what AAudio measures of the output's delay, in seconds. Read in the data
     // callback, where the stream is open (a change of device closes it on another thread), a few times
@@ -190,6 +193,11 @@ namespace SoLoud
 
         aSoloud->mBackendCleanupFunc = soloud_miniaudio_deinit;
 
+        // JasperEngine patch: the rate and channels Soloud mixes at from here
+        gPlaybackConfig = config;
+        gPlaybackConfig.sampleRate = gDevice.sampleRate;
+        gPlaybackConfig.playback.channels = gDevice.playback.channels;
+
         ma_device_start(&gDevice);
         aSoloud->mBackendString = "MiniAudio";
         return 0;
@@ -277,6 +285,22 @@ namespace SoLoud
         gCaptureCallback = NULL;
         gCaptureUserData = NULL;
         gCaptureClosing = 0;
+    }
+
+    int miniaudio_playback_reopen()
+    {
+        if (gCaptureOpen)
+            gCaptureLost = 1;
+        SoLoud::Soloud *soloud = (SoLoud::Soloud *)gPlaybackConfig.pUserData;
+        // no callback runs after this: the mixer's state stays as it is
+        soloud_miniaudio_deinit(soloud);
+        if (ma_device_init(soloud_miniaudio_context(soloud->mIosSessionCategory), &gPlaybackConfig, &gDevice) != MA_SUCCESS)
+        {
+            soloud_miniaudio_uninit_context();
+            return 0;
+        }
+        soloud->mBackendLatencyFrames = gDevice.playback.internalPeriodSizeInFrames * gDevice.playback.internalPeriods;
+        return 1;
     }
 
     int miniaudio_capture_open(const char *aDevice, unsigned int aSamplerate, captureCallback aCallback, void *aUserData,

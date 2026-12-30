@@ -68,6 +68,27 @@ TEST(AssetNameSpelling, TheListingTellsTheRealName) {
     EXPECT_EQ(lookup.realName(""), "");
 }
 
+// "canción" with one code point for the ó, as a keyboard types it, and with the letter and its accent apart,
+// as files that come from a Mac may have it: macOS opens either by the other
+TEST(AssetNameSpelling, AnAccentStoredInAnotherFormIsFoundAndSaid) {
+    const std::string together = "sounds/canci\xC3\xB3n.ogg", apart = "sounds/cancio\xCC\x81n.ogg";
+    for (const auto& [file, named] : {std::pair{apart, together}, std::pair{together, apart}}) {
+        jasperengine::test::TempDir dir;
+        dir.write(file, "ogg");
+        NameSpellingLookup lookup(dir.path());
+        EXPECT_EQ(lookup.realName(file), "");
+        EXPECT_EQ(lookup.realName(named), file);
+        const std::string message = assetnames::message(named, file);
+        EXPECT_NE(message.find("its accented letters are stored in another form"), std::string::npos) << message;
+        EXPECT_EQ(message.find("upper or lower"), std::string::npos) << message;
+    }
+    jasperengine::test::TempDir dir;
+    dir.write(apart, "ogg");
+    NameSpellingLookup lookup(dir.path());
+    EXPECT_EQ(lookup.realName("Sounds/CANCI\xC3\x93N.ogg"), apart) << "and its case";
+    EXPECT_EQ(lookup.realName("sounds/cancion.ogg"), "") << "without the accent it is another name";
+}
+
 // Red before: nothing was said, and the game missed the file on Android, iOS, Linux and the web
 TEST_F(AssetNameSpellingTest, ALoadWarnsOncePerPathWithTheRealName) {
     const LogCapture log;
