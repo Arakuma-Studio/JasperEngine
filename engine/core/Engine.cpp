@@ -73,6 +73,7 @@
 #include "util/StringUtils.h"
 #include "util/Utf16Combiner.h"
 #include "util/PlatformRules.h"
+#include "util/RealClock.h"
 #include "component/ScriptComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/UIComponent.h"
@@ -319,6 +320,7 @@ double Engine::unscaledTime = 0.0;
 double Engine::fixedTime = 0.0;
 double Engine::levelLoadGameTime = 0.0;
 uint64_t Engine::startupTime = 0;
+uint64_t Engine::lastRealTime = 0;
 bool Engine::inFixedStep = false;
 float Engine::smoothDeltatime = 0.0f;
 std::atomic<bool> Engine::simulationHeld = false;
@@ -1567,7 +1569,7 @@ double Engine::getFixedTime(){
 }
 
 double Engine::getRealtimeSinceStartup(){
-    return stm_sec(stm_since(startupTime));
+    return static_cast<double>(RealClock::now() - startupTime) / 1e9;
 }
 
 double Engine::getTimeSinceLevelLoad(){
@@ -2548,6 +2550,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
 #endif
 
     lastTime = 0;
+    lastRealTime = 0;
     updateTimeCount = 0;
     viewLoaded = false;
     // a run before this one in the process (Android: an activity made again) may have ended paused:
@@ -2566,7 +2569,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     drawSemaphore.release();
 
     stm_setup();
-    startupTime = stm_now();
+    startupTime = RealClock::now();
     
     std::vector<std::string> args(argv, argv + argc);
     System::instance().args = args;
@@ -3038,7 +3041,10 @@ void Engine::runFrame(bool draw){
     // timers: what other threads posted, then the real clock (runs paused or loading too)
     Scheduler& scheduler = Scheduler::game();
     scheduler.processPosted();
-    scheduler.advance(TimeDomain::Real, rawDelta);
+    // (its own clock: the frame's may stop while the device sleeps)
+    const uint64_t realNow = RealClock::now();
+    scheduler.advance(TimeDomain::Real, lastRealTime != 0 ? static_cast<double>(realNow - lastRealTime) / 1e9 : 0.0);
+    lastRealTime = realNow;
     scheduler.process(TimeDomain::Real);
 
     {

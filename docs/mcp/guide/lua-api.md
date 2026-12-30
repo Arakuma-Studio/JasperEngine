@@ -2093,7 +2093,7 @@ them); prefer `Time` in new code.
 | `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
 | `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
 | `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
-| `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
+| `realtimeSinceStartup` | ro | real seconds since the engine started, pauses and the time the device slept included (in a browser, sleep only where the browser counts it). It starts again with the game: for a cooldown that goes on while the game is closed, save `os.time()` |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
 | `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
