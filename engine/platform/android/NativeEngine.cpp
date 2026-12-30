@@ -519,6 +519,11 @@ NativeEngine::NativeEngine(struct android_app *app) {
     GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_HSCROLL);
     // a stylus's pressure (Input::getPenPressure)
     GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_PRESSURE);
+    // a controller's right stick, triggers (both names) and d-pad: what handleGamepadMotion reads. No event
+    // comes before this: onStart waits until this thread reads its command, after this constructor.
+    for (int axis : {AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_LTRIGGER, AMOTION_EVENT_AXIS_RTRIGGER,
+                     AMOTION_EVENT_AXIS_BRAKE, AMOTION_EVENT_AXIS_GAS, AMOTION_EVENT_AXIS_HAT_X, AMOTION_EVENT_AXIS_HAT_Y})
+        GameActivityPointerAxes_enableAxis(axis);
 
     // the IME's settings until a field asks for its own (showSoftInput)
     applyImeEditorInfo(app->activity, mImeEditorInfo, jasperengine::android::editorInfoOf(jasperengine::TextEntryTraits()));
