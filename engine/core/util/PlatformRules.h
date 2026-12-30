@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace jasperengine {
@@ -174,6 +175,46 @@ namespace jasperengine {
         // a quarter turn; Android's display rotation, so natural-landscape tablets are right too).
         // compensate false: the device frame as it is.
         JASPERENGINE_API Vector3 compensateAcceleration(const Vector3& device, int rotationDegrees, bool compensate);
+
+    }
+
+    // The script functions and properties that only some platforms have (System.supports, the Lua
+    // checker's warnings, docs/mcp/guide/lua-api.md 2.5.3). Elsewhere they do nothing or give an
+    // empty answer; what works everywhere is not listed.
+    namespace PlatformSupport {
+
+        constexpr uint8_t bit(Platform platform){ return static_cast<uint8_t>(1u << static_cast<unsigned>(platform)); }
+
+        enum class Kind : uint8_t {
+            // what the game asked for does not happen: the Lua checker warns when the project targets
+            // a platform without it
+            Effect,
+            // a game loses nothing without it (vibration, the on-screen keyboard of a desktop, a web
+            // portal's calls): no warning
+            Extra,
+            // a value that is empty or fixed elsewhere
+            Value
+        };
+
+        struct Entry {
+            std::string_view name;      // as Lua writes it: "System.setWindowSize"
+            uint8_t platforms;          // bit() of each platform that has it
+            Kind kind;
+        };
+
+        JASPERENGINE_API const std::vector<Entry>& entries();
+        // "System.setWindowSize", or "setWindowSize" for a System function; null when every platform has it
+        JASPERENGINE_API const Entry* find(std::string_view name);
+        JASPERENGINE_API bool supports(std::string_view name, Platform platform);
+        // "Windows", "Linux", "macOS", "Android", "iOS", "the web"
+        JASPERENGINE_API const char* platformName(Platform platform);
+
+        // A call that has no effect here says so, once per function and run, in a development build
+        // of the game (a warning; Kind::Extra: a debug line). The editor stays silent: its Play has no window of the game's own, and the
+        // checker names the platforms the project targets. Any thread.
+        JASPERENGINE_API void noteNoEffect(const char* name);
+        // the functions named so far are named again (tests)
+        JASPERENGINE_API void forgetNotes();
 
     }
 

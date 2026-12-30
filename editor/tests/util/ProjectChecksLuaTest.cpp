@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -106,6 +107,50 @@ TEST(ProjectChecksLua, OtherQuaternionCallsAreLeftAlone) {
         "local f = \"Quaternion(1, 2, 3, RotationOrder.YXZ)\"\n"
         "local g = Quaternion(1, 2, {3, RotationOrder.YXZ})\n";           // three arguments
     EXPECT_TRUE(ProjectChecks::luaScriptWarnings(code, "b.lua").empty());
+}
+
+namespace {
+    uint8_t targets(std::initializer_list<BuildPlatform> platforms) {
+        uint8_t bits = 0;
+        for (BuildPlatform platform : platforms) bits |= ProjectSettings::targetPlatformBit(platform);
+        return bits;
+    }
+}
+
+TEST(ProjectChecksLua, ACallThatDoesNothingOnATargetIsAWarning) {
+    const std::string code =
+        "local M = {}\n"
+        "function M:onStart()\n"
+        "    System.setWindowSize(1280, 720)\n"
+        "    Screen.sleepTimeout = SleepTimeout.NeverSleep\n"
+        "    if System.isFullscreen() then System.vibrate(20) end\n"      // a value, and one nothing is lost without
+        "    -- System.maximizeWindow() in a comment\n"
+        "    local s = \"System.maximizeWindow()\"\n"
+        "    if Screen.sleepTimeout == 1 then my.System.maximizeWindow() end\n"
+        "end\n"
+        "return M\n";
+    const auto phones = ProjectChecks::luaPlatformWarnings(code, "a.lua", targets({BuildPlatform::Windows, BuildPlatform::Android, BuildPlatform::IOS}));
+    ASSERT_EQ(phones.size(), 1u);
+    EXPECT_EQ(phones[0].line, 3);
+    EXPECT_EQ(phones[0].severity, "warning");
+    EXPECT_EQ(phones[0].message, "System.setWindowSize does nothing on Android and iOS, which the project targets");
+    EXPECT_NE(phones[0].suggestion.find("System.supports(\"System.setWindowSize\")"), std::string::npos) << phones[0].suggestion;
+
+    const auto onLinux = ProjectChecks::luaPlatformWarnings(code, "a.lua", targets({BuildPlatform::Linux}));
+    ASSERT_EQ(onLinux.size(), 1u);
+    EXPECT_EQ(onLinux[0].line, 4) << onLinux[0].message;
+
+    EXPECT_TRUE(ProjectChecks::luaPlatformWarnings(code, "a.lua", targets({BuildPlatform::Windows, BuildPlatform::MacOS})).empty());
+
+    // checkLuaScript has them when it is told the targets
+    EXPECT_EQ(ProjectChecks::checkLuaScript(code, "a.lua", nullptr, targets({BuildPlatform::Linux})).warnings.size(), 1u);
+    EXPECT_TRUE(ProjectChecks::checkLuaScript(code, "a.lua", nullptr).warnings.empty());
+}
+
+TEST(ProjectChecksLua, AScriptThatAsksForThePlatformIsNotWarned) {
+    const uint8_t android = targets({BuildPlatform::Android});
+    EXPECT_TRUE(ProjectChecks::luaPlatformWarnings("if System.supports('setWindowSize') then System.setWindowSize(1, 1) end\n", "a.lua", android).empty());
+    EXPECT_TRUE(ProjectChecks::luaPlatformWarnings("if Engine.platform == Platform.Windows then System.setWindowSize(1, 1) end\n", "a.lua", android).empty());
 }
 
 }  // namespace ProjectChecksLuaTest_cpp

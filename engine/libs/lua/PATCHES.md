@@ -103,3 +103,15 @@ new one).
 - `loslib.c`: `l_realclock` (`QueryPerformanceCounter`, else `CLOCK_MONOTONIC`) and
   `l_startclock`, which `luaopen_os` runs once a process; `os_clock` returns `l_realclock`.
 - Test: `LuaOsClock.CountsRealTime` (`engine/tests/core/script/LuaOsClockTest.cpp`).
+
+## 7. Infinities and NaN have one text on every system
+
+Upstream writes a float with C's `printf`, which leaves the text of a NaN to the C library: 0/0 was
+"-nan" on x86 Linux, "nan" on the web and "-nan(ind)" on Windows, so a script that shows or compares it
+behaved differently. It is now "nan", without a sign, and "inf" or "-inf"; `string.format`'s `%A`, `%E`
+and `%G` give "NAN" and "INF". The width and the flags `-`, `+` and space apply (never a sign before a
+NaN), `0` and a precision do not. Finite numbers and `%q` are unchanged.
+
+- `lobject.c`: `tostringbuff` (`tostring`, `print`, `..`). `lstrlib.c`: `formatnonfinite`, which
+  `str_format` asks first for `a`, `A`, `f`, `e`, `E`, `g` and `G`.
+- Tests: `LuaNumberText.*` (`engine/tests/core/script/LuaNumberTextTest.cpp`).
