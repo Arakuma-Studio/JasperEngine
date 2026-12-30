@@ -392,4 +392,4 @@ uses this for a jumpscare Image.
 | `ShakeInstance.Stop / Pause / Resume / StrengthScale / RoughnessScale` | `ShakeInstance:stop / pause / resume`, `strengthScale`, `roughnessScale` |
 | Cinemachine Impulse Source / Listener | `CameraShake.shake` / `shakeAt`, Camera Shaker (gains: `positionScale`, `rotationScale`) |
 | Cinemachine follow (Transposer + Composer, simple cases) | Camera Follow |
-| `Mathf.SmoothDamp` (a hand-written follow) | Camera Follow `damping` (the same formula) |
+| `Mathf.SmoothDamp` (a hand-written follow) | Camera Follow `damping` (the same formula, in 60 fps steps when a frame is longer) |
