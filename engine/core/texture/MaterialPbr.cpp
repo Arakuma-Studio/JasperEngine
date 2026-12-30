@@ -4,6 +4,7 @@
 #include "MaterialPbr.h"
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "texture/Material.h"
 
 #include <algorithm>
@@ -641,7 +642,7 @@ PbrTier MaterialPbr::getMobileTier(){
 }
 
 PbrTier MaterialPbr::getRuntimeTier(){
-    const Platform platform = Engine::getPlatform();
+    const Platform platform = Device::getQualityPlatform();
     const bool mobile = platform == Platform::Android || platform == Platform::iOS || platform == Platform::Web;
     return resolveTier(mobile, getMobileTier());
 }

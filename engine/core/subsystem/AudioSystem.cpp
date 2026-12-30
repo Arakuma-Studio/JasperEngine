@@ -15,6 +15,7 @@
 #include "audio/AudioClock.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioTap.h"
+#include "audio/OutputRecovery.h"
 #include "audio/SourceEffects.h"
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEvent.h"
@@ -43,6 +44,7 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -1097,6 +1099,9 @@ bool AudioSystem::init(){
         if (opened == AudioBackend::Auto) {
             result = soloud.init(flags, SoLoud::Soloud::MINIAUDIO, rate);
             outputAvailable = result == SoLoud::SO_NO_ERROR;
+#if defined(__APPLE__) && TARGET_OS_IOS
+            if (outputAvailable) audio::watchOutputInterruptions();
+#endif
             // info, once a process: a machine without a sound device (CI, a server, a headless editor)
             // is a normal place to run, and an editor's Play reopens the driver every time
             static bool noAudioOutputLogged = false;
@@ -1808,6 +1813,56 @@ void AudioSystem::resumeAll(){
 
 void AudioSystem::setPlatformPaused(bool paused){
     AudioMixer::setPlatformPaused(paused);
+}
+
+namespace {
+
+    audio::OutputRecovery outputRecovery;
+    const audio::OutputDevice* testOutput = nullptr;
+
+    constexpr audio::OutputDevice miniaudioOutput = {
+        []() { return SoLoud::miniaudio_playback_stopped() != 0; },
+        []() {
+#if defined(__APPLE__) && TARGET_OS_IOS
+            if (!audio::activateOutputSession()) return false;
+#endif
+            return SoLoud::miniaudio_playback_start() != 0;
+        },
+        []() { return SoLoud::miniaudio_playback_reopen() != 0; },
+    };
+
+}
+
+void AudioSystem::onOutputInterruption(bool began){
+    if (began) outputRecovery.hold();
+    else outputRecovery.request();
+}
+
+void AudioSystem::onOutputLost(){
+    outputRecovery.lose();
+}
+
+void AudioSystem::onAppResumed(){
+    outputRecovery.request();
+}
+
+void AudioSystem::setOutputDevice(const audio::OutputDevice* device){
+    testOutput = device;
+}
+
+void AudioSystem::updateOutputDevice(){
+    if (!testOutput && (!inited || getSoloud().getBackendId() != SoLoud::Soloud::MINIAUDIO)) return;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    switch (outputRecovery.update(now, testOutput ? *testOutput : miniaudioOutput)) {
+        case audio::OutputRecovery::Result::Started:
+            Log::print("Audio: the output the system had stopped plays again");
+            break;
+        case audio::OutputRecovery::Result::GaveWarning:
+            Log::warn("Audio: the system does not give the sound output back yet; the game is silent until it does");
+            break;
+        default:
+            break;
+    }
 }
 
 void AudioSystem::checkActive(){

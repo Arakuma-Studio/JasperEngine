@@ -3,6 +3,7 @@
 
 #include "Terrain.h"
 #include "Engine.h"
+#include "device/Device.h"
 #include "util/Color.h"
 
 #include "subsystem/MeshSystem.h"
@@ -321,7 +322,7 @@ namespace {
         const terraincore::TerrainVariantInputs variant = getTerrainVariantInputs(component);
         request.hasComponent = variant.hasComponentQuality;
         request.component = variant.componentQuality;
-        request.project = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Engine::getPlatform()));
+        request.project = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
         request.shippedMask = terraincore::TerrainQualitySettings::getShippedMask();
         return terraincore::resolveTerrainQuality(request);
     }

@@ -1196,3 +1196,17 @@ void editor::SceneRender2D::setZoom(float zoom) {
         applyZoomProjection();
     }
 }
+
+void editor::SceneRender2D::setViewCorner(float x, float y) {
+    camera->setPosition(x, y, 1.0f);
+    camera->setTarget(x, y, 0.0f);
+    camera->setUp(0.0f, 1.0f, 0.0f);
+}
+
+void editor::SceneRender2D::restoreView(float storedZoom) {
+    if (storedZoom > 0.0f) {
+        setZoom(storedZoom);
+    }
+    const Vector3 position = camera->getPosition();
+    setViewCorner(position.x, position.y);
+}

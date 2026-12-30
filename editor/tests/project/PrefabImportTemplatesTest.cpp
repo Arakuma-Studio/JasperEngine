@@ -607,6 +607,47 @@ TEST_F(PrefabImportTemplatesTest, APrefabChangedBetweenStepsIsNotBakedFromOldTem
     });
 }
 
+// A nested root brings its own GameObjects, and the ones its holder adds to it come once it exists:
+// neither is made twice, by an import, a scene read again or a prefab file changed on disk
+TEST_F(PrefabImportTemplatesTest, WhatAHolderAddsToANestedInstanceIsMadeOnce) {
+    std::string error;
+    sceneId = project->createSceneNow("Nested", SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(sceneProject(), nullptr) << error;
+    const Entity holder = create("Holder", EntityCreationType::GAMEOBJECT);
+    const Entity enemy = instantiate("prefabs/Enemy.prefab", holder);
+    create("Badge", EntityCreationType::BOX, create("Hat", EntityCreationType::BOX, enemy));
+    create("Buckle", EntityCreationType::BOX, below(enemy, "Body"));
+    makePrefab(holder, "prefabs/Holder.prefab");
+    const auto expectOnceInEach = [&](const std::string& hatsChild) {
+        std::map<std::string, size_t> made;
+        for (Entity entity : sceneProject()->entities) made[scene()->getEntityName(entity)]++;
+        for (const char* name : {"Enemy", "Body", "Wheel", "Hat", "Buckle"}) {
+            EXPECT_EQ(made[name], 2u) << name;
+        }
+        EXPECT_EQ(made[hatsChild], 2u) << hatsChild;
+    };
+    const Entity second = instantiate("prefabs/Holder.prefab");
+    expectOnceInEach("Badge");
+    EXPECT_EQ(scene()->getComponent<Transform>(below(second, "Hat")).parent, below(second, "Enemy"));
+    EXPECT_EQ(scene()->getComponent<Transform>(below(second, "Badge")).parent, below(second, "Hat"));
+    EXPECT_EQ(scene()->getComponent<Transform>(below(second, "Buckle")).parent, below(second, "Body"));
+    ASSERT_TRUE(project->saveSceneNow(sceneId, "Nested.scene", &error)) << error;
+
+    ASSERT_NO_FATAL_FAILURE(jasperengine::editor::test::closeProject(*project));
+    project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    ASSERT_TRUE(project->loadProject(dir.path(), false));
+    sceneId = project->openSceneNow(dir.path() / "Nested.scene", false, UnsavedChoice::Discard, &error);
+    ASSERT_NE(sceneProject(), nullptr) << error;
+    expectOnceInEach("Badge");
+
+    std::string file = text("prefabs/Holder.prefab");
+    replaceOnce(file, "name: Badge", "name: Medal");
+    dir.write("prefabs/Holder.prefab", file);
+    project->refreshAssetDatabase(true);
+    expectOnceInEach("Medal");
+}
+
 // A decoded value has the path its GUID led to: a file moved after the templates were made
 TEST_F(PrefabImportTemplatesTest, AFileMovedBetweenStepsIsBakedByItsNewPath) {
     Prefab* prefab = project->prefabs().getPrefab("prefabs/Enemy.prefab");
