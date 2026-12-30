@@ -34,8 +34,9 @@
 # src/core/soloud.cpp postinit_internal and mix_internal, src/backend/miniaudio/soloud_miniaudio.cpp):
 # AudioSystem::getDspTime and getOutputLatency, a rhythm game's clock.
 # miniaudio_playback_measured_latency (include/soloud.h, src/backend/miniaudio/soloud_miniaudio.cpp): on Android
-# the output's whole delay from AAudio's stream timestamps, read in the data callback four times a second, for
-# AudioSystem::getSystemLatency; miniaudio_timestamp_latency is its arithmetic.
+# the output's whole delay from AAudio's stream timestamps, read in the data callback four times a second from the
+# first call on until the device closes, for AudioSystem::getSystemLatency; miniaudio_timestamp_latency is its
+# arithmetic and miniaudio_latency_after drops a figure no timestamp confirmed for a second.
 # The mix reads its global state (mFlags, the post-clip scaler, the global volume and its fader, the stream
 # time) under the audio mutex it already takes, and clips with that snapshot after the unlock; setGlobalVolume
 # and setPostClipScaler take the mutex (src/core/soloud.cpp mix_internal and clip_internal, include/soloud.h,

@@ -1347,4 +1347,19 @@ TEST(SoloudPatches, ATimestampGivesTheOutputDelay) {
     EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(480000, 0, 0, 0, 48000), 0.0);
 }
 
+// a Bluetooth headset's delay does not stay once the output goes to a route without timestamps
+TEST(SoloudPatches, AMeasuredDelayEndsASecondAfterTheLastTimestamp) {
+    unsigned int silent = 0;
+    double latency = SoLoud::miniaudio_latency_after(0.0, 0.2, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.2);
+    for (int i = 0; i < 3; i++) latency = SoLoud::miniaudio_latency_after(latency, 0.0, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.2) << "a few timestamps missing";
+    latency = SoLoud::miniaudio_latency_after(latency, 0.0, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.0) << "a second without one";
+    latency = SoLoud::miniaudio_latency_after(latency, 0.03, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.03) << "the new route's own";
+    latency = SoLoud::miniaudio_latency_after(latency, 0.0, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.03) << "and a second for it again";
+}
+
 }  // namespace SoloudPatchesTest_cpp

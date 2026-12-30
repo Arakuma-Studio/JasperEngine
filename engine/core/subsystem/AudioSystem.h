@@ -367,8 +367,9 @@ namespace jasperengine{
 		// seconds the system adds after getOutputLatency() before the sound is heard, as it reports
 		// them: iOS (AVAudioSession), Android with AAudio (its timestamps), the web
 		// (AudioContext.outputLatency). A Bluetooth headset's 0.1 to 0.3 s are in it. 0 where the
-		// system does not say (desktops, an older browser) and before the output opens. It changes
-		// with the headset: read again a few times a second at most
+		// system does not say (desktops, an older browser) and before the output opens. Android starts
+		// to measure at the first call: 0 until then, for less than a second. It changes with the
+		// headset: read again a few times a second at most
 		static double getSystemLatency();
 		// a player's calibration, seconds (0 by default, negative allowed, within one second):
 		// AudioSource::getPlaybackTime takes it off besides the output latency. The game keeps it
